@@ -1,10 +1,24 @@
-# Experimental Unicode comparison (16.0.0)
+# Experimental Unicode comparison and LIKE (16.0.0)
 
 `CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. Registration is enabled by the fork's static Windows build; the original upstream build is not changed by default.
 
+
+## Explicit pattern matching
+
+`cis_like_u16_0(pattern, value[, escape])` returns 1 or 0, or NULL if any argument is NULL. Pattern argument comes first, matching SQLite's function-style `like()` convention. SQL values are converted to UTF-8 text (including BLOB bytes); matching is length-aware, preserves embedded NUL, and consumes malformed UTF-8 one byte at a time as in the collation. `%` consumes zero or more original scalars; `_` consumes exactly one. Literal runs compare full case-folded sequences, but wildcard boundaries must coincide with original scalar boundaries. Thus `STRASSE` matches `Straße`, `_` matches `ß`, `__` and `s%` do not match `ß`. The optional escape is exactly one valid Unicode scalar; it quotes the next scalar literally. A dangling escape does not match. There is no implicit escape. No normalization, accent removal, or Turkic folding is performed.
+
+```sql
+SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ'); -- 1
+SELECT cis_like_u16_0('a!%b', 'A%B', '!');    -- 1
+SELECT cis_like_u16_0('STRASSE', 'Straße');    -- 1
+SELECT 'ЁЖ' LIKE 'ёж';                       -- 0 (unchanged)
+```
+
+The function is deterministic and direct-only (not allowed inside schema expressions such as views, triggers or expression indexes). It does not replace `LIKE` and does not use SQLite's native LIKE index optimization. Matching uses bounded iterative backtracking, allocating only for the pattern, not the input text. It honors the connection's `SQLITE_LIMIT_LIKE_PATTERN_LENGTH` in UTF-8 bytes and returns an explicit SQL error if the pattern is too long or a match exceeds 10,000,000 iterations. This is an engineering work limit, not a time guarantee. Do not silently convert limit failures to false. The implementation shares the pinned folding table and decoder with the collation.
+
 The pinned `CaseFolding-16.0.0.txt` is copied from the locally available TeX Live Unicode data distribution. Upstream reference: https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt . SHA-256 of the vendored copy: `6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb`. The upstream file's copyright notice is retained; see `UNICODE-LICENSE.txt` (Unicode License V3). The generated header is derived from it, not from the host Python Unicode tables. `python3 cis-fork/unicode/generate-casefold.py --check` checks the tracked generated table.
 
-Native test (from repo root; requires C compiler and Python SQLite with extension support):
+Native comparison and LIKE tests (from repo root; requires C compiler and Python SQLite with extension support):
 
 ```sh
 python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
@@ -18,4 +32,4 @@ For Windows x64, copy `test_windows_unicode.py` and `test_windows_odbc.py` into 
 py -3-64 -X utf8 test_windows_unicode.py --expected-dll-sha256 <SHA256_FROM_NEW_BUILD> > acceptance-unicode.log 2>&1
 ```
 
-The test uses disposable databases and unique User DSNs, checks the SQLite runtime version and the installed DLL hash, and exercises ANSI/WCHAR literals and bound parameters through the ODBC Driver Manager (ACP1251). It does not establish that OrCAD uses this collation; trace actual search queries before designing integration. The Windows test is intentionally separate from the original RC2 acceptance matrix.
+The test uses disposable databases and unique User DSNs, checks the SQLite runtime version and the installed DLL hash, and exercises ANSI/WCHAR literals and bound parameters for both comparison and pattern matching through the ODBC Driver Manager (ACP1251). It does not establish that OrCAD uses this collation; trace actual search queries before designing integration. The Windows test is intentionally separate from the original RC2 acceptance matrix.

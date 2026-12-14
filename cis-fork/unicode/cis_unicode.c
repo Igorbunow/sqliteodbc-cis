@@ -101,12 +101,156 @@ cis_compare(void *arg, int na, const void *a, int nb, const void *b)
     }
 }
 
+/* Tokens outside the range of both valid scalars and invalid-byte markers. */
+#define CIS_LIKE_ANY  0x120000u
+#define CIS_LIKE_ONE  0x120001u
+#define CIS_LIKE_WORK_LIMIT 10000000u
+
+/* Decode exactly one original scalar and fold it with the same iterator
+ * used by the collation. Wildcards never split the expansion of a scalar. */
+static unsigned int
+cis_like_fold(struct cis_fold_iter *input, uint32_t out[3])
+{
+    struct cis_fold_iter one = *input;
+    unsigned int n = 0;
+    uint32_t c;
+    (void)cis_decode(input);
+    one.left -= input->left;
+    while (cis_next(&one, &c)) out[n++] = c;
+    return n;
+}
+
+/* Match with one saved percent checkpoint, no recursion or text-sized
+ * allocation. Return -1 on excessive work, rather than a false negative. */
+static int
+cis_like_match(const uint32_t *tokens, size_t count,
+               struct cis_fold_iter text)
+{
+    size_t pos = 0, star = 0;
+    unsigned int work = 0;
+    int have_star = 0;
+    struct cis_fold_iter retry = text;
+    for (;;) {
+        struct cis_fold_iter next;
+        uint32_t folded[3];
+        unsigned int n, j;
+        if (++work > CIS_LIKE_WORK_LIMIT) return -1;
+        if (pos == count && !text.left) return 1;
+        if (pos < count && tokens[pos] == CIS_LIKE_ANY) {
+            ++pos;
+            if (pos == count) return 1;
+            star = pos;
+            retry = text;
+            have_star = 1;
+            continue;
+        }
+        if (text.left && pos < count) {
+            next = text;
+            if (tokens[pos] == CIS_LIKE_ONE) {
+                (void)cis_decode(&next);
+                ++pos;
+                text = next;
+                continue;
+            }
+            n = cis_like_fold(&next, folded);
+            if (count - pos >= n) {
+                for (j = 0; j < n && tokens[pos+j] == folded[j]; ++j) {}
+                if (j == n) {
+                    pos += n;
+                    text = next;
+                    continue;
+                }
+            }
+        }
+        if (!have_star || !retry.left) return 0;
+        (void)cis_decode(&retry);
+        text = retry;
+        pos = star;
+    }
+}
+
+static void
+cis_like(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{
+    struct cis_fold_iter pattern = {NULL, 0, {0}, 0, 0};
+    struct cis_fold_iter text = {NULL, 0, {0}, 0, 0};
+    uint32_t escape = 0, *tokens;
+    size_t count = 0;
+    int i, result, limit;
+    for (i = 0; i < argc; ++i) {
+        if (sqlite3_value_type(argv[i]) == SQLITE_NULL) {
+            sqlite3_result_null(ctx);
+            return;
+        }
+    }
+    pattern.p = sqlite3_value_text(argv[0]);
+    if (!pattern.p) { sqlite3_result_error_nomem(ctx); return; }
+    pattern.left = (size_t)sqlite3_value_bytes(argv[0]);
+    limit = sqlite3_limit(sqlite3_context_db_handle(ctx),
+                          SQLITE_LIMIT_LIKE_PATTERN_LENGTH, -1);
+    if (pattern.left > (size_t)limit) {
+        sqlite3_result_error(ctx, "CIS LIKE pattern too long", -1);
+        return;
+    }
+    if (argc == 3) {
+        struct cis_fold_iter e = {NULL, 0, {0}, 0, 0};
+        e.p = sqlite3_value_text(argv[2]);
+        if (!e.p) { sqlite3_result_error_nomem(ctx); return; }
+        e.left = (size_t)sqlite3_value_bytes(argv[2]);
+        if (e.left) escape = cis_decode(&e);
+        else escape = 0x110000u;
+        if (e.left || escape > 0x10ffffu) {
+            sqlite3_result_error(ctx, "ESCAPE must be one Unicode scalar", -1);
+            return;
+        }
+    }
+    text.p = sqlite3_value_text(argv[1]);
+    if (!text.p) { sqlite3_result_error_nomem(ctx); return; }
+    text.left = (size_t)sqlite3_value_bytes(argv[1]);
+    /* At most three folded scalars per original byte, plus one slot for
+     * an empty pattern. SQLite's allocation API accepts a 64-bit size. */
+    tokens = sqlite3_malloc64(((sqlite3_uint64)pattern.left * 3 + 1)
+                              * sizeof(*tokens));
+    if (!tokens) { sqlite3_result_error_nomem(ctx); return; }
+    while (pattern.left) {
+        struct cis_fold_iter next = pattern;
+        uint32_t c = cis_decode(&next);
+        if (argc == 3 && c == escape) {
+            pattern = next;
+            if (!pattern.left) {
+                sqlite3_free(tokens);
+                sqlite3_result_int(ctx, 0);
+                return;
+            }
+        } else if (c == '%' || c == '_') {
+            uint32_t token = c == '%' ? CIS_LIKE_ANY : CIS_LIKE_ONE;
+            if (token != CIS_LIKE_ANY || !count || tokens[count-1] != token)
+                tokens[count++] = token;
+            pattern = next;
+            continue;
+        }
+        count += cis_like_fold(&pattern, tokens + count);
+    }
+    result = cis_like_match(tokens, count, text);
+    sqlite3_free(tokens);
+    if (result < 0) sqlite3_result_error(ctx, "CIS LIKE work limit exceeded", -1);
+    else sqlite3_result_int(ctx, result);
+}
+
 int
 cis_unicode_register(sqlite3 *db)
 {
+    int rc;
+    const int flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY;
     /* Never replace NOCASE, BINARY or LIKE. Versioned semantics are immutable. */
-    return sqlite3_create_collation(db, "CIS_NOCASE_U16_0", SQLITE_UTF8,
-                                    NULL, cis_compare);
+    rc = sqlite3_create_collation(db, "CIS_NOCASE_U16_0", SQLITE_UTF8,
+                                  NULL, cis_compare);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_create_function(db, "cis_like_u16_0", 2, flags,
+                                 NULL, cis_like, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    return sqlite3_create_function(db, "cis_like_u16_0", 3, flags,
+                                    NULL, cis_like, NULL, NULL);
 }
 
 #ifdef CIS_UNICODE_EXTENSION

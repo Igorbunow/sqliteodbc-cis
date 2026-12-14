@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Focused Windows x64 Unicode collation acceptance. No production DSN or DB."""
+"""Focused Windows x64 Unicode collation and LIKE acceptance. No production DSN or DB."""
 import argparse
 import ctypes as C
 import hashlib
@@ -46,6 +46,24 @@ def main():
                     o.value(h,f"SELECT 'е'='ё' COLLATE {COLL}",b'0')
                     o.value(h,"SELECT 'Ё'='ё' COLLATE NOCASE",b'0')
                     o.value(h,"SELECT 'Ё' LIKE 'ё'",b'0')
+                    for query, expected in (
+                        ("SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ')", b'1'),
+                        ("SELECT cis_like_u16_0('е%', 'ЁЖ')", b'0'),
+                        ("SELECT cis_like_u16_0('a!%b', 'A%B', '!')", b'1'),
+                        ("SELECT cis_like_u16_0('a!_b', 'A_B', '!')", b'1'),
+                        ("SELECT cis_like_u16_0('a!', 'A', '!')", b'0'),
+                        ("SELECT cis_like_u16_0('%', NULL) IS NULL", b'1'),
+                        ("SELECT cis_like_u16_0('', '')", b'1'),
+                    ):
+                        o.value(h,query,expected,mode=route[-1])
+                    for query, expected in (
+                        ("SELECT cis_like_u16_0('STRASSE','Straße')", b'1'),
+                        ("SELECT cis_like_u16_0('_','ß')", b'1'),
+                        ("SELECT cis_like_u16_0('__','ß')", b'0'),
+                        ("SELECT cis_like_u16_0('s%','ß')", b'0'),
+                        ("SELECT cis_like_u16_0('𐐨_','𐐀😀')", b'1'),
+                    ):
+                        o.value(h,query,expected,mode='W')
                     for ctype, codec in ((1,'cp1251'),(-8,'utf-16le')):
                         raw='резистор ёж 10 ком ±5%'.encode(codec)
                         buf=C.create_string_buffer(raw+b'\0\0')
@@ -57,7 +75,17 @@ def main():
                             o.ok(o.execute(st),3,st,'SQLExecute')
                             o.data(st,1,1,b'1')
                             require(o.fetch(st)==100,'Unexpected additional row')
-                print(f'PASS: {route} Unicode literals, parameters, and unchanged built-ins',flush=True)
+                        raw='%рЕзИсТоР%Ёж%'.encode(codec)
+                        buf=C.create_string_buffer(raw+b'\0\0')
+                        n=L(len(raw))
+                        with o.handle(3,h) as st:
+                            query='SELECT id FROM Parts WHERE cis_like_u16_0(?, "количество")'
+                            o.ok(o.prepare['W'](st,textbuf(query,'W'),-3),3,st,'SQLPrepareW')
+                            o.ok(o.param(st,1,1,ctype,12 if ctype==1 else -9,64,0,buf,C.sizeof(buf),C.byref(n)),3,st,'SQLBindParameter')
+                            o.ok(o.execute(st),3,st,'SQLExecute')
+                            o.data(st,1,1,b'1')
+                            require(o.fetch(st)==100,'Unexpected additional LIKE row')
+                print(f'PASS: {route} Unicode collation, LIKE literals, parameters, and unchanged built-ins',flush=True)
                 passed+=1
     print(f'SUMMARY: {passed} PASS, 0 FAIL',flush=True)
     return 0
