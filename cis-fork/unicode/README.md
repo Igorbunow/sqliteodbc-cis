@@ -38,7 +38,7 @@ Native comparison, LIKE and case conversion tests (from repo root; requires C co
 python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
 ```
 
-The native test uses the local Python SQLite runtime to exercise a temporary loadable test module. It does not test the MinGW driver or the installer. The regular CLI intentionally does not register the collation yet. Keep use to explicit queries on disposable database copies; shared schema/index usage requires equivalent registration in all writing clients. Never change the folding table for an existing versioned collation name.
+The native test uses the local Python SQLite runtime to exercise a temporary loadable test module. It does not test the MinGW driver or the installer. The bundled CLI registers the same Unicode module using the upstream `SQLITE_SHELL_INIT_PROC` hook and `sqlite3_auto_extension()`; it does not require `.load`. The upstream amalgamation files remain unmodified. Keep use to explicit queries on disposable database copies; shared schema/index usage requires equivalent registration in all writing clients. Never change the folding table for an existing versioned collation name.
 
 For Windows x64, copy `test_windows_unicode.py` and `test_windows_odbc.py` into an ASCII test directory and run:
 
@@ -47,3 +47,19 @@ py -3-64 -X utf8 test_windows_unicode.py --expected-dll-sha256 <SHA256_FROM_NEW_
 ```
 
 The test uses disposable databases and unique User DSNs, checks the SQLite runtime version and the installed DLL hash, and exercises ANSI/WCHAR literals and bound parameters for comparison, pattern matching and case conversion through the ODBC Driver Manager (ACP1251). It does not establish that OrCAD uses this collation; trace actual search queries before designing integration. The Windows test is intentionally separate from the original RC2 acceptance matrix.
+
+## CLI integration and interoperability
+
+The native CI test builds the actual verified SQLite amalgamation and shell with the same initialization hook as Windows. Run from the repository root on Debian:
+
+```sh
+python3 cis-fork/tests/test_unicode_cli.py --build-native
+```
+
+For installed Windows binaries (copy `test_unicode_cli.py` and `test_windows_odbc.py` to an ASCII test directory):
+
+```cmd
+py -3-64 -X utf8 test_unicode_cli.py --cli "C:\Program Files\SQLiteODBC-CIS\sqlite3.exe" --expected-cli-sha256 <CLI_SHA256> --expected-dll-sha256 <DLL_SHA256>
+```
+
+Both hashes must come from the same verified artifact. The test uses disposable databases, verifies named functions and unchanged built-ins, reopens databases, checks UNIQUE and integrity, and optionally queries and updates a CLI-created index through the installed ODBC DLL. The native test does not substitute for Windows execution. Other SQLite tools still need the exact versioned collation before writing indexed data.
