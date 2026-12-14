@@ -19,6 +19,7 @@ def main():
     ap.add_argument('--dsn', default='TEST_WERNER')
     ap.add_argument('--expect-force', choices=('0','1'), help='Assert explicit CHAR/WCHAR result bytes for this DSN policy')
     ap.add_argument('--bigint-only', action='store_true', help='Focused 64-bit numeric and SQLGetInfo test; one W connection')
+    ap.add_argument('--expect-sqlite-version', help='Assert the runtime SQLite version via SELECT sqlite_version() on each tested ODBC connection')
     args = ap.parse_args()
     failures = []
     current_oemcp = 0
@@ -134,6 +135,24 @@ def main():
         finally:
             free(3, st)
 
+    def sqlite_version_test(dbc):
+        st = P()
+        check(alloc(3, dbc, C.byref(st)), 'alloc SQLite version stmt', 2, dbc)
+        try:
+            q = buf('SELECT sqlite_version()', 'W')
+            check(execute['W'](st, q, -3), 'SQLite version SELECT', 3, st)
+            check(fetch(st), 'SQLite version fetch', 3, st)
+            b, n = C.create_string_buffer(64), L()
+            check(getdata(st, 1, 1, b, len(b), C.byref(n)), 'SQLite version SQLGetData', 3, st)
+            if n.value <= 0 or n.value >= len(b) or n.value != len(b.value):
+                raise RuntimeError(f'Invalid SQLite version indicator: {n.value}')
+            version = b.value.decode('ascii')
+            if version != args.expect_sqlite_version:
+                raise RuntimeError(f'SQLite runtime version {version!r}, expected {args.expect_sqlite_version!r}')
+            print(f'PASS: SQLite runtime version={version}')
+        finally:
+            free(3, st)
+
     def bigint_test(dbc):
         # Quoted decimal text avoids SQLite's signed INTEGER limit for UINT64_MAX.
         cases = [(-25, C.c_int64, -(1 << 63)),
@@ -192,6 +211,8 @@ def main():
                                 b, n = C.create_unicode_buffer(256), S()
                                 check(getinfo(dbc, info, b, C.sizeof(b), C.byref(n)), label, 2, dbc)
                                 print(f'  {label}={b.value}')
+                            if args.expect_sqlite_version is not None:
+                                sqlite_version_test(dbc)
                             if args.bigint_only:
                                 bigint_test(dbc)
                             else:

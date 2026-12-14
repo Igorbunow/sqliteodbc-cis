@@ -6,8 +6,8 @@ Unicode true
 !define ROOT "SOFTWARE\ODBC\ODBCINST.INI"
 !define DKEY "${ROOT}\${DRIVER}"
 !define UKEY "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS-x64"
-Name "SQLite3 ODBC CIS fork 0.1.0-rc1 (x64)"
-OutFile "sqliteodbc-cis-win64-0.1.0-rc1.exe"
+Name "SQLite3 ODBC CIS fork 0.1.0-rc2 (x64)"
+OutFile "sqliteodbc-cis-win64-0.1.0-rc2.exe"
 InstallDir "$PROGRAMFILES64\SQLiteODBC-CIS"
 RequestExecutionLevel admin
 ShowInstDetails show
@@ -24,7 +24,7 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
-  ; For RC1, no in-place upgrade. Avoid collisions and usage-count errors.
+  ; For release candidates, no in-place upgrade. Avoid collisions and usage-count errors.
   ClearErrors
   ReadRegStr $0 HKLM "${DKEY}" "Driver"
   IfErrors +3
@@ -55,7 +55,7 @@ Section "Driver and SQLite CLI"
   WriteRegDWORD HKLM "${DKEY}" "UsageCount" 1
   WriteRegStr HKLM "${ROOT}\ODBC Drivers" "${DRIVER}" "Installed"
   WriteRegStr HKLM "${UKEY}" "DisplayName" "SQLite3 ODBC CIS fork (x64)"
-  WriteRegStr HKLM "${UKEY}" "DisplayVersion" "0.1.0-rc1"
+  WriteRegStr HKLM "${UKEY}" "DisplayVersion" "0.1.0-rc2"
   WriteRegStr HKLM "${UKEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
   WriteRegStr HKLM "${UKEY}" "InstallLocation" "$INSTDIR"
   IfErrors 0 done
