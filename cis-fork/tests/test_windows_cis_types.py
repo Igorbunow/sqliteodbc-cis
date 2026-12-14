@@ -97,6 +97,59 @@ def numeric_catalog_details(o, h):
         require(len(got) == 11, 'unexpected catalog row count')
 
 
+def result_metadata(o, h, version):
+    # Catalog precision for DOUBLE uses radix 2; SQLDescribeCol and legacy
+    # SQL_COLUMN_PRECISION instead use decimal digits.
+    expected = (
+        ('Integer32', 4, 10, 10, 4, 11, 10),
+        ('Integer64', -5, 19, 19, 20, 20, 10),
+        ('RealValue', 8, 15, 53, 8, 24, 2),
+        ('DecimalValue', 8, 15, 53, 8, 24, 2),
+    )
+    dm = C.WinDLL('odbc32.dll')
+    for mode in 'AW':
+        legacy = getattr(dm, 'SQLColAttributes' + mode)
+        legacy.restype = S
+        legacy.argtypes = (P, C.c_ushort, C.c_ushort, P, S,
+                           C.POINTER(S), C.POINTER(L))
+        with o.handle(3, h) as st:
+            sql = ('SELECT Integer32,Integer64,RealValue,DecimalValue,PartNumber '
+                   'FROM EdgeTypes ORDER BY PartNumber')
+            o.ok(o.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'SQLPrepare'+mode)
+            for stage in ('prepared', 'executed'):
+                if stage == 'executed':
+                    o.ok(o.execute(st), 3, st, 'SQLExecute')
+                for i, (name, typ, digits, precision, length, display, radix) in enumerate(expected, 1):
+                    b = C.create_string_buffer(256) if mode == 'A' else C.create_unicode_buffer(256)
+                    n, t, scale, nullable, size = S(), S(), S(), S(), C.c_size_t()
+                    o.ok(o.describe[mode](st, i, b, len(b), C.byref(n), C.byref(t), C.byref(size),
+                                          C.byref(scale), C.byref(nullable)), 3, st, 'SQLDescribeCol'+mode)
+                    actual_name = b.value.decode('ascii') if mode == 'A' else b.value
+                    got = (actual_name, t.value, size.value, scale.value, nullable.value)
+                    want = (name, typ, digits, 0, 1)
+                    require(got == want, f'{mode} {stage} describe {got!r} != {want!r}')
+                    fields = {2: typ, 3: length, 4: digits, 5: 0, 6: display, 7: 1, 8: 0}
+                    apis = [(legacy, fields)]
+                    if version == 3:
+                        # SQLColAttribute must also support old LENGTH/PRECISION/SCALE IDs.
+                        apis.append((o.colattr[mode], {**{k:v for k,v in fields.items() if k != 7},
+                            32: radix, 1002: typ, 1003: 0, 1005: precision,
+                            1006: 0, 1008: 1, 1013: 0}))
+                    for api, attributes in apis:
+                        for field, want in attributes.items():
+                            val, n = L(-999), S(-999)
+                            o.ok(api(st, i, field, None, 0, C.byref(n), C.byref(val)),
+                                 3, st, f'{api.__name__} {name} field={field}')
+                            require(val.value == want, f'{api.__name__} {name} field={field}: {val.value} != {want}')
+                    print(f'RESULT ODBC{version} {mode} {stage} {name}: describe={got!r} legacy_length={length} display={display} descriptor_precision={precision} radix={radix}')
+                # Preserve the working character result metadata used by CIS.
+                b = C.create_string_buffer(256) if mode == 'A' else C.create_unicode_buffer(256)
+                n, t, scale, nullable, size = S(), S(), S(), S(), C.c_size_t()
+                o.ok(o.describe[mode](st, 5, b, len(b), C.byref(n), C.byref(t), C.byref(size),
+                                      C.byref(scale), C.byref(nullable)), 3, st, 'SQLDescribeCol text control')
+                require((t.value, size.value, scale.value) == (12, 64, 0), 'character metadata changed')
+
+
 def signed_predicates(o, h):
     cases = (
         ('Integer32 = -2147483648', '001'),
@@ -187,7 +240,7 @@ def main():
     ap.add_argument('--dsn',required=True)
     ap.add_argument('--database',required=True,type=Path)
     ap.add_argument('--expected-dll-sha256',required=True)
-    ap.add_argument('--catalog-only', action='store_true', help='U7.9a: focused catalog and signed-numeric checks')
+    ap.add_argument('--catalog-only', action='store_true', help='U7.9a/b: focused catalog, result metadata and signed-numeric checks')
     args=ap.parse_args()
     if os.name != 'nt' or C.sizeof(P)!=8: ap.error('Windows x64 Python required')
     if not args.dsn or any(c in args.dsn for c in ';{}'): ap.error('Simple test DSN name required')
@@ -223,6 +276,7 @@ def main():
                         run(f'ODBC{version} {table} catalog',lambda:metadata(o,h,db,table))
                     if args.catalog_only:
                         run(f'ODBC{version} numeric catalog details',lambda:numeric_catalog_details(o,h))
+                        run(f'ODBC{version} result metadata ANSI/WCHAR',lambda:result_metadata(o,h,version))
                         if version==3:
                             run('ODBC3 signed predicates',lambda:signed_predicates(o,h))
                             run('ODBC3 typed numeric values and NULL indicators',lambda:numeric(o,h,db))

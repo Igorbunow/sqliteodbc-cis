@@ -17191,6 +17191,80 @@ SQLNumResultCols(SQLHSTMT stmt, SQLSMALLINT *ncols)
     return SQL_SUCCESS;
 }
 
+/* Result metadata uses decimal column size, but descriptor precision for
+ * DOUBLE is binary.  Keep this separate from getmd(), which is also used
+ * by the legacy data conversion paths.  BIGINT keeps the existing CHAR
+ * default-transfer policy until SQL_C_DEFAULT is addressed separately. */
+static int
+cis_numeric_result_size(const COL *c, int *digits, int *bits,
+                        int *length, int *display, int *radix, int *unsign)
+{
+    *radix = 10;
+    *unsign = c->nosign > 0;
+    switch (c->type) {
+    case SQL_TINYINT:
+        *digits = 3; *length = 1; break;
+    case SQL_SMALLINT:
+        *digits = 5; *length = 2; break;
+    case SQL_INTEGER:
+        *digits = 10; *length = 4; break;
+#ifdef SQL_BIGINT
+    case SQL_BIGINT:
+        *digits = *unsign ? 20 : 19; *length = 20; break;
+#endif
+    case SQL_DOUBLE:
+        *digits = 15; *bits = 53; *length = 8; *display = 24;
+        *radix = 2; *unsign = 0;
+        return 1;
+    default:
+        return 0;
+    }
+    *bits = *digits;
+    *display = *digits + !*unsign;
+    return 1;
+}
+
+/* Handle only numeric attributes with defined ODBC 2/3 semantics.  The
+ * numeric SQL_DESC_LENGTH/OCTET_LENGTH fields are not applicable.  The
+ * ODBC 2 SQL_COLUMN_LENGTH instead specifies default C transfer length. */
+static int
+cis_numeric_result_attribute(const COL *c, SQLUSMALLINT id, SQLLEN *value)
+{
+    int digits, bits, length, display, radix, unsign;
+
+    if (!cis_numeric_result_size(c, &digits, &bits, &length, &display,
+                                 &radix, &unsign)) {
+        return 0;
+    }
+    switch (id) {
+    case SQL_COLUMN_TYPE:
+    case SQL_DESC_TYPE:
+        *value = c->type; break;
+    case SQL_COLUMN_PRECISION:
+        *value = digits; break;
+    case SQL_DESC_PRECISION:
+        *value = bits; break;
+    case SQL_COLUMN_LENGTH:
+        *value = length; break;
+    case SQL_DESC_LENGTH:
+    case SQL_DESC_OCTET_LENGTH:
+    case SQL_COLUMN_SCALE:
+    case SQL_DESC_SCALE:
+        *value = 0; break;
+    case SQL_COLUMN_DISPLAY_SIZE:
+        *value = display; break;
+    case SQL_COLUMN_UNSIGNED:
+        *value = unsign ? SQL_TRUE : SQL_FALSE; break;
+#ifdef SQL_DESC_NUM_PREC_RADIX
+    case SQL_DESC_NUM_PREC_RADIX:
+        *value = radix; break;
+#endif
+    default:
+        return 0;
+    }
+    return 1;
+}
+
 /**
  * Internal describe column information.
  * @param stmt statement handle
@@ -17261,7 +17335,11 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 #endif
     }
     if (size) {
-	*size = c->size;
+	int decimal, bits, length, display, radix, unsign;
+
+        *size = cis_numeric_result_size(c, &decimal, &bits, &length,
+                                        &display, &radix, &unsign)
+              ? decimal : c->size;
     }
     if (digits) {
 	*digits = 0;
@@ -17479,6 +17557,17 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_ERROR;
     }
     c = s->cols + col - 1;
+    {
+        SQLLEN numeric;
+
+        if (cis_numeric_result_attribute(c, id, &numeric)) {
+            if (val2) {
+                *val2 = numeric;
+            }
+            *valLen = sizeof (int);
+            return SQL_SUCCESS;
+        }
+    }
 
     switch (id) {
     case SQL_COLUMN_LABEL:
@@ -17942,6 +18031,17 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	valLen = &dummy;
     }
     c = s->cols + col - 1;
+    {
+        SQLLEN numeric;
+
+        if (cis_numeric_result_attribute(c, id, &numeric)) {
+            if (val2) {
+                *(SQLLEN *) val2 = numeric;
+            }
+            *valLen = 0; /* no character attribute */
+            return SQL_SUCCESS;
+        }
+    }
     switch (id) {
     case SQL_DESC_COUNT:
 	v = s->ncols;
