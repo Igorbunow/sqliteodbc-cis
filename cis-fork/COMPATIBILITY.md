@@ -1,0 +1,118 @@
+# Application compatibility policy (alpha.9)
+
+The fork is a general-purpose SQLite ODBC driver. OrCAD Capture CIS is one
+integration/acceptance target, not the definition of the driver's semantics.
+
+## Policy
+
+- Fix standard ODBC APIs and ordinary SQLite behavior for all clients, without a
+  compatibility toggle. Do not rewrite legitimate SQL operands, silently change
+  column types, or infer intent from a client application's name.
+- Any deliberate nonstandard behavior must be a narrowly named, independent
+  option in the DSN configuration UI. Document its default, connection-string
+  precedence, persistence, affected APIs, and scope. For a normal per-connection
+  option, allow an explicit connection-string override. A deliberately enforced
+  registered-DSN policy is different (see ForceOEMCP and UnicodeSearch below).
+- Do not create a separate database file format, alter stored values for a
+  particular client, or silently install schema objects depending on a custom
+  collation or function. Preserve SQLite's built-in BINARY/NOCASE in standard
+  mode. Shared database portability requires that all readers and writers support
+  any explicit nonstandard persistent schema dependency.
+- Test the changed feature in standard and compatibility configurations and
+  validate database bytes/values independently where appropriate. Do not imply
+  that a driver can correct a predicate a client already changed before ODBC.
+
+## Current Windows configuration inventory
+
+| Setting or feature | Default / scope | Classification |
+| --- | --- | --- |
+| OEMCP | Existing upstream behavior and DSN/connection-string option; leave unchecked for a UTF-8 CHAR client | Encoding compatibility |
+| ForceOEMCP | Off by default; registered DSN wins over a cached OEMCP=0; not a connection-string policy | Opt-in |
+| NoWCHAR | Existing upstream option, off for ordinary newly created DSNs | Legacy ANSI metadata compatibility |
+| UnicodeSearch | Off; registered DSN only; experimental read-only preview | Opt-in, changes LIKE/LOWER/UPPER |
+| ILike, BigInt, ShortNames, LongNames, JDConv | Existing independent upstream settings | Opt-in conventions |
+| CatalogMode | Standard for new ConfigDSN-created DSNs; Auto if absent on older DSNs or DSN-less connections | Catalog compatibility |
+| Versioned cis_* functions / CIS_NOCASE_U16_0 | Registered on the connection, but explicitly invoked; built-ins unchanged outside preview | Optional query extension |
+| ANSI/WCHAR length and conversion fixes, signed 64-bit handling, numeric catalog and result metadata, ODBC LIKE escape | Always active | General driver correctness |
+
+ForceOEMCP and UnicodeSearch intentionally use stored DSN policies, not stale
+connection-string values (see README). The inherited SQLConnect fallback for
+missing OEMCP is unchanged in this step. Set it explicitly in DSNs.
+
+The main Windows driver module at alpha.8 has no Cadence/OrCAD executable-name
+conditional. It did have upstream detection of Excel/MS Query, which switched
+catalog metadata by executable prefix. The alpha.9 change exposes that behavior
+without adding application detection for any other executable. This review
+covers the main driver, DSN dialog and documented fork features, not an exhaustive
+audit of optional SQLite2 modules or all upstream drivers.
+
+## CatalogMode (Windows)
+
+In the new **Compatibility** section of the DSN configuration:
+
+| UI choice | Stored value | Effect |
+| --- | --- | --- |
+| Standard (no catalog) | Standard | Disable the inherited compatibility behavior in every process |
+| Main catalog | Main | Always enable the already-existing main-catalog behavior |
+| Auto (legacy Excel/MS Query) | Auto | Keep the upstream executable-prefix detection |
+
+The legacy switch affects SQLTables/SQLColumns and other catalog result sets,
+SQLGetInfo catalog/file-usage flags and the current catalog attribute. It does
+not add real support for arbitrary attached-database catalogs, change data,
+modify schema, or change SQL predicates. No SQLite database migration is needed.
+
+For existing DSNs with a missing mode, Auto preserves upstream behavior; open
+the dialog and save Standard if no such compatibility is wanted. Newly created
+DSNs using ConfigDSN default to Standard, including headless creation.
+Empty values mean Auto for backward compatibility. Invalid nonempty values
+are rejected before opening the database. Values are case-insensitive.
+
+SQLConnect A/W reads the stored value. SQLDriverConnect A/W uses an explicitly
+supplied CatalogMode in preference to the stored DSN setting, otherwise it uses
+the stored setting (or Auto). The connection prompt allows a one-connection
+override. The returned connection string contains the normalized selection,
+not the result of auto detection. It does not write to the registry.
+For example:
+
+    DSN=MY_TEST_DSN;CatalogMode=Main;
+
+Reconnect after changing DSN settings. Existing clients which cache and replay
+a returned connection string may retain an explicit CatalogMode; remove that
+attribute to follow later DSN changes. Do not add an unconditional override in
+client process detection. Non-Windows catalog handling is unchanged.
+
+## Acceptance for alpha.9
+
+Use the exact new DLL SHA256 from SHA256SUMS. The focused Windows test uses
+temporary unique User DSNs and a disposable SQLite database, not production
+settings or data. It exercises ODBC 2/3, SQLConnect/SQLDriverConnect A/W,
+missing and explicit modes, connection-string overrides, invalid values,
+DSN-less connections, and a byte-for-byte SQLite file check. Run from an
+ASCII path, with this script next to test_windows_odbc.py:
+
+    py -3-64 -X utf8 test_windows_catalog_mode.py --expected-dll-sha256 NEW_SHA256 > acceptance-catalog-mode.log 2>&1
+
+Expected: 53 PASS, 0 FAIL. The test exercises Auto in a Python process (legacy
+detection disabled in that process); it does not claim to exercise the Excel
+or MS Query executable itself.
+
+Manual GUI checks:
+1. Create a unique new test DSN, select a disposable database, and confirm
+   Standard is selected. Save and reopen.
+2. Select Main catalog, save and reopen. Confirm the registry REG_SZ value
+   CatalogMode is Main. Change to Standard, cancel, then reopen: it must
+   still be Main.
+3. Save each of Standard and Auto and reopen to verify persistence. Check
+   the existing ForceOEMCP and UnicodeSearch controls are visible and retain
+   their current values. For an existing DSN with absent CatalogMode, the GUI
+   must initially display Auto.
+4. For the ordinary CIS fixture DSNs, explicitly select Standard (unless
+   catalog compatibility is needed), retain their existing encoding and
+   preview settings, and run the alpha.8 escape smoke groups with the new
+   DLL hash. These remain 4 PASS per profile.
+5. In a real Excel or MS Query process, if available, optionally compare Auto
+   with Main. That legacy integration requires separate validation; it is not
+   covered by the Python harness.
+
+This phase does not correct diagnostic record lifetime, SQLNativeSql/NOSCAN or
+SQL_C_DEFAULT. Keep those as separate focused changes.

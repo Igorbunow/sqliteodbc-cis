@@ -3850,6 +3850,41 @@ getbool(char *string)
     return 0;
 }
 
+#if defined(_WIN32) || defined(_WIN64)
+/* CatalogMode controls the existing catalog-compatibility behavior.
+ * Auto is the legacy default for DSNs without this setting. */
+static const char *const catalog_modes[] = { "Auto", "Standard", "Main" };
+
+static int
+catalog_mode_index(const char *value)
+{
+    int i;
+    if (!value || !value[0]) {
+        return 0;
+    }
+    for (i = 0; i < (int) array_size(catalog_modes); ++i) {
+        if (strcasecmp(value, catalog_modes[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int
+set_catalog_mode(DBC *d, const char *value)
+{
+    int i = catalog_mode_index(value);
+    if (i < 0) {
+        setstatd(d, -1, "Invalid CatalogMode: use Auto, Standard or Main",
+                 (*d->ov3) ? "HY000" : "S1000");
+        return 0;
+    }
+    /* -1 = pending legacy detection, 0 = standard, 1 = main catalog. */
+    d->xcelqrx = i - 1;
+    return 1;
+}
+#endif
+
 /**
  * SQLite function to import a BLOB from a file
  * @param ctx function context
@@ -4251,7 +4286,7 @@ connfail:
 	fflush(d->trace);
     }
 #if defined(_WIN32) || defined(_WIN64)
-    {
+    if (d->xcelqrx < 0) {
 	char pname[MAX_PATH];
 	HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
 			       FALSE, GetCurrentProcessId());
@@ -4277,11 +4312,10 @@ connfail:
 	}
 	d->xcelqrx = strncasecmp(pname, "EXCEL", 5) == 0 ||
 		     strncasecmp(pname, "MSQRY", 5) == 0;
-	if (d->trace && d->xcelqrx) {
-
-	    fprintf(d->trace, "-- enabled EXCEL quirks\n");
-	    fflush(d->trace);
-	}
+    }
+    if (d->trace && d->xcelqrx) {
+        fprintf(d->trace, "-- enabled main catalog compatibility\n");
+        fflush(d->trace);
     }
 #endif
     sqlite3_create_function(d->sqlite, "blob_import", 1, SQLITE_UTF8,
@@ -12929,7 +12963,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char snflag[32], lnflag[32], ncflag[32], fkflag[32], jmode[32];
     char jdflag[32], ilflag[32];
 #if defined(_WIN32) || defined(_WIN64)
-    char oemcp[32];
+    char oemcp[32], catalogmode[32];
 #endif
 
     if (dbc == SQL_NULL_HDBC) {
@@ -13007,6 +13041,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #if defined(_WIN32) || defined(_WIN64)
     oemcp[0] = '\0';
     getdsnattr(buf, "oemcp", oemcp, sizeof (oemcp));
+    catalogmode[0] = '\0';
+    getdsnattr(buf, "CatalogMode", catalogmode, sizeof (catalogmode));
 #endif
     biflag[0] = '\0';
     getdsnattr(buf, "bigint", biflag, sizeof (biflag));
@@ -13048,6 +13084,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #if defined(_WIN32) || defined(_WIN64)
     SQLGetPrivateProfileString(buf, "oemcp", "1",
 			       oemcp, sizeof (oemcp), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "CatalogMode", "Auto", catalogmode,
+                               sizeof (catalogmode), ODBC_INI);
     {
         char force[32];
         SQLGetPrivateProfileString(buf, "ForceOEMCP", "0", force,
@@ -13063,6 +13101,11 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 			       attas, sizeof (attas), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ilike", "",
 			       ilflag, sizeof (ilflag), ODBC_INI);
+#endif
+#if defined(_WIN32) || defined(_WIN64)
+    if (!set_catalog_mode(d, catalogmode)) {
+        return SQL_ERROR;
+    }
 #endif
     d->unicode_search = 0;
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD) && !defined(WITHOUT_DRIVERMGR) && (defined(_WIN32) || defined(_WIN64))
@@ -13284,6 +13327,9 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char sflag[32], spflag[32], ntflag[32], snflag[32], lnflag[32];
     char ncflag[32], nwflag[32], fkflag[32], jmode[32], biflag[32];
     char jdflag[32], ilflag[32];
+#if defined(_WIN32) || defined(_WIN64)
+    char catalogmode[32];
+#endif
 
     if (dbc == SQL_NULL_HDBC) {
 	return SQL_INVALID_HANDLE;
@@ -13460,6 +13506,13 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     }
 #endif
 
+#if defined(_WIN32) || defined(_WIN64)
+    catalogmode[0] = '\0';
+    getdsnattr(buf, "CatalogMode", catalogmode, sizeof (catalogmode));
+    if (!set_catalog_mode(d, catalogmode)) {
+        return SQL_ERROR;
+    }
+#endif
     if (!dbname[0] && !dsn[0]) {
 	strcpy(dsn, "SQLite");
 	strncpy(dbname, buf, sizeof (dbname));
@@ -13482,10 +13535,18 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 			 "SyncPragma=%s;NoTXN=%s;ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
 			 "JournalMode=%s;LoadExt=%s;BigInt=%s;JDConv=%s;"
-			 "PWD=%s;AttachAs=%s;ILike=%s",
+			 "PWD=%s;AttachAs=%s;ILike=%s"
+#if defined(_WIN32) || defined(_WIN64)
+                         ";CatalogMode=%s"
+#endif
+                         ,
 			 dsn, dbname, sflag, busy, spflag, ntflag,
 			 snflag, lnflag, ncflag, nwflag, fkflag, tracef,
-			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag);
+			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag
+#if defined(_WIN32) || defined(_WIN64)
+                         , catalog_modes[d->xcelqrx + 1]
+#endif
+                         );
 	if (count < 0) {
 	    buf[sizeof (buf) - 1] = '\0';
 	}
@@ -19515,7 +19576,8 @@ done:
 #define KEY_ILIKE	       20
 #define KEY_FORCEOEMCP	       21
 #define KEY_UNICODESEARCH      22
-#define NUMOFKEYS	       23
+#define KEY_CATALOGMODE        23
+#define NUMOFKEYS	       24
 
 typedef struct {
     BOOL supplied;
@@ -19554,6 +19616,7 @@ static struct {
     { "OEMCP", KEY_OEMCP },
     { "ForceOEMCP", KEY_FORCEOEMCP },
     { "UnicodeSearch", KEY_UNICODESEARCH },
+    { "CatalogMode", KEY_CATALOGMODE },
     { "BigInt", KEY_BIGINT },
     { "PWD", KEY_PASSWD },
     { "JDConv", KEY_JDCONV },
@@ -19616,11 +19679,10 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg)
  */
 
 static BOOL
-WriteEncodingOption(HWND parent, const char *dsn, const char *key,
-                    char *value)
+WriteVerifiedOption(HWND parent, const char *dsn, const char *key,
+                    const char *expected)
 {
     char actual[32];
-    const char *expected = getbool(value) ? "1" : "0";
 
     if (SQLWritePrivateProfileString(dsn, key, expected, ODBC_INI) &&
         SQLGetPrivateProfileString(dsn, key, "", actual,
@@ -19638,10 +19700,30 @@ WriteEncodingOption(HWND parent, const char *dsn, const char *key,
 }
 
 static BOOL
+WriteEncodingOption(HWND parent, const char *dsn, const char *key,
+                    char *value)
+{
+    return WriteVerifiedOption(parent, dsn, key, getbool(value) ? "1" : "0");
+}
+
+static BOOL
 SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 {
     char *dsn = setupdlg->attr[KEY_DSN].attr;
+    int save_catalog = parent || setupdlg->newDSN ||
+                       setupdlg->attr[KEY_CATALOGMODE].supplied;
+    int catalog_index = 0;
 
+    if (save_catalog) {
+        if (setupdlg->newDSN && !setupdlg->attr[KEY_CATALOGMODE].supplied &&
+            !setupdlg->attr[KEY_CATALOGMODE].attr[0]) {
+            strcpy(setupdlg->attr[KEY_CATALOGMODE].attr, "Standard");
+        }
+        catalog_index = catalog_mode_index(setupdlg->attr[KEY_CATALOGMODE].attr);
+        if (catalog_index < 0) {
+            return FALSE;
+        }
+    }
     if (setupdlg->newDSN && strlen(dsn) == 0) {
 	return FALSE;
     }
@@ -19726,6 +19808,10 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_UNICODESEARCH].supplied) &&
         !WriteEncodingOption(parent, dsn, "UnicodeSearch",
                              setupdlg->attr[KEY_UNICODESEARCH].attr)) {
+        return FALSE;
+    }
+    if (save_catalog &&
+        !WriteVerifiedOption(parent, dsn, "CatalogMode", catalog_modes[catalog_index])) {
         return FALSE;
     }
     if (parent || setupdlg->attr[KEY_LOADEXT].supplied) {
@@ -19857,6 +19943,13 @@ GetAttributes(SETUPDLG *setupdlg)
         SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0",
                                    setupdlg->attr[KEY_UNICODESEARCH].attr,
                                    sizeof (setupdlg->attr[KEY_UNICODESEARCH].attr),
+                                   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_CATALOGMODE].supplied) {
+        SQLGetPrivateProfileString(dsn, "CatalogMode",
+                                   setupdlg->newDSN ? "Standard" : "Auto",
+                                   setupdlg->attr[KEY_CATALOGMODE].attr,
+                                   sizeof (setupdlg->attr[KEY_CATALOGMODE].attr),
                                    ODBC_INI);
     }
     if (!setupdlg->attr[KEY_LOADEXT].supplied) {
@@ -20024,6 +20117,37 @@ TestDatabaseConnection(HWND hdlg)
 #endif
 }
 
+/* The same functional choices are available in the DSN and connection
+ * dialogs. A connection prompt never persists its selection to the DSN. */
+static void
+InitCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
+{
+    static const char *const labels[] = {
+        "Auto (legacy Excel/MS Query)", "Standard (no catalog)", "Main catalog"
+    };
+    int i;
+    for (i = 0; i < (int) array_size(labels); ++i) {
+        SendDlgItemMessageA(hdlg, IDC_CATALOGMODE, CB_ADDSTRING, 0,
+                            (LPARAM) labels[i]);
+    }
+    SendDlgItemMessageA(hdlg, IDC_CATALOGMODE, CB_SETCURSEL,
+                        (WPARAM) catalog_mode_index(setupdlg->attr[KEY_CATALOGMODE].attr), 0);
+}
+
+static BOOL
+ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
+{
+    LRESULT i = SendDlgItemMessageA(hdlg, IDC_CATALOGMODE, CB_GETCURSEL, 0, 0);
+    if (i < 0 || i >= (LRESULT) array_size(catalog_modes)) {
+        MessageBoxA(hdlg, "Select a catalog compatibility mode.",
+                    "SQLite3 ODBC Setup", MB_OK | MB_ICONEXCLAMATION);
+        return FALSE;
+    }
+    strcpy(setupdlg->attr[KEY_CATALOGMODE].attr, catalog_modes[i]);
+    setupdlg->attr[KEY_CATALOGMODE].supplied = TRUE;
+    return TRUE;
+}
+
 /**
  * Dialog procedure for ConfigDSN().
  * @param hdlg handle of dialog window
@@ -20048,6 +20172,7 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #endif
 	setupdlg = (SETUPDLG *) lparam;
 	GetAttributes(setupdlg);
+        InitCatalogMode(hdlg, setupdlg);
 	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
@@ -20147,6 +20272,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #else
 	    setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
+            if (!ReadCatalogMode(hdlg, setupdlg)) {
+                return TRUE;
+            }
 	    if (!setupdlg->defDSN) {
 		GetDlgItemText(hdlg, IDC_DSNAME,
 			       setupdlg->attr[KEY_DSN].attr,
@@ -20303,6 +20431,7 @@ DriverConnectProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	SetWindowLong(hdlg, DWL_USER, lparam);
 #endif
 	setupdlg = (SETUPDLG *) lparam;
+        InitCatalogMode(hdlg, setupdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
@@ -20379,6 +20508,9 @@ DriverConnectProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #else
 	    setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
+            if (!ReadCatalogMode(hdlg, setupdlg)) {
+                return TRUE;
+            }
 	    GetDlgItemText(hdlg, IDC_DSNAME,
 			   setupdlg->attr[KEY_DSN].attr,
 			   sizeof (setupdlg->attr[KEY_DSN].attr));
@@ -20517,6 +20649,10 @@ retry:
     dsn = setupdlg->attr[KEY_DSN].attr;
     driver = setupdlg->attr[KEY_DRIVER].attr;
     dbname = setupdlg->attr[KEY_DBNAME].attr;
+    if (!set_catalog_mode(d, setupdlg->attr[KEY_CATALOGMODE].attr)) {
+        xfree(setupdlg);
+        return SQL_ERROR;
+    }
     /* The registered DSN policy wins over a cached OEMCP connection value.
      * Do not accept ForceOEMCP from an incoming connection string here. */
     if (dsn[0]) {
@@ -20555,7 +20691,7 @@ retry:
 			 "ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;NoWCHAR=%s;"
 			 "FKSupport=%s;JournalMode=%s;OEMCP=%s;LoadExt=%s;"
-			 "BigInt=%s;JDConv=%s;PWD=%s;AttachAs=%s;ILike=%s",
+			 "BigInt=%s;JDConv=%s;PWD=%s;AttachAs=%s;ILike=%s;CatalogMode=%s",
 			 dsn_0 ? "DSN=" : "",
 			 dsn_0 ? dsn : "",
 			 dsn_0 ? ";" : "",
@@ -20579,7 +20715,8 @@ retry:
 			 setupdlg->attr[KEY_JDCONV].attr,
 			 setupdlg->attr[KEY_PASSWD].attr,
 			 setupdlg->attr[KEY_ATTAS].attr,
-			 setupdlg->attr[KEY_ILIKE].attr);
+			 setupdlg->attr[KEY_ILIKE].attr,
+                         catalog_modes[d->xcelqrx + 1]);
 	if (count < 0) {
 	    buf[sizeof (buf) - 1] = '\0';
 	}

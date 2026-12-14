@@ -32,6 +32,7 @@
 #define IDC_SQLITE_VERSION               427
 #define IDC_CIS_VERSION                  428
 #define IDC_UNICODESEARCH                429
+#define IDC_CATALOGMODE                  430
 #define CIS_PACKAGE_VERSION              "unversioned"
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501

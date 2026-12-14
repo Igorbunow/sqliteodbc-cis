@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.5 experimental read-only Unicode search preview; SQLite 3.55.0.** The RC2 tag is the previous release baseline (62 Windows ODBC groups passed on the local RC2 DLL; 16 Linux harness tests passed). Alpha.1 passed 8 native Unicode groups and all 4 Windows connection routes. Alpha.2 passed 15 native Unicode groups and all 4 Windows connection routes; alpha.3 passed 21 native Unicode groups and all 4 Windows connection routes; alpha.4 passed 4 native CLI groups and 5 Windows CLI/ODBC groups; alpha.5 requires preview acceptance. It is not a stable release.
+Status: **0.2.0-alpha.9 candidate; SQLite 3.55.0.** The preceding alpha.8 ODBC LIKE escape groups passed in both standard and CIS preview configurations (4 groups each). Alpha.9 adds opt-in catalog compatibility configuration; Windows build and runtime acceptance are pending. This is not a stable release.
 
 ## Why this fork exists
 
@@ -30,6 +30,8 @@ Enable **Unicode search preview (read-only)** in the Windows DSN dialog (`Unicod
 **For testing only, on an isolated copy of a database.** The driver opens the main database read-only, rejects nonempty LoadExt, AttachAs and JournalMode, and blocks writes, DDL (including temporary tables), ATTACH and mutable PRAGMAs. A conservative scan of stored schema SQL rejects any occurrence of `like`, `lower` or `upper` (including unrelated names/comments). Do not use a database whose schema other processes can change while this mode is active. This is not a general ODBC read-only security feature or an automatic migration of expression indexes. Clients that need temporary tables or writes can fail in preview mode. Test Connection still checks only database readability, not preview compatibility. The regular read/write path is unchanged; disable the option and reconnect to restore upstream behavior. See `cis-fork/unicode/README.md` for details and focused tests.
 
 ## Windows configuration
+
+The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
 
 1. Install the separate CIS fork x64 package. Do not overwrite or uninstall the original Werner driver.
 2. Open `%SystemRoot%\System32\odbcad32.exe` and create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.

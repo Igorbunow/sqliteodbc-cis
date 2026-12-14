@@ -153,7 +153,7 @@ typedef struct dbc {
 #if defined(_WIN32) || defined(_WIN64)
     CRITICAL_SECTION cs;	/**< For serializing most APIs */
     DWORD owner;		/**< Current owner of CS or 0 */
-    int xcelqrx;
+    int xcelqrx;               /**< Main catalog compatibility; -1 pending auto detection */
 #endif
 } DBC;
 
