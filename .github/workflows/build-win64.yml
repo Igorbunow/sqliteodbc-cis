@@ -53,6 +53,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Trust the checked-out workspace inside the build container
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Select package version and validate release ref
         id: version
         run: |
