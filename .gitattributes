@@ -4,3 +4,5 @@ third_party/sqlite/*.c -text -whitespace
 third_party/sqlite/*.h -text -whitespace
 cis-fork/unicode/CaseFolding-16.0.0.txt -text -whitespace
 cis-fork/unicode/casefold_table.h text eol=lf
+cis-fork/unicode/ucd-16.0.0/*.txt -text -whitespace
+cis-fork/unicode/case_mapping_table.h text eol=lf

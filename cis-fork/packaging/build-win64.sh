@@ -21,6 +21,7 @@ for tool in "${prefix}gcc" "${prefix}windres" "${prefix}strip" "${prefix}objdump
     command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 python3 "$root/cis-fork/unicode/generate-casefold.py" --check
+python3 "$root/cis-fork/unicode/generate-case-mapping.py" --check
 mode=${SQLITE_SOURCE:-bundled}
 case "$mode" in
     bundled|download) ;;
@@ -33,10 +34,10 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
 
 (
  cd "$work"
- cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" .
+ cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" .
  echo "CIS package version: $version"
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in cis_unicode.c casefold_table.h "$here/sqlite-source.json"
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h "$here/sqlite-source.json"
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in

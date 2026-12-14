@@ -20,6 +20,7 @@ class UnicodeCollationTest(unittest.TestCase):
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.lib = Path(cls.tmp.name) / 'cis_unicode.so'
         subprocess.run([sys.executable, str(SRC/'generate-casefold.py'), '--check'], check=True)
+        subprocess.run([sys.executable, str(SRC/'generate-case-mapping.py'), '--check'], check=True)
         subprocess.run(['cc', '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-shared', '-fPIC', '-DCIS_UNICODE_EXTENSION',
                         '-I'+str(ROOT/'third_party/sqlite'), str(SRC/'cis_unicode.c'),
@@ -179,6 +180,82 @@ class UnicodeCollationTest(unittest.TestCase):
             self.db.execute('SELECT * FROM v').fetchone()
         self.test_standard_semantics_unchanged()
 
+
+    def case_convert(self, mode, value):
+        self.assertIn(mode, ('casefold', 'lower', 'upper'))
+        return self.db.execute(f'SELECT cis_{mode}_u16_0(?)', (value,)).fetchone()[0]
+
+    def test_casefold_all_mappings(self):
+        for source, target in self.mapping.items():
+            self.assertEqual(self.case_convert('casefold', source), target)
+        self.assertEqual(self.case_convert('casefold', 'Straße Σς İ'), 'strasse σσ i\u0307')
+        self.assertEqual(self.case_convert('casefold', '𐐀\0Ё'), '𐐨\0ё')
+
+    def test_case_conversion_all_mappings(self):
+        # Read the original UCD records independently of the table generator.
+        lower, upper = {}, {}
+        ucd = SRC / 'ucd-16.0.0'
+        for line in (ucd/'UnicodeData.txt').read_text(encoding='utf-8').splitlines():
+            f = line.split(';')
+            for column, mapping in ((12, upper), (13, lower)):
+                if f[column]:
+                    mapping[chr(int(f[0],16))] = chr(int(f[column],16))
+        for line in (ucd/'SpecialCasing.txt').read_text(encoding='utf-8').splitlines():
+            f = line.split('#',1)[0].split(';')
+            if len(f) >= 5 and not f[4].strip():
+                for column, mapping in ((1, lower), (3, upper)):
+                    mapping[chr(int(f[0],16))] = ''.join(chr(int(c,16)) for c in f[column].split())
+        for mode, mapping in (('lower', lower), ('upper', upper)):
+            for source, target in mapping.items():
+                with self.subTest(mode=mode, code=hex(ord(source))):
+                    self.assertEqual(self.case_convert(mode, source), target)
+        # Unicode 16 additions, not dependent on host Python Unicode version.
+        self.assertEqual(self.case_convert('lower', '\u1c89'), '\u1c8a')
+        self.assertEqual(self.case_convert('upper', '\u1c8a'), '\u1c89')
+
+    def test_case_conversion_sigma(self):
+        for source, target in [('Σ','σ'), ('ΟΣ','ος'), ('ΟΣΑ','οσα'),
+                               ('AΣ\u0301','aς\u0301'), ('AΣ\u0301B','aσ\u0301b'),
+                               ('A\u0345Σ','a\u0345ς'), ('\u0345Σ','\u0345σ'),
+                               ("A'Σ", "a'ς"), ("AΣ'B", "aσ'b"),
+                               ('A Σ','a σ'), ('AΣ\0B','aς\0b'),
+                               ('AΣΣ','aσς'), ('AΣ\u0345','aς\u0345')]:
+            with self.subTest(source=source):
+                self.assertEqual(self.case_convert('lower', source), target)
+
+    def test_case_conversion_reference(self):
+        # This alphabet is deliberately stable across older Unicode releases.
+        rng = random.Random(20261216)
+        alphabet = "aAzZЁёΣσςßİıﬃ𐐀𐐨😀\0\u0301\u0345' :"
+        for _ in range(1000):
+            value = ''.join(rng.choices(alphabet, k=rng.randrange(24)))
+            for mode in ('lower','upper','casefold'):
+                self.assertEqual(self.case_convert(mode,value),getattr(value,mode)(),(mode,value))
+
+    def test_case_conversion_values_and_errors(self):
+        for mode in ('lower','upper','casefold'):
+            self.assertIsNone(self.case_convert(mode,None))
+            self.assertEqual(self.case_convert(mode,''),'')
+            self.assertEqual(self.case_convert(mode,123),'123')
+            self.assertEqual(self.case_convert(mode,'😀'),'😀')
+            self.assertEqual(self.case_convert(mode,'\0'),'\0')
+            for raw in (b'\xff',b'\xc0\x80',b'\xed\xa0\x80',b'\xe2'):
+                with self.assertRaisesRegex(sqlite3.OperationalError,'invalid UTF-8'):
+                    self.case_convert(mode,raw)
+        self.assertEqual(self.case_convert('upper','ß'*10000),'SS'*10000)
+        old = self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 128)
+        try:
+            with self.assertRaises(sqlite3.DataError):
+                self.case_convert('lower','İ'*50)
+        finally:
+            self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,old)
+
+    def test_case_conversion_direct_only_and_builtins(self):
+        for mode in ('lower','upper','casefold'):
+            self.db.execute(f"CREATE VIEW v_{mode} AS SELECT cis_{mode}_u16_0('a')")
+            with self.assertRaisesRegex(sqlite3.OperationalError,'unsafe use'):
+                self.db.execute(f'SELECT * FROM v_{mode}').fetchone()
+        self.test_standard_semantics_unchanged()
 
 if __name__ == '__main__':
     unittest.main()

@@ -237,6 +237,146 @@ cis_like(sqlite3_context *ctx, int argc, sqlite3_value **argv)
     else sqlite3_result_int(ctx, result);
 }
 
+/* Default Unicode casing, deliberately separate from comparison and LIKE. */
+struct cis_range { uint32_t first, last; };
+#include "case_mapping_table.h"
+#define CIS_COUNT(a) (sizeof(a)/sizeof((a)[0]))
+
+static int
+cis_in_ranges(uint32_t c, const struct cis_range *ranges, size_t count)
+{
+    size_t lo = 0, hi = count;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        if (c < ranges[mid].first) hi = mid;
+        else if (c > ranges[mid].last) lo = mid+1;
+        else return 1;
+    }
+    return 0;
+}
+
+static int
+cis_is_cased(uint32_t c)
+{
+    return cis_in_ranges(c, cis_cased_ranges, CIS_COUNT(cis_cased_ranges));
+}
+
+static int
+cis_is_ignorable(uint32_t c)
+{
+    return cis_in_ranges(c, cis_ignorable_ranges, CIS_COUNT(cis_ignorable_ranges));
+}
+
+static int
+cis_followed_by_cased(struct cis_fold_iter it)
+{
+    while (it.left) {
+        uint32_t c = cis_decode(&it);
+        if (!cis_is_ignorable(c)) return cis_is_cased(c);
+    }
+    return 0;
+}
+
+static const struct cis_fold_entry *
+cis_mapping(uint32_t c, const struct cis_fold_entry *table, size_t count)
+{
+    size_t lo = 0, hi = count;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        if (c < table[mid].code) hi = mid;
+        else if (c > table[mid].code) lo = mid+1;
+        else return &table[mid];
+    }
+    return NULL;
+}
+
+/* c is a valid scalar. Length-aware appends preserve U+0000. */
+static void
+cis_append_scalar(sqlite3_str *str, uint32_t c)
+{
+    unsigned char bytes[4];
+    int n;
+    if (c < 0x80) { bytes[0] = (unsigned char)c; n = 1; }
+    else if (c < 0x800) {
+        bytes[0] = (unsigned char)(0xc0 | (c >> 6));
+        bytes[1] = (unsigned char)(0x80 | (c & 63)); n = 2;
+    } else if (c < 0x10000) {
+        bytes[0] = (unsigned char)(0xe0 | (c >> 12));
+        bytes[1] = (unsigned char)(0x80 | ((c >> 6) & 63));
+        bytes[2] = (unsigned char)(0x80 | (c & 63)); n = 3;
+    } else {
+        bytes[0] = (unsigned char)(0xf0 | (c >> 18));
+        bytes[1] = (unsigned char)(0x80 | ((c >> 12) & 63));
+        bytes[2] = (unsigned char)(0x80 | ((c >> 6) & 63));
+        bytes[3] = (unsigned char)(0x80 | (c & 63)); n = 4;
+    }
+    sqlite3_str_append(str, (const char *)bytes, n);
+}
+
+enum cis_case_mode { CIS_CASEFOLD, CIS_LOWER, CIS_UPPER };
+
+static void
+cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
+                 enum cis_case_mode mode)
+{
+    struct cis_fold_iter it = {NULL, 0, {0}, 0, 0};
+    sqlite3_str *str;
+    char *result;
+    int rc, length, preceded = 0, invalid = 0;
+    if (sqlite3_value_type(value) == SQLITE_NULL) {
+        sqlite3_result_null(ctx);
+        return;
+    }
+    it.p = sqlite3_value_text(value);
+    if (!it.p) { sqlite3_result_error_nomem(ctx); return; }
+    it.left = (size_t)sqlite3_value_bytes(value);
+    str = sqlite3_str_new(sqlite3_context_db_handle(ctx));
+    while (it.left && sqlite3_str_errcode(str) == SQLITE_OK) {
+        uint32_t c = cis_decode(&it);
+        const struct cis_fold_entry *entry;
+        unsigned int j;
+        if (c > 0x10ffffu) { invalid = 1; break; }
+        if (mode == CIS_CASEFOLD) {
+            entry = cis_mapping(c, cis_fold_table, CIS_COUNT(cis_fold_table));
+        } else if (mode == CIS_LOWER) {
+            /* Final_Sigma uses original text, ignoring Case_Ignorable even
+             * when that character is also Cased. No locale tailoring. */
+            if (c == 0x03a3 && preceded && !cis_followed_by_cased(it)) {
+                cis_append_scalar(str, 0x03c2);
+                preceded = 1;
+                continue;
+            }
+            if (!cis_is_ignorable(c)) preceded = cis_is_cased(c);
+            entry = cis_mapping(c, cis_lower_table, CIS_COUNT(cis_lower_table));
+        } else {
+            entry = cis_mapping(c, cis_upper_table, CIS_COUNT(cis_upper_table));
+        }
+        if (!entry) cis_append_scalar(str, c);
+        else for (j = 0; j < entry->count; ++j) cis_append_scalar(str, entry->folded[j]);
+    }
+    rc = sqlite3_str_errcode(str);
+    length = sqlite3_str_length(str);
+    result = sqlite3_str_finish(str);
+    if (invalid || rc != SQLITE_OK) {
+        sqlite3_free(result);
+        if (invalid) sqlite3_result_error(ctx, "CIS case conversion: invalid UTF-8", -1);
+        else if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
+        else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
+        else sqlite3_result_error_code(ctx, rc);
+    } else if (length == 0) {
+        sqlite3_free(result);
+        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+    } else if (!result) sqlite3_result_error_nomem(ctx);
+    else sqlite3_result_text(ctx, result, length, sqlite3_free);
+}
+
+static void cis_casefold(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_case_convert(ctx, argv[0], CIS_CASEFOLD); }
+static void cis_lower(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_case_convert(ctx, argv[0], CIS_LOWER); }
+static void cis_upper(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_case_convert(ctx, argv[0], CIS_UPPER); }
+
 int
 cis_unicode_register(sqlite3 *db)
 {
@@ -249,8 +389,17 @@ cis_unicode_register(sqlite3 *db)
     rc = sqlite3_create_function(db, "cis_like_u16_0", 2, flags,
                                  NULL, cis_like, NULL, NULL);
     if (rc != SQLITE_OK) return rc;
-    return sqlite3_create_function(db, "cis_like_u16_0", 3, flags,
-                                    NULL, cis_like, NULL, NULL);
+    rc = sqlite3_create_function(db, "cis_like_u16_0", 3, flags,
+                                 NULL, cis_like, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_create_function(db, "cis_casefold_u16_0", 1, flags,
+                                 NULL, cis_casefold, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_create_function(db, "cis_lower_u16_0", 1, flags,
+                                 NULL, cis_lower, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    return sqlite3_create_function(db, "cis_upper_u16_0", 1, flags,
+                                    NULL, cis_upper, NULL, NULL);
 }
 
 #ifdef CIS_UNICODE_EXTENSION
