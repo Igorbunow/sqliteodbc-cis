@@ -1,3 +1,4 @@
 # Preserve byte-exact upstream source hashes on every checkout.
-third_party/sqlite/*.c -text
-third_party/sqlite/*.h -text
+# Whitespace in vendored amalgamation is upstream-owned and must not be edited.
+third_party/sqlite/*.c -text -whitespace
+third_party/sqlite/*.h -text -whitespace

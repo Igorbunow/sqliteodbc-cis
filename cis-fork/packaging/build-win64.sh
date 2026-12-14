@@ -6,7 +6,12 @@ export LC_ALL=C
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 src="$root/sqliteodbc-0.99991"
-out=${1:-"$root/dist/cis-win64-0.1.0-rc2"}
+version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || {
+    echo "Invalid CIS build version: $version" >&2; exit 1;
+}
+installer="sqliteodbc-cis-win64-$version.exe"
+out=${1:-"$root/dist/cis-win64-$version"}
 mkdir -p "$out"; out=$(realpath "$out")
 [[ -z $(ls -A "$out") ]] || { echo "Output must be empty: $out" >&2; exit 1; }
 [[ $(cat "$src/VERSION") == 0.99991 ]]
@@ -27,6 +32,7 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
 
 (
  cd "$work"
+ echo "CIS package version: $version"
  "${prefix}gcc" --version
  sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in "$here/sqlite-source.json"
  make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O=sqlite3a10n.o ADD_CFLAGS="-DWITHOUT_SHELL=1" sqlite3odbc.dll
@@ -44,10 +50,10 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
  cp "$src/README" README-upstream.txt
  cp "$here/../README.md" README.md
  cp "$here/installer-win64.nsi" installer-win64.nsi
- makensis installer-win64.nsi
- cp sqlite3odbc-cis.dll sqlite3.exe sqliteodbc-cis-win64-0.1.0-rc2.exe license.terms README-upstream.txt README.md "$out/"
+ makensis -DCIS_VERSION="$version" installer-win64.nsi
+ cp sqlite3odbc-cis.dll sqlite3.exe "$installer" license.terms README-upstream.txt README.md "$out/"
  cd "$out"
- sha256sum sqlite3odbc-cis.dll sqlite3.exe sqliteodbc-cis-win64-0.1.0-rc2.exe > SHA256SUMS
+ sha256sum sqlite3odbc-cis.dll sqlite3.exe "$installer" > SHA256SUMS
  cat SHA256SUMS
 ) 2>&1 | tee -a "$out/build.log"
 # Do not hide warnings.  A candidate with warnings is not a clean build.

@@ -1,0 +1,77 @@
+# Windows x64 release acceptance
+
+Run on a test Windows system with Russian ANSI code page 1251 (as used in the
+original OrCAD reproduction), 64-bit Python 3, and the installed CIS fork.
+No pyodbc or administrator access is required for the automated tests. Use an
+ASCII working directory such as `C:\333` and close OrCAD first. Disable ODBC
+Driver Manager tracing before running this suite to avoid oversized logs.
+
+    py -3-64 -X utf8 test_windows_odbc.py --expect-version 3.55.0
+
+Optionally add `--expected-dll-sha256 <hash from build log>` to assert that the
+registered DLL is the intended binary. The script also checks the actual
+ODBC-reported DLL name and `SELECT sqlite_version()`.
+
+For a focused retest of long-string retrieval on an otherwise unchanged DLL:
+
+    py -3-64 -X utf8 test_windows_odbc.py --chunked-only --expect-version 3.55.0
+
+This checks both CHAR and WCHAR chunks, byte-for-byte content, indicators,
+terminators, buffer guards, truncation diagnostics, and final SQL_NO_DATA.
+Diagnostic records are collected once per call, including with upstream drivers
+that consume a diagnostic when it is read. The focused run does not replace a
+full acceptance run on a different binary.
+
+The test-harness regression tests can run on Linux without Windows ODBC:
+
+    python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
+
+The suite creates randomly named `CIS_TEST_*` User DSNs and a private temporary
+SQLite database, verifies them, and removes the DSNs and database on normal
+exit or Python exceptions. No existing DSN, production database, or system
+registration is changed. If killed forcibly, remove only the remaining test
+DSNs and their matching temporary directories. A failing test group or setup
+error produces a nonzero exit status.
+
+## Automated scope
+
+- 40 connection-policy groups: SQLConnect A/W; SQLDriverConnect A/W with
+  implicit, explicit-off, explicit-on OEMCP; four OEMCP/ForceOEMCP combinations
+  with NoWCHAR=0 plus forced OEMCP with NoWCHAR=1. Verify effective CHAR and
+  WCHAR bytes, SQL types, metadata, prepared searches, and replay of returned
+  connection strings when the forced policy overrides OEMCP=0.
+- Check ANSI SQL input, SQL_NTS parameters, NULL versus empty, non-ANSI Unicode
+  in WCHAR buffers, binary values, chunked reads and truncation diagnostics.
+- Check signed/unsigned 64-bit conversions (unsigned maximum stored as decimal
+  text, not as a SQLite INTEGER), DOUBLE, ANSI/Unicode inserts, commit/rollback,
+  and persisted bytes/values using Python's independent SQLite library.
+- Report requested and effective ODBC read-only access mode. Upstream Werner
+  reports read/write regardless of the requested mode; this is an observation,
+  not a read-only guarantee. Do not use that attribute as a write barrier.
+
+The suite targets the changed driver and shared SQLite dependency. It is not a
+full ODBC compliance or upstream SQLite conformance suite. Known SQL_C_DEFAULT
+behavior is intentionally not a passing criterion; Unicode case-insensitive
+collation and LIKE are not provided by this release.
+
+## Manual release gates
+
+1. Confirm the GUI displays the SQLite runtime version; test an existing DB,
+   invalid DB, and missing file, including Cancel without changing the saved
+   DSN. Set/clear both encoding options, save, reopen and inspect registry
+   strings. Confirm actual OrCAD behavior with OEMCP=1, then with ForceOEMCP=1
+   and OEMCP=0. Use a disposable copy of a mapped CIS database.
+2. OrCAD 25.1 and 17.3: create a fresh DBC for the installed fork; save/reopen;
+   check column names and actual Cyrillic values including Ё/ё, exact-case
+   filtering and searching, placement on a schematic and property transfer.
+   Verify an ASCII part too. A case-insensitive Cyrillic search is a separate
+   feature and must not be claimed for this release. Capture a trace for actual
+   queries, not just Configure Database; record each product version.
+3. Check installed driver registration, CLI version, and uninstallation on a
+   test system after removing only its test DSNs. Confirm the database file and
+   unrelated drivers/DSNs remain unchanged. Reinstall the tested installer and
+   confirm a new DSN can connect. This RC installer does not support in-place
+   upgrade. A 64-bit System DSN may also be tested with elevated ODBC admin if
+   required; the automated tests use only User DSNs.
+4. Keep the binary hashes and sanitized test report with the release records.
+   Do not publish raw OrCAD traces or paths from actual component databases.

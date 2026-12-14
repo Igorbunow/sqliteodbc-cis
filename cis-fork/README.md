@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.1.0-rc2, release candidate; SQLite 3.55.0 update; the previous RC1 with SQLite 3.43.2 built without warnings, RC2 with SQLite 3.55.0 also built without warnings using MinGW GCC 14 on Debian 13; Windows integration tests pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
+Status: **0.1.0-rc2, release candidate; SQLite 3.55.0. Local Debian 13 build is warning-clean. The installed RC2 GUI build passed all 62 automated Windows ODBC groups (60 initial passes plus 2 focused retests on the same DLL). The 16 Linux harness tests passed. Full manual OrCAD and installer lifecycle acceptance remains pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
 
 ## Why this fork exists
 
@@ -18,6 +18,10 @@ OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. Wit
 4. Close all client processes, start OrCAD, create a fresh DBC configuration using the new DSN. Check the column names and real values, then save and reopen the DBC.
 
 The new `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
+
+### Test Connection and runtime version
+
+The DSN configuration dialog displays the actual SQLite runtime version reported by `sqlite3_libversion()`. Click **Test Connection** before saving to open the filename currently shown in the dialog in read-only mode and read the SQLite schema. A missing or invalid database, inaccessible schema or locked database is reported as a SQLite error. The probe does not save the DSN, create the database, execute writes, or load extensions/attach databases. It accepts ordinary file paths (including environment-variable expansion); SQLite URI filenames and `:memory:` are not supported by this probe. SQLite itself may access or create WAL shared-memory sidecars where permitted. Use a test copy if filesystem immutability is required. This is a basic database-access check, not a full ODBC, DSN persistence, encoding, write-permission or extension test. The probe does not apply the DSN lock timeout; it reports a busy database immediately.
 
 ## Manual registry configuration (including unmodified upstream)
 
@@ -48,7 +52,7 @@ sudo apt install build-essential mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
-Output: `dist/cis-win64-0.1.0-rc2/`, with the Unicode driver DLL (`sqlite3odbc-cis.dll`), standard SQLite CLI, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
+Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), standard SQLite CLI, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
 
 The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
 
@@ -66,16 +70,53 @@ This mode verifies the pinned archive SHA3-256, sqlite3.c SHA3-256 and all four 
 
 For maintainers: `python3 cis-fork/packaging/prepare-sqlite.py import` imports the pinned archive from cache (or downloads it explicitly if missing). `--archive /path/to/verified.zip` imports an existing local archive without network access. For an update, use a separate branch, review upstream release notes and checksums, update the manifest with all four hashes and official archive/source hashes, then test the download mode. Import with `--replace` only after review, update version references in documentation/tests as appropriate, and commit the manifest and four source files together. No auto-update or fallback occurs. See [SQLite release notes](https://www.sqlite.org/releaselog/3_55_0.html) and [official downloads](https://www.sqlite.org/download.html). SQLite 3.54.0 and later no longer support Windows versions before Vista.
 
+## GitHub Actions builds
+
+The `Windows x64 build` workflow runs the existing cross-build in a Debian 13
+container on GitHub-hosted Linux. Pushes to `master` and `release/**` and pull
+requests build **test** artifacts only. The manual **Run workflow** selector
+also supports `test` (default) or `release`, and `bundled` (default) or
+`download` SQLite source. Manual dispatch requires the workflow to exist on
+the repository default branch.
+
+- Test packages get a unique version suffix containing the run ID and attempt;
+  the installer and its Windows DisplayVersion are labeled accordingly. They
+  are downloaded from Actions / workflow run / Artifacts, not Releases.
+- Release mode requires an existing tag `v<version>` matching `cis-fork/VERSION`
+  and bundled sources. Dispatch on that tag, not a branch. It creates a draft
+  GitHub Release only after a warning-clean build, harness tests and checksum
+  verification; prerelease versions are marked as such. It refuses to replace
+  an existing release. Review and publish the draft manually after acceptance.
+- For both modes, `CIS_BUILD_VERSION` controls the package version (default:
+  `cis-fork/VERSION`). The upstream ODBC driver version stays unchanged.
+  Normal local builds remain `./build-win64.sh`; e.g. for local experiments
+  `CIS_BUILD_VERSION=0.1.0-rc2.test.local ./build-win64.sh dist/local-test`.
+- Artifacts include the DLL, SQLite CLI, installer, licenses, build log,
+  PE details, `SHA256SUMS` and `build-info.txt` with source commit and toolchain.
+  The container tag and apt packages are not immutable toolchain pins; do not
+  assume byte-identical binaries. Windows runtime tests are not executed by
+  this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
+  and verify the installer/OrCAD manually before publishing. Binaries are unsigned.
+
+Example release-candidate build (after committing the workflow and version):
+
+```bash
+git tag -a v0.1.0-rc2 -m "CIS fork 0.1.0-rc2"
+git push origin v0.1.0-rc2
+gh workflow run build-win64.yml --ref v0.1.0-rc2 -f build_type=release -f sqlite_source=bundled
+```
+
 ## Acceptance tests
 
 For the warning-clean build, run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --bigint-only --expect-sqlite-version 3.55.0` after installation. The version assertion runs `SELECT sqlite_version()` through ODBC, independently of the bundled CLI; also run `sqlite3.exe -version` from the installed directory. This checks signed 64-bit min/max, unsigned 64-bit max, both fetch APIs and the ANSI driver-name metadata in one disposable database connection. It does not exercise bulk updates or SQL_C_DEFAULT.
 
 On Windows x64, install side by side and use an ASCII-named test DSN. With 64-bit Python, run in a directory with an ASCII path. The probe uses a disposable database and explicitly tests OEMCP=0/1, NoWCHAR=0/1, A/W interfaces, SQLGetData/SQLBindCol; it asserts CHAR/WCHAR bytes and logs DEFAULT for observation.
 
+0. In the DSN dialog verify `SQLite runtime: 3.55.0`. Test a valid existing database, a missing filename (verify no database is created), and a non-SQLite file. Change the filename without saving, test it, then cancel and verify the registered DSN is unchanged.
 1. In GUI enable OEMCP, disable Force OEMCP. Reopen dialog and inspect registry values (REG_SZ). Run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --expect-force 0 --expect-sqlite-version 3.55.0` from a directory containing the test script. For explicit OEMCP=0 CHAR must remain UTF-8; explicit OEMCP=1 CHAR must be CP1251 on the measured locale; WCHAR stays UTF-16LE.
 2. Set Force OEMCP=1 and optionally OEMCP=0. Reopen dialog, inspect registry, run the same test with `--expect-force 1 --expect-sqlite-version 3.55.0`. Explicit OEMCP=0 and 1 must both return CP1251 for CHAR. WCHAR and SQL type selection must remain unchanged. Disable Force again and rerun step 1.
 3. Test the OrCAD 25.1 integration (then 17.3): Cyrillic names, values, save/reopen DBC, exact Cyrillic search and filtering, transfer of properties to a schematic. Do not use a production database for the first test. Check standard Werner still works alongside the fork. Check uninstallation removes only the fork registration and files.
-4. For SQLConnect(A/W), confirm the same registered DSN policy using a client that uses SQLConnect rather than SQLDriverConnect. This path is not yet covered by the Python probe.
+4. For SQLConnect(A/W), confirm the same registered DSN policy using a client that uses SQLConnect rather than SQLDriverConnect. The release acceptance suite now covers this path; see `cis-fork/tests/WINDOWS-ACCEPTANCE.md` in the repository.
 
 Known limitations: the upstream GUI persistence root cause was not established; the patch adds checked writes but cannot guarantee that a stale DBC is refreshed. Existing SQL_C_DEFAULT discrepancies are deliberately not changed. Case-insensitive Cyrillic LIKE/NOCASE and Unicode collation are separate features, not solved by this patch. Never publish logs containing real paths, database records or connection strings.
 

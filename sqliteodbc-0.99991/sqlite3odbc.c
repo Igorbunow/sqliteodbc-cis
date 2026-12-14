@@ -19649,6 +19649,93 @@ GetDBFile(HWND hdlg)
     }
 }
 
+/* Display the actual SQLite library version, not a packaging constant. */
+static void
+ShowSQLiteVersion(HWND hdlg)
+{
+    char text[96];
+    const char *version = sqlite3_libversion();
+
+    snprintf(text, sizeof (text), "SQLite runtime: %s",
+             version && version[0] ? version : "unavailable");
+    SetDlgItemTextA(hdlg, IDC_SQLITE_VERSION, text);
+}
+
+/* Test the current filename without saving the DSN or creating a database.
+ * This is a read-only SQLite schema probe, not a full ODBC connection test. */
+static void
+TestDatabaseConnection(HWND hdlg)
+{
+#if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
+    char name[MAXDBNAME], expanded[SQL_MAX_MESSAGE_LENGTH * 2];
+    char message[512];
+    WCHAR wide[512];
+    char *utf8;
+    sqlite3 *db = NULL;
+    DWORD length;
+    int rc;
+    UINT icon = MB_ICONERROR;
+
+    if (!GetDlgItemTextA(hdlg, IDC_DBNAME, name, sizeof (name))) {
+        MessageBoxA(hdlg, "Select an existing database file first.",
+                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+        return;
+    }
+    length = ExpandEnvironmentStringsA(name, expanded, sizeof (expanded));
+    if (!length || length > sizeof (expanded)) {
+        MessageBoxA(hdlg, "Cannot expand the database filename.",
+                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+        return;
+    }
+    /* Reject SQLite special names and URIs: the probe must not silently
+     * select an in-memory database or allow a URI to override its mode. */
+    if (!expanded[0] || strcmp(expanded, ":memory:") == 0 ||
+        strncasecmp(expanded, "file:", 5) == 0) {
+        MessageBoxA(hdlg, "Select a regular database filename, not a SQLite URI or :memory:.",
+                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+        return;
+    }
+    /* Use the same ANSI-to-UTF-8 filename conversion as dbopen(). */
+    utf8 = wmb_to_utf(expanded, -1);
+    if (!utf8) {
+        MessageBoxA(hdlg, "Cannot convert the database filename.",
+                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+        return;
+    }
+    rc = sqlite3_open_v2(utf8, &db, SQLITE_OPEN_READONLY, NULL);
+    uc_free(utf8);
+    if (rc == SQLITE_OK) {
+        /* sqlite3_open_v2 alone does not validate the database schema. */
+        rc = sqlite3_exec(db, "SELECT count(*) FROM sqlite_master",
+                          NULL, NULL, NULL);
+    }
+    if (rc == SQLITE_OK) {
+        snprintf(message, sizeof (message),
+                 "Connection successful (read-only).\n"
+                 "Database schema is readable.\nSQLite runtime: %s",
+                 sqlite3_libversion());
+        icon = MB_ICONINFORMATION;
+    } else {
+        snprintf(message, sizeof (message),
+                 "Connection failed (SQLite error %d).\n%s",
+                 rc, db ? sqlite3_errmsg(db) : "No database handle");
+    }
+    if (db) {
+        sqlite3_close(db);
+    }
+    if (!MultiByteToWideChar(CP_UTF8, 0, message, -1, wide,
+                             (int) (sizeof (wide) / sizeof (wide[0])))) {
+        MessageBoxA(hdlg, message, "SQLite3 ODBC - Test Connection",
+                    MB_OK | icon);
+    } else {
+        MessageBoxW(hdlg, wide, L"SQLite3 ODBC - Test Connection", MB_OK | icon);
+    }
+#else
+    MessageBoxA(hdlg, "Read-only connection test is unavailable in this build.",
+                "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+#endif
+}
+
 /**
  * Dialog procedure for ConfigDSN().
  * @param hdlg handle of dialog window
@@ -19673,6 +19760,7 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #endif
 	setupdlg = (SETUPDLG *) lparam;
 	GetAttributes(setupdlg);
+	ShowSQLiteVersion(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
@@ -19756,6 +19844,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	case IDC_BROWSE:
 	    GetDBFile(hdlg);
 	    break;
+	case IDC_TEST_CONNECTION:
+	    TestDatabaseConnection(hdlg);
+	    return TRUE;
 	case IDOK:
 #ifdef _WIN64
 	    setupdlg = (SETUPDLG *) GetWindowLongPtr(hdlg, DWLP_USER);

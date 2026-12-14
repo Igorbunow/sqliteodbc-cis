@@ -2,12 +2,15 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!ifndef CIS_VERSION
+  !error "CIS_VERSION must be supplied by build-win64.sh"
+!endif
 !define DRIVER "SQLite3 ODBC Driver (CIS fork)"
 !define ROOT "SOFTWARE\ODBC\ODBCINST.INI"
 !define DKEY "${ROOT}\${DRIVER}"
 !define UKEY "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS-x64"
-Name "SQLite3 ODBC CIS fork 0.1.0-rc2 (x64)"
-OutFile "sqliteodbc-cis-win64-0.1.0-rc2.exe"
+Name "SQLite3 ODBC CIS fork ${CIS_VERSION} (x64)"
+OutFile "sqliteodbc-cis-win64-${CIS_VERSION}.exe"
 InstallDir "$PROGRAMFILES64\SQLiteODBC-CIS"
 RequestExecutionLevel admin
 ShowInstDetails show
@@ -55,7 +58,7 @@ Section "Driver and SQLite CLI"
   WriteRegDWORD HKLM "${DKEY}" "UsageCount" 1
   WriteRegStr HKLM "${ROOT}\ODBC Drivers" "${DRIVER}" "Installed"
   WriteRegStr HKLM "${UKEY}" "DisplayName" "SQLite3 ODBC CIS fork (x64)"
-  WriteRegStr HKLM "${UKEY}" "DisplayVersion" "0.1.0-rc2"
+  WriteRegStr HKLM "${UKEY}" "DisplayVersion" "${CIS_VERSION}"
   WriteRegStr HKLM "${UKEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
   WriteRegStr HKLM "${UKEY}" "InstallLocation" "$INSTDIR"
   IfErrors 0 done

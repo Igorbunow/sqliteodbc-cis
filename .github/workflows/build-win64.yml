@@ -1,0 +1,159 @@
+name: Windows x64 build
+
+on:
+  push:
+    branches: [master, 'release/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Test artifact or draft release (select a matching version tag for release)'
+        type: choice
+        options: [test, release]
+        default: test
+        required: true
+      sqlite_source:
+        description: 'SQLite input (release requires bundled)'
+        type: choice
+        options: [bundled, download]
+        default: bundled
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win64-${{ github.ref }}-${{ inputs.build_type || 'test' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.version.outputs.artifact }}
+      commit: ${{ steps.version.outputs.commit }}
+    env:
+      BUILD_TYPE: ${{ inputs.build_type || 'test' }}
+      SQLITE_SOURCE: ${{ inputs.sqlite_source || 'bundled' }}
+      JOBS: '2'
+      LC_ALL: C
+    steps:
+      - name: Install Debian build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl python3 build-essential \
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select package version and validate release ref
+        id: version
+        run: |
+          set -euo pipefail
+          base=$(cat cis-fork/VERSION)
+          [[ $base =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
+          case "$BUILD_TYPE" in
+            test)
+              if [[ $base == *-* ]]; then
+                version="$base.test.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+              else
+                version="$base-test.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+              fi
+              ;;
+            release)
+              if [[ $GITHUB_EVENT_NAME != workflow_dispatch || $GITHUB_REF != "refs/tags/v$base" || $SQLITE_SOURCE != bundled ]]; then
+                echo 'Release requires manual dispatch on refs/tags/v<cis-fork/VERSION> and bundled SQLite.' >&2
+                exit 1
+              fi
+              version="$base"
+              ;;
+            *) exit 1 ;;
+          esac
+          commit=$(git rev-parse HEAD)
+          artifact="sqliteodbc-cis-win64-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          printf 'version=%s\nartifact=%s\ncommit=%s\n' "$version" "$artifact" "$commit" >> "$GITHUB_OUTPUT"
+          printf 'CIS_BUILD_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Test source preparation and chunked-read harness
+        run: |
+          python3 -m unittest discover -s cis-fork/tests -p test_sqlite_sources.py -v
+          python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
+      - name: Build DLL, CLI and NSIS installer
+        run: |
+          ./build-win64.sh dist/ci-win64
+          cd dist/ci-win64
+          sha256sum -c SHA256SUMS
+      - name: Record provenance
+        env:
+          BUILD_COMMIT: ${{ steps.version.outputs.commit }}
+        run: |
+          {
+            printf 'package=%s\nmode=%s\ncommit=%s\nsqlite_source=%s\nrun=%s/%s/actions/runs/%s\n' \
+              "$CIS_BUILD_VERSION" "$BUILD_TYPE" "$BUILD_COMMIT" "$SQLITE_SOURCE" \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            cat /etc/os-release
+            dpkg-query -W gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
+            python3 -c 'import json; print("sqlite_version=" + json.load(open("cis-fork/packaging/sqlite-source.json"))["version"])'
+          } > dist/ci-win64/build-info.txt
+          (cd dist/ci-win64 && sha256sum build-info.txt >> SHA256SUMS)
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: dist/ci-win64/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload failed build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: win64-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/ci-win64/build.log
+            dist/ci-win64/pe-info.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified build
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: release-assets
+      - name: Create draft only (never overwrite a release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          tag="v$PACKAGE_VERSION"
+          [[ $GITHUB_REF == "refs/tags/$tag" ]]
+          # Resolve the remote tag again; do not publish assets for a moved tag.
+          [[ $(gh api "repos/$GH_REPO/commits/$tag" --jq .sha) == "$BUILD_COMMIT" ]]
+          cd release-assets
+          sha256sum -c SHA256SUMS
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "A release for $tag already exists; refusing to replace its assets." >&2
+            exit 1
+          fi
+          flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
+          if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" "${flags[@]}" \
+            --notes "CI build from $BUILD_COMMIT. Unsigned binaries. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
+            sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
+            SHA256SUMS build-info.txt build.log pe-info.txt license.terms README-upstream.txt README.md
