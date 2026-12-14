@@ -15523,7 +15523,7 @@ drvcolumns(SQLHSTMT stmt,
 		} else if (strcmp(rowp[k], "type") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			char *typename = rowp[m * ncols + k];
-			int sqltype, mm, dd, ir;
+			int sqltype, mm, dd, ir, nosign = 0;
 			char buf[256];
 
 			if (cname[0] &&
@@ -15532,7 +15532,7 @@ drvcolumns(SQLHSTMT stmt,
 			}
 			ir = asize * (roffs + mr);
 			s->rows[ir + 5] = xstrdup(typename);
-			sqltype = mapsqltype(typename, NULL, *s->ov3,
+			sqltype = mapsqltype(typename, &nosign, *s->ov3,
 					     s->nowchar[0], s->dobigint);
 			getmd(typename, sqltype, &mm, &dd);
 #ifdef SQL_LONGVARCHAR
@@ -15557,6 +15557,47 @@ drvcolumns(SQLHSTMT stmt,
 			s->rows[ir + 7] = xstrdup(buf);
 			sprintf(buf, "%d", dd);
 			s->rows[ir + 6] = xstrdup(buf);
+
+                        /* SQLColumns precision is not display size or scale.
+                         * Correct numeric catalog rows without changing the
+                         * result-column conversion or SQL_C_DEFAULT policy. */
+                        {
+                            const char *precision = NULL, *length = NULL;
+                            const char *scale = "0", *radix = "10";
+
+                            switch (sqltype) {
+                            case SQL_TINYINT:
+                                precision = "3"; length = "1"; break;
+                            case SQL_SMALLINT:
+                                precision = "5"; length = "2"; break;
+                            case SQL_INTEGER:
+                                precision = "10"; length = "4"; break;
+#ifdef SQL_BIGINT
+                            case SQL_BIGINT:
+                                /* Werner maps SQL_C_DEFAULT to CHAR here.
+                                 * Keep its legacy transfer length for now. */
+                                precision = nosign ? "20" : "19"; break;
+#endif
+                            case SQL_DOUBLE:
+                                /* NUMERIC is also mapped to DOUBLE. */
+                                precision = "53"; length = "8";
+                                scale = NULL; radix = "2"; break;
+                            default:
+                                break;
+                            }
+                            if (precision) {
+                                xfree(s->rows[ir + 6]);
+                                s->rows[ir + 6] = xstrdup(precision);
+                                if (length) {
+                                    xfree(s->rows[ir + 7]);
+                                    s->rows[ir + 7] = xstrdup(length);
+                                }
+                                xfree(s->rows[ir + 8]);
+                                s->rows[ir + 8] = scale ? xstrdup(scale) : NULL;
+                                xfree(s->rows[ir + 9]);
+                                s->rows[ir + 9] = xstrdup(radix);
+                            }
+                        }
 			++mr;
 		    }
 		}
