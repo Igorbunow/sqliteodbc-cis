@@ -1,6 +1,6 @@
 # Experimental Unicode comparison, LIKE and case conversion (16.0.0)
 
-`CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. Registration is enabled by the fork's static Windows build; the original upstream build is not changed by default.
+`CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins by default. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. Registration is enabled by the fork's static Windows build; the original upstream build is not changed by default.
 
 
 ## Explicit pattern matching
@@ -14,7 +14,7 @@ SELECT cis_like_u16_0('STRASSE', 'Straße');    -- 1
 SELECT 'ЁЖ' LIKE 'ёж';                       -- 0 (unchanged)
 ```
 
-The function is deterministic and direct-only (not allowed inside schema expressions such as views, triggers or expression indexes). It does not replace `LIKE` and does not use SQLite's native LIKE index optimization. Matching uses bounded iterative backtracking, allocating only for the pattern, not the input text. It honors the connection's `SQLITE_LIMIT_LIKE_PATTERN_LENGTH` in UTF-8 bytes and returns an explicit SQL error if the pattern is too long or a match exceeds 10,000,000 iterations. This is an engineering work limit, not a time guarantee. Do not silently convert limit failures to false. The implementation shares the pinned folding table and decoder with the collation.
+The function is deterministic and direct-only (not allowed inside schema expressions such as views, triggers or expression indexes). It does not replace `LIKE` by default and does not use SQLite's native LIKE index optimization. Matching uses bounded iterative backtracking, allocating only for the pattern, not the input text. It honors the connection's `SQLITE_LIMIT_LIKE_PATTERN_LENGTH` in UTF-8 bytes and returns an explicit SQL error if the pattern is too long or a match exceeds 10,000,000 iterations. This is an engineering work limit, not a time guarantee. Do not silently convert limit failures to false. The implementation shares the pinned folding table and decoder with the collation.
 
 ## Explicit case conversion
 
@@ -26,7 +26,7 @@ SELECT cis_lower_u16_0('ΟΣ');          -- ος
 SELECT cis_casefold_u16_0('ΟΣ');       -- οσ
 ```
 
-All three functions are deterministic and direct-only, return NULL for NULL, convert other SQL values to text, preserve embedded NUL and reject malformed UTF-8 with an SQL error. Output is assembled with SQLite's length-limited string builder, including expansions. Lower/upper implement default full Unicode case mappings (UnicodeData plus unconditional SpecialCasing); lowercase also implements Final_Sigma on the original input, using the Cased and Case_Ignorable properties. Turkish, Azeri and Lithuanian locale tailoring is intentionally excluded. Case folding uses the existing C/F mappings; it is not synonymous with lowercasing. No normalization or accent removal is performed. Standard LOWER/UPPER, LIKE and collations are unchanged. Do not use these direct-only functions in generated columns, schema expressions or expression indexes.
+All three functions are deterministic and direct-only, return NULL for NULL, convert other SQL values to text, preserve embedded NUL and reject malformed UTF-8 with an SQL error. Output is assembled with SQLite's length-limited string builder, including expansions. Lower/upper implement default full Unicode case mappings (UnicodeData plus unconditional SpecialCasing); lowercase also implements Final_Sigma on the original input, using the Cased and Case_Ignorable properties. Turkish, Azeri and Lithuanian locale tailoring is intentionally excluded. Case folding uses the existing C/F mappings; it is not synonymous with lowercasing. No normalization or accent removal is performed. Standard LOWER/UPPER, LIKE and collations are unchanged by default. Do not use these direct-only functions in generated columns, schema expressions or expression indexes.
 
 The mapping generator validates SHA256 of the four byte-exact files in `ucd-16.0.0/` and derives case properties from the general categories, Other_Uppercase/Other_Lowercase and Word_Break rules. The local source is TeX Live's Unicode 16.0 data (not independently downloaded or verified against the official UCD archive). Upstream reference: https://www.unicode.org/Public/16.0.0/ucd/ and https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/ . See `UNICODE-LICENSE.txt`. Original copyright notices are retained. `python3 cis-fork/unicode/generate-case-mapping.py --check` verifies the generated header; no network access or host Unicode version is required for generation.
 
@@ -63,3 +63,23 @@ py -3-64 -X utf8 test_unicode_cli.py --cli "C:\Program Files\SQLiteODBC-CIS\sqli
 ```
 
 Both hashes must come from the same verified artifact. The test uses disposable databases, verifies named functions and unchanged built-ins, reopens databases, checks UNIQUE and integrity, and optionally queries and updates a CLI-created index through the installed ODBC DLL. The native test does not substitute for Windows execution. Other SQLite tools still need the exact versioned collation before writing indexed data.
+
+## Read-only DSN search preview (alpha.5)
+
+The Windows static build adds `UnicodeSearch` (0 by default) to DSN configuration. It is read from the named DSN at connection time for SQLConnect and SQLDriverConnect, not from an incoming connection string. CLI registration remains unchanged. In preview mode ordinary `LIKE` (two and three arguments), `lower` and `upper` use the same implementation as the explicit Unicode 16.0 functions. The aliases are direct-only and deliberately not registered as deterministic; `NOCASE` and `BINARY` retain their original semantics. No normalization or locale tailoring is added. SQLite's built-in LIKE index optimization is not available with the overridden operator.
+
+This is a **read-only research mode for isolated database copies**, not production-ready Unicode search. The driver opens the database with `SQLITE_OPEN_READONLY`, rejects LoadExt/AttachAs/JournalMode, and installs an authorizer allowing reads, transactions, functions (excluding extension loading and blob import/export), and a short list of read-oriented catalog PRAGMAs. All other SQL authorization requests are denied, including creation of temporary tables, DDL, ATTACH and mutable PRAGMAs. Do not rely on this as a general security sandbox. At connection time a conservative scan of main.sqlite_master.sql (ASCII case-insensitive substrings) rejects any occurrence of `like`, `lower` or `upper`; this intentionally includes false positives. It is not a complete SQL parser or a schema migration mechanism. Do not allow other clients to change the schema during preview. Existing databases with dependent schema objects must not be opened in this mode. The driver reports read-only access while preview is active; normal upstream access-mode behavior is unchanged. Test Connection is still a simple database readability check, not a check of this mode.
+
+Native tests (including five new preview groups):
+
+```sh
+python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
+```
+
+Windows x64 (copy `test_windows_unicode_preview.py` and `test_windows_odbc.py` to an ASCII directory):
+
+```cmd
+py -3-64 -X utf8 test_windows_unicode_preview.py --expected-dll-sha256 <DLL_SHA256>
+```
+
+The Windows test creates temporary DSNs and fixtures, tests OFF/ON/OFF isolation and DSN precedence, metadata, literal/parameter matching, read-only checks, refusal of incompatible settings/schema, and restoration of ordinary behavior. GUI configuration and real CIS Explorer SQL are separate manual tests. If OrCAD requires writable temporary tables, capture that trace rather than relaxing the guard blindly.

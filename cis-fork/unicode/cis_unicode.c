@@ -402,12 +402,95 @@ cis_unicode_register(sqlite3 *db)
                                     NULL, cis_upper, NULL, NULL);
 }
 
+/* Experimental read-only aliases. Do not change built-in collations or allow
+ * persistent schema expressions to acquire different comparison semantics. */
+static int
+cis_preview_authorizer(void *unused, int action, const char *a,
+                       const char *b, const char *db, const char *source)
+{
+    (void)unused; (void)db; (void)source;
+    switch (action) {
+    case SQLITE_SELECT:
+    case SQLITE_READ:
+    case SQLITE_TRANSACTION:
+    case SQLITE_SAVEPOINT:
+    case SQLITE_RECURSIVE:
+        return SQLITE_OK;
+    case SQLITE_FUNCTION:
+        if (b && (sqlite3_stricmp(b, "load_extension") == 0 ||
+                  sqlite3_stricmp(b, "blob_import") == 0 ||
+                  sqlite3_stricmp(b, "blob_export") == 0)) return SQLITE_DENY;
+        return SQLITE_OK;
+    case SQLITE_PRAGMA:
+        /* Catalog queries issued by the ODBC driver. No writable PRAGMAs. */
+        if (a && (sqlite3_stricmp(a, "table_info") == 0 ||
+                  sqlite3_stricmp(a, "table_xinfo") == 0 ||
+                  sqlite3_stricmp(a, "index_list") == 0 ||
+                  sqlite3_stricmp(a, "index_info") == 0 ||
+                  sqlite3_stricmp(a, "index_xinfo") == 0 ||
+                  sqlite3_stricmp(a, "foreign_key_list") == 0 ||
+                  sqlite3_stricmp(a, "integrity_check") == 0 ||
+                  sqlite3_stricmp(a, "quick_check") == 0 ||
+                  (!b && sqlite3_stricmp(a, "database_list") == 0))) return SQLITE_OK;
+        return SQLITE_DENY;
+    default:
+        return SQLITE_DENY;
+    }
+}
+
+int
+cis_unicode_preview(sqlite3 *db)
+{
+    sqlite3_stmt *st = NULL;
+    int rc;
+    /* This is a deliberately conservative scan, not a SQL parser. Reject
+     * even names/comments mentioning these words. Run before overriding
+     * functions, on a fresh connection with no attached databases. */
+    if (sqlite3_db_readonly(db, "main") != 1) return SQLITE_READONLY;
+    rc = sqlite3_prepare_v2(db,
+        "SELECT 1 FROM main.sqlite_master WHERE sql IS NOT NULL AND "
+        "(instr(lower(sql),'like') OR instr(lower(sql),'lower') OR "
+        "instr(lower(sql),'upper')) LIMIT 1", -1, &st, NULL);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_step(st);
+        rc = rc == SQLITE_ROW ? SQLITE_AUTH : rc == SQLITE_DONE ? SQLITE_OK : rc;
+    }
+    sqlite3_finalize(st);
+    if (rc != SQLITE_OK) return rc;
+    /* Non-deterministic registration also prevents expression-index matching
+     * and creation with these aliases. Explicit versioned functions retain
+     * their original flags. */
+    rc = sqlite3_create_function(db, "like", 2, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                 NULL, cis_like, NULL, NULL);
+    if (rc == SQLITE_OK)
+        rc = sqlite3_create_function(db, "like", 3, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                     NULL, cis_like, NULL, NULL);
+    if (rc == SQLITE_OK)
+        rc = sqlite3_create_function(db, "lower", 1, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                     NULL, cis_lower, NULL, NULL);
+    if (rc == SQLITE_OK)
+        rc = sqlite3_create_function(db, "upper", 1, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                     NULL, cis_upper, NULL, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_set_authorizer(db, cis_preview_authorizer, NULL);
+    return rc;
+}
+
 #ifdef CIS_UNICODE_EXTENSION
 int
 sqlite3_extension_init(sqlite3 *db, char **error, const sqlite3_api_routines *api)
 {
     (void)error;
     SQLITE_EXTENSION_INIT2(api);
+    #ifdef CIS_UNICODE_PREVIEW_TEST
+    {
+        int rc = cis_unicode_register(db);
+        if (rc == SQLITE_OK) rc = cis_unicode_preview(db);
+        if (rc != SQLITE_OK && error)
+            *error = sqlite3_mprintf("Unicode preview refused (%d)", rc);
+        return rc;
+    }
+#else
     return cis_unicode_register(db);
+#endif
 }
 #endif

@@ -137,6 +137,7 @@ typedef struct dbc {
     int curtype;		/**< Default cursor type */
     int step_enable;		/**< True for sqlite_compile/step/finalize */
     int trans_disable;		/**< True for no transaction support */
+    int unicode_search;        /**< Read-only Unicode search preview */
     int oemcp;			/**< True for Win32 OEM CP translation */
     int jdconv;			/**< True for julian day conversion */
     int ilike;			/**< True for ILIKE fixup */

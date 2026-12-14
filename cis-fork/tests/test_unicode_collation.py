@@ -257,5 +257,88 @@ class UnicodeCollationTest(unittest.TestCase):
                 self.db.execute(f'SELECT * FROM v_{mode}').fetchone()
         self.test_standard_semantics_unchanged()
 
+class UnicodePreviewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.lib = Path(cls.tmp.name) / 'cis_preview.so'
+        subprocess.run(['cc', '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror',
+                        '-shared', '-fPIC', '-DCIS_UNICODE_EXTENSION',
+                        '-DCIS_UNICODE_PREVIEW_TEST',
+                        '-I'+str(ROOT/'third_party/sqlite'), str(SRC/'cis_unicode.c'),
+                        '-o', str(cls.lib)], check=True)
+
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory(dir=self.tmp.name)
+        self.addCleanup(self.work.cleanup)
+        self.path = Path(self.work.name)/'preview.db'
+        db = sqlite3.connect(self.path)
+        try:
+            db.executescript("CREATE TABLE t(v TEXT); INSERT INTO t VALUES('ЁЖ'),('Straße');")
+        finally:
+            db.close()
+
+    def open_preview(self, readonly=True):
+        db = sqlite3.connect(self.path.as_uri()+('?mode=ro' if readonly else '?mode=rw'), uri=True)
+        try:
+            db.enable_load_extension(True)
+            db.load_extension(str(self.lib))
+            db.enable_load_extension(False)
+        except Exception:
+            db.close()
+            raise
+        self.addCleanup(db.close)
+        return db
+
+    def test_aliases_and_named_collation(self):
+        db = self.open_preview()
+        self.assertEqual(db.execute("SELECT v FROM t WHERE v LIKE ?", ('ёж',)).fetchall(), [('ЁЖ',)])
+        self.assertEqual(db.execute("SELECT 'a%b' LIKE 'A!%B' ESCAPE '!', 'Straße' LIKE 'STRASSE', lower('ΟΣ'), upper('ß'), 'Ё'='ё' COLLATE NOCASE, 'Ё'='ё' COLLATE CIS_NOCASE_U16_0").fetchone(), (1,1,'ος','SS',0,1))
+        self.assertEqual(db.execute("SELECT cis_casefold_u16_0('Straße')").fetchone(), ('strasse',))
+        self.assertEqual(db.execute("SELECT NULL LIKE '%'").fetchone(), (None,))
+
+    def test_connection_isolation_and_metadata(self):
+        preview = self.open_preview()
+        normal = sqlite3.connect(self.path)
+        self.addCleanup(normal.close)
+        self.assertEqual(normal.execute("SELECT 'Ё' LIKE 'ё', lower('Ё'), upper('ё')").fetchone(), (0,'Ё','ё'))
+        self.assertEqual(preview.execute("PRAGMA table_info(t)").fetchone()[1], 'v')
+        self.assertEqual(preview.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+        normal.execute("INSERT INTO t VALUES('normal')")
+        normal.commit()
+
+    def test_reject_writable_open(self):
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'Unicode preview refused'):
+            self.open_preview(False)
+
+    def test_reject_schema_dependencies(self):
+        for schema in ("CREATE INDEX expr ON t(lower(v))", "CREATE INDEX partial_idx ON t(v) WHERE v LIKE 'a%'", "CREATE VIEW v AS SELECT upper(v) FROM t", "CREATE TABLE lower_named(x)"):
+            with self.subTest(schema=schema):
+                db = sqlite3.connect(self.path)
+                try:
+                    db.execute(schema)
+                    db.commit()
+                finally:
+                    db.close()
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'Unicode preview refused'):
+                    self.open_preview()
+                db = sqlite3.connect(self.path)
+                try:
+                    kind, name = schema.split()[1:3]
+                    db.execute(f'DROP {kind} {name.split("(")[0]}')
+                    db.commit()
+                finally:
+                    db.close()
+
+    def test_reject_mutating_operations(self):
+        db = self.open_preview()
+        for sql in ("INSERT INTO t VALUES('x')", "DELETE FROM t", "CREATE TEMP TABLE x(a)", "ATTACH ':memory:' AS other", "PRAGMA case_sensitive_like=1", "PRAGMA writable_schema=ON", "SELECT load_extension('missing')"):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.DatabaseError):
+                db.execute(sql)
+        self.assertEqual(db.execute('SELECT count(*) FROM t').fetchone(), (2,))
+        self.assertEqual(db.execute("SELECT 'Ё' LIKE 'ё'").fetchone(), (1,))
+
+
 if __name__ == '__main__':
     unittest.main()

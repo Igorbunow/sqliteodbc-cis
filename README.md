@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.4 experimental Unicode CLI integration; SQLite 3.55.0.** The RC2 tag is the previous release baseline (62 Windows ODBC groups passed on the local RC2 DLL; 16 Linux harness tests passed). Alpha.1 passed 8 native Unicode groups and all 4 Windows connection routes. Alpha.2 passed 15 native Unicode groups and all 4 Windows connection routes; alpha.3 passed 21 native Unicode groups and all 4 Windows connection routes; alpha.4 requires CLI acceptance. It is not a stable release.
+Status: **0.2.0-alpha.5 experimental read-only Unicode search preview; SQLite 3.55.0.** The RC2 tag is the previous release baseline (62 Windows ODBC groups passed on the local RC2 DLL; 16 Linux harness tests passed). Alpha.1 passed 8 native Unicode groups and all 4 Windows connection routes. Alpha.2 passed 15 native Unicode groups and all 4 Windows connection routes; alpha.3 passed 21 native Unicode groups and all 4 Windows connection routes; alpha.4 passed 4 native CLI groups and 5 Windows CLI/ODBC groups; alpha.5 requires preview acceptance. It is not a stable release.
 
 ## Why this fork exists
 
@@ -12,7 +12,7 @@ OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. Wit
 
 ## Experimental Unicode comparison
 
-The Windows x64 CIS build registers `CIS_NOCASE_U16_0` on each ODBC database connection. It uses Unicode 16.0.0 default full case folding, independent of the Windows locale. The original `BINARY`, `NOCASE`, `LIKE`, `LOWER` and `UPPER` are not replaced. Example:
+The Windows x64 CIS build registers `CIS_NOCASE_U16_0` on each ODBC database connection. It uses Unicode 16.0.0 default full case folding, independent of the Windows locale. The original `BINARY`, `NOCASE`, `LIKE`, `LOWER` and `UPPER` are not replaced by default. Example:
 
 ```sql
 SELECT 'Резистор' = 'резистор' COLLATE CIS_NOCASE_U16_0;
@@ -21,7 +21,13 @@ SELECT 'ЁЖ' = 'ёж' COLLATE CIS_NOCASE_U16_0;
 -- 1
 ```
 
-This is caseless code-point ordering, not linguistic sorting or Unicode normalization. For pattern matching use the explicit function `cis_like_u16_0(pattern, value[, escape])`, e.g. `SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ');` (returns 1). The ordinary `LIKE` operator is unchanged. `%` matches zero or more original Unicode scalars; `_` matches one. Literal runs use full folding, without splitting a source scalar at a wildcard boundary. See the Unicode README for limits and precise semantics. The explicit functions `cis_casefold_u16_0(text)`, `cis_lower_u16_0(text)` and `cis_upper_u16_0(text)` perform full locale-independent Unicode 16.0 case conversion. They preserve embedded NUL, return NULL for NULL and reject malformed UTF-8. Lowercase includes contextual Greek final sigma; no locale-specific tailoring or normalization. The standard built-ins remain unchanged. The bundled SQLite CLI now registers the same collation and explicit functions for every database connection, without loading an external extension. Do not persist custom indexes or schema declarations in a shared production database until all writing clients support the same versioned collation. Explicit query use on test copies is recommended. The Unicode data license is distributed as `UNICODE-LICENSE.txt`. See `cis-fork/unicode/README.md` in the source tree for provenance and test commands.
+This is caseless code-point ordering, not linguistic sorting or Unicode normalization. For pattern matching use the explicit function `cis_like_u16_0(pattern, value[, escape])`, e.g. `SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ');` (returns 1). The ordinary `LIKE` operator is unchanged by default. `%` matches zero or more original Unicode scalars; `_` matches one. Literal runs use full folding, without splitting a source scalar at a wildcard boundary. See the Unicode README for limits and precise semantics. The explicit functions `cis_casefold_u16_0(text)`, `cis_lower_u16_0(text)` and `cis_upper_u16_0(text)` perform full locale-independent Unicode 16.0 case conversion. They preserve embedded NUL, return NULL for NULL and reject malformed UTF-8. Lowercase includes contextual Greek final sigma; no locale-specific tailoring or normalization. The standard built-ins remain unchanged by default. The bundled SQLite CLI now registers the same collation and explicit functions for every database connection, without loading an external extension. Do not persist custom indexes or schema declarations in a shared production database until all writing clients support the same versioned collation. Explicit query use on test copies is recommended. The Unicode data license is distributed as `UNICODE-LICENSE.txt`. See `cis-fork/unicode/README.md` in the source tree for provenance and test commands.
+
+### DSN Unicode search preview (alpha.5)
+
+Enable **Unicode search preview (read-only)** in the Windows DSN dialog (`UnicodeSearch=1` in the DSN registry key). It is off by default and applies only to named DSNs. The DSN value is read again at each connection; a connection-string `UnicodeSearch` value does not override it. Reconnect after changing this option. This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries, without overriding NOCASE or BINARY. Explicit versioned functions remain available in both modes; CLI behavior is unchanged.
+
+**For testing only, on an isolated copy of a database.** The driver opens the main database read-only, rejects nonempty LoadExt, AttachAs and JournalMode, and blocks writes, DDL (including temporary tables), ATTACH and mutable PRAGMAs. A conservative scan of stored schema SQL rejects any occurrence of `like`, `lower` or `upper` (including unrelated names/comments). Do not use a database whose schema other processes can change while this mode is active. This is not a general ODBC read-only security feature or an automatic migration of expression indexes. Clients that need temporary tables or writes can fail in preview mode. Test Connection still checks only database readability, not preview compatibility. The regular read/write path is unchanged; disable the option and reconnect to restore upstream behavior. See `cis-fork/unicode/README.md` for details and focused tests.
 
 ## Windows configuration
 

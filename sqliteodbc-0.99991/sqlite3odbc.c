@@ -33,6 +33,7 @@
 
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
+extern int cis_unicode_preview(sqlite3 *db);
 #endif
 
 #if (defined(_WIN32) || defined(_WIN64)) && \
@@ -4014,6 +4015,9 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     if (d->nocreat) {
 	flags &= ~ SQLITE_OPEN_CREATE;
     }
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+    if (d->unicode_search) flags = SQLITE_OPEN_READONLY;
+#endif
 #if defined(_WIN32) || defined(_WIN64)
     if (!isu) {
 	char expname[SQL_MAX_MESSAGE_LENGTH * 2];
@@ -4196,6 +4200,17 @@ connfail:
 			    d, blob_import, 0, 0);
     sqlite3_create_function(d->sqlite, "blob_export", 2, SQLITE_UTF8,
 			    d, blob_export, 0, 0);
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+    if (d->unicode_search) {
+        rc = cis_unicode_preview(d->sqlite);
+        if (rc != SQLITE_OK) {
+            setstatd(d, rc, "Unicode search preview refused: requires a read-only database without LIKE/LOWER/UPPER schema dependencies", (*d->ov3) ? "HY000" : "S1000");
+            sqlite3_close(d->sqlite);
+            d->sqlite = NULL;
+            return SQL_ERROR;
+        }
+    }
+#endif
     return SQL_SUCCESS;
 }
 
@@ -11355,7 +11370,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #endif
     case SQL_DATA_SOURCE_READ_ONLY:
-	strmak(val, "N", valMax, valLen);
+	strmak(val, d->sqlite && d->unicode_search ? "Y" : "N", valMax, valLen);
 	break;
 #ifdef SQL_OJ_CAPABILITIES
     case SQL_OJ_CAPABILITIES:
@@ -12240,7 +12255,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_ACCESS_MODE:
-	*((SQLINTEGER *) val) = SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) val) = d->sqlite && d->unicode_search ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_AUTOCOMMIT:
@@ -12464,6 +12479,10 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_ACCESS_MODE:
+        if (d->sqlite && d->unicode_search && val == (SQLPOINTER) SQL_MODE_READ_ONLY) break;
+        setstatd(d, -1, "option value changed", "01S02");
+        return SQL_SUCCESS_WITH_INFO;
     case SQL_AUTOCOMMIT:
 	d->autocommit = val == (SQLPOINTER) SQL_AUTOCOMMIT_ON;
 	if (d->autocommit && d->intrans) {
@@ -12555,7 +12574,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     }
     switch (opt) {
     case SQL_ACCESS_MODE:
-	*((SQLINTEGER *) param) = SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) param) = d->sqlite && d->unicode_search ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	break;
     case SQL_AUTOCOMMIT:
 	*((SQLINTEGER *) param) =
@@ -12692,6 +12711,10 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLUINTEGER param)
     }
     d = (DBC *) dbc;
     switch (opt) {
+    case SQL_ACCESS_MODE:
+        if (d->sqlite && d->unicode_search && param == SQL_MODE_READ_ONLY) break;
+        setstatd(d, -1, "option value changed", "01S02");
+        return SQL_SUCCESS_WITH_INFO;
     case SQL_AUTOCOMMIT:
 	d->autocommit = param == SQL_AUTOCOMMIT_ON;
 	if (d->autocommit && d->intrans) {
@@ -12953,6 +12976,18 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "ilike", "",
 			       ilflag, sizeof (ilflag), ODBC_INI);
 #endif
+    d->unicode_search = 0;
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD) && !defined(WITHOUT_DRIVERMGR) && (defined(_WIN32) || defined(_WIN64))
+    {
+        char mode[32];
+        SQLGetPrivateProfileString(buf, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
+        d->unicode_search = getbool(mode);
+    }
+    if (d->unicode_search && (loadext[0] || attas[0] || jmode[0])) {
+        setstatd(d, -1, "Unicode search preview does not support LoadExt, AttachAs or JournalMode", (*d->ov3) ? "HY000" : "S1000");
+        return SQL_ERROR;
+    }
+#endif
     tracef[0] = '\0';
 #ifdef WITHOUT_DRIVERMGR
     getdsnattr(buf, "tracefile", tracef, sizeof (tracef));
@@ -12983,7 +13018,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     }
     ret = dbopen(d, dbname, isu, (char *) dsn, sflag, spflag, ntflag,
 		  jmode, busy);
-    if (ret == SQL_SUCCESS) {
+    if (ret == SQL_SUCCESS && !d->unicode_search) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -19250,7 +19285,8 @@ done:
 #define KEY_ATTAS	       19
 #define KEY_ILIKE	       20
 #define KEY_FORCEOEMCP	       21
-#define NUMOFKEYS	       22
+#define KEY_UNICODESEARCH      22
+#define NUMOFKEYS	       23
 
 typedef struct {
     BOOL supplied;
@@ -19288,6 +19324,7 @@ static struct {
     { "FKSupport", KEY_FKSUPPORT },
     { "OEMCP", KEY_OEMCP },
     { "ForceOEMCP", KEY_FORCEOEMCP },
+    { "UnicodeSearch", KEY_UNICODESEARCH },
     { "BigInt", KEY_BIGINT },
     { "PWD", KEY_PASSWD },
     { "JDConv", KEY_JDCONV },
@@ -19364,7 +19401,7 @@ WriteEncodingOption(HWND parent, const char *dsn, const char *key,
     }
     if (parent) {
         MessageBoxA(parent,
-                    "Could not save and verify the encoding setting in the DSN. "
+                    "Could not save and verify the setting in the DSN. "
                     "Check the DSN scope and permissions.",
                     "SQLite3 ODBC Setup", MB_ICONEXCLAMATION | MB_OK);
     }
@@ -19455,6 +19492,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_FORCEOEMCP].supplied) &&
         !WriteEncodingOption(parent, dsn, "ForceOEMCP",
                              setupdlg->attr[KEY_FORCEOEMCP].attr)) {
+        return FALSE;
+    }
+    if ((parent || setupdlg->attr[KEY_UNICODESEARCH].supplied) &&
+        !WriteEncodingOption(parent, dsn, "UnicodeSearch",
+                             setupdlg->attr[KEY_UNICODESEARCH].attr)) {
         return FALSE;
     }
     if (parent || setupdlg->attr[KEY_LOADEXT].supplied) {
@@ -19581,6 +19623,12 @@ GetAttributes(SETUPDLG *setupdlg)
 				   setupdlg->attr[KEY_FORCEOEMCP].attr,
 				   sizeof (setupdlg->attr[KEY_FORCEOEMCP].attr),
 				   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_UNICODESEARCH].supplied) {
+        SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0",
+                                   setupdlg->attr[KEY_UNICODESEARCH].attr,
+                                   sizeof (setupdlg->attr[KEY_UNICODESEARCH].attr),
+                                   ODBC_INI);
     }
     if (!setupdlg->attr[KEY_LOADEXT].supplied) {
 	SQLGetPrivateProfileString(dsn, "LoadExt", "",
@@ -19814,6 +19862,12 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_FORCEOEMCP,
 		       getbool(setupdlg->attr[KEY_FORCEOEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_UNICODESEARCH,
+                       getbool(setupdlg->attr[KEY_UNICODESEARCH].attr) ?
+                       BST_CHECKED : BST_UNCHECKED);
+#if !defined(CIS_UNICODE) || defined(SQLITE_DYNLOAD)
+        EnableWindow(GetDlgItem(hdlg, IDC_UNICODESEARCH), FALSE);
+#endif
 	CheckDlgButton(hdlg, IDC_BIGINT,
 		       getbool(setupdlg->attr[KEY_BIGINT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -19915,6 +19969,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_FORCEOEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_FORCEOEMCP) == BST_CHECKED) ?
 		   "1" : "0");
+            strcpy(setupdlg->attr[KEY_UNICODESEARCH].attr,
+                   (IsDlgButtonChecked(hdlg, IDC_UNICODESEARCH) == BST_CHECKED) ?
+                   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_BIGINT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_BIGINT) == BST_CHECKED) ?
 		   "1" : "0");
@@ -20241,6 +20298,21 @@ retry:
             strcpy(setupdlg->attr[KEY_OEMCP].attr, "1");
         }
     }
+    d->unicode_search = 0;
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+    if (dsn[0] && !defaultdsn) {
+        char mode[32];
+        SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
+        d->unicode_search = getbool(mode);
+    }
+    if (d->unicode_search && (setupdlg->attr[KEY_LOADEXT].attr[0] ||
+                              setupdlg->attr[KEY_ATTAS].attr[0] ||
+                              setupdlg->attr[KEY_JMODE].attr[0])) {
+        setstatd(d, -1, "Unicode search preview does not support LoadExt, AttachAs or JournalMode", (*d->ov3) ? "HY000" : "S1000");
+        xfree(setupdlg);
+        return SQL_ERROR;
+    }
+#endif
     if (connOut || connOutLen) {
 	char buf[SQL_MAX_MESSAGE_LENGTH * 8];
 	int len, count;
@@ -20328,7 +20400,7 @@ retry:
     }
     memset(setupdlg->attr[KEY_PASSWD].attr, 0,
 	   sizeof (setupdlg->attr[KEY_PASSWD].attr));
-    if (ret == SQL_SUCCESS) {
+    if (ret == SQL_SUCCESS && !d->unicode_search) {
 	dbloadext(d, setupdlg->attr[KEY_LOADEXT].attr);
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);
     }
