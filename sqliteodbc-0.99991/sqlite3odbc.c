@@ -2605,6 +2605,46 @@ errout:
 			break;
 		    }
 		}
+		if (!*q) {
+		    continue;
+		}
+	    }
+	    break;
+	case '/':
+	    if (!inq && q[1] == '*') {
+		*p++ = *q++;
+		*p++ = *q++;
+		while (*q && !(q[0] == '*' && q[1] == '/')) {
+		    *p++ = *q++;
+		}
+		if (!*q) {
+		    continue;
+		}
+		*p++ = *q++;
+	    }
+	    *p++ = *q;
+	    break;
+	case '[':
+	case '`':
+	    if (!inq) {
+		char close = (*q == '[') ? ']' : '`';
+
+		*p++ = *q++;
+		while (*q) {
+		    *p++ = *q;
+		    if (*q == close) {
+			if (close != '`' || q[1] != close) {
+			    break;
+			}
+			*p++ = *++q;
+		    }
+		    ++q;
+		}
+		if (!*q) {
+		    continue;
+		}
+	    } else {
+		*p++ = *q;
 	    }
 	    break;
 	case '?':
@@ -2647,6 +2687,54 @@ errout:
 
 		while (*end && ISSPACE(*end)) {
 		    ++end;
+		}
+		/* Unlike {fn ...}, LIKE's escape keyword is SQL syntax. */
+		if (strncasecmp(end, "escape", 6) == 0 &&
+		    (ISSPACE(end[6]) || end[6] == '\'' ||
+		     end[6] == '}' || end[6] == '\0')) {
+		    char *literal, *after;
+
+		    end += 6;
+		    while (*end && ISSPACE(*end)) {
+			++end;
+		    }
+		    literal = end;
+		    if (*end != '\'') {
+			goto escape_error;
+		    }
+		    ++end;
+		    while (*end) {
+			if (*end == '\'') {
+			    if (end[1] != '\'') {
+				break;
+			    }
+			    ++end;
+			}
+			++end;
+		    }
+		    if (!*end) {
+			goto escape_error;
+		    }
+		    after = end + 1;
+		    while (*after && ISSPACE(*after)) {
+			++after;
+		    }
+		    if (*after != '}') {
+			goto escape_error;
+		    }
+		    memcpy(p, " ESCAPE ", 8);
+		    p += 8;
+		    while (literal <= end) {
+			*p++ = *literal++;
+		    }
+		    q = after;
+		    break;
+	escape_error:
+		    freep(&out);
+		    if (errmsg) {
+			*errmsg = "invalid ODBC LIKE escape clause";
+		    }
+		    goto errout;
 		}
 		if (*end != 'd' && *end != 'D' &&
 		    *end != 't' && *end != 'T') {
@@ -11345,6 +11433,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_COLUMN_ALIAS:
     case SQL_NEED_LONG_DATA_LEN:
     case SQL_OUTER_JOINS:
+    case SQL_LIKE_ESCAPE_CLAUSE:
 	strmak(val, "Y", valMax, valLen);
 	break;
     case SQL_ROW_UPDATES:
@@ -11352,7 +11441,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_PROCEDURES:
     case SQL_EXPRESSIONS_IN_ORDERBY:
     case SQL_ODBC_SQL_OPT_IEF:
-    case SQL_LIKE_ESCAPE_CLAUSE:
     case SQL_ORDER_BY_COLUMNS_IN_SELECT:
     case SQL_ACCESSIBLE_TABLES:
     case SQL_MULT_RESULT_SETS:

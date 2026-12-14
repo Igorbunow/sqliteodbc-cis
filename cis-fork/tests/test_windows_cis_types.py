@@ -235,13 +235,100 @@ def numeric(o,h,db):
                 o.value(h,f"SELECT {ident(column)} FROM EdgeTypes WHERE PartNumber='{part}'",expected,ctype,bound)
 
 
+def odbc_like_escape(o, h, mode, standard=False):
+    dm = C.WinDLL('odbc32.dll')
+    numparams = dm.SQLNumParams
+    numparams.restype = S
+    numparams.argtypes = (P, C.POINTER(S))
+    b = C.create_unicode_buffer(16) if mode == 'W' else C.create_string_buffer(16)
+    n = S()
+    o.ok(o.info[mode](h, 113, b, C.sizeof(b), C.byref(n)), 2, h, 'SQLGetInfo'+mode)
+    require(b.value == ('Y' if mode == 'W' else b'Y'), 'LIKE escape must be advertised')
+    cases = (
+        ("SELECT 'a%b' LIKE 'a!%b' {escape '!'}", '1'),
+        ("SELECT 'axb' LIKE 'a!%b' {EsCaPe '!'}", '0'),
+        ("SELECT 'a_b' LIKE 'a!_b' { escape '!' }", '1'),
+        ("SELECT 'a!b' LIKE 'a!!b' {escape '!'}", '1'),
+        ("SELECT 'a%b' LIKE 'a\\%b' {escape '\\'}", '1'),
+        ("SELECT 'a%b' LIKE 'a''%b' {escape ''''}", '1'),
+        ("SELECT 'a%b' LIKE 'a}%b' {escape '}'}", '1'),
+        ("SELECT 'a%b' LIKE 'a{%b' {escape '{'}", '1'),
+        ("SELECT 'a%b' LIKE 'aЖ%b' {escape 'Ж'}", '1'),
+        ("SELECT 'a%b' NOT LIKE 'a!%b' {escape '!'}", '0'),
+        ("SELECT 'a%b' LIKE 'a!%b' ESCAPE '!'", '1'),
+        ("SELECT '{escape ''!''}'", "{escape '!'}"),
+        ("SELECT 1 /* {escape '!'} ? ; */", '1'),
+        ("SELECT 1 AS [a{escape '!'}?;]", '1'),
+        ("SELECT 1 AS `a{escape '!'}?;`", '1'),
+        ("SELECT 1 -- {escape '!'} ?", '1'),
+        ("SELECT 'a%b' LIKE 'a!%b' {escape '!'} AND 'c_d' LIKE 'c!_d' {escape '!'}", '1'),
+        ('SELECT {fn ABS(-2)}', '2'),
+        ("SELECT {d '2026-12-14'}", '2026-12-14'),
+        ("SELECT 'abc' LIKE 'a%'", '1'),
+        ("SELECT NULL LIKE 'a!%' {escape '!'}", None),
+        ("SELECT 'ЁЖ 50%_тест' LIKE 'ёж 50!%!_%' {escape '!'}", '1'),
+        ("SELECT 'ЁЖ 50XAтест' LIKE 'ёж 50!%!_%' {escape '!'}", '0'),
+        ("SELECT PartNumber FROM EdgeText WHERE Text64 LIKE '%50!%!_%' {escape '!'}", 'CIS-E-005'),
+    )
+    if standard:
+        # In the ordinary OEMCP=0 profile use ASCII for the A input API;
+        # the W API still exercises Unicode literals without ANSI conversion.
+        cases = tuple((sql, '0' if "ЁЖ 50%_тест" in sql else expected)
+                      for sql, expected in cases
+                      if mode == 'W' or sql.isascii())
+        cases += (("SELECT 'A' = 'a' COLLATE NOCASE", '1'),
+                  ("SELECT 'A' = 'a' COLLATE BINARY", '0'))
+        if mode == 'W':
+            cases += (("SELECT 'Ё' = 'ё' COLLATE NOCASE", '0'),
+                      ("SELECT 'Ё' LIKE 'ё'", '0'),
+                      ("SELECT lower('Ё') = 'Ё'", '1'))
+    for sql, expected in cases:
+        raw = None if expected is None else expected.encode('cp1251')
+        for prepared in (False, True):
+            with o.handle(3, h) as st:
+                if prepared:
+                    o.ok(o.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'SQLPrepare '+sql)
+                    count = S(-1)
+                    o.ok(numparams(st, C.byref(count)), 3, st, 'SQLNumParams')
+                    require(count.value == 0, 'spurious parameter marker: '+sql)
+                    o.ok(o.execute(st), 3, st, 'SQLExecute '+sql)
+                else:
+                    o.exec(st, sql, mode)
+                o.data(st, 1, 1, raw)
+                require(o.fetch(st) == 100, 'expected EOF: '+sql)
+    with o.handle(3, h) as st:
+        sql = "SELECT PartNumber FROM EdgeText WHERE Text64 LIKE ? {escape '!'}"
+        o.ok(o.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'SQLPrepare parameter')
+        count = S(-1)
+        o.ok(numparams(st, C.byref(count)), 3, st, 'SQLNumParams')
+        require(count.value == 1, 'parameter count')
+        raw = '%50!%!_%'.encode('cp1251' if mode == 'A' else 'utf-16le')
+        b, n = C.create_string_buffer(raw+b'\0\0'), L(len(raw))
+        ct, typ = (1, 12) if mode == 'A' else (-8, -9)
+        o.ok(o.param(st, 1, 1, ct, typ, 64, 0, b, C.sizeof(b), C.byref(n)), 3, st, 'SQLBindParameter')
+        o.ok(o.execute(st), 3, st, 'SQLExecute parameter')
+        o.data(st, 1, 1, b'CIS-E-005')
+        require(o.fetch(st) == 100, 'parameter EOF')
+    for sql in ("SELECT 'a' LIKE 'a' {escape !}",
+                "SELECT 'a' LIKE 'a' {escape '!' extra}",
+                "SELECT 'a' LIKE 'a' {escape '!'", "SELECT 'a' LIKE 'a' {escape}"):
+        with o.handle(3, h) as st:
+            rc = o.prepare[mode](st, textbuf(sql, mode), -3)
+            require(rc == -1, f'malformed escape accepted: {sql!r}, rc={rc}')
+    print(f'ESCAPE {mode}: {len(cases)*2} direct/prepared cases, 1 parameter, 4 invalid clauses')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--dsn',required=True)
     ap.add_argument('--database',required=True,type=Path)
     ap.add_argument('--expected-dll-sha256',required=True)
     ap.add_argument('--catalog-only', action='store_true', help='U7.9a/b: focused catalog, result metadata and signed-numeric checks')
+    ap.add_argument('--escape-only', action='store_true', help='U7.9c: ODBC LIKE escape syntax')
+    ap.add_argument('--standard-mode', action='store_true', help='With --escape-only: ordinary DSN, OEMCP/ForceOEMCP/NoWCHAR/UnicodeSearch off')
     args=ap.parse_args()
+    if args.standard_mode and not args.escape_only: ap.error('--standard-mode requires --escape-only')
+    if args.escape_only and args.catalog_only: ap.error('Choose one focused test mode')
     if os.name != 'nt' or C.sizeof(P)!=8: ap.error('Windows x64 Python required')
     if not args.dsn or any(c in args.dsn for c in ';{}'): ap.error('Simple test DSN name required')
     import winreg
@@ -266,12 +353,20 @@ def main():
         for version in (2,3):
             with o.handle(1) as env:
                 o.ok(o.setenv(env,200,P(version),0),1,env,'SQL_ATTR_ODBC_VERSION')
-                with o.connection(env,args.dsn,'SQLDriverConnectW',1,1,1) as (h,_):
+                with o.connection(env,args.dsn,'SQLDriverConnectW',0 if args.standard_mode else 1,0 if args.standard_mode else 1,0 if args.standard_mode else 1) as (h,_):
                     require(os.path.samefile(info_string(o,h,16),path),'DSN points to a different database')
-                    require(info_string(o,h,25)=='Y','Enable Unicode search preview (read-only)')
-                    o.value(h,"SELECT 'Ё' LIKE 'ё'",b'1')
+                    if args.standard_mode:
+                        require(info_string(o,h,25)=='N','Disable Unicode search preview for the standard profile')
+                        o.value(h,"SELECT 'Ё' LIKE 'ё'",b'0')
+                    else:
+                        require(info_string(o,h,25)=='Y','Enable Unicode search preview (read-only)')
+                        o.value(h,"SELECT 'Ё' LIKE 'ё'",b'1')
                     o.value(h,'SELECT sqlite_version()',b'3.55.0')
                     print(f'ODBC{version} SQL_LIKE_ESCAPE_CLAUSE={info_string(o,h,113)!r}')
+                    if args.escape_only:
+                        for mode in 'AW':
+                            run(f'ODBC{version} {mode} LIKE escape',lambda:odbc_like_escape(o,h,mode,args.standard_mode))
+                        continue
                     for table in TABLES:
                         run(f'ODBC{version} {table} catalog',lambda:metadata(o,h,db,table))
                     if args.catalog_only:
