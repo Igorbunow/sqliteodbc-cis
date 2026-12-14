@@ -22,7 +22,25 @@
 #undef  HAVE_SQLITE3CLOSEV2
 #endif
 
+/* MinGW's ANSI stdio supports ISO C99 long-long formats.  Keep the
+ * native Windows CRT formats for other Windows compilers (and explicit
+ * MinGW native-stdio builds). */
+#if defined(__MINGW32__) && !defined(__USE_MINGW_ANSI_STDIO)
+#define __USE_MINGW_ANSI_STDIO 1
+#endif
+
 #include "sqlite3odbc.h"
+
+#if (defined(_WIN32) || defined(_WIN64)) && \
+    (!defined(__MINGW32__) || !__USE_MINGW_ANSI_STDIO)
+#define ODBC_I64D "I64d"
+#define ODBC_I64U "I64u"
+#define ODBC_I64X "I64X"
+#else
+#define ODBC_I64D "lld"
+#define ODBC_I64U "llu"
+#define ODBC_I64X "llX"
+#endif
 
 #ifdef SQLITE_DYNLOAD
 
@@ -1342,11 +1360,7 @@ s3bind(DBC *d, sqlite3_stmt *stmt, int nparams, BINDPARM *p)
 		    sqlite3_bind_int64(stmt, i + 1, p->s3lival);
 		    if (d->trace) {
 			fprintf(d->trace,
-#ifdef _WIN32
-				"-- parameter %d: %I64d\n",
-#else
-				"-- parameter %d: %lld\n",
-#endif
+				"-- parameter %d: %" ODBC_I64D "\n",
 				i + 1, p->s3lival);
 			fflush(d->trace);
 		    }
@@ -9985,11 +9999,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	sqlite3_bind_int64(stmt, si, *(SQLBIGINT *) dp);
 	if (d->trace) {
 	    fprintf(d->trace,
-#ifdef _WIN32
-		    "-- parameter %d: %I64d\n",
-#else
-		    "-- parameter %d: %lld\n",
-#endif
+		    "-- parameter %d: %" ODBC_I64D "\n",
 		    si, (sqlite_int64) *(SQLBIGINT *) dp);
 	    fflush(d->trace);
 	}
@@ -10922,11 +10932,7 @@ istmterr:
 	    sqlite3_bind_int64(s3stmt, 1, rowid);
 	    if (d->trace) {
 		fprintf(d->trace,
-#ifdef _WIN32
-			"-- parameter 1: %I64d\n",
-#else
-			"-- parameter 1: %lld\n",
-#endif
+			"-- parameter 1: %" ODBC_I64D "\n",
 			rowid);
 		fflush(d->trace);
 	    }
@@ -11072,11 +11078,7 @@ ustmterr:
 	    sqlite3_bind_int64(s3stmt, k, rowid);
 	    if (d->trace) {
 		fprintf(d->trace,
-#ifdef _WIN32
-			"-- parameter %d: %I64d\n",
-#else
-			"-- parameter %d: %lld\n",
-#endif
+			"-- parameter %d: %" ODBC_I64D "\n",
 			k, rowid);
 		fflush(d->trace);
 	    }
@@ -11143,8 +11145,11 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
 
 #define strmak(dst, src, max, lenp) { \
     int len = strlen(src); \
-    int cnt = min(len + 1, max); \
-    strncpy(dst, src, cnt); \
+    int cnt = max > 0 ? min(len + 1, max) : 0; \
+    /* cnt never exceeds strlen(src) + 1; no padding is required. */ \
+    if (cnt > 0) { \
+        memcpy(dst, src, cnt); \
+    } \
     *lenp = (cnt > len) ? len : cnt; \
 }
 
@@ -12922,6 +12927,14 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #if defined(_WIN32) || defined(_WIN64)
     SQLGetPrivateProfileString(buf, "oemcp", "1",
 			       oemcp, sizeof (oemcp), ODBC_INI);
+    {
+        char force[32];
+        SQLGetPrivateProfileString(buf, "ForceOEMCP", "0", force,
+                                   sizeof (force), ODBC_INI);
+        if (getbool(force)) {
+            strcpy(oemcp, "1");
+        }
+    }
 #endif
     SQLGetPrivateProfileString(buf, "bigint", "",
 			       biflag, sizeof (biflag), ODBC_INI);
@@ -13478,7 +13491,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->has_pk = -1;
     s->has_rowid = -1;
 #ifdef _WIN64
-    sprintf((char *) s->cursorname, "CUR_%I64X", (SQLUBIGINT) *stmt);
+    sprintf((char *) s->cursorname, "CUR_%" ODBC_I64X, (SQLUBIGINT) *stmt);
 #else
     sprintf((char *) s->cursorname, "CUR_%016lX", (long) *stmt);
 #endif
@@ -14214,7 +14227,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 #ifdef SQL_BIGINT
 	case SQL_C_UBIGINT:
 #if defined(_WIN32) || defined(_WIN64)
-	    if (sscanf(*data, "%I64u%c", (SQLUBIGINT *) val, &endc) != 1) {
+	    if (sscanf(*data, "%" ODBC_I64U "%c", (SQLUBIGINT *) val, &endc) != 1) {
 		*lenp = SQL_NULL_DATA;
 	    } else {
 		*lenp = sizeof (SQLUBIGINT);
@@ -14234,7 +14247,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	    break;
 	case SQL_C_SBIGINT:
 #if defined(_WIN32) || defined(_WIN64)
-	    if (sscanf(*data, "%I64d%c", (SQLBIGINT *) val, &endc) != 1) {
+	    if (sscanf(*data, "%" ODBC_I64D "%c", (SQLBIGINT *) val, &endc) != 1) {
 		*lenp = SQL_NULL_DATA;
 	    } else {
 		*lenp = sizeof (SQLBIGINT);
@@ -19226,7 +19239,8 @@ done:
 #define KEY_JDCONV	       18
 #define KEY_ATTAS	       19
 #define KEY_ILIKE	       20
-#define NUMOFKEYS	       21
+#define KEY_FORCEOEMCP	       21
+#define NUMOFKEYS	       22
 
 typedef struct {
     BOOL supplied;
@@ -19263,6 +19277,7 @@ static struct {
     { "JournalMode", KEY_JMODE },
     { "FKSupport", KEY_FKSUPPORT },
     { "OEMCP", KEY_OEMCP },
+    { "ForceOEMCP", KEY_FORCEOEMCP },
     { "BigInt", KEY_BIGINT },
     { "PWD", KEY_PASSWD },
     { "JDConv", KEY_JDCONV },
@@ -19323,6 +19338,28 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg)
  * @param setupdlg pointer to dialog data
  * @result true or false
  */
+
+static BOOL
+WriteEncodingOption(HWND parent, const char *dsn, const char *key,
+                    char *value)
+{
+    char actual[32];
+    const char *expected = getbool(value) ? "1" : "0";
+
+    if (SQLWritePrivateProfileString(dsn, key, expected, ODBC_INI) &&
+        SQLGetPrivateProfileString(dsn, key, "", actual,
+                                   sizeof (actual), ODBC_INI) &&
+        strcmp(actual, expected) == 0) {
+        return TRUE;
+    }
+    if (parent) {
+        MessageBoxA(parent,
+                    "Could not save and verify the encoding setting in the DSN. "
+                    "Check the DSN scope and permissions.",
+                    "SQLite3 ODBC Setup", MB_ICONEXCLAMATION | MB_OK);
+    }
+    return FALSE;
+}
 
 static BOOL
 SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
@@ -19400,10 +19437,15 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_FKSUPPORT].attr,
 				     ODBC_INI);
     }
-    if (parent || setupdlg->attr[KEY_OEMCP].supplied) {
-	SQLWritePrivateProfileString(dsn, "OEMCP",
-				     setupdlg->attr[KEY_OEMCP].attr,
-				     ODBC_INI);
+    if ((parent || setupdlg->attr[KEY_OEMCP].supplied) &&
+        !WriteEncodingOption(parent, dsn, "OEMCP",
+                             setupdlg->attr[KEY_OEMCP].attr)) {
+        return FALSE;
+    }
+    if ((parent || setupdlg->attr[KEY_FORCEOEMCP].supplied) &&
+        !WriteEncodingOption(parent, dsn, "ForceOEMCP",
+                             setupdlg->attr[KEY_FORCEOEMCP].attr)) {
+        return FALSE;
     }
     if (parent || setupdlg->attr[KEY_LOADEXT].supplied) {
 	SQLWritePrivateProfileString(dsn, "LoadExt",
@@ -19522,6 +19564,12 @@ GetAttributes(SETUPDLG *setupdlg)
 	SQLGetPrivateProfileString(dsn, "OEMCP", "",
 				   setupdlg->attr[KEY_OEMCP].attr,
 				   sizeof (setupdlg->attr[KEY_OEMCP].attr),
+				   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_FORCEOEMCP].supplied) {
+	SQLGetPrivateProfileString(dsn, "ForceOEMCP", "0",
+				   setupdlg->attr[KEY_FORCEOEMCP].attr,
+				   sizeof (setupdlg->attr[KEY_FORCEOEMCP].attr),
 				   ODBC_INI);
     }
     if (!setupdlg->attr[KEY_LOADEXT].supplied) {
@@ -19664,6 +19712,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_OEMCP,
 		       getbool(setupdlg->attr[KEY_OEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(hdlg, IDC_FORCEOEMCP,
+		       getbool(setupdlg->attr[KEY_FORCEOEMCP].attr) ?
+		       BST_CHECKED : BST_UNCHECKED);
 	CheckDlgButton(hdlg, IDC_BIGINT,
 		       getbool(setupdlg->attr[KEY_BIGINT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -19759,6 +19810,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_OEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_OEMCP) == BST_CHECKED) ?
 		   "1" : "0");
+	    strcpy(setupdlg->attr[KEY_FORCEOEMCP].attr,
+		   (IsDlgButtonChecked(hdlg, IDC_FORCEOEMCP) == BST_CHECKED) ?
+		   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_BIGINT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_BIGINT) == BST_CHECKED) ?
 		   "1" : "0");
@@ -19771,7 +19825,9 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_ILIKE].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_ILIKE) == BST_CHECKED) ?
 		   "1" : "0");
-	    SetDSNAttributes(hdlg, setupdlg);
+	    if (!SetDSNAttributes(hdlg, setupdlg)) {
+		return TRUE; /* Keep the dialog open on save failure. */
+	    }
 	    /* FALL THROUGH */
 	case IDCANCEL:
 	    EndDialog(hdlg, wparam);
@@ -20073,6 +20129,16 @@ retry:
     dsn = setupdlg->attr[KEY_DSN].attr;
     driver = setupdlg->attr[KEY_DRIVER].attr;
     dbname = setupdlg->attr[KEY_DBNAME].attr;
+    /* The registered DSN policy wins over a cached OEMCP connection value.
+     * Do not accept ForceOEMCP from an incoming connection string here. */
+    if (dsn[0]) {
+        char force[32];
+        SQLGetPrivateProfileString(dsn, "ForceOEMCP", "0", force,
+                                   sizeof (force), ODBC_INI);
+        if (getbool(force)) {
+            strcpy(setupdlg->attr[KEY_OEMCP].attr, "1");
+        }
+    }
     if (connOut || connOutLen) {
 	char buf[SQL_MAX_MESSAGE_LENGTH * 8];
 	int len, count;
@@ -20390,8 +20456,8 @@ InUn(int remove, char *cmdline)
     static char *drivername = "SQLite3 ODBC Driver (SEE)";
     static char *dsname = "SQLite3 SEE Datasource";
 #else
-    static char *drivername = "SQLite3 ODBC Driver";
-    static char *dsname = "SQLite3 Datasource";
+    static char *drivername = "SQLite3 ODBC Driver (CIS fork)";
+    static char *dsname = "SQLite3 CIS Datasource";
 #endif
     char *dllname, *p;
     char dllbuf[301], path[301], driver[300], attr[300], inst[400];

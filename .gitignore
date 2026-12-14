@@ -1,0 +1,7 @@
+/dist/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.dbc
+__pycache__/

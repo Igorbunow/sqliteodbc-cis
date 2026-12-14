@@ -27,6 +27,7 @@
 #define IDC_ATTAS			422
 #define IDC_ATTASTEXT			423
 #define IDC_ILIKE			424
+#define IDC_FORCEOEMCP			425
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501
 #define IDS_EXTTITLE			502

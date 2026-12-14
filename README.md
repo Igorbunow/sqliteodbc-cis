@@ -1,0 +1,72 @@
+# SQLite ODBC CIS compatibility fork
+
+**Unofficial fork of Christian Werner's SQLite ODBC Driver, based on 0.99991.**
+Original project: <http://www.ch-werner.de/sqliteodbc/>.
+Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
+
+Status: **0.1.0-rc1, release candidate; initial cross-build succeeded, warning-clean rebuild and Windows integration tests pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
+
+## Why this fork exists
+
+OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. With OEMCP=0, upstream returns UTF-8 bytes for this buffer; an ANSI CP1251 client reads mojibake. With OEMCP=1 on the measured system (ACP=1251, OEMCP=866, Russian thread locale, ANSI file APIs), the same upstream path produces the correct CP1251 bytes. The SQLite database remains UTF-8. `NoWCHAR=0` worked for metadata; no SQL type remapping is necessary.
+
+## Windows configuration
+
+1. Install the separate CIS fork x64 package. Do not overwrite or uninstall the original Werner driver.
+2. Open `%SystemRoot%\System32\odbcad32.exe` and create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
+3. Enable **OEMCP Translation**, leave **No WCHAR** unchecked, and enable **Force OEMCP translation (DSN)** if the client supplies a stale OEMCP=0 connection value. The latter setting is optional and disabled by default. Close/reopen the configuration to verify persistence. Both encoding values are saved and read back; a detected write failure no longer reports success. Other upstream DSN writes are not transactional.
+4. Close all client processes, start OrCAD, create a fresh DBC configuration using the new DSN. Check the column names and real values, then save and reopen the DBC.
+
+The new `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
+
+## Manual registry configuration (including unmodified upstream)
+
+Close all applications using the DSN. For a **User DSN**, run the following in PowerShell under the account that uses it. Replace `TEST_CIS_FORK` with the exact DSN name (for upstream, use the actual existing DSN):
+
+```powershell
+$key = 'HKCU:\SOFTWARE\ODBC\ODBC.INI\TEST_CIS_FORK'
+if (-not (Test-Path $key)) { throw 'DSN not found' }
+New-ItemProperty -Path $key -Name OEMCP -Value '1' -PropertyType String -Force | Out-Null
+Get-ItemProperty -Path $key | Format-List Driver,Database,OEMCP,NoWCHAR
+```
+
+Only for the fork, optionally add:
+
+```powershell
+New-ItemProperty -Path $key -Name ForceOEMCP -Value '1' -PropertyType String -Force | Out-Null
+Get-ItemPropertyValue -Path $key -Name ForceOEMCP
+```
+
+For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated PowerShell. `ForceOEMCP` is not recognized by upstream. To restore upstream precedence in the fork, set `ForceOEMCP` to `0` (or remove that value). Do not set the Windows console code page or change SQLite storage. Existing DBC files may retain stale connection attributes: create a fresh DBC when testing.
+
+## Build on Debian 13
+
+The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:
+
+```bash
+sudo apt install build-essential mingw-w64 nsis python3 curl
+bash build-win64.sh
+```
+
+Output: `dist/cis-win64-0.1.0-rc1/`, with the Unicode driver DLL (`sqlite3odbc-cis.dll`), standard SQLite CLI, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
+
+The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc1-clean`. Use `JOBS=4`, `SQLITE_CACHE_DIR` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats; the verified SQLite amalgamation receives a build-local `(void)bRc` annotation after its debug assertion. The cached original archive is unchanged.
+
+For a controlled comparison the build pins SQLite 3.43.2 (same as diagnostic baseline), and verifies sqlite3.c and sqlite3.h; the ZIP and other member hashes are logged. This is a historical version, **not a production release recommendation**. Before publishing production binaries, select and verify a maintained SQLite version, review upstream security changes, rebuild and rerun tests. Build is repeatable from pinned source inputs; bit-for-bit identical binaries are not yet established. Installer is unsigned.
+
+## Acceptance tests
+
+For the warning-clean build, run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --bigint-only` after installation. This checks signed 64-bit min/max, unsigned 64-bit max, both fetch APIs and the ANSI driver-name metadata in one disposable database connection. It does not exercise bulk updates or SQL_C_DEFAULT.
+
+On Windows x64, install side by side and use an ASCII-named test DSN. With 64-bit Python, run in a directory with an ASCII path. The probe uses a disposable database and explicitly tests OEMCP=0/1, NoWCHAR=0/1, A/W interfaces, SQLGetData/SQLBindCol; it asserts CHAR/WCHAR bytes and logs DEFAULT for observation.
+
+1. In GUI enable OEMCP, disable Force OEMCP. Reopen dialog and inspect registry values (REG_SZ). Run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --expect-force 0` from a directory containing the test script. For explicit OEMCP=0 CHAR must remain UTF-8; explicit OEMCP=1 CHAR must be CP1251 on the measured locale; WCHAR stays UTF-16LE.
+2. Set Force OEMCP=1 and optionally OEMCP=0. Reopen dialog, inspect registry, run the same test with `--expect-force 1`. Explicit OEMCP=0 and 1 must both return CP1251 for CHAR. WCHAR and SQL type selection must remain unchanged. Disable Force again and rerun step 1.
+3. Test the OrCAD 25.1 integration (then 17.3): Cyrillic names, values, save/reopen DBC, exact Cyrillic search and filtering, transfer of properties to a schematic. Do not use a production database for the first test. Check standard Werner still works alongside the fork. Check uninstallation removes only the fork registration and files.
+4. For SQLConnect(A/W), confirm the same registered DSN policy using a client that uses SQLConnect rather than SQLDriverConnect. This path is not yet covered by the Python probe.
+
+Known limitations: the upstream GUI persistence root cause was not established; the patch adds checked writes but cannot guarantee that a stale DBC is refreshed. Existing SQL_C_DEFAULT discrepancies are deliberately not changed. Case-insensitive Cyrillic LIKE/NOCASE and Unicode collation are separate features, not solved by this patch. Never publish logs containing real paths, database records or connection strings.
+
+## Licensing and attribution
+
+The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. Fork-specific version: `0.1.0-rc1`; upstream driver version remains `0.99991` for compatibility. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.
