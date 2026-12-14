@@ -4,11 +4,24 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.1.0-rc2, release candidate; SQLite 3.55.0. Local Debian 13 build is warning-clean. The installed RC2 GUI build passed all 62 automated Windows ODBC groups (60 initial passes plus 2 focused retests on the same DLL). The 16 Linux harness tests passed. Full manual OrCAD and installer lifecycle acceptance remains pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
+Status: **0.2.0-alpha.1 experimental Unicode collation preview; SQLite 3.55.0.** The RC2 tag is the previous release baseline (62 Windows ODBC groups passed on the local RC2 DLL; 16 Linux harness tests passed). This preview requires its own focused tests. It is not a stable release.
 
 ## Why this fork exists
 
 OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. With OEMCP=0, upstream returns UTF-8 bytes for this buffer; an ANSI CP1251 client reads mojibake. With OEMCP=1 on the measured system (ACP=1251, OEMCP=866, Russian thread locale, ANSI file APIs), the same upstream path produces the correct CP1251 bytes. The SQLite database remains UTF-8. `NoWCHAR=0` worked for metadata; no SQL type remapping is necessary.
+
+## Experimental Unicode comparison
+
+The Windows x64 CIS build registers `CIS_NOCASE_U16_0` on each ODBC database connection. It uses Unicode 16.0.0 default full case folding, independent of the Windows locale. The original `BINARY`, `NOCASE`, `LIKE`, `LOWER` and `UPPER` are not replaced. Example:
+
+```sql
+SELECT 'Резистор' = 'резистор' COLLATE CIS_NOCASE_U16_0;
+-- 1
+SELECT 'ЁЖ' = 'ёж' COLLATE CIS_NOCASE_U16_0;
+-- 1
+```
+
+This is caseless code-point ordering, not linguistic sorting or Unicode normalization. It does not provide case-insensitive `LIKE`. The existing SQLite CLI does not register this collation; do not persist custom indexes or schema declarations in a shared production database until all clients support the same versioned collation. Explicit query use on test copies is recommended. The Unicode data license is distributed as `UNICODE-LICENSE.txt`. See `cis-fork/unicode/README.md` in the source tree for provenance and test commands.
 
 ## Windows configuration
 
@@ -128,4 +141,4 @@ Known limitations: the upstream GUI persistence root cause was not established; 
 
 ## Licensing and attribution
 
-The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. Fork-specific version: `0.1.0-rc2`; upstream driver version remains `0.99991` for compatibility. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.
+The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. Fork-specific version: see `cis-fork/VERSION`; upstream driver version remains `0.99991` for compatibility. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.

@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Focused Windows x64 Unicode collation acceptance. No production DSN or DB."""
+import argparse
+import ctypes as C
+import hashlib
+import os
+from pathlib import Path
+import struct
+import tempfile
+
+from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, L, require, user_dsn, create_fixture, textbuf
+
+COLL = 'CIS_NOCASE_U16_0'
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--expected-dll-sha256', required=True)
+    ap.add_argument('--expect-version', default='3.55.0')
+    args = ap.parse_args()
+    if os.name != 'nt' or struct.calcsize('P') != 8:
+        ap.error('Windows x64 Python required')
+    if not str(Path.cwd()).isascii() or any(c in str(Path.cwd()) for c in ';{}'):
+        ap.error('Run from an ASCII directory, e.g. C:\\333')
+    import winreg
+    k32 = C.WinDLL('kernel32.dll')
+    require(k32.GetACP()==1251 and k32.GetThreadLocale() & 0xffff == 0x0419 and k32.AreFileApisANSI(), 'Requires ACP1251 and Russian thread locale')
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST+'\\'+DRIVER, 0, winreg.KEY_READ|winreg.KEY_WOW64_64KEY) as key:
+        dll=Path(winreg.QueryValueEx(key,'Driver')[0])
+    digest=hashlib.sha256(dll.read_bytes()).hexdigest()
+    print(f'Driver: {dll}\nSHA256: {digest}', flush=True)
+    require(digest.lower()==args.expected_dll_sha256.lower(), 'Installed DLL differs from expected build')
+    o=ODBC()
+    passed=0
+    with tempfile.TemporaryDirectory(prefix='cis_unicode_',dir=os.getcwd()) as tmp, o.handle(1) as env:
+        dbpath=Path(tmp)/'fixture.db'
+        create_fixture(dbpath)
+        o.ok(o.setenv(env,200,P(3),0),1,env,'ODBC3')
+        with user_dsn(winreg,dbpath,dll,1,0,0) as dsn:
+            for route in ('SQLConnectA','SQLConnectW','SQLDriverConnectA','SQLDriverConnectW'):
+                with o.connection(env,dsn,route,None,1,0) as (h,_):
+                    o.value(h,'SELECT sqlite_version()',args.expect_version.encode('ascii'))
+                    o.value(h,f"SELECT 'ЁЖ'='ёж' COLLATE {COLL}",b'1',mode=route[-1])
+                    o.value(h,f"SELECT 'Straße'='STRASSE' COLLATE {COLL}",b'1')
+                    o.value(h,f"SELECT '𐐀'='𐐨' COLLATE {COLL}",b'1')
+                    o.value(h,f"SELECT 'е'='ё' COLLATE {COLL}",b'0')
+                    o.value(h,"SELECT 'Ё'='ё' COLLATE NOCASE",b'0')
+                    o.value(h,"SELECT 'Ё' LIKE 'ё'",b'0')
+                    for ctype, codec in ((1,'cp1251'),(-8,'utf-16le')):
+                        raw='резистор ёж 10 ком ±5%'.encode(codec)
+                        buf=C.create_string_buffer(raw+b'\0\0')
+                        n=L(len(raw))
+                        with o.handle(3,h) as st:
+                            query=f'SELECT id FROM Parts WHERE "количество" COLLATE {COLL} = ?'
+                            o.ok(o.prepare['W'](st,textbuf(query,'W'),-3),3,st,'SQLPrepareW')
+                            o.ok(o.param(st,1,1,ctype,12 if ctype==1 else -9,64,0,buf,C.sizeof(buf),C.byref(n)),3,st,'SQLBindParameter')
+                            o.ok(o.execute(st),3,st,'SQLExecute')
+                            o.data(st,1,1,b'1')
+                            require(o.fetch(st)==100,'Unexpected additional row')
+                print(f'PASS: {route} Unicode literals, parameters, and unchanged built-ins',flush=True)
+                passed+=1
+    print(f'SUMMARY: {passed} PASS, 0 FAIL',flush=True)
+    return 0
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

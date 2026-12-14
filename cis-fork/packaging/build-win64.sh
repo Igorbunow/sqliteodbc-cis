@@ -20,6 +20,7 @@ prefix=${MINGW_PREFIX:-/usr/bin/x86_64-w64-mingw32-}
 for tool in "${prefix}gcc" "${prefix}windres" "${prefix}strip" "${prefix}objdump" make python3 sha256sum makensis; do
     command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
+python3 "$root/cis-fork/unicode/generate-casefold.py" --check
 mode=${SQLITE_SOURCE:-bundled}
 case "$mode" in
     bundled|download) ;;
@@ -32,14 +33,16 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
 
 (
  cd "$work"
+ cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" .
  echo "CIS package version: $version"
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in "$here/sqlite-source.json"
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in cis_unicode.c casefold_table.h "$here/sqlite-source.json"
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
  sed -i "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
- make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O=sqlite3a10n.o ADD_CFLAGS="-DWITHOUT_SHELL=1" sqlite3odbc.dll
+ "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c -o cis_unicode.o
+ make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O="sqlite3a10n.o cis_unicode.o" ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1" sqlite3odbc.dll
  cp sqlite3odbc.dll sqlite3odbc-cis.dll
  # Standard SQLite CLI, linked independently of the ODBC driver.
  "${prefix}gcc" -O2 -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_COLUMN_METADATA=1 -o sqlite3.exe sqlite3/shell.c sqlite3/sqlite3.c
@@ -51,11 +54,12 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
    grep -Eq "[[:space:]]${sym}$" "$out/pe-info.txt" || { echo "Missing export: $sym" >&2; exit 1; }
  done
  cp "$src/license.terms" license.terms
+ cp "$root/cis-fork/unicode/UNICODE-LICENSE.txt" .
  cp "$src/README" README-upstream.txt
  cp "$here/../README.md" README.md
  cp "$here/installer-win64.nsi" installer-win64.nsi
  makensis -DCIS_VERSION="$version" installer-win64.nsi
- cp sqlite3odbc-cis.dll sqlite3.exe "$installer" license.terms README-upstream.txt README.md "$out/"
+ cp sqlite3odbc-cis.dll sqlite3.exe "$installer" license.terms UNICODE-LICENSE.txt README-upstream.txt README.md "$out/"
  cd "$out"
  sha256sum sqlite3odbc-cis.dll sqlite3.exe "$installer" > SHA256SUMS
  cat SHA256SUMS

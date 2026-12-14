@@ -31,6 +31,10 @@
 
 #include "sqlite3odbc.h"
 
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+extern int cis_unicode_register(sqlite3 *db);
+#endif
+
 #if (defined(_WIN32) || defined(_WIN64)) && \
     (!defined(__MINGW32__) || !__USE_MINGW_ANSI_STDIO)
 #define ODBC_I64D "I64d"
@@ -4096,6 +4100,12 @@ connfail:
 #endif
     d->pwd = NULL;
     d->pwdLen = 0;
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+    rc = cis_unicode_register(d->sqlite);
+    if (rc != SQLITE_OK) {
+        goto connfail;
+    }
+#endif
     if (d->trace) {
 #if defined(HAVE_SQLITE3PROFILE) && (HAVE_SQLITE3PROFILE)
 	sqlite3_profile(d->sqlite, dbtrace, d);

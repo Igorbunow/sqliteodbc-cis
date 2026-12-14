@@ -87,6 +87,7 @@ jobs:
         run: |
           python3 -m unittest discover -s cis-fork/tests -p test_sqlite_sources.py -v
           python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
+          python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
       - name: Build DLL, CLI and NSIS installer
         run: |
           ./build-win64.sh dist/ci-win64
@@ -159,4 +160,4 @@ jobs:
           gh release create "$tag" "${flags[@]}" \
             --notes "CI build from $BUILD_COMMIT. Unsigned binaries. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
             sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
-            SHA256SUMS build-info.txt build.log pe-info.txt license.terms README-upstream.txt README.md
+            SHA256SUMS build-info.txt build.log pe-info.txt license.terms UNICODE-LICENSE.txt README-upstream.txt README.md
