@@ -19649,9 +19649,9 @@ GetDBFile(HWND hdlg)
     }
 }
 
-/* Display the actual SQLite library version, not a packaging constant. */
+/* Display the version embedded in this DLL and its SQLite runtime. */
 static void
-ShowSQLiteVersion(HWND hdlg)
+ShowBuildVersions(HWND hdlg)
 {
     char text[96];
     const char *version = sqlite3_libversion();
@@ -19659,6 +19659,7 @@ ShowSQLiteVersion(HWND hdlg)
     snprintf(text, sizeof (text), "SQLite runtime: %s",
              version && version[0] ? version : "unavailable");
     SetDlgItemTextA(hdlg, IDC_SQLITE_VERSION, text);
+    SetDlgItemTextA(hdlg, IDC_CIS_VERSION, CIS_PACKAGE_VERSION);
 }
 
 /* Test the current filename without saving the DSN or creating a database.
@@ -19760,7 +19761,7 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #endif
 	setupdlg = (SETUPDLG *) lparam;
 	GetAttributes(setupdlg);
-	ShowSQLiteVersion(hdlg);
+	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);

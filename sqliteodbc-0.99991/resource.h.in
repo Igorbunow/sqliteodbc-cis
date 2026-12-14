@@ -30,6 +30,8 @@
 #define IDC_FORCEOEMCP			425
 #define IDC_TEST_CONNECTION             426
 #define IDC_SQLITE_VERSION               427
+#define IDC_CIS_VERSION                  428
+#define CIS_PACKAGE_VERSION              "unversioned"
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501
 #define IDS_EXTTITLE			502

@@ -80,15 +80,21 @@ also supports `test` (default) or `release`, and `bundled` (default) or
 the repository default branch.
 
 - Test packages get a unique version suffix containing the run ID and attempt;
-  the installer and its Windows DisplayVersion are labeled accordingly. They
-  are downloaded from Actions / workflow run / Artifacts, not Releases.
+  the installer, its Windows DisplayVersion and the DLL's DSN dialog are
+  labeled accordingly. They are downloaded from Actions / workflow run /
+  Artifacts, not Releases. GitHub Packages is a separate package registry,
+  not used for these Windows installers.
 - Release mode requires an existing tag `v<version>` matching `cis-fork/VERSION`
   and bundled sources. Dispatch on that tag, not a branch. It creates a draft
   GitHub Release only after a warning-clean build, harness tests and checksum
   verification; prerelease versions are marked as such. It refuses to replace
   an existing release. Review and publish the draft manually after acceptance.
 - For both modes, `CIS_BUILD_VERSION` controls the package version (default:
-  `cis-fork/VERSION`). The upstream ODBC driver version stays unchanged.
+  `cis-fork/VERSION`). The same validated value is embedded in the DLL and
+  shown in the read-only, copyable `CIS build version` field in the DSN
+  dialog. The SQLite runtime version is shown separately. The upstream ODBC
+  driver version stays unchanged. A build outside our packaging script shows
+  `unversioned` rather than claiming an official fork version.
   Normal local builds remain `./build-win64.sh`; e.g. for local experiments
   `CIS_BUILD_VERSION=0.1.0-rc2.test.local ./build-win64.sh dist/local-test`.
 - Artifacts include the DLL, SQLite CLI, installer, licenses, build log,
@@ -112,7 +118,7 @@ For the warning-clean build, run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FO
 
 On Windows x64, install side by side and use an ASCII-named test DSN. With 64-bit Python, run in a directory with an ASCII path. The probe uses a disposable database and explicitly tests OEMCP=0/1, NoWCHAR=0/1, A/W interfaces, SQLGetData/SQLBindCol; it asserts CHAR/WCHAR bytes and logs DEFAULT for observation.
 
-0. In the DSN dialog verify `SQLite runtime: 3.55.0`. Test a valid existing database, a missing filename (verify no database is created), and a non-SQLite file. Change the filename without saving, test it, then cancel and verify the registered DSN is unchanged.
+0. In the DSN dialog verify `SQLite runtime: 3.55.0` and that `CIS build version` matches the installer version (including any test suffix). Test a valid existing database, a missing filename (verify no database is created), and a non-SQLite file. Change the filename without saving, test it, then cancel and verify the registered DSN is unchanged.
 1. In GUI enable OEMCP, disable Force OEMCP. Reopen dialog and inspect registry values (REG_SZ). Run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --expect-force 0 --expect-sqlite-version 3.55.0` from a directory containing the test script. For explicit OEMCP=0 CHAR must remain UTF-8; explicit OEMCP=1 CHAR must be CP1251 on the measured locale; WCHAR stays UTF-16LE.
 2. Set Force OEMCP=1 and optionally OEMCP=0. Reopen dialog, inspect registry, run the same test with `--expect-force 1 --expect-sqlite-version 3.55.0`. Explicit OEMCP=0 and 1 must both return CP1251 for CHAR. WCHAR and SQL type selection must remain unchanged. Disable Force again and rerun step 1.
 3. Test the OrCAD 25.1 integration (then 17.3): Cyrillic names, values, save/reopen DBC, exact Cyrillic search and filtering, transfer of properties to a schematic. Do not use a production database for the first test. Check standard Werner still works alongside the fork. Check uninstallation removes only the fork registration and files.
