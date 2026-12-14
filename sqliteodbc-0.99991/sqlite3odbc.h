@@ -127,7 +127,8 @@ typedef struct dbc {
     struct stmt *stmt;		/**< STMT list of this DBC */
     int naterr;			/**< Native error code */
     char sqlstate[6];		/**< SQL state for SQLError() */
-    SQLCHAR logmsg[1024];	/**< Message for SQLError() */
+    SQLCHAR logmsg[1024];       /**< Last diagnostic message, UTF-8 */
+    int diag_consumed;         /**< Legacy SQLError cursor advanced */
     int nowchar;		/**< Don't try to use WCHAR */
     int dobigint;		/**< Force SQL_BIGINT for INTEGER columns */
     int shortnames;		/**< Always use short column names */
@@ -260,7 +261,8 @@ typedef struct stmt {
     void (*rowfree)();		/**< Free function for rows */
     int naterr;			/**< Native error code */
     char sqlstate[6];		/**< SQL state for SQLError() */
-    SQLCHAR logmsg[1024];	/**< Message for SQLError() */
+    SQLCHAR logmsg[1024];       /**< Last diagnostic message, UTF-8 */
+    int diag_consumed;         /**< Legacy SQLError cursor advanced */
     int nowchar[2];		/**< Don't try to use WCHAR */
     int dobigint;		/**< Force SQL_BIGINT for INTEGER columns */
     int longnames;		/**< Don't shorten column names */

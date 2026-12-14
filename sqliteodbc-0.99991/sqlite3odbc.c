@@ -557,6 +557,26 @@ static int strcasecmp_(const char *a, const char *b)
 
 #endif
 
+/* A new non-diagnostic operation replaces the previous diagnostic area.
+ * Lock before clearing on Windows; do not clear the parent DBC of a STMT. */
+#define HDBC_API_LOCK(hdbc) do {                                    \
+    HDBC_LOCK(hdbc);                                                \
+    if ((hdbc) == SQL_NULL_HDBC) return SQL_INVALID_HANDLE;          \
+    ((DBC *) (hdbc))->logmsg[0] = 0;                                \
+    ((DBC *) (hdbc))->sqlstate[0] = 0;                              \
+    ((DBC *) (hdbc))->naterr = 0;                                    \
+    ((DBC *) (hdbc))->diag_consumed = 0;                           \
+} while (0)
+
+#define HSTMT_API_LOCK(hstmt) do {                                  \
+    HSTMT_LOCK(hstmt);                                              \
+    if ((hstmt) == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;        \
+    ((STMT *) (hstmt))->logmsg[0] = 0;                              \
+    ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
+    ((STMT *) (hstmt))->naterr = 0;                                 \
+    ((STMT *) (hstmt))->diag_consumed = 0;                          \
+} while (0)
+
 #if defined(ENABLE_NVFS) && (ENABLE_NVFS)
 extern void nvfs_init(void);
 extern const char *nvfs_makevfs(const char *);
@@ -1714,6 +1734,7 @@ setstatd(DBC *d, int naterr, char *msg, char *st, ...)
 	return;
     }
     d->naterr = naterr;
+    d->diag_consumed = 0;
     d->logmsg[0] = '\0';
     if (msg) {
 	int count;
@@ -1754,6 +1775,7 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
 	return;
     }
     s->naterr = naterr;
+    s->diag_consumed = 0;
     s->logmsg[0] = '\0';
     if (msg) {
 	int count;
@@ -5031,7 +5053,7 @@ SQLBrowseConnect(SQLHDBC dbc, SQLCHAR *connin, SQLSMALLINT conninLen,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvunimpldbc(dbc);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -5050,7 +5072,7 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *connin, SQLSMALLINT conninLen,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvunimpldbc(dbc);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -5289,7 +5311,7 @@ SQLPutData(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvputdata(stmt, data, len);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -5810,7 +5832,7 @@ SQLBindParameter(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvbindparam(stmt, pnum, iotype, buftype, ptype, coldef,
 		       scale, data, buflen, len);
     HSTMT_UNLOCK(stmt);
@@ -5839,7 +5861,7 @@ SQLBindParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT vtype,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvbindparam(stmt, pnum, SQL_PARAM_INPUT, vtype, ptype,
 		       lenprec, scale, val, 0, lenp);
     HSTMT_UNLOCK(stmt);
@@ -5860,7 +5882,7 @@ SQLNumParams(SQLHSTMT stmt, SQLSMALLINT *nparam)
     STMT *s;
     SQLSMALLINT dummy;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -5923,7 +5945,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     SQLRETURN ret;
     BINDPARM *p;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -5975,7 +5997,7 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     STMT *s;
     SQLRETURN ret = SQL_ERROR;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -6040,7 +6062,7 @@ SQLSetParam(SQLHSTMT stmt, SQLUSMALLINT par, SQLSMALLINT type,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvbindparam(stmt, par, SQL_PARAM_INPUT,
 		       type, sqltype, coldef, scale, val,
 		       SQL_SETPARAM_VALUE_MAX, nval);
@@ -6057,7 +6079,7 @@ SQLParamOptions(SQLHSTMT stmt, SQLULEN rows, SQLULEN *rowp)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvunimplstmt(stmt);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -6611,7 +6633,7 @@ SQLTablePrivileges(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtableprivileges(stmt, catalog, catalogLen, schema, schemaLen,
@@ -6682,7 +6704,7 @@ SQLTablePrivilegesW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (catalog) {
 	c = uc_to_utf_c(catalog, catalogLen);
 	if (!c) {
@@ -6765,7 +6787,7 @@ SQLColumnPrivileges(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
 		      colPrivSpec3, array_size(colPrivSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -6798,7 +6820,7 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
 		      colPrivSpec3, array_size(colPrivSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -7109,7 +7131,7 @@ SQLPrimaryKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprimarykeys(stmt, cat, catLen, schema, schemaLen,
@@ -7178,7 +7200,7 @@ SQLPrimaryKeysW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cat) {
 	c = uc_to_utf_c(cat, catLen);
 	if (!c) {
@@ -7543,7 +7565,7 @@ SQLSpecialColumns(SQLHSTMT stmt, SQLUSMALLINT id,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvspecialcolumns(stmt, id, cat, catLen, schema, schemaLen,
@@ -7617,7 +7639,7 @@ SQLSpecialColumnsW(SQLHSTMT stmt, SQLUSMALLINT id,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cat) {
 	c = uc_to_utf_c(cat, catLen);
 	if (!c) {
@@ -8115,7 +8137,7 @@ SQLForeignKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvforeignkeys(stmt,
@@ -8228,7 +8250,7 @@ SQLForeignKeysW(SQLHSTMT stmt,
     char *fc = NULL, *fs = NULL, *ft = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (PKcatalog) {
 	pc = uc_to_utf_c(PKcatalog, PKcatalogLen);
 	if (!pc) {
@@ -8407,7 +8429,7 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 
     switch (type) {
     case SQL_HANDLE_DBC:
-	HDBC_LOCK((SQLHDBC) handle);
+	HDBC_API_LOCK((SQLHDBC) handle);
 	if (handle == SQL_NULL_HDBC) {
 	    return SQL_INVALID_HANDLE;
 	}
@@ -8428,7 +8450,7 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 #endif
 	dbc = ((ENV *) handle)->dbcs;
 	while (dbc) {
-	    HDBC_LOCK((SQLHDBC) dbc);
+	    HDBC_API_LOCK((SQLHDBC) dbc);
 	    ret = endtran(dbc, comptype, 0);
 	    HDBC_UNLOCK((SQLHDBC) dbc);
 	    if (ret != SQL_SUCCESS) {
@@ -8504,7 +8526,7 @@ SQLNativeSql(SQLHSTMT stmt, SQLCHAR *sqlin, SQLINTEGER sqlinLen,
     int outLen = 0;
     SQLRETURN ret = SQL_SUCCESS;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (sqlinLen == SQL_NTS) {
 	sqlinLen = strlen((char *) sqlin);
     }
@@ -8548,7 +8570,7 @@ SQLNativeSqlW(SQLHSTMT stmt, SQLWCHAR *sqlin, SQLINTEGER sqlinLen,
     int outLen = 0;
     SQLRETURN ret = SQL_SUCCESS;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (sqlinLen == SQL_NTS) {
 	sqlinLen = uc_strlen(sqlin);
     }
@@ -8620,7 +8642,7 @@ SQLProcedures(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
 		      procSpec3, array_size(procSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -8649,7 +8671,7 @@ SQLProceduresW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
 		      procSpec3, array_size(procSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -8729,7 +8751,7 @@ SQLProcedureColumns(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
 		      procColSpec3, array_size(procColSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -8762,7 +8784,7 @@ SQLProcedureColumnsW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
 		      procColSpec3, array_size(procColSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -8902,490 +8924,355 @@ SQLSetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER len)
     return ret;
 }
 
-/**
- * Internal get error message given handle (HENV, HDBC, or HSTMT).
- * @param htype handle type
- * @param handle HENV, HDBC, or HSTMT
- * @param recno
- * @param sqlstate output buffer for SQL state
- * @param nativeerr output buffer of native error code
- * @param msg output buffer for error message
- * @param buflen length of output buffer
- * @param msglen output length
- * @result ODBC error code
- */
+/* Diagnostic string lengths: record/SQLError buffers are in characters;
+ * SQLGetDiagField buffers are in bytes, including for the W entry point.
+ * Convert the full stored message before truncating, never the caller's
+ * possibly truncated buffer. The A path retains the driver's UTF-8 bytes. */
+static SQLRETURN
+diag_copy_text(const char *text, SQLPOINTER out, SQLSMALLINT capacity,
+               SQLSMALLINT *length, int wide, int bytes)
+{
+    int len, cap = capacity, unit = 1, n;
+    const void *src = text;
+#ifdef WINTERFACE
+    SQLWCHAR *wtext = NULL;
+#endif
+    if (capacity < 0) {
+        return SQL_ERROR;
+    }
+#ifdef WINTERFACE
+    if (wide) {
+#if defined(_WIN32) || defined(_WIN64)
+        int need = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+        if (need <= 0) {
+            return SQL_ERROR;
+        }
+        wtext = xmalloc(need * sizeof (SQLWCHAR));
+        if (wtext && !MultiByteToWideChar(CP_UTF8, 0, text, -1,
+                                          (WCHAR *) wtext, need)) {
+            xfree(wtext);
+            return SQL_ERROR;
+        }
+#else
+        wtext = uc_from_utf((SQLCHAR *) text, SQL_NTS);
+#endif
+        if (!wtext) {
+            return SQL_ERROR;
+        }
+        src = wtext;
+        unit = sizeof (SQLWCHAR);
+        len = uc_strlen(wtext);
+        if (bytes) {
+            cap /= unit;
+        }
+    } else
+#else
+    (void) wide;
+    (void) bytes;
+#endif
+    {
+        len = strlen(text);
+    }
+    if (length) {
+        *length = (SQLSMALLINT) (len * (bytes ? unit : 1));
+    }
+    if (out && cap > 0) {
+        n = min(len, cap - 1);
+#ifdef WINTERFACE
+        /* Do not leave a half surrogate in a truncated UTF-16 message. */
+        if (wide && unit == 2 && n > 0 && n < len &&
+            wtext[n - 1] >= 0xd800 && wtext[n - 1] <= 0xdbff) {
+            --n;
+        }
+#endif
+        memcpy(out, src, n * unit);
+        memset((char *) out + n * unit, 0, unit);
+    }
+#ifdef WINTERFACE
+    if (wtext) {
+        uc_free(wtext);
+    }
+#endif
+    return out && len >= cap ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+}
 
+/* Only SQLError advances the legacy cursor. SQLGetDiagRec and
+ * SQLGetDiagField can be repeated until a new API call uses this handle. */
 static SQLRETURN
 drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-	      SQLCHAR *sqlstate, SQLINTEGER *nativeerr, SQLCHAR *msg,
-	      SQLSMALLINT buflen, SQLSMALLINT *msglen)
+              SQLPOINTER sqlstate, SQLINTEGER *nativeerr, SQLPOINTER msg,
+              SQLSMALLINT buflen, SQLSMALLINT *msglen, int wide, int legacy)
 {
-    DBC *d = NULL;
-    STMT *s = NULL;
-    int len, naterr;
-    char *logmsg, *sqlst;
-    SQLRETURN ret = SQL_ERROR;
+    const char *logmsg, *sqlst;
+    int naterr, *consumed;
+    SQLRETURN ret;
+    char prefixed[sizeof (((STMT *) 0)->logmsg) + 9];
 
     if (handle == SQL_NULL_HANDLE) {
-	return SQL_INVALID_HANDLE;
+        return SQL_INVALID_HANDLE;
     }
+    if (msglen) *msglen = 0;
+    if (nativeerr) *nativeerr = 0;
     if (sqlstate) {
-	sqlstate[0] = '\0';
+#ifdef WINTERFACE
+        if (wide) {
+            ((SQLWCHAR *) sqlstate)[0] = 0;
+        } else
+#endif
+        {
+            ((SQLCHAR *) sqlstate)[0] = 0;
+        }
     }
     if (msg && buflen > 0) {
-	msg[0] = '\0';
+#ifdef WINTERFACE
+        if (wide) {
+            ((SQLWCHAR *) msg)[0] = 0;
+        } else
+#endif
+        {
+            ((SQLCHAR *) msg)[0] = 0;
+        }
     }
-    if (msglen) {
-	*msglen = 0;
-    }
-    if (nativeerr) {
-	*nativeerr = 0;
+    if (recno <= 0 || buflen < 0) {
+        return SQL_ERROR;
     }
     switch (htype) {
     case SQL_HANDLE_ENV:
+        return ((ENV *) handle)->magic == ENV_MAGIC ? SQL_NO_DATA : SQL_INVALID_HANDLE;
     case SQL_HANDLE_DESC:
-	return SQL_NO_DATA;
-    case SQL_HANDLE_DBC:
-	HDBC_LOCK((SQLHDBC) handle);
-	d = (DBC *) handle;
-	logmsg = (char *) d->logmsg;
-	sqlst = d->sqlstate;
-	naterr = d->naterr;
-	break;
-    case SQL_HANDLE_STMT:
-	HSTMT_LOCK((SQLHSTMT) handle);
-	s = (STMT *) handle;
-	logmsg = (char *) s->logmsg;
-	sqlst = s->sqlstate;
-	naterr = s->naterr;
-	break;
+        return SQL_NO_DATA;
+    case SQL_HANDLE_DBC: {
+        DBC *d = (DBC *) handle;
+        HDBC_LOCK((SQLHDBC) handle);
+        logmsg = (const char *) d->logmsg;
+        sqlst = d->sqlstate;
+        naterr = d->naterr;
+        consumed = &d->diag_consumed;
+        break;
+    }
+    case SQL_HANDLE_STMT: {
+        STMT *s = (STMT *) handle;
+        HSTMT_LOCK((SQLHSTMT) handle);
+        logmsg = (const char *) s->logmsg;
+        sqlst = s->sqlstate;
+        naterr = s->naterr;
+        consumed = &s->diag_consumed;
+        break;
+    }
     default:
-	return SQL_INVALID_HANDLE;
+        return SQL_INVALID_HANDLE;
     }
-    if (buflen < 0) {
-	goto done;
-    }
-    if (recno > 1) {
-	ret = SQL_NO_DATA;
-	goto done;
-    }
-    len = strlen(logmsg);
-    if (len == 0) {
-	ret = SQL_NO_DATA;
-	goto done;
+    if (recno > 1 || !logmsg[0] || (legacy && *consumed)) {
+        ret = SQL_NO_DATA;
+        goto done;
     }
     if (nativeerr) {
-	*nativeerr = naterr;
+        *nativeerr = naterr;
     }
     if (sqlstate) {
-	strcpy((char *) sqlstate, sqlst);
+#ifdef WINTERFACE
+        if (wide) {
+            int i;
+            for (i = 0; i < 6; ++i) {
+                ((SQLWCHAR *) sqlstate)[i] = (unsigned char) sqlst[i];
+            }
+        } else
+#endif
+        {
+            memcpy(sqlstate, sqlst, 6);
+        }
     }
-    if (msglen) {
-	*msglen = len;
+    if (legacy) {
+        snprintf(prefixed, sizeof (prefixed), "[SQLite]%s", logmsg);
+        logmsg = prefixed;
     }
-    if (len >= buflen) {
-	if (msg && buflen > 0) {
-	    strncpy((char *) msg, logmsg, buflen);
-	    msg[buflen - 1] = '\0';
-	    logmsg[0] = '\0';
-	}
-    } else if (msg) {
-	strcpy((char *) msg, logmsg);
-	logmsg[0] = '\0';
+    ret = diag_copy_text(logmsg, msg, buflen, msglen, wide, 0);
+    if (legacy && (ret == SQL_SUCCESS || ret == SQL_SUCCESS_WITH_INFO)) {
+        *consumed = 1;
     }
-    ret = SQL_SUCCESS;
 done:
     switch (htype) {
     case SQL_HANDLE_DBC:
-	HDBC_UNLOCK((SQLHDBC) handle);
-	break;
+        HDBC_UNLOCK((SQLHDBC) handle);
+        break;
     case SQL_HANDLE_STMT:
-	HSTMT_UNLOCK((SQLHSTMT) handle);
-	break;
+        HSTMT_UNLOCK((SQLHSTMT) handle);
+        break;
     }
     return ret;
 }
 
 #if !defined(WINTERFACE) || (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC))
-/**
- * Get error message given handle (HENV, HDBC, or HSTMT).
- * @param htype handle type
- * @param handle HENV, HDBC, or HSTMT
- * @param recno
- * @param sqlstate output buffer for SQL state
- * @param nativeerr output buffer of native error code
- * @param msg output buffer for error message
- * @param buflen length of output buffer
- * @param msglen output length
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLGetDiagRec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-	      SQLCHAR *sqlstate, SQLINTEGER *nativeerr, SQLCHAR *msg,
-	      SQLSMALLINT buflen, SQLSMALLINT *msglen)
+              SQLCHAR *sqlstate, SQLINTEGER *nativeerr, SQLCHAR *msg,
+              SQLSMALLINT buflen, SQLSMALLINT *msglen)
 {
-    return drvgetdiagrec(htype, handle, recno, sqlstate,
-			 nativeerr, msg, buflen, msglen);
+    return drvgetdiagrec(htype, handle, recno, sqlstate, nativeerr,
+                         msg, buflen, msglen, 0, 0);
 }
 #endif
 
 #if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 #ifdef WINTERFACE
-/**
- * Get error message given handle (HENV, HDBC, or HSTMT)
- * (UNICODE version).
- * @param htype handle type
- * @param handle HENV, HDBC, or HSTMT
- * @param recno
- * @param sqlstate output buffer for SQL state
- * @param nativeerr output buffer of native error code
- * @param msg output buffer for error message
- * @param buflen length of output buffer
- * @param msglen output length
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLGetDiagRecW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-	      SQLWCHAR *sqlstate, SQLINTEGER *nativeerr, SQLWCHAR *msg,
-	      SQLSMALLINT buflen, SQLSMALLINT *msglen)
+               SQLWCHAR *sqlstate, SQLINTEGER *nativeerr, SQLWCHAR *msg,
+               SQLSMALLINT buflen, SQLSMALLINT *msglen)
 {
-    char state[16];
-    SQLSMALLINT len;
-    SQLRETURN ret;
-
-    ret = drvgetdiagrec(htype, handle, recno, (SQLCHAR *) state,
-			nativeerr, (SQLCHAR *) msg, buflen, &len);
-    if (ret == SQL_SUCCESS) {
-	if (sqlstate) {
-	    uc_from_utf_buf((SQLCHAR *) state, -1, sqlstate,
-			    6 * sizeof (SQLWCHAR));
-	}
-	if (msg) {
-	    if (len > 0) {
-		SQLWCHAR *m = NULL;
-
-		m = uc_from_utf((unsigned char *) msg, len);
-		if (m) {
-		    if (buflen) {
-			buflen /= sizeof (SQLWCHAR);
-			uc_strncpy(msg, m, buflen);
-			m[len] = 0;
-			len = min(buflen, uc_strlen(m));
-		    } else {
-			len = uc_strlen(m);
-		    }
-		    uc_free(m);
-		} else {
-		    len = 0;
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-		if (buflen > 0) {
-		    msg[0] = 0;
-		}
-	    }
-	} else {
-	    /* estimated length !!! */
-	    len *= sizeof (SQLWCHAR);
-	}
-	if (msglen) {
-	    *msglen = len;
-	}
-    } else if (ret == SQL_NO_DATA) {
-	if (sqlstate) {
-	    sqlstate[0] = 0;
-	}
-	if (msg) {
-	    if (buflen > 0) {
-		msg[0] = 0;
-	    }
-	}
-	if (msglen) {
-	    *msglen = 0;
-	}
-    }
-    return ret;
+    return drvgetdiagrec(htype, handle, recno, sqlstate, nativeerr,
+                         msg, buflen, msglen, 1, 0);
 }
 #endif
 #endif
 
-/**
- * Get error record given handle (HDBC or HSTMT).
- * @param htype handle type
- * @param handle HDBC or HSTMT
- * @param recno diag record number for which info to be retrieved
- * @param id diag id for which info to be retrieved
- * @param info output buffer for error message
- * @param buflen length of output buffer
- * @param stringlen output length
- * @result ODBC error code
- */
-
+/* The existing driver has one diagnostic status slot per DBC/STMT.
+ * Header field SQL_DIAG_NUMBER is valid even with no status record.
+ * Other diagnostic header semantics and SQLSTATE classifications are not
+ * expanded here; preserve the existing catalog/row-count behavior. */
 static SQLRETURN
 drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-		SQLSMALLINT id, SQLPOINTER info,
-		SQLSMALLINT buflen, SQLSMALLINT *stringlen)
+                SQLSMALLINT id, SQLPOINTER info, SQLSMALLINT buflen,
+                SQLSMALLINT *stringlen, int wide)
 {
     DBC *d = NULL;
     STMT *s = NULL;
-    int len, naterr, strbuf = 1;
-    char *logmsg, *sqlst, *clrmsg = NULL;
+    const char *logmsg, *sqlst, *text = NULL;
+    int naterr;
     SQLRETURN ret = SQL_ERROR;
 
     if (handle == SQL_NULL_HANDLE) {
-	return SQL_INVALID_HANDLE;
+        return SQL_INVALID_HANDLE;
     }
-    if (stringlen) {
-	*stringlen = 0;
-    }
+    if (stringlen) *stringlen = 0;
     switch (htype) {
     case SQL_HANDLE_ENV:
+        if (((ENV *) handle)->magic != ENV_MAGIC) {
+            return SQL_INVALID_HANDLE;
+        }
+        /* No ENV status storage exists in this version. */
+        if (id == SQL_DIAG_NUMBER && info) {
+            *((SQLINTEGER *) info) = 0;
+            return SQL_SUCCESS;
+        }
+        return recno <= 0 ? SQL_ERROR : SQL_NO_DATA;
     case SQL_HANDLE_DESC:
-	return SQL_NO_DATA;
+        return SQL_NO_DATA;
     case SQL_HANDLE_DBC:
-	HDBC_LOCK((SQLHDBC) handle);
-	d = (DBC *) handle;
-	logmsg = (char *) d->logmsg;
-	sqlst = d->sqlstate;
-	naterr = d->naterr;
-	break;
+        HDBC_LOCK((SQLHDBC) handle);
+        d = (DBC *) handle;
+        logmsg = (const char *) d->logmsg;
+        sqlst = d->sqlstate;
+        naterr = d->naterr;
+        break;
     case SQL_HANDLE_STMT:
-	HSTMT_LOCK((SQLHSTMT) handle);
-	s = (STMT *) handle;
-	d = (DBC *) s->dbc;
-	logmsg = (char *) s->logmsg;
-	sqlst = s->sqlstate;
-	naterr = s->naterr;
-	break;
+        HSTMT_LOCK((SQLHSTMT) handle);
+        s = (STMT *) handle;
+        d = (DBC *) s->dbc;
+        logmsg = (const char *) s->logmsg;
+        sqlst = s->sqlstate;
+        naterr = s->naterr;
+        break;
     default:
-	return SQL_INVALID_HANDLE;
+        return SQL_INVALID_HANDLE;
     }
-    if (buflen < 0) {
-	switch (buflen) {
-	case SQL_IS_POINTER:
-	case SQL_IS_UINTEGER:
-	case SQL_IS_INTEGER:
-	case SQL_IS_USMALLINT:
-	case SQL_IS_SMALLINT:
-	    strbuf = 0;
-	    break;
-	default:
-	    ret = SQL_ERROR;
-	    goto done;
-	}
+
+    /* RecNumber is ignored for header fields. */
+    switch (id) {
+    case SQL_DIAG_NUMBER:
+        if (info) {
+            *((SQLINTEGER *) info) = logmsg[0] != 0;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
+    case SQL_DIAG_CURSOR_ROW_COUNT:
+        if (s && info) {
+            *((SQLLEN *) info) = (s->isselect == 1 || s->isselect == -1) ? s->nrows : 0;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
+    case SQL_DIAG_ROW_COUNT:
+        if (s && info) {
+            *((SQLLEN *) info) = s->isselect ? 0 : s->nrows;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
+    case SQL_DIAG_DYNAMIC_FUNCTION:
+        if (s) {
+            ret = diag_copy_text("", info, buflen, stringlen, wide, 1);
+        }
+        goto done;
     }
-    if (recno > 1) {
-	ret = SQL_NO_DATA;
-	goto done;
+
+    if (recno <= 0) goto done;
+    if (recno > 1 || !logmsg[0]) {
+        ret = SQL_NO_DATA;
+        goto done;
     }
+
     switch (id) {
     case SQL_DIAG_CLASS_ORIGIN:
-	logmsg = "ISO 9075";
-	if (sqlst[0] == 'I' && sqlst[1] == 'M') {
-	    logmsg = "ODBC 3.0";
-	}
-	break;
+        text = (sqlst[0] == 'I' && sqlst[1] == 'M') ? "ODBC 3.0" : "ISO 9075";
+        break;
     case SQL_DIAG_SUBCLASS_ORIGIN:
-	logmsg = "ISO 9075";
-	if (sqlst[0] == 'I' && sqlst[1] == 'M') {
-	    logmsg = "ODBC 3.0";
-	} else if (sqlst[0] == 'H' && sqlst[1] == 'Y') {
-	    logmsg = "ODBC 3.0";
-	} else if (sqlst[0] == '2' || sqlst[0] == '0' || sqlst[0] == '4') {
-	    logmsg = "ODBC 3.0";
-	}
-	break;
+        text = "ISO 9075";
+        if ((sqlst[0] == 'I' && sqlst[1] == 'M') ||
+            (sqlst[0] == 'H' && sqlst[1] == 'Y') ||
+            sqlst[0] == '2' || sqlst[0] == '0' || sqlst[0] == '4') {
+            text = "ODBC 3.0";
+        }
+        break;
     case SQL_DIAG_CONNECTION_NAME:
     case SQL_DIAG_SERVER_NAME:
-	logmsg = d->dsn ? d->dsn : "No DSN";
-	break;
+        text = d->dsn ? d->dsn : "No DSN";
+        break;
     case SQL_DIAG_SQLSTATE:
-	logmsg = sqlst;
-	break;
+        text = sqlst;
+        break;
     case SQL_DIAG_MESSAGE_TEXT:
-	if (info) {
-	    clrmsg = logmsg;
-	}
-	break;
-    case SQL_DIAG_NUMBER:
-	naterr = 1;
-	/* fall through */
+        text = logmsg;
+        break;
     case SQL_DIAG_NATIVE:
-	len = strlen(logmsg);
-	if (len == 0) {
-	    ret = SQL_NO_DATA;
-	    goto done;
-	}
-	if (info) {
-	    *((SQLINTEGER *) info) = naterr;
-	}
-	ret = SQL_SUCCESS;
-	goto done;
-    case SQL_DIAG_DYNAMIC_FUNCTION:
-	logmsg = "";
-	break;
-    case SQL_DIAG_CURSOR_ROW_COUNT:
-	if (htype == SQL_HANDLE_STMT) {
-	    SQLULEN count;
-
-	    count = (s->isselect == 1 || s->isselect == -1) ? s->nrows : 0;
-	    *((SQLULEN *) info) = count;
-	    ret = SQL_SUCCESS;
-	}
-	goto done;
-    case SQL_DIAG_ROW_COUNT:
-	if (htype == SQL_HANDLE_STMT) {
-	    SQLULEN count;
-
-	    count = s->isselect ? 0 : s->nrows;
-	    *((SQLULEN *) info) = count;
-	    ret = SQL_SUCCESS;
-	}
-	goto done;
+        if (info) {
+            *((SQLINTEGER *) info) = naterr;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
     default:
-	goto done;
+        goto done;
     }
-    if (info && buflen > 0) {
-	((char *) info)[0] = '\0';
+    if (text) {
+        ret = diag_copy_text(text, info, buflen, stringlen, wide, 1);
     }
-    len = strlen(logmsg);
-    if (len == 0) {
-	ret = SQL_NO_DATA;
-	goto done;
-    }
-    if (stringlen) {
-	*stringlen = len;
-    }
-    if (strbuf) {
-	if (len >= buflen) {
-	    if (info && buflen > 0) {
-		if (stringlen) {
-		    *stringlen = buflen - 1;
-		}
-		strncpy((char *) info, logmsg, buflen);
-		((char *) info)[buflen - 1] = '\0';
-	    }
-	} else if (info) {
-	    strcpy((char *) info, logmsg);
-	}
-    }
-    if (clrmsg) {
-	*clrmsg = '\0';
-    }
-    ret = SQL_SUCCESS;
 done:
     switch (htype) {
     case SQL_HANDLE_DBC:
-	HDBC_UNLOCK((SQLHDBC) handle);
-	break;
+        HDBC_UNLOCK((SQLHDBC) handle);
+        break;
     case SQL_HANDLE_STMT:
-	HSTMT_UNLOCK((SQLHSTMT) handle);
-	break;
+        HSTMT_UNLOCK((SQLHSTMT) handle);
+        break;
     }
     return ret;
 }
 
 #ifndef WINTERFACE
-/**
- * Get error record given handle (HDBC or HSTMT).
- * @param htype handle type
- * @param handle HDBC or HSTMT
- * @param recno diag record number for which info to be retrieved
- * @param id diag id for which info to be retrieved
- * @param info output buffer for error message
- * @param buflen length of output buffer
- * @param stringlen output length
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLGetDiagField(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-		SQLSMALLINT id, SQLPOINTER info,
-		SQLSMALLINT buflen, SQLSMALLINT *stringlen)
+                SQLSMALLINT id, SQLPOINTER info,
+                SQLSMALLINT buflen, SQLSMALLINT *stringlen)
 {
-    return drvgetdiagfield(htype, handle, recno, id, info, buflen, stringlen);
+    return drvgetdiagfield(htype, handle, recno, id, info, buflen, stringlen, 0);
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Get error record given handle (HDBC or HSTMT).
- * @param htype handle type
- * @param handle HDBC or HSTMT
- * @param recno diag record number for which info to be retrieved
- * @param id diag id for which info to be retrieved
- * @param info output buffer for error message
- * @param buflen length of output buffer
- * @param stringlen output length
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLGetDiagFieldW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
-		 SQLSMALLINT id, SQLPOINTER info,
-		 SQLSMALLINT buflen, SQLSMALLINT *stringlen)
+                 SQLSMALLINT id, SQLPOINTER info,
+                 SQLSMALLINT buflen, SQLSMALLINT *stringlen)
 {
-    SQLSMALLINT len;
-    SQLRETURN ret;
-
-    ret = drvgetdiagfield(htype, handle, recno, id, info, buflen, &len);
-    if (ret == SQL_SUCCESS) {
-	if (info) {
-	    switch (id) {
-	    case SQL_DIAG_CLASS_ORIGIN:
-	    case SQL_DIAG_SUBCLASS_ORIGIN:
-	    case SQL_DIAG_CONNECTION_NAME:
-	    case SQL_DIAG_SERVER_NAME:
-	    case SQL_DIAG_SQLSTATE:
-	    case SQL_DIAG_MESSAGE_TEXT:
-	    case SQL_DIAG_DYNAMIC_FUNCTION:
-		if (len > 0) {
-		    SQLWCHAR *m = NULL;
-
-		    m = uc_from_utf((unsigned char *) info, len);
-		    if (m) {
-			if (buflen) {
-			    buflen /= sizeof (SQLWCHAR);
-			    uc_strncpy(info, m, buflen);
-			    m[len] = 0;
-			    len = min(buflen, uc_strlen(m));
-			} else {
-			    len = uc_strlen(m);
-			}
-			uc_free(m);
-			len *= sizeof (SQLWCHAR);
-		    } else {
-			len = 0;
-		    }
-		}
-		if (len <= 0) {
-		    len = 0;
-		    if (buflen > 0) {
-			((SQLWCHAR *) info)[0] = 0;
-		    }
-		}
-	    }
-	} else {
-	    switch (id) {
-	    case SQL_DIAG_CLASS_ORIGIN:
-	    case SQL_DIAG_SUBCLASS_ORIGIN:
-	    case SQL_DIAG_CONNECTION_NAME:
-	    case SQL_DIAG_SERVER_NAME:
-	    case SQL_DIAG_SQLSTATE:
-	    case SQL_DIAG_MESSAGE_TEXT:
-	    case SQL_DIAG_DYNAMIC_FUNCTION:
-		len *= sizeof (SQLWCHAR);
-		break;
-	    }
-	}
-	if (stringlen) {
-	    *stringlen = len;
-	}
-    }
-    return ret;
+    return drvgetdiagfield(htype, handle, recno, id, info, buflen, stringlen, 1);
 }
 #endif
 
@@ -9554,7 +9441,7 @@ SQLGetStmtAttr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgetstmtattr(stmt, attr, val, bufmax, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9578,7 +9465,7 @@ SQLGetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgetstmtattr(stmt, attr, val, bufmax, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9764,7 +9651,7 @@ SQLSetStmtAttr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvsetstmtattr(stmt, attr, val, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9787,7 +9674,7 @@ SQLSetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvsetstmtattr(stmt, attr, val, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9859,7 +9746,7 @@ SQLGetStmtOption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgetstmtoption(stmt, opt, param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9879,7 +9766,7 @@ SQLGetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgetstmtoption(stmt, opt, param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9978,7 +9865,7 @@ SQLSetStmtOption(SQLHSTMT stmt, SQLUSMALLINT opt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvsetstmtoption(stmt, opt, (SQLUINTEGER) param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9999,7 +9886,7 @@ SQLSetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvsetstmtoption(stmt, opt, (SQLUINTEGER) param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -10832,7 +10719,7 @@ SQLSetPos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvsetpos(stmt, row, op, lock);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -11267,7 +11154,7 @@ SQLBulkOperations(SQLHSTMT stmt, SQLSMALLINT oper)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvbulkoperations(stmt, oper);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -11284,7 +11171,7 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvunimplstmt(stmt);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -11816,7 +11703,7 @@ SQLGetInfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetinfo(dbc, type, val, valMax, valLen);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -11841,7 +11728,7 @@ SQLGetInfoW(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     SQLRETURN ret;
     SQLSMALLINT len = 0;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetinfo(dbc, type, val, valMax, &len);
     HDBC_UNLOCK(dbc);
     if (ret == SQL_SUCCESS) {
@@ -11944,9 +11831,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     int i;
     SQLUSMALLINT exists[100];
 
-    if (dbc == SQL_NULL_HDBC) {
-	return SQL_INVALID_HANDLE;
-    }
+    HDBC_API_LOCK(dbc);
     for (i = 0; i < array_size(exists); i++) {
 	exists[i] = SQL_FALSE;
     }
@@ -12077,6 +11962,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	    }
 	}
     }
+    HDBC_UNLOCK(dbc);
     return SQL_SUCCESS;
 }
 
@@ -12282,7 +12168,7 @@ drvfreeconnect(SQLHDBC dbc)
     } else {
 	e = NULL;
     }
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     if (d->sqlite) {
 	setstatd(d, -1, "not disconnected", (*d->ov3) ? "HY000" : "S1000");
 	HDBC_UNLOCK(dbc);
@@ -12508,7 +12394,7 @@ SQLGetConnectAttr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetconnectattr(dbc, attr, val, bufmax, buflen);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -12533,7 +12419,7 @@ SQLGetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     SQLRETURN ret;
     SQLINTEGER len = 0;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetconnectattr(dbc, attr, val, bufmax, &len);
     if (ret == SQL_SUCCESS) {
 	SQLWCHAR *v = NULL;
@@ -12643,7 +12529,7 @@ SQLSetConnectAttr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvsetconnectattr(dbc, attr, val, len);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -12666,7 +12552,7 @@ SQLSetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvsetconnectattr(dbc, attr, val, len);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -12776,7 +12662,7 @@ SQLGetConnectOption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetconnectoption(dbc, opt, param);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -12797,7 +12683,7 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvgetconnectoption(dbc, opt, param);
     if (SQL_SUCCEEDED(ret)) {
 	switch (opt) {
@@ -12866,7 +12752,7 @@ SQLSetConnectOption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN param)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvsetconnectoption(dbc, opt, param);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -12887,7 +12773,7 @@ SQLSetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN param)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvsetconnectoption(dbc, opt, param);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -13176,7 +13062,7 @@ SQLConnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvconnect(dbc, dsn, dsnLen, (char *) pwd, pwdLen, 0);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -13205,7 +13091,7 @@ SQLConnectW(SQLHDBC dbc, SQLWCHAR *dsn, SQLSMALLINT dsnLen,
     char *pwda = NULL;
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     if (dsn) {
 	dsna = uc_to_utf_c(dsn, dsnLen);
 	if (!dsna) {
@@ -13290,7 +13176,7 @@ SQLDisconnect(SQLHDBC dbc)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvdisconnect(dbc);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -13715,7 +13601,7 @@ SQLAllocStmt(SQLHDBC dbc, SQLHSTMT *stmt)
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvallocstmt(dbc, stmt);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -13738,7 +13624,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     s = (STMT *) stmt;
     dbc = s->dbc;
     switch (opt) {
@@ -13861,7 +13747,7 @@ SQLGetCursorName(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT buflen,
     SQLSMALLINT len = 0;
 #endif
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvgetcursorname(stmt, cursor, buflen, lenp);
@@ -13916,7 +13802,7 @@ SQLGetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT buflen,
     SQLRETURN ret;
     SQLSMALLINT len = 0;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgetcursorname(stmt, (SQLCHAR *) cursor, buflen, &len);
     if (ret == SQL_SUCCESS) {
 	SQLWCHAR *c = NULL;
@@ -13995,7 +13881,7 @@ SQLSetCursorName(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT len)
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvsetcursorname(stmt, cursor, len);
@@ -14038,7 +13924,7 @@ SQLSetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT len)
     char *c = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cursor) {
 	c = uc_to_utf_c(cursor, len);
 	if (!c) {
@@ -14093,7 +13979,7 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
     case SQL_HANDLE_DBC:
 	return drvallocconnect((SQLHENV) input, (SQLHDBC *) output);
     case SQL_HANDLE_STMT:
-	HDBC_LOCK((SQLHDBC) input);
+	HDBC_API_LOCK((SQLHDBC) input);
 	ret = drvallocstmt((SQLHDBC) input, (SQLHSTMT *) output);
 	HDBC_UNLOCK((SQLHDBC) input);
 	return ret;
@@ -14960,7 +14846,7 @@ SQLBindCol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvbindcol(stmt, col, type, val, max, lenp);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -15221,7 +15107,7 @@ SQLTables(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtables(stmt, cat, catLen, schema, schemaLen,
@@ -15301,7 +15187,7 @@ SQLTablesW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL, *y = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cat) {
 	c = uc_to_utf_c(cat, catLen);
 	if (!c) {
@@ -15786,7 +15672,7 @@ SQLColumns(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvcolumns(stmt, cat, catLen, schema, schemaLen,
@@ -15866,7 +15752,7 @@ SQLColumnsW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL, *k = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cat) {
 	c = uc_to_utf_c(cat, catLen);
 	if (!c) {
@@ -16327,7 +16213,7 @@ SQLGetTypeInfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -16347,7 +16233,7 @@ SQLGetTypeInfoW(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -16693,7 +16579,7 @@ SQLStatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvstatistics(stmt, cat, catLen, schema, schemaLen,
@@ -16764,7 +16650,7 @@ SQLStatisticsW(SQLHSTMT stmt, SQLWCHAR *cat, SQLSMALLINT catLen,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (cat) {
 	c = uc_to_utf_c(cat, catLen);
 	if (!c) {
@@ -16815,7 +16701,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     STMT *s;
     SQLRETURN ret = SQL_ERROR;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -17224,7 +17110,7 @@ SQLFetch(SQLHSTMT stmt)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -17243,7 +17129,7 @@ SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvfetchscroll(stmt, orient, offset);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -17268,7 +17154,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     SQLUSMALLINT *rst;
     SQLINTEGER *bkmrkptr;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -17304,7 +17190,7 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
 {
     STMT *s;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -17328,7 +17214,7 @@ SQLNumResultCols(SQLHSTMT stmt, SQLSMALLINT *ncols)
 {
     STMT *s;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -17525,7 +17411,7 @@ SQLDescribeCol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvdescribecol(stmt, col, name, nameMax, nameLen,
@@ -17603,7 +17489,7 @@ SQLDescribeColW(SQLHSTMT stmt, SQLUSMALLINT col, SQLWCHAR *name,
     SQLRETURN ret;
     SQLSMALLINT len = 0;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvdescribecol(stmt, col, (SQLCHAR *) name,
 			 (SQLSMALLINT) (nameMax * sizeof (SQLWCHAR)),
 			 &len, type, size, digits, nullable);
@@ -18010,7 +17896,7 @@ SQLColAttributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvcolattributes(stmt, col, id, val, valMax, valLen, val2);
@@ -18091,7 +17977,7 @@ SQLColAttributesW(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     SQLRETURN ret;
     SQLSMALLINT len = 0;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvcolattributes(stmt, col, id, val, valMax, &len, val2);
     if (SQL_SUCCEEDED(ret)) {
 	SQLWCHAR *v = NULL;
@@ -18509,7 +18395,7 @@ SQLColAttribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 #endif
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvcolattribute(stmt, col, id, val, valMax, valLen,
@@ -18589,7 +18475,7 @@ SQLColAttributeW(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     SQLRETURN ret;
     SQLSMALLINT len = 0;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvcolattribute(stmt, col, id, val, valMax, &len,
 			  (SQLPOINTER) val2);
     if (SQL_SUCCEEDED(ret)) {
@@ -18637,210 +18523,43 @@ SQLColAttributeW(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 }
 #endif
 
-/**
- * Internal return last HDBC or HSTMT error message.
- * @param env environment handle or NULL
- * @param dbc database connection handle or NULL
- * @param stmt statement handle or NULL
- * @param sqlState output buffer for SQL state
- * @param nativeErr output buffer for native error code
- * @param errmsg output buffer for error message
- * @param errmax length of output buffer for error message
- * @param errlen output length of error message
- * @result ODBC error code
- */
-
+/* ODBC 2 SQLError retains its sequential enumeration semantics, without
+ * destroying the ODBC 3 diagnostic record. The historical message prefix is
+ * retained; a negative buffer length is no longer an unbounded copy. */
 static SQLRETURN
-drverror(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
-	 SQLCHAR *sqlState, SQLINTEGER *nativeErr,
-	 SQLCHAR *errmsg, SQLSMALLINT errmax, SQLSMALLINT *errlen)
+drverror(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt, SQLPOINTER state,
+         SQLINTEGER *native, SQLPOINTER msg, SQLSMALLINT max,
+         SQLSMALLINT *len, int wide)
 {
-    SQLCHAR dummy0[6];
-    SQLINTEGER dummy1;
-    SQLSMALLINT dummy2;
-
-    if (env == SQL_NULL_HENV &&
-	dbc == SQL_NULL_HDBC &&
-	stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
-    }
-    if (sqlState) {
-	sqlState[0] = '\0';
-    } else {
-	sqlState = dummy0;
-    }
-    if (!nativeErr) {
-	nativeErr = &dummy1;
-    }
-    *nativeErr = 0;
-    if (!errlen) {
-	errlen = &dummy2;
-    }
-    *errlen = 0;
-    if (errmsg) {
-	if (errmax > 0) {
-	    errmsg[0] = '\0';
-	}
-    } else {
-	errmsg = dummy0;
-	errmax = 0;
-    }
     if (stmt) {
-	STMT *s = (STMT *) stmt;
-
-	HSTMT_LOCK(stmt);
-	if (s->logmsg[0] == '\0') {
-	    HSTMT_UNLOCK(stmt);
-	    goto noerr;
-	}
-	*nativeErr = s->naterr;
-	strcpy((char *) sqlState, s->sqlstate);
-	if (errmax == SQL_NTS) {
-	    strcpy((char *) errmsg, "[SQLite]");
-	    strcat((char *) errmsg, (char *) s->logmsg);
-	    *errlen = strlen((char *) errmsg);
-	} else {
-	    strncpy((char *) errmsg, "[SQLite]", errmax);
-	    if (errmax - 8 > 0) {
-		strncpy((char *) errmsg + 8, (char *) s->logmsg, errmax - 8);
-	    }
-	    *errlen = min(strlen((char *) s->logmsg) + 8, errmax);
-	}
-	s->logmsg[0] = '\0';
-	HSTMT_UNLOCK(stmt);
-	return SQL_SUCCESS;
+        return drvgetdiagrec(SQL_HANDLE_STMT, stmt, 1, state, native,
+                             msg, max, len, wide, 1);
     }
     if (dbc) {
-	DBC *d = (DBC *) dbc;
-
-	HDBC_LOCK(dbc);
-	if (d->magic != DBC_MAGIC || d->logmsg[0] == '\0') {
-	    HDBC_UNLOCK(dbc);
-	    goto noerr;
-	}
-	*nativeErr = d->naterr;
-	strcpy((char *) sqlState, d->sqlstate);
-	if (errmax == SQL_NTS) {
-	    strcpy((char *) errmsg, "[SQLite]");
-	    strcat((char *) errmsg, (char *) d->logmsg);
-	    *errlen = strlen((char *) errmsg);
-	} else {
-	    strncpy((char *) errmsg, "[SQLite]", errmax);
-	    if (errmax - 8 > 0) {
-		strncpy((char *) errmsg + 8, (char *) d->logmsg, errmax - 8);
-	    }
-	    *errlen = min(strlen((char *) d->logmsg) + 8, errmax);
-	}
-	d->logmsg[0] = '\0';
-	HDBC_UNLOCK(dbc);
-	return SQL_SUCCESS;
+        return drvgetdiagrec(SQL_HANDLE_DBC, dbc, 1, state, native,
+                             msg, max, len, wide, 1);
     }
-noerr:
-    sqlState[0] = '\0';
-    errmsg[0] = '\0';
-    *nativeErr = 0;
-    *errlen = 0;
-    return SQL_NO_DATA;
+    return drvgetdiagrec(SQL_HANDLE_ENV, env, 1, state, native,
+                         msg, max, len, wide, 1);
 }
 
 #ifndef WINTERFACE
-/**
- * Return last HDBC or HSTMT error message.
- * @param env environment handle or NULL
- * @param dbc database connection handle or NULL
- * @param stmt statement handle or NULL
- * @param sqlState output buffer for SQL state
- * @param nativeErr output buffer for native error code
- * @param errmsg output buffer for error message
- * @param errmax length of output buffer for error message
- * @param errlen output length of error message
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLError(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
-	 SQLCHAR *sqlState, SQLINTEGER *nativeErr,
-	 SQLCHAR *errmsg, SQLSMALLINT errmax, SQLSMALLINT *errlen)
+         SQLCHAR *sqlState, SQLINTEGER *nativeErr,
+         SQLCHAR *errmsg, SQLSMALLINT errmax, SQLSMALLINT *errlen)
 {
-    return drverror(env, dbc, stmt, sqlState, nativeErr,
-		    errmsg, errmax, errlen);
+    return drverror(env, dbc, stmt, sqlState, nativeErr, errmsg, errmax, errlen, 0);
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Return last HDBC or HSTMT error message (UNICODE version).
- * @param env environment handle or NULL
- * @param dbc database connection handle or NULL
- * @param stmt statement handle or NULL
- * @param sqlState output buffer for SQL state
- * @param nativeErr output buffer for native error code
- * @param errmsg output buffer for error message
- * @param errmax length of output buffer for error message
- * @param errlen output length of error message
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
 SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
-	  SQLWCHAR *sqlState, SQLINTEGER *nativeErr,
-	  SQLWCHAR *errmsg, SQLSMALLINT errmax, SQLSMALLINT *errlen)
+          SQLWCHAR *sqlState, SQLINTEGER *nativeErr,
+          SQLWCHAR *errmsg, SQLSMALLINT errmax, SQLSMALLINT *errlen)
 {
-    char state[16];
-    SQLSMALLINT len = 0;
-    SQLRETURN ret;
-
-    ret = drverror(env, dbc, stmt, (SQLCHAR *) state, nativeErr,
-		   (SQLCHAR *) errmsg, errmax, &len);
-    if (ret == SQL_SUCCESS) {
-	if (sqlState) {
-	    uc_from_utf_buf((SQLCHAR *) state, -1, sqlState,
-			    6 * sizeof (SQLWCHAR));
-	}
-	if (errmsg) {
-	    if (len > 0) {
-		SQLWCHAR *e = NULL;
-
-		e = uc_from_utf((SQLCHAR *) errmsg, len);
-		if (e) {
-		    if (errmax > 0) {
-			uc_strncpy(errmsg, e, errmax);
-			e[len] = 0;
-			len = min(errmax, uc_strlen(e));
-		    } else {
-			len = uc_strlen(e);
-		    }
-		    uc_free(e);
-		} else {
-		    len = 0;
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-		if (errmax > 0) {
-		    errmsg[0] = 0;
-		}
-	    }
-	} else {
-	    len = 0;
-	}
-	if (errlen) {
-	    *errlen = len;
-	}
-    } else if (ret == SQL_NO_DATA) {
-	if (sqlState) {
-	    sqlState[0] = 0;
-	}
-	if (errmsg) {
-	    if (errmax > 0) {
-		errmsg[0] = 0;
-	    }
-	}
-	if (errlen) {
-	    *errlen = 0;
-	}
-    }
-    return ret;
+    return drverror(env, dbc, stmt, sqlState, nativeErr, errmsg, errmax, errlen, 1);
 }
 #endif
 
@@ -18853,7 +18572,7 @@ SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
 SQLRETURN SQL_API
 SQLMoreResults(SQLHSTMT stmt)
 {
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -19384,7 +19103,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
     char *q;
 #endif
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprepare(stmt, query, queryLen);
@@ -19424,7 +19143,7 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
     SQLRETURN ret;
     char *q = uc_to_utf_c(query, queryLen);
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (!q) {
 	ret = nomem((STMT *) stmt);
 	goto done;
@@ -19448,7 +19167,7 @@ SQLExecute(SQLHSTMT stmt)
 {
     SQLRETURN ret;
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     ret = drvexecute(stmt, 1);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -19471,7 +19190,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
     char *q;
 #endif
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprepare(stmt, query, queryLen);
@@ -19517,7 +19236,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
     SQLRETURN ret;
     char *q = uc_to_utf_c(query, queryLen);
 
-    HSTMT_LOCK(stmt);
+    HSTMT_API_LOCK(stmt);
     if (!q) {
 	ret = nomem((STMT *) stmt);
 	goto done;
@@ -20799,7 +20518,7 @@ SQLDriverConnect(SQLHDBC dbc, SQLHWND hwnd,
 {
     SQLRETURN ret;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     ret = drvdriverconnect(dbc, hwnd, connIn, connInLen,
 			   connOut, connOutMax, connOutLen, drvcompl);
     HDBC_UNLOCK(dbc);
@@ -20831,7 +20550,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
     char *ci = NULL;
     SQLSMALLINT len = 0;
 
-    HDBC_LOCK(dbc);
+    HDBC_API_LOCK(dbc);
     if (connIn) {
 #if defined(_WIN32) || defined(_WIN64)
 	if (connInLen == SQL_NTS) {

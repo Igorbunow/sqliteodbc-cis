@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.9 candidate; SQLite 3.55.0.** The preceding alpha.8 ODBC LIKE escape groups passed in both standard and CIS preview configurations (4 groups each). Alpha.9 adds opt-in catalog compatibility configuration; Windows build and runtime acceptance are pending. This is not a stable release.
+Status: **0.2.0-alpha.10 candidate; SQLite 3.55.0.** Alpha.9 passed 53 Windows catalog mode groups and independent SQLite integrity/data checks. Alpha.10 fixes diagnostic record lifetime and diagnostic string length/truncation handling; Windows build and runtime acceptance are pending. This is not a stable release.
 
 ## Why this fork exists
 
@@ -134,6 +134,8 @@ gh workflow run build-win64.yml --ref v0.1.0-rc2 -f build_type=release -f sqlite
 ```
 
 ## Acceptance tests
+
+For alpha.10, see the focused diagnostic harness and Windows acceptance steps in the source tree at `cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md`.
 
 For the warning-clean build, run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --bigint-only --expect-sqlite-version 3.55.0` after installation. The version assertion runs `SELECT sqlite_version()` through ODBC, independently of the bundled CLI; also run `sqlite3.exe -version` from the installed directory. This checks signed 64-bit min/max, unsigned 64-bit max, both fetch APIs and the ANSI driver-name metadata in one disposable database connection. It does not exercise bulk updates or SQL_C_DEFAULT.
 
