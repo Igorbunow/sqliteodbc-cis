@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.1.0-rc2, release candidate; SQLite 3.55.0 update; the previous RC1 with SQLite 3.43.2 built without warnings, RC2 build and Windows integration tests pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
+Status: **0.1.0-rc2, release candidate; SQLite 3.55.0 update; the previous RC1 with SQLite 3.43.2 built without warnings, RC2 with SQLite 3.55.0 also built without warnings using MinGW GCC 14 on Debian 13; Windows integration tests pending.** The diagnostic experiment established that upstream OEMCP=1 solves the Cyrillic column-name issue on a Russian Windows ANSI locale. It did not establish that every CIS workflow works, or why the previous GUI setting was not effective.
 
 ## Why this fork exists
 
@@ -44,15 +44,27 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:
 
 ```bash
-sudo apt install build-essential mingw-w64 nsis python3 curl
+sudo apt install build-essential mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
 Output: `dist/cis-win64-0.1.0-rc2/`, with the Unicode driver DLL (`sqlite3odbc-cis.dll`), standard SQLite CLI, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
 
-The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4`, `SQLITE_CACHE_DIR` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. The SQLite 3.43.2-specific warning fix from RC1 is not carried over: RC2 builds the verified upstream amalgamation without source modifications. The cached original archive is unchanged.
+The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
 
-The build pins [SQLite 3.55.0 (2026-12-07)](https://www.sqlite.org/releaselog/3_55_0.html), the stable release listed on the official site on 2026-12-14. The [official download page](https://www.sqlite.org/download.html) and release notes supply SHA3-256 digests for the full ZIP and `sqlite3.c`; both are checked before extraction into the build tree and before caching a new download. The header version is checked and SHA256 hashes of all extracted files are logged. A corrupt cache is rejected; remove only the named corrupt archive and rerun. The CLI and DLL use the same pinned source. No automatic upgrades, downgrade fallback or changes to database schema are performed. SQLite 3.54.0 and later no longer support Windows versions before Vista. Windows integration and warning-clean status must be revalidated before release. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
+### SQLite source selection
+
+By default, `./build-win64.sh` builds offline from the four unmodified, tracked SQLite amalgamation files in `third_party/sqlite/` (SQLite 3.55.0). It verifies every file against `cis-fork/packaging/sqlite-source.json` before compilation, checks the header version and uses the same source for DLL and CLI. A missing or modified file is an error, not a reason to download. The system SQLite development package is not used by this cross-build.
+
+To explicitly test the official archive instead (install `curl` first if needed):
+
+```bash
+SQLITE_SOURCE=download ./build-win64.sh dist/rc2-download-test
+```
+
+This mode verifies the pinned archive SHA3-256, sqlite3.c SHA3-256 and all four file SHA256 hashes. It uses `SQLITE_CACHE_DIR` or `${XDG_CACHE_HOME:-$HOME/.cache}/sqliteodbc`, and caches only a fully verified download. A corrupt cache is rejected; remove only the named corrupt archive and retry. It does not modify tracked sources. Both modes use the same version pin and compilation flags.
+
+For maintainers: `python3 cis-fork/packaging/prepare-sqlite.py import` imports the pinned archive from cache (or downloads it explicitly if missing). `--archive /path/to/verified.zip` imports an existing local archive without network access. For an update, use a separate branch, review upstream release notes and checksums, update the manifest with all four hashes and official archive/source hashes, then test the download mode. Import with `--replace` only after review, update version references in documentation/tests as appropriate, and commit the manifest and four source files together. No auto-update or fallback occurs. See [SQLite release notes](https://www.sqlite.org/releaselog/3_55_0.html) and [official downloads](https://www.sqlite.org/download.html). SQLite 3.54.0 and later no longer support Windows versions before Vista.
 
 ## Acceptance tests
 
