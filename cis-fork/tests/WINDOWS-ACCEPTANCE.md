@@ -237,7 +237,7 @@ References for [ConfigDSN](https://learn.microsoft.com/en-us/sql/odbc/reference/
 [SQLWriteDSNToIni](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlwritedsntoini-function)
 and [EM_GETMODIFY](https://learn.microsoft.com/en-us/windows/win32/controls/em-getmodify).
 
-## Alpha.17 ReadOnly (Windows x64, pending)
+## Alpha.17 ReadOnly (Windows x64, passed)
 
 Run test_windows_readonly.py with the matching local installer and test
 dependencies. The harness verifies the installed DLL and owns one temporary
@@ -247,3 +247,14 @@ Verify SQLConnect and SQLDriverConnect A/W, conflicting requests, main
 write refusal, TEMP writes, an existing attached file, reconnect, URI
 modes, absent files, WAL and unchanged fixture contents. Keep the log
 even on failure. A passing run ends with PASS alpha.17.
+
+On 2026-12-15 the installation and readonly logs for da3c18a matched DLL
+03a9d11a541128f375abd0a5fce86ffceeea21dc1765d650805e89a36f9e59b0.
+PASS alpha.17 including TEMP, SQLITE_READONLY on main and side, 01S02
+when requesting write access, URI, missing files, reconnect and WAL.
+
+## Alpha.18 DSN presets (Windows x64, pending)
+
+Use test_windows_presets.py on a disposable DSN. Check preview rejection,
+each preset, manual edits, Custom on reopen, unaffected options, journal
+confirmation and effective WAL. Run test_windows_readonly.py again.

@@ -52,6 +52,10 @@
 #define IDC_PLATFORM                     447
 #define IDC_COPY_NOTE                    448
 #define IDC_MAIN_RO                      449
+#define IDC_PRESET                       450
+#define IDC_PRESET_LABEL                 451
+#define IDC_JOURNAL                      452
+#define IDC_JOURNAL_LABEL                453
 #define CIS_PACKAGE_VERSION              "unversioned"
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501

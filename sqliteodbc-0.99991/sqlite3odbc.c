@@ -4215,6 +4215,21 @@ dbtracerc(DBC *d, int rc, char *err)
     }
 }
 
+static const char *const journalModes[] = {
+    "", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"
+};
+
+static int
+journalResult(void *arg, int count, char **values, char **names)
+{
+    int *mode = (int *) arg;
+    (void) names;
+    if (count == 1 && values[0] && !strcasecmp(values[0], journalModes[*mode])) {
+        *mode = 0;
+    }
+    return 0;
+}
+
 /**
  * Open SQLite database file given file name and flags.
  * @param d DBC pointer
@@ -4235,6 +4250,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 {
     char *endp = NULL;
     int rc, tmp, busyto = 100000;
+    int journalWarning = 0;
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     char *uname = name;
@@ -4409,10 +4425,20 @@ connfail:
 	sqlite3_exec(d->sqlite, syncp, NULL, NULL, NULL);
     }
     if (!d->main_ro && jmode[0] != '\0') {
-	char jourp[128];
+        int i;
 
-	sprintf(jourp, "PRAGMA journal_mode = %16.16s;", jmode);
-	sqlite3_exec(d->sqlite, jourp, NULL, NULL, NULL);
+        journalWarning = 1;
+        for (i = 1; i < (int) array_size(journalModes); ++i) {
+            if (!strcasecmp(jmode, journalModes[i])) {
+                char sql[64];
+                int pending = i;
+
+                snprintf(sql, sizeof (sql), "PRAGMA main.journal_mode=%s", journalModes[i]);
+                journalWarning = sqlite3_exec(d->sqlite, sql, journalResult,
+                                              &pending, NULL) != SQLITE_OK || pending;
+                break;
+            }
+        }
     }
     if (d->trace) {
 	fprintf(d->trace, "-- sqlite3_open: '%s'\n", d->dbname);
@@ -4466,6 +4492,10 @@ connfail:
         }
     }
 #endif
+    if (journalWarning) {
+        setstatd(d, -1, "requested JournalMode was not applied", "01S02");
+        return SQL_SUCCESS_WITH_INFO;
+    }
     return SQL_SUCCESS;
 }
 
@@ -13267,7 +13297,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     }
     ret = dbopen(d, dbname, isu, (char *) dsn, sflag, spflag, ntflag,
 		  jmode, busy);
-    if (ret == SQL_SUCCESS && !d->unicode_search) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -13701,7 +13731,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->pwd = (d->pwdLen > 0) ? pwd : NULL;
     ret = dbopen(d, dbname, 0, dsn, sflag, spflag, ntflag, jmode, busy);
     memset(pwd, 0, sizeof (pwd));
-    if (ret == SQL_SUCCESS) {
+    if (SQL_SUCCEEDED(ret)) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -19571,6 +19601,7 @@ typedef struct {
     char    tracefile[SQL_MAX_MESSAGE_LENGTH];
     BOOL    traceEdited;
     BOOL    lockReadOnly;
+    int     preset;
 } SETUPDLG;
 
 static struct {
@@ -19663,11 +19694,11 @@ static BOOL
 WriteVerifiedOption(HWND parent, const char *dsn, const char *key,
                     const char *expected)
 {
-    char actual[32];
+    char actual[32] = { 0 };
 
     if (SQLWritePrivateProfileString(dsn, key, expected, ODBC_INI) &&
-        SQLGetPrivateProfileString(dsn, key, "", actual,
-                                   sizeof (actual), ODBC_INI) &&
+        (SQLGetPrivateProfileString(dsn, key, "", actual,
+                                    sizeof (actual), ODBC_INI) || !expected[0]) &&
         strcmp(actual, expected) == 0) {
         return TRUE;
     }
@@ -19804,10 +19835,14 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              getbool(setupdlg->attr[KEY_MAIN_RO].attr) ? "1" : "0")) {
         return FALSE;
     }
-    if (parent || setupdlg->attr[KEY_NOWCHAR].supplied) {
-	SQLWritePrivateProfileString(dsn, "NoWCHAR",
-				     setupdlg->attr[KEY_NOWCHAR].attr,
-				     ODBC_INI);
+    if ((parent || setupdlg->attr[KEY_NOWCHAR].supplied) &&
+        !WriteEncodingOption(parent, dsn, "NoWCHAR", setupdlg->attr[KEY_NOWCHAR].attr)) {
+        return FALSE;
+    }
+    if ((setupdlg->attr[KEY_JMODE].supplied ||
+         (parent && create_entry && setupdlg->attr[KEY_JMODE].attr[0])) &&
+        !WriteVerifiedOption(parent, dsn, "JournalMode", setupdlg->attr[KEY_JMODE].attr)) {
+        return FALSE;
     }
     if (parent || setupdlg->attr[KEY_FKSUPPORT].supplied) {
 	SQLWritePrivateProfileString(dsn, "FKSupport",
@@ -20254,6 +20289,97 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
     return TRUE;
 }
 
+static const struct {
+    const char *name;
+    int oem, force, ansi;
+} presets[] = {
+    { "Custom", 0, 0, 0 },
+    { "Standard Unicode", 0, 0, 0 },
+    { "Legacy ANSI", 1, 0, 1 },
+    { "OrCAD CIS", 1, 1, 1 }
+};
+
+static void
+InitDsnChoices(HWND dlg, SETUPDLG *setup)
+{
+    int i, selected = -1;
+    const char *mode = setup->attr[KEY_JMODE].attr;
+
+    for (i = 0; i < (int) array_size(presets); ++i) {
+        SendDlgItemMessageA(dlg, IDC_PRESET, CB_ADDSTRING, 0, (LPARAM) presets[i].name);
+    }
+    SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, 0, 0);
+    for (i = 0; i < (int) array_size(journalModes); ++i) {
+        SendDlgItemMessageA(dlg, IDC_JOURNAL, CB_ADDSTRING, 0,
+                            (LPARAM) (i ? journalModes[i] : "Leave unchanged"));
+        if (!strcasecmp(mode, journalModes[i])) selected = i;
+    }
+    if (selected < 0) {
+        selected = (int) SendDlgItemMessageA(dlg, IDC_JOURNAL, CB_ADDSTRING, 0,
+                                             (LPARAM) "Keep existing value");
+    }
+    SendDlgItemMessageA(dlg, IDC_JOURNAL, CB_SETCURSEL, selected, 0);
+}
+
+static void
+ChoosePreset(HWND dlg, SETUPDLG *setup)
+{
+    int i = (int) SendDlgItemMessageA(dlg, IDC_PRESET, CB_GETCURSEL, 0, 0);
+    char msg[512];
+
+    if (i <= 0 || i >= (int) array_size(presets)) {
+        setup->preset = 0;
+        return;
+    }
+    snprintf(msg, sizeof (msg),
+             "Apply %s to this dialog?\n\nOEMCP: %s\nForceOEMCP: %s\n"
+             "NoWCHAR: %s\nCatalog: Standard (no catalog)\n\n"
+             "Other settings stay unchanged. Click OK in Setup to save.",
+             presets[i].name, presets[i].oem ? "On" : "Off",
+             presets[i].force ? "On" : "Off", presets[i].ansi ? "On" : "Off");
+    if (MessageBoxA(dlg, msg, "Preview preset",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
+        SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
+        return;
+    }
+    setup->preset = i;
+    CheckDlgButton(dlg, IDC_OEMCP, presets[i].oem);
+    CheckDlgButton(dlg, IDC_FORCEOEMCP, presets[i].force);
+    CheckDlgButton(dlg, IDC_NOWCHAR, presets[i].ansi);
+    SendDlgItemMessageA(dlg, IDC_CATALOGMODE, CB_SETCURSEL, 1, 0);
+    setup->attr[KEY_OEMCP].supplied = TRUE;
+}
+
+static BOOL
+ReadJournal(HWND dlg, SETUPDLG *setup)
+{
+    int i = (int) SendDlgItemMessageA(dlg, IDC_JOURNAL, CB_GETCURSEL, 0, 0);
+    ATTR *mode = &setup->attr[KEY_JMODE];
+    char msg[512];
+
+    if (i < 0 || i >= (int) array_size(journalModes) ||
+        !strcasecmp(mode->attr, journalModes[i])) return TRUE;
+    if (i) {
+        if (IsDlgButtonChecked(dlg, IDC_MAIN_RO) ||
+            IsDlgButtonChecked(dlg, IDC_UNICODESEARCH)) {
+            MessageBoxA(dlg, "Select Leave unchanged for a read-only or preview DSN.",
+                        "Journal mode", MB_OK | MB_ICONWARNING);
+            return FALSE;
+        }
+        snprintf(msg, sizeof (msg),
+                 "Request %s at each writable connection?\n\n"
+                 "Switching into or out of WAL can permanently change the database. "
+                 "OFF and MEMORY may cause data loss or corruption after a failure. "
+                 "Leave unchanged stops requests but does not undo a previous change.",
+                 journalModes[i]);
+        if (MessageBoxA(dlg, msg, "Journal mode",
+                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return FALSE;
+    }
+    strcpy(mode->attr, journalModes[i]);
+    mode->supplied = TRUE;
+    return TRUE;
+}
+
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
 enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_DIAGNOSTICS, PAGE_COMMON };
@@ -20277,6 +20403,8 @@ static const struct {
     { IDC_TONAMETEXT, PAGE_GENERAL, NULL },
     { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
     { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, "Set the lock timeout to 100000 milliseconds (100 seconds)." },
+    { IDC_PRESET_LABEL, PAGE_COMPAT, NULL },
+    { IDC_PRESET, PAGE_COMPAT, "Preview text and catalog settings. Custom keeps all current values. Reopening a DSN always shows Custom." },
     { IDC_TEXT_GROUP, PAGE_COMPAT, NULL },
     { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
     { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
@@ -20287,6 +20415,8 @@ static const struct {
     { IDC_ILIKE, PAGE_COMPAT, "Translate ILIKE to SQLite LIKE. This alone does not enable Unicode case folding." },
     { IDC_UNICODESEARCH, PAGE_COMPAT, "Experimental read-only Unicode matching. Incompatible with LoadExt, AttachAs and JournalMode." },
     { IDC_PREVIEW_NOTE, PAGE_COMPAT, NULL },
+    { IDC_JOURNAL_LABEL, PAGE_ADVANCED, NULL },
+    { IDC_JOURNAL, PAGE_ADVANCED, "Requested at writable connect. WAL can persist in the database. Leave unchanged sends no request. OFF and MEMORY risk data loss." },
     { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL },
     { IDC_SYNCP, PAGE_ADVANCED, "SQLite write synchronization. The driver defaults to NORMAL. OFF reduces protection against power loss." },
     { IDC_SHORTNAM, PAGE_ADVANCED, "Request short column names from SQLite." },
@@ -20442,6 +20572,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         SetDlgItemTextA(hdlg, IDC_TRACEFILE, setupdlg->tracefile);
         SendDlgItemMessage(hdlg, IDC_TRACEFILE, EM_SETMODIFY, FALSE, 0);
         InitCatalogMode(hdlg, setupdlg);
+        InitDsnChoices(hdlg, setupdlg);
 	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
@@ -20513,6 +20644,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   CB_ADDSTRING, 0, (LPARAM) "OFF");
 	SendDlgItemMessage(hdlg, IDC_SYNCP,
 			   CB_ADDSTRING, 0, (LPARAM) "FULL");
+        SendDlgItemMessage(hdlg, IDC_SYNCP, CB_ADDSTRING, 0, (LPARAM) "EXTRA");
 	SendDlgItemMessage(hdlg, IDC_SYNCP,
 			   CB_SELECTSTRING, (WPARAM) -1,
 			   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
@@ -20534,16 +20666,21 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		return TRUE;
 	    }
 	    break;
-	case IDC_OEMCP:
-	    if (GET_WM_COMMAND_CMD(wparam, lparam) == BN_CLICKED) {
-#ifdef _WIN64
-		setupdlg = (SETUPDLG *) GetWindowLongPtr(hdlg, DWLP_USER);
-#else
-		setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
-#endif
-		setupdlg->attr[KEY_OEMCP].supplied = TRUE;
-	    }
-	    break;
+        case IDC_PRESET:
+        case IDC_OEMCP:
+        case IDC_FORCEOEMCP:
+        case IDC_NOWCHAR:
+        case IDC_CATALOGMODE:
+            setupdlg = (SETUPDLG *) GetWindowLongPtr(hdlg, DWLP_USER);
+            if (LOWORD(wparam) == IDC_PRESET) {
+                if (HIWORD(wparam) == CBN_SELENDOK) ChoosePreset(hdlg, setupdlg);
+            } else if ((LOWORD(wparam) == IDC_CATALOGMODE && HIWORD(wparam) == CBN_SELCHANGE) ||
+                       (LOWORD(wparam) != IDC_CATALOGMODE && HIWORD(wparam) == BN_CLICKED)) {
+                if (LOWORD(wparam) == IDC_OEMCP) setupdlg->attr[KEY_OEMCP].supplied = TRUE;
+                setupdlg->preset = 0;
+                SendDlgItemMessageA(hdlg, IDC_PRESET, CB_SETCURSEL, 0, 0);
+            }
+            return TRUE;
 	case IDC_BROWSE:
 	    GetDBFile(hdlg);
 	    break;
@@ -20565,7 +20702,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 #else
 	    setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
-            if (!ReadCatalogMode(hdlg, setupdlg)) {
+            if (!ReadCatalogMode(hdlg, setupdlg) || !ReadJournal(hdlg, setupdlg)) {
                 return TRUE;
             }
 	    if (!setupdlg->defDSN) {
@@ -20792,6 +20929,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   CB_ADDSTRING, 0, (LPARAM) "OFF");
 	SendDlgItemMessage(hdlg, IDC_SYNCP,
 			   CB_ADDSTRING, 0, (LPARAM) "FULL");
+        SendDlgItemMessage(hdlg, IDC_SYNCP, CB_ADDSTRING, 0, (LPARAM) "EXTRA");
 	SendDlgItemMessage(hdlg, IDC_SYNCP,
 			   CB_SELECTSTRING, (WORD) -1,
 			   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
@@ -21083,7 +21221,7 @@ retry:
 		 setupdlg->attr[KEY_NOTXN].attr,
 		 setupdlg->attr[KEY_JMODE].attr,
 		 setupdlg->attr[KEY_BUSY].attr);
-    if (ret != SQL_SUCCESS) {
+    if (!SQL_SUCCEEDED(ret)) {
 	if (maybeprompt && !prompt) {
 	    prompt = TRUE;
 	    goto retry;
@@ -21091,7 +21229,7 @@ retry:
     }
     memset(setupdlg->attr[KEY_PASSWD].attr, 0,
 	   sizeof (setupdlg->attr[KEY_PASSWD].attr));
-    if (ret == SQL_SUCCESS && !d->unicode_search) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, setupdlg->attr[KEY_LOADEXT].attr);
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);
     }
@@ -21178,7 +21316,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 			   (SQLCHAR *) connOut, connOutMax, &len, drvcompl);
     HDBC_UNLOCK(dbc);
     uc_free(ci);
-    if (ret == SQL_SUCCESS) {
+    if (SQL_SUCCEEDED(ret)) {
 	SQLWCHAR *co = NULL;
 
 	if (connOut) {
