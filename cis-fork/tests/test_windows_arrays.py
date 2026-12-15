@@ -433,6 +433,47 @@ def bulk_checks(api, dbc, readonly=False):
         api.ok(functions(dbc, ident, C.byref(supported)), 2, dbc, 'Function check')
         require(supported.value == 1, f'Function {ident} not advertised')
     print('PASS bulk capabilities', hex(flags.value))
+    scroll = fn('SQLFetchScroll', P, S, L)
+    with api.handle(3, dbc) as st:
+        values, lengths, fetched = (I * 3)(), (L * 3)(), UL()
+        check(st, attr(st, 6, 3, 0), 'Static cursor')
+        check(st, attr(st, 27, 3, 0), 'Three rows')
+        check(st, attr(st, 26, C.byref(fetched), 0), 'Rows fetched')
+        check(st, api.bind(st, 1, 4, values, 4, lengths), 'Bind scroll values')
+        api.exec(st, 'SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5')
+
+        def move(direction, offset, expected, code=0):
+            rc = scroll(st, direction, offset)
+            label = f'scroll {direction} {offset}'
+            require(rc == code, f'{label} rc={rc} {api.diagnostics(3, st) if rc < 0 else ""}')
+            if rc == 1:
+                require(any(d[0] == '01S06' for d in api.diagnostics(3, st)), label)
+            require(fetched.value == len(expected) and values[:len(expected)] == expected,
+                    f'{label} got {values[:]} count {fetched.value}')
+
+        move(6, 1, [1, 2, 3])
+        move(6, 1, [2, 3, 4])
+        check(st, pos(st, 3, 0, 0), 'Position third row')
+        value, length = I(), L()
+        check(st, api.get(st, 1, 4, C.byref(value), 4, C.byref(length)), 'Positioned value')
+        require(value.value == 4, 'Wrong positioned row')
+        move(6, 0, [2, 3, 4])
+        move(4, 0, [1, 2, 3], 1)
+        move(1, 0, [4, 5])
+        move(6, -1, [3, 4, 5])
+        move(1, 0, [], 100)
+        move(4, 0, [3, 4, 5])
+        move(5, -1, [5])
+        move(4, 0, [2, 3, 4])
+        move(6, -2, [1, 2, 3], 1)
+        move(5, (1 << 32) + 1, [], 100)
+        move(6, -1, [5])
+        move(6, -(1 << 63), [], 100)
+        move(2, 0, [1, 2, 3])
+        check(st, attr(st, 27, 2, 0), 'Resize rowset')
+        move(1, 0, [4, 5])
+        move(4, 0, [2, 3])
+        print('PASS static scroll, position, boundaries, 64-bit offsets and resize')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
@@ -1296,7 +1337,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.42 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.43 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1304,11 +1345,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.42')
+                print('PASS alpha.43')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.42")
+                print("FAIL release check" if matrix or case else "FAIL alpha.43")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.42')
+    print('PASS alpha.43')

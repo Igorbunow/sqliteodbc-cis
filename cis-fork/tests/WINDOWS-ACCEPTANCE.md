@@ -678,7 +678,7 @@ e6b0fa0fcbaca8a52f8d2b4e5430e8b8fd4ec995558f3000fa0c69e3f2708b0a  check-20261215
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T203953.182924Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203953.354493Z.log
 
-## Alpha.42 mixed application descriptors (Windows x64, pending)
+## Alpha.42 mixed application descriptors (Windows x64, passed with explicit detach)
 
 Run test_windows_arrays.py --explicit-detach. Require two successful
 mixed ARD/APD copies in opposite attachment orders with row-wise and
@@ -686,3 +686,21 @@ column-wise buffers. Verify that a partial final batch inserts exactly
 one row and preserves NULL and empty text. Require HY010 on a competing
 fetch during deferred input and successful resumption at the first row.
 Keep the alpha.41 regression suite and three explicit release cases.
+
+Verified aeaaea783773489ac544140a960234b624b4face, installed DLL
+3361262187afc7f34de71438eec23efc12766399410565a12ca80f28735edc99.
+Both mixed layouts and deferred guard/resume passed. All three explicit
+release cases exited zero. Implicit two-statement release remains open.
+
+1fc67740b336c3b580f2d4d9becaf16f4d08ce4452f4dee490cc0251db0646cb  arrays-20261215T204902.031974Z.log
+998446da6a55e5d11592ad546a8877bb6c45bb8bd82f261573f1e4b788d85055  check-20261215-234901-676.log
+de957f61958f7fcb5e9781231d992e85294ff5709519c649de50c64c98ab7c85  install-20261215-234847-149.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T204902.321434Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T204902.503229Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T204902.681138Z.log
+
+## Alpha.43 static scrolling (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS static scroll,
+including relative moves after SQLSetPos, 01S06, partial rowsets, SQLLEN
+extremes and changing the array size. Keep all alpha.42 checks.

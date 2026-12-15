@@ -18181,7 +18181,7 @@ dofetchbind(STMT *s, int rsi)
  */
 
 static SQLRETURN
-drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
+drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     STMT *s;
     int i, withinfo = 0;
@@ -18273,64 +18273,60 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 		return SQL_NO_DATA;
 	    }
 	    break;
-	case SQL_FETCH_PRIOR:
-	    if (s->nrows < 1 || s->rowp <= 0) {
-		s->rowp = s->rowprs = -1;
-		return SQL_NO_DATA;
-	    }
-	    s->rowp -= s->rowset_size + 1;
-	    if (s->rowp < -1) {
-		s->rowp = s->rowprs = -1;
-		return SQL_NO_DATA;
-	    }
-	    break;
-	case SQL_FETCH_FIRST:
-	    if (s->nrows < 1) {
-		return SQL_NO_DATA;
-	    }
-	    s->rowp = -1;
-	    break;
-	case SQL_FETCH_LAST:
-	    if (s->nrows < 1) {
-		return SQL_NO_DATA;
-	    }
-	    s->rowp = s->nrows - s->rowset_size;
-	    if (--s->rowp < -1) {
-		s->rowp = -1;
-	    }
-	    break;
-	case SQL_FETCH_ABSOLUTE:
-	    if (offset == 0) {
-		s->rowp = s->rowprs = -1;
-		return SQL_NO_DATA;
-	    } else if (offset < 0) {
-		if (0 - offset <= s->nrows) {
-		    s->rowp = s->nrows + offset - 1;
-		    break;
-		}
-		s->rowp = s->rowprs = -1;
-		return SQL_NO_DATA;
-	    } else if (offset > s->nrows) {
-		s->rowp = s->rowprs = s->nrows;
-		return SQL_NO_DATA;
-	    }
-	    s->rowp = offset - 1 - 1;
-	    break;
-	case SQL_FETCH_RELATIVE:
-	    if (offset >= 0) {
-		s->rowp += offset * s->rowset_size - 1;
-		if (s->rowp >= s->nrows) {
-		    s->rowp = s->rowprs = s->nrows;
-		    return SQL_NO_DATA;
-		}
-	    } else {
-		s->rowp += offset * s->rowset_size - 1;
-		if (s->rowp < -1) {
-		    s->rowp = s->rowprs = -1;
-		    return SQL_NO_DATA;
-		}
-	    }
-	    break;
+        case SQL_FETCH_PRIOR:
+            if (s->rowprs <= 0) {
+                s->rowp = s->rowprs = -1;
+                return SQL_NO_DATA;
+            }
+            if ((SQLULEN)s->rowprs < s->rowset_size) {
+                s->rowp = -1;
+                withinfo = 1;
+            } else {
+                s->rowp = s->rowprs - (int)s->rowset_size - 1;
+            }
+            break;
+        case SQL_FETCH_FIRST:
+            s->rowp = -1;
+            break;
+        case SQL_FETCH_LAST:
+            s->rowp = s->rowset_size >= (SQLULEN)s->nrows ?
+                -1 : s->nrows - (int)s->rowset_size - 1;
+            break;
+        case SQL_FETCH_RELATIVE:
+            /* Offsets count rows from the rowset start, even after SQLSetPos. */
+            if (s->rowprs < 0 && offset <= 0) goto before_start;
+            if (s->rowprs >= s->nrows && offset >= 0) goto after_end;
+            if (s->rowprs >= 0 && s->rowprs < s->nrows) {
+                if (offset < -s->rowprs) {
+                    if (!s->rowprs || offset < -(SQLLEN)s->rowset_size)
+                        goto before_start;
+                    s->rowp = -1;
+                    withinfo = 1;
+                } else {
+                    if (offset >= s->nrows - s->rowprs) goto after_end;
+                    s->rowp = s->rowprs + (int)offset - 1;
+                }
+                break;
+            }
+            /* From either boundary an inward move is absolute. */
+            /* fall through */
+        case SQL_FETCH_ABSOLUTE:
+            if (offset < -s->nrows && offset >= -(SQLLEN)s->rowset_size) {
+                s->rowp = -1;
+                withinfo = 1;
+            } else if (!offset || offset < -s->nrows) {
+before_start:
+                s->rowp = s->rowprs = -1;
+                return SQL_NO_DATA;
+            } else if (offset > s->nrows) {
+after_end:
+                s->rowp = s->rowprs = s->nrows;
+                return SQL_NO_DATA;
+            } else {
+                s->rowp = offset < 0 ? s->nrows + (int)offset - 1 :
+                                       (int)offset - 2;
+            }
+            break;
 	case SQL_FETCH_BOOKMARK:
 	    if (s->bkmrk == SQL_UB_ON && !s->bkmrkptr) {
 		if (offset < 0 || offset >= s->nrows) {
@@ -18352,9 +18348,8 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 		} else {
 		    rowp = *(int *) s->bkmrkptr;
 		}
-		if ((sqlite_int64) rowp + offset < 0 || (sqlite_int64) rowp + offset >= s->nrows) {
-		    return SQL_NO_DATA;
-		}
+		if (offset < -(sqlite_int64)rowp) goto before_start;
+                if (offset >= (sqlite_int64)s->nrows - rowp) goto after_end;
 		s->rowp = rowp + offset - 1;
 		break;
 	    }
@@ -18364,6 +18359,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 	    ret = SQL_ERROR;
 	    goto done;
 	}
+        if (withinfo) setstat(s, -1, "fetch before start returned first rowset", "01S06");
 	s->rowprs = s->rowp + 1;
 	for (; i < s->rowset_size; i++) {
 	    ++s->rowp;

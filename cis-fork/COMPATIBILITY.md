@@ -400,3 +400,12 @@ waiting for input, a competing fetch or positioned operation returns
 HY010. Finish the transfer before rebinding or detaching. Explicitly
 detach both statements before freeing the descriptor on Windows.
 Cross-connection descriptor copies remain unsupported.
+
+### Alpha.43 static cursor navigation
+
+SQLFetchScroll relative offsets count individual rows from the beginning
+of the current rowset. SQLSetPos does not move that origin. NEXT advances
+past the previous batch and PRIOR uses the new array size. When a backward
+move overlaps the beginning, the driver returns the first batch with
+SQL_SUCCESS_WITH_INFO and 01S06 where required by ODBC. Offsets retain
+SQLLEN width. Positioned SQL using WHERE CURRENT OF is still unsupported.
