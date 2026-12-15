@@ -12301,6 +12301,11 @@ row_result(STMT *s, int slot, SQLUSMALLINT status)
     }
 }
 
+#ifdef FULL_METADATA
+static SQLRETURN
+dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset);
+#endif
+
 static SQLRETURN
 row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
 {
@@ -12373,6 +12378,12 @@ badrow:
         for (slot = 0; slot < end; ++slot) {
             row_result(s, slot, SQL_ROW_NOROW);
         }
+#ifdef FULL_METADATA
+        if (reading && s->dynamic_order) {
+            SQLLEN offset = 0;
+            if (dynamic_reload(s, SQL_FETCH_FIRST, &offset) != SQL_SUCCESS) return SQL_ERROR;
+        }
+#endif
     }
     if (!reading || !bulk || s->curtype == SQL_CURSOR_KEYSET_DRIVEN) {
         if (prepare_row_operation(s, op, &stmt) != SQL_SUCCESS) {
@@ -13079,7 +13090,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #ifdef FULL_METADATA
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:
-        *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE;
+        *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE |
+            SQL_CA1_BOOKMARK | SQL_CA1_BULK_FETCH_BY_BOOKMARK;
         *valLen = sizeof(SQLUINTEGER);
         break;
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
@@ -15731,6 +15743,11 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+    while (s->dynamic_count > 0) {
+        --s->dynamic_count;
+        freep(&s->dynamic_params[s->dynamic_count].s3val);
+    }
+    freep(&s->dynamic_params);
     s->dynamic_order = s->dynamic_anchor = 0;
     if (s->fallback_type) {
         s->curtype = s->fallback_type;
@@ -18656,6 +18673,42 @@ dofetchbind(STMT *s, int rsi)
 }
 
 #ifdef FULL_METADATA
+/* Keep only the converted SQLite inputs. Application buffers and APD
+ * records may change or be released between execution and fetch. */
+static int
+dynamic_inputs(STMT *s)
+{
+    int i;
+    size_t bytes;
+
+    if (!s->nparams) return 1;
+    if ((size_t)s->nparams > INT_MAX / sizeof(BINDPARM)) return 0;
+    bytes = s->nparams * sizeof(BINDPARM);
+    s->dynamic_params = xmalloc(bytes);
+    if (!s->dynamic_params) return 0;
+    memset(s->dynamic_params, 0, bytes);
+    for (i = 0; i < s->nparams; ++i) {
+        BINDPARM *src = s->bindparms + i, *dst = s->dynamic_params + i;
+
+        dst->s3type = src->s3type;
+        dst->s3size = src->s3size;
+        dst->s3ival = src->s3ival;
+        dst->s3lival = src->s3lival;
+        dst->s3dval = src->s3dval;
+        if ((src->s3type == SQLITE_TEXT || src->s3type == SQLITE_BLOB) && src->s3val) {
+            size_t n = src->s3size < 0 ? strlen(src->s3val) : (size_t)src->s3size;
+
+            if (n >= INT_MAX) return 0;
+            dst->s3val = xmalloc(n + 1);
+            if (!dst->s3val) return 0;
+            memcpy(dst->s3val, src->s3val, n);
+            ((char *)dst->s3val)[n] = 0;
+        }
+        ++s->dynamic_count;
+    }
+    return 1;
+}
+
 static sqlite_int64
 dynamic_value(STMT *s, int row)
 {
@@ -18691,7 +18744,8 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
     tmp.guessed_types = tmp.s3stmt_noreset = 0;
     tmp.cellbytes = NULL;
     tmp.celltypes = NULL;
-    rc = drvgettable(&tmp, NULL, &tmp.rows, &tmp.nrows, &cols, NULL, 0, NULL, NULL);
+    rc = drvgettable(&tmp, NULL, &tmp.rows, &tmp.nrows, &cols, NULL,
+                     s->dynamic_count, s->dynamic_params, NULL);
     sqlite3_finalize(q);
     q = NULL;
     if (rc != SQLITE_OK) {
@@ -21215,10 +21269,16 @@ done2:
     ret = SQL_SUCCESS;
 #ifdef FULL_METADATA
     if (s->isselect == 1 && s->curtype == SQL_CURSOR_DYNAMIC &&
-        !s->nparams && !s->bkmrk && s->has_rowid >= 0 &&
+        (!s->nparams || s->paramset_size == 1) && s->bkmrk != SQL_UB_ON &&
+        s->has_rowid >= 0 &&
         s->has_pk == 1 && keyset_source(s)) {
         s->dynamic_limit = s->max_rows;
         s->dynamic_order = ordered_source(s, s->dyncols[0].table, s->dyncols[s->has_rowid].column);
+        if (s->dynamic_order && !dynamic_inputs(s)) {
+            freeresult(s, 0);
+            ret = nomem(s);
+            goto cleanup;
+        }
     }
 #endif
     if (s->isselect == 1 && ((s->curtype == SQL_CURSOR_DYNAMIC && !s->dynamic_order) ||

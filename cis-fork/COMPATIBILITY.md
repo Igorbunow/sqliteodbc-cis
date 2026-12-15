@@ -648,3 +648,16 @@ fetch sees the first N rows in current key order using the limit saved
 at execution. Deleting a row can bring a later key into that range.
 Zero selects unrestricted results. Re-executing a prepared query after
 reaching its limit starts at the beginning, including for static cursors.
+
+## Alpha.60 dynamic parameters and bookmarks
+
+Simple dynamic WHERE comparisons accept positional markers for one input
+set. The result owns converted values until close. Changing input buffers
+or resetting parameter bindings cannot alter the active filter. Re-execution
+reads the current bindings. Budget additional memory for text and BLOB data.
+
+SQL_UB_VARIABLE uses the projected 64-bit integer key. SQL_FETCH_BOOKMARK
+and SQLBulkOperations(SQL_FETCH_BY_BOOKMARK) refresh the filtered result
+before locating keys. Offsets follow current key order. A missing key gives
+SQL_NO_DATA on scroll and a row error on bulk fetch. Fixed bookmarks and
+multiple parameter sets retain static fallback with 01S02.

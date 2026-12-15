@@ -1294,6 +1294,54 @@ def cursor_state(api, dbc, dll, step):
     print('PASS dynamic row limit and prepared reuse, StepAPI', step)
     print('PASS dynamic cursor and sensitive fallback, StepAPI', step)
 
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE live60(id INTEGER PRIMARY KEY,tag TEXT,v INTEGER)')
+        api.exec(writer, "INSERT INTO live60 VALUES(4294967297,'a',10),(4294967299,'a',30),(8,'b',80)")
+        key, saved_key, length, value, size = L(), L(), L(), I(), L()
+        tag, taglen, low, lowlen = C.create_string_buffer(b'a'), L(1), I(5), L(4)
+        for attr, arg in ((6, 2), (12, 2), (16, C.byref(saved_key))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Dynamic bookmark setup')
+        api.ok(api.bind(st, 0, -2, C.byref(key), 8, C.byref(length)), 3, st, 'Bookmark output')
+        api.ok(api.bind(st, 1, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Dynamic value')
+        command = 'SELECT v,id FROM live60 WHERE tag=? AND v>? ORDER BY id'
+        api.ok(prepare(st, textbuf(command, 'W'), -3), 3, st, 'Prepare dynamic filter')
+        api.ok(api.param(st, 1, 1, 1, 12, 8, 0, tag, 2, C.byref(taglen)), 3, st, 'Tag')
+        api.ok(api.param(st, 2, 1, 4, 4, 10, 0, C.byref(low), 4, C.byref(lowlen)), 3, st, 'Minimum')
+        require(run(st) == 0, 'Unexpected parameter or bookmark fallback')
+        read(6, 2)
+        tag.value, low.value = b'b', 50
+        api.ok(api.fetch(st), 3, st, 'Snapshot parameters')
+        require((value.value, key.value, length.value) == (10, 4294967297, 8), 'Filter changed')
+        saved_key.value = key.value
+        api.exec(writer, "INSERT INTO live60 VALUES(4294967298,'a',20)")
+        api.ok(scroll(st, 8, 1), 3, st, 'Relative to bookmark')
+        require(value.value == 20 and key.value == 4294967298, 'New bookmark neighbour')
+        api.exec(writer, 'UPDATE live60 SET v=21 WHERE id=4294967298')
+        api.ok(bulk(st, 7), 3, st, 'Dynamic bulk reload')
+        require(value.value == 21, 'Stale bulk value')
+        api.exec(writer, 'DELETE FROM live60 WHERE id=4294967297')
+        require(scroll(st, 8, 0) == 100, 'Deleted key returned')
+        api.ok(close(st), 3, st, 'Close filtered cursor')
+        require(run(st) == 0, 'Re-execute dynamic filter')
+        api.ok(api.fetch(st), 3, st, 'Updated inputs')
+        require(value.value == 80 and key.value == 8, 'Inputs not reread')
+        api.ok(close(st), 3, st, 'Close updated cursor')
+        taglen.value = -1
+        require(run(st) == 0 and api.fetch(st) == 100, 'NULL filter')
+        api.ok(close(st), 3, st, 'Close NULL cursor')
+        api.ok(free_close(st, 3), 3, st, 'Reset filter bindings')
+        api.exec(writer, "UPDATE live60 SET tag=X'410042' WHERE id=8")
+        command = 'SELECT v,id FROM live60 WHERE tag=? ORDER BY id'
+        api.ok(prepare(st, textbuf(command, 'W'), -3), 3, st, 'Prepare binary filter')
+        raw, n = C.create_string_buffer(b'A\x00B'), L(3)
+        api.ok(api.param(st, 1, 1, -2, -3, 3, 0, raw, 3, C.byref(n)), 3, st, 'Blob')
+        require(run(st) == 0, 'Binary filter fallback')
+        raw[2] = b'C'
+        api.ok(free_close(st, 3), 3, st, 'Release parameter bindings')
+        api.ok(api.fetch(st), 3, st, 'Read after parameter reset')
+        require(key.value == 8 and value.value == 80, 'Lost binary parameter')
+    print('PASS dynamic parameters and variable bookmarks, StepAPI', step)
+
 
     class Record(C.Structure):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
@@ -1475,6 +1523,7 @@ def direct_rows(path):
             self.direct = {'W': function('SQLExecDirectW', P, P, I)}
             self.fetch = function('SQLFetch', P)
             self.bind = function('SQLBindCol', P, U, S, P, L, P)
+            self.param = function('SQLBindParameter', P, U, S, S, S, UL, S, P, L, C.POINTER(L))
             self.get = function('SQLGetData', P, U, S, P, L, C.POINTER(L))
 
     dll = C.WinDLL(str(path))
@@ -2043,7 +2092,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.59 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.60 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2051,11 +2100,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.59')
+                print('PASS alpha.60')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.59")
+                print("FAIL release check" if matrix or case else "FAIL alpha.60")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.59')
+    print('PASS alpha.60')
