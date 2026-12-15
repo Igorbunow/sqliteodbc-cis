@@ -335,8 +335,24 @@ Log SHA-256 values
 c92e4cc78f188fd98d94eea54794d77caa9ba70b9cc69e28d35a498db64fc375  install-20261215-193106-643.log
 bf67ed12863e3b731323093ebfa5da38e23c3e0d37fab95f9a0fd8f0d9830903  timeout-20261215T163154.884015Z.log
 
-## Alpha.21 DSN query timeout (Windows x64, pending)
+## Alpha.21 DSN query timeout (Windows x64, passed)
 
-Run test_windows_timeout.py --dsn and test_windows_cancel.py. Verify GUI
-save and cancel, A/W overrides, statement isolation, transaction rollback,
-StepAPI fetch, lock ordering, reuse and unchanged fixture.
+Local 7f8ecc3bb15f4245da1765a61bea6b43458aba06 passed with installed DLL
+9e41b11f0c340b1310108d3d089de521c73833be5552727efb52cb7c43d1903e.
+GUI save/cancel persistence, A/W overrides, isolation, interrupted write,
+reuse, rollback and StepAPI passed. HYT00 occurred in 0.999 to 1.011 s.
+Lock waits lasted 1.514 and 1.503 s (HY000, native 5). The cancellation
+regression passed all four HY008 paths and independent execution.
+The logs do not assess visual layout or F1 help.
+
+Log SHA-256 values
+
+6922cd192364ba974a0e35e1eb4872c6d3bf43edbbd0f313167945d2a1338db5  cancel-20261215T164501.503763Z.log
+2d8c75242c917f16785fe7fa312f1dfb25eadae9df9c30f9a60370c043a8d081  install-20261215-194221-296.log
+aa1033990228ab0df38c8130e2816d8fa2bd8d7da5e94c32337a59c990c7fd5c  timeout-20261215T164255.105004Z.log
+
+## Alpha.22 parameter arrays (Windows x64, pending)
+
+Run test_windows_arrays.py. Verify SQL_PARAM_ARRAY_ROW_COUNTS, per-set
+status and processed count, exact contents, failure, all ignored, reuse
+and rollback with both column-wise and row-wise binding.

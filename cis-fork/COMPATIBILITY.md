@@ -170,3 +170,16 @@ An idle ODBC 3 cancel preserves the cursor. ODBC 2 retains legacy close
 behavior when the connection is available. Cancel during SQL_NEED_DATA
 abandons the pending transfer. Start a new execution before providing data.
 Query deadlines and lock retry timing are tracked separately.
+
+## Alpha.22 parameter arrays
+
+For parameterized DML the driver skips SQL_PARAM_IGNORE before reading
+indicators or requesting data. SQL_ATTR_PARAM_STATUS_PTR receives
+SQL_PARAM_SUCCESS for completed sets, SQL_PARAM_ERROR for the first
+failed set and SQL_PARAM_UNUSED for skipped or unattempted sets.
+Processing stops at the first error. The processed count includes
+skipped positions up to and including the failing position.
+SQLGetInfo reports SQL_PARC_NO_BATCH for SQL_PARAM_ARRAY_ROW_COUNTS.
+SQLRowCount returns one cumulative affected count on successful DML.
+Use an explicit transaction and rollback on error for all-or-nothing
+writes. Earlier successful sets may already be committed in autocommit.

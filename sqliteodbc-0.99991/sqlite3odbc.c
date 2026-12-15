@@ -11946,9 +11946,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
 	strmak(val, "", valMax, valLen);
 	break;
+    case SQL_PARAM_ARRAY_ROW_COUNTS:
+        *((SQLUINTEGER *) val) = SQL_PARC_NO_BATCH;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
     case SQL_BATCH_SUPPORT:
     case SQL_BATCH_ROW_COUNT:
-    case SQL_PARAM_ARRAY_ROW_COUNTS:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
@@ -19312,53 +19315,74 @@ unbound:
 	return SQL_ERROR;
     }
     for (i = 0; i < s->nparams; i++) {
-	BINDPARM *p = &s->bindparms[i];
+        if (!s->bindparms[i].bound) {
+            goto unbound;
+        }
+    }
+    if (initial) {
+        s->paramset_count = s->paramset_nrows = 0;
+        if (s->parm_proc) {
+            *s->parm_proc = 0;
+        }
+    } else {
+        /* SQLParamData resumes the current set with its populated buffers. */
+        nrows = s->paramset_nrows;
+        goto execute_set;
+    }
+next_set:
+    /* Skip before reading any indicator or requesting deferred data. */
+    while (s->nparams && s->parm_oper &&
+           s->paramset_count < s->paramset_size &&
+           s->parm_oper[s->paramset_count] == SQL_PARAM_IGNORE) {
+        if (s->parm_status) {
+            s->parm_status[s->paramset_count] = SQL_PARAM_UNUSED;
+        }
+        ++s->paramset_count;
+    }
+    if (s->paramset_count >= s->paramset_size) {
+        ret = SQL_SUCCESS;
+        goto cleanup;
+    }
+    s->pdcount = -1;
+    for (i = 0; i < s->nparams; i++) {
+        BINDPARM *p = &s->bindparms[i];
+        SQLULEN index = s->paramset_count;
 
-	if (!p->bound) {
-	    goto unbound;
-	}
-	if (initial) {
-	    SQLLEN *lenp = p->lenp;
-
-	    if (lenp && *lenp < 0 && *lenp > SQL_LEN_DATA_AT_EXEC_OFFSET &&
-		*lenp != SQL_NTS && *lenp != SQL_NULL_DATA &&
-		*lenp != SQL_DATA_AT_EXEC) {
-		setstat(s, -1, "invalid length reference", "HY009");
-		return SQL_ERROR;
-	    }
-	    if (lenp && (*lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET ||
-			 *lenp == SQL_DATA_AT_EXEC)) {
-		p->need = 1;
-		p->offs = 0;
-		p->len = 0;
-	    }
-	}
+        freep(&p->parbuf);
+        p->param = p->param0;
+        p->lenp = p->lenp0;
+        p->need = 0;
+        if (p->lenp0) {
+            if (s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
+                p->lenp = (SQLLEN *) ((char *) p->lenp0 + index * s->parm_bind_type);
+            } else {
+                p->lenp = p->lenp0 + index;
+            }
+            if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {
+                p->need = 1;
+                p->offs = p->len = 0;
+                continue;
+            }
+            if (*p->lenp < 0 && *p->lenp != SQL_NTS && *p->lenp != SQL_NULL_DATA) {
+                setstat(s, -1, "invalid length reference", "HY009");
+                ret = SQL_ERROR;
+                goto cleanup;
+            }
+        }
+        if (p->param0 && index) {
+            if (s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
+                p->param = (char *) p->param0 + index * s->parm_bind_type;
+            } else if (p->inc > 0) {
+                p->param = (char *) p->param0 + index * p->inc;
+            }
+        }
     }
     ret = starttran(s);
     if (ret != SQL_SUCCESS) {
-	goto cleanup;
+        goto cleanup;
     }
-again:
+execute_set:
     s3stmt_end(s);
-    if (initial) {
-	/* fixup data-at-execution parameters and alloc'ed blobs */
-	s->pdcount = -1;
-	for (i = 0; i < s->nparams; i++) {
-	    BINDPARM *p = &s->bindparms[i];
-
-	    if (p->param == p->parbuf) {
-		p->param = NULL;
-	    }
-	    freep(&p->parbuf);
-	    if (p->need <= 0 &&
-		p->lenp && (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET ||
-			    *p->lenp == SQL_DATA_AT_EXEC)) {
-		p->need = 1;
-		p->offs = 0;
-		p->len = 0;
-	    }
-	}
-    }
     if (s->nparams) {
 	for (i = 0; i < s->nparams; i++) {
 	    ret = setupparam(s, (char *) s->query, i);
@@ -19425,57 +19449,33 @@ done:
 done2:
     ret = SQL_SUCCESS;
     s->rowp = s->rowprs = -1;
-    s->paramset_count++;
+    if (s->nparams && s->parm_status) {
+        s->parm_status[s->paramset_count] = SQL_PARAM_SUCCESS;
+    }
+    ++s->paramset_count;
     s->paramset_nrows = s->nrows;
-    if (s->paramset_count < s->paramset_size) {
-	for (i = 0; i < s->nparams; i++) {
-	    BINDPARM *p = &s->bindparms[i];
-
-	    if (p->param == p->parbuf) {
-		p->param = NULL;
-	    }
-	    freep(&p->parbuf);
-	    if (p->lenp0 &&
-		s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
-		p->lenp = (SQLLEN *) ((char *) p->lenp0 +
-				      s->paramset_count * s->parm_bind_type);
-	    } else if (p->lenp0 && p->inc > 0) {
-		p->lenp = p->lenp0 + s->paramset_count;
-	    }
-	    if (!p->lenp || (*p->lenp > SQL_LEN_DATA_AT_EXEC_OFFSET &&
-			     *p->lenp != SQL_DATA_AT_EXEC)) {
-		if (p->param0 &&
-		    s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
-		    p->param = (char *) p->param0 +
-			s->paramset_count * s->parm_bind_type;
-		} else if (p->param0 && p->inc > 0) {
-		    p->param = (char *) p->param0 +
-			s->paramset_count * p->inc;
-		}
-	    } else if (p->lenp && (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET ||
-				   *p->lenp == SQL_DATA_AT_EXEC)) {
-		p->need = 1;
-		p->offs = 0;
-		p->len = 0;
-	    }
-	}
-	goto again;
+    if (s->nparams && s->paramset_count < s->paramset_size) {
+        goto next_set;
     }
 cleanup:
     if (ret != SQL_NEED_DATA) {
-	for (i = 0; i < s->nparams; i++) {
-	    BINDPARM *p = &s->bindparms[i];
+        if (s->nparams && ret == SQL_ERROR) {
+            SQLULEN index = s->paramset_count++;
+            if (s->parm_status) {
+                s->parm_status[index] = SQL_PARAM_ERROR;
+                while (++index < s->paramset_size) {
+                    s->parm_status[index] = SQL_PARAM_UNUSED;
+                }
+            }
+        }
+        for (i = 0; i < s->nparams; i++) {
+            BINDPARM *p = &s->bindparms[i];
 
-	    if (p->param == p->parbuf) {
-		p->param = NULL;
-	    }
-	    freep(&p->parbuf);
-	    if (!p->lenp || (*p->lenp > SQL_LEN_DATA_AT_EXEC_OFFSET &&
-			     *p->lenp != SQL_DATA_AT_EXEC)) {
-		p->param = p->param0;
-	    }
-	    p->lenp = p->lenp0;
-	}
+            freep(&p->parbuf);
+            p->param = p->param0;
+            p->lenp = p->lenp0;
+            p->need = 0;
+        }
 	s->nrows = s->paramset_nrows;
 	if (s->parm_proc) {
 	    *s->parm_proc = s->paramset_count;
