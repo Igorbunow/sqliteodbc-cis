@@ -383,3 +383,20 @@ bytes. SQLCopyDesc between ARDs copies the borrowed bookmark pointers.
 Record zero is excluded from SQL_DESC_COUNT. Fixed bookmark binding still
 uses SQLBindCol. On Windows explicitly detach shared descriptors before
 release. Both single-detach orders also passed the alpha.40 focused run.
+
+### Alpha.42 mixed application descriptors
+
+On a single connection an explicit descriptor can be the ARD of a
+reader and the APD of a writer. Bind columns and input parameters to
+the same application buffers. Descriptor records, array size, stride,
+offset and operation pointers are shared. Statement positions, SQL
+parameter metadata, processed counts and result status arrays stay
+private. For a partial batch set SQL_ATTR_PARAMSET_SIZE to the number
+of rows fetched before executing the writer. This also changes the
+reader's array size. Restore the desired size before another batch.
+
+Consume the input before reusing the buffers. While SQLParamData is
+waiting for input, a competing fetch or positioned operation returns
+HY010. Finish the transfer before rebinding or detaching. Explicitly
+detach both statements before freeing the descriptor on Windows.
+Cross-connection descriptor copies remain unsupported.

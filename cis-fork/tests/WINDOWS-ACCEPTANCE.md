@@ -658,10 +658,31 @@ Implicit release with two associations remains an open Windows issue.
 7d4d2cf48584661dd27403f3102dfbc7cf5f9d7a3799059f8ac7ebed78a2bca6  release-matrix-20261215T203020.962103Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203021.458699Z.log
 
-## Alpha.41 metadata and bookmark bindings (Windows x64, pending)
+## Alpha.41 metadata and bookmark bindings (Windows x64, explicit detach passed)
 
 Run test_windows_arrays.py --explicit-detach for IRD and IPD fields,
 agreement with SQLColAttribute, 64-bit bookmark binding and copying,
 the main regressions and all three explicit release cases. This mode
 does not run the unresolved implicit DM release with two associations.
 The default invocation retains that test and its failure gate.
+
+Local 15af30251bdcc862f7285e1bbc39d1fce68defb5 passed with installed DLL
+78ad68acd03e6895110546ca1cf581d720dc06d9794d79134991a0247e9d99c3.
+Both metadata and bookmark tests passed. All three release cases returned
+zero. The implicit two-association Driver Manager case was not run.
+
+a2ccc0ec86f149b0705e1dacc9a52f6d9145457f230de7526ec24d9370f746b0  arrays-20261215T203952.723015Z.log
+e6b0fa0fcbaca8a52f8d2b4e5430e8b8fd4ec995558f3000fa0c69e3f2708b0a  check-20261215-233952-387.log
+3e45d68854febe0e664fd05c23cd448e8b62f458160f36f1bc8e7efb888f9a74  install-20261215-233922-374.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T203953.012273Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T203953.182924Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203953.354493Z.log
+
+## Alpha.42 mixed application descriptors (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require two successful
+mixed ARD/APD copies in opposite attachment orders with row-wise and
+column-wise buffers. Verify that a partial final batch inserts exactly
+one row and preserves NULL and empty text. Require HY010 on a competing
+fetch during deferred input and successful resumption at the first row.
+Keep the alpha.41 regression suite and three explicit release cases.

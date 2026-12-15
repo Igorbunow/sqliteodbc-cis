@@ -6233,7 +6233,7 @@ desc_busy(CISDESC *d)
 {
     STMT *p;
     int i;
-    if (!d || !d->user || d->kind != 1) return 0;
+    if (!d || !d->user) return 0;
     for (p = d->dbc->stmt; p; p = p->next) {
         if (p->active[1] != d) continue;
         for (i = 0; i < p->nbindparms; ++i)
@@ -6848,17 +6848,18 @@ typedef struct descstage {
     STMT *target;
     BINDCOL *cols;
     BINDPARM *params;
-    int count;
+    int count, role;
     struct descstage *next;
 } DESCSTAGE;
 
 static SQLRETURN
-desc_prepare(CISDESC *d, STMT *s, DESCSTAGE *stage)
+desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
 {
     STMT tmp;
     int i;
+    stage->role = role;
     stage->target = s;
-    if (d->kind) {
+    if (role) {
         for (i = 0; i < s->nbindparms; ++i)
             if (s->bindparms[i].need)
                 return desc_error(d, "HY010", "parameter transfer in progress");
@@ -6866,13 +6867,13 @@ desc_prepare(CISDESC *d, STMT *s, DESCSTAGE *stage)
     memset(&tmp, 0, sizeof(tmp));
     tmp.ov3 = s->ov3;
     tmp.dbc = s->dbc;
-    if (!d->kind && mkbindcols(&tmp, max(d->count, s->ncols)) != SQL_SUCCESS)
+    if (!role && mkbindcols(&tmp, max(d->count, s->ncols)) != SQL_SUCCESS)
         return desc_error(d, "HY001", "out of memory");
     for (i = 0; i < d->count; ++i) {
         CISREC *r = d->rec + i;
         SQLRETURN rc;
-        if (!r->data && !(d->kind && r->octets)) continue;
-        if (d->kind) {
+        if (!r->data && !(role && r->octets)) continue;
+        if (role) {
             BINDPARM *p = i < s->nbindparms ? s->bindparms + i : NULL;
             rc = drvbindparam(&tmp, i+1, SQL_PARAM_INPUT, r->type,
                 p && p->stype ? p->stype : SQL_VARCHAR, p ? p->coldef : 0,
@@ -6893,7 +6894,7 @@ desc_prepare(CISDESC *d, STMT *s, DESCSTAGE *stage)
     }
     stage->cols = tmp.bindcols;
     stage->params = tmp.bindparms;
-    stage->count = d->kind ? tmp.nbindparms : tmp.nbindcols;
+    stage->count = role ? tmp.nbindparms : tmp.nbindcols;
     return SQL_SUCCESS;
 }
 
@@ -6913,50 +6914,53 @@ desc_install(DESCSTAGE *stage, int param)
     }
 }
 
-static void desc_load_header(STMT *, CISDESC *, SQLUSMALLINT *);
+static void desc_load_header(STMT *, CISDESC *, int, SQLUSMALLINT *);
 
 static SQLRETURN
 desc_apply(CISDESC *d, CISDESC *candidate, int header)
 {
     DESCSTAGE *head = NULL, *p;
     STMT *s;
+    int role;
     SQLRETURN rc = SQL_SUCCESS;
     if (!d->owner) return rc;
-    for (s = d->dbc->stmt; s; s = s->next) {
-        /* A NULL candidate restores each automatic descriptor on free. */
-        CISDESC *next = candidate ? candidate : s->automatic + d->kind;
-        if (s->active[d->kind] != d) continue;
-        p = xmalloc(sizeof(*p));
-        if (!p) {
-            rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
-            break;
+    for (role = 0; role < 2 && rc == SQL_SUCCESS; ++role) {
+        for (s = d->dbc->stmt; s; s = s->next) {
+            /* A NULL candidate restores each automatic descriptor on free. */
+            CISDESC *next = candidate ? candidate : s->automatic + role;
+            if (s->active[role] != d) continue;
+            p = xmalloc(sizeof(*p));
+            if (!p) {
+                rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
+                break;
+            }
+            rc = desc_prepare(next, s, role, p);
+            if (rc != SQL_SUCCESS) {
+                if (!candidate) desc_error(d, next->state, next->msg);
+                xfree(p);
+                break;
+            }
+            p->status = NULL;
+            if (header && !role && next->array_size > 1 &&
+                next->array_size != s->rowset_size) {
+                p->status = xmalloc(next->array_size * sizeof(*p->status));
+                if (!p->status) rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
+            }
+            p->next = head;
+            head = p;
+            if (rc != SQL_SUCCESS) break;
         }
-        rc = desc_prepare(next, s, p);
-        if (rc != SQL_SUCCESS) {
-            if (!candidate) desc_error(d, next->state, next->msg);
-            xfree(p);
-            break;
-        }
-        p->status = NULL;
-        if (header && !d->kind && next->array_size > 1 &&
-            next->array_size != s->rowset_size) {
-            p->status = xmalloc(next->array_size * sizeof(*p->status));
-            if (!p->status) rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
-        }
-        p->next = head;
-        head = p;
-        if (rc != SQL_SUCCESS) break;
     }
     while (head) {
         p = head;
         head = p->next;
         if (rc == SQL_SUCCESS) {
             STMT *target = p->target;
-            CISDESC *next = candidate ? candidate : target->automatic + d->kind;
-            desc_install(p, d->kind);
-            if (header) desc_load_header(target, next, p->status);
+            CISDESC *next = candidate ? candidate : target->automatic + p->role;
+            desc_install(p, p->role);
+            if (header) desc_load_header(target, next, p->role, p->status);
             if (!candidate) {
-                target->active[d->kind] = next;
+                target->active[p->role] = next;
                 next->owner = target;
             }
         }
@@ -7014,6 +7018,7 @@ desc_publish(STMT *s, int k)
     if (!d->user) return SQL_SUCCESS;
     view = *d;
     view.owner = s;
+    view.kind = k;
     if (desc_replace(d, &view, desc_count(&view), 0, NULL)) {
         setstat(s, -1, "%s", d->state, d->msg);
         return SQL_ERROR;
@@ -7022,15 +7027,20 @@ desc_publish(STMT *s, int k)
 }
 
 static void
-desc_release(CISDESC *d, STMT *s)
+desc_reselect(CISDESC *d)
 {
     STMT *peer;
-    if (d->owner != s) return;
+    int k;
+    /* Use an ARD for live field reads when possible (bookmark record zero).
+     * Each association still builds its own row or parameter bindings. */
     d->owner = NULL;
-    for (peer = d->dbc->stmt; peer; peer = peer->next) {
-        if (peer != s && peer->active[d->kind] == d) {
-            d->owner = peer;
-            break;
+    for (k = 0; k < 2; ++k) {
+        for (peer = d->dbc->stmt; peer; peer = peer->next) {
+            if (peer->active[k] == d) {
+                d->owner = peer;
+                d->kind = k;
+                return;
+            }
         }
     }
 }
@@ -7045,9 +7055,9 @@ desc_save_header(CISDESC *d, STMT *s, int k)
 }
 
 static void
-desc_load_header(STMT *s, CISDESC *d, SQLUSMALLINT *status)
+desc_load_header(STMT *s, CISDESC *d, int role, SQLUSMALLINT *status)
 {
-    if (d->kind) {
+    if (role) {
         s->paramset_size = d->array_size;
         s->paramset_count = 0;
         s->parm_bind_type = d->stride;
@@ -7081,30 +7091,33 @@ desc_attach(STMT *s, int k, CISDESC *d)
     if (d != s->automatic + k) {
         CISDESC *p = ((DBC *)s->dbc)->descs;
         while (p && p != d) p = p->next;
-        if (!p || (p->owner && p->kind != k)) {
-            setstat(s, -1, "descriptor unavailable or bound in another role", "HY024");
+        if (!p) {
+            setstat(s, -1, "descriptor unavailable", "HY024");
             return SQL_ERROR;
         }
     }
+    if (desc_busy(old) || desc_busy(d)) {
+        setstat(s, -1, "parameter transfer in progress", "HY010");
+        return SQL_ERROR;
+    }
     if (desc_snapshot(old, old, desc_count(old)) != SQL_SUCCESS) return nomem(s);
     desc_save_header(old, s, k);
-    d->kind = k;
-    if (d->owner) desc_save_header(d, d->owner, k);
+    if (d->owner) desc_save_header(d, d->owner, d->kind);
     if (!d->array_size) d->array_size = 1;
     if (!k && d->array_size != s->rowset_size && d->array_size > 1) {
         status = xmalloc(d->array_size * sizeof(*status));
         if (!status) return nomem(s);
     }
-    if (desc_prepare(d, s, &stage) != SQL_SUCCESS) {
+    if (desc_prepare(d, s, k, &stage) != SQL_SUCCESS) {
         freep(&status);
         setstat(s, -1, "%s", d->state, d->msg);
         return SQL_ERROR;
     }
     desc_install(&stage, k);
-    desc_load_header(s, d, status);
-    desc_release(old, s);
-    if (!d->owner) d->owner = s;
+    desc_load_header(s, d, k, status);
     s->active[k] = d;
+    desc_reselect(old);
+    desc_reselect(d);
     return SQL_SUCCESS;
 }
 
@@ -7118,7 +7131,7 @@ desc_clear(DBC *dbc)
             STMT *s = d->owner;
             s->active[d->kind] = s->automatic + d->kind;
             s->automatic[d->kind].owner = s;
-            desc_release(d, s);
+            desc_reselect(d);
         }
         freep(&d->rec);
         xfree(d);
@@ -10943,7 +10956,7 @@ desc_header(STMT *s, CISDESC *d, SQLINTEGER attr, SQLPOINTER val)
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
     }
-    desc_save_header(d, s, d->kind);
+    desc_save_header(d, d->owner, d->kind);
     switch (attr) {
     case SQL_ATTR_ROW_ARRAY_SIZE:
     case SQL_ATTR_PARAMSET_SIZE:
@@ -10972,9 +10985,12 @@ desc_header(STMT *s, CISDESC *d, SQLINTEGER attr, SQLPOINTER val)
     default: d->operations = val; break;
     }
     i = 0;
-    for (p = d->dbc->stmt; p; p = p->next)
-        if (p->active[d->kind] == d)
-            desc_load_header(p, d, buffers ? buffers[i++] : NULL);
+    for (p = d->dbc->stmt; p; p = p->next) {
+        if (p->active[0] == d)
+            desc_load_header(p, d, 0, buffers ? buffers[i++] : NULL);
+        if (p->active[1] == d)
+            desc_load_header(p, d, 1, NULL);
+    }
     freep(&buffers);
     return SQL_SUCCESS;
 }
@@ -12045,6 +12061,10 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
     int bound = s->bkmrk == SQL_UB_VARIABLE &&
                 s->active[0]->bookmark.type == SQL_C_VARBOOKMARK && s->active[0]->bookmark.valp;
 
+    if (desc_busy(s->active[0])) {
+        setstat(s, -1, "parameter transfer in progress", "HY010");
+        return SQL_ERROR;
+    }
     if (s->cursor_readonly && !reading && op != SQL_POSITION) {
         setstat(s,-1,"read-only cursor","HY092");
         return SQL_ERROR;
@@ -14694,7 +14714,8 @@ freestmt(SQLHSTMT stmt)
             CISDESC *p = s->active[k];
             if (p->user) {
                 desc_save_header(p, s, k);
-                desc_release(p, s);
+                s->active[k] = s->automatic + k;
+                desc_reselect(p);
             }
             freep(&s->automatic[k].rec);
         }
@@ -16119,7 +16140,12 @@ SQLBindCol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvbindcol(stmt, col, type, val, max, lenp);
+    if (desc_busy(((STMT *)stmt)->active[0])) {
+        setstat((STMT *)stmt, -1, "parameter transfer in progress", "HY010");
+        ret = SQL_ERROR;
+    } else {
+        ret = drvbindcol(stmt, col, type, val, max, lenp);
+    }
     if (ret == SQL_SUCCESS && col) ret = desc_publish((STMT *)stmt, 0);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -18165,6 +18191,11 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    /* Do not advance the cursor or overwrite an outstanding APD token. */
+    if (desc_busy(s->active[0])) {
+        setstat(s, -1, "parameter transfer in progress", "HY010");
+        return SQL_ERROR;
+    }
     for (i = 0; i < s->rowset_size; i++) {
 	s->row_status0[i] = SQL_ROW_NOROW;
     }

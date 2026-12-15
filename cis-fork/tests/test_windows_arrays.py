@@ -982,6 +982,72 @@ def descriptor_checks(api, dbc):
         api.data(first, 1, 1, b'87')
     print('PASS shared ARD and APD, rebinding, reset and lifetime')
 
+    # Reuse the same application buffers for SQLFetch and a parameter array.
+    class Transfer(C.Structure):
+        _fields_ = [('key', I), ('keysize', L), ('text', C.c_char * 12), ('size', L)]
+
+    for rowwise in (False, True):
+        target = 'transfer_rows' if rowwise else 'transfer_columns'
+        with api.handle(3, dbc) as st:
+            api.exec(st, f'CREATE TEMP TABLE {target}(id INTEGER PRIMARY KEY, v TEXT)')
+        with api.handle(4, dbc) as shared, api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
+            api.exec(reader, "SELECT 1,'red' UNION ALL SELECT 2,NULL UNION ALL SELECT 3,''")
+            associations = [(reader, 10010), (writer, 10011)]
+            if rowwise:
+                associations.reverse()
+            for st, role in associations:
+                api.ok(assign(st, role, shared, 0), 3, st, 'Attach mixed descriptor')
+            rows = (Transfer * 2)()
+            keys, keylens = (I * 2)(), (L * 2)()
+            words, sizes = C.create_string_buffer(24), (L * 2)()
+            if rowwise:
+                api.ok(assign(writer, BIND_TYPE, C.sizeof(Transfer), 0), 3, writer, 'Shared stride')
+                keys, keylens, words, sizes = [C.byref(rows, f.offset) for f in
+                    (Transfer.key, Transfer.keysize, Transfer.text, Transfer.size)]
+            api.ok(assign(reader, 27, 2, 0), 3, reader, 'Shared fetch size')
+            api.ok(api.bind(reader, 1, 4, keys, 4, C.cast(keylens, C.POINTER(L))),
+                   3, reader, 'Key via reader')
+            api.ok(api.param(writer, 2, 1, 1, 12, 11, 0, words, 12, C.cast(sizes, C.POINTER(L))),
+                   3, writer, 'Text via writer')
+            count(shared, 2)
+            fetched, processed = UL(), UL()
+            api.ok(assign(reader, 26, C.byref(fetched), 0), 3, reader, 'Rows fetched')
+            api.ok(assign(writer, PROCESSED, C.byref(processed), 0), 3, writer, 'Sets processed')
+            for expected in (2, 1):
+                api.ok(api.fetch(reader), 3, reader, 'Fetch source batch')
+                require(fetched.value == expected, f'Fetched {fetched.value}')
+                if expected == 1:
+                    api.ok(assign(writer, SIZE, 1, 0), 3, writer, 'Limit final batch')
+                api.exec(writer, f'INSERT INTO {target} VALUES(?,?)')
+                require(processed.value == expected, f'Processed {processed.value}')
+            require(api.fetch(reader) == 100, 'Unexpected source row')
+            for st, role in associations:
+                api.ok(assign(st, role, None, 0), 3, st, 'Detach mixed descriptor')
+            count(shared, 2)
+        api.value(dbc, f"SELECT group_concat(id || ':' || quote(v), ',') FROM "
+                  f"(SELECT * FROM {target} ORDER BY id)", b"1:'red',2:NULL,3:''")
+        print('PASS mixed ARD/APD copy, partial batch, NULL and empty text, rowwise', rowwise)
+    with api.handle(4, dbc) as shared, api.handle(3, dbc) as writer, api.handle(3, dbc) as reader:
+        api.exec(reader, 'SELECT 73')
+        api.ok(assign(writer, 10011, shared, 0), 3, writer, 'Deferred APD')
+        api.ok(assign(reader, 10010, shared, 0), 3, reader, 'Deferred ARD')
+        token, length, value = P(), L(-2), I(42)
+        api.ok(api.param(writer, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length)),
+               3, writer, 'Shared deferred input')
+        require(api.direct['A'](writer, b'SELECT ?', -3) == 99, 'Mixed deferred start')
+        require(request(writer, C.byref(token)) == 99, 'Mixed deferred token')
+        require(api.fetch(reader) == -1, 'Fetch overwrote a deferred input')
+        require(api.diagnostics(3, reader)[0][0] == 'HY010', 'Mixed deferred diagnostic')
+        require((value.value, length.value) == (42, -2), 'Deferred input changed')
+        api.ok(send(writer, C.byref(value), 4), 3, writer, 'Send mixed input')
+        api.ok(request(writer, C.byref(token)), 3, writer, 'Finish mixed input')
+        api.data(writer, 1, 1, b'42')
+        api.ok(api.fetch(reader), 3, reader, 'Resume reader')
+        require((value.value, length.value) == (73, 4), 'Reader position or binding changed')
+        api.ok(assign(reader, 10010, None, 0), 3, reader, 'Restore reader')
+        api.ok(assign(writer, 10011, None, 0), 3, writer, 'Restore writer')
+    print('PASS mixed descriptor deferred guard and resume')
+
 
 def browse_checks(api, dbc, name):
     from test_windows_odbc import DRIVER
@@ -1230,7 +1296,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.41 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.42 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1238,11 +1304,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.41')
+                print('PASS alpha.42')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.41")
+                print("FAIL release check" if matrix or case else "FAIL alpha.42")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.41')
+    print('PASS alpha.42')
