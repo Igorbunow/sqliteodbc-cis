@@ -199,6 +199,7 @@ typedef struct {
     SQLSMALLINT type;	/**< ODBC type */
     SQLINTEGER max;	/**< Max. size of value buffer */
     SQLLEN *lenp;	/**< Value return, actual size of value buffer */
+    SQLLEN *indp;       /**< NULL indicator, may alias lenp */
     SQLPOINTER valp;	/**< Value buffer */
     int index;		/**< Index of column in result */
     int offs;		/**< Byte offset for SQLGetData() */
@@ -216,6 +217,7 @@ typedef struct {
     SQLLEN max;		/**< Max. size size of parameter buffer */
     SQLLEN *lenp;	/**< Actual size of parameter buffer */
     SQLLEN *lenp0;	/**< Actual size of parameter buffer, initial value */
+    SQLLEN *indp;       /**< Base of parameter indicators */
     void *param;	/**< Parameter buffer */
     void *param0;	/**< Parameter buffer, initial value */
     int inc;		/**< Increment for paramset size > 1 */
@@ -243,7 +245,7 @@ typedef struct {
     SQLLEN bytes;
     SQLULEN size;
     SQLPOINTER data;
-    SQLLEN *ind;
+    SQLLEN *ind, *octets;
     const char *name;
 } CISREC;
 

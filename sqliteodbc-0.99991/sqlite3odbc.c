@@ -6293,6 +6293,7 @@ outofmem:
     p->max = buflen;
     p->inc = buflen;
     p->lenp = p->lenp0 = len;
+    p->indp = len;
     p->offs = 0;
     p->len = 0;
     p->param0 = data;
@@ -6689,7 +6690,7 @@ desc_read(CISDESC *d, int i)
         else {
             r.type = variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK;
             r.data = s->bkmrkcol.valp;
-            r.ind = s->bkmrkcol.lenp;
+            r.ind = r.octets = s->bkmrkcol.lenp;
             if (r.data) r.bytes = s->bkmrkcol.max;
         }
         return r;
@@ -6710,7 +6711,8 @@ desc_read(CISDESC *d, int i)
         r.type = b->type;
         r.data = b->valp;
         r.bytes = b->max;
-        r.ind = b->lenp;
+        r.ind = b->indp;
+        r.octets = b->lenp;
     } else if ((d->kind & 1) && i < s->nbindparms && s->bindparms[i].bound) {
         BINDPARM *p = s->bindparms + i;
         if (d->kind == 3) {
@@ -6722,7 +6724,8 @@ desc_read(CISDESC *d, int i)
             r.type = p->type;
             r.data = p->param0;
             r.bytes = p->max;
-            r.ind = p->lenp0;
+            r.ind = p->indp;
+            r.octets = p->lenp0;
         }
     } else if (d->kind == 3) r.type = SQL_VARCHAR;
     return r;
@@ -6771,10 +6774,14 @@ desc_apply(CISDESC *d)
             BINDPARM *p = i < s->nbindparms ? s->bindparms + i : NULL;
             rc = drvbindparam(&tmp, i+1, SQL_PARAM_INPUT, r->type,
                 p && p->stype ? p->stype : SQL_VARCHAR, p ? p->coldef : 0,
-                p ? p->scale : 0, r->data, r->bytes, r->ind);
+                p ? p->scale : 0, r->data, r->bytes, r->octets);
+            if (rc == SQL_SUCCESS) tmp.bindparms[i].indp = r->ind;
         } else {
             rc = drvbindcol(&tmp, i+1, r->type, r->data, r->bytes, NULL);
-            if (rc == SQL_SUCCESS) tmp.bindcols[i].lenp = r->ind;
+            if (rc == SQL_SUCCESS) {
+                tmp.bindcols[i].lenp = r->octets;
+                tmp.bindcols[i].indp = r->ind;
+            }
         }
         if (rc != SQL_SUCCESS) {
             freep(&tmp.bindcols);
@@ -6924,10 +6931,8 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         switch (field) {
         case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: r.type = num; r.data = NULL; break;
         case SQL_DESC_DATA_PTR: r.data = v; break;
-        case SQL_DESC_OCTET_LENGTH_PTR: case SQL_DESC_INDICATOR_PTR:
-            if (v && r.ind && r.ind != v)
-                return desc_error(d,"HYC00","clear combined indicator before replacement");
-            r.ind = v; break;
+        case SQL_DESC_OCTET_LENGTH_PTR: r.octets = v; break;
+        case SQL_DESC_INDICATOR_PTR: r.ind = v; break;
         case SQL_DESC_OCTET_LENGTH:
             if (num < 0 || num > INT_MAX) return desc_error(d,"HY090","invalid length");
             r.bytes = num; break;
@@ -6957,7 +6962,8 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     case SQL_DESC_DATETIME_INTERVAL_CODE: CIS_DESC_OUT(SQLSMALLINT,desc_datetime(r.type));
     case SQL_DESC_CONCISE_TYPE: CIS_DESC_OUT(SQLSMALLINT,r.type);
     case SQL_DESC_DATA_PTR: CIS_DESC_OUT(SQLPOINTER,r.data);
-    case SQL_DESC_INDICATOR_PTR: case SQL_DESC_OCTET_LENGTH_PTR: CIS_DESC_OUT(SQLPOINTER,r.ind);
+    case SQL_DESC_INDICATOR_PTR: CIS_DESC_OUT(SQLPOINTER,r.ind);
+    case SQL_DESC_OCTET_LENGTH_PTR: CIS_DESC_OUT(SQLPOINTER,r.octets);
     case SQL_DESC_LENGTH: CIS_DESC_OUT(SQLULEN,r.size);
     case SQL_DESC_OCTET_LENGTH: CIS_DESC_OUT(SQLLEN,r.bytes);
     case SQL_DESC_PRECISION: CIS_DESC_OUT(SQLSMALLINT,r.prec);
@@ -7104,8 +7110,6 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     else if (len < 0 || len > INT_MAX) rc = desc_error(d,"HY090","invalid length");
     else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
         rc = desc_error(d,"HY021","invalid datetime subtype");
-    else if (indicator && strlen && indicator != strlen)
-        rc = desc_error(d,"HYC00","separate indicator buffers unsupported");
     else {
         CISREC temp = {0}, *r = &temp;
         r->type = type == SQL_DATETIME ? SQL_TYPE_DATE + subtype - SQL_CODE_DATE : type;
@@ -7113,7 +7117,8 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
         r->prec = prec;
         r->scale = scale;
         r->data = data;
-        r->ind = indicator ? indicator : strlen;
+        r->ind = indicator;
+        r->octets = strlen;
         rc = desc_replace(d,d,max(recno,desc_count(d)),recno,r);
     }
     DESC_LEAVE();
@@ -11013,6 +11018,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     DBC *d = (DBC *) s->dbc;
     SQLPOINTER dp = 0;
     SQLLEN *lp = 0;
+    SQLLEN input = SQL_NTS;
     BINDCOL *b = &s->bindcols[i];
     COL *c = &s->cols[i];
     int type = cis_result_ctype(s, i, b->type);
@@ -11033,15 +11039,14 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	    dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
 	}
     }
-    if (b->lenp) {
-	if (s->bind_type != SQL_BIND_BY_COLUMN) {
-	    lp = (SQLLEN *) ((char *) b->lenp + s->bind_type * rsi);
-	} else {
-	    lp = b->lenp + rsi;
-	}
-	if (s->bind_offs) {
-	    lp = (SQLLEN *) ((char *) lp + *s->bind_offs);
-	}
+    if (b->lenp || b->indp) {
+        SQLULEN delta = (s->bind_offs ? *s->bind_offs : 0) +
+            rsi * (s->bind_type ? s->bind_type : sizeof(SQLLEN));
+        SQLLEN ind = 0;
+        if (b->indp) memcpy(&ind, (char *) b->indp + delta, sizeof(ind));
+        if (ind == SQL_NULL_DATA) input = ind;
+        else if (b->lenp) memcpy(&input, (char *) b->lenp + delta, sizeof(input));
+        lp = &input;
     }
     if (!dp || !lp) {
 	setstat(s, -1, "unbound column in positional update",
@@ -14876,7 +14881,7 @@ unbindcols(STMT *s)
     for (i = 0; s->bindcols && i < s->nbindcols; i++) {
 	s->bindcols[i].type = SQL_UNKNOWN_TYPE;
 	s->bindcols[i].max = 0;
-	s->bindcols[i].lenp = NULL;
+	s->bindcols[i].indp = s->bindcols[i].lenp = NULL;
 	s->bindcols[i].valp = NULL;
 	s->bindcols[i].index = i;
 	s->bindcols[i].offs = 0;
@@ -14905,7 +14910,7 @@ mkbindcols(STMT *s, int ncols)
 	    for (i = s->nbindcols; i < ncols; i++) {
 		bindcols[i].type = SQL_UNKNOWN_TYPE;
 		bindcols[i].max = 0;
-		bindcols[i].lenp = NULL;
+		bindcols[i].indp = bindcols[i].lenp = NULL;
 		bindcols[i].valp = NULL;
 		bindcols[i].index = i;
 		bindcols[i].offs = 0;
@@ -15645,7 +15650,7 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	/* unbind column */
 	s->bindcols[col].type = SQL_UNKNOWN_TYPE;
 	s->bindcols[col].max = 0;
-	s->bindcols[col].lenp = NULL;
+	s->bindcols[col].indp = s->bindcols[col].lenp = NULL;
 	s->bindcols[col].valp = NULL;
 	s->bindcols[col].offs = 0;
     } else {
@@ -15655,7 +15660,7 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	}
 	s->bindcols[col].type = type;
 	s->bindcols[col].max = (sz == 0) ? max : sz;
-	s->bindcols[col].lenp = lenp;
+	s->bindcols[col].indp = s->bindcols[col].lenp = lenp;
 	s->bindcols[col].valp = val;
 	s->bindcols[col].offs = 0;
 	if (lenp) {
@@ -17670,8 +17675,22 @@ dofetchbind(STMT *s, int rsi)
 	    }
 	}
 	if (dp || lp) {
-	    ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, lp, 0);
-	    if (!SQL_SUCCEEDED(ret)) {
+            SQLLEN length = 0;
+            int split = b->indp != b->lenp;
+            ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, split ? &length : lp, 0);
+            if (split && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON) {
+                SQLLEN ind = length == SQL_NULL_DATA ? SQL_NULL_DATA : 0;
+                if (b->indp) {
+                    SQLULEN delta = (s->bind_offs ? *s->bind_offs : 0) +
+                        rsi * (s->bind_type ? s->bind_type : sizeof(SQLLEN));
+                    memcpy((char *) b->indp + delta, &ind, sizeof(ind));
+                } else if (ind == SQL_NULL_DATA) {
+                    setstat(s, -1, "indicator required for NULL", "22002");
+                    ret = SQL_ERROR;
+                }
+                if (!ind && lp) memcpy(lp, &length, sizeof(length));
+            }
+            if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;
 		break;
 	    }
@@ -19764,16 +19783,22 @@ next_set:
         p->need = 0;
         /* The application may change the byte offset between executions.
          * Always derive both addresses from the original binding. */
-        if (p->lenp0) {
-            SQLULEN step = stride == SQL_PARAM_BIND_BY_COLUMN ? sizeof(SQLLEN) : stride;
-
-            p->lenp = (SQLLEN *) ((char *) p->lenp0 + offset + index * step);
+        if (p->lenp0 || p->indp) {
+            SQLULEN delta = offset + index * (stride ? stride : sizeof(SQLLEN));
+            SQLLEN *ind = p->indp ? (SQLLEN *) ((char *) p->indp + delta) : NULL;
+            if (ind && *ind == SQL_NULL_DATA) {
+                p->lenp = ind;
+                continue;
+            }
+            if (p->lenp0) p->lenp = (SQLLEN *) ((char *) p->lenp0 + delta);
+        }
+        if (p->lenp) {
             if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {
                 p->need = 1;
                 p->offs = p->len = 0;
                 continue;
             }
-            if (*p->lenp < 0 && *p->lenp != SQL_NTS && *p->lenp != SQL_NULL_DATA) {
+            if (*p->lenp < 0 && *p->lenp != SQL_NTS) {
                 setstat(s, -1, "invalid length reference", "HY009");
                 ret = SQL_ERROR;
                 goto cleanup;

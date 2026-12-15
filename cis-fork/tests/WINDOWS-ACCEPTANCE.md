@@ -584,9 +584,21 @@ Both legacy APIs, descriptor, parameter and bulk regressions passed.
 f694cfe60bc4bf25a211b3df893fbfce8e59d9daec1dd33a2ec2ffb4e909bcf6  arrays-20261215T194719.330643Z.log
 90b51ba7426300d960acb47a5eafff0a34da0f41fa3bc335f2ab4ad143f9daa8  install-20261215-224643-368.log
 
-## Alpha.37 browse connections and metadata (Windows x64, pending)
+## Alpha.37 browse connections and metadata (Windows x64, passed)
 
 Run test_windows_arrays.py. Verify the browse prompt, cancellation,
 completion and DSN connection, cursor name round trip and truncation,
 origin fields, empty column grants, bookmark record zero and timestamp
 subtype. Require the alpha.36 regressions on the same DLL.
+
+Local ba2844b43e9ca6da3703455d211dc763a7b2623b passed with installed DLL
+b204dd9310130337855419785a194e16cfa92b028eeadd206c798fa5852c3f2e.
+
+8a0d5ea43ddad1db194097826330e266709621f13831d647a059ebebe399e802  arrays-20261215T195802.809298Z.log
+1f5ffc84edebf8ef4fa1df77b0e2739cd917543b4ef597416bf21c971bc11dc1  install-20261215-225750-630.log
+
+## Alpha.38 separate descriptor buffers (Windows x64, pending)
+
+Run test_windows_arrays.py. Require separate ARD and APD pointers, descriptor
+copy, both binding layouts with offsets, NULL, empty and nonempty values,
+and the alpha.37 regressions on the same DLL.

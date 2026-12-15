@@ -747,6 +747,65 @@ def descriptor_checks(api, dbc):
         require((kind.value, sub.value) == (9, 3), 'Datetime type or subtype')
     print('PASS bookmark and datetime descriptors')
     print('PASS descriptors, metadata, copy, bindings and lifetime')
+    class Split(C.Structure):
+        _fields_ = [('text', C.c_char * 8), ('size', L), ('indicator', L)]
+
+    for rowwise in (False, True):
+        with api.handle(3, dbc) as st, api.handle(4, dbc) as target:
+            api.exec(st, "SELECT 'abc' UNION ALL SELECT NULL UNION ALL SELECT ''")
+            ard = descriptor(st, 10010)
+            rows = (Split * 4)()
+            data, sizes, indicators = C.create_string_buffer(32), (L * 4)(), (L * 4)()
+            for i in range(4):
+                rows[i].size = sizes[i] = 77
+                rows[i].indicator = indicators[i] = 88
+            if rowwise:
+                data, sizes, indicators = [C.byref(rows, f.offset) for f in
+                                           (Split.text, Split.size, Split.indicator)]
+                api.ok(assign(st, 5, C.sizeof(Split), 0), 3, st, 'Stride')
+            offset = UL(C.sizeof(Split) if rowwise else 8)
+            api.ok(assign(st, 23, C.byref(offset), 0), 3, st, 'Offset')
+            api.ok(assign(st, 27, 3, 0), 3, st, 'Row count')
+            api.ok(bind(ard, 1, 1, 0, 8, 0, 0, data, sizes, indicators), 4, ard, 'Split ARD')
+            api.ok(copy(ard, target), 4, target, 'Copy split buffers')
+            for code, address in ((1004, sizes), (1009, indicators)):
+                ptr = P()
+                api.ok(field(target, 1, code, C.byref(ptr), C.sizeof(ptr), None),
+                       4, target, 'Read split pointer')
+                require(ptr.value == C.cast(address, P).value, 'Pointer changed on copy')
+            api.ok(api.fetch(st), 3, st, 'Split fetch')
+            actual = ([(r.size, r.indicator) for r in rows] if rowwise
+                      else list(zip(sizes, indicators)))
+            require(actual == [(77, 88), (3, 0), (77, -1), (0, 0)], str(actual))
+            require((rows[1].text if rowwise else data.raw[8:11]) == b'abc', 'Offset')
+        table = 'split_rows' if rowwise else 'split_columns'
+        with api.handle(3, dbc) as st:
+            api.exec(st, f'CREATE TEMP TABLE {table}(v TEXT)')
+        with api.handle(3, dbc) as st:
+            if rowwise:
+                api.ok(assign(st, BIND_TYPE, C.sizeof(Split), 0), 3, st, 'Parameter stride')
+            api.ok(assign(st, BIND_OFFSET, C.byref(offset), 0), 3, st, 'Parameter offset')
+            api.ok(assign(st, SIZE, 3, 0), 3, st, 'Parameter count')
+            apd = descriptor(st, 10011)
+            api.ok(bind(apd, 1, 1, 0, 8, 0, 0, data, sizes, indicators), 4, apd, 'Reuse ARD data')
+            # A NULL indicator takes precedence over a stale data-at-execution length.
+            if rowwise:
+                rows[2].size = -2
+            else:
+                sizes[2] = -2
+            api.exec(st, f'INSERT INTO {table} VALUES(?)')
+        api.value(dbc, f"SELECT group_concat(quote(v), ',') FROM {table}", b"'abc',NULL,''")
+    with api.handle(3, dbc) as st:
+        apd = descriptor(st, 10011)
+        text = C.create_string_buffer(b'abcXYZ')
+        length, normal, null = L(3), L(0), L(-1)
+        for n in (1, 2):
+            api.ok(bind(apd, n, 1, 0, 7, 0, 0, text, C.byref(length), C.byref(normal)),
+                   4, apd, 'Split APD')
+        api.ok(put(apd, 2, 1009, C.byref(null), 0), 4, apd, 'Replace indicator')
+        api.exec(st, "SELECT ? || ':' || coalesce(?, 'null')")
+        api.data(st, 1, 1, b'abc:null')
+    print('PASS separate descriptor lengths and NULL indicators')
 
 
 def browse_checks(api, dbc, name):
@@ -880,9 +939,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.37')
+                print('PASS alpha.38')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.37')
+                print('FAIL alpha.38')
                 raise SystemExit(1)
-    print('PASS alpha.37')
+    print('PASS alpha.38')

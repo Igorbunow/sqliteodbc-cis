@@ -301,7 +301,7 @@ SQLFreeHandle restores the automatic application bindings.
 
 An explicit descriptor supports one attachment at a time. Copy records
 within a connection. Array header settings remain statement-local and
-are accessible while attached. Use one combined length/indicator buffer.
+are accessible while attached. Alpha.35 initially required a combined length/indicator buffer.
 Implementation records are read-only. Parameter metadata derives from
 existing bindings, with VARCHAR as the fallback. Extended metadata,
 datetime subtypes and bookmark record zero are outside this subset.
@@ -334,7 +334,15 @@ catalog, schema, unsigned and auto-increment flags. Read bookmark record
 zero when bookmarks are enabled. Bind it through SQLBindCol. ODBC 3
 date, time and timestamp records expose SQL_DATETIME and the subtype.
 
-Remaining work includes shared explicit descriptors, separate length
-and indicator storage and additional record fields. Dynamic and keyset
-cursors remain unsupported. Windows Driver Manager handles enumeration
-of installed drivers and data sources.
+### Alpha.38 application descriptor buffers
+
+SQLSetDescRec, SQLSetDescField and SQLCopyDesc preserve independent
+SQL_DESC_INDICATOR_PTR and SQL_DESC_OCTET_LENGTH_PTR for bound data
+columns and input parameters. Combined bindings remain supported.
+On fetch, NULL sets only the indicator. Other values set it to zero
+and report the byte length separately. On input, SQL_NULL_DATA in the
+indicator takes precedence over the length, including deferred lengths.
+
+Remaining work includes shared explicit descriptors and additional record
+fields. Dynamic and keyset cursors remain unsupported. Windows Driver
+Manager handles enumeration of installed drivers and data sources.
