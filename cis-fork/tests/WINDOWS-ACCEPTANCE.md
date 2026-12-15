@@ -479,9 +479,23 @@ Log SHA-256 values
 09653d0dfe693c48d5f996a63280c8c33e1373e947f6cd4c1c75861bb94f587f  arrays-20261215T181317.898790Z.log
 7445f8b8c77927852915ae313b0cc1c0b953531bab39a1427e0c75051abf1691  install-20261215-211305-759.log
 
-## Alpha.32 odd WCHAR buffer lengths (Windows x64, pending)
+## Alpha.32 odd WCHAR buffer lengths (Windows x64, passed)
 
-Run test_windows_arrays.py. Expect two odd WCHAR groups with StepAPI
-off and on, 64 rows each. Check 5, 7, 9 and 35 byte capacities, the
-unused byte, buffer guards, terminators, remaining lengths, diagnostics
-and exact data. Repeat alpha.31 on the same DLL.
+Local 11c96375d9e54e1824a23ca677abdb3ac697b446 passed with installed DLL
+201e21bbb44830948253e2047be53638586f292c5157947dba0792aff5f8208b.
+Both StepAPI settings passed 64 rows with odd buffer lengths and the
+alpha.31 regression suite passed.
+
+Log SHA-256 values
+
+014d2062b4e2e735511a8d044ed32568fdd77efa9c4bb8b958592afc5f70efa0  arrays-20261215T181842.889694Z.log
+785f625018fc23b7b2ca2eb50c160e3695f848e5db39d0c4937acef945eeafdf  install-20261215-211831-952.log
+
+## Next acceptance block
+
+Audit rowsets, positioned and bulk operations, transaction handling and
+advertised capabilities together. Test supported operations against actual
+results and explicit diagnostics for unsupported operations. Include both
+row-wise and column-wise bindings, status arrays, offsets, partial rowsets,
+rollback, and StepAPI where applicable. Descriptor APIs are currently stubs
+in the driver and need separate capability and Driver Manager investigation.
