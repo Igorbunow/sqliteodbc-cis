@@ -275,7 +275,7 @@ descriptor and capability checks remain in the next acceptance block.
 
 Static cursors support SQL_ADD, SQL_UPDATE_BY_BOOKMARK,
 SQL_DELETE_BY_BOOKMARK and SQL_FETCH_BY_BOOKMARK. Bookmark fetch reads
-the cached result snapshot. SQL_REFRESH also restores snapshot data.
+the cached result snapshot. See alpha.53 for explicit SQL_REFRESH.
 Re-execute the query to observe subsequent database changes. After a
 bulk operation, fetch a rowset again before using SQLSetPos.
 
@@ -500,8 +500,7 @@ for a materialized snapshot even on forward-only StepAPI connections.
 Memory use scales with the result size. SQL_UNSPECIFIED restores normal
 execution for subsequent statements. SQL_SENSITIVE remains unsupported.
 
-Remaining limits include dynamic and keyset cursors, live refresh of
-static snapshots, and implicit release of a descriptor shared by two
+Remaining limits include dynamic and keyset cursors and implicit release of a descriptor shared by two
 statements through the Windows Driver Manager. Use explicit detach.
 
 ## Alpha.49 statement length limits
@@ -546,3 +545,23 @@ SQL_ATTR_ROW_ARRAY_SIZE. Changing a connection default leaves allocated
 statements unchanged. The driver accepts both strides as SQLULEN values
 through its legacy statement options. Driver Managers may intercept these
 options. Use statement attributes for portable ODBC 3 code.
+
+## Alpha.53 explicit SQL_REFRESH
+
+SQLSetPos with SQL_REFRESH reloads the selected row or current batch
+by its complete projected primary key. It updates the cached values used
+by SQLGetData and bound output without rerunning the original query.
+Order and membership remain fixed. Changes are visible subject to the
+current SQLite transaction. Each selected row incurs one indexed lookup
+using a statement prepared once per refresh call.
+
+Eligible static cursors use the simple direct SELECT subset described
+for CURRENT OF on main or temp tables. Read-only cursors are eligible.
+SQL_INSENSITIVE, complex queries, missing or NULL key components and
+ambiguous table resolution retain the cached values. SQL_FETCH_BY_BOOKMARK
+continues to read the cache. No new DSN option is required.
+
+A missing key marks the current slot SQL_ROW_DELETED. Its previous buffer
+contents are not valid data. Inspect row status before reading. New rows
+are excluded. A reused primary key identifies the replacement row.
+Reexecute the query to rebuild membership or reevaluate filters and order.

@@ -1135,6 +1135,65 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.fetch(st), 3, st, 'Snapshot fetch')
         require(value.value == 7, 'Insensitive cursor changed')
     print('PASS cursor row numbers, legacy widths and insensitive snapshot, StepAPI', step)
+    with api.handle(3, dbc) as st, api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE refresh53(id INTEGER PRIMARY KEY, v INTEGER)')
+        api.exec(writer, 'INSERT INTO refresh53 VALUES(1,11),(2,22),(3,33)')
+        status, rows = (U * 2)(), UL()
+        for key, arg in ((6, 3), (27, 2), (25, status), (26, C.byref(rows))):
+            api.ok(put(st, key, arg, 0), 3, st, 'Refresh setup')
+        data, sizes = (I * 2)(), (L * 2)()
+        api.ok(api.bind(st, 1, 4, data, 4, sizes), 3, st, 'Refresh bind')
+        api.exec(st, 'SELECT v,id FROM refresh53 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Initial rows')
+        require(list(data) == [11, 22], 'Initial values')
+        api.exec(writer, 'UPDATE refresh53 SET v=222 WHERE id=2')
+        api.ok(position(st, 2, 1, 0), 3, st, 'Refresh second')
+        read(14, 2)
+        v, n = I(), L()
+        api.ok(api.get(st, 1, 4, C.byref(v), 4, C.byref(n)), 3, st, 'Refresh get')
+        require(list(data) == [11, 222] and v.value == 222, 'Stale single refresh')
+        api.exec(writer, 'DELETE FROM refresh53 WHERE id=1')
+        api.exec(writer, 'INSERT INTO refresh53 VALUES(0,99)')
+        api.ok(position(st, 0, 1, 0), 3, st, 'Refresh batch')
+        read(14, 2)
+        require(list(status) == [1, 0] and rows.value == 2 and list(data) == [11, 222], 'Deleted slot')
+        api.ok(api.fetch(st), 3, st, 'Refresh remainder')
+        require(rows.value == 1 and data[0] == 33, 'Refresh changed membership')
+
+    print('PASS keyed refresh, StepAPI', step)
+    with api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE pair53(a TEXT,b INTEGER,v TEXT,z BLOB,'
+                         'PRIMARY KEY(a,b)) WITHOUT ROWID')
+        api.exec(writer, "INSERT INTO pair53 VALUES('a',1,'first',X'01'),('a',2,'other',NULL)")
+        with api.handle(3, dbc) as st:
+            api.ok(put(st, 6, 3, 0), 3, st, 'Static pair')
+            api.ok(put(st, 7, 1, 0), 3, st, 'Read-only cursor')
+            api.exec(st, 'SELECT v,z,b,a FROM pair53 ORDER BY b')
+            api.ok(api.fetch(st), 3, st, 'Read composite key')
+            buf, n = C.create_string_buffer(32), L()
+            api.ok(api.get(st, 2, -2, buf, 32, C.byref(n)), 3, st, 'Prime binary cache')
+            require(buf.raw[:n.value] == b'\x01', 'Initial blob')
+            api.exec(writer, "UPDATE pair53 SET v=char(65,0,66),z=X'120034' WHERE b=1")
+            for attempt in range(2):
+                api.ok(position(st, 1, 1, 0), 3, st, 'Refresh composite key')
+                for col, kind, expected in ((1, 1, b'A\x00B'), (2, -2, b'\x12\x00\x34')):
+                    api.ok(api.get(st, col, kind, buf, 32, C.byref(n)), 3, st, 'Read refreshed bytes')
+                    require(buf.raw[:n.value] == expected, 'Wrong composite row or bytes')
+            api.exec(writer, 'UPDATE pair53 SET v=NULL WHERE b=1')
+            api.ok(position(st, 1, 1, 0), 3, st, 'Refresh null')
+            require(api.get(st, 1, 1, buf, 32, C.byref(n)) == 0 and n.value == -1, 'Refreshed NULL')
+        for projection, insensitive in (('v,id', 1), ('v', 0), ('v+0,id', 0)):
+            with api.handle(3, dbc) as st:
+                api.exec(writer, 'UPDATE refresh53 SET v=55 WHERE id=2')
+                api.ok(put(st, 6, 3, 0), 3, st, 'Static fallback')
+                api.ok(put(st, -2, insensitive, 0), 3, st, 'Sensitivity')
+                api.exec(st, f'SELECT {projection} FROM refresh53 WHERE id=2')
+                api.ok(api.fetch(st), 3, st, 'Fetch fallback')
+                api.exec(writer, 'UPDATE refresh53 SET v=66 WHERE id=2')
+                api.ok(position(st, 1, 1, 0), 3, st, 'Snapshot fallback')
+                require(api.get(st, 1, 4, C.byref(v), 4, C.byref(n)) == 0 and v.value == 55,
+                        'Snapshot fallback changed')
+    print('PASS composite refresh and snapshot fallback, StepAPI', step)
 
 
 def direct_rows(path):
@@ -1723,7 +1782,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.52 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.53 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1731,11 +1790,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.52')
+                print('PASS alpha.53')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.52")
+                print("FAIL release check" if matrix or case else "FAIL alpha.53")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.52')
+    print('PASS alpha.53')

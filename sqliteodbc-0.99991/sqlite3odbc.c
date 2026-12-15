@@ -12032,27 +12032,110 @@ rowset_target(STMT *s, int need_key)
     return rc == SQLITE_DONE && nkey && nkey == s->has_pk;
 }
 
+static int pos_source(STMT *s, const char *table);
+static int pos_table(DBC *d, COL *c);
+
+/* Replace a single cached row only after decoding the full result.
+ * Keep ordinal positions and use the original typed key for lookup. */
 static SQLRETURN
-prepare_row_change(STMT *s, int op, sqlite3_stmt **stmt)
+refresh_cached_row(STMT *s, sqlite3_stmt *stmt, int row)
+{
+    TBLRES t;
+    size_t base = ((size_t) row + 1) * s->ncols;
+    int i, k = 1, rc = SQLITE_OK;
+
+    for (i = 0; i < s->ncols; ++i) {
+        if (s->dyncols[i].ispk <= 0) continue;
+        /* Nullable SQLite keys do not identify a unique row. */
+        if (!s->rows[base+i]) return SQL_SUCCESS;
+        rc = bind_snapshot_key(s, stmt, k++, base+i);
+        if (rc != SQLITE_OK) break;
+    }
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) return SQL_NO_DATA;
+    memset(&t, 0, sizeof(t));
+    if (rc == SQLITE_ROW) {
+        t.s = s;
+        t.stmt = stmt;
+        t.ndata = 1;
+        t.ncol = s->ncols;
+        t.nrow = 1; /* Skip column headers. */
+        t.nalloc = s->ncols + 2;
+        t.resarr = xmalloc(sizeof(char *) * t.nalloc);
+        if (!t.resarr) return nomem(s);
+        if (drvgettable_row(&t, s->ncols, rc)) {
+            rc = t.rc;
+        } else {
+            rc = sqlite3_step(stmt);
+            if (rc == SQLITE_ROW) rc = SQLITE_MISMATCH;
+        }
+    }
+    if (rc == SQLITE_DONE && t.cellbytes && !s->cellbytes) {
+        size_t count = ((size_t) s->nrows + 1) * s->ncols;
+        if (count <= INT_MAX / sizeof(int))
+            s->cellbytes = xmalloc(count * sizeof(int));
+        if (!s->cellbytes) rc = SQLITE_NOMEM;
+        else memset(s->cellbytes, 0, count * sizeof(int));
+    }
+    if (rc == SQLITE_DONE) {
+        freep(&s->bincache);
+        s->bincell = NULL;
+        s->binlen = 0;
+        for (i = 0; i < s->ncols; ++i) {
+            char *old = s->rows[base+i];
+            s->rows[base+i] = t.resarr[i+1];
+            t.resarr[i+1] = old;
+            s->celltypes[base+i] = t.celltypes[i];
+            if (s->cellbytes)
+                s->cellbytes[base+i] = t.cellbytes ? t.cellbytes[i] : 0;
+        }
+    }
+    if (t.resarr) {
+        t.resarr[0] = (char *)(t.ndata - 1);
+        freerows(t.resarr + 1);
+    }
+    freep(&t.cellbytes);
+    freep(&t.celltypes);
+    if (rc == SQLITE_DONE) return SQL_SUCCESS;
+    if (rc == SQLITE_NOMEM) return nomem(s);
+    setstat(s, rc, "cannot refresh cursor row (%d)", "HY000", rc);
+    return SQL_ERROR;
+}
+
+static SQLRETURN
+prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
 {
     DBC *d = (DBC *) s->dbc;
     COL *c = s->dyncols;
     int i, k, rc;
     dstr *sql = NULL;
 
+    if (op == SQL_REFRESH && (s->insensitive || !s->celltypes || !c ||
+        !c->table || !pos_source(s, c->table))) return SQL_SUCCESS;
     if (!rowset_target(s, op != SQL_ADD)) {
+        if (op == SQL_REFRESH) return SQL_SUCCESS;
         setstat(s, -1, "requires direct columns and a complete key for changes", "HYC00");
         return SQL_ERROR;
     }
-    if (op != SQL_DELETE && chkunbound(s) != SQL_SUCCESS) {
+    if (op != SQL_REFRESH && op != SQL_DELETE && chkunbound(s) != SQL_SUCCESS) {
         return SQL_ERROR;
     }
-    sql = dsappend(sql, op == SQL_ADD ? "INSERT INTO " :
-                   op == SQL_UPDATE ? "UPDATE " : "DELETE FROM ");
+    if (op == SQL_REFRESH) {
+        if (!pos_table(d, c)) return SQL_SUCCESS;
+        sql = dsappend(sql, "SELECT ");
+        for (i = 0; i < s->ncols; ++i) {
+            if (i) sql = dsappend(sql, ",");
+            sql = dsappendq(sql, c[i].column);
+        }
+        sql = dsappend(sql, " FROM ");
+    } else {
+        sql = dsappend(sql, op == SQL_ADD ? "INSERT INTO " :
+                       op == SQL_UPDATE ? "UPDATE " : "DELETE FROM ");
+    }
     sql = dsappendq(sql, c->db);
     sql = dsappend(sql, ".");
     sql = dsappendq(sql, c->table);
-    if (op != SQL_DELETE) {
+    if (op != SQL_REFRESH && op != SQL_DELETE) {
         for (i = 0; i < s->ncols; ++i) {
             sql = dsappend(sql, i ? "," : op == SQL_ADD ? "(" : " SET ");
             sql = dsappendq(sql, c[i].column);
@@ -12225,11 +12308,11 @@ badrow:
             row_result(s, slot, SQL_ROW_NOROW);
         }
     }
-    if (!reading) {
-        if (prepare_row_change(s, op, &stmt) != SQL_SUCCESS) {
+    if (!reading || !bulk) {
+        if (prepare_row_operation(s, op, &stmt) != SQL_SUCCESS) {
             return SQL_ERROR;
         }
-        if (starttran(s) != SQL_SUCCESS) {
+        if (stmt && starttran(s) != SQL_SUCCESS) {
             sqlite3_finalize(stmt);
             return SQL_ERROR;
         }
@@ -12263,7 +12346,22 @@ badrow:
             int saved = s->rowp;
 
             if (!bulk && s->row_status0[slot] == SQL_ROW_DELETED) {
+                ++ok;
                 continue;
+            }
+            if (stmt) {
+                ret = refresh_cached_row(s, stmt, index);
+                sqlite3_reset(stmt);
+                if (ret == SQL_NO_DATA) {
+                    row_result(s, slot, SQL_ROW_DELETED);
+                    ++ok;
+                    continue;
+                }
+                if (ret == SQL_ERROR) {
+                    row_result(s, slot, SQL_ROW_ERROR);
+                    ++errors;
+                    continue;
+                }
             }
             s->rowp = index;
             ret = dofetchbind(s, slot);
@@ -12289,7 +12387,7 @@ badrow:
     }
     if (stmt) {
         sqlite3_finalize(stmt);
-        s->changed_rows = ok;
+        if (!reading) s->changed_rows = ok;
     }
     if (s->row_count) {
         *s->row_count = ok;

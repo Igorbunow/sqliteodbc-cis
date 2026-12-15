@@ -873,3 +873,9 @@ dc419cec22316f1291e0a8b15582cc6f84f223fee568916140c0c64d9818818e  install-202612
 677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T224005.742303Z.log
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T224005.926409Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T224006.119459Z.log
+
+## Alpha.53 explicit refresh (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS keyed refresh
+and PASS composite refresh and snapshot fallback for StepAPI 0 and 1.
+Keep the alpha.52 regression suite and explicit release matrix.
