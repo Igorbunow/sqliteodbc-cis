@@ -499,3 +499,10 @@ results and explicit diagnostics for unsupported operations. Include both
 row-wise and column-wise bindings, status arrays, offsets, partial rowsets,
 rollback, and StepAPI where applicable. Descriptor APIs are currently stubs
 in the driver and need separate capability and Driver Manager investigation.
+
+## Alpha.33 rowset and capability checks (Windows x64, pending)
+
+Run test_windows_arrays.py. Expect SQLSetScrollOptions capability and
+row-wise and column-wise rowset checks to pass. The latter checks full
+and partial sets, statuses and an out-of-range position. Repeat alpha.32
+regressions. This does not yet cover positioned writes or bulk operations.

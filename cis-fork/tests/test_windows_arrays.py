@@ -384,6 +384,44 @@ def embedded_reads(api, dbc, step, legacy, odd=False):
         print("PASS odd WCHAR" if odd else "PASS embedded read", step, legacy, ctype, '64 rows')
 
 
+def rowset_checks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+    setter = dm.SQLSetStmtAttrW
+    setter.argtypes, setter.restype = [P, I, P, I], S
+    functions = dm.SQLGetFunctions
+    functions.argtypes, functions.restype = [P, U, C.POINTER(U)], S
+    position = dm.SQLSetPos
+    position.argtypes, position.restype = [P, UL, U, U], S
+    supported = U(99)
+    api.ok(functions(dbc, 69, C.byref(supported)), 2, dbc, 'SQLGetFunctions')
+    require(supported.value == 0, 'Unimplemented SQLSetScrollOptions advertised')
+    print('PASS SQLSetScrollOptions capability')
+    with api.handle(3, dbc) as create:
+        api.exec(create, 'CREATE TEMP TABLE rowset_test(id INTEGER PRIMARY KEY)')
+        api.exec(create, 'INSERT INTO rowset_test VALUES(1),(2),(3),(4),(5)')
+    for rowwise in (False, True):
+        values, lengths, rows = (I * 3)(), (L * 3)(), (Row * 3)()
+        statuses, fetched = (U * 3)(), UL()
+        with api.handle(3, dbc) as stmt:
+            for attr, value in [(6, 3), (27, 3), (25, statuses),
+                                (26, C.byref(fetched)), (5, C.sizeof(Row) if rowwise else 0)]:
+                api.ok(setter(stmt, attr, value, 0), 3, stmt, f'Rowset attr {attr}')
+            data = C.byref(rows, Row.value.offset) if rowwise else values
+            inds = C.cast(C.byref(rows, Row.length.offset), C.POINTER(L)) if rowwise else lengths
+            api.ok(api.bind(stmt, 1, 4, data, C.sizeof(I), inds), 3, stmt, 'Bind rowset')
+            api.exec(stmt, 'SELECT id FROM rowset_test ORDER BY id')
+            for expected, count, status in [([1, 2, 3], 3, [0, 0, 0]),
+                                             ([4, 5], 2, [0, 0, 3])]:
+                api.ok(api.fetch(stmt), 3, stmt, 'Fetch rowset')
+                actual = [rows[i].value if rowwise else values[i] for i in range(count)]
+                require(actual == expected and fetched.value == count and statuses[:] == status,
+                        f'Rowset {rowwise=} {actual=} {fetched.value=} {statuses[:]=}')
+            rc = position(stmt, 3, 0, 0)
+            require(rc == -1, 'Position beyond partial rowset succeeded')
+            require(api.fetch(stmt) == 100, 'Expected end of rowset')
+        print('PASS rowset', 'rowwise' if rowwise else 'columnwise', 'partial and position')
+
+
 def checks(reg, key, api, dbc, name):
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
@@ -408,6 +446,7 @@ def checks(reg, key, api, dbc, name):
         require(mode.value == 2, "Expected SQL_PARC_NO_BATCH")
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
+        rowset_checks(api, dbc)
         text_chunks(api, dbc)
         binary_chunks(api, dbc)
         binary_lengths(api, dbc)
@@ -435,9 +474,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.32')
+                print('PASS alpha.33')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.32')
+                print('FAIL alpha.33')
                 raise SystemExit(1)
-    print('PASS alpha.32')
+    print('PASS alpha.33')

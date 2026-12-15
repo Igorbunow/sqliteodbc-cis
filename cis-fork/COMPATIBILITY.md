@@ -262,3 +262,11 @@ When retrieving SQL_C_WCHAR text, only whole SQLWCHAR units count
 toward capacity, including the terminator. On Windows a five-byte
 buffer holds one UTF-16 code unit and a terminator. The spare byte
 is untouched. SQLGetData advances by the payload bytes actually copied.
+
+## Alpha.33 function reporting and rowset checks
+
+SQLGetFunctions reports SQLSetScrollOptions as unsupported. The driver
+returns an error for that unimplemented function. Static rowset fetches,
+partial rowsets and position bounds are covered by Windows acceptance tests
+for row-wise and column-wise bindings. Further positioned update, bulk,
+descriptor and capability checks remain in the next acceptance block.
