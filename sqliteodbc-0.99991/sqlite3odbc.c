@@ -3440,7 +3440,8 @@ freet:
 	    k++;
 	}
     }
-    s->one_tbl = (k && k + 1 == s->dcols) ? 1 : 0;
+    s->has_rowid = -1;
+    s->one_tbl = (s->dcols > 0 && k + 1 == s->dcols && *s->dyncols[0].table) ? 1 : 0;
     k = 0;
     if (s->one_tbl) {
 	for (i = 0; i < s->dcols; i++) {
@@ -4838,6 +4839,7 @@ s3stmt_addmeta(sqlite3_stmt *s3stmt, int col, DBC *d, COL *ci)
     dn = sqlite3_column_database_name(s3stmt, col);
     tn = sqlite3_column_table_name(s3stmt, col);
     cn = sqlite3_column_origin_name(s3stmt, col);
+    ci->direct_column = cn && ci->column && strcmp(cn, ci->column) == 0;
     dummy[0] = dummy[1] = 0;
     if (tn && cn) {
 	sqlite3_table_column_metadata(d->sqlite, dn, tn, cn,
@@ -5023,6 +5025,7 @@ s3stmt_step(STMT *s)
 		dyncols[i].notnull = SQL_NULLABLE;
 		dyncols[i].ispk = -1;
 		dyncols[i].isrowid = -1;
+                dyncols[i].direct_column = 0;
 #ifdef FULL_METADATA
 		s3stmt_addmeta(s->s3stmt, i, d, &dyncols[i]);
 #endif
@@ -9907,6 +9910,10 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*((SQLULEN *) uval) = s->parm_bind_type;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
+    case SQL_ATTR_ROW_OPERATION_PTR:
+        *((SQLUSMALLINT **) uval) = s->row_oper;
+        *buflen = sizeof(SQLUSMALLINT *);
+        return SQL_SUCCESS;
     case SQL_ATTR_PARAM_OPERATION_PTR:
 	*((SQLUSMALLINT **) uval) = s->parm_oper;
 	*buflen = sizeof (SQLUSMALLINT *);
@@ -10125,6 +10132,9 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_PARAM_BIND_TYPE:
 	s->parm_bind_type = uval;
 	return SQL_SUCCESS;
+    case SQL_ATTR_ROW_OPERATION_PTR:
+        s->row_oper = (SQLUSMALLINT *) val;
+        return SQL_SUCCESS;
     case SQL_ATTR_PARAM_OPERATION_PTR:
 	s->parm_oper = (SQLUSMALLINT *) val;
 	return SQL_SUCCESS;
@@ -10497,6 +10507,10 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     int type = cis_result_ctype(s, i, b->type);
     int width = cis_bound_width(b, type);
     char strbuf[128], *cp;
+    int rc;
+#if defined(WCHARSUPPORT) || defined(_WIN32) || defined(_WIN64)
+    int bytes;
+#endif
 
     if (b->valp) {
 	if (s->bind_type != SQL_BIND_BY_COLUMN) {
@@ -10524,16 +10538,29 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	return SQL_ERROR;
     }
     if (*lp == SQL_NULL_DATA) {
-	sqlite3_bind_null(stmt, si);
+	rc = sqlite3_bind_null(stmt, si);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: NULL\n", si);
 	    fflush(d->trace);
 	}
-	return SQL_SUCCESS;
+        goto bound;
     }
+    if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
+        ((*lp < 0 && (*lp != SQL_NTS || type == SQL_C_BINARY)) ||
+         *lp > width)) {
+        setstat(s, -1, "invalid bound column length", "HY090");
+        return SQL_ERROR;
+    }
+#ifdef WCHARSUPPORT
+    if (type == SQL_C_WCHAR && *lp != SQL_NTS &&
+        (*lp < 0 || *lp > width || *lp % sizeof(SQLWCHAR))) {
+        setstat(s, -1, "invalid wide column length", "HY090");
+        return SQL_ERROR;
+    }
+#endif
     switch (type) {
     case SQL_C_UTINYINT:
-	sqlite3_bind_int(stmt, si, *(SQLCHAR *) dp);
+	rc = sqlite3_bind_int(stmt, si, *(SQLCHAR *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si, *(SQLCHAR *) dp);
 	    fflush(d->trace);
@@ -10541,7 +10568,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
     case SQL_C_TINYINT:
     case SQL_C_STINYINT:
-	sqlite3_bind_int(stmt, si, *(signed char *) dp);
+	rc = sqlite3_bind_int(stmt, si, *(signed char *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si, *(signed char *) dp);
 	    fflush(d->trace);
@@ -10549,7 +10576,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef SQL_BIT
     case SQL_C_BIT:
-	sqlite3_bind_int(stmt, si, (*(SQLCHAR *) dp) ? 1 : 0);
+	rc = sqlite3_bind_int(stmt, si, (*(SQLCHAR *) dp) ? 1 : 0);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si,
 		    (*(SQLCHAR *) dp) ? 1 : 0);
@@ -10558,7 +10585,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #endif
     case SQL_C_USHORT:
-	sqlite3_bind_int(stmt, si, *(SQLUSMALLINT *) dp);
+	rc = sqlite3_bind_int(stmt, si, *(SQLUSMALLINT *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si,
 		    *(SQLUSMALLINT *) dp);
@@ -10567,7 +10594,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
     case SQL_C_SHORT:
     case SQL_C_SSHORT:
-	sqlite3_bind_int(stmt, si, *(SQLSMALLINT *) dp);
+	rc = sqlite3_bind_int(stmt, si, *(SQLSMALLINT *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si,
 		    *(SQLSMALLINT *) dp);
@@ -10575,7 +10602,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
 	break;
     case SQL_C_ULONG:
-	sqlite3_bind_int64(stmt, si, *(SQLUINTEGER *) dp);
+	rc = sqlite3_bind_int64(stmt, si, *(SQLUINTEGER *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %lu\n", si,
 		    (unsigned long) *(SQLUINTEGER *) dp);
@@ -10584,7 +10611,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
     case SQL_C_LONG:
     case SQL_C_SLONG:
-	sqlite3_bind_int(stmt, si, *(SQLINTEGER *) dp);
+	rc = sqlite3_bind_int(stmt, si, *(SQLINTEGER *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %ld\n", si,
 		    (long) *(SQLINTEGER *) dp);
@@ -10599,7 +10626,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
         }
         /* fall through */
     case SQL_C_SBIGINT:
-	sqlite3_bind_int64(stmt, si, *(SQLBIGINT *) dp);
+	rc = sqlite3_bind_int64(stmt, si, *(SQLBIGINT *) dp);
 	if (d->trace) {
 	    fprintf(d->trace,
 		    "-- parameter %d: %" ODBC_I64D "\n",
@@ -10609,7 +10636,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #endif
     case SQL_C_FLOAT:
-	sqlite3_bind_double(stmt, si, *(float *) dp);
+	rc = sqlite3_bind_double(stmt, si, *(float *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %g\n", si,
 		    *(float *) dp);
@@ -10617,7 +10644,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
 	break;
     case SQL_C_DOUBLE:
-	sqlite3_bind_double(stmt, si, *(double *) dp);
+	rc = sqlite3_bind_double(stmt, si, *(double *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %g\n", si,
 		    *(double *) dp);
@@ -10625,7 +10652,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
 	break;
     case SQL_C_BINARY:
-	sqlite3_bind_blob(stmt, si, (char *) dp, *lp, SQLITE_STATIC);
+	rc = sqlite3_bind_blob(stmt, si, (char *) dp, *lp, SQLITE_STATIC);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: [BLOB]\n", si);
 	    fflush(d->trace);
@@ -10633,11 +10660,11 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef WCHARSUPPORT
     case SQL_C_WCHAR:
-	cp = uc_to_utf((SQLWCHAR *) dp, *lp);
+	cp = uc_to_utf_sized((SQLWCHAR *) dp, *lp, &bytes);
 	if (!cp) {
 	    return nomem(s);
 	}
-	sqlite3_bind_text(stmt, si, cp, -1, SQLITE_TRANSIENT);
+	rc = sqlite3_bind_text(stmt, si, cp, bytes, SQLITE_TRANSIENT);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: '%s'\n", si, cp);
 	    fflush(d->trace);
@@ -10648,11 +10675,11 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     case SQL_C_CHAR:
 #if defined(_WIN32) || defined(_WIN64)
 	if (*s->oemcp) {
-	    cp = wmb_to_utf((char *) dp, *lp);
+	    cp = wmb_to_utf_sized((char *) dp, *lp == SQL_NTS ? (int) strlen(dp) : (int) *lp, &bytes);
 	    if (!cp) {
 		return nomem(s);
 	    }
-	    sqlite3_bind_text(stmt, si, cp, -1, SQLITE_TRANSIENT);
+	    rc = sqlite3_bind_text(stmt, si, cp, bytes, SQLITE_TRANSIENT);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: '%s'\n", si, cp);
 		fflush(d->trace);
@@ -10662,7 +10689,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 #endif
 	{
 	    if (*lp == SQL_NTS) {
-		sqlite3_bind_text(stmt, si, (char *) dp, -1,
+		rc = sqlite3_bind_text(stmt, si, (char *) dp, -1,
 				  SQLITE_STATIC);
 		if (d->trace) {
 		    fprintf(d->trace, "-- parameter %d: '%s'\n", si,
@@ -10670,10 +10697,10 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		    fflush(d->trace);
 		}
 	    } else {
-		sqlite3_bind_text(stmt, si, (char *) dp, *lp,
+		rc = sqlite3_bind_text(stmt, si, (char *) dp, *lp,
 				  SQLITE_STATIC);
 		if (d->trace) {
-		    fprintf(d->trace, "-- parameter %d: '%*s'\n", si,
+		    fprintf(d->trace, "-- parameter %d: '%.*s'\n", si,
 			    (int) *lp, (char *) dp);
 		    fflush(d->trace);
 		}
@@ -10700,7 +10727,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	    x1 = 36525 * (y + 4716) / 100;
 	    x2 = 306001 * (m + 1) / 10000;
 	    v = x1 + x2 + dd + b - 1524.5;
-	    sqlite3_bind_double(stmt, si, v);
+	    rc = sqlite3_bind_double(stmt, si, v);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: %g\n", si, v);
 		fflush(d->trace);
@@ -10710,7 +10737,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		    ((DATE_STRUCT *) dp)->year,
 		    ((DATE_STRUCT *) dp)->month,
 		    ((DATE_STRUCT *) dp)->day);
-	    sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
+	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);
 		fflush(d->trace);
@@ -10728,7 +10755,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	       (((TIME_STRUCT *) dp)->hour * 3600000.0 +
 		((TIME_STRUCT *) dp)->minute * 60000.0 +
 		((TIME_STRUCT *) dp)->second * 1000.0) / 86400000.0;
-	    sqlite3_bind_double(stmt, si, v);
+	    rc = sqlite3_bind_double(stmt, si, v);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: %g\n", si, v);
 		fflush(d->trace);
@@ -10738,7 +10765,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		    ((TIME_STRUCT *) dp)->hour,
 		    ((TIME_STRUCT *) dp)->minute,
 		    ((TIME_STRUCT *) dp)->second);
-	    sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
+	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);
 		fflush(d->trace);
@@ -10770,7 +10797,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		((TIMESTAMP_STRUCT *) dp)->second * 1000.0 +
 		((TIMESTAMP_STRUCT *) dp)->fraction / 1.0E6)
 	       / 86400000.0;
-	    sqlite3_bind_double(stmt, si, v);
+	    rc = sqlite3_bind_double(stmt, si, v);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: %g\n", si, v);
 		fflush(d->trace);
@@ -10809,7 +10836,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 			((TIMESTAMP_STRUCT *) dp)->second,
 			frac);
 	    }
-	    sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
+	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);
 		fflush(d->trace);
@@ -10821,897 +10848,419 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		(*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+bound:
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s (%d)", "HY000", sqlite3_errmsg(d->sqlite), rc);
+        return SQL_ERROR;
+    }
     return SQL_SUCCESS;
 }
 
-/**
- * Internal handler to setup parameters for positional updates
- * from driver side result set.
- * @param s statement handle
- * @param stmt SQLite3 statement pointer
- * @param i result set column index
- * @param si SQLite3 parameter index
- * @param rsi result set row index
- * @result ODBC error code
- */
+static SQLRETURN dofetchbind(STMT *s, int rsi);
 
-static SQLRETURN
-setposibind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
+/* Rows in a static cursor retain their original order and values. */
+static int
+bookmark_index(STMT *s, sqlite_int64 key)
 {
-    DBC *d = (DBC *) s->dbc;
-    char **data;
-    int pos;
+    int i;
 
-    pos = s->rowprs;
-    if (pos < 0) {
-	setstat(s, -1, "row out of range", (*s->ov3) ? "HY107" : "S1107");
-	return SQL_ERROR;
+    if (s->has_rowid < 0) {
+        return key >= 0 && key < s->nrows ? (int) key : -1;
     }
-    pos += rsi;
-    data = s->rows + s->ncols + (pos * s->ncols) + i;
-    if (*data == NULL) {
-	sqlite3_bind_null(stmt, si);
-	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: NULL\n", si);
-	    fflush(d->trace);
-	}
+    for (i = 0; i < s->nrows; ++i) {
+        char *value = s->rows[(i + 1) * s->ncols + s->has_rowid];
+
+        if (value && strtoll(value, NULL, 10) == key) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Bookmarks are opaque bytes. A row-wise binding may be unaligned. */
+static int
+row_bookmark(STMT *s, int row, sqlite_int64 *key, int output)
+{
+    BINDCOL *b = &s->bkmrkcol;
+    SQLULEN offset = s->bind_offs ? *s->bind_offs : 0;
+    SQLULEN stride = s->bind_type;
+    char *data = (char *) b->valp + offset + row * (stride ? stride : (SQLULEN) b->max);
+    char *indicator = NULL;
+    SQLLEN length = sizeof(*key);
+
+    if (b->lenp) {
+        indicator = (char *) b->lenp + offset + row * (stride ? stride : sizeof(length));
+    }
+    if (output) {
+        memcpy(data, key, sizeof(*key));
+        if (indicator) {
+            memcpy(indicator, &length, sizeof(length));
+        }
     } else {
-	sqlite3_bind_text(stmt, si, *data, -1, SQLITE_STATIC);
-	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: '%s'\n", si, *data);
-	    fflush(d->trace);
-	}
+        if (indicator) {
+            memcpy(&length, indicator, sizeof(length));
+            if (length != sizeof(*key)) {
+                return 0;
+            }
+        }
+        memcpy(key, data, sizeof(*key));
     }
-    return SQL_SUCCESS;
+    return 1;
 }
 
-/**
- * Internal handler to refresh user buffers from driver side result set.
- * @param s statement handle
- * @param rsi result set row index
- * @result ODBC error code
- */
-
-static SQLRETURN
-setposrefr(STMT *s, int rsi)
+/* Verify the complete key, including composite keys. A projected subset
+ * of a primary key must never identify a group of rows for mutation. */
+static int
+rowset_target(STMT *s, int need_key)
 {
-    int i, withinfo = 0;
-    SQLRETURN ret = SQL_SUCCESS;
-
-    for (i = 0; s->bindcols && i < s->ncols; i++) {
-	BINDCOL *b = &s->bindcols[i];
-        int type = cis_result_ctype(s, i, b->type);
-        int width = cis_bound_width(b, type);
-	SQLPOINTER dp = 0;
-	SQLLEN *lp = 0;
-
-	b->offs = 0;
-	if (b->valp) {
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
-	    } else {
-		dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
-	    }
-	    if (s->bind_offs) {
-		dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
-	    }
-	}
-	if (b->lenp) {
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		lp = (SQLLEN *) ((char *) b->lenp + s->bind_type * rsi);
-	    } else {
-		lp = b->lenp + rsi;
-	    }
-	    if (s->bind_offs) {
-		lp = (SQLLEN *) ((char *) lp + *s->bind_offs);
-	    }
-	}
-	if (dp || lp) {
-	    int rowp = s->rowp;
-
-	    s->rowp = s->rowprs + rsi;
-	    ret = getrowdata(s, (SQLUSMALLINT) i, type, dp,
-			     width, lp, 0);
-	    s->rowp = rowp;
-	    if (!SQL_SUCCEEDED(ret)) {
-		s->row_status0[rsi] = SQL_ROW_ERROR;
-		break;
-	    }
-	    if (ret != SQL_SUCCESS) {
-		withinfo = 1;
-#ifdef SQL_ROW_SUCCESS_WITH_INFO
-		s->row_status0[rsi] = SQL_ROW_SUCCESS_WITH_INFO;
-#endif
-	    }
-	}
-    }
-    if (SQL_SUCCEEDED(ret)) {
-	ret = withinfo ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
-    }
-    return ret;
-}
-
-/**
- * Internal set position on result in HSTMT.
- * @param stmt statement handle
- * @param row row to be positioned
- * @param op operation code
- * @param lock locking type
- * @result ODBC error code
- */
-
-static SQLRETURN
-drvsetpos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
-{
-    STMT *s = (STMT *) stmt;
     DBC *d = (DBC *) s->dbc;
-    int rowp, i, k, rc, nretry = 0;
-    dstr *sql = 0;
-    const char *endp;
-    sqlite3_stmt *s3stmt = NULL;
-    SQLRETURN ret;
+    COL *c = s->dyncols;
+    int i, j, nkey = 0, rc;
+    sqlite3_stmt *info = NULL;
+    char *sql;
 
-    if (lock != SQL_LOCK_NO_CHANGE) {
-	setstat(s, -1, "unsupported locking mode",
-		(*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
+    if (s->one_tbl != 1 || !c || s->dcols != s->ncols || !c->table || !*c->table || !c->db || !*c->db) {
+        return 0;
     }
-    if (s->isselect != 1 || s->curtype != SQL_CURSOR_STATIC) {
-	setstat(s, -1, "incompatible statement",
-		(*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
+    for (i = 0; i < s->ncols; ++i) {
+        if (!c[i].direct_column || strcmp(c[i].db, c->db) ||
+            strcmp(c[i].table, c->table)) {
+            return 0;
+        }
+        for (j = 0; j < i; ++j) {
+            if (!strcmp(c[i].column, c[j].column)) {
+                return 0;
+            }
+        }
+    }
+    if (!need_key) {
+        return 1;
+    }
+    sql = sqlite3_mprintf("PRAGMA \"%w\".table_info(\"%w\")", c->db, c->table);
+    if (!sql) {
+        return 0;
+    }
+    rc = sqlite3_prepare(d->sqlite, sql, -1, &info, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || !info) {
+        return 0;
+    }
+    while ((rc = sqlite3_step(info)) == SQLITE_ROW) {
+        if (sqlite3_column_int(info, 5)) {
+            const char *name = (const char *) sqlite3_column_text(info, 1);
+
+            for (i = 0; name && i < s->ncols; ++i) {
+                if (c[i].ispk > 0 && !strcmp(name, c[i].column)) {
+                    break;
+                }
+            }
+            if (!name || i == s->ncols) {
+                break;
+            }
+            ++nkey;
+        }
+    }
+    sqlite3_finalize(info);
+    return rc == SQLITE_DONE && nkey && nkey == s->has_pk;
+}
+
+static SQLRETURN
+prepare_row_change(STMT *s, int op, sqlite3_stmt **stmt)
+{
+    DBC *d = (DBC *) s->dbc;
+    COL *c = s->dyncols;
+    int i, k, rc;
+    dstr *sql = NULL;
+
+    if (!rowset_target(s, op != SQL_ADD)) {
+        setstat(s, -1, "requires direct columns and a complete key for changes", "HYC00");
+        return SQL_ERROR;
+    }
+    if (op != SQL_DELETE && chkunbound(s) != SQL_SUCCESS) {
+        return SQL_ERROR;
+    }
+    sql = dsappend(sql, op == SQL_ADD ? "INSERT INTO " :
+                   op == SQL_UPDATE ? "UPDATE " : "DELETE FROM ");
+    sql = dsappendq(sql, c->db);
+    sql = dsappend(sql, ".");
+    sql = dsappendq(sql, c->table);
+    if (op != SQL_DELETE) {
+        for (i = 0; i < s->ncols; ++i) {
+            sql = dsappend(sql, i ? "," : op == SQL_ADD ? "(" : " SET ");
+            sql = dsappendq(sql, c[i].column);
+            if (op == SQL_UPDATE) {
+                sql = dsappend(sql, "=?");
+            }
+        }
     }
     if (op == SQL_ADD) {
-	if (s->one_tbl <= 0) {
-	    setstat(s, -1, "incompatible rowset",
-		    (*s->ov3) ? "HY000" : "S1000");
-	    return SQL_ERROR;
-	}
-	if (row == 0 || row > s->rowset_size + 1) {
-	    goto rowoor;
-	}
-	ret = chkunbound(s);
-	if (ret != SQL_SUCCESS) {
-	    return ret;
-	}
-	sql = dsappend(sql, "INSERT INTO ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	for (i = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (i > 0) ? "," : "(");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	}
-	sql = dsappend(sql, ") VALUES ");
-	for (i = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (i > 0) ? ",?" : "(?");
-	}
-	sql = dsappend(sql, ")");
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
-#else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
-#endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-istmterr:
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (i = 0, k = 1; s->bindcols && i < s->ncols; i++) {
-	    ret = setposbind(s, s3stmt, i, k, row - 1);
-	    if (ret != SQL_SUCCESS) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-		return ret;
-	    }
-	    k++;
-	}
-	rc = sqlite3_step(s3stmt);
-	if (rc != SQLITE_DONE) {
-	    goto istmterr;
-	}
-	sqlite3_finalize(s3stmt);
-	if (sqlite3_changes(d->sqlite) > 0 && row <= s->rowset_size) {
-	    if (s->row_status0) {
-		s->row_status0[row - 1] = SQL_ROW_ADDED;
-	    }
-	    if (s->row_status) {
-		s->row_status[row - 1] = SQL_ROW_ADDED;
-	    }
-	}
-	return SQL_SUCCESS;
-    } else if (op == SQL_UPDATE || op == SQL_DELETE) {
-	if (s->one_tbl <= 0 || s->has_pk <= 0) {
-	    setstat(s, -1, "incompatible rowset",
-		    (*s->ov3) ? "HY000" : "S1000");
-	    return SQL_ERROR;
-	}
-	if (row == 0) {
-	    ret = SQL_SUCCESS;
-	    for (i = 1; i <= s->rowset_size; i++) {
-		ret = drvsetpos(stmt, i, op, lock);
-		if (!SQL_SUCCEEDED(ret)) {
-		    break;
-		}
-	    }
-	    return ret;
-	}
-	if (row > s->rowset_size) {
-	    goto rowoor;
-	}
+        sql = dsappend(sql, ") VALUES (?");
+        for (i = 1; i < s->ncols; ++i) {
+            sql = dsappend(sql, ",?");
+        }
+        sql = dsappend(sql, ")");
+    } else {
+        for (i = k = 0; i < s->ncols; ++i) {
+            if (c[i].ispk > 0) {
+                sql = dsappend(sql, k++ ? " AND " : " WHERE ");
+                sql = dsappendq(sql, c[i].column);
+                sql = dsappend(sql, "=?");
+            }
+        }
     }
-    if (op != SQL_POSITION && op != SQL_REFRESH &&
-	op != SQL_DELETE && op != SQL_UPDATE) {
-	return drvunimplstmt(stmt);
+    if (dserr(sql)) {
+        dsfree(sql);
+        return nomem(s);
     }
-    if (op == SQL_POSITION) {
-	rowp = s->rowp + row - 1;
-	if (!s->rows || row == 0 || rowp < -1 || rowp >= s->nrows) {
-rowoor:
-	    setstat(s, -1, "row out of range", (*s->ov3) ? "HY107" : "S1107");
-	    return SQL_ERROR;
-	}
-	s->rowp = rowp;
-    } else if (op == SQL_REFRESH) {
-	if (row > s->rowset_size) {
-	    goto rowoor;
-	}
-	if (row == 0) {
-	    ret = SQL_SUCCESS;
-	    for (i = 0; i < s->rowset_size; i++) {
-		ret = setposrefr(s, i);
-		if (!SQL_SUCCEEDED(ret)) {
-		    break;
-		}
-	    }
-	    return ret;
-	}
-	return setposrefr(s, row - 1);
-    } else if (op == SQL_DELETE) {
-	sql = dsappend(sql, "DELETE FROM ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	for (i = k = 0; i < s->ncols; i++) {
-	    if (s->dyncols[i].ispk <= 0) {
-		continue;
-	    }
-	    sql = dsappend(sql, (k > 0) ? " AND " : " WHERE ");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	    sql = dsappend(sql, " = ?");
-	    k++;
-	}
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
+    dbtraceapi(d, "sqlite3_prepare", dsval(sql));
+#if defined(HAVE_SQLITE3PREPAREV2) && HAVE_SQLITE3PREPAREV2
+    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1, stmt, NULL);
 #else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
+    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1, stmt, NULL);
 #endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-dstmterr:
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (i = 0, k = 1; s->bindcols && i < s->ncols; i++) {
-	    if (s->dyncols[i].ispk <= 0) {
-		continue;
-	    }
-	    ret = setposibind(s, s3stmt, i, k, row - 1);
-	    if (ret != SQL_SUCCESS) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-		return ret;
-	    }
-	    k++;
-	}
-	rc = sqlite3_step(s3stmt);
-	if (rc != SQLITE_DONE) {
-	    goto dstmterr;
-	}
-	sqlite3_finalize(s3stmt);
-	if (sqlite3_changes(d->sqlite) > 0) {
-	    if (s->row_status0) {
-		s->row_status0[row - 1] = SQL_ROW_DELETED;
-	    }
-	    if (s->row_status) {
-		s->row_status[row - 1] = SQL_ROW_DELETED;
-	    }
-	}
-	return SQL_SUCCESS;
-    } else if (op == SQL_UPDATE) {
-	ret = chkunbound(s);
-	if (ret != SQL_SUCCESS) {
-	    return ret;
-	}
-	sql = dsappend(sql, "UPDATE ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	for (i = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (i > 0) ? ", " : " SET ");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	    sql = dsappend(sql, " = ?");
-	}
-	for (i = k = 0; i < s->ncols; i++) {
-	    if (s->dyncols[i].ispk <= 0) {
-		continue;
-	    }
-	    sql = dsappend(sql, (k > 0) ? " AND " : " WHERE ");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	    sql = dsappend(sql, " = ?");
-	    k++;
-	}
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
-#else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
-#endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-ustmterr:
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (i = 0, k = 1; s->bindcols && i < s->ncols; i++) {
-	    ret = setposbind(s, s3stmt, i, k, row - 1);
-	    if (ret != SQL_SUCCESS) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-		return ret;
-	    }
-	    k++;
-	}
-	for (i = 0; s->bindcols && i < s->ncols; i++) {
-	    if (s->dyncols[i].ispk <= 0) {
-		continue;
-	    }
-	    ret = setposibind(s, s3stmt, i, k, row - 1);
-	    if (ret != SQL_SUCCESS) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-		return ret;
-	    }
-	    k++;
-	}
-	rc = sqlite3_step(s3stmt);
-	if (rc != SQLITE_DONE) {
-	    goto ustmterr;
-	}
-	sqlite3_finalize(s3stmt);
-	if (sqlite3_changes(d->sqlite) > 0) {
-	    if (s->row_status0) {
-		s->row_status0[row - 1] = SQL_ROW_UPDATED;
-	    }
-	    if (s->row_status) {
-		s->row_status[row - 1] = SQL_ROW_UPDATED;
-	    }
-	}
-	return SQL_SUCCESS;
+    dsfree(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s (%d)", "HY000", sqlite3_errmsg(d->sqlite), rc);
+        return SQL_ERROR;
     }
     return SQL_SUCCESS;
 }
 
-/**
- * Set position on result in HSTMT.
- * @param stmt statement handle
- * @param row row to be positioned
- * @param op operation code
- * @param lock locking type
- * @result ODBC error code
- */
+static SQLRETURN
+change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark)
+{
+    DBC *d = (DBC *) s->dbc;
+    int i, k = 1, rc = SQLITE_OK;
+
+    if (op != SQL_DELETE) {
+        for (i = 0; i < s->ncols; ++i) {
+            if (setposbind(s, stmt, i, k++, slot) != SQL_SUCCESS) {
+                return SQL_ERROR;
+            }
+        }
+    }
+    if (op != SQL_ADD) {
+        if (bookmark) {
+            rc = sqlite3_bind_int64(stmt, k, *bookmark);
+        } else {
+            for (i = 0; i < s->ncols; ++i) {
+                int index = (s->rowprs + slot + 1) * s->ncols + i;
+                int bytes;
+
+                if (s->dyncols[i].ispk <= 0) {
+                    continue;
+                }
+                bytes = s->cellbytes ? s->cellbytes[index] : 0;
+                rc = sqlite3_bind_text(stmt, k++, s->rows[index],
+                                       bytes ? bytes : -1, SQLITE_STATIC);
+                if (rc != SQLITE_OK) {
+                    break;
+                }
+            }
+        }
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_step(stmt);
+    }
+    if (rc != SQLITE_DONE) {
+        setstat(s, rc, "%s (%d)", (rc & 255) == SQLITE_READONLY ? "25006" :
+                (rc & 255) == SQLITE_CONSTRAINT ? "23000" : "HY000",
+                sqlite3_errmsg(d->sqlite), rc);
+        return SQL_ERROR;
+    }
+    if (!sqlite3_changes(d->sqlite)) {
+        setstat(s, -1, "row no longer available", "HY109");
+        return SQL_ERROR;
+    }
+    if (op == SQL_ADD && bookmark) {
+        *bookmark = sqlite3_last_insert_rowid(d->sqlite);
+        row_bookmark(s, slot, bookmark, 1);
+    }
+    return SQL_SUCCESS;
+}
+
+static void
+row_result(STMT *s, int slot, SQLUSMALLINT status)
+{
+    s->row_status0[slot] = status;
+    if (s->row_status) {
+        s->row_status[slot] = status;
+    }
+}
+
+static SQLRETURN
+row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
+{
+    sqlite3_stmt *stmt = NULL;
+    int slot, first, end, ok = 0, errors = 0, warnings = 0;
+    int reading = op == SQL_REFRESH;
+    int bound = s->bkmrk == SQL_UB_VARIABLE &&
+                s->bkmrkcol.type == SQL_C_VARBOOKMARK && s->bkmrkcol.valp;
+
+    if (s->rowset_size > INT_MAX) {
+        setstat(s, -1, "rowset too large", "HY024");
+        return SQL_ERROR;
+    }
+    s->changed_rows = 0;
+    if (s->isselect != 1 || s->curtype != SQL_CURSOR_STATIC || s->nrows < 0) {
+        setstat(s, -1, "static cursor required", "HY010");
+        return SQL_ERROR;
+    }
+    if (bulk && op != SQL_ADD && !bound) {
+        setstat(s, -1, "variable bookmark column required", "HY111");
+        return SQL_ERROR;
+    }
+    if (bulk && !reading && (op != SQL_ADD || bound) &&
+        (s->has_rowid < 0 || s->has_pk != 1)) {
+        setstat(s, -1, "bookmark changes require a projected INTEGER PRIMARY KEY", "HYC00");
+        return SQL_ERROR;
+    }
+    end = s->rowset_size;
+    if (!bulk && op != SQL_ADD) {
+        if (s->rowprs < 0 || !s->rows || !s->row_count0 || s->rowprs >= s->nrows) {
+            goto badrow;
+        }
+        if (s->row_count0 < s->rowset_size) {
+            end = (int) s->row_count0;
+        }
+        end = min(end, s->nrows - s->rowprs);
+    }
+    if (row > (SQLULEN) end || (!row && op == SQL_POSITION)) {
+badrow:
+        setstat(s, -1, "row out of range", (*s->ov3) ? "HY107" : "S1107");
+        return SQL_ERROR;
+    }
+    if (op == SQL_POSITION) {
+        s->rowp = s->rowprs + (int) row - 1;
+        for (slot = 0; slot < s->nbindcols; ++slot) {
+            s->bindcols[slot].offs = 0;
+        }
+        return SQL_SUCCESS;
+    }
+    if (bulk) {
+        /* Bulk output slots need not match the previous sequential rowset. */
+        s->row_count0 = 0;
+        s->rowp = s->rowprs = -1;
+        if (s->row_count) {
+            *s->row_count = 0;
+        }
+        for (slot = 0; slot < end; ++slot) {
+            row_result(s, slot, SQL_ROW_NOROW);
+        }
+    }
+    if (!reading) {
+        if (prepare_row_change(s, op, &stmt) != SQL_SUCCESS) {
+            return SQL_ERROR;
+        }
+        if (starttran(s) != SQL_SUCCESS) {
+            sqlite3_finalize(stmt);
+            return SQL_ERROR;
+        }
+    }
+    first = row ? (int) row - 1 : 0;
+    if (row) {
+        end = first + 1;
+    }
+    for (slot = first; slot < end; ++slot) {
+        SQLRETURN ret;
+        sqlite_int64 key = 0;
+        int index = s->rowprs + slot;
+
+        if (!bulk && !row && !reading && s->row_oper &&
+            s->row_oper[slot] == SQL_ROW_IGNORE) {
+            continue;
+        }
+        if (bulk && op != SQL_ADD) {
+            if (!row_bookmark(s, slot, &key, 0) ||
+                (reading && (index = bookmark_index(s, key)) < 0)) {
+                setstat(s, -1, "invalid bookmark", "HY111");
+                row_result(s, slot, SQL_ROW_ERROR);
+                ++errors;
+                if (!reading) {
+                    break;
+                }
+                continue;
+            }
+        }
+        if (reading) {
+            int saved = s->rowp;
+
+            if (!bulk && s->row_status0[slot] == SQL_ROW_DELETED) {
+                continue;
+            }
+            s->rowp = index;
+            ret = dofetchbind(s, slot);
+            s->rowp = bulk || !row ? saved : index;
+            row_result(s, slot, s->row_status0[slot]);
+        } else {
+            ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL);
+            sqlite3_reset(stmt);
+            row_result(s, slot, ret == SQL_ERROR ? SQL_ROW_ERROR :
+                       op == SQL_ADD ? SQL_ROW_ADDED :
+                       op == SQL_UPDATE ? SQL_ROW_UPDATED : SQL_ROW_DELETED);
+        }
+        if (SQL_SUCCEEDED(ret)) {
+            ++ok;
+            warnings |= ret == SQL_SUCCESS_WITH_INFO;
+        } else {
+            ++errors;
+            /* Stop writes on the first failure. Leave the transaction to the caller. */
+            if (!reading) {
+                break;
+            }
+        }
+    }
+    if (stmt) {
+        sqlite3_finalize(stmt);
+        s->changed_rows = ok;
+    }
+    if (s->row_count) {
+        *s->row_count = ok;
+    }
+    return errors && !ok ? SQL_ERROR :
+           errors || warnings ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+}
 
 SQLRETURN SQL_API
 SQLSetPos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
 {
     SQLRETURN ret;
+    STMT *s = (STMT *) stmt;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvsetpos(stmt, row, op, lock);
+    if (lock != SQL_LOCK_NO_CHANGE) {
+        setstat(s, -1, "unsupported locking mode", "HYC00");
+        ret = SQL_ERROR;
+    } else if (op != SQL_POSITION && op != SQL_REFRESH && op != SQL_ADD &&
+               op != SQL_UPDATE && op != SQL_DELETE) {
+        ret = drvunimplstmt(stmt);
+    } else {
+        ret = row_operation(s, op, 0, row);
+    }
     HSTMT_UNLOCK(stmt);
     return ret;
 }
-
-/**
- * Internal perform bulk operation on HSTMT.
- * @param stmt statement handle
- * @param op operation to be performed
- * @result ODBC error code
- */
 
 static SQLRETURN
 drvbulkoperations(SQLHSTMT stmt, SQLSMALLINT op)
 {
     STMT *s = (STMT *) stmt;
-    DBC *d = (DBC *) s->dbc;
-    int row, i, k, rc, nretry = 0;
-    dstr *sql = 0;
-    const char *endp;
-    sqlite3_stmt *s3stmt = NULL;
-    SQLRETURN ret;
 
-    if (s->isselect != 1 || s->curtype != SQL_CURSOR_STATIC) {
-	setstat(s, -1, "incompatible statement",
-		(*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
+    switch (op) {
+    case SQL_ADD:
+        return row_operation(s, SQL_ADD, 1, 0);
+    case SQL_FETCH_BY_BOOKMARK:
+        return row_operation(s, SQL_REFRESH, 1, 0);
+    case SQL_UPDATE_BY_BOOKMARK:
+        return row_operation(s, SQL_UPDATE, 1, 0);
+    case SQL_DELETE_BY_BOOKMARK:
+        return row_operation(s, SQL_DELETE, 1, 0);
+    default:
+        setstat(s, -1, "unsupported bulk operation", "HY092");
+        return SQL_ERROR;
     }
-    if (op == SQL_ADD) {
-	if (s->one_tbl <= 0) {
-	    setstat(s, -1, "incompatible rowset",
-		    (*s->ov3) ? "HY000" : "S1000");
-	    return SQL_ERROR;
-	}
-	ret = chkunbound(s);
-	if (ret != SQL_SUCCESS) {
-	    return ret;
-	}
-	sql = dsappend(sql, "INSERT INTO ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	for (i = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (i > 0) ? "," : "(");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	}
-	sql = dsappend(sql, ") VALUES ");
-	for (i = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (i > 0) ? ",?" : "(?");
-	}
-	sql = dsappend(sql, ")");
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
-#else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
-#endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (row = 0; row < s->rowset_size; row++) {
-	    for (i = 0, k = 1; s->bindcols && i < s->ncols; i++) {
-		ret = setposbind(s, s3stmt, i, k, row);
-		if (ret != SQL_SUCCESS) {
-istmterr:
-		    if (s->row_status0) {
-			s->row_status0[row] = SQL_ROW_ERROR;
-		    }
-		    if (s->row_status) {
-			s->row_status[row] = SQL_ROW_ERROR;
-		    }
-		    dbtraceapi(d, "sqlite3_finalize", NULL);
-		    sqlite3_finalize(s3stmt);
-		    return ret;
-		}
-		k++;
-	    }
-	    rc = sqlite3_step(s3stmt);
-	    if (rc != SQLITE_DONE) {
-		setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-			sqlite3_errmsg(d->sqlite), rc);
-		ret = SQL_ERROR;
-		goto istmterr;
-	    }
-	    if (sqlite3_changes(d->sqlite) > 0) {
-		if (s->row_status0) {
-		    s->row_status0[row] = SQL_ROW_ADDED;
-		}
-		if (s->row_status) {
-		    s->row_status[row] = SQL_ROW_ADDED;
-		}
-	    }
-	    if (s->bkmrk == SQL_UB_VARIABLE &&
-		s->bkmrkcol.type == SQL_C_VARBOOKMARK &&
-		s->bkmrkcol.valp) {
-		SQLPOINTER *val;
-
-		if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		    val = (SQLPOINTER)
-			((char *) s->bkmrkcol.valp + s->bind_type * row);
-		} else {
-		    val = (SQLPOINTER)
-			((char *) s->bkmrkcol.valp + s->bkmrkcol.max * row);
-		}
-		if (s->bind_offs) {
-		    val = (SQLPOINTER) ((char *) val + *s->bind_offs);
-		}
-		*(sqlite_int64 *) val = sqlite3_last_insert_rowid(d->sqlite);
-		if (s->bkmrkcol.lenp) {
-		    SQLLEN *ival;
-
-		    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-			ival = (SQLLEN *)
-			    ((char *) s->bkmrkcol.lenp + s->bind_type * row);
-		    } else {
-			ival = &s->bkmrkcol.lenp[row];
-		    }
-		    if (s->bind_offs) {
-			ival = (SQLLEN *) ((char *) ival + *s->bind_offs);
-		    }
-		    *ival = sizeof (sqlite_int64);
-		}
-	    }
-	    dbtraceapi(d, "sqlite3_reset", NULL);
-	    sqlite3_reset(s3stmt);
-	}
-	dbtraceapi(d, "sqlite3_finalize", NULL);
-	sqlite3_finalize(s3stmt);
-	return SQL_SUCCESS;
-    } else if (op == SQL_DELETE_BY_BOOKMARK) {
-	if (s->has_rowid < 0 ||
-	    s->bkmrk != SQL_UB_VARIABLE ||
-	    s->bkmrkcol.type != SQL_C_VARBOOKMARK ||
-	    !s->bkmrkcol.valp) {
-	    setstat(s, -1, "incompatible rowset",
-		    (*s->ov3) ? "HY000" : "S1000");
-	    return SQL_ERROR;
-	}
-	sql = dsappend(sql, "DELETE FROM ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	sql = dsappend(sql, " WHERE ");
-	sql = dsappendq(sql, s->dyncols[0].column);
-	sql = dsappend(sql, " = ?");
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
-#else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
-#endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (row = 0; row < s->rowset_size; row++) {
-	    SQLPOINTER *val;
-	    sqlite_int64 rowid;
-
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bind_type * row);
-	    } else {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bkmrkcol.max * row);
-	    }
-	    if (s->bind_offs) {
-		val = (SQLPOINTER) ((char *) val + *s->bind_offs);
-	    }
-	    if (s->bkmrkcol.lenp) {
-		SQLLEN *ival;
-
-		if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		    ival = (SQLLEN *)
-			((char *) s->bkmrkcol.lenp + s->bind_type * row);
-		} else {
-		    ival = &s->bkmrkcol.lenp[row];
-		}
-		if (s->bind_offs) {
-		    ival = (SQLLEN *) ((char *) ival + *s->bind_offs);
-		}
-		if (*ival != sizeof (sqlite_int64)) {
-		    continue;
-		}
-	    }
-	    rowid = *(sqlite_int64 *) val;
-	    sqlite3_bind_int64(s3stmt, 1, rowid);
-	    if (d->trace) {
-		fprintf(d->trace,
-			"-- parameter 1: %" ODBC_I64D "\n",
-			rowid);
-		fflush(d->trace);
-	    }
-	    rc = sqlite3_step(s3stmt);
-	    if (rc != SQLITE_DONE) {
-		setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-			sqlite3_errmsg(d->sqlite), rc);
-		if (s->row_status0) {
-		    s->row_status0[row] = SQL_ROW_ERROR;
-		}
-		if (s->row_status) {
-		    s->row_status[row] = SQL_ROW_ERROR;
-		}
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-		return SQL_ERROR;
-	    }
-	    if (sqlite3_changes(d->sqlite) > 0) {
-		if (s->row_status0) {
-		    s->row_status0[row] = SQL_ROW_DELETED;
-		}
-		if (s->row_status) {
-		    s->row_status[row] = SQL_ROW_DELETED;
-		}
-	    }
-	    dbtraceapi(d, "sqlite3_reset", NULL);
-	    sqlite3_reset(s3stmt);
-	}
-	dbtraceapi(d, "sqlite3_finalize", NULL);
-	sqlite3_finalize(s3stmt);
-	return SQL_SUCCESS;
-    } else if (op == SQL_UPDATE_BY_BOOKMARK) {
-	if (s->has_rowid < 0 ||
-	    s->bkmrk != SQL_UB_VARIABLE ||
-	    s->bkmrkcol.type != SQL_C_VARBOOKMARK ||
-	    !s->bkmrkcol.valp) {
-	    setstat(s, -1, "incompatible rowset",
-		    (*s->ov3) ? "HY000" : "S1000");
-	    return SQL_ERROR;
-	}
-	ret = chkunbound(s);
-	if (ret != SQL_SUCCESS) {
-	    return ret;
-	}
-	sql = dsappend(sql, "UPDATE ");
-	if (s->dyncols[0].db && s->dyncols[0].db[0]) {
-	    sql = dsappendq(sql, s->dyncols[0].db);
-	    sql = dsappend(sql, ".");
-	}
-	sql = dsappendq(sql, s->dyncols[0].table);
-	for (i = 0, k = 0; i < s->ncols; i++) {
-	    sql = dsappend(sql, (k > 0) ? ", " : " SET ");
-	    sql = dsappendq(sql, s->dyncols[i].column);
-	    sql = dsappend(sql, " = ?");
-	    k++;
-	}
-	sql = dsappend(sql, " WHERE ");
-	sql = dsappendq(sql, s->dyncols[s->has_rowid].column);
-	sql = dsappend(sql, " = ?");
-	if (dserr(sql)) {
-	    dsfree(sql);
-	    return nomem(s);
-	}
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	dbtraceapi(d, "sqlite3_prepare_v2", dsval(sql));
-#else
-	dbtraceapi(d, "sqlite3_prepare", dsval(sql));
-#endif
-	do {
-	    s3stmt = NULL;
-#if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
-	    rc = sqlite3_prepare_v2(d->sqlite, dsval(sql), -1,
-				    &s3stmt, &endp);
-#else
-	    rc = sqlite3_prepare(d->sqlite, dsval(sql), -1,
-				 &s3stmt, &endp);
-#endif
-	    if (rc != SQLITE_OK) {
-		if (s3stmt) {
-		    sqlite3_finalize(s3stmt);
-		    s3stmt = NULL;
-		}
-	    }
-	} while (rc == SQLITE_SCHEMA && (++nretry) < 2);
-	dbtracerc(d, rc, NULL);
-	dsfree(sql);
-	if (rc != SQLITE_OK) {
-	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
-	    if (s3stmt) {
-		dbtraceapi(d, "sqlite3_finalize", NULL);
-		sqlite3_finalize(s3stmt);
-	    }
-	    return SQL_ERROR;
-	}
-	for (row = 0; row < s->rowset_size; row++) {
-	    SQLPOINTER *val;
-	    sqlite_int64 rowid;
-
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bind_type * row);
-	    } else {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bkmrkcol.max * row);
-	    }
-	    if (s->bind_offs) {
-		val = (SQLPOINTER) ((char *) val + *s->bind_offs);
-	    }
-	    if (s->bkmrkcol.lenp) {
-		SQLLEN *ival;
-
-		if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		    ival = (SQLLEN *)
-			((char *) s->bkmrkcol.lenp + s->bind_type * row);
-		} else {
-		    ival = &s->bkmrkcol.lenp[row];
-		}
-		if (s->bind_offs) {
-		    ival = (SQLLEN *) ((char *) ival + *s->bind_offs);
-		}
-		if (*ival != sizeof (sqlite_int64)) {
-		    continue;
-		}
-	    }
-	    for (i = 0, k = 1; s->bindcols && i < s->ncols; i++) {
-		ret = setposbind(s, s3stmt, i, k, row);
-		if (ret != SQL_SUCCESS) {
-ustmterr:
-		    if (s->row_status0) {
-			s->row_status0[row] = SQL_ROW_ERROR;
-		    }
-		    if (s->row_status) {
-			s->row_status[row] = SQL_ROW_ERROR;
-		    }
-		    dbtraceapi(d, "sqlite3_finalize", NULL);
-		    sqlite3_finalize(s3stmt);
-		    return ret;
-		}
-		k++;
-	    }
-	    rowid = *(sqlite_int64 *) val;
-	    sqlite3_bind_int64(s3stmt, k, rowid);
-	    if (d->trace) {
-		fprintf(d->trace,
-			"-- parameter %d: %" ODBC_I64D "\n",
-			k, rowid);
-		fflush(d->trace);
-	    }
-	    rc = sqlite3_step(s3stmt);
-	    if (rc != SQLITE_DONE) {
-		setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-			sqlite3_errmsg(d->sqlite), rc);
-		ret = SQL_ERROR;
-		goto ustmterr;
-	    }
-	    if (sqlite3_changes(d->sqlite) > 0) {
-		if (s->row_status0) {
-		    s->row_status0[row] = SQL_ROW_UPDATED;
-		}
-		if (s->row_status) {
-		    s->row_status[row] = SQL_ROW_UPDATED;
-		}
-	    }
-	    dbtraceapi(d, "sqlite3_reset", NULL);
-	    sqlite3_reset(s3stmt);
-	}
-	dbtraceapi(d, "sqlite3_finalize", NULL);
-	sqlite3_finalize(s3stmt);
-	return SQL_SUCCESS;
-    }
-    setstat(s, -1, "unsupported operation", (*s->ov3) ? "HY000" : "S1000");
-    return SQL_ERROR;
 }
+
 
 /**
  * Perform bulk operation on HSTMT.
@@ -12125,8 +11674,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUSMALLINT);
 	break;
     case SQL_POS_OPERATIONS:
-	*((SQLUINTEGER *) val) = SQL_POS_POSITION | SQL_POS_UPDATE |
-	    SQL_POS_DELETE | SQL_POS_ADD | SQL_POS_REFRESH;
+        *((SQLUINTEGER *) val) = SQL_POS_POSITION | SQL_POS_REFRESH;
+#ifdef FULL_METADATA
+        *((SQLUINTEGER *) val) |= SQL_POS_UPDATE | SQL_POS_DELETE | SQL_POS_ADD;
+#endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_ALTER_TABLE:
@@ -12183,7 +11734,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_GETDATA_EXTENSIONS:
 	*((SQLUINTEGER *) val) =
-	    SQL_GD_ANY_COLUMN | SQL_GD_ANY_ORDER | SQL_GD_BOUND;
+	    SQL_GD_ANY_COLUMN | SQL_GD_ANY_ORDER | SQL_GD_BOUND | SQL_GD_BLOCK;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_STATIC_SENSITIVITY:
@@ -12230,9 +11781,11 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_STATIC_CURSOR_ATTRIBUTES1:
 	*((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE |
 	    SQL_CA1_RELATIVE | SQL_CA1_BOOKMARK | SQL_CA1_POS_POSITION |
-	    SQL_CA1_POS_DELETE | SQL_CA1_POS_UPDATE | SQL_CA1_POS_REFRESH |
-	    SQL_CA1_LOCK_NO_CHANGE | SQL_CA1_BULK_ADD |
-	    SQL_CA1_BULK_UPDATE_BY_BOOKMARK | SQL_CA1_BULK_DELETE_BY_BOOKMARK;
+            SQL_CA1_POS_REFRESH | SQL_CA1_LOCK_NO_CHANGE | SQL_CA1_BULK_FETCH_BY_BOOKMARK;
+#ifdef FULL_METADATA
+        *((SQLUINTEGER *) val) |= SQL_CA1_POS_DELETE | SQL_CA1_POS_UPDATE |
+            SQL_CA1_BULK_ADD | SQL_CA1_BULK_UPDATE_BY_BOOKMARK | SQL_CA1_BULK_DELETE_BY_BOOKMARK;
+#endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES2:
@@ -14305,6 +13858,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
 	freeparams(s);
 	break;
     case SQL_UNBIND:
+        memset(&s->bkmrkcol, 0, sizeof(s->bkmrkcol));
 	unbindcols(s);
 	break;
     case SQL_CLOSE:
@@ -14726,6 +14280,8 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+    s->row_count0 = 0;
+    s->changed_rows = 0;
     freep(&s->cellbytes);
     freep(&s->bincache);
     s->bincell = NULL;
@@ -15434,15 +14990,12 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	    return SQL_SUCCESS;
 	} else if (col == 0 && s->bkmrk == SQL_UB_VARIABLE &&
 		   type == SQL_C_VARBOOKMARK &&
-		   max >= sizeof (sqlite_int64)) {
+		   (!val || max >= (SQLLEN) sizeof (sqlite_int64))) {
 	    s->bkmrkcol.type = val ? type : SQL_UNKNOWN_TYPE;
 	    s->bkmrkcol.max = val ? max : 0;
 	    s->bkmrkcol.lenp = val ? lenp : 0;
 	    s->bkmrkcol.valp = val;
 	    s->bkmrkcol.offs = 0;
-	    if (val && lenp) {
-		*lenp = 0;
-	    }
 	    return SQL_SUCCESS;
 	}
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
@@ -17425,6 +16978,10 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     }
     s = (STMT *) stmt;
     if (col == 0 && s->bkmrk != SQL_UB_OFF) {
+        if (!s->rows || s->rowp < 0 || s->rowp >= s->nrows) {
+            setstat(s, -1, "no current row", "24000");
+            goto done;
+        }
 	if (s->bkmrk == SQL_UB_ON && type == SQL_C_BOOKMARK) {
 	    *((SQLINTEGER *) val) = s->rowp;
 	    if (lenp) {
@@ -17433,23 +16990,26 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	    ret = SQL_SUCCESS;
 	    goto done;
 	} else if (s->bkmrk == SQL_UB_VARIABLE && type == SQL_C_VARBOOKMARK) {
-	    if (s->has_rowid >= 0) {
-		char **data, *endp = 0;
-
-		data = s->rows + s->ncols + (s->rowp * s->ncols)
-		     + s->has_rowid;
-#ifdef __osf__
-		*((sqlite_int64 *) val) = strtol(*data, &endp, 0);
-#else
-		*((sqlite_int64 *) val) = strtoll(*data, &endp, 0);
-#endif
-	    } else {
-		*((sqlite_int64 *) val) = s->rowp;
-	    }
-	    if (lenp) {
-		*lenp = sizeof (sqlite_int64);
-	    }
-	    ret = SQL_SUCCESS;
+            sqlite_int64 key = s->rowp;
+            if (s->has_rowid >= 0) {
+                char *data = s->rows[(s->rowp + 1) * s->ncols + s->has_rowid];
+                if (!data) {
+                    setstat(s, -1, "missing bookmark", "HY111");
+                    goto done;
+                }
+                key = strtoll(data, NULL, 10);
+            }
+            if (lenp) {
+                *lenp = sizeof(key);
+            }
+            if (val && len < (SQLLEN) sizeof(key)) {
+                setstat(s, -1, "bookmark buffer too small", "HY090");
+                goto done;
+            }
+            if (val) {
+                memcpy(val, &key, sizeof(key));
+            }
+            ret = SQL_SUCCESS;
 	    goto done;
 	}
     }
@@ -17481,32 +17041,17 @@ dofetchbind(STMT *s, int rsi)
 	int bsize = sizeof (SQLINTEGER);
 
 	if (s->bkmrkcol.type == SQL_C_VARBOOKMARK) {
-	    SQLPOINTER *val;
-
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bind_type * rsi);
-	    } else {
-		val = (SQLPOINTER)
-		    ((char *) s->bkmrkcol.valp + s->bkmrkcol.max * rsi);
-	    }
-	    if (s->bind_offs) {
-		val = (SQLPOINTER) ((char *) val + *s->bind_offs);
-	    }
-	    if (s->has_rowid >= 0) {
-		char **data, *endp = 0;
-
-		data = s->rows + s->ncols + (s->rowp * s->ncols)
-		     + s->has_rowid;
-#ifdef __osf__
-		*(sqlite_int64 *) val = strtol(*data, &endp, 0);
-#else
-		*(sqlite_int64 *) val = strtoll(*data, &endp, 0);
-#endif
-	    } else {
-		*(sqlite_int64 *) val = s->rowp;
-	    }
-	    bsize = sizeof (sqlite_int64);
+            sqlite_int64 key = s->rowp;
+            if (s->has_rowid >= 0) {
+                char *data = s->rows[(s->rowp + 1) * s->ncols + s->has_rowid];
+                if (!data) {
+                    setstat(s, -1, "missing bookmark", "HY111");
+                    s->row_status0[rsi] = SQL_ROW_ERROR;
+                    return SQL_ERROR;
+                }
+                key = strtoll(data, NULL, 10);
+            }
+            row_bookmark(s, rsi, &key, 1);
 	} else {
 	    SQLINTEGER *val;
 
@@ -17521,7 +17066,7 @@ dofetchbind(STMT *s, int rsi)
 	    }
 	    *val = s->rowp;
 	}
-	if (s->bkmrkcol.lenp) {
+	if (s->bkmrkcol.type != SQL_C_VARBOOKMARK && s->bkmrkcol.lenp) {
 	    SQLLEN *ival;
 
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
@@ -17611,6 +17156,10 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 	memcpy(s->row_status, s->row_status0,
 	       sizeof (SQLUSMALLINT) * s->rowset_size);
     }
+    if (s->curtype == SQL_CURSOR_STATIC && s->rowprs >= 0 && s->row_count0) {
+        s->rowp = s->rowprs + (int) s->row_count0 - 1;
+    }
+    s->changed_rows = 0;
     s->row_count0 = 0;
     if (s->row_count) {
 	*s->row_count = s->row_count0;
@@ -17747,31 +17296,16 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLINTEGER offset)
 		int rowp;
 
 		if (s->bkmrk == SQL_UB_VARIABLE) {
-		    if (s->has_rowid >= 0) {
-			sqlite_int64 bkmrk, rowid;
-
-			bkmrk = *(sqlite_int64 *) s->bkmrkptr;
-			for (rowp = 0; rowp < s->nrows; rowp++) {
-			    char **data, *endp = 0;
-
-			    data = s->rows + s->ncols + (rowp * s->ncols)
-				 + s->has_rowid;
-#ifdef __osf__
-			    rowid = strtol(*data, &endp, 0);
-#else
-			    rowid = strtoll(*data, &endp, 0);
-#endif
-			    if (rowid == bkmrk) {
-				break;
-			    }
-			}
-		    } else {
-			rowp = *(sqlite_int64 *) s->bkmrkptr;
-		    }
+                    sqlite_int64 key;
+                    memcpy(&key, s->bkmrkptr, sizeof(key));
+                    rowp = bookmark_index(s, key);
+                    if (rowp < 0) {
+                        return SQL_NO_DATA;
+                    }
 		} else {
 		    rowp = *(int *) s->bkmrkptr;
 		}
-		if (rowp + offset < 0 || rowp + offset >= s->nrows) {
+		if ((sqlite_int64) rowp + offset < 0 || (sqlite_int64) rowp + offset >= s->nrows) {
 		    return SQL_NO_DATA;
 		}
 		s->rowp = rowp + offset - 1;
@@ -17813,6 +17347,9 @@ done2:
 	       sizeof (SQLUSMALLINT) * s->rowset_size);
     }
     s->row_count0 = i;
+    if (i && s->curtype == SQL_CURSOR_STATIC && SQL_SUCCEEDED(ret)) {
+        s->rowp = s->rowprs;
+    }
     if (s->row_count) {
 	*s->row_count = s->row_count0;
     }
@@ -17922,7 +17459,7 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
     }
     s = (STMT *) stmt;
     if (nrows) {
-	*nrows = s->isselect ? 0 : s->nrows;
+	*nrows = s->isselect ? s->changed_rows : s->nrows;
     }
     HSTMT_UNLOCK(stmt);
     return SQL_SUCCESS;
@@ -19455,6 +18992,7 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 		dyncols[i].notnull = SQL_NULLABLE;
 		dyncols[i].ispk = -1;
 		dyncols[i].isrowid = -1;
+                dyncols[i].direct_column = 0;
 #ifdef FULL_METADATA
 		s3stmt_addmeta(s3stmt, i, d, &dyncols[i]);
 #endif

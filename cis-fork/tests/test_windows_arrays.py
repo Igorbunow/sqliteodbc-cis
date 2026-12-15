@@ -384,6 +384,209 @@ def embedded_reads(api, dbc, step, legacy, odd=False):
         print("PASS odd WCHAR" if odd else "PASS embedded read", step, legacy, ctype, '64 rows')
 
 
+def bulk_checks(api, dbc, readonly=False):
+    dm = C.WinDLL('odbc32.dll')
+
+    def fn(name, *args):
+        f = getattr(dm, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    attr = fn('SQLSetStmtAttrW', P, I, P, I)
+    pos = fn('SQLSetPos', P, UL, U, U)
+    bulk = fn('SQLBulkOperations', P, S)
+    count = fn('SQLRowCount', P, C.POINTER(L))
+    functions = fn('SQLGetFunctions', P, U, C.POINTER(U))
+
+    def check(stmt, rc, label):
+        api.ok(rc, 3, stmt, label)
+
+    def failure(stmt, rc, expected):
+        diag = api.diagnostics(3, stmt)
+        print('Expected rejection', rc, diag)
+        require(rc == -1 and any(d[0] in expected for d in diag), f'Expected {expected}')
+
+    if readonly:
+        with api.handle(3, dbc) as st:
+            check(st, attr(st, 6, 3, 0), 'ReadOnly static cursor')
+            value, length = I(42), L()
+            check(st, api.bind(st, 1, 4, C.byref(value), 4, C.byref(length)), 'Bind id')
+            api.exec(st, 'SELECT id FROM sample')
+            length.value = 4
+            failure(st, bulk(st, 4), ('25006', 'HY000'))
+        api.value(dbc, 'SELECT count(*) FROM sample', b'0')
+        print('PASS bulk ReadOnly')
+        return
+
+    flags, length, supported = C.c_uint32(), S(), U()
+    api.ok(api.info['W'](dbc, 167, C.byref(flags), 4, C.byref(length)), 2, dbc, 'Static mask')
+    require(flags.value & 0xf1e00 == 0xf1e00, f'Bulk flags {flags.value:#x}')
+    ops = C.c_uint32()
+    api.ok(api.info["W"](dbc, 81, C.byref(ops), 4, C.byref(length)), 2, dbc, "GetData flags")
+    require(ops.value & 4, "SQL_GD_BLOCK missing")
+    api.ok(api.info['W'](dbc, 79, C.byref(ops), 4, C.byref(length)), 2, dbc, 'Position mask')
+    require(ops.value & 31 == 31, f'Position flags {ops.value:#x}')
+    for ident in (24, 68):
+        api.ok(functions(dbc, ident, C.byref(supported)), 2, dbc, 'Function check')
+        require(supported.value == 1, f'Function {ident} not advertised')
+    print('PASS bulk capabilities', hex(flags.value))
+    with api.handle(3, dbc) as setup:
+        api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
+        api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
+                        "(30,'c',X'AB'),(4294967297,'d',X'')")
+        api.exec(setup, 'CREATE TEMP TABLE pairs(a INTEGER, b INTEGER, PRIMARY KEY(a,b)) WITHOUT ROWID')
+        api.exec(setup, 'INSERT INTO pairs VALUES(1,1),(1,2)')
+
+    class Record(C.Structure):
+        _fields_ = [('key', L), ('kl', L), ('word', C.c_ubyte * 32), ('wl', L),
+                    ('id', L), ('il', L), ('blob', C.c_ubyte * 8), ('bl', L)]
+
+    for rowwise in (False, True):
+        api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, 'Manual transaction')
+        try:
+            with api.handle(3, dbc) as st:
+                rows = (Record * 4)()
+                cols = {name: (typ * 4)() for name, typ in Record._fields_}
+                statuses, got, changed = (U * 3)(), UL(), L()
+                stride = C.sizeof(Record) if rowwise else 0
+                offset = UL(stride)
+                for a, p in [(6, 3), (12, 2), (27, 3), (5, stride), (23, C.byref(offset)),
+                             (25, statuses), (26, C.byref(got))]:
+                    check(st, attr(st, a, p, 0), f'Row attribute {a}')
+
+                def pointer(name):
+                    return C.byref(rows, getattr(Record, name).offset) if rowwise else cols[name]
+
+                def get(name, i):
+                    return getattr(rows[i + 1], name) if rowwise else cols[name][i]
+
+                def put(name, i, value):
+                    if rowwise:
+                        setattr(rows[i + 1], name, value)
+                    else:
+                        cols[name][i] = value
+
+                def result(expected, n, dml=True):
+                    require(statuses[:] == expected and got.value == n,
+                            f'{statuses[:]=} {got.value=} expected {expected} {n}')
+                    if dml:
+                        check(st, count(st, C.byref(changed)), 'Changed count')
+                        require(changed.value == n, f'{changed.value=} expected {n}')
+
+                for col, typ, field, ind, width in [(0, -2, 'key', 'kl', 8), (1, -8, 'word', 'wl', 32),
+                                                     (2, -25, 'id', 'il', 8), (3, -2, 'blob', 'bl', 8)]:
+                    check(st, api.bind(st, col, typ, pointer(field), width,
+                                       C.cast(pointer(ind), C.POINTER(L))), f'Bind {field}')
+                api.exec(st, 'SELECT v,id,b FROM edits ORDER BY id')
+                check(st, api.fetch(st), 'First rowset')
+                require([get('key', i) for i in range(3)] == [10, 20, 30], 'Wrong bookmarks')
+                key, key_size = L(), L()
+                check(st, api.get(st, 0, -2, C.byref(key), 8, C.byref(key_size)), "Get first bookmark")
+                require((key.value, key_size.value) == (10, 8), "First row bookmark")
+                for slot in (2, 1, 3):
+                    check(st, pos(st, slot, 0, 0), 'Position relative to start')
+                    value, size = I(), L()
+                    check(st, api.get(st, 2, 4, C.byref(value), 4, C.byref(size)), 'Position id')
+                    require(value.value == slot * 10, 'Wrong current row')
+                put('wl', 0, 3)
+                failure(st, pos(st, 1, 2, 0), ('HY090',))
+                api.value(dbc, 'SELECT hex(v) FROM edits WHERE id=10', b'61')
+                put('id', 1, 99)
+                check(st, pos(st, 2, 1, 0), 'Refresh snapshot')
+                require(get('id', 1) == 20 and get('wl', 1) == -1, 'Refresh mismatch')
+                text = 'Ж\0😀'.encode('utf-16-le')
+                C.memmove(get('word', 0), text, len(text))
+                put('wl', 0, len(text))
+                check(st, pos(st, 1, 2, 0), 'Positioned update')
+                api.value(dbc, 'SELECT hex(v) FROM edits WHERE id=10', b'D09600F09F9880')
+                check(st, api.fetch(st), 'Partial rowset after positioning')
+                require(got.value == 1 and get('key', 0) == 4294967297, '64-bit key')
+                check(st, api.get(st, 0, -2, C.byref(key), 8, C.byref(key_size)), "Get partial bookmark")
+                require(key.value == 4294967297, "Partial row bookmark")
+                failure(st, pos(st, 2, 3, 0), ('HY107',))
+                check(st, pos(st, 0, 3, 0), 'Delete partial rowset')
+                api.value(dbc, 'SELECT count(*) FROM edits', b'3')
+                for i, key in enumerate((30, 999, 10)):
+                    put('key', i, key)
+                    put('kl', i, 8)
+                rc = bulk(st, 7)
+                diag = api.diagnostics(3, st)
+                require(rc == 1 and any(d[0] == 'HY111' for d in diag), f'Partial fetch {rc=} {diag=}')
+                result([0, 5, 0], 2, False)
+                put('key', 1, 20)
+                check(st, bulk(st, 7), 'Fetch reordered bookmarks')
+                result([0, 0, 0], 3, False)
+                require([get('id', i) for i in range(3)] == [30, 20, 10], 'Bookmark order')
+                require(get('bl', 1) == -1 and bytes(get('blob', 2))[:2] == b'\0\xff', 'BLOB/NULL')
+                C.memmove(get('word', 0), text, len(text))
+                put('wl', 0, len(text))
+                check(st, bulk(st, 5), 'Update by bookmark')
+                result([2, 2, 2], 3)
+                api.value(dbc, 'SELECT hex(v)||hex(b) FROM edits WHERE id=30', b'D09600F09F9880AB')
+                put('kl', 0, 4)
+                failure(st, bulk(st, 6), ('HY111',))
+                result([5, 3, 3], 0, False)
+                api.value(dbc, 'SELECT count(*) FROM edits', b'3')
+                put('kl', 0, 8)
+                check(st, bulk(st, 6), 'Delete by bookmark')
+                result([1, 1, 1], 3)
+                api.value(dbc, 'SELECT count(*) FROM edits', b'0')
+                check(st, bulk(st, 4), 'Add rows')
+                result([4, 4, 4], 3)
+                require([get('key', i) for i in range(3)] == [30, 20, 10], 'Inserted keys')
+                put('id', 0, 50)
+                put('id', 2, 60)
+                rc = bulk(st, 4)
+                diag = api.diagnostics(3, st)
+                require(rc == 1 and any(d[0] == '23000' for d in diag), f'Partial insert {rc=} {diag=}')
+                result([4, 5, 3], 1)
+                api.value(dbc, 'SELECT count(*) FROM edits WHERE id=50 OR id=60', b'1')
+                require(not rowwise or rows[0].id == 0, 'Binding offset ignored')
+        finally:
+            api.ok(api.endtran(2, dbc, 1), 2, dbc, 'Rollback row changes')
+            api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, 'Autocommit')
+        api.value(dbc, "SELECT group_concat(id) FROM (SELECT id FROM edits ORDER BY id)",
+                  b'10,20,30,4294967297')
+        api.value(dbc, 'SELECT hex(v)||hex(b) FROM edits WHERE id=10', b'6100FF')
+        print('PASS positioned and bulk changes, partial failure and rollback', rowwise)
+
+    with api.handle(3, dbc) as st:
+        key, size, value, length = L(), L(), I(), L()
+        check(st, attr(st, 6, 3, 0), 'Static')
+        check(st, attr(st, 12, 2, 0), 'Variable bookmarks')
+        check(st, api.bind(st, 0, -2, C.byref(key), 8, C.byref(size)), 'Bookmark')
+        check(st, api.bind(st, 2, 4, C.byref(value), 4, C.byref(length)), 'Value')
+        api.exec(st, 'SELECT a,b FROM pairs ORDER BY b')
+        check(st, api.fetch(st), 'WITHOUT ROWID')
+        value.value = 99
+        check(st, bulk(st, 7), 'Snapshot bookmark')
+        require(value.value == 1, 'Wrong snapshot')
+        failure(st, bulk(st, 6), ('HYC00',))
+    api.value(dbc, 'SELECT count(*) FROM pairs', b'2')
+    with api.handle(3, dbc) as st:
+        check(st, attr(st, 6, 3, 0), 'Static partial key')
+        check(st, api.bind(st, 1, 4, C.byref(value), 4, C.byref(length)), 'Partial key value')
+        api.exec(st, 'SELECT a FROM pairs')
+        check(st, api.fetch(st), 'Partial key')
+        failure(st, pos(st, 1, 3, 0), ('HYC00',))
+    api.value(dbc, 'SELECT count(*) FROM pairs', b'2')
+    print('PASS WITHOUT ROWID snapshot and mutation rejection')
+    with api.handle(3, dbc) as st:
+        mask = (U * 2)(1, 0)
+        statuses = (U * 2)()
+        for a, p in [(6, 3), (27, 2), (24, mask), (25, statuses)]:
+            check(st, attr(st, a, p, 0), 'Position mask')
+        values, lengths = (I * 2)(), (L * 2)()
+        check(st, api.bind(st, 2, 4, values, 4, lengths), 'Masked key values')
+        api.exec(st, 'SELECT a,b FROM pairs ORDER BY b')
+        check(st, api.fetch(st), 'Composite key')
+        check(st, pos(st, 0, 3, 0), 'Masked delete')
+        require(statuses[:] == [0, 1], f'Masked delete {statuses[:]=}')
+    api.value(dbc, 'SELECT group_concat(b) FROM pairs', b'1')
+    print('PASS composite key and SQL_ROW_IGNORE')
+
+
+
 def rowset_checks(api, dbc):
     dm = C.WinDLL('odbc32.dll')
     setter = dm.SQLSetStmtAttrW
@@ -447,6 +650,7 @@ def checks(reg, key, api, dbc, name):
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
         rowset_checks(api, dbc)
+        bulk_checks(api, dbc)
         text_chunks(api, dbc)
         binary_chunks(api, dbc)
         binary_lengths(api, dbc)
@@ -465,6 +669,15 @@ def checks(reg, key, api, dbc, name):
         api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect')
 
 
+    # This key belongs to the disposable DSN used by the test harness.
+    reg.SetValueEx(key, "ReadOnly", 0, reg.REG_SZ, "1")
+    api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "ReadOnly")
+    try:
+        bulk_checks(api, dbc, readonly=True)
+    finally:
+        api.ok(api.disconnect(dbc), 2, dbc, "Disconnect ReadOnly")
+
+
 if __name__ == '__main__':
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
@@ -474,9 +687,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.33')
+                print('PASS alpha.34')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.33')
+                print('FAIL alpha.34')
                 raise SystemExit(1)
-    print('PASS alpha.33')
+    print('PASS alpha.34')

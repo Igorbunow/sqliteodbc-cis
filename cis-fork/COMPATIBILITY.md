@@ -270,3 +270,23 @@ returns an error for that unimplemented function. Static rowset fetches,
 partial rowsets and position bounds are covered by Windows acceptance tests
 for row-wise and column-wise bindings. Further positioned update, bulk,
 descriptor and capability checks remain in the next acceptance block.
+
+## Alpha.34 positioned and bulk operations
+
+Static cursors support SQL_ADD, SQL_UPDATE_BY_BOOKMARK,
+SQL_DELETE_BY_BOOKMARK and SQL_FETCH_BY_BOOKMARK. Bookmark fetch reads
+the cached result snapshot. SQL_REFRESH also restores snapshot data.
+Re-execute the query to observe subsequent database changes. After a
+bulk operation, fetch a rowset again before using SQLSetPos.
+
+Positioned changes require direct columns from one base table and all
+primary key columns in the result. Bookmark updates and deletes require
+a projected SQLite INTEGER PRIMARY KEY alias. For keyless and WITHOUT
+ROWID results, bookmarks identify cached result positions and can be
+used for reading, not bookmark-based writes. Forward-only StepAPI
+cursors do not support these writes.
+
+Row statuses and counts describe individual results. A write failure
+stops the batch, preserving earlier successful changes. The caller
+controls transaction commit or rollback. ReadOnly rejects writes.
+Support requires a build with SQLite column metadata enabled.

@@ -182,6 +182,7 @@ typedef struct {
     int notnull;		/**< NOT NULL constraint on column */
     int ispk;			/**< Flag for primary key (> 0) */
     int isrowid;		/**< Flag for ROWID column (> 0) */
+    int direct_column;          /**< Label matches the base column name */
     char *typename;		/**< Column type name or NULL */
     char *label;		/**< Column label or NULL */
 } COL;
@@ -283,6 +284,8 @@ typedef struct stmt {
     SQLUSMALLINT row_status1;	/**< Internal status array for 1 row rowsets */
     SQLULEN *row_count;		/**< Row count pointer */
     SQLULEN row_count0;		/**< Row count */
+    SQLLEN changed_rows;        /**< Changes from positioned or bulk DML */
+    SQLUSMALLINT *row_oper;     /**< SQL_ATTR_ROW_OPERATION_PTR */
     SQLULEN paramset_size;	/**< SQL_ATTR_PARAMSET_SIZE */
     SQLULEN paramset_count;	/**< Internal for paramset */
     SQLUINTEGER paramset_nrows;	/**< Row count for paramset handling */

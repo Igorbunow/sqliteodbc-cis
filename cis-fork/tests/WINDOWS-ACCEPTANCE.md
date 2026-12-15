@@ -500,9 +500,29 @@ row-wise and column-wise bindings, status arrays, offsets, partial rowsets,
 rollback, and StepAPI where applicable. Descriptor APIs are currently stubs
 in the driver and need separate capability and Driver Manager investigation.
 
-## Alpha.33 rowset and capability checks (Windows x64, pending)
+## Alpha.33 rowset and capability checks (Windows x64, passed)
 
-Run test_windows_arrays.py. Expect SQLSetScrollOptions capability and
-row-wise and column-wise rowset checks to pass. The latter checks full
-and partial sets, statuses and an out-of-range position. Repeat alpha.32
-regressions. This does not yet cover positioned writes or bulk operations.
+Local 123fccb7ca9f7f3c83c40da3eea777c23dd09368 passed with installed DLL
+66ef30f42c361ffe40e233ab03f0ac587716e865fd03d41bf42d1ded30e0fd3d.
+SQLSetScrollOptions capability, row-wise and column-wise rowsets, partial
+sets, positions and the alpha.32 regressions passed.
+
+Log SHA-256 values
+
+902b200aa9122029ee9e28588d12e6bda2d60bb19cd442ad56673d21bd257a79  install-20261215-213415-490.log
+93e77441cc8289415f2b45a01ab48aaf1f338dfc73daf5184ebf629c2af053a2  arrays-20261215T183428.316265Z.log
+
+A later reinstall attempt failed its checksum check before launching the
+installer because the copied PowerShell script had an empty expected EXE
+hash. The package hashes were unchanged. The verified script and its
+checksum file were restored, and the previous copies retained in
+logs/pre-repair. Failed log SHA-256
+e89384504195e20589bbe6be570d21ecefd6f0ad6b186d864b4d2cbc2a5fb5b8
+install-20261215-215223-078.log.
+
+## Alpha.34 positioned and bulk operations (Windows x64, pending)
+
+Run test_windows_arrays.py against the alpha.34 DLL. Check all four bulk
+operations, positioned changes, row-wise and column-wise binding, partial
+rowsets, error statuses and rollback, Unicode, BLOB, NULL, ReadOnly,
+composite keys and WITHOUT ROWID, plus the previous regression suite.
