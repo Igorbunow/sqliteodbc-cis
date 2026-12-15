@@ -31,6 +31,7 @@
 
 #include "sqlite3odbc.h"
 #include <limits.h>
+#include <ctype.h>
 
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
@@ -12634,6 +12635,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_POSITIONED_STATEMENTS:
 	*((SQLUINTEGER *) val) = 0;
+#ifdef FULL_METADATA
+        *((SQLUINTEGER *) val) = SQL_PS_POSITIONED_UPDATE | SQL_PS_POSITIONED_DELETE;
+#endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_LOCK_TYPES:
@@ -12770,6 +12774,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
             SQL_CA1_POS_REFRESH | SQL_CA1_LOCK_NO_CHANGE | SQL_CA1_BULK_FETCH_BY_BOOKMARK;
 #ifdef FULL_METADATA
         *((SQLUINTEGER *) val) |= SQL_CA1_POS_DELETE | SQL_CA1_POS_UPDATE |
+            SQL_CA1_POSITIONED_UPDATE | SQL_CA1_POSITIONED_DELETE |
             SQL_CA1_BULK_ADD | SQL_CA1_BULK_UPDATE_BY_BOOKMARK | SQL_CA1_BULK_DELETE_BY_BOOKMARK;
 #endif
 	*valLen = sizeof (SQLUINTEGER);
@@ -20117,6 +20122,188 @@ noconn:
     s->paramset_count = 0;
     return SQL_SUCCESS;
 }
+#ifdef FULL_METADATA
+/* Recognize only simple positioned statements. Leave every other SQL
+ * string intact for SQLite, including literals containing CURRENT OF. */
+static const char *
+pos_space(const char *p)
+{
+    return p + strspn(p, " \r\n\t\f");
+}
+
+static int
+pos_name(const char **ptr, char *out, size_t cap)
+{
+    const char *p = pos_space(*ptr);
+    size_t n = 0;
+
+    if (*p == '"') {
+        ++p;
+        for (;;) {
+            if (!*p) return 0;
+            if (*p == '"' && *++p != '"') break;
+            if (n + 1 >= cap) return 0;
+            out[n++] = *p++;
+        }
+    } else {
+        while (isalpha((unsigned char)*p) || *p == '_' ||
+               (unsigned char)*p >= 128 || (n && isdigit((unsigned char)*p))) {
+            if (n + 1 >= cap) return 0;
+            out[n++] = *p++;
+        }
+    }
+    out[n] = 0;
+    *ptr = pos_space(p);
+    return n != 0;
+}
+
+static int
+pos_word(const char **ptr, const char *word)
+{
+    const char *p = pos_space(*ptr);
+    char token[16];
+
+    if (*p == '"' || !pos_name(&p, token, sizeof(token)) ||
+        strcasecmp(token, word)) return 0;
+    *ptr = p;
+    return 1;
+}
+
+static int
+pos_end(const char *p)
+{
+    return !*p || (*p == ';' && !*pos_space(p + 1));
+}
+
+/* Exclude joins, compound queries, views and computed projections. */
+static int
+pos_source(STMT *s, const char *table)
+{
+    const char *p = (const char *)s->query;
+    char name[1024];
+
+    if (!p || !pos_word(&p, "select")) return 0;
+    if (*p == '*') {
+        ++p;
+    } else {
+        for (;;) {
+            if (!pos_name(&p, name, sizeof(name))) return 0;
+            if (*p != ',') break;
+            ++p;
+        }
+    }
+    if (!pos_word(&p, "from") || !pos_name(&p, name, sizeof(name)) ||
+        strcasecmp(name, table)) return 0;
+    if (pos_word(&p, "order")) {
+        if (!pos_word(&p, "by") || !pos_name(&p, name, sizeof(name))) return 0;
+        if (!pos_word(&p, "asc")) pos_word(&p, "desc");
+    }
+    return pos_end(p);
+}
+
+/* Check unqualified name resolution again in case TEMP now shadows main. */
+static int
+pos_table(DBC *d, COL *c)
+{
+    sqlite3_stmt *q = NULL;
+    int ok = 0;
+    const char *sql =
+        "SELECT db,type FROM (SELECT 'temp' db,type,name,0 priority FROM sqlite_temp_master "
+        "UNION ALL SELECT 'main',type,name,1 FROM main.sqlite_master) "
+        "WHERE name=? COLLATE NOCASE AND type IN ('table','view') ORDER BY priority LIMIT 1";
+
+    if (sqlite3_prepare(d->sqlite, sql, -1, &q, NULL) == SQLITE_OK &&
+        sqlite3_bind_text(q, 1, c->table, -1, SQLITE_STATIC) == SQLITE_OK &&
+        sqlite3_step(q) == SQLITE_ROW) {
+        const char *db = (const char *)sqlite3_column_text(q, 0);
+        const char *type = (const char *)sqlite3_column_text(q, 1);
+        ok = db && type && !strcmp(db, c->db) && !strcmp(type, "table");
+    }
+    sqlite3_finalize(q);
+    return ok;
+}
+
+static SQLRETURN
+pos_sql(STMT *s, char **out)
+{
+    DBC *d = (DBC *)s->dbc;
+    STMT *r;
+    const char *p = (const char *)s->query, *value = NULL, *key;
+    char table[1024], column[1024], name[sizeof(s->cursorname)], *end;
+    int update = pos_word(&p, "update"), len = 0, i;
+    sqlite_int64 id;
+    COL *c;
+
+    if (!update && !(pos_word(&p, "delete") && pos_word(&p, "from")))
+        return SQL_SUCCESS;
+    if (!pos_name(&p, table, sizeof(table))) return SQL_SUCCESS;
+    if (update) {
+        if (!pos_word(&p, "set") || !pos_name(&p, column, sizeof(column)) ||
+            *p != '=') return SQL_SUCCESS;
+        value = p = pos_space(p + 1);
+        if (*p == '?') {
+            ++p;
+        } else if (*p == '\'') {
+            ++p;
+            for (;;) {
+                if (!*p) return SQL_SUCCESS;
+                if (*p++ == '\'') {
+                    if (*p != '\'') break;
+                    ++p;
+                }
+            }
+        } else if (!pos_word(&p, "null")) {
+            if (*p == '-' || *p == '+') ++p;
+            if (!isdigit((unsigned char)*p)) return SQL_SUCCESS;
+            p += strspn(p, "0123456789");
+        }
+        len = (int)(p - value);
+    }
+    if (!pos_word(&p, "where") || !pos_word(&p, "current") ||
+        !pos_word(&p, "of") || !pos_name(&p, name, sizeof(name)) ||
+        !pos_end(p)) return SQL_SUCCESS;
+    for (r = d->stmt; r; r = r->next)
+        if (r != s && !strcasecmp(name, (char *)r->cursorname)) break;
+    if (!r) {
+        setstat(s, -1, "unknown cursor", "34000");
+        return SQL_ERROR;
+    }
+    if (!r->rows || r->isselect != 1 || r->rowprs < 0 ||
+        r->rowp < r->rowprs || r->rowp >= r->nrows ||
+        (SQLULEN)(r->rowp - r->rowprs) >= r->row_count0) {
+        setstat(s, -1, "cursor is not positioned", "24000");
+        return SQL_ERROR;
+    }
+    if (r->cursor_readonly) {
+        setstat(s, -1, "read-only cursor", "HY092");
+        return SQL_ERROR;
+    }
+    if (r->curtype != SQL_CURSOR_STATIC || r->has_rowid < 0 ||
+        r->has_pk != 1 || !rowset_target(r, 1) || !pos_source(r, table))
+        goto unsupported;
+    c = &r->dyncols[r->has_rowid];
+    if (strcasecmp(c->table, table) || !pos_table(d, c)) goto unsupported;
+    key = r->rows[((size_t)r->rowp + 1) * r->ncols + r->has_rowid];
+    if (!key || !*key) goto unsupported;
+    id = strtoll(key, &end, 10);
+    if (*end) goto unsupported;
+    if (update) {
+        for (i = 0; i < r->ncols; ++i)
+            if (!strcasecmp(column, r->dyncols[i].column)) break;
+        if (i == r->ncols || i == r->has_rowid) goto unsupported;
+        *out = sqlite3_mprintf("UPDATE \"%w\".\"%w\" SET \"%w\"=%.*s WHERE \"%w\"=%lld",
+                               c->db, c->table, r->dyncols[i].column, len, value, c->column, id);
+    } else {
+        *out = sqlite3_mprintf("DELETE FROM \"%w\".\"%w\" WHERE \"%w\"=%lld",
+                               c->db, c->table, c->column, id);
+    }
+    return *out ? SQL_SUCCESS : nomem(s);
+unsupported:
+    setstat(s, -1, "unsupported positioned target or projection", "HYC00");
+    return SQL_ERROR;
+}
+#endif
+
 
 /**
  * Internal query execution used by SQLExecute() and SQLExecDirect().
@@ -20132,6 +20319,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     DBC *d;
     char *errp = NULL;
     int rc, i, ncols = 0, nrows = 0;
+    char *positioned = NULL;
     SQLRETURN ret;
 
     if (stmt == SQL_NULL_HSTMT) {
@@ -20250,8 +20438,16 @@ execute_set:
 	    goto done2;
 	}
     }
-    rc = drvgettable(s, s->s3stmt ? NULL : (char *) s->query, &s->rows,
+#ifdef FULL_METADATA
+    if (!s->s3stmt && !s->isselect) {
+        ret = pos_sql(s, &positioned);
+        if (ret != SQL_SUCCESS) goto cleanup;
+    }
+#endif
+    rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms);
+    sqlite3_free(positioned);
+    positioned = NULL;
     dbtracerc(d, rc, errp);
     /* SQLite already waited in busy_handler. Never replay a statement here. */
     if (rc != SQLITE_OK) {

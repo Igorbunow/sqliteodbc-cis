@@ -699,8 +699,27 @@ de957f61958f7fcb5e9781231d992e85294ff5709519c649de50c64c98ab7c85  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T204902.503229Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T204902.681138Z.log
 
-## Alpha.43 static scrolling (Windows x64, pending)
+## Alpha.43 static scrolling (Windows x64, passed with explicit detach)
 
 Run test_windows_arrays.py --explicit-detach. Require PASS static scroll,
 including relative moves after SQLSetPos, 01S06, partial rowsets, SQLLEN
 extremes and changing the array size. Keep all alpha.42 checks.
+
+Verified 6f910a258b1c142cb5a42132f8f890d45fff0043, installed DLL
+7615d7c0865acbc048bbec878fd8ae5a77485b25c37d615809782cd75be49a56.
+Static scrolling passed. All three explicit release cases exited zero.
+Implicit two-statement release remains open.
+
+6f7c9e8b8d2d8a43e3b036e744d647c9865d257f1bd796d36243e19334bdb64f  arrays-20261215T205608.863692Z.log
+4d957453f60cef33e802e1c99882d34a36b5b77780b7ad80815000a053a1b415  check-20261215-235608-509.log
+2df341365339217d822db3fb8c6e3167e7c5e9dac30beb56e48913ad72bafb73  install-20261215-235555-851.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T205609.145450Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T205609.320442Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T205609.495546Z.log
+
+## Alpha.44 positioned SQL (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS WHERE CURRENT OF
+and PASS quoted identifiers. Check prepared reuse, partial batch, 64-bit
+key in column two, invalid position, wrong table and TEMP shadowing.
+Keep the alpha.43 suite and all three explicit detach cases.

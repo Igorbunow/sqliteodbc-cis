@@ -474,6 +474,56 @@ def bulk_checks(api, dbc, readonly=False):
         move(1, 0, [4, 5])
         move(4, 0, [2, 3])
         print('PASS static scroll, position, boundaries, 64-bit offsets and resize')
+    put = fn('SQLSetCursorNameW', P, P, S)
+    cursor = 'PartRows'
+    with api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE parts(id INTEGER PRIMARY KEY, v INTEGER)')
+        api.exec(writer, 'INSERT INTO parts VALUES(10,1),(4294967297,2),(4294967298,3)')
+        check(reader, attr(reader, 6, 3, 0), 'Static named cursor')
+        check(reader, attr(reader, 27, 2, 0), 'Two rows')
+        check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name cursor')
+        api.exec(reader, 'SELECT v,id FROM parts ORDER BY id')
+        command = 'UPDATE parts SET v=? WHERE CURRENT OF PartRows'
+        check(writer, api.prepare['W'](writer, textbuf(command, 'W'), -3), 'Prepare positioned update')
+        value, size, affected = I(20), L(4), L()
+        check(writer, api.param(writer, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size)),
+              'Bind positioned update')
+        failure(writer, api.execute(writer), ('24000',))
+        check(reader, api.fetch(reader), 'Fetch named cursor')
+        check(reader, pos(reader, 2, 0, 0), 'Select second key')
+        check(writer, api.execute(writer), 'Update second key')
+        check(writer, count(writer, C.byref(affected)), 'Affected rows')
+        require(affected.value == 1, 'Positioned update count')
+        check(reader, api.fetch(reader), 'Fetch last key')
+        value.value = 30
+        check(writer, api.execute(writer), 'Reuse at last key')
+        api.value(dbc, 'SELECT sum(v) FROM parts', b'51')
+        command = 'DELETE FROM sample WHERE CURRENT OF PartRows'
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+        api.exec(writer, 'DELETE FROM parts WHERE CURRENT OF PartRows')
+        api.value(dbc, 'SELECT v FROM parts WHERE id=4294967297', b'20')
+        api.value(dbc, 'SELECT sum(v) FROM parts', b'21')
+        require(api.fetch(reader) == 100, 'Expected end of named cursor')
+        command = 'DELETE FROM parts WHERE CURRENT OF PartRows'
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('24000',))
+        api.value(dbc, 'SELECT count(*) FROM parts', b'2')
+        print('PASS WHERE CURRENT OF update, reuse, delete, wrong target and cursor boundaries')
+    with api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TABLE shadow44(id INTEGER PRIMARY KEY, v TEXT)')
+        api.exec(writer, "INSERT INTO shadow44 VALUES(1,'original')")
+        check(reader, attr(reader, 6, 3, 0), 'Static source')
+        check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Reuse cursor name')
+        api.exec(reader, 'SELECT * FROM shadow44')
+        check(reader, api.fetch(reader), 'Fetch main')
+        api.exec(writer, """UPDATE "shadow44" SET "v"='it''s WHERE CURRENT OF' WHERE CURRENT OF "PartRows" """)
+        api.value(dbc, 'SELECT v FROM main.shadow44', b"it's WHERE CURRENT OF")
+        api.exec(writer, 'CREATE TEMP TABLE shadow44(id INTEGER PRIMARY KEY)')
+        api.exec(writer, 'INSERT INTO shadow44 VALUES(1)')
+        command = 'DELETE FROM shadow44 WHERE CURRENT OF PartRows'
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+        api.value(dbc, 'SELECT count(*) FROM main.shadow44', b'1')
+        api.value(dbc, 'SELECT count(*) FROM temp.shadow44', b'1')
+        print('PASS quoted identifiers, literal and TEMP shadow guard')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
@@ -1337,7 +1387,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.43 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.44 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1345,11 +1395,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.43')
+                print('PASS alpha.44')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.43")
+                print("FAIL release check" if matrix or case else "FAIL alpha.44")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.43')
+    print('PASS alpha.44')

@@ -409,3 +409,27 @@ past the previous batch and PRIOR uses the new array size. When a backward
 move overlaps the beginning, the driver returns the first batch with
 SQL_SUCCESS_WITH_INFO and 01S06 where required by ODBC. Offsets retain
 SQLLEN width. Positioned SQL using WHERE CURRENT OF is still unsupported.
+
+### Alpha.44 positioned SQL (full metadata builds)
+
+Use SQLSetCursorName on a static, writable statement before SELECT.
+Fetch a rowset and optionally use SQLSetPos(SQL_POSITION). Execute on
+another statement on the same connection, for example:
+
+    SELECT v,id FROM parts ORDER BY id
+    UPDATE parts SET v=? WHERE CURRENT OF PartRows
+    DELETE FROM parts WHERE CURRENT OF PartRows
+
+Each execution resolves the name and position again. The source must
+select * or direct columns including a single INTEGER PRIMARY KEY from
+one unqualified main or TEMP table. Optional ORDER BY accepts one column.
+UPDATE accepts one projected non-key column and a parameter, integer,
+quoted text or NULL. Double-quoted identifiers are supported. Filters,
+joins, aliases, expressions, multiple assignments, attached schemas and
+FOR UPDATE are outside this subset. Unrecognized syntax goes to SQLite.
+Unknown cursors report 34000, missing positions 24000, read-only cursors
+HY092 and unsupported targets HYC00.
+
+The static result is a snapshot. Requery after changes. Matching uses
+the saved key only. Do not reuse deleted keys or replace the table while
+the cursor is open. Use a transaction when concurrent changes matter.
