@@ -1,5 +1,40 @@
 # SQL_C_DEFAULT (alpha.13)
 
+## Targeted acceptance passed (2026-12-15)
+
+[Win64 run 49433460771](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/49433460771)
+succeeded on attempt 1 for `experimental/unicode-search` at
+`c7704222cd8f0c67a167614b65c1a4315a2987e8`. The downloaded artifact
+`sqliteodbc-cis-win64-0.2.0-alpha.13.test.49433460771.1-49433460771-1`
+passed all four SHA256SUMS checks. The build record confirms test mode,
+bundled SQLite 3.55.0, the commit and the run. The DLL and the operator's
+DSN screenshot both show `0.2.0-alpha.13.test.49433460771.1`.
+
+| File | Verified SHA-256 |
+| --- | --- |
+| sqlite3odbc-cis.dll | `2eb3d9f01acb5903d0b450d502d584a4c1058bd38c56da50018779e5733ead02` |
+| sqliteodbc-cis-win64-0.2.0-alpha.13.test.49433460771.1.exe | `c29489b7a60961ae4ccfc4de1c949c8a07eb9a1d7ee9424300376a7f5ddda5af` |
+
+The operator's Windows x64 log matches the DLL hash and records 67 PASS,
+0 FAIL (22 direct W, 44 Driver Manager A/W, one independent integrity
+check). Both native configurations passed with and without sanitizers.
+LeakSanitizer failed under sandbox tracing. The full sanitizer run passed
+outside the sandbox with leak detection enabled.
+
+The Windows x64 explicit-type catalog regression completed with **12 PASS,
+0 FAIL** on the same DLL. The five ODBC 2 and seven ODBC 3 groups verified
+catalog types and nullability, an 8-byte BIGINT transfer length, ANSI/WCHAR
+result metadata, signed predicates, and typed numeric values and NULL
+indicators. The harness reached its final summary after verifying that the
+synthetic fixture bytes were unchanged. The shared copies of the scripts
+and fixture match the expected hashes.
+
+Operator evidence is in `tests/acceptance-cis-types-alpha13.log` on the
+acceptance share. Its SHA-256 is
+`8f69436066867762c8f7f881ae99ec6b7c1f2cd7b30d694eae4cdca74129a761`.
+
+Application and release acceptance remain separate.
+
 ## Scope
 
 Default C-type binding is an ODBC convenience, not a request for textual

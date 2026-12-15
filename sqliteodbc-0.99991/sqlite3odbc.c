@@ -19474,7 +19474,6 @@ done:
 
 #define MAXPATHLEN      (259+1)		/* Max path length */
 #define MAXKEYLEN       (15+1)		/* Max keyword length */
-#define MAXDESC		(255+1)		/* Max description length */
 #define MAXDSNAME       (255+1)		/* Max data source name length */
 #define MAXTONAME       (32+1)		/* Max timeout length */
 #define MAXDBNAME       MAXPATHLEN
@@ -19638,6 +19637,10 @@ static BOOL
 SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 {
     char *dsn = setupdlg->attr[KEY_DSN].attr;
+    char driver[MAXPATHLEN];
+    int entry_ready;
+    int renamed = strcasecmp(setupdlg->DSN, dsn) != 0;
+    int create_entry = setupdlg->newDSN || renamed;
     int save_catalog = parent || setupdlg->newDSN ||
                        setupdlg->attr[KEY_CATALOGMODE].supplied;
     int catalog_index = 0;
@@ -19655,7 +19658,13 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if (setupdlg->newDSN && strlen(dsn) == 0) {
 	return FALSE;
     }
-    if (!SQLWriteDSNToIni(dsn, setupdlg->driver)) {
+    /* SQLWriteDSNToIni replaces an existing profile section. Update the
+     * current section in place to preserve attributes outside this dialog. */
+    entry_ready = create_entry ? SQLWriteDSNToIni(dsn, setupdlg->driver) :
+        SQLGetPrivateProfileString(dsn, "Driver", "", driver,
+                                   sizeof (driver), ODBC_INI);
+
+    if (!entry_ready) {
 	if (parent) {
 	    char buf[MAXPATHLEN], msg[MAXPATHLEN];
 
@@ -19668,10 +19677,15 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 	}
 	return FALSE;
     }
-    if (parent || setupdlg->attr[KEY_DESC].supplied) {
-	SQLWritePrivateProfileString(dsn, "Description",
-				     setupdlg->attr[KEY_DESC].attr,
-				     ODBC_INI);
+    if ((setupdlg->attr[KEY_DESC].supplied ||
+         (parent && renamed && setupdlg->attr[KEY_DESC].attr[0])) &&
+        !SQLWritePrivateProfileString(dsn, "Description",
+                                      setupdlg->attr[KEY_DESC].attr, ODBC_INI)) {
+        if (parent) {
+            MessageBoxA(parent, "Could not save the DSN description.",
+                        "SQLite3 ODBC Setup", MB_ICONEXCLAMATION | MB_OK);
+        }
+        return FALSE;
     }
     if (parent || setupdlg->attr[KEY_DBNAME].supplied) {
 	SQLWritePrivateProfileString(dsn, "Database",
@@ -19723,7 +19737,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_FKSUPPORT].attr,
 				     ODBC_INI);
     }
-    if ((parent || setupdlg->attr[KEY_OEMCP].supplied) &&
+    if (((parent && create_entry) || setupdlg->attr[KEY_OEMCP].supplied) &&
         !WriteEncodingOption(parent, dsn, "OEMCP",
                              setupdlg->attr[KEY_OEMCP].attr)) {
         return FALSE;
@@ -19767,13 +19781,12 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_ILIKE].attr,
 				     ODBC_INI);
     }
-    if (parent || setupdlg->attr[KEY_PASSWD].supplied) {
+    if ((parent && create_entry) || setupdlg->attr[KEY_PASSWD].supplied) {
 	SQLWritePrivateProfileString(dsn, "PWD",
 				     setupdlg->attr[KEY_PASSWD].attr,
 				     ODBC_INI);
     }
-    if (setupdlg->attr[KEY_DSN].supplied &&
-	strcasecmp(setupdlg->DSN, setupdlg->attr[KEY_DSN].attr)) {
+    if (setupdlg->attr[KEY_DSN].supplied && renamed) {
 	SQLRemoveDSNFromIni(setupdlg->DSN);
     }
     return TRUE;
@@ -19987,13 +20000,13 @@ TestDatabaseConnection(HWND hdlg)
 
     if (!GetDlgItemTextA(hdlg, IDC_DBNAME, name, sizeof (name))) {
         MessageBoxA(hdlg, "Select an existing database file first.",
-                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+                    "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
     length = ExpandEnvironmentStringsA(name, expanded, sizeof (expanded));
     if (!length || length > sizeof (expanded)) {
         MessageBoxA(hdlg, "Cannot expand the database filename.",
-                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+                    "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
     /* Reject SQLite special names and URIs: the probe must not silently
@@ -20001,14 +20014,14 @@ TestDatabaseConnection(HWND hdlg)
     if (!expanded[0] || strcmp(expanded, ":memory:") == 0 ||
         strncasecmp(expanded, "file:", 5) == 0) {
         MessageBoxA(hdlg, "Select a regular database filename, not a SQLite URI or :memory:.",
-                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+                    "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
     /* Use the same ANSI-to-UTF-8 filename conversion as dbopen(). */
     utf8 = wmb_to_utf(expanded, -1);
     if (!utf8) {
         MessageBoxA(hdlg, "Cannot convert the database filename.",
-                    "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+                    "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
     rc = sqlite3_open_v2(utf8, &db, SQLITE_OPEN_READONLY, NULL);
@@ -20034,14 +20047,14 @@ TestDatabaseConnection(HWND hdlg)
     }
     if (!MultiByteToWideChar(CP_UTF8, 0, message, -1, wide,
                              (int) (sizeof (wide) / sizeof (wide[0])))) {
-        MessageBoxA(hdlg, message, "SQLite3 ODBC - Test Connection",
+        MessageBoxA(hdlg, message, "SQLite3 ODBC - Test database",
                     MB_OK | icon);
     } else {
-        MessageBoxW(hdlg, wide, L"SQLite3 ODBC - Test Connection", MB_OK | icon);
+        MessageBoxW(hdlg, wide, L"SQLite3 ODBC - Test database", MB_OK | icon);
     }
 #else
     MessageBoxA(hdlg, "Read-only connection test is unavailable in this build.",
-                "SQLite3 ODBC - Test Connection", MB_OK | MB_ICONERROR);
+                "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
 #endif
 }
 
@@ -20110,7 +20123,8 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_DSNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDSNAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_DESC, EM_LIMITTEXT,
-			   (WPARAM) (MAXDESC - 1), (LPARAM) 0);
+			   sizeof (setupdlg->attr[KEY_DESC].attr) - 1, 0);
+	SendDlgItemMessage(hdlg, IDC_DESC, EM_SETMODIFY, FALSE, 0);
 	SendDlgItemMessage(hdlg, IDC_DBNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDBNAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_TONAME, EM_LIMITTEXT,
@@ -20188,6 +20202,16 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 		return TRUE;
 	    }
 	    break;
+	case IDC_OEMCP:
+	    if (GET_WM_COMMAND_CMD(wparam, lparam) == BN_CLICKED) {
+#ifdef _WIN64
+		setupdlg = (SETUPDLG *) GetWindowLongPtr(hdlg, DWLP_USER);
+#else
+		setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
+#endif
+		setupdlg->attr[KEY_OEMCP].supplied = TRUE;
+	    }
+	    break;
 	case IDC_BROWSE:
 	    GetDBFile(hdlg);
 	    break;
@@ -20208,9 +20232,12 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 			       setupdlg->attr[KEY_DSN].attr,
 			       sizeof (setupdlg->attr[KEY_DSN].attr));
 	    }
-	    GetDlgItemText(hdlg, IDC_DESC,
-			   setupdlg->attr[KEY_DESC].attr,
-			   sizeof (setupdlg->attr[KEY_DESC].attr));
+	    if (SendDlgItemMessage(hdlg, IDC_DESC, EM_GETMODIFY, 0, 0)) {
+		GetDlgItemText(hdlg, IDC_DESC,
+			       setupdlg->attr[KEY_DESC].attr,
+			       sizeof (setupdlg->attr[KEY_DESC].attr));
+		setupdlg->attr[KEY_DESC].supplied = TRUE;
+	    }
 	    GetDlgItemText(hdlg, IDC_DBNAME,
 			   setupdlg->attr[KEY_DBNAME].attr,
 			   sizeof (setupdlg->attr[KEY_DBNAME].attr));
@@ -20361,14 +20388,11 @@ DriverConnectProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	setupdlg = (SETUPDLG *) lparam;
         InitCatalogMode(hdlg, setupdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
-	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
 	SetDlgItemText(hdlg, IDC_LOADEXT, setupdlg->attr[KEY_LOADEXT].attr);
 	SendDlgItemMessage(hdlg, IDC_DSNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDSNAME - 1), (LPARAM) 0);
-	SendDlgItemMessage(hdlg, IDC_DESC, EM_LIMITTEXT,
-			   (WPARAM) (MAXDESC - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_DBNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDBNAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_TONAME, EM_LIMITTEXT,

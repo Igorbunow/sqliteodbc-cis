@@ -75,3 +75,50 @@ collation and LIKE are not provided by this release.
    required; the automated tests use only User DSNs.
 4. Keep the binary hashes and sanitized test report with the release records.
    Do not publish raw OrCAD traces or paths from actual component databases.
+
+
+## Alpha.14 DSN dialog
+
+Run these checks on Windows x64 with the matching test installer and a
+disposable synthetic SQLite database. Use a unique User DSN and verify
+the installed DLL and displayed package version against the CI manifest.
+
+1. In the 64-bit ODBC Administrator create a DSN. Confirm the three
+   groups are visible and that Catalog mode starts at Standard. Save
+   a description, reopen and compare the text and profile value. Repeat
+   with Cyrillic text on a Windows CP1251 profile. Check a 255-character
+   value and a longer value within the setup buffer. Clear the field,
+   save, and verify that it reopens empty.
+2. For an existing test DSN, take a registry snapshot. Change Description
+   and other values, cancel with Escape, and compare the full snapshot.
+   Save an unrelated edit and verify the existing description is kept.
+   Repeat with Description absent and verify that it stays absent.
+   Test a legacy DSN with CatalogMode absent and ensure Auto is selected.
+   Check that manually configured keys outside the dialog survive a save
+   under the same DSN name. A missing OEMCP value also stays missing
+   until its checkbox is edited.
+3. With headless ConfigDSN, add with DESC, configure with Description,
+   configure with Description omitted, configure with an explicit empty
+   Description, and remove the test DSN. Compare the registry after each
+   step. Both input aliases write the same Description profile value.
+4. Open the SQLDriverConnect prompt for the test DSN. Change a connection
+   option, connect, confirm the returned connection string reflects the
+   selection and compare the DSN registry snapshot. Repeat with Cancel.
+   The connection prompt has no Description or registered-policy controls.
+5. Use Test database with valid, missing and corrupt files. Then probe
+   a valid unsaved path and cancel. Check the DSN snapshot and verify
+   that the probe did not create the missing database. The SQLite
+   runtime and copyable CIS build version should be visible.
+6. At 100% and 150% scaling, verify labels, focus order, access keys,
+   Browse, the combo boxes, and both dialogs' OK and Cancel buttons.
+   Report results for all six groups and include screenshots of layout
+   issues if any.
+
+The interactive save only writes Description when edited, explicitly supplied
+to setup, or carried to a renamed DSN with a nonempty description. A write
+failure keeps the setup dialog open or returns failure to a headless caller.
+Installer profile writes can partially succeed.
+
+References for [ConfigDSN](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/configdsn-function),
+[SQLWriteDSNToIni](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlwritedsntoini-function)
+and [EM_GETMODIFY](https://learn.microsoft.com/en-us/windows/win32/controls/em-getmodify).
