@@ -79,6 +79,13 @@ collation and LIKE are not provided by this release.
 
 ## Alpha.16 tabbed settings (Windows x64)
 
+Alpha.16 on dffa670 passed Cancel, Description and Timeout. The second
+step read Auto instead of Standard. Screenshots show Auto and NORMAL
+but do not establish the final selections. Alpha.16.1 reduces both
+dialogs to 272 by 168 dialog units and samples dimensions and selection
+indexes during step 2. Check at 640 by 480 where available. The stored
+Standard and FULL assertions remain mandatory.
+
 Use a temporary User DSN and database with `test_windows_tabs.py` and the
 candidate-specific guide. The test reuses the installed DLL hash check and
 isolated fixture from the trace test. Check hover help, F1, keyboard tab order,
