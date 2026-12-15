@@ -666,7 +666,7 @@ def rowset_checks(api, dbc):
         print('PASS rowset', 'rowwise' if rowwise else 'columnwise', 'partial and position')
 
 
-def shared_rows(api, dbc, dm, detach, route=None):
+def shared_rows(api, dbc, dm, detach, route=None, indices=(0, 1)):
     def function(name, *args):
         f = getattr(dm, name)
         f.argtypes, f.restype = args, S
@@ -704,7 +704,8 @@ def shared_rows(api, dbc, dm, detach, route=None):
             require(count.value == 0, 'Shared unbind count')
             if detach:
                 # Release each Driver Manager association before freeing its handle.
-                for i, st in enumerate((first, second)):
+                for i in indices:
+                    st = (first, second)[i]
                     api.ok(assign(st, 10010, None, 0), 3, st, 'Restore automatic ARD')
                     print('Detached ARD', i, flush=True)
         for i, st in enumerate((first, second)):
@@ -1011,7 +1012,7 @@ def metadata_checks(api, dbc):
     print('PASS cursor names, IRD origins and column privileges')
 
 
-def implicit_dm_rows():
+def implicit_dm_rows(mode=None):
     from test_windows_odbc import DRIVER, ODBC
 
     api = ODBC()
@@ -1022,7 +1023,9 @@ def implicit_dm_rows():
             api.ok(api.driverconnect['W'](dbc, None, textbuf(text, 'W'), -3, None, 0, None, 0),
                    2, dbc, 'Driver Manager connection')
             try:
-                shared_rows(api, dbc, C.WinDLL('odbc32.dll'), False, 'DM implicit detach')
+                indices = {None: (), "both": (0, 1), "first": (0,), "second": (1,)}[mode]
+                shared_rows(api, dbc, C.WinDLL("odbc32.dll"), bool(indices),
+                            "DM detach " + (mode or "implicit"), indices)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Driver Manager disconnect')
 
@@ -1086,9 +1089,42 @@ def checks(reg, key, api, dbc, name):
 
 
 
+def release_matrix():
+    """Compare association order without changing the installed driver."""
+    import hashlib
+    import winreg
+    from pathlib import Path
+    from test_windows_odbc import DRIVER, ODBC_INST
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
+        dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
+    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
+    print('DLL SHA256', digest)
+    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(),
+            'Wrong installed DLL')
+    failures = []
+    for mode in ('both', 'first', 'second'):
+        try:
+            result = subprocess.run([sys.executable, '-X', 'utf8', __file__, '--release-case', mode],
+                                    capture_output=True, encoding='utf8', errors='replace', timeout=60)
+            print(result.stdout, result.stderr, 'case', mode, 'exit', result.returncode)
+            if result.returncode:
+                failures.append(mode)
+        except subprocess.TimeoutExpired:
+            print('Timeout', mode)
+            failures.append(mode)
+    require(not failures, f'Failed release cases {failures}')
+    print('PASS release matrix only. Full implicit DM release remains unresolved.')
+
+
 if __name__ == '__main__':
     child = sys.argv[1:] == ["--implicit-dm"]
     prefix = "implicit-dm-" if child else "arrays-"
+    matrix = sys.argv[1:] == ["--release-matrix"]
+    case = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--release-case" else None
+    if matrix or case:
+        prefix = "release-" + (case if case in ("both", "first", "second") else "matrix") + "-"
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
     log = logs / datetime.now(timezone.utc).strftime(prefix + '%Y%m%dT%H%M%S.%fZ.log')
@@ -1096,6 +1132,13 @@ if __name__ == '__main__':
     with log.open('x', encoding='utf8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
+                if matrix:
+                    release_matrix()
+                    print("PASS release matrix only", file=sys.__stdout__)
+                    raise SystemExit(0)
+                if case:
+                    implicit_dm_rows(case)
+                    raise SystemExit(0)
                 if child:
                     implicit_dm_rows()
                     print("PASS implicit DM release")
@@ -1108,6 +1151,8 @@ if __name__ == '__main__':
                 print('PASS alpha.40')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.40')
+                print("FAIL release check" if matrix or case else "FAIL alpha.40")
+                if matrix:
+                    print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
     print('PASS alpha.40')

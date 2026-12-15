@@ -625,10 +625,23 @@ The failing module was not identified by the Python traceback.
 417004ed5ccc9068405a5cc02c20183f274ec94a35a06ccff77a65a3d4978f35  arrays-20261215T201525.774521Z.log
 a99e23e7e933db905c5f36d114a80901715d0d297b34ea1cd19a3a235f173092  install-20261215-231512-748.log
 
-## Alpha.40 shared descriptor release and header copy (Windows x64, pending)
+## Alpha.40 shared descriptor release and header copy (Windows x64, failed)
 
 Run test_windows_arrays.py. Require implicit release directly via the DLL,
 explicit detach via the Driver Manager, application header copy, the
 remaining regressions and implicit release via the Driver Manager in an
 isolated process. Both statements must fetch their third row into the
 original buffers. Preserve arrays and implicit-dm logs even on failure.
+
+Alpha.40 failed on Windows with verified DLL
+4f109e8c322026f373a2d5ab53f890285c1ec5d52b99ea77c014702e115ccc0e.
+Direct implicit release, explicit DM detach, header copy and the remaining
+main suite passed. In the isolated DM process, SQLGetStmtAttr for row
+array size on statement zero failed before SQLFetch after implicit free.
+The traceback does not identify the faulting module. Run --release-matrix
+against the same DLL for both, first-only and second-only detach. This
+focused comparison does not replace the default acceptance run.
+
+4ce876ffe95542cdca34799663b1202bb8d41163ca6ff472c507ee861208d5aa  arrays-20261215T202335.670893Z.log
+65ec4fdbe127b5d89aeabd89b11fcc236e547986a11fd5f911eca78540459cbc  implicit-dm-20261215T202335.935471Z.log
+cb970f34fd4ae80f51ba2d8b7bb4b9ae327e80ce9454d6594c0557ef08248200  install-20261215-232324-400.log
