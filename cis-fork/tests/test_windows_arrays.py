@@ -1037,6 +1037,7 @@ def direct_rows(path):
             self.direct = {'W': function('SQLExecDirectW', P, P, I)}
             self.fetch = function('SQLFetch', P)
             self.bind = function('SQLBindCol', P, U, S, P, L, P)
+            self.get = function('SQLGetData', P, U, S, P, L, C.POINTER(L))
 
     dll = C.WinDLL(str(path))
     api = Driver(dll)
