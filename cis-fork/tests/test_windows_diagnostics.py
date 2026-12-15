@@ -25,9 +25,12 @@ def require(ok, msg):
 
 
 class API:
-    def __init__(self, lib, mode, direct):
+    def __init__(self, lib, mode, direct, *, wide_peer=None, ansi_field_reports=None):
         self.mode, self.direct = mode, direct
         self.unit = 2 if mode == 'W' else 1
+        self.wide_peer = wide_peer
+        self.ansi_field_reports = ansi_field_reports
+        self.label = f'{mode} diagnostic'
 
         def fn(name, *args):
             f = getattr(lib, name)
@@ -132,6 +135,54 @@ class API:
             msg = self.decode(raw)
         return rc, msg, n.value
 
+    def check_message_field_lengths(self, typ, h, msg, length, null_field, short_field):
+        expected = length*self.unit
+        detail = (f'{self.label} handle={typ} SQL_DIAG_MESSAGE_TEXT: '
+                  f'NULL/0={null_field!r}, short={short_field!r}, '
+                  f'expected_bytes={expected}')
+        # Independently check return codes and actual short-buffer text
+        # before considering any length compatibility exception.
+        require(null_field[0] in (SQL_SUCCESS, SQL_INFO) and null_field[1] is None
+                and short_field[0] == SQL_INFO
+                and isinstance(short_field[1], str)
+                and msg.startswith(short_field[1]), detail)
+        if self.mode == 'A' and msg.isascii():
+            require(short_field[1] == msg[:2], f'{detail}; A short text mismatch')
+        if null_field[2] == short_field[2] == expected:
+            return
+        # Observed Windows DM ANSI -> W mapping defect: NULL/0 and
+        # truncated message fields leak the correct *wide* byte length to
+        # the ANSI caller. The NULL/0 query has returned SQL_INFO for DBC
+        # and SQL_SUCCESS for STMT; both are valid and checked above.
+        # A non-NULL truncated buffer MUST still return SQL_INFO.
+        # Never accept arbitrary lengths, bad text, errors or W failures.
+        def supported(result):
+            return result[2] in (expected, 2*expected)
+        require(not self.direct and self.mode == 'A'
+                and self.wide_peer is not None
+                and self.ansi_field_reports is not None
+                and msg.isascii() and expected > 2
+                and supported(null_field) and supported(short_field), detail)
+        peer = self.wide_peer
+        wfull = peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT)
+        wnull = peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
+        wshort = peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=3*peer.unit)
+        wbytes = peer.strlen(msg)*peer.unit
+        require(wbytes == 2*expected
+                and wfull == (SQL_SUCCESS, msg, wbytes)
+                and wnull[0] in (SQL_SUCCESS, SQL_INFO)
+                and wnull[1] is None and wnull[2] == wbytes
+                and wshort == (SQL_INFO, msg[:2], wbytes),
+                f'{detail}; same-handle W comparison failed: '
+                f'full={wfull!r}, NULL/0={wnull!r}, short={wshort!r}')
+        # The caller's ANSI buffer contents, terminator and guard bytes
+        # have already been tested by field(); the full ANSI field and
+        # SQLGetDiagRec remain strict. Only the length value is excepted.
+        detail += (f'; W full_bytes={wfull[2]}, W NULL_bytes={wnull[2]}, '
+                   f'W short={wshort!r}')
+        self.ansi_field_reports.append(detail)
+        print('DM ANSI FIELD-LENGTH XFAIL:', detail, flush=True)
+
     def fail_sql(self, st, name):
         require(self.exec(st, self.text(f'SELECT * FROM [{name}]'), -3) == SQL_ERROR,
                 'invalid SQL unexpectedly succeeded')
@@ -154,11 +205,9 @@ class API:
                     f'truncated record mismatch {short!r}')
         field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT)
         require(field == (SQL_SUCCESS, msg, length*self.unit), f'message field mismatch {field!r}')
-        field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
-        require(field[0] in (SQL_SUCCESS, SQL_INFO) and field[2] == length*self.unit, 'field length mismatch')
-        field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=3*self.unit)
-        require(field[0] == SQL_INFO and field[2] == length*self.unit and msg.startswith(field[1]),
-                f'truncated field mismatch {field!r}')
+        null_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
+        short_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=3*self.unit)
+        self.check_message_field_lengths(typ, h, msg, length, null_field, short_field)
         field = self.field(typ, h, SQL_DIAG_SQLSTATE)
         require(field == (SQL_SUCCESS, state, 5*self.unit), f'SQLSTATE field mismatch {field!r}')
         nv = I(-999)
@@ -182,6 +231,7 @@ class API:
 
 def run_group(api, version, path, run, user_dsn=None):
     label = ('DLL direct' if api.direct else 'Driver Manager')+f' ODBC{version} {api.mode}'
+    api.label = label
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(version), 0), 'set ODBC version')
         with api.handle(2, env) as dbc:
@@ -267,11 +317,20 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--expected-dll-sha256', required=True)
     ap.add_argument('--cis-dsn', help='Optional existing read-only CIS fixture DSN; never modified')
+    ap.add_argument('--allow-dm-ansi-field-length', action='store_true',
+                    help='Allow only the verified 2x byte-length discrepancy for '
+                         'DM SQLGetDiagFieldA NULL/0 or truncation with ASCII text; '
+                         'report every XFAIL. Strict by default.')
+    ap.add_argument('--dm-ansi-only', action='store_true',
+                    help='Only test Driver Manager ANSI in ODBC 2/3; still compare '
+                         'the W API on the same handle for any length discrepancy.')
     args = ap.parse_args()
     if os.name != 'nt' or C.sizeof(P) != 8:
         ap.error('Windows x64 Python required')
     if not str(Path.cwd()).isascii() or any(c in str(Path.cwd()) for c in ';{}'):
         ap.error('Run from an ASCII directory, e.g. C:\\333')
+    if args.dm_ansi_only and args.cis_dsn:
+        ap.error('--dm-ansi-only is a DSN-less focused run; omit --cis-dsn')
     if args.cis_dsn and (not args.cis_dsn.isascii() or any(c in args.cis_dsn for c in ';{}')):
         ap.error('Use a simple ASCII test DSN name')
     import winreg
@@ -282,7 +341,8 @@ def main():
     print('DLL SHA256:', digest, flush=True)
     require(digest.lower() == args.expected_dll_sha256.lower(), 'DLL hash mismatch')
     dm, direct = C.WinDLL('odbc32.dll'), C.WinDLL(str(dll))
-    passed, failed = [], []
+    passed, failed, ansi_field_reports = [], [], []
+    dm_w = API(dm, 'W', False)
 
     def run(label, f):
         try:
@@ -300,9 +360,13 @@ def main():
             db.executescript('CREATE TABLE Parts(id INTEGER); INSERT INTO Parts VALUES(42);')
             db.commit()
         before = hashlib.sha256(path.read_bytes()).hexdigest()
+        paths = ((dm, 'A', False),) if args.dm_ansi_only else (
+            (direct, 'W', True), (dm, 'A', False), (dm, 'W', False))
         for version in (2, 3):
-            for lib, mode, native in ((direct,'W',True), (dm,'A',False), (dm,'W',False)):
-                api = API(lib, mode, native)
+            for lib, mode, native in paths:
+                api = API(lib, mode, native,
+                          wide_peer=dm_w if mode == 'A' and not native else None,
+                          ansi_field_reports=ansi_field_reports if mode == 'A' and not native else None)
                 try:
                     run_group(api, version, path, run)
                 except Exception as exc:
@@ -323,8 +387,20 @@ def main():
                 require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'integrity')
                 require(db.execute('SELECT id FROM Parts').fetchall() == [(42,)], 'data')
         run('independent SQLite file integrity', verify)
+    return report_result(passed, failed, ansi_field_reports, args.allow_dm_ansi_field_length)
+
+
+def report_result(passed, failed, ansi_field_reports, allow_dm_ansi_field_length):
+    # The group summary is separate from the length-only conformance result.
     print(f'SUMMARY: {len(passed)} PASS, {len(failed)} FAIL', flush=True)
-    return bool(failed)
+    print(f'DM ANSI FIELD-LENGTH: {len(ansi_field_reports)} XFAIL (verified 2x deviations)', flush=True)
+    if ansi_field_reports:
+        if allow_dm_ansi_field_length:
+            print('CONFORMANCE: known ANSI field length XFAIL explicitly allowed; '
+                  'not a clean standards pass.', flush=True)
+        else:
+            print('CONFORMANCE: FAIL (ANSI field 2x byte length); strict exit status 1', flush=True)
+    return bool(failed or (ansi_field_reports and not allow_dm_ansi_field_length))
 
 
 if __name__ == '__main__':

@@ -30,6 +30,7 @@
 #endif
 
 #include "sqlite3odbc.h"
+#include <limits.h>
 
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
@@ -8507,90 +8508,175 @@ SQLCopyDesc(SQLHDESC source, SQLHDESC target)
     return SQL_ERROR;
 }
 
-#ifndef WINTERFACE
 /**
- * Translate SQL string.
- * @param stmt statement handle
- * @param sqlin input string
- * @param sqlinLen length of input string
- * @param sql output string
- * @param sqlMax max space in output string
- * @param sqlLen value return for length of output string
- * @result ODBC error code
+ * Translate SQL without preparing or executing it.
+ * The connection, not a statement, owns SQLNativeSql diagnostics.
+ * Work on a private, bounded input: fixupsql uses a writable copy.
  */
-
-SQLRETURN SQL_API
-SQLNativeSql(SQLHSTMT stmt, SQLCHAR *sqlin, SQLINTEGER sqlinLen,
-	     SQLCHAR *sql, SQLINTEGER sqlMax, SQLINTEGER *sqlLen)
+static SQLRETURN
+drvnativesql(SQLHDBC dbc, SQLPOINTER sqlin, SQLINTEGER sqlinLen,
+             SQLPOINTER sql, SQLINTEGER sqlMax, SQLINTEGER *sqlLen, int wide)
 {
-    int outLen = 0;
-    SQLRETURN ret = SQL_SUCCESS;
+    DBC *d = (DBC *) dbc;
+    SQLRETURN ret = SQL_ERROR;
+    size_t len, outlen, n;
+    char *converted = NULL, *translated = NULL, *errp = NULL;
+    char *text;
+    const void *out;
+    size_t unit = 1;
+#ifdef WINTERFACE
+    SQLWCHAR *wtext = NULL;
+#endif
 
-    HSTMT_API_LOCK(stmt);
-    if (sqlinLen == SQL_NTS) {
-	sqlinLen = strlen((char *) sqlin);
+    if (sqlLen) *sqlLen = 0;
+    if (!d->sqlite) {
+        setstatd(d, -1, "connection not open", "08003");
+        return SQL_ERROR;
     }
-    if (sql) {
-	if (sqlMax > 0) {
-	    strncpy((char *) sql, (char *) sqlin, sqlMax - 1);
-	    sqlin[sqlMax - 1] = '\0';
-	    outLen = min(sqlMax - 1, sqlinLen);
-	}
+    if (!sqlin) {
+        setstatd(d, -1, "invalid use of null pointer",
+                 (*d->ov3) ? "HY009" : "S1009");
+        return SQL_ERROR;
+    }
+    if ((sqlinLen < 0 && sqlinLen != SQL_NTS) || (sql && sqlMax < 0)) {
+badlen:
+        setstatd(d, -1, "invalid string or buffer length",
+                 (*d->ov3) ? "HY090" : "S1090");
+        goto done;
+    }
+#ifdef WINTERFACE
+    if (wide) {
+        SQLWCHAR *input = (SQLWCHAR *) sqlin;
+
+        len = 0;
+        if (sqlinLen == SQL_NTS) {
+            while (input[len]) ++len;
+        } else {
+            len = (size_t) sqlinLen;
+        }
+        /* uc_to_utf() allocates at most six bytes per input unit. */
+        if (len > (size_t) (INT_MAX - 1) / 6) goto badlen;
+        for (n = 0; n < len; ++n) {
+            if (!input[n]) goto badlen;
+        }
+        converted = uc_to_utf_c(input, (int) len);
+        if (!converted) goto nomem;
+        text = converted;
+        len = strlen(text);
+    } else
+#else
+    (void) wide;
+#endif
+    {
+        text = (char *) sqlin;
+        len = sqlinLen == SQL_NTS ? strlen(text) : (size_t) sqlinLen;
+        if (len > (size_t) (INT_MAX - 8) / 4) goto badlen;
+        if (memchr(text, 0, len)) goto badlen;
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(WINTERFACE)
+        if (d->oemcp && len) {
+            if (len > (size_t) (INT_MAX / 7 - 1)) goto badlen;
+            converted = wmb_to_utf_c(text, (int) len);
+            if (!converted) goto nomem;
+            text = converted;
+            len = strlen(text);
+        }
+#endif
+    }
+    /* fixupsql allocates four times the byte length, rounded up. */
+    if (len > (size_t) (INT_MAX - 8) / 4) goto badlen;
+    if (len) {
+        translated = fixupsql(text, (int) len, d->version >= 0x030805,
+                              NULL, NULL, &errp);
     } else {
-	outLen = sqlinLen;
+        translated = xmalloc(1);
+        if (translated) translated[0] = 0;
     }
-    if (sqlLen) {
-	*sqlLen = outLen;
+    if (!translated) {
+        if (errp) {
+            setstatd(d, -1, "%s", (*d->ov3) ? "HY000" : "S1000", errp);
+            goto done;
+        }
+        goto nomem;
     }
-    if (sql && outLen < sqlinLen) {
-	setstat((STMT *) stmt, -1, "data right truncated", "01004");
-	ret = SQL_SUCCESS_WITH_INFO;
+    if (d->ilike) replilike(translated);
+    out = translated;
+    outlen = strlen(translated);
+#ifdef WINTERFACE
+    if (wide) {
+        if (outlen > (size_t) (INT_MAX / sizeof (SQLWCHAR) - 1)) goto badlen;
+        wtext = uc_from_utf((SQLCHAR *) translated, (int) outlen);
+        if (!wtext) goto nomem;
+        unit = sizeof (SQLWCHAR);
+        out = wtext;
+        outlen = uc_strlen(wtext);
     }
-    HSTMT_UNLOCK(stmt);
+#endif
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(WINTERFACE)
+    if (d->oemcp && outlen) {
+        if (outlen > (size_t) (INT_MAX / 7 - 1)) goto badlen;
+        if (converted) xfree(converted);
+        converted = utf_to_wmb(translated, SQL_NTS);
+        if (!converted) goto nomem;
+        out = converted;
+        outlen = strlen(converted);
+    }
+#endif
+    if (outlen > INT_MAX) goto badlen;
+    if (sqlLen) *sqlLen = (SQLINTEGER) outlen;
+    ret = SQL_SUCCESS;
+    if (sql) {
+        n = sqlMax > 0 ? min(outlen, (size_t) sqlMax - 1) : 0;
+#ifdef WINTERFACE
+        if (wide && unit == 2 && n && n < outlen &&
+            wtext[n - 1] >= 0xd800 && wtext[n - 1] <= 0xdbff) {
+            --n; /* do not split a UTF-16 surrogate pair */
+        }
+#endif
+        if (sqlMax > 0) {
+            memcpy(sql, out, n * unit);
+            memset((char *) sql + n * unit, 0, unit);
+        }
+        if (n < outlen || !sqlMax) {
+            setstatd(d, -1, "data right truncated", "01004");
+            ret = SQL_SUCCESS_WITH_INFO;
+        }
+    }
+    goto done;
+nomem:
+    setstatd(d, -1, "out of memory", (*d->ov3) ? "HY001" : "S1001");
+done:
+#ifdef WINTERFACE
+    if (wtext) xfree(wtext);
+#endif
+    if (converted) xfree(converted);
+    if (translated) xfree(translated);
+    return ret;
+}
+
+#ifndef WINTERFACE
+SQLRETURN SQL_API
+SQLNativeSql(SQLHDBC dbc, SQLCHAR *sqlin, SQLINTEGER sqlinLen,
+             SQLCHAR *sql, SQLINTEGER sqlMax, SQLINTEGER *sqlLen)
+{
+    SQLRETURN ret;
+
+    HDBC_API_LOCK(dbc);
+    ret = drvnativesql(dbc, sqlin, sqlinLen, sql, sqlMax, sqlLen, 0);
+    HDBC_UNLOCK(dbc);
     return ret;
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Translate SQL string (UNICODE version).
- * @param stmt statement handle
- * @param sqlin input string
- * @param sqlinLen length of input string
- * @param sql output string
- * @param sqlMax max space in output string
- * @param sqlLen value return for length of output string
- * @result ODBC error code
- */
-
 SQLRETURN SQL_API
-SQLNativeSqlW(SQLHSTMT stmt, SQLWCHAR *sqlin, SQLINTEGER sqlinLen,
-	      SQLWCHAR *sql, SQLINTEGER sqlMax, SQLINTEGER *sqlLen)
+SQLNativeSqlW(SQLHDBC dbc, SQLWCHAR *sqlin, SQLINTEGER sqlinLen,
+              SQLWCHAR *sql, SQLINTEGER sqlMax, SQLINTEGER *sqlLen)
 {
-    int outLen = 0;
-    SQLRETURN ret = SQL_SUCCESS;
+    SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
-    if (sqlinLen == SQL_NTS) {
-	sqlinLen = uc_strlen(sqlin);
-    }
-    if (sql) {
-	if (sqlMax > 0) {
-	    uc_strncpy(sql, sqlin, sqlMax - 1);
-	    sqlin[sqlMax - 1] = 0;
-	    outLen = min(sqlMax  - 1, sqlinLen);
-	}
-    } else {
-	outLen = sqlinLen;
-    }
-    if (sqlLen) {
-	*sqlLen = outLen;
-    }
-    if (sql && outLen < sqlinLen) {
-	setstat((STMT *) stmt, -1, "data right truncated", "01004");
-	ret = SQL_SUCCESS_WITH_INFO;
-    }
-    HSTMT_UNLOCK(stmt);
+    HDBC_API_LOCK(dbc);
+    ret = drvnativesql(dbc, sqlin, sqlinLen, sql, sqlMax, sqlLen, 1);
+    HDBC_UNLOCK(dbc);
     return ret;
 }
 #endif

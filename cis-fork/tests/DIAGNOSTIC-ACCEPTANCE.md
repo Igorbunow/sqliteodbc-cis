@@ -112,3 +112,156 @@ data test, since it consumes truncation diagnostics repeatedly:
 
 Expected: 2 PASS, 0 FAIL. The prior alpha.8/9 fixtures and DSN configurations
 are unchanged. No full acceptance rerun is requested at this step.
+
+## Alpha.10 Windows ANSI length-only follow-up (0027, historical)
+
+Observed on the Windows x64 DLL with SHA-256
+`21924a296afe8413d7048b52a095fa7ea7ff456b3a1a3b43bc7e6ba5f0476af0`:
+25 groups passed (including the named DSN and independent integrity), two
+ANSI Driver Manager setup groups stopped at the same length-only
+SQLGetDiagFieldA(SQL_DIAG_MESSAGE_TEXT, NULL, 0) assertion. Both chunked-read
+groups passed. The original log does not include the returned length or
+return code. The exact cause is therefore not established.
+
+The DLL's direct W diagnostics passed. Microsoft specifies byte lengths for
+SQLGetDiagFieldW and conversion from ANSI calls to W calls for Unicode
+drivers (see the SQLGetDiagField reference above and
+https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/function-mapping-in-the-driver-manager).
+Do not change the W byte-length contract to make the A test pass.
+
+The follow-up changes only the acceptance test, not the DLL or its version.
+It logs the actual A return tuple and, for a successful A length-only query
+with an incorrect length and an ASCII message, verifies both W full and W
+NULL/0 results on the very same handle. The complete A record, complete A
+field, truncated A field and one-byte A field must still return correct
+contents/lengths, and subsequent isolation, repeatability and clearing
+checks must pass. All direct DLL and W checks remain strict. A failed W
+comparison, an A error return, or a non-NULL buffer defect remains a failure
+even in compatibility mode.
+
+Re-run with the already installed DLL; no rebuild, registry change or
+installer is needed:
+
+    py -3-64 -X utf8 test_windows_diagnostics.py --expected-dll-sha256 21924a296afe8413d7048b52a095fa7ea7ff456b3a1a3b43bc7e6ba5f0476af0 --cis-dsn CIS_TYPES > acceptance-diagnostics-recheck.log 2>&1
+
+Use the actual disposable DSN name, or omit --cis-dsn for the 25-group run.
+Strict mode exits with a failure status if there is any length-only
+deviation, even if all 33 functional groups pass. It reports these
+deviations separately so the remaining groups can execute. The original 0027
+`--allow-dm-ansi-null-length` flag is replaced by the narrower-value,
+two-buffer policy below (0028). It is no longer a current command.
+
+Local test of the acceptance policy (mock APIs, no Windows execution):
+
+    python3 cis-fork/tests/test_diagnostics_acceptance_policy.py
+
+## Alpha.10 Windows ANSI field length (0028, historical)
+
+The follow-up trace and Python acceptance log establish the exact observable
+discrepancy on the same installed DLL:
+
+| Call | Return | ANSI expected length | Actual |
+| --- | --- | --- | --- |
+| SQLGetDiagRecA, full message | SUCCESS | 47 | 47 |
+| SQLGetDiagFieldA, full message | SUCCESS | 47 | 47 |
+| SQLGetDiagFieldA, NULL / 0 | SUCCESS_WITH_INFO | 47 | 94 |
+| SQLGetDiagFieldA, 3-byte buffer | SUCCESS_WITH_INFO | 47 | 94 (text "In") |
+| SQLGetDiagFieldW, full message | SUCCESS | 94 (UTF-16 bytes) | 94 |
+| SQLGetDiagFieldW, NULL / 0 | SUCCESS_WITH_INFO via DM | 94 | 94 |
+| SQLGetDiagFieldW, 6-byte buffer | SUCCESS_WITH_INFO | 94 | 94 |
+
+The message is the intentional negative connection probe, "Invalid CatalogMode:
+use Auto, Standard or Main", not an invalid stored DSN. The trace contains
+Python calls, not a capture from the actual OrCAD process. Both ODBC 2 and 3
+produce the same signature. W returns its correct byte length; the ANSI
+result retains that W byte length on SQL_SUCCESS_WITH_INFO. The data and
+return status are correct in the observed A short-buffer call.
+
+This is strong evidence of incomplete length conversion on the Windows
+Driver Manager ANSI-to-Unicode path. It is not evidence of a faulty W driver
+length. Do not change SQLGetDiagFieldW, add an application-dependent length
+hack, or change DSN flags to mask it. The runtime DLL and VERSION are unchanged.
+
+The 0028 test permits only the observed 2x-length signature, only for a
+nonempty ASCII message, only for the DM A message-text field with NULL/0 or
+truncation, and originally only when the discrepant call returned
+SQL_SUCCESS_WITH_INFO. The NULL/0 return-code restriction was corrected in
+0029 below after observing the STMT path.
+It still checks complete ANSI message and length, exact ANSI short-buffer
+prefix, the NUL terminator and guard bytes, the W full/NULL/short values on
+the same handle, SQLSTATE, native code, repeated retrieval, and ordinary
+operation clearing. All other discrepancies fail. The full ANSI field and
+record paths remain strict. There is no special handling of arbitrary or
+non-ASCII lengths. An isolated matching deviation is recorded as XFAIL;
+without explicit opt-in, the conformance exit status is nonzero.
+
+The previous acceptance logs already cover direct W, DM W, both named
+DSN groups, and both chunked-read paths. Re-run only the eight missing DM
+ANSI functional groups (plus independent disposable-fixture integrity):
+
+    py -3-64 -X utf8 test_windows_diagnostics.py --dm-ansi-only --allow-dm-ansi-field-length --expected-dll-sha256 21924a296afe8413d7048b52a095fa7ea7ff456b3a1a3b43bc7e6ba5f0476af0 > acceptance-diagnostics-ansi.log 2>&1
+
+Expected: 9 PASS, 0 FAIL and a separate XFAIL count if the observed DM behavior
+persists. The count depends on which of the three diagnostic scenarios in each
+ODBC version exhibit the deviation (up to six). The exit status is successful
+only when all functional groups pass; the result is an explicitly accepted
+compatibility limitation, not full ODBC conformance. Omit the compatibility
+flag for strict standards testing. No DSN or DLL replacement is needed.
+
+## Alpha.10: statement-handle NULL length query (0029)
+
+The first focused ANSI run with 0028 reached both connection groups and
+both legacy SQLError groups: 5 PASS, 4 FAIL including the independent
+SQLite integrity check, and 2 confirmed DBC XFAILs. The four HSTMT
+functional group failures were triggered before the remaining checks by a
+too-restrictive test predicate, not by a newly observed data/handle defect.
+
+The new acceptance log and ODBC trace show the following same pattern in
+both ODBC 2 and ODBC 3 (all strings ASCII):
+
+| Diagnostic | ANSI bytes | A NULL/0 (rc, bytes) | A short buffer (rc, text, bytes) |
+| --- | --- | --- | --- |
+| Invalid CatalogMode (HDBC) | 47 | (INFO, 94) | (INFO, In, 94) |
+| Missing table (HSTMT) | 32 | (SUCCESS, 64) | (INFO, no, 64) |
+| Data right truncated (HSTMT) | 20 | (SUCCESS, 40) | (INFO, da, 40) |
+
+The trace shows W full/NULL/short lengths of 94, 64, and 40, respectively;
+the W NULL/0 return code also differs between DBC (INFO) and STMT
+(SUCCESS). A NULL destination is a length-only query: both success
+return codes are already accepted by the strict length check. 0029
+applies that same rule to the specific 2x length exception, while
+requiring SQL_SUCCESS_WITH_INFO for a non-NULL truncated buffer exactly
+as before. Exact ASCII prefix, full message and record lengths, same-handle
+W comparisons, guards, terminators, native code, SQLSTATE, repeatability,
+and clearing requirements are unchanged. Error returns, arbitrary lengths,
+and incorrect output are never excepted. The driver DLL is unchanged.
+
+The offline policy tests replay all six captured length combinations (three
+diagnostics in each of two ODBC versions) through the full check_record flow
+with mock APIs; other successful API results in these mocks are synthetic.
+The actual Windows acceptance remains required to validate the remaining
+isolation/clearing checks after the corrected classifier.
+
+Use the same focused command as above with the 0029 revision of the script.
+Expected is 9 functional PASS, 0 FAIL and 6 separately reported XFAILs if the
+same three discrepancies recur in both ODBC versions. Without
+--allow-dm-ansi-field-length the conformance exit remains nonzero.
+
+## Alpha.10 final acceptance
+
+Accepted for continued development after patch 0029. Exact Windows DLL SHA-256:
+`21924a296afe8413d7048b52a095fa7ea7ff456b3a1a3b43bc7e6ba5f0476af0`.
+The original run passed 25 groups (direct W, DM W, named DSN W, SQLite
+integrity). The focused ANSI follow-up passed all eight previously blocked
+functional groups plus independent SQLite integrity, with six verified 2x
+length XFAIL observations. Thus 33 distinct functional groups passed; the
+duplicate integrity check is counted once. The chunked CHAR/WCHAR tests
+also passed (2/2) on this DLL. The final trace shows the expected partial
+CHAR data (abc), SQLSTATE 01004, remaining data (defghij), and subsequent
+diagnostic clearing in both ODBC versions. No genuine FAIL remained in
+the final targeted group set. The Windows DM A message-field length
+compatibility exception is not a clean standards pass. These are Python
+runtime tests, not a new actual OrCAD-process acceptance. The DLL was
+not changed by 0027--0029; the repository test/docs patches record the
+measured behavior. A future release still requires its own exact-artifact
+acceptance.

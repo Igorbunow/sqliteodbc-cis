@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Build a focused native harness from the actual parser, conversion and
+SQLNativeSql source. Mock connection/locks, no ODBC manager or SQLite engine."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+SOURCE = Path(__file__).resolve().parents[2] / 'sqliteodbc-0.99991/sqlite3odbc.c'
+
+
+def function(source, name):
+    start = re.search(r'^static [^\n]+\n' + name + r'\(', source, re.M)
+    if not start:
+        raise RuntimeError(f'missing function: {name}')
+    return source[start.start():source.index('\n}\n', start.start()) + 3]
+
+
+PREAMBLE = r'''
+#include <assert.h>
+#include <ctype.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+typedef unsigned char SQLCHAR;
+typedef uint16_t SQLWCHAR;
+typedef int32_t SQLINTEGER;
+typedef int16_t SQLRETURN;
+typedef void *SQLHDBC, *SQLPOINTER;
+#define SQL_API
+#define SQL_NTS -3
+#define SQL_SUCCESS 0
+#define SQL_SUCCESS_WITH_INFO 1
+#define SQL_ERROR -1
+#define SQL_INVALID_HANDLE -2
+#define SQL_NULL_HDBC NULL
+#define min(a,b) ((a)<(b)?(a):(b))
+#define ISSPACE(c) isspace((unsigned char)(c))
+#define array_size(x) ((int)(sizeof(x)/sizeof((x)[0])))
+#define xmalloc(n) malloc(n)
+#define xfree(p) free(p)
+#define HDBC_LOCK(h) ((void)(h))
+#define HDBC_UNLOCK(h) ((void)(h))
+typedef struct {
+    void *sqlite;
+    int *ov3, version, ilike, naterr, diag_consumed;
+    char sqlstate[6];
+    SQLCHAR logmsg[1024];
+} DBC;
+'''
+
+TEST = r'''
+#ifdef WINTERFACE
+typedef SQLWCHAR Char;
+#define NATIVE SQLNativeSqlW
+#else
+typedef SQLCHAR Char;
+#define NATIVE SQLNativeSql
+#endif
+
+static void ascii(Char *dest, const char *src) {
+    while (*src) *dest++=(unsigned char)*src++;
+    *dest=0;
+}
+static int same(const Char *a, const char *b) {
+    while (*b) if (*a++!=(unsigned char)*b++) return 0;
+    return *a==0;
+}
+static void translate(DBC *d, const char *input, const char *expected) {
+    Char in[512], saved[512], out[512];
+    SQLINTEGER n=-1;
+    memset(in,0,sizeof in);
+    ascii(in,input); memcpy(saved,in,sizeof in);
+    memset(out,0xa5,sizeof out);
+    assert(NATIVE(d,in,SQL_NTS,NULL,0,&n)==SQL_SUCCESS);
+    assert(n==(SQLINTEGER)strlen(expected));
+    assert(NATIVE(d,in,SQL_NTS,out,512,&n)==SQL_SUCCESS);
+    assert(n==(SQLINTEGER)strlen(expected) && same(out,expected));
+    assert(!memcmp(in,saved,sizeof in));
+    assert(!d->logmsg[0]);
+}
+int main(void) {
+    int ov3=1;
+    DBC d={0};
+    Char out[128], in[128], saved[128], exact[8]={'S','E','L','E','C','T',' ','1'};
+    SQLINTEGER n=-1;
+    d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
+    translate(&d,"SELECT 1","SELECT 1");
+    translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {d '2026-12-14'}","SELECT '2026-12-14'");
+    translate(&d,"SELECT 'a%b' LIKE 'a!%b' {escape '!'}",
+                  "SELECT 'a%b' LIKE 'a!%b'  ESCAPE '!'");
+    translate(&d,"SELECT '{escape ''!''}'","SELECT '{escape ''!''}'");
+    translate(&d,"SELECT 1 /* {escape '!'} ? ; */","SELECT 1 /* {escape '!'} ? ; */");
+    translate(&d,"SELECT ?","SELECT ?");
+    translate(&d,"","");
+    translate(&d,"SELECT 'a' ILIKE 'A'","SELECT 'a' ILIKE 'A'");
+    d.ilike=1;
+    translate(&d,"SELECT 'a' ILIKE 'A'","SELECT 'a' LIKE 'A'");
+    d.ilike=0;
+
+    memset(out,0xa5,sizeof out);
+    assert(NATIVE(&d,exact,8,out,128,&n)==SQL_SUCCESS && n==8 && same(out,"SELECT 1"));
+    memset(in,0,sizeof in); ascii(in,"SELECT 123");
+    memcpy(saved,in,sizeof in);
+    memset(out,0xa5,sizeof out);
+    assert(NATIVE(&d,in,SQL_NTS,out,4,&n)==SQL_SUCCESS_WITH_INFO);
+    assert(n==10 && same(out,"SEL") && out[4]==(Char)(sizeof(Char)==1?0xa5:0xa5a5));
+    assert(!memcmp(in,saved,sizeof in) && !strcmp(d.sqlstate,"01004"));
+    assert(NATIVE(&d,in,SQL_NTS,out,0,&n)==SQL_SUCCESS_WITH_INFO && n==10);
+    assert(NATIVE(&d,in,SQL_NTS,out,1,&n)==SQL_SUCCESS_WITH_INFO && n==10 && out[0]==0);
+    assert(NATIVE(&d,in,SQL_NTS,NULL,0,&n)==SQL_SUCCESS && n==10 && !d.logmsg[0]);
+    assert(NATIVE(&d,in,SQL_NTS,out,128,NULL)==SQL_SUCCESS && same(out,"SELECT 123"));
+    assert(NATIVE(&d,in,-2,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY090"));
+    assert(NATIVE(&d,in,SQL_NTS,out,-1,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY090"));
+    assert(NATIVE(&d,NULL,SQL_NTS,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY009"));
+    assert(NATIVE(&d,in,SQL_NTS,NULL,-1,&n)==SQL_SUCCESS && n==10);
+    ascii(in,"SELECT 'a' LIKE 'a' {escape !}");
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY000"));
+    ascii(in,"SELECT 1");
+    assert(NATIVE(&d,in,9,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY090"));
+    ov3=0; assert(NATIVE(&d,in,-2,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"S1090"));
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_SUCCESS && !d.logmsg[0]);
+    d.sqlite=NULL;
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"08003"));
+    assert(NATIVE(NULL,in,SQL_NTS,out,128,&n)==SQL_INVALID_HANDLE);
+    d.sqlite=&d;
+#ifdef WINTERFACE
+    {   /* UTF-16 input with Cyrillic and a supplementary character. */
+        SQLWCHAR w[]={'S','E','L','E','C','T',' ','\'',0x401,0xd83d,0xde42,'\'',0};
+        assert(NATIVE(&d,w,SQL_NTS,out,128,&n)==SQL_SUCCESS && n==12);
+        assert(!memcmp(w,out,sizeof w));
+        assert(NATIVE(&d,w,12,out,11,&n)==SQL_SUCCESS_WITH_INFO && n==12);
+        assert(out[8]==0x401 && out[9]==0);  /* no half-surrogate */
+    }
+#endif
+    puts("PASS: SQLNativeSql translation, input preservation, lengths, guards and DBC diagnostics");
+    return 0;
+}
+'''
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--sanitize', action='store_true')
+    args = ap.parse_args()
+    src = SOURCE.read_text()
+    locks = src[src.index('#define HDBC_API_LOCK'):src.index(
+        '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
+    routines = '\n'.join(function(src,n) for n in
+                         ('freep','setstatd','checkddl','fixupsql','replilike'))
+    wide = '\n'.join(function(src,n) for n in
+                     ('uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf','uc_to_utf_c'))
+    a = src.index('/**\n * Translate SQL without preparing or executing it.')
+    api = src[a:src.index('/**\n * Columns for result set of SQLProcedures()',a)]
+    with tempfile.TemporaryDirectory() as tmp:
+        for w in (False,True):
+            c = Path(tmp)/'harness.c'
+            exe = Path(tmp)/'harness'
+            c.write_text(PREAMBLE+locks+routines+'\n'+(wide if w else '')+'\n'+api+TEST)
+            cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-g']
+            if w: cmd += ['-DWINTERFACE']
+            if args.sanitize: cmd += ['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']
+            subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)
+            subprocess.run([str(exe)],check=True)
+    print('SUMMARY: both native SQLNativeSql configurations PASS')
+
+
+if __name__=='__main__':
+    main()
