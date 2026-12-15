@@ -11126,6 +11126,7 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_NOSCAN:
 	return drvsetstmtnoscan(s, (SQLULEN) uval);
     case SQL_ATTR_CURSOR_TYPE:
+        if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_cursor_option;
 	if (val == (SQLPOINTER) SQL_CURSOR_FORWARD_ONLY) {
 	    s->curtype = SQL_CURSOR_FORWARD_ONLY;
 	} else {
@@ -11137,6 +11138,11 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	}
 	return SQL_SUCCESS;
     case SQL_ATTR_CURSOR_SCROLLABLE:
+        if (uval != SQL_NONSCROLLABLE && uval != SQL_SCROLLABLE) {
+invalid_cursor_option:
+            setstat(s, -1, "invalid cursor option", (*s->ov3) ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
 	if (val == (SQLPOINTER) SQL_NONSCROLLABLE) {
 	    s->curtype = SQL_CURSOR_FORWARD_ONLY;
 	} else {
@@ -11151,7 +11157,8 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	}
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY) goto e01s02;
+        if (uval == SQL_CONCUR_ROWVER || uval == SQL_CONCUR_VALUES) goto e01s02;
+        if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY) goto invalid_cursor_option;
         s->cursor_readonly = uval == SQL_CONCUR_READ_ONLY;
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
@@ -11169,7 +11176,7 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_RETRIEVE_DATA:
 	if (val != (SQLPOINTER) SQL_RD_ON &&
 	    val != (SQLPOINTER) SQL_RD_OFF) {
-	    goto e01s02;
+	    goto invalid_cursor_option;
 	}
 	s->retr_data = uval;
 	return SQL_SUCCESS;
@@ -11236,7 +11243,7 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	if (val != (SQLPOINTER) SQL_UB_OFF &&
 	    val != (SQLPOINTER) SQL_UB_ON &&
 	    val != (SQLPOINTER) SQL_UB_VARIABLE) {
-	    goto e01s02;
+	    goto invalid_cursor_option;
 	}
 	if (*s->ov3 && val == (SQLPOINTER) SQL_UB_VARIABLE) {
 	    s->bkmrk = SQL_UB_VARIABLE;
@@ -11423,41 +11430,17 @@ static SQLRETURN
 drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 {
     STMT *s = (STMT *) stmt;
-    SQLUINTEGER param = (SQLUINTEGER) value;
 
     switch (opt) {
     case SQL_NOSCAN:
 	return drvsetstmtnoscan(s, value);
     case SQL_CURSOR_TYPE:
-	if (param == SQL_CURSOR_FORWARD_ONLY) {
-	    s->curtype = param;
-	} else {
-	    s->curtype = SQL_CURSOR_STATIC;
-	}
-	if (param != SQL_CURSOR_FORWARD_ONLY &&
-	    param != SQL_CURSOR_STATIC) {
-	    goto e01s02;
-	}
-	return SQL_SUCCESS;
     case SQL_ASYNC_ENABLE:
-	if (param != SQL_ASYNC_ENABLE_OFF) {
-	    goto e01s02;
-	}
-	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	if (param != SQL_CONCUR_LOCK && param != SQL_CONCUR_READ_ONLY) goto e01s02;
-        s->cursor_readonly = param == SQL_CONCUR_READ_ONLY;
-	return SQL_SUCCESS;
+    case SQL_RETRIEVE_DATA:
+        return drvsetstmtattr(stmt, opt, (SQLPOINTER) value, 0);
     case SQL_QUERY_TIMEOUT:
         return set_query_timeout(s, value);
-    case SQL_RETRIEVE_DATA:
-	if (param != SQL_RD_ON && param != SQL_RD_OFF) {
-    e01s02:
-	    setstat(s, -1, "option value changed", "01S02");
-	    return SQL_SUCCESS_WITH_INFO;
-	}
-	s->retr_data = (int) param;
-	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
         return legacy_rowset(s, value);
     case SQL_BIND_TYPE:
@@ -13720,9 +13703,14 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*((SQLINTEGER *) val) = d->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
 	*buflen = sizeof (SQLINTEGER);
 	break;
+    case SQL_ATTR_CURSOR_SCROLLABLE:
+        *((SQLINTEGER *) val) = d->curtype == SQL_CURSOR_FORWARD_ONLY ?
+            SQL_NONSCROLLABLE : SQL_SCROLLABLE;
+        *buflen = sizeof(SQLINTEGER);
+        break;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-	*((SQLINTEGER *) val) = SQL_UNSPECIFIED;
+	*((SQLINTEGER *) val) = d->insensitive ? SQL_INSENSITIVE : SQL_UNSPECIFIED;
 	*buflen = sizeof (SQLINTEGER);
 	break;
 #endif
@@ -13901,6 +13889,19 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         if (d->query_timeout == (SQLULEN) val) return SQL_SUCCESS;
         d->query_timeout = (SQLUINTEGER) -1;
         goto adjusted_default;
+    case SQL_ATTR_CURSOR_SCROLLABLE:
+        if ((SQLULEN) val != SQL_NONSCROLLABLE && (SQLULEN) val != SQL_SCROLLABLE)
+            goto invalid_default;
+        d->curtype = val ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
+        return SQL_SUCCESS;
+#ifdef SQL_ATTR_CURSOR_SENSITIVITY
+    case SQL_ATTR_CURSOR_SENSITIVITY:
+        if ((SQLULEN) val == SQL_SENSITIVE) goto adjusted_default;
+        if ((SQLULEN) val != SQL_UNSPECIFIED && (SQLULEN) val != SQL_INSENSITIVE)
+            goto invalid_default;
+        d->insensitive = (SQLULEN) val == SQL_INSENSITIVE;
+        return SQL_SUCCESS;
+#endif
     case SQL_ATTR_CURSOR_TYPE:
         if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_default;
         d->curtype = val ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
@@ -15131,7 +15132,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
-    s->insensitive = 0;
+    s->insensitive = d->insensitive;
     s->forward_first = 0;
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;

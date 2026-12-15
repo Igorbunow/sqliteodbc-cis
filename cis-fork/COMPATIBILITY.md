@@ -578,3 +578,18 @@ bookmark cannot update or delete a replacement in this result.
 Reexecute to see replacements or rows restored by rollback. A delete
 and reinsertion between observations remain indistinguishable from an
 update when the key is identical. Independent cursors have separate caches.
+
+## Alpha.55 scroll and snapshot defaults
+
+After connecting, driver-level SQL_ATTR_CURSOR_SCROLLABLE selects static
+or forward-only cursors for future statements. SQL_ATTR_CURSOR_SENSITIVITY
+accepts SQL_INSENSITIVE for a fixed snapshot or SQL_UNSPECIFIED for normal
+behavior. SQL_SENSITIVE returns 01S02 and keeps the current setting.
+Existing statements retain their settings. These connection defaults are
+driver extensions. Driver Managers may intercept them. For portable use,
+set both attributes on each statement before execution.
+
+Legacy statement options now validate cursor type, concurrency and data
+retrieval at full pointer width. Invalid cursor modes report HY024 in
+ODBC 3 without changing the selected mode. Dynamic and keyset requests
+still select static cursors with a warning.

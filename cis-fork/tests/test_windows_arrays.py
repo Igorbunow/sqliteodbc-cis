@@ -1056,6 +1056,57 @@ def cursor_state(api, dbc, dll, step):
         require(setopt(st, 12, 1) == 0 and option(st, 12, C.byref(value)) == 0
                 and value.value == 1, 'Legacy statement bookmarks')
     print('PASS cursor defaults, StepAPI', step)
+    def connection_value(key, expected):
+        value, width = I(-1), I()
+        require(getdbc(dbc, key, C.byref(value), 4, C.byref(width)) == 0 and
+                width.value == 4 and value.value == expected, f'Connection option {key}')
+
+    initial_scroll = int(saved[6] != 0)
+    connection_value(-1, initial_scroll)
+    connection_value(-2, 0)
+    with api.handle(3, dbc) as st:
+        require(setdbc(dbc, -1, 1, 0) == 0 and setdbc(dbc, -2, 1, 0) == 0,
+                'Set scrollable snapshot defaults')
+        read(-1, initial_scroll)
+        read(-2, 0)
+        for key in (-1, -2):
+            require(setdbc(dbc, key, 99, 0) == -1, 'Invalid connection mode')
+            connection_value(key, 1)
+        require(setdbc(dbc, -2, 2, 0) == 1, 'Sensitive cursor must warn')
+        connection_value(-2, 1)
+    with api.handle(3, dbc) as st, api.handle(3, dbc) as writer:
+        require(setdbc(dbc, -1, 0, 0) == 0 and setdbc(dbc, -2, 0, 0) == 0,
+                'Clear connection snapshot')
+        connection_value(6, 0)
+        read(6, 3)
+        read(-1, 1)
+        read(-2, 1)
+        api.exec(writer, 'CREATE TEMP TABLE snap55(id INTEGER PRIMARY KEY, v INTEGER)')
+        api.exec(writer, 'INSERT INTO snap55 VALUES(1,11),(2,22)')
+        api.exec(st, 'SELECT v,id FROM snap55 ORDER BY id')
+        api.exec(writer, 'UPDATE snap55 SET v=99')
+        api.ok(scroll(st, 3, 0), 3, st, 'Inherited last row')
+        api.ok(position(st, 1, 1, 0), 3, st, 'Refresh inherited snapshot')
+        val, n = I(), L()
+        require(api.get(st, 1, 4, C.byref(val), 4, C.byref(n)) == 0 and val.value == 22,
+                'Inherited snapshot changed')
+    with api.handle(3, dbc) as st:
+        read(-1, 0)
+        read(-2, 0)
+        for key in (-1, -2, 6, 7, 11, 12):
+            require(put(st, key, 99, 0) == -1, f'Invalid statement mode {key}')
+        for key in (6, 7, 11, 12):
+            require(setopt(st, key, (1 << 32) + 1) == -1, f'Truncated option {key}')
+        read(6, 0)
+        read(7, 2)
+        read(11, 1)
+        read(-2, 0)
+        require(setopt(st, 6, 2) == 1, 'Dynamic fallback')
+        read(-1, 1)
+        require(put(st, -1, 0, 0) == 0, 'Forward override')
+        read(6, 0)
+    require(setdbc(dbc, 6, saved[6], 0) == 0, 'Restore initial cursor')
+    print('PASS scroll and snapshot defaults, StepAPI', step)
 
     class Record(C.Structure):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
@@ -1805,7 +1856,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.54 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.55 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1813,11 +1864,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.54')
+                print('PASS alpha.55')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.54")
+                print("FAIL release check" if matrix or case else "FAIL alpha.55")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.54')
+    print('PASS alpha.55')

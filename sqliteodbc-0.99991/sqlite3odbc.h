@@ -122,6 +122,7 @@ typedef struct dbc {
     int timeout;		/**< Lock timeout value */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
+    int insensitive;            /**< Snapshot default for new statements */
     SQLULEN legacy_size, bind_type, parm_bind_type; /**< New statement array defaults */
     sqlite3_int64 t0;			/**< Start time for SQLITE busy handler */
     struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */

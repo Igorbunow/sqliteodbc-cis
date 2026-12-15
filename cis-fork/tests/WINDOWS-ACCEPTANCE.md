@@ -889,8 +889,22 @@ f9756a00690af04065b1200153ec6229cd5f90d30f575f80d4c75a6e297615c0  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T224851.329185Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T224851.513789Z.log
 
-## Alpha.54 deleted cursor rows (Windows x64, pending)
+## Alpha.54 deleted cursor rows (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS deleted slot
-and reused key for StepAPI 0 and 1, deleted bookmark rejection for both
-binding layouts and all alpha.53 regressions.
+Source f3a2c272d9979f9c945d6eda6494984c69eb723e. Installed and tested DLL
+adbeb9852be8a390d5fce8a4a1af40fd0fd4898043d87f2a608000fcfdbd0006.
+Deleted slots and reused keys passed for StepAPI 0 and 1. Stale bookmarks
+were rejected for both binding layouts. All three explicit detach cases
+exited 0. Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+0ddac0043f9cc6a99f23238cfc7f33dfc8b2befb3abd8addfa61a90d73ce7341  arrays-20261215T225543.386316Z.log
+abb71ffd8f838ede0a78fa443c1871daace2f7942e9a4b45a168e8fcddf7a273  check-20261216-015543-033.log
+f614142f6e268acfb134cbfe0cbd27b1dee154d9bd28d220268984adc8ebd655  install-20261216-015531-504.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T225543.698931Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T225543.900231Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T225544.087283Z.log
+
+## Alpha.55 scroll and snapshot defaults (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS scroll and
+snapshot defaults for StepAPI 0 and 1 and all alpha.54 regressions.
