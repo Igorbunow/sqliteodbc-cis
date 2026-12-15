@@ -131,6 +131,7 @@ def deferred(api, dbc, rowwise):
             print('Deferred execute', rc, 'position', processed.value)
             require(rc == 99 and processed.value == positions[0], 'SQLExecute position')
             for position in positions:
+                token = P()
                 rc = request(stmt, C.byref(token))
                 print('Deferred request', rc, 'position', processed.value)
                 require(rc == 99 and processed.value == position, 'SQLParamData position')
@@ -222,6 +223,25 @@ def binary_lengths(api, dbc):
             api.value(dbc, "SELECT count(*) FROM sized WHERE hex(payload)='0001FF0041'",
                       str(rows).encode())
             print('PASS declared 5 received', size, 'rows', rows)
+
+
+        setter = dm.SQLSetStmtAttrW
+        setter.argtypes, setter.restype = [P, I, P, I], S
+        sizes, markers = (L * 2)(-105, -105), (I * 2)()
+        api.ok(setter(stmt, SIZE, 2, 0), 3, stmt, 'Two binary sets')
+        api.ok(api.param(stmt, 1, 1, -2, -4, 100, 0, markers, 0, sizes),
+               3, stmt, 'Bind binary array')
+        require(api.execute(stmt) == 99, 'Expected binary array request')
+        for index in range(2):
+            token = P()
+            require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(markers),
+                    'Missing binary array token')
+            api.ok(put(stmt, C.byref(data, index), 5), 3, stmt, 'Put binary set')
+        api.ok(request(stmt, C.byref(token)), 3, stmt, 'Finish both binary sets')
+        api.value(dbc, 'SELECT group_concat(hex(payload)) FROM '
+                  '(SELECT payload FROM sized ORDER BY rowid DESC LIMIT 2)',
+                  b'01FF004142,0001FF0041')
+        print('PASS consecutive binary sets')
 
 
 def checks(reg, key, api, dbc, name):

@@ -410,4 +410,5 @@ Log SHA-256 values
 Run test_windows_arrays.py. With five declared bytes, send 4, 5, 6 and
 5 bytes. Expect 22026 on completion, success, 22001 during transfer and
 success respectively. Verify exact contents and row counts 0, 1, 1, 2
-on the same statement, followed by both binding layouts.
+on the same statement. Check two consecutive BLOB tokens and values,
+then both binding layouts.

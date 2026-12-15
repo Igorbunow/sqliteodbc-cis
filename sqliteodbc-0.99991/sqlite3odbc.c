@@ -6269,6 +6269,17 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     }
     operation_begin(s);
     ret = operation_end(s, drvexecute(stmt, 0));
+    /* A subsequent set can request data during this same SQLParamData.
+     * Publish its token now and advance past it on the next call. */
+    if (ret == SQL_NEED_DATA) {
+        for (i = 0; i < s->nparams; ++i) {
+            if (s->bindparms[i].need > 0) {
+                *pind = s->bindparms[i].param0;
+                s->pdcount = i;
+                break;
+            }
+        }
+    }
 done:
     HSTMT_UNLOCK(stmt);
     return ret;
