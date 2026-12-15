@@ -101,7 +101,7 @@ static struct dl_sqlite3_funcs {
     void (*free_table)(char **p0);
     int (*get_table)(sqlite3 *p0, const char *p1, char ***p2,
 		     int *p3, int *p4, char **p5);
-    void (*interrupt)(sqlite3 *p0);
+    void (*progress_handler)(sqlite3 *, int, int (*)(void *), void *);
     int (*key)(sqlite3 *p0, const void *p1, int p2);
     sqlite_int64 (*last_insert_rowid)(sqlite3 *p0);
     const char * (*libversion)(void);
@@ -172,7 +172,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_free		      dls_funcs.free
 #define sqlite3_free_table	      dls_funcs.free_table
 #define sqlite3_get_table	      dls_funcs.get_table
-#define sqlite3_interrupt	      dls_funcs.interrupt
+#define sqlite3_progress_handler      dls_funcs.progress_handler
 #define sqlite3_key		      dls_funcs.key
 #define sqlite3_last_insert_rowid     dls_funcs.last_insert_rowid
 #define sqlite3_libversion	      dls_funcs.libversion
@@ -2052,6 +2052,63 @@ nomatch:
     return 0;
 }
 
+/* SQLCancel must not wait for the connection lock held by the worker.
+ * Only the worker touches SQLite and writes diagnostics. */
+enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED };
+
+#if defined(_WIN32) || defined(_WIN64)
+#define op_swap(s, value) InterlockedExchange(&(s)->operation, (value))
+#define op_request(s, from, to) InterlockedCompareExchange(&(s)->operation, (to), (from))
+#define op_load(s) op_request(s, OP_IDLE, OP_IDLE)
+#else
+#define op_swap(s, value) __atomic_exchange_n(&(s)->operation, (value), __ATOMIC_SEQ_CST)
+#define op_request(s, from, to) __sync_val_compare_and_swap(&(s)->operation, (from), (to))
+#define op_load(s) __atomic_load_n(&(s)->operation, __ATOMIC_SEQ_CST)
+#endif
+
+static int
+operation_progress(void *arg)
+{
+    STMT *s = (STMT *) arg;
+
+    if (s && op_load(s) == OP_CANCEL) {
+        s->cancel_seen = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static void
+operation_begin(STMT *s)
+{
+    DBC *d = (DBC *) s->dbc;
+
+    if (d && d->sqlite) {
+        s->cancel_seen = 0;
+        d->active_stmt = s;
+        op_swap(s, OP_RUNNING);
+        sqlite3_progress_handler(d->sqlite, 1000, operation_progress, s);
+    }
+}
+
+static SQLRETURN
+operation_end(STMT *s, SQLRETURN result)
+{
+    DBC *d = (DBC *) s->dbc;
+
+    if (d && d->active_stmt == s) {
+        sqlite3_progress_handler(d->sqlite, 0, NULL, NULL);
+        d->active_stmt = NULL;
+        op_swap(s, result == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
+        /* A late request cannot turn a completed write into a failure. */
+        if (s->cancel_seen && result == SQL_ERROR) {
+            setstat(s, SQLITE_INTERRUPT, "operation canceled",
+                    *s->ov3 ? "HY008" : "S1008");
+        }
+    }
+    return result;
+}
+
 /**
  * Busy callback for SQLite.
  * @param udata user data, pointer to DBC
@@ -2072,8 +2129,7 @@ busy_handler(void *udata, int count)
 #endif
 #endif
 
-    if (d->busyint) {
-	d->busyint = 0;
+    if (operation_progress(d->active_stmt)) {
 	return ret;
     }
     if (d->timeout <= 0) {
@@ -4998,9 +5054,6 @@ s3stmt_end(STMT *s)
 	return;
     }
     d = (DBC *) s->dbc;
-    if (d) {
-	d->busyint = 0;
-    }
     if (!s->s3stmt_noreset) {
 	dbtraceapi(d, "sqlite3_reset", 0);
 	sqlite3_reset(s->s3stmt);
@@ -5022,9 +5075,6 @@ s3stmt_end_if(STMT *s)
 {
     DBC *d = (DBC *) s->dbc;
 
-    if (d) {
-	d->busyint = 0;
-    }
     if (d && d->cur_s3stmt == s) {
 	s3stmt_end(s);
     }
@@ -5453,6 +5503,11 @@ SQLPutData(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    if (op_load((STMT *) stmt) == OP_ABORTED) {
+        setstat((STMT *) stmt, -1, "data request canceled", "HY010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     ret = drvputdata(stmt, data, len);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -6041,6 +6096,11 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     BINDPARM *p;
 
     HSTMT_API_LOCK(stmt);
+    if (op_load((STMT *) stmt) == OP_ABORTED) {
+        setstat((STMT *) stmt, -1, "data request canceled", "HY010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -6068,7 +6128,8 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	    goto done;
 	}
     }
-    ret = drvexecute(stmt, 0);
+    operation_begin(s);
+    ret = operation_end(s, drvexecute(stmt, 0));
 done:
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13944,24 +14005,32 @@ SQLFreeStmt(SQLHSTMT stmt, SQLUSMALLINT opt)
 SQLRETURN SQL_API
 SQLCancel(SQLHSTMT stmt)
 {
-    if (stmt != SQL_NULL_HSTMT) {
-	DBC *d = (DBC *) ((STMT *) stmt)->dbc;
+    STMT *s = (STMT *) stmt;
+    long state;
+
+    if (!s || !s->dbc || ((DBC *) s->dbc)->magic != DBC_MAGIC) {
+        return SQL_INVALID_HANDLE;
+    }
+    state = op_request(s, OP_RUNNING, OP_CANCEL);
+    if (state == OP_NEED_DATA) {
+        op_request(s, OP_NEED_DATA, OP_ABORTED);
+    } else if (state == OP_IDLE && !*s->ov3) {
 #if defined(_WIN32) || defined(_WIN64)
-	/* interrupt when other thread owns critical section */
-	if (d->magic == DBC_MAGIC && d->owner != GetCurrentThreadId() &&
-	    d->owner != 0) {
-	    d->busyint = 1;
-	    sqlite3_interrupt(d->sqlite);
-	    return SQL_SUCCESS;
-	}
+        DBC *d = (DBC *) s->dbc;
+        SQLRETURN rc;
+
+        /* Legacy close must not wait behind another statement. */
+        if (!TryEnterCriticalSection(&d->cs)) {
+            return SQL_SUCCESS;
+        }
+        rc = drvfreestmt(stmt, SQL_CLOSE);
+        LeaveCriticalSection(&d->cs);
+        return rc;
 #else
-	if (d->magic == DBC_MAGIC) {
-	    d->busyint = 1;
-	    sqlite3_interrupt(d->sqlite);
-	}
+        return drvfreestmt(stmt, SQL_CLOSE);
 #endif
     }
-    return drvfreestmt(stmt, SQL_CLOSE);
+    return SQL_SUCCESS;
 }
 
 /**
@@ -17388,7 +17457,9 @@ SQLFetch(SQLHSTMT stmt)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -17407,7 +17478,9 @@ SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     ret = drvfetchscroll(stmt, orient, offset);
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -17432,6 +17505,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     SQLINTEGER *bkmrkptr;
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -17451,6 +17525,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     if (rowcount) {
 	*rowcount = s->row_count0;
     }
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -19390,6 +19465,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 #endif
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprepare(stmt, query, queryLen);
@@ -19409,6 +19485,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 done:
     ;
 #endif
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -19430,6 +19507,7 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
     char *q = uc_to_utf_c(query, queryLen);
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     if (!q) {
 	ret = nomem((STMT *) stmt);
 	goto done;
@@ -19437,6 +19515,7 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
     ret = drvprepare(stmt, (SQLCHAR *) q, SQL_NTS);
     uc_free(q);
 done:
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -19454,7 +19533,9 @@ SQLExecute(SQLHSTMT stmt)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     ret = drvexecute(stmt, 1);
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -19477,6 +19558,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 #endif
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprepare(stmt, query, queryLen);
@@ -19502,6 +19584,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 done:
     ;
 #endif
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -19523,6 +19606,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
     char *q = uc_to_utf_c(query, queryLen);
 
     HSTMT_API_LOCK(stmt);
+    operation_begin((STMT *) stmt);
     if (!q) {
 	ret = nomem((STMT *) stmt);
 	goto done;
@@ -19533,6 +19617,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 	ret = drvexecute(stmt, 1);
     }
 done:
+    ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -21983,7 +22068,7 @@ static struct {
     DLS_ENT(free, free),
     DLS_ENT(free_table, dls_void),
     DLS_ENT(get_table, dls_error),
-    DLS_ENT(interrupt, dls_void),
+    DLS_ENT(progress_handler, dls_void),
     DLS_ENT(key, dls_error),
     DLS_ENT(last_insert_rowid, dls_0LL),
     DLS_ENT(libversion, dls_empty),

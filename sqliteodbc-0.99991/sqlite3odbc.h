@@ -119,7 +119,7 @@ typedef struct dbc {
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
     long t0;			/**< Start time for SQLITE busy handler */
-    int busyint;		/**< Interrupt busy handler from SQLCancel() */
+    struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
     int ov3val;			/**< True for SQL_OV_ODBC3 */
     int autocommit;		/**< Auto commit state */
@@ -235,6 +235,8 @@ typedef struct {
  */
 
 typedef struct stmt {
+    volatile long operation;    /**< Atomic synchronous operation state */
+    int cancel_seen;            /**< Worker observed a cancellation request */
     struct stmt *next;		/**< Linkage for STMT list in DBC */
     HDBC dbc;			/**< Pointer to DBC */
     SQLCHAR cursorname[32];	/**< Cursor name */

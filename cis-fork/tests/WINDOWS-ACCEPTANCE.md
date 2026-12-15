@@ -298,3 +298,11 @@ expression index refusal. OrCAD application filtering is a separate test.
 
 Log unicode-20261215T133725.792964Z.log SHA-256
 ba4b13d624bb0c45df6a15a703e687082a7c6762c9371ecf51a1461be07cae36.
+
+## Alpha.19 SQLCancel (Windows x64, pending)
+
+Run test_windows_cancel.py alongside test_windows_odbc.py and
+test_windows_trace.py using the matching installer and manifest. Expect
+an unaffected neighboring query, HY008 on direct and prepared execution,
+busy wait and StepAPI fetch, successful reuse and unchanged fixture bytes.
+The test creates a disposable User DSN. Collect logs/cancel-*.log.

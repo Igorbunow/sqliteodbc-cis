@@ -145,3 +145,18 @@ Manual GUI checks:
 
 This phase does not correct diagnostic record lifetime, SQLNativeSql/NOSCAN or
 SQL_C_DEFAULT. Keep those as separate focused changes.
+
+## Alpha.19 synchronous cancellation
+
+SQLCancel requests cancellation on the specified statement. During prepare,
+execution and StepAPI fetch, the SQLite progress callback checks the request
+every 1000 VM instructions. The busy callback also checks it while waiting
+for locks. A canceled operation reports HY008 (S1008 for ODBC 2). The
+worker owns diagnostics and SQLite calls. A late request can race with
+successful completion. Long individual functions and filesystem operations
+can delay observation. Keep handles alive until both calls return.
+
+An idle ODBC 3 cancel preserves the cursor. ODBC 2 retains legacy close
+behavior when the connection is available. Cancel during SQL_NEED_DATA
+abandons the pending transfer. Start a new execution before providing data.
+Query deadlines and lock retry timing are tracked separately.
