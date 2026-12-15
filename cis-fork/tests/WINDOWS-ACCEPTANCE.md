@@ -351,8 +351,24 @@ Log SHA-256 values
 2d8c75242c917f16785fe7fa312f1dfb25eadae9df9c30f9a60370c043a8d081  install-20261215-194221-296.log
 aa1033990228ab0df38c8130e2816d8fa2bd8d7da5e94c32337a59c990c7fd5c  timeout-20261215T164255.105004Z.log
 
-## Alpha.22 parameter arrays (Windows x64, pending)
+## Alpha.22 parameter arrays (Windows x64, passed)
 
-Run test_windows_arrays.py. Verify SQL_PARAM_ARRAY_ROW_COUNTS, per-set
-status and processed count, exact contents, failure, all ignored, reuse
-and rollback with both column-wise and row-wise binding.
+Local a91c4221266235fb95a4f59fa301d8e104b1fb33 passed with installed DLL
+cf2c62002541b09c54cfada2d2a9ea2e688ee10628394bf9b7e6043773f9a0ae.
+Both binding layouts returned statuses [0,7,0], [0,5,7], [7,7,7] and
+[7,7,0]. The deliberate duplicate stopped at set 2 (HY000, native 19).
+Contents, reuse, rollback, cumulative count mode and all timeout and
+cancellation regressions passed.
+
+Log SHA-256 values
+
+28c05e71258970fe81b7579aacb811138833badd9559c3775a049c20d4a8528e  arrays-20261215T165437.998499Z.log
+0c751e43a971a9c8242c20495efb898f11a0ebc67cb2c81f3d255bacc0d8e299  cancel-20261215T165512.173147Z.log
+1e02c9006fa04f99aa75b0c382b6abd2e029414cb698fac604eea2691c06117f  install-20261215-195419-527.log
+9f953fdfb80b3490f1267ee899c97eed2514b5d7c53dbc772b8824ed13de71f4  timeout-20261215T165455.523298Z.log
+
+## Alpha.23 parameter binding offsets (Windows x64, pending)
+
+Run test_windows_arrays.py to repeat alpha.22 and check data and NULL
+indicators at two nonzero offsets, zero and after clearing the pointer
+without rebinding. Verify both binding layouts and rollback.

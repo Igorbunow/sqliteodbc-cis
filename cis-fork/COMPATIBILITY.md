@@ -183,3 +183,12 @@ SQLGetInfo reports SQL_PARC_NO_BATCH for SQL_PARAM_ARRAY_ROW_COUNTS.
 SQLRowCount returns one cumulative affected count on successful DML.
 Use an explicit transaction and rollback on error for all-or-nothing
 writes. Earlier successful sets may already be committed in autocommit.
+
+## Alpha.23 parameter binding offsets
+
+SQL_ATTR_PARAM_BIND_OFFSET_PTR supplies a byte offset applied to the
+original input data and length/indicator addresses for each execution.
+Changing the pointed-to value requires no rebinding. Column-wise binding
+uses the value width and SQLLEN width independently. Row-wise binding
+uses the same record stride for both. The offset leaves the operation,
+status and processed arrays and SQLParamData tokens unchanged.

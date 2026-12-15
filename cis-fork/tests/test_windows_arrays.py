@@ -7,6 +7,7 @@ import traceback
 from test_windows_odbc import I, L, P, S, U, UL, require, textbuf
 from test_windows_trace import ROOT, main
 
+BIND_OFFSET = 17
 BIND_TYPE, OPERATION, STATUS, PROCESSED, SIZE = 18, 19, 20, 21, 22
 SUCCESS, ERROR, UNUSED = 0, 5, 7
 
@@ -64,6 +65,42 @@ def exercise(api, dbc, rowwise):
         run([6, 7, 8], [1, 1, 0], [UNUSED, UNUSED, SUCCESS], 1, b'1,3,4,8')
 
 
+def offsets(api, dbc, rowwise):
+    setter = C.WinDLL('odbc32.dll').SQLSetStmtAttrW
+    setter.argtypes, setter.restype = [P, I, P, I], S
+    values, lengths, rows = (I * 12)(*range(1, 13)), (L * 6)(), (Row * 6)()
+    for index in range(6):
+        lengths[index] = -1 if index == 3 else C.sizeof(I)
+        rows[index] = Row(index + 1, lengths[index])
+    offset = UL()
+    stride = C.sizeof(Row) if rowwise else C.sizeof(L)
+    with api.handle(3, dbc) as stmt:
+        api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO batch VALUES(?)', 'W'), -3),
+               3, stmt, 'Prepare offset test')
+        for attr, ptr in [(SIZE, 2), (BIND_TYPE, stride if rowwise else 0),
+                          (BIND_OFFSET, C.byref(offset))]:
+            api.ok(setter(stmt, attr, ptr, 0), 3, stmt, f'Set {attr}')
+        data = C.byref(rows, Row.value.offset) if rowwise else values
+        indicators = C.cast(C.byref(rows, Row.length.offset), C.POINTER(L)) if rowwise else lengths
+        api.ok(api.param(stmt, 1, 1, 4, 4, 10, 0, data, C.sizeof(I), indicators),
+               3, stmt, 'Bind once')
+        # A byte offset advances twice as many 32-bit integers as 64-bit indicators.
+        for index, expected in [(2, b'3,NULL' if rowwise else b'5,NULL'),
+                                (4, b'5,6' if rowwise else b'9,10'), (0, b'1,2'),
+                                (None, b'1,2')]:
+            with api.handle(3, dbc) as clear:
+                api.exec(clear, 'DELETE FROM batch')
+            if index is None:
+                api.ok(setter(stmt, BIND_OFFSET, None, 0), 3, stmt, 'Clear offset pointer')
+                offset.value = 2 * stride
+            else:
+                offset.value = index * stride
+            api.ok(api.execute(stmt), 3, stmt, 'Execute offset array')
+            api.value(dbc, "SELECT group_concat(ifnull(id,'NULL')) "
+                      "FROM (SELECT id FROM batch ORDER BY rowid)", expected)
+            print('PASS offset', index, 'rowwise', rowwise, 'contents', expected)
+
+
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
@@ -78,6 +115,7 @@ def checks(reg, key, api, dbc, name):
             api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, 'Autocommit off')
             try:
                 exercise(api, dbc, rowwise)
+                offsets(api, dbc, rowwise)
             finally:
                 api.ok(api.endtran(2, dbc, 1), 2, dbc, 'Rollback')
                 api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, 'Autocommit on')
@@ -96,9 +134,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.22')
+                print('PASS alpha.23')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.22')
+                print('FAIL alpha.23')
                 raise SystemExit(1)
-    print('PASS alpha.22')
+    print('PASS alpha.23')

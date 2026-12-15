@@ -19347,17 +19347,19 @@ next_set:
     for (i = 0; i < s->nparams; i++) {
         BINDPARM *p = &s->bindparms[i];
         SQLULEN index = s->paramset_count;
+        SQLULEN offset = s->parm_bind_offs ? *s->parm_bind_offs : 0;
+        SQLULEN stride = s->parm_bind_type;
 
         freep(&p->parbuf);
         p->param = p->param0;
         p->lenp = p->lenp0;
         p->need = 0;
+        /* The application may change the byte offset between executions.
+         * Always derive both addresses from the original binding. */
         if (p->lenp0) {
-            if (s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
-                p->lenp = (SQLLEN *) ((char *) p->lenp0 + index * s->parm_bind_type);
-            } else {
-                p->lenp = p->lenp0 + index;
-            }
+            SQLULEN step = stride == SQL_PARAM_BIND_BY_COLUMN ? sizeof(SQLLEN) : stride;
+
+            p->lenp = (SQLLEN *) ((char *) p->lenp0 + offset + index * step);
             if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {
                 p->need = 1;
                 p->offs = p->len = 0;
@@ -19369,12 +19371,11 @@ next_set:
                 goto cleanup;
             }
         }
-        if (p->param0 && index) {
-            if (s->parm_bind_type != SQL_PARAM_BIND_BY_COLUMN) {
-                p->param = (char *) p->param0 + index * s->parm_bind_type;
-            } else if (p->inc > 0) {
-                p->param = (char *) p->param0 + index * p->inc;
+        if (p->param0) {
+            if (stride == SQL_PARAM_BIND_BY_COLUMN) {
+                stride = p->inc > 0 ? p->inc : 0;
             }
+            p->param = (char *) p->param0 + offset + index * stride;
         }
     }
     ret = starttran(s);
