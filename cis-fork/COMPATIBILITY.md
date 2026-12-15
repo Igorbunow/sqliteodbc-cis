@@ -613,3 +613,10 @@ Dynamic cursors, SQL_SENSITIVE and partial keysets remain unsupported.
 
 Changing cursor mode on an open result reports 24000. SQLMoreResults
 discards the current result before returning SQL_NO_DATA.
+
+## Alpha.57 cursor lifetime
+
+After a keyset request falls back to static at execution (01S02),
+closing the result restores the requested keyset type for reuse.
+SQLCloseCursor returns 24000 without an open cursor. Empty and exhausted
+results remain open until closed. SQLFreeStmt(SQL_CLOSE) can be repeated.

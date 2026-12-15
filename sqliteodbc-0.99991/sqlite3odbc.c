@@ -10778,6 +10778,7 @@ static int
 cursor_open(STMT *s)
 {
     return (s->isselect == 1 && (s->nrows >= 0 || ((DBC *)s->dbc)->cur_s3stmt == s)) ||
+           (s->isselect == -1 && s->ncols > 0 && s->nrows >= 0) ||
            (s->rows && s->ncols > 0);
 }
 
@@ -15215,6 +15216,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
+    s->keyset_fallback = 0;
     s->insensitive = d->insensitive;
     s->forward_first = 0;
     s->query_timeout = d->query_timeout;
@@ -15566,7 +15568,19 @@ done:
 SQLRETURN SQL_API
 SQLCloseCursor(SQLHSTMT stmt)
 {
-    return drvfreestmt(stmt, SQL_CLOSE);
+    STMT *s = (STMT *)stmt;
+
+    if (!s) return SQL_INVALID_HANDLE;
+    HSTMT_API_LOCK(stmt);
+    if (!cursor_open(s)) {
+        setstat(s, -1, "no open cursor", "24000");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
+    s3stmt_end_if(s);
+    freeresult(s, 0);
+    HSTMT_UNLOCK(stmt);
+    return SQL_SUCCESS;
 }
 
 /**
@@ -15706,6 +15720,10 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+    if (s->keyset_fallback) {
+        s->curtype = SQL_CURSOR_KEYSET_DRIVEN;
+        s->keyset_fallback = 0;
+    }
     s->row_count0 = 0;
     s->changed_rows = 0;
     freep(&s->cellbytes);
@@ -21063,6 +21081,7 @@ done:
 done2:
     ret = SQL_SUCCESS;
     if (s->isselect == 1 && s->curtype == SQL_CURSOR_KEYSET_DRIVEN && !keyset_source(s)) {
+        s->keyset_fallback = 1;
         s->curtype = SQL_CURSOR_STATIC;
         setstat(s, -1, "keyset unavailable, using static cursor", "01S02");
         ret = SQL_SUCCESS_WITH_INFO;

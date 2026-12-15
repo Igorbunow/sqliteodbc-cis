@@ -335,6 +335,7 @@ typedef struct stmt {
     SQLULEN *parm_proc;		/**< SQL_ATTR_PARAMS_PROCESSED_PTR */
     SQLULEN parm_bind_type;	/**< SQL_ATTR_PARAM_BIND_TYPE */
     int curtype;		/**< Cursor type */
+    int keyset_fallback;        /**< Restore requested type on result release */
     SQLULEN noscan;		/**< SQL_NOSCAN statement option */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */

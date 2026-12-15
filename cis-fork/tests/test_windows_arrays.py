@@ -1146,6 +1146,34 @@ def cursor_state(api, dbc, dll, step):
             require(any(d[0] == '01S02' for d in api.diagnostics(3, st)), 'Fallback SQLSTATE')
             read(6, 3)
             api.ok(api.fetch(st), 3, st, 'Fallback fetch')
+            if command.startswith('SELECT v,'):
+                api.ok(close(st), 3, st, 'Close fallback')
+            else:
+                require(fn('SQLMoreResults', P)(st) == 100, 'End fallback')
+            read(6, 1)
+            api.exec(st, 'SELECT v,b,a FROM keys56 ORDER BY v')
+            read(6, 1)
+            api.ok(api.fetch(st), 3, st, 'Reuse restored keyset')
+    free_close = fn('SQLFreeStmt', P, U)
+    with api.handle(3, dbc) as st:
+        def closed():
+            require(close(st) == -1, 'Closed cursor accepted')
+            require(any(d[0] == '24000' for d in api.diagnostics(3, st)), 'Close SQLSTATE')
+            api.ok(free_close(st, 0), 3, st, 'Idempotent SQL_CLOSE')
+
+        closed()
+        for command in ('SELECT 1 WHERE 0', 'SELECT 1'):
+            api.exec(st, command)
+            if command == 'SELECT 1':
+                api.ok(api.fetch(st), 3, st, 'Read only row')
+            require(api.fetch(st) == 100, 'Expected end of cursor')
+            api.ok(close(st), 3, st, 'Close exhausted cursor')
+            closed()
+        api.exec(st, 'CREATE TEMP TABLE close57(x INTEGER)')
+        closed()
+        api.exec(st, 'INSERT INTO close57 VALUES(1)')
+        closed()
+    print('PASS cursor lifetime and keyset restore, StepAPI', step)
     print('PASS keyset refresh, membership and static fallback, StepAPI', step)
     more = fn('SQLMoreResults', P)
     bulk = fn('SQLBulkOperations', P, S)
@@ -1915,7 +1943,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.56 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.57 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1923,11 +1951,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.56')
+                print('PASS alpha.57')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.56")
+                print("FAIL release check" if matrix or case else "FAIL alpha.57")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.56')
+    print('PASS alpha.57')
