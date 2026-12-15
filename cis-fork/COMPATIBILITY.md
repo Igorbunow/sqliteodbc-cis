@@ -454,3 +454,17 @@ list several columns with optional ASC/DESC. For example:
 The single-table, single-assignment and snapshot restrictions of
 alpha.44 still apply. Filters select the snapshot. Writes match the
 saved key and do not re-evaluate the original filter.
+
+### Alpha.46 exact REAL and BLOB key matching
+
+WHERE CURRENT OF and SQLSetPos now bind the original static row key
+using its SQLite storage class. REAL keys retain the original double
+alongside the display string. BLOB keys are decoded from the internal
+hex representation, preserving zero bytes and distinguishing an empty
+BLOB from empty TEXT. This applies to key matching, including composite
+keys on WITHOUT ROWID tables. It does not change the format returned
+by SQLGetData or the integer bookmark requirements of SQLBulkOperations.
+
+Both paths reject a NULL key component with HYC00. SQLite can store
+several rows with the same NULL-containing primary key on ordinary
+rowid tables, so such a key cannot reliably identify one row.

@@ -1569,12 +1569,17 @@ nomem:
     if (rc == SQLITE_ROW) {
 	for (i = 0; i < ncol; i++) {
 	    int coltype = sqlite3_column_type(t->stmt, i);
+            int save_real = coltype == SQLITE_FLOAT && t->s->curtype == SQL_CURSOR_STATIC &&
+                t->s->has_pk > 0 && i < t->s->dcols && t->s->dyncols[i].ispk > 0;
+            double real_key = save_real ? sqlite3_column_double(t->stmt, i) : 0.0;
             if (t->s->curtype == SQL_CURSOR_STATIC && t->s->has_pk > 0) {
                 if (!t->celltypes) {
                     t->celltypes = xmalloc(t->nalloc);
                     if (!t->celltypes) goto nomem;
                 }
-                t->celltypes[t->ndata - 1] = (unsigned char)coltype;
+                /* SQLITE_FLOAT promises an exact double after the display string. */
+                t->celltypes[t->ndata - 1] = coltype == SQLITE_FLOAT && !save_real
+                    ? 0 : (unsigned char)coltype;
             }
 
 	    p = NULL;
@@ -1628,11 +1633,71 @@ nomem:
 		    goto nomem;
 		}
 	    }
+            if (save_real) {
+                size_t len = strlen(p) + 1;
+                char *extended = xrealloc(p, len + sizeof(real_key));
+                if (!extended) {
+                    xfree(p);
+                    goto nomem;
+                }
+                p = extended;
+                memcpy(p + len, &real_key, sizeof(real_key));
+            }
 	    t->resarr[t->ndata++] = p;
 	}
 	t->nrow++;
     }
     return 0;
+}
+
+/* Keep the display string independent of the exact floating-point key.
+ * The trailing double is unaligned and is only read through memcpy. */
+static int
+bind_snapshot_key(STMT *s, sqlite3_stmt *stmt, int param, size_t index)
+{
+    const char *key = s->rows[index];
+    int bytes = s->cellbytes ? s->cellbytes[index] : 0;
+
+    if (!key || !s->celltypes) return SQLITE_MISMATCH;
+    switch (s->celltypes[index]) {
+    case SQLITE_INTEGER:
+        return sqlite3_bind_int64(stmt, param, strtoll(key, NULL, 10));
+    case SQLITE_TEXT:
+        return sqlite3_bind_text(stmt, param, key, bytes ? bytes : -1, SQLITE_TRANSIENT);
+    case SQLITE_FLOAT: {
+        double value;
+        memcpy(&value, key + strlen(key) + 1, sizeof(value));
+        return sqlite3_bind_double(stmt, param, value);
+    }
+    case SQLITE_BLOB: {
+        /* Decode the driver's lossless X'...' representation. A non-NULL
+         * pointer distinguishes a zero-length blob from SQL NULL. */
+        size_t len = strlen(key), i;
+        unsigned char *buf;
+        int rc;
+
+        if (len < 3 || key[0] != 'X' || key[1] != '\'' || key[len-1] != '\'' ||
+            (len - 3) % 2) return SQLITE_MISMATCH;
+        len = (len - 3) / 2;
+        if (len >= INT_MAX) return SQLITE_TOOBIG;
+        buf = xmalloc(len + 1);
+        if (!buf) return SQLITE_NOMEM;
+        for (i = 0; i < len; ++i) {
+            const char *hi = strchr(xdigits, key[2 + 2*i]);
+            const char *lo = strchr(xdigits, key[3 + 2*i]);
+            if (!hi || !lo || hi - xdigits >= 16 || lo - xdigits >= 16) {
+                xfree(buf);
+                return SQLITE_MISMATCH;
+            }
+            buf[i] = (unsigned char)(((hi - xdigits) << 4) | (lo - xdigits));
+        }
+        rc = sqlite3_bind_blob(stmt, param, buf, (int)len, SQLITE_TRANSIENT);
+        xfree(buf);
+        return rc;
+    }
+    default:
+        return SQLITE_MISMATCH;
+    }
 }
 
 static int
@@ -1718,17 +1783,8 @@ retrieve:
             int i, k = nparam;
             for (i = 0; i < source->ncols; ++i) {
                 size_t j = ((size_t)source->rowp + 1) * source->ncols + i;
-                const char *key;
-                int bytes;
-
                 if (source->dyncols[i].ispk <= 0) continue;
-                key = source->rows[j];
-                bytes = source->cellbytes ? source->cellbytes[j] : 0;
-                if (source->celltypes[j] == SQLITE_INTEGER)
-                    rc = sqlite3_bind_int64(tres.stmt, ++k, strtoll(key, NULL, 10));
-                else
-                    rc = sqlite3_bind_text(tres.stmt, ++k, key, bytes ? bytes : -1,
-                                           SQLITE_TRANSIENT);
+                rc = bind_snapshot_key(source, tres.stmt, ++k, j);
                 if (rc != SQLITE_OK) goto tbldone;
             }
         }
@@ -12047,15 +12103,16 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
             rc = sqlite3_bind_int64(stmt, k, *bookmark);
         } else {
             for (i = 0; i < s->ncols; ++i) {
-                int index = (s->rowprs + slot + 1) * s->ncols + i;
-                int bytes;
+                size_t index = ((size_t)s->rowprs + slot + 1) * s->ncols + i;
 
                 if (s->dyncols[i].ispk <= 0) {
                     continue;
                 }
-                bytes = s->cellbytes ? s->cellbytes[index] : 0;
-                rc = sqlite3_bind_text(stmt, k++, s->rows[index],
-                                       bytes ? bytes : -1, SQLITE_STATIC);
+                rc = bind_snapshot_key(s, stmt, k++, index);
+                if (rc == SQLITE_MISMATCH) {
+                    setstat(s, -1, "missing or ambiguous primary key", "HYC00");
+                    return SQL_ERROR;
+                }
                 if (rc != SQLITE_OK) {
                     break;
                 }
@@ -20348,8 +20405,7 @@ pos_sql(STMT *s, char **out, STMT **source)
     for (i = 0; i < r->ncols; ++i) {
         size_t j = ((size_t)r->rowp + 1) * r->ncols + i;
         if (c[i].ispk <= 0) continue;
-        if (!r->rows[j] || (r->celltypes[j] != SQLITE_INTEGER &&
-                            r->celltypes[j] != SQLITE_TEXT)) goto unsupported;
+        if (!r->rows[j] || !r->celltypes[j] || r->celltypes[j] == SQLITE_NULL) goto unsupported;
     }
     if (update) {
         for (i = 0; i < r->ncols; ++i)

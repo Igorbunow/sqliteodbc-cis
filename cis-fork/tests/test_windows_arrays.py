@@ -562,6 +562,38 @@ def bulk_checks(api, dbc, readonly=False):
             failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
         api.value(dbc, 'SELECT group_concat(v) FROM (SELECT v FROM stock ORDER BY v)', b'1,2,5,30')
         print('PASS composite CURRENT OF, filters, embedded NUL, key guards and unchanged neighbours')
+    with api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE precise(k REAL, b BLOB, v INTEGER, '
+                         'PRIMARY KEY(k,b)) WITHOUT ROWID')
+        api.exec(writer, """INSERT INTO precise VALUES
+                            (1.0,X'00FF',1),(1.0000000000000002,X'00FF',2),
+                            (1.0,X'',3),(1.0,'',4),(1.0,X'0000',5)""")
+        with api.handle(3, dbc) as reader:
+            check(reader, attr(reader, 6, 3, 0), 'Static typed keys')
+            check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name typed cursor')
+            api.exec(reader, 'SELECT v,b,k FROM precise WHERE v>=2 ORDER BY v')
+            check(reader, api.fetch(reader), 'Fetch adjacent double')
+            api.exec(writer, 'UPDATE precise SET v=20 WHERE CURRENT OF PartRows')
+            api.value(dbc, "SELECT v FROM precise WHERE k>1 AND b=X'00FF'", b'20')
+            check(reader, api.fetch(reader), 'Fetch empty BLOB')
+            api.exec(writer, 'DELETE FROM precise WHERE CURRENT OF PartRows')
+            api.value(dbc, "SELECT count(*) FROM precise WHERE b=X''", b'0')
+            check(reader, api.fetch(reader), 'Fetch empty text')
+            check(reader, api.fetch(reader), 'Fetch binary key with zeros')
+            check(reader, pos(reader, 1, 3, 0), 'SQLSetPos delete binary key')
+        api.value(dbc, 'SELECT group_concat(v) FROM (SELECT v FROM precise ORDER BY v)', b'1,4,20')
+        api.exec(writer, 'CREATE TEMP TABLE nullable_key(k TEXT PRIMARY KEY, v INTEGER)')
+        api.exec(writer, 'INSERT INTO nullable_key VALUES(NULL,1),(NULL,2)')
+        with api.handle(3, dbc) as reader:
+            check(reader, attr(reader, 6, 3, 0), 'Static nullable key')
+            check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name nullable cursor')
+            api.exec(reader, 'SELECT k,v FROM nullable_key')
+            check(reader, api.fetch(reader), 'Fetch NULL key')
+            command = 'DELETE FROM nullable_key WHERE CURRENT OF PartRows'
+            failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+            failure(reader, pos(reader, 1, 3, 0), ("HYC00",))
+        api.value(dbc, 'SELECT count(*) FROM nullable_key', b'2')
+        print('PASS typed keys, adjacent doubles, empty BLOB, SQLSetPos and NULL rejection')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
@@ -1425,7 +1457,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.45 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.46 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1433,11 +1465,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.45')
+                print('PASS alpha.46')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.45")
+                print("FAIL release check" if matrix or case else "FAIL alpha.46")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.45')
+    print('PASS alpha.46')
