@@ -236,3 +236,14 @@ Installer profile writes can partially succeed.
 References for [ConfigDSN](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/configdsn-function),
 [SQLWriteDSNToIni](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlwritedsntoini-function)
 and [EM_GETMODIFY](https://learn.microsoft.com/en-us/windows/win32/controls/em-getmodify).
+
+## Alpha.17 ReadOnly (Windows x64, pending)
+
+Run test_windows_readonly.py with the matching local installer and test
+dependencies. The harness verifies the installed DLL and owns one temporary
+User DSN. On General, enable Open read-only and save, clear and cancel,
+then clear and save. Leave Do not create database checked throughout.
+Verify SQLConnect and SQLDriverConnect A/W, conflicting requests, main
+write refusal, TEMP writes, an existing attached file, reconnect, URI
+modes, absent files, WAL and unchanged fixture contents. Keep the log
+even on failure. A passing run ends with PASS alpha.17.

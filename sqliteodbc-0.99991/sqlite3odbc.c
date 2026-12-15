@@ -4258,9 +4258,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     if (d->nocreat) {
 	flags &= ~ SQLITE_OPEN_CREATE;
     }
-#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
-    if (d->unicode_search) flags = SQLITE_OPEN_READONLY;
-#endif
+    if (d->main_ro) flags = SQLITE_OPEN_READONLY;
 #if defined(_WIN32) || defined(_WIN64)
     if (!isu) {
 	char expname[SQL_MAX_MESSAGE_LENGTH * 2];
@@ -4292,6 +4290,10 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     }
 #endif
 #else
+    if (d->main_ro) {
+        setstatd(d, -1, "read-only open unavailable", "HYC00");
+        return SQL_ERROR;
+    }
 #if defined(_WIN32) || defined(_WIN64)
     if (d->nocreat) {
 	char *cname = NULL;
@@ -4331,6 +4333,17 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 #endif
     rc = sqlite3_open(name, &d->sqlite);
 #endif /* !HAVE_SQLITE3VFS */
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
+    if (rc == SQLITE_OK) {
+        int actual = sqlite3_db_readonly(d->sqlite, "main");
+        const char *file = sqlite3_db_filename(d->sqlite, "main");
+
+        if (actual < 0 || (d->main_ro && (!actual || !file || !*file))) {
+            rc = SQLITE_READONLY;
+        }
+        d->main_ro = actual == 1;
+    }
+#endif
     if (rc != SQLITE_OK) {
 connfail:
 	setstatd(d, rc, "connect failed", (*d->ov3) ? "HY000" : "S1000");
@@ -4395,7 +4408,7 @@ connfail:
 	sprintf(syncp, "PRAGMA synchronous = %8.8s;", spflag);
 	sqlite3_exec(d->sqlite, syncp, NULL, NULL, NULL);
     }
-    if (jmode[0] != '\0') {
+    if (!d->main_ro && jmode[0] != '\0') {
 	char jourp[128];
 
 	sprintf(jourp, "PRAGMA journal_mode = %16.16s;", jmode);
@@ -11554,7 +11567,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #endif
     case SQL_DATA_SOURCE_READ_ONLY:
-	strmak(val, d->sqlite && d->unicode_search ? "Y" : "N", valMax, valLen);
+	strmak(val, (d->sqlite ? d->main_ro : d->requested_ro) ? "Y" : "N", valMax, valLen);
 	break;
 #ifdef SQL_OJ_CAPABILITIES
     case SQL_OJ_CAPABILITIES:
@@ -12439,7 +12452,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_ACCESS_MODE:
-	*((SQLINTEGER *) val) = d->sqlite && d->unicode_search ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) val) = (d->sqlite ? d->main_ro : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_AUTOCOMMIT:
@@ -12643,6 +12656,22 @@ SQLGetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 }
 #endif
 
+static SQLRETURN
+drvsetaccess(DBC *d, SQLULEN mode)
+{
+    if (mode != SQL_MODE_READ_ONLY && mode != SQL_MODE_READ_WRITE) {
+        setstatd(d, -1, "invalid access mode", (*d->ov3) ? "HY024" : "S1009");
+        return SQL_ERROR;
+    }
+    if (!d->sqlite) {
+        d->requested_ro = mode == SQL_MODE_READ_ONLY;
+    } else if (d->main_ro != (mode == SQL_MODE_READ_ONLY)) {
+        setstatd(d, -1, "access mode fixed at open", "01S02");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
+}
+
 /* Legacy connection-level NOSCAN is a default for future statements. */
 static SQLRETURN
 drvsetdbcnoscan(DBC *d, SQLULEN value)
@@ -12678,9 +12707,7 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_NOSCAN:
 	return drvsetdbcnoscan(d, (SQLULEN) val);
     case SQL_ATTR_ACCESS_MODE:
-        if (d->sqlite && d->unicode_search && val == (SQLPOINTER) SQL_MODE_READ_ONLY) break;
-        setstatd(d, -1, "option value changed", "01S02");
-        return SQL_SUCCESS_WITH_INFO;
+        return drvsetaccess(d, (SQLULEN) val);
     case SQL_AUTOCOMMIT:
 	d->autocommit = val == (SQLPOINTER) SQL_AUTOCOMMIT_ON;
 	if (d->autocommit && d->intrans) {
@@ -12772,7 +12799,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     }
     switch (opt) {
     case SQL_ACCESS_MODE:
-	*((SQLINTEGER *) param) = d->sqlite && d->unicode_search ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) param) = (d->sqlite ? d->main_ro : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	break;
     case SQL_AUTOCOMMIT:
 	*((SQLINTEGER *) param) =
@@ -12913,9 +12940,7 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
     case SQL_NOSCAN:
 	return drvsetdbcnoscan(d, value);
     case SQL_ACCESS_MODE:
-        if (d->sqlite && d->unicode_search && param == SQL_MODE_READ_ONLY) break;
-        setstatd(d, -1, "option value changed", "01S02");
-        return SQL_SUCCESS_WITH_INFO;
+        return drvsetaccess(d, value);
     case SQL_AUTOCOMMIT:
 	d->autocommit = param == SQL_AUTOCOMMIT_ON;
 	if (d->autocommit && d->intrans) {
@@ -13050,6 +13075,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
     char sflag[32], spflag[32], ntflag[32], nwflag[32], biflag[32];
     char snflag[32], lnflag[32], ncflag[32], fkflag[32], jmode[32];
+    char roflag[32];
     char jdflag[32], ilflag[32];
 #if defined(_WIN32) || defined(_WIN64)
     char oemcp[32], catalogmode[32];
@@ -13119,6 +13145,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "longnames", lnflag, sizeof (lnflag));
     ncflag[0] = '\0';
     getdsnattr(buf, "nocreat", ncflag, sizeof (ncflag));
+    roflag[0] = '\0';
+    getdsnattr(buf, "readonly", roflag, sizeof (roflag));
     fkflag[0] = '\0';
     getdsnattr(buf, "fksupport", fkflag, sizeof (fkflag));
     loadext[0] = '\0';
@@ -13162,6 +13190,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 			       lnflag, sizeof (lnflag), ODBC_INI);
     SQLGetPrivateProfileString(buf, "nocreat", "",
 			       ncflag, sizeof (ncflag), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "readonly", "",
+			       roflag, sizeof (roflag), ODBC_INI);
     SQLGetPrivateProfileString(buf, "fksupport", "",
 			       fkflag, sizeof (fkflag), ODBC_INI);
     SQLGetPrivateProfileString(buf, "loadext", "",
@@ -13220,6 +13250,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->shortnames = getbool(snflag);
     d->longnames = getbool(lnflag);
     d->nocreat = getbool(ncflag);
+    d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
     d->fksupport = getbool(fkflag);
     d->jdconv = getbool(jdflag);
     d->ilike = getbool(ilflag);
@@ -13414,6 +13445,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char pwd[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
     char sflag[32], spflag[32], ntflag[32], snflag[32], lnflag[32];
     char ncflag[32], nwflag[32], fkflag[32], jmode[32], biflag[32];
+    char roflag[32];
     char jdflag[32], ilflag[32];
 #if defined(_WIN32) || defined(_WIN64)
     char catalogmode[32];
@@ -13515,6 +13547,14 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #endif
     ncflag[0] = '\0';
     getdsnattr(buf, "nocreat", ncflag, sizeof (ncflag));
+    roflag[0] = '\0';
+    getdsnattr(buf, "readonly", roflag, sizeof (roflag));
+#ifndef WITHOUT_DRIVERMGR
+    if (dsn[0] && !getbool(roflag)) {
+        SQLGetPrivateProfileString(dsn, "ReadOnly", "0", roflag, sizeof (roflag), ODBC_INI);
+    }
+#endif
+    d->main_ro = d->requested_ro || getbool(roflag);
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !ncflag[0]) {
 	SQLGetPrivateProfileString(dsn, "nocreat", "",
@@ -13621,7 +13661,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 	count = snprintf(buf, sizeof (buf),
 			 "DSN=%s;Database=%s;StepAPI=%s;Timeout=%s;"
 			 "SyncPragma=%s;NoTXN=%s;ShortNames=%s;LongNames=%s;"
-			 "NoCreat=%s;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
+			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
 			 "JournalMode=%s;LoadExt=%s;BigInt=%s;JDConv=%s;"
 			 "PWD=%s;AttachAs=%s;ILike=%s"
 #if defined(_WIN32) || defined(_WIN64)
@@ -13629,7 +13669,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #endif
                          ,
 			 dsn, dbname, sflag, busy, spflag, ntflag,
-			 snflag, lnflag, ncflag, nwflag, fkflag, tracef,
+			 snflag, lnflag, ncflag, d->main_ro, nwflag, fkflag, tracef,
 			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag
 #if defined(_WIN32) || defined(_WIN64)
                          , catalog_modes[d->xcelqrx + 1]
@@ -19513,7 +19553,8 @@ done:
 #define KEY_FORCEOEMCP	       21
 #define KEY_UNICODESEARCH      22
 #define KEY_CATALOGMODE        23
-#define NUMOFKEYS	       24
+#define KEY_MAIN_RO            24
+#define NUMOFKEYS	       25
 
 typedef struct {
     BOOL supplied;
@@ -19529,6 +19570,7 @@ typedef struct {
     BOOL    defDSN;
     char    tracefile[SQL_MAX_MESSAGE_LENGTH];
     BOOL    traceEdited;
+    BOOL    lockReadOnly;
 } SETUPDLG;
 
 static struct {
@@ -19547,6 +19589,7 @@ static struct {
     { "ShortNames", KEY_SHORTNAM },
     { "LongNames", KEY_LONGNAM },
     { "NoCreat", KEY_NOCREAT },
+    { "ReadOnly", KEY_MAIN_RO },
     { "NoWCHAR", KEY_NOWCHAR },
     { "LoadExt", KEY_LOADEXT },
     { "JournalMode", KEY_JMODE },
@@ -19756,6 +19799,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_NOCREAT].attr,
 				     ODBC_INI);
     }
+    if ((parent || setupdlg->attr[KEY_MAIN_RO].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "ReadOnly",
+                             getbool(setupdlg->attr[KEY_MAIN_RO].attr) ? "1" : "0")) {
+        return FALSE;
+    }
     if (parent || setupdlg->attr[KEY_NOWCHAR].supplied) {
 	SQLWritePrivateProfileString(dsn, "NoWCHAR",
 				     setupdlg->attr[KEY_NOWCHAR].attr,
@@ -19883,6 +19931,12 @@ GetAttributes(SETUPDLG *setupdlg)
 	SQLGetPrivateProfileString(dsn, "NoCreat", "",
 				   setupdlg->attr[KEY_NOCREAT].attr,
 				   sizeof (setupdlg->attr[KEY_NOCREAT].attr),
+				   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_MAIN_RO].supplied) {
+	SQLGetPrivateProfileString(dsn, "ReadOnly", "",
+				   setupdlg->attr[KEY_MAIN_RO].attr,
+				   sizeof (setupdlg->attr[KEY_MAIN_RO].attr),
 				   ODBC_INI);
     }
     if (!setupdlg->attr[KEY_NOWCHAR].supplied) {
@@ -20217,7 +20271,8 @@ static const struct {
     { IDC_DBNAMETEXT, PAGE_GENERAL, NULL },
     { IDC_DBNAME, PAGE_GENERAL, "SQLite database file. Use Browse to select a file." },
     { IDC_BROWSE, PAGE_GENERAL, "Select a SQLite database file." },
-    { IDC_NOCREAT, PAGE_GENERAL, "Fail if the database is missing. Existing files can still be modified." },
+    { IDC_NOCREAT, PAGE_GENERAL, "Fail if the database is missing. By itself this allows writes to existing files." },
+    { IDC_MAIN_RO, PAGE_GENERAL, "Open an existing main database for reading only. TEMP is allowed. A stored DSN restriction always applies." },
     { IDC_FKSUPPORT, PAGE_GENERAL, "Enforce foreign key constraints for this connection." },
     { IDC_TONAMETEXT, PAGE_GENERAL, NULL },
     { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
@@ -20419,6 +20474,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_NOCREAT,
 		       getbool(setupdlg->attr[KEY_NOCREAT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(hdlg, IDC_MAIN_RO,
+		       getbool(setupdlg->attr[KEY_MAIN_RO].attr) ?
+		       BST_CHECKED : BST_UNCHECKED);
 	CheckDlgButton(hdlg, IDC_NOWCHAR,
 		       getbool(setupdlg->attr[KEY_NOWCHAR].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -20556,6 +20614,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_NOCREAT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_NOCREAT) == BST_CHECKED) ?
+		   "1" : "0");
+	    strcpy(setupdlg->attr[KEY_MAIN_RO].attr,
+		   (IsDlgButtonChecked(hdlg, IDC_MAIN_RO) == BST_CHECKED) ?
 		   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_NOWCHAR].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_NOWCHAR) == BST_CHECKED) ?
@@ -20701,6 +20762,13 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_NOCREAT,
 		       getbool(setupdlg->attr[KEY_NOCREAT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+	CheckDlgButton(hdlg, IDC_MAIN_RO,
+		       getbool(setupdlg->attr[KEY_MAIN_RO].attr) ?
+		       BST_CHECKED : BST_UNCHECKED);
+        if (setupdlg->lockReadOnly) {
+            CheckDlgButton(hdlg, IDC_MAIN_RO, BST_CHECKED);
+            EnableWindow(GetDlgItem(hdlg, IDC_MAIN_RO), FALSE);
+        }
 	CheckDlgButton(hdlg, IDC_NOWCHAR,
 		       getbool(setupdlg->attr[KEY_NOWCHAR].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -20784,6 +20852,9 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_NOCREAT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_NOCREAT) == BST_CHECKED) ?
+		   "1" : "0");
+	    strcpy(setupdlg->attr[KEY_MAIN_RO].attr,
+		   (IsDlgButtonChecked(hdlg, IDC_MAIN_RO) == BST_CHECKED) ?
 		   "1" : "0");
 	    strcpy(setupdlg->attr[KEY_NOWCHAR].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_NOWCHAR) == BST_CHECKED) ?
@@ -20875,6 +20946,16 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 retry:
     if (prompt) {
 	short dlgret;
+        char stored[32];
+
+        dsn = setupdlg->attr[KEY_DSN].attr;
+        setupdlg->lockReadOnly = d->requested_ro;
+        if (dsn[0] && !defaultdsn) {
+            SQLGetPrivateProfileString(dsn, "ReadOnly", "0", stored, sizeof (stored), ODBC_INI);
+            setupdlg->lockReadOnly |= getbool(stored);
+            SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0", stored, sizeof (stored), ODBC_INI);
+            setupdlg->lockReadOnly |= getbool(stored);
+        }
 
 	setupdlg->defDSN = setupdlg->attr[KEY_DRIVER].attr[0] != '\0';
         dlgret = SettingsDialog(DRIVERCONNECT, hwnd, DriverConnectProc, setupdlg);
@@ -20916,6 +20997,13 @@ retry:
         return SQL_ERROR;
     }
 #endif
+    d->main_ro = d->requested_ro || d->unicode_search ||
+                 getbool(setupdlg->attr[KEY_MAIN_RO].attr);
+    if (dsn[0] && !defaultdsn) {
+        char stored[32];
+        SQLGetPrivateProfileString(dsn, "ReadOnly", "0", stored, sizeof (stored), ODBC_INI);
+        d->main_ro |= !!getbool(stored);
+    }
     if (connOut || connOutLen) {
 	char buf[SQL_MAX_MESSAGE_LENGTH * 8];
 	int len, count;
@@ -20927,7 +21015,7 @@ retry:
 			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;"
 			 "SyncPragma=%s;NoTXN=%s;Timeout=%s;"
 			 "ShortNames=%s;LongNames=%s;"
-			 "NoCreat=%s;NoWCHAR=%s;"
+			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;"
 			 "FKSupport=%s;JournalMode=%s;OEMCP=%s;LoadExt=%s;"
 			 "BigInt=%s;JDConv=%s;PWD=%s;AttachAs=%s;ILike=%s;CatalogMode=%s",
 			 dsn_0 ? "DSN=" : "",
@@ -20944,6 +21032,7 @@ retry:
 			 setupdlg->attr[KEY_SHORTNAM].attr,
 			 setupdlg->attr[KEY_LONGNAM].attr,
 			 setupdlg->attr[KEY_NOCREAT].attr,
+                         d->main_ro,
 			 setupdlg->attr[KEY_NOWCHAR].attr,
 			 setupdlg->attr[KEY_FKSUPPORT].attr,
 			 setupdlg->attr[KEY_JMODE].attr,

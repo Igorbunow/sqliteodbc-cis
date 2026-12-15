@@ -134,6 +134,8 @@ typedef struct dbc {
     int shortnames;		/**< Always use short column names */
     int longnames;		/**< Don't shorten column names */
     int nocreat;		/**< Don't auto create database file */
+    int requested_ro;          /**< Pre-connect ODBC access mode */
+    int main_ro;               /**< Per-open policy, then effective main access */
     int fksupport;		/**< Foreign keys on or off */
     int curtype;		/**< Default cursor type */
     SQLULEN noscan;		/**< Default SQL_NOSCAN for new statements */

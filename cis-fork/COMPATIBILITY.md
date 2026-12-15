@@ -24,13 +24,8 @@ integration/acceptance target, not the definition of the driver's semantics.
 
 ## Settings design after alpha.16
 
-- Alpha.17 targets an independent ReadOnly option for the main database.
-  Enforce a registered read-only DSN even with a conflicting connection string.
-  Allow TEMP and separately test ATTACH, URI modes, missing files, WAL and
-  reconnects. Check actual access with [sqlite3_db_readonly](https://www.sqlite.org/c3ref/db_readonly.html)
-  after [opening SQLite](https://www.sqlite.org/c3ref/open.html). Report it
-  through ODBC 2 and 3. The [ODBC access mode](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetconnectattr-function)
-  alone is advisory. Preserve stricter UnicodeSearch restrictions.
+- Alpha.17 opens the main database read-only when requested by the registered DSN, ReadOnly=1, a pre-connect ODBC access mode or UnicodeSearch. Missing ReadOnly defaults to off. A weaker request cannot undo another source. The Windows build checks [actual access](https://www.sqlite.org/c3ref/db_readonly.html) and refuses missing or memory-only targets in this mode. It skips JournalMode changes. TEMP stays available. ATTACH follows SQLite rules and this setting does not sandbox extensions or other files. UnicodeSearch keeps its stricter rules.
+- [ODBC access mode](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetconnectattr-function) set before connecting persists on the handle. Connected ODBC 2/3 getters report actual main access. A conflicting setter returns 01S02 without reopening. Disconnect clears DSN-specific policy on the next open.
 - Alpha.18 targets explicit, editable presets. Show proposed changes first.
   Standard Unicode, Legacy ANSI and OrCAD CIS propose OEMCP/ForceOEMCP/NoWCHAR
   of 0/0/0, 1/0/1 and 1/1/1 respectively, with Standard catalog. The last

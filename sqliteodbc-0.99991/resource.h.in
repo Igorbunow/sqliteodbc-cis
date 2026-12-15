@@ -51,6 +51,7 @@
 #define IDC_BUILDTEXT                    446
 #define IDC_PLATFORM                     447
 #define IDC_COPY_NOTE                    448
+#define IDC_MAIN_RO                      449
 #define CIS_PACKAGE_VERSION              "unversioned"
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501
