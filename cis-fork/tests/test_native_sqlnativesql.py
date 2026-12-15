@@ -156,7 +156,7 @@ def main():
     routines = '\n'.join(function(src,n) for n in
                          ('freep','setstatd','checkddl','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
-                     ('uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf','uc_to_utf_c'))
+                     ('uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')
     api = src[a:src.index('/**\n * Columns for result set of SQLProcedures()',a)]
     with tempfile.TemporaryDirectory() as tmp:

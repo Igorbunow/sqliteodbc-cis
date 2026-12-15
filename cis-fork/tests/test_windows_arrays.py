@@ -260,12 +260,17 @@ def text_chunks(api, dbc):
                              C.byref(indicator)), 3, stmt, 'Bind text')
             word = 'Ж😀'
             raw = word.encode(encoding)
+            embedded = 'Ж\0😀'.encode(encoding)
             for label, parts, expected in [
+                    ('embedded', [embedded[:2], embedded[2:]], 'Ж\0😀'),
+                    ('sized embedded', [embedded], 'Ж\0😀'),
+                    ('NTS embedded', [embedded], 'Ж'),
                     ('split', [raw[:4], raw[4:]], word),
                     ('empty', [b''], ''),
                     ('NULL', None, None),
                     ('NTS', [part.encode(encoding) for part in ('Ёж', '漢字')], 'Ёж漢字'),
                     ('reuse', [raw], word)]:
+                indicator.value = -100 - len(embedded) if label == 'sized embedded' else -2
                 require(api.execute(stmt) == 99, 'Expected text request')
                 require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(marker),
                         'Text parameter token')
@@ -274,7 +279,7 @@ def text_chunks(api, dbc):
                 else:
                     for part in parts:
                         data = C.create_string_buffer(part, len(part) + 2)
-                        size = -3 if label == 'NTS' else len(part)
+                        size = -3 if label.startswith('NTS') else len(part)
                         api.ok(put(stmt, data, size), 3, stmt, 'Put ' + encoding + ' ' + label)
                 api.ok(request(stmt, C.byref(token)), 3, stmt, 'Finish ' + label)
                 result = b'null:' if expected is None else (
@@ -351,9 +356,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.28')
+                print('PASS alpha.29')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.28')
+                print('FAIL alpha.29')
                 raise SystemExit(1)
-    print('PASS alpha.28')
+    print('PASS alpha.29')

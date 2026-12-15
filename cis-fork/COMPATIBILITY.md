@@ -233,3 +233,11 @@ SQL_NTS applies to each chunk. As for binary input, excess bytes
 fail at SQLPutData (22001), and short transfers fail at SQLParamData
 (22026). The failed row is skipped. Use SQL_DATA_AT_EXEC for variable
 lengths where supported.
+
+## Alpha.29 embedded NUL in deferred text input
+
+Explicit SQLPutData byte counts preserve embedded U+0000 in SQL_C_CHAR
+and SQL_C_WCHAR text through conversion and SQLite binding. SQL_NTS
+still ends each chunk at its first NUL. Verify storage with hex(payload).
+This change covers input only. SQLite string operations and text output
+may still stop at an embedded NUL.

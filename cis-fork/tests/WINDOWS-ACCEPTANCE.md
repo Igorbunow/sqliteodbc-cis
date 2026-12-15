@@ -431,8 +431,20 @@ Log SHA-256 values
 384ef2bcdbaa9c9ff154d5245f86cc2d7cefd50b41bc18696d5f8a05c818dedf  arrays-20261215T173301.570072Z.log
 58fd96f3f72e393217e0074873cad371624fd736d75ab10c391c71dbbc342ffc  install-20261215-203233-883.log
 
-## Alpha.28 declared text length (Windows x64, pending)
+## Alpha.28 declared text length (Windows x64, passed)
 
-Run test_windows_arrays.py. For UTF-8 and UTF-16LE, expect 22026,
-success, 22001 and success with 0, 1, 1 and 2 stored rows respectively.
-Repeat alpha.27 on the same DLL.
+Local b019fc963fd02e806bc621aa5257b8a18883beaa passed with installed DLL
+624097c454f0b043966eac4aa1058109f94777334a87705b948d6de10b8a88f6.
+Both UTF-8 and UTF-16LE returned 22026, success, 22001 and success
+with 0, 1, 1 and 2 stored rows. Alpha.27 regressions passed.
+
+Log SHA-256 values
+
+9483be1d96692b6f15a9d9f5de754f0ecaac16fd5363fa089915f047a1de1961  arrays-20261215T174159.517777Z.log
+c796197328a0044acf9f83a5f3461dcae00025566e3dea2daf8bf096c32fd54e  install-20261215-204147-475.log
+
+## Alpha.29 embedded NUL input (Windows x64, pending)
+
+Run test_windows_arrays.py. Check hex(payload) for embedded U+0000
+in both encodings with variable and declared lengths. SQL_NTS stops
+at the first NUL in each chunk. Repeat alpha.28 on the same DLL.

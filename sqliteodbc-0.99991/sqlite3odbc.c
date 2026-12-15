@@ -998,10 +998,11 @@ uc_from_utf(unsigned char *str, int len)
  * @param str UNICODE string to be converted
  * @param len length of UNICODE string in bytes
  * @return alloc'ed UTF8 string to be free'd by uc_free()
+ * @param bytes optional UTF-8 byte count excluding the terminator
  */
 
 static char *
-uc_to_utf(SQLWCHAR *str, int len)
+uc_to_utf_sized(SQLWCHAR *str, int len, int *bytes)
 {
     int i;
     char *cp, *ret = NULL;
@@ -1056,7 +1057,16 @@ uc_to_utf(SQLWCHAR *str, int len)
 	}
     }
     *cp = '\0';
+    if (bytes) {
+        *bytes = (int) (cp - ret);
+    }
     return ret;
+}
+
+static char *
+uc_to_utf(SQLWCHAR *str, int len)
+{
+    return uc_to_utf_sized(str, len, NULL);
 }
 
 #endif
@@ -1105,10 +1115,11 @@ uc_free(void *str)
  * @param str multibyte string to be converted
  * @param len length of multibyte string
  * @return alloc'ed UTF8 string to be free'd by uc_free()
+ * @param bytes optional byte count for explicitly sized input
  */
 
 static char *
-wmb_to_utf(char *str, int len)
+wmb_to_utf_sized(char *str, int len, int *bytes)
 {
     WCHAR *wstr;
     OSVERSIONINFO ovi;
@@ -1134,10 +1145,19 @@ wmb_to_utf(char *str, int len)
 	return NULL;
     }
     str[0] = '\0';
-    nchar = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, str, nchar * 7, 0, 0);
+    nchar = WideCharToMultiByte(CP_UTF8, 0, wstr, bytes ? nchar : -1, str, nchar * 7, 0, 0);
     str[nchar] = '\0';
+    if (bytes) {
+        *bytes = nchar;
+    }
     xfree(wstr);
     return str;
+}
+
+static char *
+wmb_to_utf(char *str, int len)
+{
+    return wmb_to_utf_sized(str, len, NULL);
 }
 
 #ifndef WINTERFACE
@@ -5429,7 +5449,7 @@ finish_text_input(STMT *s, BINDPARM *p)
             setstat(s, -1, "wide text too large", "22001");
             return SQL_ERROR;
         }
-        converted = uc_to_utf(p->param, length);
+        converted = uc_to_utf_sized(p->param, length, &p->len);
     } else
 #endif
 #if defined(_WIN32) || defined(_WIN64)
@@ -5439,7 +5459,7 @@ finish_text_input(STMT *s, BINDPARM *p)
             setstat(s, -1, "text too large", "22001");
             return SQL_ERROR;
         }
-        converted = wmb_to_utf(p->param, length);
+        converted = wmb_to_utf_sized(p->param, length, &p->len);
     } else
 #endif
     {
@@ -5451,7 +5471,6 @@ finish_text_input(STMT *s, BINDPARM *p)
     }
     freep(&p->parbuf);
     p->param = p->parbuf = converted;
-    p->len = strlen(converted);
     return SQL_SUCCESS;
 }
 
@@ -5814,6 +5833,9 @@ setupparam(STMT *s, char *sql, int pnum)
 	    }
 	}
 	if (p->need < 0 && p->parbuf == p->param) {
+            if (deferred_text_input(p)) {
+                p->s3size = p->len;
+            }
 	    break;
 	}
 #ifdef WCHARSUPPORT
