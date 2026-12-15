@@ -286,3 +286,15 @@ Evidence in the shared tests/alpha18-16ed1d1/logs directory:
 Use test_windows_presets.py on a disposable DSN. Check preview rejection,
 each preset, manual edits, Custom on reopen, unaffected options, journal
 confirmation and effective WAL. Run test_windows_readonly.py again.
+
+## Alpha.18 Unicode search audit (Windows x64, 2026-12-15)
+
+Both suites verified the installed 16ed1d1 DLL against SHA-256
+6d3951a139f51982bf09733029d97cbb12c589e0e6c9d651f6a9f5bf5ae3b42e.
+Explicit Unicode functions and collation passed 4/4. Preview passed 6/6
+including OFF/ON/OFF across SQLConnect and SQLDriverConnect A/W, bound
+parameters, metadata, read-only behavior, incompatible AttachAs and
+expression index refusal. OrCAD application filtering is a separate test.
+
+Log unicode-20261215T133725.792964Z.log SHA-256
+ba4b13d624bb0c45df6a15a703e687082a7c6762c9371ecf51a1461be07cae36.
