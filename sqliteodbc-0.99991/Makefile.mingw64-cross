@@ -159,7 +159,7 @@ sqlite3odbc$(SEEEXT).dll:	sqlite3odbc.o sqlite3odbcres.o \
 		    -o sqlite3odbc$(SEEEXT).dll \
 		    sqlite3odbc.o sqlite3odbcres.o $(SQLITE3_A10N_O) \
 		    $(SQLITE3_DLL) $(LMSVCRT) \
-		    -lodbc32 -lodbccp32 -lgdi32 -lcomdlg32 \
+		    -lodbc32 -lodbccp32 -lgdi32 -lcomdlg32 -lcomctl32 \
 		    -ladvapi32 -lshell32 -luser32 -lkernel32
 		$(STRIP) sqlite3odbc$(SEEEXT).dll
 
@@ -170,7 +170,7 @@ sqlite3odbc$(SEEEXT)nw.dll:	sqlite3odbcnw.o sqlite3odbcres.o \
 		    -o sqlite3odbc$(SEEEXT)nw.dll \
 		    sqlite3odbcnw.o sqlite3odbcres.o $(SQLITE3_A10N_O) \
 		    $(SQLITE3_DLL) $(LMSVCRT) \
-		    -lodbc32 -lodbccp32 -lgdi32 -lcomdlg32 \
+		    -lodbc32 -lodbccp32 -lgdi32 -lcomdlg32 -lcomctl32 \
 		    -ladvapi32 -lshell32 -luser32 -lkernel32
 		$(STRIP) sqlite3odbc$(SEEEXT)nw.dll
 
@@ -182,7 +182,7 @@ sqlite3.exe:		sqlite3odbc$(SEEEXT).dll sqlite3/src/minshell.c \
 		    -L. -lsqlite3odbc$(SEEEXT) -lcomdlg32
 		$(STRIP) sqlite3.exe
 
-sqlite3odbcres.o:	sqlite3odbc.rc resource3.h
+sqlite3odbcres.o:	sqlite3odbc.rc sqlite3dialog.rcinc resource3.h
 		$(RC) -o sqlite3odbcres.o -I$(SQLITE3_INC) sqlite3odbc.rc
 
 resource3.h:	resource.h.in

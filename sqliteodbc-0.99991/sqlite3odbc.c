@@ -19478,6 +19478,7 @@ done:
 
 #include <errno.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <winuser.h>
 
 #define MAXPATHLEN      (259+1)		/* Max path length */
@@ -20088,6 +20089,9 @@ ShowBuildVersions(HWND hdlg)
              version && version[0] ? version : "unavailable");
     SetDlgItemTextA(hdlg, IDC_SQLITE_VERSION, text);
     SetDlgItemTextA(hdlg, IDC_CIS_VERSION, CIS_PACKAGE_VERSION);
+    snprintf(text, sizeof (text), "Driver: %u-bit     Windows ANSI code page: %u     OEM: %u",
+             (unsigned) (sizeof (void *) * 8), GetACP(), GetOEMCP());
+    SetDlgItemTextA(hdlg, IDC_PLATFORM, text);
 }
 
 /* Test the current filename without saving the DSN or creating a database.
@@ -20196,6 +20200,158 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
     return TRUE;
 }
 
+/* Keep all fields alive in their original dialog so switching pages never
+ * commits values, resets edit flags or changes connection-string precedence. */
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_DIAGNOSTICS, PAGE_COMMON };
+
+static const struct {
+    int id;
+    enum SettingsPage page;
+    const char *help;
+} settingsFields[] = {
+    { IDC_DSNAMETEXT, PAGE_GENERAL, NULL },
+    { IDC_DSNAME, PAGE_GENERAL, "ODBC data source name used by client applications." },
+    { IDC_DESCTEXT, PAGE_GENERAL, NULL },
+    { IDC_DESC, PAGE_GENERAL, "Optional description shown in the ODBC administrator." },
+    { IDC_PROMPT_NOTE, PAGE_GENERAL, NULL },
+    { IDC_DBNAMETEXT, PAGE_GENERAL, NULL },
+    { IDC_DBNAME, PAGE_GENERAL, "SQLite database file. Use Browse to select a file." },
+    { IDC_BROWSE, PAGE_GENERAL, "Select a SQLite database file." },
+    { IDC_NOCREAT, PAGE_GENERAL, "Fail if the database is missing. Existing files can still be modified." },
+    { IDC_FKSUPPORT, PAGE_GENERAL, "Enforce foreign key constraints for this connection." },
+    { IDC_TONAMETEXT, PAGE_GENERAL, NULL },
+    { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
+    { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, "Set the lock timeout to 100000 milliseconds (100 seconds)." },
+    { IDC_TEXT_GROUP, PAGE_COMPAT, NULL },
+    { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
+    { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
+    { IDC_NOWCHAR, PAGE_COMPAT, "Report ANSI SQL text types to legacy clients. This can change default buffers and does not select a code page." },
+    { IDC_CATALOGTEXT, PAGE_COMPAT, NULL },
+    { IDC_CATALOGMODE, PAGE_COMPAT, "Standard omits the catalog. Main reports main. Auto uses legacy Excel and MS Query detection." },
+    { IDC_BIGINT, PAGE_COMPAT, "Report integer columns as BIGINT for clients that expect 64-bit integers." },
+    { IDC_ILIKE, PAGE_COMPAT, "Translate ILIKE to SQLite LIKE. This alone does not enable Unicode case folding." },
+    { IDC_UNICODESEARCH, PAGE_COMPAT, "Experimental read-only Unicode matching. Incompatible with LoadExt, AttachAs and JournalMode." },
+    { IDC_PREVIEW_NOTE, PAGE_COMPAT, NULL },
+    { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL },
+    { IDC_SYNCP, PAGE_ADVANCED, "SQLite write synchronization. The driver defaults to NORMAL. OFF reduces protection against power loss." },
+    { IDC_SHORTNAM, PAGE_ADVANCED, "Request short column names from SQLite." },
+    { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
+    { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
+    { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
+    { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
+    { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },
+    { IDC_LOADEXT, PAGE_ADVANCED, "Comma-separated SQLite extension modules to load when connecting. Leave empty for normal use." },
+    { IDC_ATTASTEXT, PAGE_ADVANCED, NULL },
+    { IDC_ATTAS, PAGE_ADVANCED, "Comma-separated aliases for attaching the same database file." },
+    { IDC_EXT_NOTE, PAGE_ADVANCED, NULL },
+    { IDC_TRACETEXT, PAGE_DIAGNOSTICS, NULL },
+    { IDC_TRACEFILE, PAGE_DIAGNOSTICS, "Save a path to enable SQL tracing on reconnect. Clear and save to disable." },
+    { IDC_TRACE_BROWSE, PAGE_DIAGNOSTICS, "Choose a dedicated local trace file." },
+    { IDC_TRACE_CHECK, PAGE_DIAGNOSTICS, "Test append access now. This can create an empty file even if you cancel." },
+    { IDC_TRACE_NOTE, PAGE_DIAGNOSTICS, NULL },
+    { IDC_VERSION_GROUP, PAGE_DIAGNOSTICS, NULL },
+    { IDC_SQLITE_VERSION, PAGE_DIAGNOSTICS, NULL },
+    { IDC_BUILDTEXT, PAGE_DIAGNOSTICS, NULL },
+    { IDC_CIS_VERSION, PAGE_DIAGNOSTICS, "Package version embedded in the loaded driver." },
+    { IDC_PLATFORM, PAGE_DIAGNOSTICS, NULL },
+    { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS, "Copy build, SQLite version and pending trace status. Paths and SQL are excluded." },
+    { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, NULL },
+    { IDC_TEST_CONNECTION, PAGE_COMMON, "Read the SQLite schema without saving settings or creating a database. Does not test ODBC options." }
+};
+
+static void
+ShowSettingsPage(HWND dialog)
+{
+    int page = TabCtrl_GetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS));
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(settingsFields); ++i) {
+        HWND field = GetDlgItem(dialog, settingsFields[i].id);
+        if (field && settingsFields[i].page != PAGE_COMMON) {
+            ShowWindow(field, (int) settingsFields[i].page == page ? SW_SHOWNA : SW_HIDE);
+        }
+    }
+}
+
+static void
+InitSettingsPages(HWND dialog, BOOL configure)
+{
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "Diagnostics" };
+    HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
+    HWND tips;
+    TCITEMA item = { 0 };
+    TOOLINFOA tool = { 0 };
+    int page;
+    size_t i;
+
+    item.mask = TCIF_TEXT;
+    for (page = PAGE_GENERAL; page <= (configure ? PAGE_DIAGNOSTICS : PAGE_ADVANCED); ++page) {
+        item.pszText = (LPSTR) titles[page];
+        if (SendMessageA(tabs, TCM_INSERTITEMA, page, (LPARAM) &item) == -1) {
+            MessageBoxA(dialog, "Cannot create settings tabs.", "SQLite3 ODBC", MB_ICONERROR);
+            EndDialog(dialog, configure ? IDCANCEL : FALSE);
+            return;
+        }
+    }
+    TabCtrl_SetCurSel(tabs, PAGE_GENERAL);
+    ShowSettingsPage(dialog);
+    tips = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL,
+                           WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                           0, 0, 0, 0, dialog, NULL, hModule, NULL);
+    if (!tips) return;
+    SendMessage(tips, TTM_SETMAXTIPWIDTH, 0, LOWORD(GetDialogBaseUnits()) * 52);
+    tool.cbSize = TTTOOLINFOA_V2_SIZE;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.hwnd = dialog;
+    for (i = 0; i < ARRAYSIZE(settingsFields); ++i) {
+        HWND field = GetDlgItem(dialog, settingsFields[i].id);
+        if (field && settingsFields[i].help) {
+            tool.uId = (UINT_PTR) field;
+            tool.lpszText = (LPSTR) settingsFields[i].help;
+            SendMessageA(tips, TTM_ADDTOOLA, 0, (LPARAM) &tool);
+        }
+    }
+}
+
+/* Also expose the same help through F1 for keyboard users. */
+static BOOL
+SettingsMessage(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    size_t i;
+
+    if (message == WM_NOTIFY) {
+        NMHDR *notice = (NMHDR *) lparam;
+        if (notice->idFrom == IDC_SETTINGS_TABS && notice->code == TCN_SELCHANGE) {
+            ShowSettingsPage(dialog);
+            return TRUE;
+        }
+    } else if (message == WM_COMMAND && LOWORD(wparam) == IDC_TIMEOUT_DEFAULT) {
+        SetDlgItemTextA(dialog, IDC_TONAME, "100000");
+        return TRUE;
+    } else if (message == WM_HELP) {
+        int id = ((HELPINFO *) lparam)->iCtrlId;
+        for (i = 0; i < ARRAYSIZE(settingsFields); ++i) {
+            if (settingsFields[i].id == id && settingsFields[i].help) {
+                MessageBoxA(dialog, settingsFields[i].help, "SQLite3 ODBC", MB_ICONINFORMATION);
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+static INT_PTR
+SettingsDialog(int resource, HWND parent, DLGPROC proc, SETUPDLG *setup)
+{
+    INITCOMMONCONTROLSEX controls = { sizeof (controls), ICC_TAB_CLASSES };
+
+    if (!InitCommonControlsEx(&controls)) {
+        MessageBoxA(parent, "Cannot initialize Windows tab controls.", "SQLite3 ODBC", MB_ICONERROR);
+        return -1;
+    }
+    return DialogBoxParam(hModule, MAKEINTRESOURCE(resource), parent, proc, (LPARAM) setup);
+}
+
 /**
  * Dialog procedure for ConfigDSN().
  * @param hdlg handle of dialog window
@@ -20205,12 +20361,13 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
  * @result true or false
  */
 
-static BOOL CALLBACK
-ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
+static INT_PTR CALLBACK
+ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 {
     SETUPDLG *setupdlg = NULL;
     WORD index;
 
+    if (SettingsMessage(hdlg, wmsg, wparam, lparam)) return TRUE;
     switch (wmsg) {
     case WM_INITDIALOG:
 #ifdef _WIN64
@@ -20305,6 +20462,7 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	    EnableWindow(GetDlgItem(hdlg, IDC_DSNAME), FALSE);
 	    EnableWindow(GetDlgItem(hdlg, IDC_DSNAMETEXT), FALSE);
 	}
+        InitSettingsPages(hdlg, TRUE);
 	return TRUE;
     case WM_COMMAND:
 	switch (GET_WM_COMMAND_ID(wparam, lparam)) {
@@ -20480,9 +20638,7 @@ ConfigDSN(HWND hwnd, WORD request, LPCSTR driver, LPCSTR attribs)
 	setupdlg->defDSN = strcasecmp(setupdlg->attr[KEY_DSN].attr,
 				      "Default") == 0;
 	if (hwnd) {
-	    success = DialogBoxParam(hModule, MAKEINTRESOURCE(CONFIGDSN),
-				     hwnd, (DLGPROC) ConfigDlgProc,
-				     (LPARAM) setupdlg) == IDOK;
+            success = SettingsDialog(CONFIGDSN, hwnd, ConfigDlgProc, setupdlg) == IDOK;
 	} else if (setupdlg->attr[KEY_DSN].supplied) {
 	    success = SetDSNAttributes(hwnd, setupdlg);
 	} else {
@@ -20502,12 +20658,13 @@ ConfigDSN(HWND hwnd, WORD request, LPCSTR driver, LPCSTR attribs)
  * @result true or false
  */
 
-static BOOL CALLBACK
-DriverConnectProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
+static INT_PTR CALLBACK
+DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 {
     SETUPDLG *setupdlg;
     WORD index;
 
+    if (SettingsMessage(hdlg, wmsg, wparam, lparam)) return TRUE;
     switch (wmsg) {
     case WM_INITDIALOG:
 #ifdef _WIN64
@@ -20578,6 +20735,7 @@ DriverConnectProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_ILIKE,
 		       getbool(setupdlg->attr[KEY_ILIKE].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+        InitSettingsPages(hdlg, FALSE);
 	return TRUE;
     case WM_COMMAND:
 	switch (GET_WM_COMMAND_ID(wparam, lparam)) {
@@ -20719,9 +20877,7 @@ retry:
 	short dlgret;
 
 	setupdlg->defDSN = setupdlg->attr[KEY_DRIVER].attr[0] != '\0';
-	dlgret = DialogBoxParam(hModule, MAKEINTRESOURCE(DRIVERCONNECT),
-				hwnd, (DLGPROC) DriverConnectProc,
-				(LPARAM) setupdlg);
+        dlgret = SettingsDialog(DRIVERCONNECT, hwnd, DriverConnectProc, setupdlg);
 
 	if (!dlgret || dlgret == -1) {
 	    xfree(setupdlg);

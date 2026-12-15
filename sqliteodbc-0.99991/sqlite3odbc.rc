@@ -12,127 +12,13 @@
 // Dialog
 //
 
-DRIVERCONNECT DIALOG DISCARDABLE  65, 43, 330, 270
-STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION |
-    WS_SYSMENU
-CAPTION "SQLite3 ODBC Driver Connect"
-FONT 8, "MS Sans Serif"
-BEGIN
-    GROUPBOX        "General",IDC_STATIC,6,4,318,69
-    RTEXT           "&Data source name:",IDC_DSNAMETEXT,14,17,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_DSNAME,108,15,158,12,ES_AUTOHSCROLL
-    RTEXT           "Data&base file:",IDC_DBNAMETEXT,14,33,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_DBNAME,108,31,158,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "B&rowse...",IDC_BROWSE,271,30,45,14
-    RTEXT           "&Lock timeout (ms):",IDC_TONAMETEXT,14,49,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_TONAME,108,47,47,12,ES_AUTOHSCROLL
-    CONTROL         "Foreign keys",IDC_FKSUPPORT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,46,70,12
-    CONTROL         "Do not create database",IDC_NOCREAT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,58,151,12
-    GROUPBOX        "Compatibility",IDC_STATIC,6,76,318,52
-    CONTROL         "Windows code-page translation (OEMCP)",IDC_OEMCP,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,86,151,12
-    CONTROL         "Report ANSI SQL types (NoWCHAR)",IDC_NOWCHAR,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,86,151,12
-    CONTROL         "Always BIGINT",IDC_BIGINT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,99,151,12
-    CONTROL         "Treat ILIKE as LIKE",IDC_ILIKE,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,99,151,12
-    RTEXT           "&Catalog mode:",IDC_STATIC,14,112,88,9,NOT WS_GROUP
-    COMBOBOX        IDC_CATALOGMODE,108,110,208,63,CBS_DROPDOWNLIST |
-                    WS_VSCROLL | WS_TABSTOP
-    GROUPBOX        "Advanced",IDC_STATIC,6,131,318,93
-    RTEXT           "S&ynchronous:",IDC_SYNCPTEXT,14,144,88,9,NOT WS_GROUP
-    COMBOBOX        IDC_SYNCP,108,142,49,52,CBS_DROPDOWN |
-                    CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
-    CONTROL         "Disable transactions",IDC_NOTXN,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,141,92,12
-    CONTROL         "Step API",IDC_STEPAPI,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,263,141,53,12
-    CONTROL         "Julian day conversion",IDC_JDCONV,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,157,151,12
-    CONTROL         "Short column names",IDC_SHORTNAM,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,157,151,12
-    CONTROL         "Long column names",IDC_LONGNAM,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,170,151,12
-    RTEXT           "Load e&xtensions:",IDC_LOADEXTTEXT,14,188,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_LOADEXT,108,186,208,12,ES_AUTOHSCROLL
-    RTEXT           "Attac&h same file as:",IDC_ATTASTEXT,14,204,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_ATTAS,108,202,208,12,ES_AUTOHSCROLL
-    LTEXT           "Options for this connection",IDC_STATIC,6,235,200,10
-    DEFPUSHBUTTON   "OK",IDOK,232,250,40,14
-    PUSHBUTTON      "Cancel",IDCANCEL,282,250,40,14
-END
+DRIVERCONNECT DIALOG DISCARDABLE 65, 43, 360, 262
+#include "sqlite3dialog.rcinc"
 
-CONFIGDSN DIALOG DISCARDABLE  65, 43, 330, 354
-STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CAPTION |
-    WS_SYSMENU
-CAPTION "SQLite3 ODBC DSN Configuration (CIS fork)"
-FONT 8, "MS Sans Serif"
-BEGIN
-    GROUPBOX        "General",IDC_STATIC,6,4,318,85
-    RTEXT           "&Data source name:",IDC_DSNAMETEXT,14,17,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_DSNAME,108,15,158,12,ES_AUTOHSCROLL
-    RTEXT           "Data&base file:",IDC_DBNAMETEXT,14,33,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_DBNAME,108,31,158,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "B&rowse...",IDC_BROWSE,271,30,45,14
-    RTEXT           "D&escription:",IDC_STATIC,14,49,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_DESC,108,47,208,12,ES_AUTOHSCROLL
-    RTEXT           "&Lock timeout (ms):",IDC_TONAMETEXT,14,65,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_TONAME,108,63,47,12,ES_AUTOHSCROLL
-    CONTROL         "Foreign keys",IDC_FKSUPPORT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,62,70,12
-    CONTROL         "Do not create database",IDC_NOCREAT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,74,151,12
-    GROUPBOX        "Compatibility",IDC_STATIC,6,92,318,80
-    CONTROL         "Windows code-page translation (OEMCP)",IDC_OEMCP,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,102,151,12
-    CONTROL         "Report ANSI SQL types (NoWCHAR)",IDC_NOWCHAR,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,102,151,12
-    CONTROL         "Always BIGINT",IDC_BIGINT,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,115,151,12
-    CONTROL         "Treat ILIKE as LIKE",IDC_ILIKE,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,115,151,12
-    CONTROL         "Force OEMCP translation (DSN)",IDC_FORCEOEMCP,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,128,302,12
-    CONTROL         "Unicode search preview (read-only)",IDC_UNICODESEARCH,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,141,302,12
-    RTEXT           "&Catalog mode:",IDC_STATIC,14,155,88,9,NOT WS_GROUP
-    COMBOBOX        IDC_CATALOGMODE,108,153,208,63,CBS_DROPDOWNLIST |
-                    WS_VSCROLL | WS_TABSTOP
-    GROUPBOX        "Advanced",IDC_STATIC,6,175,318,125
-    RTEXT           "S&ynchronous:",IDC_SYNCPTEXT,14,188,88,9,NOT WS_GROUP
-    COMBOBOX        IDC_SYNCP,108,186,49,52,CBS_DROPDOWN |
-                    CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
-    CONTROL         "Disable transactions",IDC_NOTXN,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,185,92,12
-    CONTROL         "Step API",IDC_STEPAPI,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,263,185,53,12
-    CONTROL         "Julian day conversion",IDC_JDCONV,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,14,201,151,12
-    CONTROL         "Short column names",IDC_SHORTNAM,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,201,151,12
-    CONTROL         "Long column names",IDC_LONGNAM,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,168,214,151,12
-    RTEXT           "Load e&xtensions:",IDC_LOADEXTTEXT,14,232,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_LOADEXT,108,230,208,12,ES_AUTOHSCROLL
-    RTEXT           "Attac&h same file as:",IDC_ATTASTEXT,14,248,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_ATTAS,108,246,208,12,ES_AUTOHSCROLL
-    RTEXT           "Trace &file:",IDC_STATIC,14,265,88,9,NOT WS_GROUP
-    EDITTEXT        IDC_TRACEFILE,108,263,116,12,ES_AUTOHSCROLL
-    PUSHBUTTON      "Choose...",IDC_TRACE_BROWSE,228,262,43,14
-    PUSHBUTTON      "Check",IDC_TRACE_CHECK,275,262,41,14
-    LTEXT           "Trace may contain SQL and data. Clear the path to turn it off.",IDC_STATIC,14,281,302,10
-    PUSHBUTTON      "Copy diagnostics",IDC_COPY_DIAGNOSTICS,232,301,84,14
-    LTEXT           "SQLite runtime:",IDC_SQLITE_VERSION,6,303,220,10
-    RTEXT           "CIS build &version:",IDC_STATIC,6,318,96,9,NOT WS_GROUP
-    EDITTEXT        IDC_CIS_VERSION,108,316,208,13,ES_AUTOHSCROLL | ES_READONLY
-    PUSHBUTTON      "&Test database",IDC_TEST_CONNECTION,6,334,74,14
-    LTEXT           "Read-only schema check",IDC_STATIC,85,337,139,9
-    DEFPUSHBUTTON   "OK",IDOK,232,334,40,14
-    PUSHBUTTON      "Cancel",IDCANCEL,282,334,40,14
-END
+#define CONFIGURE_DSN
+CONFIGDSN DIALOG DISCARDABLE 65, 43, 360, 262
+#include "sqlite3dialog.rcinc"
+#undef CONFIGURE_DSN
 
 /////////////////////////////////////////////////////////////////////////////
 //

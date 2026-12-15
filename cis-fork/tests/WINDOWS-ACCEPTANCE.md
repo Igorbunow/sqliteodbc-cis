@@ -77,6 +77,17 @@ collation and LIKE are not provided by this release.
    Do not publish raw OrCAD traces or paths from actual component databases.
 
 
+## Alpha.16 tabbed settings (Windows x64)
+
+Use a temporary User DSN and database with `test_windows_tabs.py` and the
+candidate-specific guide. The test reuses the installed DLL hash check and
+isolated fixture from the trace test. Check hover help, F1, keyboard tab order,
+clipping at the workstation's scale and page changes with pending edits.
+Verify Cancel, save from Diagnostics, reopen, and SQLDriverConnectW prompt
+Cancel and OK. Compare registry snapshots and database bytes. Test database
+remains a read-only schema probe. Record manual observations separately from
+the log. Windows acceptance pending.
+
 ## Alpha.15 Tracefile
 
 ### Targeted Windows acceptance passed on 2026-12-15

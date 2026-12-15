@@ -22,6 +22,36 @@ integration/acceptance target, not the definition of the driver's semantics.
   validate database bytes/values independently where appropriate. Do not imply
   that a driver can correct a predicate a client already changed before ODBC.
 
+## Settings design after alpha.16
+
+- Alpha.17 targets an independent ReadOnly option for the main database.
+  Enforce a registered read-only DSN even with a conflicting connection string.
+  Allow TEMP and separately test ATTACH, URI modes, missing files, WAL and
+  reconnects. Check actual access with [sqlite3_db_readonly](https://www.sqlite.org/c3ref/db_readonly.html)
+  after [opening SQLite](https://www.sqlite.org/c3ref/open.html). Report it
+  through ODBC 2 and 3. The [ODBC access mode](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetconnectattr-function)
+  alone is advisory. Preserve stricter UnicodeSearch restrictions.
+- Alpha.18 targets explicit, editable presets. Show proposed changes first.
+  Standard Unicode, Legacy ANSI and OrCAD CIS propose OEMCP/ForceOEMCP/NoWCHAR
+  of 0/0/0, 1/0/1 and 1/1/1 respectively, with Standard catalog. The last
+  combination follows the CIS_TYPES fixture. The original metadata scenario
+  also worked with NoWCHAR off. Keep preview and access mode independent.
+  Open existing profiles as Custom. Any manual preset-field edit returns to
+  Custom without resetting values. All supported DSN options stay editable
+  subject to real engine constraints. Preserve paths, trace, transaction and
+  other unrelated options. No stored preset key or application detection.
+- Include JournalMode in the advanced settings review for Custom. Preserve
+  existing values and support leaving the database mode alone. Require
+  explicit confirmation for persistent mode changes and verify the effective
+  mode before offering this control. Review combinations of ShortNames and
+  LongNames before considering a single selector.
+- Keep [default C types](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/default-c-data-types)
+  consistent with reported SQL types. [SQLNativeSql](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlnativesql-function)
+  translates without execution. NOSCAN remains an application attribute.
+  Add independent compatibility options only for demonstrated client needs.
+  Query timeout needs a working deadline and cancellation tests before a
+  DSN default. The bundled engine has no supported password codec.
+
 ## Current Windows configuration inventory
 
 | Setting or feature | Default / scope | Classification |

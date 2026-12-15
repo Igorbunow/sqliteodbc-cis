@@ -29,7 +29,7 @@ case "$mode" in
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
+for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
 python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$out/build.log"
 
 (
@@ -37,7 +37,7 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
  cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" "$root/cis-fork/unicode/cis_cli_init.c" .
  echo "CIS package version: $version"
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h cis_cli_init.c "$here/sqlite-source.json"
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h cis_cli_init.c "$here/sqlite-source.json"
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in

@@ -32,7 +32,7 @@ def connect(odbc, handle, name, route):
     require(not OVERRIDE.exists(), 'Connection string redirected tracing')
 
 
-def dialog(name, step, save):
+def dialog(name, step, save, title='Alpha.15'):
     user = C.WinDLL('user32')
     user.MessageBoxW.argtypes = [W.HWND, W.LPCWSTR, W.LPCWSTR, W.UINT]
     user.GetDesktopWindow.restype = W.HWND
@@ -40,7 +40,7 @@ def dialog(name, step, save):
     configure.argtypes = [W.HWND, W.WORD, C.c_char_p, C.c_char_p]
     configure.restype = W.BOOL
     print(step, flush=True)
-    user.MessageBoxW(None, step, 'Alpha.15', 64)
+    user.MessageBoxW(None, step, title, 64)
     result = configure(user.GetDesktopWindow(), 2, DRIVER.encode('ascii'),
                        f'DSN={name}\0\0'.encode('ascii'))
     if save:
@@ -96,7 +96,7 @@ def run_checks(reg, key, odbc, handle, name):
     print('PASS GUI disable and reconnect')
 
 
-def main():
+def main(checks=run_checks):
     import winreg as reg
     import tempfile
 
@@ -120,7 +120,7 @@ def main():
             print('Temporary DSN', name)
             with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
                              reg.KEY_READ | reg.KEY_SET_VALUE) as key:
-                run_checks(reg, key, odbc, handle, name)
+                checks(reg, key, odbc, handle, name)
         require(database.read_bytes() == baseline, 'Database changed')
 
 
