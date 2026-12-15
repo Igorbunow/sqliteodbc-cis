@@ -418,8 +418,21 @@ Log SHA-256 values
 cd17aca316d0c0570af690b1a3f382e940573a3efcd019a0968272a9eadf5294  arrays-20261215T172606.801198Z.log
 6dfcaf4b7e125933fe717a207d46ed529067cd7a245407bdc0b4b907f40f536d  install-20261215-202549-923.log
 
-## Alpha.27 variable text input (Windows x64, pending)
+## Alpha.27 variable text input (Windows x64, passed)
 
-Run test_windows_arrays.py to compare exact stored text from UTF-8 and
-UTF-16 chunks, including split characters, repeated SQL_NTS, empty,
-NULL and reuse. Repeat alpha.26 on the same DLL.
+Local 83189aa87f087e7ce5d756d02d8afe1a737e521e passed with installed DLL
+3ea442a878452889ad6d1a6c5883abc353fb7fd5e7bb12aca1f1a3a4bb1ac89b.
+Both encodings passed split characters, empty, NULL, repeated SQL_NTS
+and reuse. Binary lengths, consecutive sets, offsets, deferred arrays
+and rollback passed in the same run.
+
+Log SHA-256 values
+
+384ef2bcdbaa9c9ff154d5245f86cc2d7cefd50b41bc18696d5f8a05c818dedf  arrays-20261215T173301.570072Z.log
+58fd96f3f72e393217e0074873cad371624fd736d75ab10c391c71dbbc342ffc  install-20261215-203233-883.log
+
+## Alpha.28 declared text length (Windows x64, pending)
+
+Run test_windows_arrays.py. For UTF-8 and UTF-16LE, expect 22026,
+success, 22001 and success with 0, 1, 1 and 2 stored rows respectively.
+Repeat alpha.27 on the same DLL.

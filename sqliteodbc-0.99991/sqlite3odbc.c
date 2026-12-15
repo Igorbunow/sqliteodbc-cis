@@ -5341,9 +5341,10 @@ abort_parameter_transfer(STMT *s)
 }
 
 static int
-variable_text_input(BINDPARM *p)
+deferred_text_input(BINDPARM *p)
 {
-    if (!p->lenp || *p->lenp != SQL_DATA_AT_EXEC) {
+    if (!p->lenp || (*p->lenp != SQL_DATA_AT_EXEC &&
+                     *p->lenp > SQL_LEN_DATA_AT_EXEC_OFFSET)) {
         return 0;
     }
 #ifdef WCHARSUPPORT
@@ -5359,7 +5360,7 @@ static SQLRETURN
 append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
 {
     int required;
-    int text = variable_text_input(p);
+    int text = deferred_text_input(p);
 
     if (text && len == SQL_NTS && data) {
 #ifdef WCHARSUPPORT
@@ -5386,7 +5387,7 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
     required = p->offs + (int) len;
     if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
         required > SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
-        setstat(s, -1, "binary data exceeds declared length", "22001");
+        setstat(s, -1, "parameter data exceeds declared length", "22001");
         return SQL_ERROR;
     }
     if (required > p->len) {
@@ -5483,7 +5484,7 @@ seqerr:
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
-            if ((type == SQL_C_BINARY && p->lenp) || variable_text_input(p)) {
+            if ((type == SQL_C_BINARY && p->lenp) || deferred_text_input(p)) {
                 if (len != SQL_NULL_DATA) {
                     SQLRETURN result = append_parameter_chunk(s, p, data, len);
                     return result == SQL_ERROR ? abort_parameter_transfer(s) : result;
@@ -6248,7 +6249,7 @@ static SQLRETURN
 setupparbuf(STMT *s, BINDPARM *p)
 {
     if (!p->parbuf) {
-	if (p->type == SQL_C_BINARY || variable_text_input(p)) {
+	if (p->type == SQL_C_BINARY || deferred_text_input(p)) {
             p->len = 0;
         } else if (*p->lenp == SQL_DATA_AT_EXEC) {
             p->len = p->max;
@@ -6315,17 +6316,18 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
-            if (type == SQL_C_BINARY && p->lenp) {
+            if ((type == SQL_C_BINARY && p->lenp) || deferred_text_input(p)) {
                 if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
                     p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
-                    setstat(s, -1, "binary data shorter than declared length", "22026");
+                    setstat(s, -1, "parameter data shorter than declared length", "22026");
                     ret = abort_parameter_transfer(s);
                     goto done;
                 }
                 p->len = p->offs;
-            } else if (variable_text_input(p) && finish_text_input(s, p) != SQL_SUCCESS) {
-                ret = abort_parameter_transfer(s);
-                goto done;
+                if (deferred_text_input(p) && finish_text_input(s, p) != SQL_SUCCESS) {
+                    ret = abort_parameter_transfer(s);
+                    goto done;
+                }
             }
 	    p->need = (type == SQL_C_CHAR || type == SQL_C_WCHAR) ? -1 : 0;
 	}

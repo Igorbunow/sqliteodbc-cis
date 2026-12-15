@@ -224,3 +224,12 @@ SQLPutData chunks in memory. SQLParamData finalizes the complete value
 using the configured narrow encoding or wide conversion. SQL_NTS applies
 to each chunk separately. An incomplete final SQLWCHAR byte count fails
 with HY090. Declared-length text and ordinary bindings remain unchanged.
+
+## Alpha.28 declared text length
+
+For SQL_C_CHAR and SQL_C_WCHAR with SQL_LEN_DATA_AT_EXEC, declare
+the total source byte count before conversion, excluding terminators.
+SQL_NTS applies to each chunk. As for binary input, excess bytes
+fail at SQLPutData (22001), and short transfers fail at SQLParamData
+(22026). The failed row is skipped. Use SQL_DATA_AT_EXEC for variable
+lengths where supported.

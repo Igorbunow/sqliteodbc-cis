@@ -283,6 +283,36 @@ def text_chunks(api, dbc):
                           "ORDER BY rowid DESC LIMIT 1", result)
                 print('PASS text', encoding, label)
 
+        with api.handle(3, dbc) as stmt:
+            api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO words VALUES(?)', 'W'), -3),
+                   3, stmt, 'Prepare sized text')
+            indicator = L(-100 - len(raw))  # SQL_LEN_DATA_AT_EXEC, in source bytes
+            api.ok(api.param(stmt, 1, 1, ctype, -1 if ctype == 1 else -10, 256, 0,
+                             C.byref(marker), 0, C.byref(indicator)), 3, stmt, 'Bind long text')
+            with api.handle(3, dbc) as clear:
+                api.exec(clear, 'DELETE FROM words')
+            for size, state, rows in [(4, '22026', 0), (6, None, 1),
+                                      (8, '22001', 1), (6, None, 2)]:
+                require(api.execute(stmt) == 99, 'Expected sized text request')
+                require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(marker),
+                        'Sized text token')
+                data = C.create_string_buffer(raw + b'XX')
+                api.ok(put(stmt, data, 2), 3, stmt, 'First text chunk')
+                rc = put(stmt, C.byref(data, 2), size - 2)
+                if size <= len(raw):
+                    api.ok(rc, 3, stmt, 'Second text chunk')
+                    rc = request(stmt, C.byref(token))
+                if state:
+                    diag = api.diagnostics(3, stmt)
+                    print('Text mismatch', encoding, size, rc, diag)
+                    require(rc == -1 and diag and diag[0][0] == state, 'Text length diagnostic')
+                else:
+                    api.ok(rc, 3, stmt, 'Finish sized text')
+                    api.value(dbc, 'SELECT hex(payload) FROM words ORDER BY rowid DESC LIMIT 1',
+                              word.encode('utf-8').hex().upper().encode('ascii'))
+                api.value(dbc, 'SELECT count(*) FROM words', str(rows).encode('ascii'))
+                print('PASS sized text', encoding, size, 'rows', rows)
+
 
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
@@ -321,9 +351,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.27')
+                print('PASS alpha.28')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.27')
+                print('FAIL alpha.28')
                 raise SystemExit(1)
-    print('PASS alpha.27')
+    print('PASS alpha.28')
