@@ -154,6 +154,41 @@ def deferred(api, dbc, rowwise):
         print('PASS deferred', 'row-wise' if rowwise else 'column-wise')
 
 
+def binary_chunks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+    request, put = dm.SQLParamData, dm.SQLPutData
+    request.argtypes, put.argtypes = [P, C.POINTER(P)], [P, P, L]
+    request.restype = put.restype = S
+    with api.handle(3, dbc) as create:
+        api.exec(create, 'CREATE TEMP TABLE chunks(payload BLOB)')
+    with api.handle(3, dbc) as stmt:
+        api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO chunks VALUES(?)', 'W'), -3),
+               3, stmt, 'Prepare binary input')
+        marker, token, indicator = I(), P(), L(-2)
+        api.ok(api.param(stmt, 1, 1, -2, -3, 2048, 0, C.byref(marker), 0, C.byref(indicator)),
+               3, stmt, 'Bind SQL_C_BINARY to SQL_VARBINARY')
+        payload = bytes(range(256)) * 4 + b'\x00'
+        parts = [payload[:256], payload[256:257], payload[257:900], payload[900:]]
+        for label, chunks in [('unknown', parts), ('empty', [b'']), ('NULL', None),
+                              ('reuse', [payload]), ('known', parts)]:
+            indicator.value = -100 - len(payload) if label == 'known' else -2
+            require(api.execute(stmt) == 99, 'Expected SQL_NEED_DATA')
+            require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(marker),
+                    'Binary parameter token')
+            if chunks is None:
+                api.ok(put(stmt, None, -1), 3, stmt, 'Put NULL')
+                expected = b'null:'
+            else:
+                for chunk in chunks:
+                    data = C.create_string_buffer(chunk)
+                    api.ok(put(stmt, data, len(chunk)), 3, stmt, 'Put ' + label)
+                expected = b'blob:' + b''.join(chunks).hex().upper().encode('ascii')
+            api.ok(request(stmt, C.byref(token)), 3, stmt, 'Finish ' + label)
+            api.value(dbc, "SELECT typeof(payload)||':'||hex(payload) FROM chunks "
+                      "ORDER BY rowid DESC LIMIT 1", expected)
+            print('PASS binary', label)
+
+
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
@@ -164,6 +199,7 @@ def checks(reg, key, api, dbc, name):
         require(mode.value == 2, "Expected SQL_PARC_NO_BATCH")
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
+        binary_chunks(api, dbc)
         for rowwise in (False, True):
             api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, 'Autocommit off')
             try:
@@ -188,9 +224,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.24')
+                print('PASS alpha.25')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.24')
+                print('FAIL alpha.25')
                 raise SystemExit(1)
-    print('PASS alpha.24')
+    print('PASS alpha.25')

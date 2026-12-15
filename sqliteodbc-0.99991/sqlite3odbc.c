@@ -5301,6 +5301,47 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *connin, SQLSMALLINT conninLen,
 }
 #endif
 
+/* SQL_DATA_AT_EXEC does not declare a payload length. Keep the buffer
+ * capacity in len until SQLParamData finishes the current binary value. */
+static SQLRETURN
+append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
+{
+    int required;
+
+    if (len < 0) {
+        setstat(s, -1, "invalid binary length", "HY090");
+        return SQL_ERROR;
+    }
+    if (len && !data) {
+        setstat(s, -1, "missing binary data", "HY009");
+        return SQL_ERROR;
+    }
+    if (len > INT_MAX - p->offs) {
+        setstat(s, -1, "binary value too large", "22001");
+        return SQL_ERROR;
+    }
+    required = p->offs + (int) len;
+    if (required > p->len) {
+        int capacity = required;
+        void *buffer;
+
+        if (p->len <= INT_MAX / 2 && p->len * 2 > required) {
+            capacity = p->len * 2;
+        }
+        buffer = xrealloc(p->parbuf, capacity);
+        if (!buffer) {
+            return nomem(s);
+        }
+        p->param = p->parbuf = buffer;
+        p->len = capacity;
+    }
+    if (len) {
+        memcpy((char *) p->param + p->offs, data, (size_t) len);
+        p->offs = required;
+    }
+    return SQL_SUCCESS;
+}
+
 /**
  * Internal put (partial) parameter data into executing statement.
  * @param stmt statement handle
@@ -5330,6 +5371,15 @@ seqerr:
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
+            if (type == SQL_C_BINARY && p->lenp && *p->lenp == SQL_DATA_AT_EXEC) {
+                if (len != SQL_NULL_DATA) {
+                    return append_binary_chunk(s, p, data, len);
+                }
+                if (p->offs) {
+                    setstat(s, -1, "cannot append NULL to binary data", "HY020");
+                    return SQL_ERROR;
+                }
+            }
 	    if (len == SQL_NULL_DATA) {
 		freep(&p->parbuf);
 		p->param = NULL;
@@ -6088,7 +6138,7 @@ setupparbuf(STMT *s, BINDPARM *p)
 {
     if (!p->parbuf) {
 	if (*p->lenp == SQL_DATA_AT_EXEC) {
-	    p->len = p->max;
+	    p->len = p->type == SQL_C_BINARY ? 0 : p->max;
 	} else {
 	    p->len = SQL_LEN_DATA_AT_EXEC(*p->lenp);
 	}
@@ -6152,6 +6202,9 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
+            if (type == SQL_C_BINARY && p->lenp && *p->lenp == SQL_DATA_AT_EXEC) {
+                p->len = p->offs;
+            }
 	    p->need = (type == SQL_C_CHAR || type == SQL_C_WCHAR) ? -1 : 0;
 	}
     }

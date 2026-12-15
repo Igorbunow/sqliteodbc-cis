@@ -199,3 +199,11 @@ On SQL_NEED_DATA, SQL_ATTR_PARAMS_PROCESSED_PTR identifies the current
 one-based parameter set, including skipped positions in the numbering.
 SQLParamData returns the original parameter token. Use both values to
 select the input for SQLPutData. See [ODBC parameter arrays](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/using-arrays-of-parameters?view=sql-server-ver17).
+
+## Alpha.25 binary input
+
+SQL_C_BINARY with SQL_DATA_AT_EXEC accumulates SQLPutData chunks in
+memory until SQLParamData advances. The original binding buffer size
+does not limit the payload. Empty BLOB and SQL_NULL_DATA remain distinct.
+SQL_NEED_LONG_DATA_LEN remains Y. Supply the length for long SQL types.
+This change covers binary input only, with no change to text handling.

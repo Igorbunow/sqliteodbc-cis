@@ -380,8 +380,20 @@ Log SHA-256 values
 4678766b832865cf485503ae0ef57a53399a1bbfcade1b8fdbd70e4c810979bc  arrays-20261215T170314.883738Z.log
 a716460fc1d8d44f989133aad00ffbdae711d9106cc104294df5a349b4647334  install-20261215-200300-095.log
 
-## Alpha.24 deferred parameter arrays (Windows x64, pending)
+## Alpha.24 deferred parameter arrays (Windows x64, passed)
 
-Run test_windows_arrays.py for both layouts. Verify the requested set,
-stable token, skipped positions, duplicate failure, mixed immediate and
-deferred reuse, exact data, rollback and alpha.23 regressions.
+Local 9c1a5874856d8b9eca6f39da72ecdb2eb2daafb3 passed with installed DLL
+f70bc9eda76dc2c00b16200410161ddcbe30933d2cbf6f98b45ab0447c617664.
+For each binding layout the driver requested sets 1 and 3, stopped at
+the expected duplicate on set 2 (native 19), then requested set 3 in
+mixed reuse. Token, exact values, offsets and both rollbacks passed.
+
+Log SHA-256 values
+
+aa8b105b06858da1b5f8904ac2ec5354bee0cb590113c615ae2cd7aa63e446fc  arrays-20261215T171050.831085Z.log
+5eb7af526dc999d9cdb68f66524d1fa9fd2770987211cae50941c76593753305  install-20261215-201038-317.log
+
+## Alpha.25 binary SQLPutData (Windows x64, pending)
+
+Run test_windows_arrays.py to check exact BLOB bytes for unknown and
+known sizes, empty BLOB, NULL, reuse and the alpha.24 matrix.
