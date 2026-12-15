@@ -12379,7 +12379,8 @@ badrow:
             row_result(s, slot, SQL_ROW_NOROW);
         }
 #ifdef FULL_METADATA
-        if (reading && s->dynamic_order) {
+        /* Resolve all bookmark slots against the same filtered result. */
+        if (op != SQL_ADD && s->dynamic_order) {
             SQLLEN offset = 0;
             if (dynamic_reload(s, SQL_FETCH_FIRST, &offset) != SQL_SUCCESS) return SQL_ERROR;
         }
@@ -12423,7 +12424,15 @@ badrow:
                 continue;
             }
         }
-        if (bulk && !reading && op != SQL_ADD) index = bookmark_index(s, key);
+        if (bulk && !reading && op != SQL_ADD) {
+            index = bookmark_index(s, key);
+            if (s->dynamic_order && index < 0) {
+                setstat(s, -1, "bookmark outside dynamic result", "HY109");
+                row_result(s, slot, SQL_ROW_ERROR);
+                ++errors;
+                break;
+            }
+        }
         if (op != SQL_ADD && snapshot_deleted(s, index)) {
             row_result(s, slot, SQL_ROW_DELETED);
             if (reading) ++ok;
@@ -13091,7 +13100,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #ifdef FULL_METADATA
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:
         *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE |
-            SQL_CA1_BOOKMARK | SQL_CA1_BULK_FETCH_BY_BOOKMARK;
+            SQL_CA1_BOOKMARK | SQL_CA1_BULK_ADD | SQL_CA1_BULK_FETCH_BY_BOOKMARK |
+            SQL_CA1_BULK_UPDATE_BY_BOOKMARK | SQL_CA1_BULK_DELETE_BY_BOOKMARK;
         *valLen = sizeof(SQLUINTEGER);
         break;
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:

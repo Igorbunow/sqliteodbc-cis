@@ -661,3 +661,13 @@ and SQLBulkOperations(SQL_FETCH_BY_BOOKMARK) refresh the filtered result
 before locating keys. Offsets follow current key order. A missing key gives
 SQL_NO_DATA on scroll and a row error on bulk fetch. Fixed bookmarks and
 multiple parameter sets retain static fallback with 01S02.
+
+## Alpha.61 dynamic bookmark writes
+
+Dynamic SQLBulkOperations updates and deletes refresh the filtered result
+once per batch. Each key must belong to that result including the row limit.
+A missing key stops writes with HY109. Earlier successful slots count toward
+the processed total and remain subject to the caller's transaction.
+Membership is checked at batch start, without isolation from concurrent
+changes between the read and writes. SQL_ADD returns inserted keys even
+when the next fetch excludes them. SQLGetInfo reports all four bulk flags.

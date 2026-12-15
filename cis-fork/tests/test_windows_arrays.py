@@ -1341,6 +1341,60 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.fetch(st), 3, st, 'Read after parameter reset')
         require(key.value == 8 and value.value == 80, 'Lost binary parameter')
     print('PASS dynamic parameters and variable bookmarks, StepAPI', step)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE live61(id INTEGER PRIMARY KEY,v INTEGER,visible INTEGER DEFAULT 1)')
+        api.exec(writer, 'INSERT INTO live61 VALUES(4294967297,10,1),(4294967298,20,1),(4294967299,30,1)')
+        keys, ids, values = (L * 2)(), (L * 2)(), (I * 2)()
+        kl, il, vl = (L * 2)(), (L * 2)(), (L * 2)()
+        status, count = (U * 2)(), UL()
+        for attr, arg in ((6, 2), (7, 2), (12, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Bookmark write setup')
+        for col, kind, buf, width, lengths in ((0, -2, keys, 8, kl), (1, 4, values, 4, vl),
+                                               (2, -25, ids, 8, il)):
+            api.ok(api.bind(st, col, kind, buf, width, lengths), 3, st, 'Bind bookmark write')
+        api.exec(st, 'SELECT v,id FROM live61 WHERE visible=1 ORDER BY id')
+        read(6, 2)
+        api.ok(api.fetch(st), 3, st, 'Fetch two bookmarks')
+        require(list(keys) == [4294967297, 4294967298], 'Initial keys')
+        api.exec(writer, 'UPDATE live61 SET visible=0 WHERE id=4294967298')
+        values[:] = [11, 22]
+        def rejected(op, rc, expected):
+            result = bulk(st, op)
+            require(result == rc, f'Bookmark write {op} expected {rc}, got {result}')
+            require(any(d[0] == 'HY109' for d in api.diagnostics(3, st)), 'Stale bookmark SQLSTATE')
+            require(list(status) == expected and count.value == int(rc == 1), 'Bookmark status')
+        rejected(5, 1, [2, 5])
+        api.ok(scroll(st, 2, 0), 3, st, "Check partial update")
+        require(list(values) == [11, 30], "Partial update lost or wrong row changed")
+        keys[0] = 4294967298
+        rejected(6, -1, [5, 3])
+        api.exec(writer, 'INSERT INTO live61 VALUES(1,7,1)')
+        keys[0] = 4294967299
+        rejected(6, -1, [5, 3])
+        keys[:] = [4294967297, 1]
+        api.ok(bulk(st, 6), 3, st, 'Delete current members')
+        require(count.value == 2 and list(status) == [1, 1], 'Delete status')
+        api.ok(scroll(st, 2, 0), 3, st, 'Reload after delete')
+        require(count.value == 1 and values[0] == 30, 'Wrong remaining row')
+        api.exec(writer, 'SELECT v FROM live61 WHERE id=4294967298')
+        api.ok(api.fetch(writer), 3, writer, 'Hidden row preserved')
+        result, size = I(), L()
+        api.ok(api.get(writer, 1, 4, C.byref(result), 4, C.byref(size)), 3, writer, 'Hidden value')
+        require(result.value == 20, 'Changed hidden row')
+        ids[:] = [4294967300, 4294967301]
+        values[:] = [40, 50]
+        il[:] = [8, 8]
+        vl[:] = [4, 4]
+        api.ok(bulk(st, 4), 3, st, 'Dynamic add')
+        require(list(keys) == list(ids) and list(kl) == [8, 8], 'Inserted bookmarks')
+        require(count.value == 2 and list(status) == [4, 4], 'Add status')
+        api.ok(scroll(st, 2, 0), 3, st, 'Reload after add')
+        require(list(values) == [30, 40], 'Insert ignored limit')
+        caps, width = C.c_uint(), S()
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        api.ok(info(dbc, 144, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Dynamic capabilities')
+        require(width.value == 4 and caps.value & 0xf0000 == 0xf0000, 'Dynamic bulk capabilities')
+    print('PASS dynamic bookmark writes and membership, StepAPI', step)
 
 
     class Record(C.Structure):
@@ -2092,7 +2146,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.60 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.61 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2100,11 +2154,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.60')
+                print('PASS alpha.61')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.60")
+                print("FAIL release check" if matrix or case else "FAIL alpha.61")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.60')
+    print('PASS alpha.61')
