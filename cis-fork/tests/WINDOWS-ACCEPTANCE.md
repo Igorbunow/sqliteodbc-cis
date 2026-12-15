@@ -520,9 +520,30 @@ logs/pre-repair. Failed log SHA-256
 e89384504195e20589bbe6be570d21ecefd6f0ad6b186d864b4d2cbc2a5fb5b8
 install-20261215-215223-078.log.
 
-## Alpha.34 positioned and bulk operations (Windows x64, pending)
+## Alpha.34 positioned and bulk operations (Windows x64, passed)
 
 Run test_windows_arrays.py against the alpha.34 DLL. Check all four bulk
 operations, positioned changes, row-wise and column-wise binding, partial
 rowsets, error statuses and rollback, Unicode, BLOB, NULL, ReadOnly,
 composite keys and WITHOUT ROWID, plus the previous regression suite.
+
+Windows acceptance ran local 52e75f4acc13e2d0ca97b333e0f2531587a15f6e
+with installed DLL a2efae029734db1767fa833e35d2251ec9d62e69c6f1fc8848529d3c7a96010f.
+Both binding layouts, all four bulk operations, positioned changes,
+partial errors and rollback, ReadOnly, composite keys and WITHOUT ROWID
+passed along with prior regressions. Expected diagnostic messages
+included HY090, HY107, HY111, HYC00 and 25006.
+
+Log SHA-256 values
+
+97df0795905560152063670027b8a51dabdfb4c9daf91a89581e515b99020c8a  arrays-20261215T191702.787660Z.log
+cb0814741d0a8195be8037bb16da2b24416bb987863a315ed4acee42ccf065d2  install-20261215-221651-336.log
+
+## Descriptor investigation (Windows x64, pending)
+
+Run test_windows_descriptors.py against the installed alpha.34 DLL.
+This is an observational diagnostic, not a descriptor conformance test.
+Each potentially failing call runs in its own child process while the
+parent retains ownership of the disposable DSN and database. Record all
+return codes, diagnostics and abnormal child exits before choosing an
+implementation and compatibility strategy.
