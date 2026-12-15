@@ -5333,29 +5333,54 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
 }
 
 static SQLRETURN
-abort_binary_transfer(STMT *s)
+abort_parameter_transfer(STMT *s)
 {
     finish_parameter_sets(s, SQL_ERROR);
     op_swap(s, OP_ABORTED);
     return SQL_ERROR;
 }
 
-/* Keep capacity in len until SQLParamData finishes the binary value. */
+static int
+variable_text_input(BINDPARM *p)
+{
+    if (!p->lenp || *p->lenp != SQL_DATA_AT_EXEC) {
+        return 0;
+    }
+#ifdef WCHARSUPPORT
+    if (p->type == SQL_C_WCHAR) {
+        return 1;
+    }
+#endif
+    return p->type == SQL_C_CHAR;
+}
+
+/* Keep capacity in len until SQLParamData finishes the value. */
 static SQLRETURN
-append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
+append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
 {
     int required;
+    int text = variable_text_input(p);
 
+    if (text && len == SQL_NTS && data) {
+#ifdef WCHARSUPPORT
+        if (p->type == SQL_C_WCHAR) {
+            len = (SQLLEN) uc_strlen(data) * sizeof(SQLWCHAR);
+        } else
+#endif
+        {
+            len = strlen(data);
+        }
+    }
     if (len < 0) {
-        setstat(s, -1, "invalid binary length", "HY090");
+        setstat(s, -1, "invalid parameter length", "HY090");
         return SQL_ERROR;
     }
     if (len && !data) {
-        setstat(s, -1, "missing binary data", "HY009");
+        setstat(s, -1, "missing parameter data", "HY009");
         return SQL_ERROR;
     }
-    if (len > INT_MAX - p->offs) {
-        setstat(s, -1, "binary value too large", "22001");
+    if (len > INT_MAX - text - p->offs) {
+        setstat(s, -1, "parameter value too large", "22001");
         return SQL_ERROR;
     }
     required = p->offs + (int) len;
@@ -5368,10 +5393,10 @@ append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
         int capacity = required;
         void *buffer;
 
-        if (p->len <= INT_MAX / 2 && p->len * 2 > required) {
+        if (p->len <= (INT_MAX - text) / 2 && p->len * 2 > required) {
             capacity = p->len * 2;
         }
-        buffer = xrealloc(p->parbuf, capacity);
+        buffer = xrealloc(p->parbuf, capacity + text);
         if (!buffer) {
             return nomem(s);
         }
@@ -5382,6 +5407,50 @@ append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
         memcpy((char *) p->param + p->offs, data, (size_t) len);
         p->offs = required;
     }
+    return SQL_SUCCESS;
+}
+
+/* Convert only after the final chunk, including split UTF-16 pairs. */
+static SQLRETURN
+finish_text_input(STMT *s, BINDPARM *p)
+{
+    char *converted = NULL;
+    int length = p->offs;
+
+    ((char *) p->param)[length] = 0;
+#ifdef WCHARSUPPORT
+    if (p->type == SQL_C_WCHAR) {
+        if (length % sizeof(SQLWCHAR)) {
+            setstat(s, -1, "incomplete wide character", "HY090");
+            return SQL_ERROR;
+        }
+        if (length / sizeof(SQLWCHAR) > (INT_MAX - 1) / 6) {
+            setstat(s, -1, "wide text too large", "22001");
+            return SQL_ERROR;
+        }
+        converted = uc_to_utf(p->param, length);
+    } else
+#endif
+#if defined(_WIN32) || defined(_WIN64)
+    if (*s->oemcp && length && p->stype != SQL_BINARY &&
+        p->stype != SQL_VARBINARY && p->stype != SQL_LONGVARBINARY) {
+        if (length > INT_MAX / 7 - 1) {
+            setstat(s, -1, "text too large", "22001");
+            return SQL_ERROR;
+        }
+        converted = wmb_to_utf(p->param, length);
+    } else
+#endif
+    {
+        p->len = length;
+        return SQL_SUCCESS;
+    }
+    if (!converted) {
+        return nomem(s);
+    }
+    freep(&p->parbuf);
+    p->param = p->parbuf = converted;
+    p->len = strlen(converted);
     return SQL_SUCCESS;
 }
 
@@ -5414,14 +5483,14 @@ seqerr:
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
-            if (type == SQL_C_BINARY && p->lenp) {
+            if ((type == SQL_C_BINARY && p->lenp) || variable_text_input(p)) {
                 if (len != SQL_NULL_DATA) {
-                    SQLRETURN result = append_binary_chunk(s, p, data, len);
-                    return result == SQL_ERROR ? abort_binary_transfer(s) : result;
+                    SQLRETURN result = append_parameter_chunk(s, p, data, len);
+                    return result == SQL_ERROR ? abort_parameter_transfer(s) : result;
                 }
                 if (p->offs) {
-                    setstat(s, -1, "cannot append NULL to binary data", "HY020");
-                    return abort_binary_transfer(s);
+                    setstat(s, -1, "cannot append NULL to parameter data", "HY020");
+                    return abort_parameter_transfer(s);
                 }
             }
 	    if (len == SQL_NULL_DATA) {
@@ -6179,7 +6248,7 @@ static SQLRETURN
 setupparbuf(STMT *s, BINDPARM *p)
 {
     if (!p->parbuf) {
-	if (p->type == SQL_C_BINARY) {
+	if (p->type == SQL_C_BINARY || variable_text_input(p)) {
             p->len = 0;
         } else if (*p->lenp == SQL_DATA_AT_EXEC) {
             p->len = p->max;
@@ -6250,10 +6319,13 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
                 if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
                     p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
                     setstat(s, -1, "binary data shorter than declared length", "22026");
-                    ret = abort_binary_transfer(s);
+                    ret = abort_parameter_transfer(s);
                     goto done;
                 }
                 p->len = p->offs;
+            } else if (variable_text_input(p) && finish_text_input(s, p) != SQL_SUCCESS) {
+                ret = abort_parameter_transfer(s);
+                goto done;
             }
 	    p->need = (type == SQL_C_CHAR || type == SQL_C_WCHAR) ? -1 : 0;
 	}

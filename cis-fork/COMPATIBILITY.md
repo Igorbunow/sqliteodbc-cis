@@ -216,3 +216,11 @@ rejects excess bytes with 22001. [SQLParamData](https://learn.microsoft.com/en-u
 reports 22026 if the transfer ends early. The failed set is not executed.
 Start a fresh execution to reuse the statement. A mismatch does not undo
 previously executed sets. SQL_DATA_AT_EXEC retains variable-length input.
+
+## Alpha.27 variable text input
+
+SQL_C_CHAR and SQL_C_WCHAR input with SQL_DATA_AT_EXEC accumulates
+SQLPutData chunks in memory. SQLParamData finalizes the complete value
+using the configured narrow encoding or wide conversion. SQL_NTS applies
+to each chunk separately. An incomplete final SQLWCHAR byte count fails
+with HY090. Declared-length text and ordinary bindings remain unchanged.

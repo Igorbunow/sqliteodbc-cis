@@ -405,10 +405,21 @@ Log SHA-256 values
 11a5723dad7729bbc382d0a02b931608a6b045927a52ca4352ddeeb720794b4e  arrays-20261215T171740.803269Z.log
 7c748d639e15e4e20b1c4b7213064a52a3e493aaeed61186d33f2875584d6922  install-20261215-201718-353.log
 
-## Alpha.26 binary length mismatch (Windows x64, pending)
+## Alpha.26 binary length mismatch (Windows x64, passed)
 
-Run test_windows_arrays.py. With five declared bytes, send 4, 5, 6 and
-5 bytes. Expect 22026 on completion, success, 22001 during transfer and
-success respectively. Verify exact contents and row counts 0, 1, 1, 2
-on the same statement. Check two consecutive BLOB tokens and values,
-then both binding layouts.
+Local a86521b911bab3de3ae5550b6589f36748c800ac passed with installed DLL
+9cf7f0535892701b4984a0d41df9fec289da1f72e68941f221d7e2111f2d584b.
+The 4, 5, 6 and 5 byte sequence returned 22026, success, 22001 and
+success with 0, 1, 1 and 2 rows. Both consecutive binary values,
+variable lengths, offsets, deferred arrays and rollbacks passed.
+
+Log SHA-256 values
+
+cd17aca316d0c0570af690b1a3f382e940573a3efcd019a0968272a9eadf5294  arrays-20261215T172606.801198Z.log
+6dfcaf4b7e125933fe717a207d46ed529067cd7a245407bdc0b4b907f40f536d  install-20261215-202549-923.log
+
+## Alpha.27 variable text input (Windows x64, pending)
+
+Run test_windows_arrays.py to compare exact stored text from UTF-8 and
+UTF-16 chunks, including split characters, repeated SQL_NTS, empty,
+NULL and reuse. Repeat alpha.26 on the same DLL.

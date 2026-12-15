@@ -244,6 +244,46 @@ def binary_lengths(api, dbc):
         print('PASS consecutive binary sets')
 
 
+def text_chunks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+    request, put = dm.SQLParamData, dm.SQLPutData
+    request.argtypes, put.argtypes = [P, C.POINTER(P)], [P, P, L]
+    request.restype = put.restype = S
+    with api.handle(3, dbc) as create:
+        api.exec(create, 'CREATE TEMP TABLE words(payload TEXT)')
+    for ctype, sqltype, encoding in [(1, 12, 'utf-8'), (-8, -9, 'utf-16-le')]:
+        with api.handle(3, dbc) as stmt:
+            api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO words VALUES(?)', 'W'), -3),
+                   3, stmt, 'Prepare text input')
+            marker, token, indicator = I(), P(), L(-2)
+            api.ok(api.param(stmt, 1, 1, ctype, sqltype, 256, 0, C.byref(marker), 0,
+                             C.byref(indicator)), 3, stmt, 'Bind text')
+            word = 'Ж😀'
+            raw = word.encode(encoding)
+            for label, parts, expected in [
+                    ('split', [raw[:4], raw[4:]], word),
+                    ('empty', [b''], ''),
+                    ('NULL', None, None),
+                    ('NTS', [part.encode(encoding) for part in ('Ёж', '漢字')], 'Ёж漢字'),
+                    ('reuse', [raw], word)]:
+                require(api.execute(stmt) == 99, 'Expected text request')
+                require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(marker),
+                        'Text parameter token')
+                if parts is None:
+                    api.ok(put(stmt, None, -1), 3, stmt, 'Put NULL text')
+                else:
+                    for part in parts:
+                        data = C.create_string_buffer(part, len(part) + 2)
+                        size = -3 if label == 'NTS' else len(part)
+                        api.ok(put(stmt, data, size), 3, stmt, 'Put ' + encoding + ' ' + label)
+                api.ok(request(stmt, C.byref(token)), 3, stmt, 'Finish ' + label)
+                result = b'null:' if expected is None else (
+                    b'text:' + expected.encode('utf-8').hex().upper().encode('ascii'))
+                api.value(dbc, "SELECT typeof(payload)||':'||hex(payload) FROM words "
+                          "ORDER BY rowid DESC LIMIT 1", result)
+                print('PASS text', encoding, label)
+
+
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
@@ -254,6 +294,7 @@ def checks(reg, key, api, dbc, name):
         require(mode.value == 2, "Expected SQL_PARC_NO_BATCH")
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
+        text_chunks(api, dbc)
         binary_chunks(api, dbc)
         binary_lengths(api, dbc)
         for rowwise in (False, True):
@@ -280,9 +321,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.26')
+                print('PASS alpha.27')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.26')
+                print('FAIL alpha.27')
                 raise SystemExit(1)
-    print('PASS alpha.26')
+    print('PASS alpha.27')
