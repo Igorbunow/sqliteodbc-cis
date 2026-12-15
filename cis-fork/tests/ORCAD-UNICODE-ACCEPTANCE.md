@@ -1,51 +1,33 @@
-# U7: OrCAD CIS Unicode search A/B experiment
+# OrCAD CIS Unicode search comparison
 
-Baseline: 0.2.0-alpha.5, commit `e9114cc`. This procedure does not require a new driver build. It tests application behavior, not only ODBC SQL functions. Keep the read-only preview restrictions enabled; do not change NOCASE or persistent indexes.
+The first alpha.18 run on Capture 25.1 passed 12 direct queries, then
+failed in configuration (ORCIS-6233 on PartNumber). The old fixture
+lacked Value and exposed VARCHAR(64). The trace only showed metadata.
+The corrected fixture uses TEXT, a separate Value and pre-created TMPPRTS.
+Capture acceptance of the revised mapping is pending.
 
-## Fixture
-
-Run from an ASCII directory with Python 3 (standard library only):
-
-```
-python3 make_orcad_unicode_fixture.py create unicode_cis_u7.db
-python3 make_orcad_unicode_fixture.py verify unicode_cis_u7.db
-```
-
-On Windows use `py -3-64 -X utf8` instead of `python3`. Creation refuses to overwrite an existing file. The table `Component` contains six synthetic parts and a Cyrillic column. `SchematicPart` and `PCBFootprint` are placeholders; this fixture is for search, not part placement. If CIS needs the real library mapping, use a disposable copy of a working database and document the actual expected rows instead. Do not test against the production database.
-
-Create two distinct 64-bit **User DSNs** in `C:\Windows\System32\odbcad32.exe`: `CIS_U7_OFF` and `CIS_U7_ON`, both pointing to the same fixture. Enable Force OEMCP translation, disable No WCHAR, and leave Load Extensions and Attach As empty in both. Set Unicode search preview OFF and ON respectively. Keep all other options identical; enable Don't Create Database in both. Close and reopen the dialog to verify persistence. Configure and save separate CIS DBC files using table `Component`, mapping PartNumber and Description at minimum and the other fields as required by the application. Do not place a component from the synthetic library mappings.
-
-Record the initial fixture SHA256, close all other writers, and start a fresh OrCAD process for each mode. Test actual CIS Explorer search or filtering, not just Configure Database. Select the same substring/contains operation in each mode, if available. Record any wildcard syntax or UI options used. The table below describes expected *SQL LIKE '%term%'* results; the GUI may generate a different predicate or filter client-side, which is precisely what this experiment investigates.
-
-| Term | OFF | ON |
-| --- | --- | --- |
-| резистор | U7-R002 | U7-R001, U7-R002, U7-R003 |
-| Резистор | U7-R001, U7-R003 | U7-R001, U7-R002, U7-R003 |
-| ёж | U7-R002 | U7-R001, U7-R002 |
-| еж | none | U7-R003 |
-| resistor | U7-R004, U7-R005 | U7-R004, U7-R005 |
-| несуществующий | none | none |
-
-Record actual PartNumbers (or error), application version and DSN for each term. Repeat one ON search after switching back to OFF and restarting OrCAD to rule out cached connection behavior. Record whether opening CIS Explorer fails or requires temporary tables. Do not treat a different result as a driver bug before examining the SQL.
-
-## Collect traces
-
-Before starting OrCAD, set separate per-DSN internal trace paths in PowerShell (use a new directory for each run):
+Copy run_orcad.py, make_orcad_unicode_fixture.py and test_windows_odbc.py
+together. Use the installed alpha.18 16ed1d1 DLL and x64 Python on Windows.
+Run the following command from the test folder.
 
 ```powershell
-$dir = Join-Path 'C:\333' ('cis-u7-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
-foreach ($mode in @('OFF','ON')) {
-    $key = "HKCU:\SOFTWARE\ODBC\ODBC.INI\CIS_U7_$mode"
-    if (-not (Test-Path $key)) { throw "Missing DSN: $key" }
-    New-ItemProperty -Path $key -Name TraceFile -PropertyType String `
-        -Value (Join-Path $dir "sqlite-$mode.log") -Force | Out-Null
-    Get-ItemProperty -Path $key | Format-List Database, OEMCP, ForceOEMCP, UnicodeSearch, NoWCHAR, TraceFile
-}
+py -3-64 -X utf8 run_orcad.py
 ```
 
-In the 64-bit ODBC Administrator, use the Tracing tab to select a fresh log file and start tracing just before starting OrCAD. Stop tracing after closing OrCAD. Use a different file (`odbc-OFF.log`, `odbc-ON.log`) for each mode. Only capture the fixture session. Internal SQLite trace complements Driver Manager trace with SQL text and may contain parameter values. If a trace file is missing, report it; do not assume tracing succeeded.
+Keep the process open. It owns two disposable read-only User DSNs with
+OEMCP, ForceOEMCP and NoWCHAR enabled. It checks six queries per DSN
+and enables per-DSN tracing for synthetic data only. Follow the printed
+OFF, ON, OFF order. Start a fresh Capture process each time.
 
-After closing OrCAD, run fixture `verify` again and compare the SHA256 with the initial value. Disable global ODBC tracing and remove TraceFile from these two temporary DSNs (or delete the DSNs when done). Do not publish local traces or production database content.
-
-Send the two ODBC logs, available internal SQLite logs, actual search results and before/after hash. This establishes whether the application uses LIKE, LOWER/UPPER, equality, client-side filtering or temporary tables. Only then decide what driver change is necessary. No release change or full ODBC regression is needed for this experiment.
+1. Create a new DBC per DSN using Component only. Map Part_Number to
+   PartNumber and Value to Value at step 3. Assign SchematicPart to
+   Schematic_Part, PartType to Part_Type and PCBFootprint to PCB_Footprint.
+2. Transfer PartNumber, Value, Description and PCBFootprint at step 6.
+   Select only Value as keyed at step 9. Save to the printed DBC path.
+3. Filter Description by each prompted substring and enter the observed
+   part numbers, 0 for no matches or ! followed by an error to stop.
+   Reuse the first DBC for the final OFF check. Restore the original
+   configuration before closing Capture. Press Enter when prompted.
+4. Inspect logs/<session>/session.log, OFF.log and ON.log. Compare actual
+   results to the six reference cases and inspect SQL before attributing
+   any differences to driver behavior. Keep local traces out of Git.

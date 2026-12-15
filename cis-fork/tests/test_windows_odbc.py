@@ -299,10 +299,18 @@ def user_dsn(winreg, path, dll, oem, force, nowchar):
         yield name
     finally:
         if listed:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,listpath,0,winreg.KEY_WRITE|view) as k:
-                winreg.DeleteValue(k,name)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,listpath,0,winreg.KEY_READ|winreg.KEY_WRITE|view) as k:
+                try:
+                    if winreg.QueryValueEx(k, name)[0] != DRIVER:
+                        raise RuntimeError("Temporary DSN registration changed")
+                    winreg.DeleteValue(k, name)
+                except FileNotFoundError:
+                    pass
         if made:
-            winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER,keypath,view,0)
+            try:
+                winreg.DeleteKeyEx(winreg.HKEY_CURRENT_USER, keypath, view, 0)
+            except FileNotFoundError:
+                pass
 
 
 def main():
