@@ -5896,7 +5896,7 @@ setupparam(STMT *s, char *sql, int pnum)
 	}
 #ifdef WCHARSUPPORT
 	if (type == SQL_C_WCHAR) {
-	    char *dp = uc_to_utf(p->param, p->max);
+	    char *dp = uc_to_utf_sized(p->param, p->max, &p->len);
 
 	    if (!dp) {
 		return nomem(s);
@@ -5906,7 +5906,6 @@ setupparam(STMT *s, char *sql, int pnum)
 	    }
 	    p->parbuf = p->param = dp;
 	    p->need = -1;
-	    p->len = strlen(p->param);
 	    p->s3val = p->param;
 	    p->s3size = p->len;
 	} else
@@ -5918,7 +5917,7 @@ setupparam(STMT *s, char *sql, int pnum)
 
 #if defined(_WIN32) || defined(_WIN64)
 		if (*s->oemcp) {
-		    dp = wmb_to_utf(p->param, p->len);
+		    dp = wmb_to_utf_sized(p->param, p->len, &p->len);
 		} else {
 		    dp = xmalloc(p->len + 1);
 		}
@@ -5929,9 +5928,7 @@ setupparam(STMT *s, char *sql, int pnum)
 		    return nomem(s);
 		}
 #if defined(_WIN32) || defined(_WIN64)
-		if (*s->oemcp) {
-		    p->len = strlen(dp);
-		} else {
+		if (!*s->oemcp) {
 		    memcpy(dp, p->param, p->len);
 		    dp[p->len] = '\0';
 		}

@@ -319,6 +319,31 @@ def text_chunks(api, dbc):
                 print('PASS sized text', encoding, size, 'rows', rows)
 
 
+def bound_text(api, dbc, legacy):
+    with api.handle(3, dbc) as create:
+        api.exec(create, 'CREATE TEMP TABLE direct_words(payload TEXT)')
+    for ctype, sqltype, codec in [(1, 12, 'utf-8'), (-8, -9, 'utf-16-le')]:
+        # Use portable ASCII for the system-code-page branch.
+        word = 'A\0B\0' if legacy and ctype == 1 else 'Ж\0😀\0'
+        encoded = word.encode(codec)
+        data = C.create_string_buffer(encoded, len(encoded) + 2)
+        size = L()
+        with api.handle(3, dbc) as stmt:
+            api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO direct_words VALUES(?)', 'W'), -3),
+                   3, stmt, 'Prepare direct text')
+            api.ok(api.param(stmt, 1, 1, ctype, sqltype, 64, 0, data, C.sizeof(data),
+                             C.byref(size)), 3, stmt, 'Bind direct text')
+            for length, expected in [(len(encoded), word), (-3, word[0]), (0, ''),
+                                     (-1, None), (len(encoded), word)]:
+                size.value = length
+                api.ok(api.execute(stmt), 3, stmt, f'Direct text {legacy=} {ctype=} {length=}')
+                result = b'null:' if expected is None else (
+                    b'text:' + expected.encode('utf-8').hex().upper().encode('ascii'))
+                api.value(dbc, "SELECT typeof(payload)||':'||hex(payload) FROM direct_words "
+                          "ORDER BY rowid DESC LIMIT 1", result)
+            print('PASS bound text', legacy, ctype, '5 executions')
+
+
 def embedded_reads(api, dbc, step, legacy):
     # Force result-array growth and check an ordinary column after every value.
     eight = '(VALUES(1),(2),(3),(4),(5),(6),(7),(8))'
@@ -360,6 +385,8 @@ def checks(reg, key, api, dbc, name):
         api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "Connect")
         try:
             embedded_reads(api, dbc, step, legacy)
+            if not step:
+                bound_text(api, dbc, legacy)
         finally:
             api.ok(api.disconnect(dbc), 2, dbc, "Disconnect")
     for field in ("StepAPI", "OEMCP"):
@@ -400,9 +427,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.30')
+                print('PASS alpha.31')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.30')
+                print('FAIL alpha.31')
                 raise SystemExit(1)
-    print('PASS alpha.30')
+    print('PASS alpha.31')

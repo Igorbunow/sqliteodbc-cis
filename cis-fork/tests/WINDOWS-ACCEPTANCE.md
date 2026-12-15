@@ -455,10 +455,21 @@ Log SHA-256 values
 e328eb6f38b9e8794d98ec8e7e340722f1dd47ad9620faa42f5593282b708c95  arrays-20261215T175629.920033Z.log
 3da573935532d118ab1f03fe6db1eb059ddcc6b7dd9c7b791ee417bef7adbe1a  install-20261215-205618-527.log
 
-## Alpha.30 embedded NUL retrieval (Windows x64, pending)
+## Alpha.30 embedded NUL retrieval (Windows x64, passed)
 
-Run test_windows_arrays.py. Expect eight embedded read groups covering
-StepAPI and OEMCP on/off, CHAR and WCHAR, full and chunked retrieval,
-indicators, truncation diagnostics, guard bytes and adjacent columns.
-The OEMCP fixture uses ASCII and NUL for code-page portability.
-Repeat alpha.29 on the same DLL.
+Local 1fca54eedc3865f10e99abdb857366009f9721dc passed with installed DLL
+7b4ecdab97c3f3aea5b7da6d348b1c64520599f513d4351f417229ca4e9db5ba.
+All eight combinations of StepAPI, OEMCP and CHAR/WCHAR passed 64 rows
+each. The alpha.29 regression suite passed on the same DLL.
+
+Log SHA-256 values
+
+b7382be741ee4c67ba19c6929084cc9387440211a20ba90effff9bd8169d8d37  arrays-20261215T180758.633283Z.log
+b462657213ce1a983ee5c891df3d57c2b33f721c13d3e0d3af843193a815ceda  install-20261215-210747-880.log
+
+## Alpha.31 directly bound text (Windows x64, pending)
+
+Run test_windows_arrays.py. Expect four bound text groups of five
+executions each. Check explicit byte count, SQL_NTS, empty, SQL NULL
+and reuse through typeof and hex. The legacy narrow fixture uses ASCII
+and NUL for code-page portability. Repeat alpha.30 on the same DLL.

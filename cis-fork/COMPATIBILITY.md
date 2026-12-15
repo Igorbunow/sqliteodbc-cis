@@ -248,3 +248,10 @@ SQLGetData preserves embedded U+0000 when reading SQLite TEXT as
 SQL_C_CHAR or SQL_C_WCHAR in buffered and StepAPI results. Use byte
 indicators to consume the data. C string functions stop at the first
 NUL. SQLite SQL string functions are unchanged.
+
+## Alpha.31 directly bound text
+
+SQLBindParameter preserves embedded and trailing U+0000 with an explicit
+source byte count when converting SQL_C_WCHAR or Windows code-page
+SQL_C_CHAR to UTF-8. SQL_NTS still stops at the first NUL. A zero
+length stores empty text and SQL_NULL_DATA stores SQL NULL.
