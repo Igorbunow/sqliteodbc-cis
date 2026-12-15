@@ -33,16 +33,15 @@ def interview(folder, names, log):
             f'Источник данных: {names[mode]}\n'
             f'{action} DBC: {folder / (mode + ".dbc")}\n'
             'Таблица Component. Step 3: Part_Number → PartNumber, Value → Value.\n'
-            'Step 9: только Value. Откройте CIS Explorer, проверьте 6 строк.\n'
-            'Когда видны 6 строк, нажмите Enter. При ошибке введите ! и текст, например !ORCIS-6233.')
+            'Step 9: только Value. Откройте CIS Explorer, в Explore откройте Resistor (5 строк), затем Capacitor (1 строка).\n'
+            'После проверки обеих групп, нажмите Enter. При ошибке введите ! и текст, например !ORCIS-6233.')
         while ask(prompt):
             print('Для продолжения нужен пустой Enter или ! с описанием ошибки.')
         terms = fixture.CASES[:1] if step == 2 else fixture.CASES
         for number, (term, _, _) in enumerate(terms, 1):
             question = (
                 f'Поиск {number}/{len(terms)}. В CIS Explorer очистите фильтр.\n'
-                f'В Description выберите «содержит», введите «{term}» без кавычек и примените.\n'
-                f'Если доступен только LIKE, используйте %{term}%.\n'
+                f'Query → Property: Description, Compare: Contains, Value: введите «{term}» без кавычек и примените.\n'
                 'Здесь в PowerShell введите найденные PartNumber, например U7-R002 или R001,R003.\n'
                 'Нет строк — 0. Ошибка — ! и текст. Затем Enter.')
             while True:

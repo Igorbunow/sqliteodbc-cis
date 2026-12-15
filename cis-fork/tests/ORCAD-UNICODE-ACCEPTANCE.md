@@ -31,3 +31,22 @@ OFF, ON, OFF order. Start a fresh Capture process each time.
 4. Inspect logs/<session>/session.log, OFF.log and ON.log. Compare actual
    results to the six reference cases and inspect SQL before attributing
    any differences to driver behavior. Keep local traces out of Git.
+
+## Capture CIS 25.1, alpha.18 16ed1d1, 2026-12-15
+
+Session 20261215T141539.414858Z completed with unchanged fixture SHA-256
+6ae77ccf4ba760fce8be0d2d914239c7e3b562b54b60738034411e472303925d.
+Both DBCs mapped Value to Value and differed only in DSN and timestamps.
+Explore showed five Resistor rows and one Capacitor in separate branches.
+Check each branch separately. Query with Property Description and Compare
+Contains issued a standalone Description LIKE predicate over Component
+without a PartType restriction.
+
+All six ON observations matched the reference. Both cases of the Russian
+resistor term returned R001/R002/R003, ёж returned R001/R002, еж returned
+R003, resistor returned R004/R005 and the absent term returned no rows.
+Returning to OFF restored R002 alone for резистор. The first OFF pass
+matched both resistor case variants in Cyrillic. Exclude its remaining
+four answers: equality and Contains were both used for ёж and the final
+three predicates are absent from the trace. Direct ODBC checks passed
+six cases per mode. This session covers search only.
