@@ -11916,6 +11916,23 @@ bound:
 
 static SQLRETURN dofetchbind(STMT *s, int rsi);
 
+/* A deleted static slot has no usable storage classes. Reserve a value
+ * outside SQLite's type range in its first cell until result teardown. */
+#define CIS_DELETED_CELL 255
+static int
+snapshot_deleted(STMT *s, int row)
+{
+    return s->celltypes && row >= 0 && row < s->nrows && s->ncols > 0 &&
+        s->celltypes[((size_t)row + 1) * s->ncols] == CIS_DELETED_CELL;
+}
+
+static void
+snapshot_delete(STMT *s, int row)
+{
+    if (s->celltypes && row >= 0 && row < s->nrows && s->ncols > 0)
+        s->celltypes[((size_t)row + 1) * s->ncols] = CIS_DELETED_CELL;
+}
+
 /* Rows in a static cursor retain their original order and values. */
 static int
 bookmark_index(STMT *s, sqlite_int64 key)
@@ -12032,8 +12049,10 @@ rowset_target(STMT *s, int need_key)
     return rc == SQLITE_DONE && nkey && nkey == s->has_pk;
 }
 
+#ifdef FULL_METADATA
 static int pos_source(STMT *s, const char *table);
 static int pos_table(DBC *d, COL *c);
+#endif
 
 /* Replace a single cached row only after decoding the full result.
  * Keep ordinal positions and use the original typed key for lookup. */
@@ -12110,8 +12129,12 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
     int i, k, rc;
     dstr *sql = NULL;
 
+#ifndef FULL_METADATA
+    if (op == SQL_REFRESH) return SQL_SUCCESS;
+#else
     if (op == SQL_REFRESH && (s->insensitive || !s->celltypes || !c ||
         !c->table || !pos_source(s, c->table))) return SQL_SUCCESS;
+#endif
     if (!rowset_target(s, op != SQL_ADD)) {
         if (op == SQL_REFRESH) return SQL_SUCCESS;
         setstat(s, -1, "requires direct columns and a complete key for changes", "HYC00");
@@ -12121,7 +12144,9 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
         return SQL_ERROR;
     }
     if (op == SQL_REFRESH) {
+#ifdef FULL_METADATA
         if (!pos_table(d, c)) return SQL_SUCCESS;
+#endif
         sql = dsappend(sql, "SELECT ");
         for (i = 0; i < s->ncols; ++i) {
             if (i) sql = dsappend(sql, ",");
@@ -12290,6 +12315,11 @@ badrow:
         setstat(s, -1, "row out of range", (*s->ov3) ? "HY107" : "S1107");
         return SQL_ERROR;
     }
+    if (!bulk && row && op != SQL_ADD && op != SQL_POSITION &&
+        snapshot_deleted(s, s->rowprs + (int) row - 1)) {
+        setstat(s, -1, "deleted cursor row", "HY109");
+        return SQL_ERROR;
+    }
     if (op == SQL_POSITION) {
         s->rowp = s->rowprs + (int) row - 1;
         for (slot = 0; slot < s->nbindcols; ++slot) {
@@ -12342,6 +12372,17 @@ badrow:
                 continue;
             }
         }
+        if (bulk && !reading && op != SQL_ADD) index = bookmark_index(s, key);
+        if (op != SQL_ADD && snapshot_deleted(s, index)) {
+            row_result(s, slot, SQL_ROW_DELETED);
+            if (reading) ++ok;
+            else if (bulk) {
+                setstat(s, -1, "deleted bookmark row", "HY109");
+                ++errors;
+                break;
+            }
+            continue;
+        }
         if (reading) {
             int saved = s->rowp;
 
@@ -12353,6 +12394,7 @@ badrow:
                 ret = refresh_cached_row(s, stmt, index);
                 sqlite3_reset(stmt);
                 if (ret == SQL_NO_DATA) {
+                    snapshot_delete(s, index);
                     row_result(s, slot, SQL_ROW_DELETED);
                     ++ok;
                     continue;
@@ -12369,6 +12411,7 @@ badrow:
             row_result(s, slot, s->row_status0[slot]);
         } else {
             ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL);
+            if (op == SQL_DELETE && SQL_SUCCEEDED(ret)) snapshot_delete(s, index);
             sqlite3_reset(stmt);
             row_result(s, slot, ret == SQL_ERROR ? SQL_ROW_ERROR :
                        op == SQL_ADD ? SQL_ROW_ADDED :
@@ -18317,6 +18360,10 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (snapshot_deleted(s, s->rowp)) {
+        setstat(s, -1, "deleted cursor row", "HY109");
+        goto done;
+    }
     if (col == 0 && s->bkmrk != SQL_UB_OFF) {
         if (!s->rows || s->rowp < 0 || s->rowp >= s->nrows) {
             setstat(s, -1, "no current row", "24000");
@@ -18375,6 +18422,10 @@ static SQLRETURN
 dofetchbind(STMT *s, int rsi)
 {
     int ret, i, withinfo = 0;
+    if (snapshot_deleted(s, s->rowp)) {
+        s->row_status0[rsi] = SQL_ROW_DELETED;
+        return SQL_SUCCESS;
+    }
 
     s->row_status0[rsi] = SQL_ROW_SUCCESS;
     if (s->bkmrk != SQL_UB_OFF && s->active[0]->bookmark.valp) {
@@ -20629,7 +20680,7 @@ pos_assignments(const char **ptr, STMT *r, unsigned char *seen)
 }
 
 static SQLRETURN
-pos_sql(STMT *s, char **out, STMT **source)
+pos_sql(STMT *s, char **out, STMT **source, int *deleting)
 {
     DBC *d = (DBC *)s->dbc;
     STMT *r;
@@ -20660,6 +20711,10 @@ pos_sql(STMT *s, char **out, STMT **source)
         r->rowp < r->rowprs || r->rowp >= r->nrows ||
         (SQLULEN)(r->rowp - r->rowprs) >= r->row_count0) {
         setstat(s, -1, "cursor is not positioned", "24000");
+        return SQL_ERROR;
+    }
+    if (snapshot_deleted(r, r->rowp)) {
+        setstat(s, -1, "deleted cursor row", "HY109");
         return SQL_ERROR;
     }
     if (r->cursor_readonly) {
@@ -20696,6 +20751,7 @@ pos_sql(STMT *s, char **out, STMT **source)
                                keys++ ? "AND" : "WHERE", c[i].column);
     }
     *source = r;
+    *deleting = !update;
     return *out ? SQL_SUCCESS : nomem(s);
 unsupported:
     setstat(s, -1, "unsupported positioned target or projection", "HYC00");
@@ -20719,6 +20775,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     char *errp = NULL;
     int rc, i, ncols = 0, nrows = 0;
     STMT *source = NULL;
+    int deleting = 0;
     char *positioned = NULL;
     SQLRETURN ret;
 
@@ -20840,12 +20897,14 @@ execute_set:
     }
 #ifdef FULL_METADATA
     if (!s->s3stmt && !s->isselect) {
-        ret = pos_sql(s, &positioned, &source);
+        ret = pos_sql(s, &positioned, &source, &deleting);
         if (ret != SQL_SUCCESS) goto cleanup;
     }
 #endif
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms, source);
+    if (source && positioned && deleting && rc == SQLITE_OK &&
+        sqlite3_changes(d->sqlite)) snapshot_delete(source, source->rowp);
     sqlite3_free(positioned);
     positioned = NULL;
     dbtracerc(d, rc, errp);

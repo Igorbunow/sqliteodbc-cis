@@ -505,6 +505,8 @@ def bulk_checks(api, dbc, readonly=False):
         command = 'DELETE FROM sample WHERE CURRENT OF PartRows'
         failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
         api.exec(writer, 'DELETE FROM parts WHERE CURRENT OF PartRows')
+        command = 'DELETE FROM parts WHERE CURRENT OF PartRows'
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HY109',))
         api.value(dbc, 'SELECT v FROM parts WHERE id=4294967297', b'20')
         api.value(dbc, 'SELECT sum(v) FROM parts', b'21')
         require(api.fetch(reader) == 100, 'Expected end of named cursor')
@@ -741,6 +743,9 @@ def bulk_checks(api, dbc, readonly=False):
                 check(st, bulk(st, 4), 'Add rows')
                 result([4, 4, 4], 3)
                 require([get('key', i) for i in range(3)] == [30, 20, 10], 'Inserted keys')
+                failure(st, bulk(st, 6), ('HY109',))
+                api.value(dbc, 'SELECT count(*) FROM edits', b'3')
+                print('PASS deleted bookmark rejected after key reuse')
                 put('id', 0, 50)
                 put('id', 2, 60)
                 rc = bulk(st, 4)
@@ -1157,6 +1162,24 @@ def cursor_state(api, dbc, dll, step):
         api.ok(position(st, 0, 1, 0), 3, st, 'Refresh batch')
         read(14, 2)
         require(list(status) == [1, 0] and rows.value == 2 and list(data) == [11, 222], 'Deleted slot')
+        api.exec(writer, 'INSERT INTO refresh53 VALUES(1,999)')
+        data[0] = -777
+        api.ok(scroll(st, 2, 0), 3, st, 'Return to deleted slot')
+        require(list(status) == [1, 0] and data[0] == -777, 'Deleted row resurrected')
+        require(api.get(st, 1, 4, C.byref(v), 4, C.byref(n)) == -1, 'Stale SQLGetData')
+        for op in (1, 2, 3):
+            require(position(st, 1, op, 0) == -1, 'Deleted slot accepted')
+        api.ok(position(st, 0, 1, 0), 3, st, 'Refresh around deleted row')
+        require(list(status) == [1, 0] and data[1] == 222, 'Deleted marker lost')
+        api.ok(position(st, 2, 0, 0), 3, st, 'Position on live row')
+        require(api.get(st, 1, 4, C.byref(v), 4, C.byref(n)) == 0 and v.value == 222,
+                'Live neighbour changed')
+        with api.handle(3, dbc) as verify:
+            api.exec(verify, 'SELECT v FROM refresh53 WHERE id=1')
+            api.ok(api.fetch(verify), 3, verify, 'Find replacement')
+            require(api.get(verify, 1, 4, C.byref(v), 4, C.byref(n)) == 0 and v.value == 999,
+                    'Replacement was modified')
+        print('PASS deleted slot and reused key, StepAPI', step)
         api.ok(api.fetch(st), 3, st, 'Refresh remainder')
         require(rows.value == 1 and data[0] == 33, 'Refresh changed membership')
 
@@ -1782,7 +1805,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.53 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.54 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1790,11 +1813,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.53')
+                print('PASS alpha.54')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.53")
+                print("FAIL release check" if matrix or case else "FAIL alpha.54")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.53')
+    print('PASS alpha.54')

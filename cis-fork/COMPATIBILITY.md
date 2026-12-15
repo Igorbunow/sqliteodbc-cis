@@ -565,3 +565,16 @@ A missing key marks the current slot SQL_ROW_DELETED. Its previous buffer
 contents are not valid data. Inspect row status before reading. New rows
 are excluded. A reused primary key identifies the replacement row.
 Reexecute the query to rebuild membership or reevaluate filters and order.
+
+## Alpha.54 deleted static rows
+
+Once SQL_REFRESH observes a missing key, or a positioned or bookmark
+delete succeeds on a cached row, that slot retains SQL_ROW_DELETED
+across scrolling in the same keyed static result. Fetch leaves its bound
+data untouched. SQLGetData and targeted refresh, update or delete on that
+slot report HY109. Whole-rowset operations skip deleted slots. A stale
+bookmark cannot update or delete a replacement in this result.
+
+Reexecute to see replacements or rows restored by rollback. A delete
+and reinsertion between observations remain indistinguishable from an
+update when the key is identical. Independent cursors have separate caches.
