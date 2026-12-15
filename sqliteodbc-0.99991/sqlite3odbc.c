@@ -13308,6 +13308,8 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
     memset(d, 0, sizeof (DBC));
     d->curtype = SQL_CURSOR_STATIC;
     d->noscan = SQL_NOSCAN_OFF;
+    d->max_rows = d->max_length = 0;
+    d->retr_data = SQL_RD_ON;
     d->ov3 = &d->ov3val;
     verstr = sqlite3_libversion();
     sscanf(verstr, "%d.%d.%d", &maj, &min, &lev);
@@ -13470,13 +13472,14 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     DBC *d;
     SQLINTEGER dummy;
+    SQLULEN unused;
 
     if (dbc == SQL_NULL_HDBC) {
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
     if (!val) {
-	val = (SQLPOINTER) &dummy;
+	val = (SQLPOINTER) &unused;
     }
     if (!buflen) {
 	buflen = &dummy;
@@ -13572,18 +13575,16 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_MAX_ROWS:
-	*((SQLINTEGER *) val) = 0;
-	*buflen = sizeof (SQLINTEGER);
     case SQL_ATTR_MAX_LENGTH:
-	*((SQLINTEGER *) val) = 0;
-	*buflen = sizeof (SQLINTEGER);
-	break;
+        *((SQLULEN *) val) = attr == SQL_ATTR_MAX_ROWS ? d->max_rows : d->max_length;
+        *buflen = sizeof(SQLULEN);
+        break;
     case SQL_ATTR_CURSOR_TYPE:
 	*((SQLINTEGER *) val) = d->curtype;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_RETRIEVE_DATA:
-	*((SQLINTEGER *) val) = SQL_RD_ON;
+	*((SQLINTEGER *) val) = d->retr_data;
 	*buflen = sizeof (SQLINTEGER);
 	break;
 #ifdef SQL_ATTR_METADATA_ID
@@ -13739,6 +13740,19 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_MAX_ROWS:
+        d->max_rows = (SQLULEN) val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_MAX_LENGTH:
+        d->max_length = (SQLULEN) val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_RETRIEVE_DATA:
+        if ((SQLULEN) val > SQL_RD_ON) {
+            setstatd(d, -1, "invalid retrieval mode", (*d->ov3) ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
+        d->retr_data = (SQLULEN) val;
+        return SQL_SUCCESS;
     case SQL_ATTR_NOSCAN:
 	return drvsetdbcnoscan(d, (SQLULEN) val);
     case SQL_ATTR_ACCESS_MODE:
@@ -13823,7 +13837,7 @@ static SQLRETURN
 drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 {
     DBC *d;
-    SQLINTEGER dummy;
+    SQLULEN dummy;
 
     if (dbc == SQL_NULL_HDBC) {
 	return SQL_INVALID_HANDLE;
@@ -13879,17 +13893,19 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	*((SQLINTEGER *) param) = SQL_SC_NON_UNIQUE;
 	break;
     case SQL_MAX_ROWS:
-	*((SQLINTEGER *) param) = 0;
+	*((SQLULEN *) param) = d->max_rows;
 	break;
     case SQL_ROWSET_SIZE:
+        *((SQLINTEGER *) param) = 0;
+        break;
     case SQL_MAX_LENGTH:
-	*((SQLINTEGER *) param) = 0;
+	*((SQLULEN *) param) = d->max_length;
 	break;
     case SQL_CURSOR_TYPE:
 	*((SQLINTEGER *) param) = d->curtype;
 	break;
     case SQL_RETRIEVE_DATA:
-	*((SQLINTEGER *) param) = SQL_RD_ON;
+	*((SQLINTEGER *) param) = d->retr_data;
 	break;
     default:
 	*((SQLINTEGER *) param) = 0;
@@ -13972,6 +13988,10 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
     }
     d = (DBC *) dbc;
     switch (opt) {
+    case SQL_MAX_ROWS:
+    case SQL_MAX_LENGTH:
+    case SQL_RETRIEVE_DATA:
+        return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, 0);
     case SQL_NOSCAN:
 	return drvsetdbcnoscan(d, value);
     case SQL_ACCESS_MODE:
@@ -14910,9 +14930,9 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
     s->longnames = d->longnames;
-    s->retr_data = SQL_RD_ON;
-    s->max_rows = 0;
-    s->max_length = 0;
+    s->retr_data = d->retr_data;
+    s->max_rows = d->max_rows;
+    s->max_length = d->max_length;
     s->bind_type = SQL_BIND_BY_COLUMN;
     s->bind_offs = NULL;
     s->paramset_size = 1;

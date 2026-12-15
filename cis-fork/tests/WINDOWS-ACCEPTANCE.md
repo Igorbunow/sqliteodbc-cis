@@ -814,7 +814,22 @@ Implicit shared descriptor release remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215834.274619Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215834.454869Z.log
 
-## Alpha.49 maximum length (Windows x64, pending)
+## Alpha.49 maximum length (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS maximum length
-for StepAPI 0 and 1 through the DLL and the alpha.48 regressions.
+Source 4f4ab0e5fa8edd6ef7cef1d5cff2ac8434807c6b. Installed and tested DLL
+ee9f1bcadc3cd17eac0740cd86c642573c5070ded6e297b9c2bac9d4502eb97b.
+Maximum length tests passed for StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+b1f177909f6a3a19fddb10cd5b1a39c4a380b1fca266383dec871d632aa60ecd  arrays-20261215T222222.514770Z.log
+0eed7c59cf94572b81aaf32af21efb5066097ce8edc5b52249e2d189404dcb6f  check-20261216-012222-166.log
+e5db2c8db0fe6cca2e7fd63737176a61fb54f6afb2763289b04c97348c35c503  install-20261216-012210-480.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T222222.816556Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T222222.999563Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T222223.194572Z.log
+
+## Alpha.50 connection defaults (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS connection
+defaults for StepAPI 0 and 1 through the DLL and all alpha.49 regressions.

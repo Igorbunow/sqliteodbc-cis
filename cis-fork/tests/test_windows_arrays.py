@@ -979,6 +979,43 @@ def cursor_state(api, dbc, dll, step):
             wide = ('А' if cap else 'АБВ').encode('utf-16-le')
             require(buf.raw[:size.value] == wide, 'Cut UTF-8 sequence or wrong wide length')
     print('PASS maximum length, StepAPI', step)
+    getdbc = fn('SQLGetConnectAttrW', P, I, P, I, P)
+    setdbc = fn('SQLSetConnectAttrW', P, I, P, I)
+    getlegacy = fn('SQLGetConnectOptionW', P, U, P)
+    setlegacy = fn('SQLSetConnectOptionW', P, U, UL)
+    with api.handle(3, dbc) as st:
+        for key in (1, 3):
+            value, width = UL(), I()
+            require(setlegacy(dbc, key, limit) == 0, 'Legacy connection limit')
+            require(getdbc(dbc, key, C.byref(value), C.sizeof(value), C.byref(width)) == 0
+                    and value.value == limit and width.value == C.sizeof(UL), 'Limit width')
+            require(setdbc(dbc, key, key, 0) == 0, 'Set connection limit')
+            require(getlegacy(dbc, key, C.byref(value)) == 0 and value.value == key,
+                    'Legacy connection read')
+            read(key, 0)
+        require(setdbc(dbc, 11, 0, 0) == 0, 'Disable retrieval')
+        require(setlegacy(dbc, 11, 2) == -1, 'Invalid retrieval accepted')
+        read(11, 1)
+    with api.handle(3, dbc) as st:
+        read(11, 0)
+        read(1, 1)
+        read(3, 3)
+        require(setlegacy(dbc, 11, 1) == 0, 'Restore retrieval')
+        read(11, 0)
+        buf, size = C.create_string_buffer(b'untouched', 16), L()
+        api.ok(api.bind(st, 1, 1, buf, 16, C.byref(size)), 3, st, 'Bind disabled')
+        api.exec(st, "SELECT 'abcdef'")
+        require(api.fetch(st) == 0 and buf.value == b'untouched', 'Retrieval disabled')
+    with api.handle(3, dbc) as st:
+        for key in (1, 3):
+            require(setdbc(dbc, key, 0, 0) == 0, 'Clear connection limits')
+        api.ok(api.bind(st, 1, 1, buf, 16, C.byref(size)), 3, st, 'Bind inherited')
+        api.exec(st, "SELECT 'abcdef' UNION ALL SELECT 'second'")
+        require(api.fetch(st) == 0 and buf.value == b'abc' and size.value == 3,
+                'Inherited maximum length')
+        require(api.fetch(st) == 100, 'Inherited row limit')
+    print('PASS connection defaults, StepAPI', step)
+
 
     for kind in (0, 3):
         with api.handle(3, dbc) as st:
@@ -1605,7 +1642,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.49 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.50 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1613,11 +1650,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.49')
+                print('PASS alpha.50')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.49")
+                print("FAIL release check" if matrix or case else "FAIL alpha.50")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.49')
+    print('PASS alpha.50')

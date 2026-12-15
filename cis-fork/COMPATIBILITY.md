@@ -514,3 +514,13 @@ limits decoded bytes. Lengths describe the resulting C payload.
 A smaller client buffer can still produce 01004 and SQLGetData chunks.
 The cap does not reduce snapshot memory, alter keys or constrain numeric
 conversions. It is not a general limit on all type conversions.
+
+## Alpha.50 connection defaults for new statements
+
+The driver accepts SQL_MAX_ROWS, SQL_MAX_LENGTH and SQL_RETRIEVE_DATA
+on its legacy connection option and corresponding attribute entry points.
+Defaults are unlimited rows, unlimited length and SQL_RD_ON. New statements
+copy the current settings at allocation. Existing handles keep their own
+values. Limits use SQLULEN. An invalid retrieval mode leaves the default
+unchanged. Driver Managers can intercept these calls. For portable ODBC 3
+applications set the attributes directly on each statement.

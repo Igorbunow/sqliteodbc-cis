@@ -142,6 +142,7 @@ typedef struct dbc {
     int fksupport;		/**< Foreign keys on or off */
     int curtype;		/**< Default cursor type */
     SQLULEN noscan;		/**< Default SQL_NOSCAN for new statements */
+    SQLULEN max_rows, max_length, retr_data; /**< Defaults for new statements */
     int step_enable;		/**< True for sqlite_compile/step/finalize */
     int trans_disable;		/**< True for no transaction support */
     int unicode_search;        /**< Read-only Unicode search preview */
