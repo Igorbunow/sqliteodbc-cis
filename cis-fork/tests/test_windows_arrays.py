@@ -625,6 +625,74 @@ def rowset_checks(api, dbc):
         print('PASS rowset', 'rowwise' if rowwise else 'columnwise', 'partial and position')
 
 
+def descriptor_checks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+
+    def function(name, *args):
+        f = getattr(dm, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    attr = function('SQLGetStmtAttrW', P, I, P, I, P)
+    assign = function('SQLSetStmtAttrW', P, I, P, I)
+    field = function('SQLGetDescFieldW', P, S, S, P, I, P)
+    put = function('SQLSetDescFieldW', P, S, S, P, I)
+    record = function('SQLGetDescRecW', P, S, P, S, P, P, P, P, P, P, P)
+    bind = function('SQLSetDescRec', P, S, S, S, L, S, S, P, P, P)
+    copy = function('SQLCopyDesc', P, P)
+    supported = function('SQLGetFunctions', P, U, P)
+    for number in (1004, 1008, 1009, 1017, 1018):
+        flag = U()
+        api.ok(supported(dbc, number, C.byref(flag)), 2, dbc, 'GetFunctions')
+        require(flag.value == 1, f'Missing descriptor API {number}')
+
+    def descriptor(st, kind):
+        handle = P()
+        api.ok(attr(st, kind, C.byref(handle), C.sizeof(handle), None), 3, st, 'Descriptor')
+        require(handle.value, 'Missing descriptor')
+        return handle
+
+    def count(handle, expected):
+        value = S(-1)
+        api.ok(field(handle, 0, 1001, C.byref(value), 2, None), 4, handle, 'Count')
+        require(value.value == expected, f'Count {value.value}, expected {expected}')
+
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT 35 AS answer UNION ALL SELECT 36')
+        ard, apd, ird, ipd = [descriptor(st, k) for k in range(10010, 10014)]
+        for handle, expected in zip((ard, apd, ird, ipd), (0, 0, 1, 0)):
+            count(handle, expected)
+        name, length = C.create_unicode_buffer(64), S()
+        api.ok(record(ird, 1, name, 64, C.byref(length), None, None, None,
+                      None, None, None), 4, ird, 'Read metadata')
+        require(name.value == 'answer' and length.value == 6, 'Column name')
+        require(record(ird, 2, None, 0, None, None, None, None, None, None, None) == 100,
+                'Expected end of metadata')
+        original, replacement, size = I(), I(), L()
+        api.ok(api.bind(st, 1, 4, C.byref(original), 4, C.byref(size)), 3, st, 'Bind')
+        count(ard, 1)
+        with api.handle(4, dbc) as explicit:
+            api.ok(copy(ard, explicit), 4, explicit, 'Copy ARD')
+            api.ok(put(explicit, 1, 1010, C.byref(replacement), 0), 4, explicit, 'Data pointer')
+            api.ok(assign(st, 10010, explicit, 0), 3, st, 'Attach ARD')
+            require(put(explicit, 1, 1013, P(-1), 0) == -1, 'Negative buffer length accepted')
+            require(api.diagnostics(4, explicit)[0][0] == 'HY090', 'Descriptor diagnostic')
+            api.ok(api.fetch(st), 3, st, 'Fetch explicit')
+            require(replacement.value == 35 and original.value == 0, 'Explicit target')
+        api.ok(api.fetch(st), 3, st, 'Fetch restored')
+        require(original.value == 36 and replacement.value == 35, 'Restored target')
+    with api.handle(4, dbc) as explicit:
+        with api.handle(3, dbc) as st:
+            api.ok(assign(st, 10011, explicit, 0), 3, st, 'Attach APD')
+            value, size = I(73), L(4)
+            api.ok(bind(explicit, 1, 4, 0, 4, 0, 0, C.byref(value), C.byref(size),
+                        C.byref(size)), 4, explicit, 'Set parameter')
+            api.exec(st, 'SELECT ?')
+            api.data(st, 1, 1, b'73')
+        count(explicit, 1)
+    print('PASS descriptors, metadata, copy, bindings and lifetime')
+
+
 def checks(reg, key, api, dbc, name):
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
@@ -650,6 +718,7 @@ def checks(reg, key, api, dbc, name):
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
         rowset_checks(api, dbc)
+        descriptor_checks(api, dbc)
         bulk_checks(api, dbc)
         text_chunks(api, dbc)
         binary_chunks(api, dbc)
@@ -687,9 +756,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.34')
+                print('PASS alpha.35')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.34')
+                print('FAIL alpha.35')
                 raise SystemExit(1)
-    print('PASS alpha.34')
+    print('PASS alpha.35')

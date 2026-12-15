@@ -290,3 +290,18 @@ Row statuses and counts describe individual results. A write failure
 stops the batch, preserving earlier successful changes. The caller
 controls transaction commit or rollback. ReadOnly rejects writes.
 Support requires a build with SQLite column metadata enabled.
+
+## Alpha.35 descriptor subset
+
+SQLGetDescField and SQLGetDescRec expose automatic descriptors and
+basic result metadata. Application descriptors support SQLSetDescField,
+SQLSetDescRec and SQLCopyDesc for binding records. Buffer pointers are
+borrowed. Keep their storage alive through execution and fetch.
+SQLFreeHandle restores the automatic application bindings.
+
+An explicit descriptor supports one attachment at a time. Copy records
+within a connection. Array header settings remain statement-local and
+are accessible while attached. Use one combined length/indicator buffer.
+Implementation records are read-only. Parameter metadata derives from
+existing bindings, with VARCHAR as the fallback. Extended metadata,
+datetime subtypes and bookmark record zero are outside this subset.

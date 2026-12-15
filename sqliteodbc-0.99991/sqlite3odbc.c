@@ -6543,66 +6543,393 @@ SQLParamOptions(SQLHSTMT stmt, SQLULEN rows, SQLULEN *rowp)
     return ret;
 }
 
+/* Application records contain borrowed buffers only. Execution scratch
+ * storage stays with the statement and is never cloned by SQLCopyDesc. */
+static SQLRETURN drvbindcol(SQLHSTMT, SQLUSMALLINT, SQLSMALLINT,
+                            SQLPOINTER, SQLLEN, SQLLEN *);
+static SQLRETURN drvsetstmtattr(SQLHSTMT, SQLINTEGER, SQLPOINTER, SQLINTEGER);
+static SQLRETURN diag_copy_text(const char *, SQLPOINTER, SQLSMALLINT,
+                                SQLSMALLINT *, int, int);
+
+static SQLRETURN
+desc_error(CISDESC *d, const char *state, const char *msg)
+{
+    strcpy(d->state, state);
+    strcpy(d->msg, msg);
+    return state[0] == '0' && state[1] == '1' ? SQL_SUCCESS_WITH_INFO : SQL_ERROR;
+}
+
+static int
+desc_count(CISDESC *d)
+{
+    STMT *s = d->owner;
+    int n = d->count;
+    if (!s) return n;
+    if (d->kind == 2) return s->cols ? s->ncols : 0;
+    if (d->kind == 3) return max(0, s->nparams);
+    if (d->kind == 1) {
+        int i = s->nbindparms;
+        while (i > n && !s->bindparms[i-1].bound) --i;
+        return max(n, i);
+    } else {
+        int i = s->nbindcols;
+        while (i > n && !s->bindcols[i-1].valp) --i;
+        return max(n, i);
+    }
+}
+
+static CISREC
+desc_read(CISDESC *d, int i)
+{
+    STMT *s = d->owner;
+    CISREC r = {0};
+    r.type = SQL_C_DEFAULT;
+    r.nullable = SQL_NULLABLE_UNKNOWN;
+    if (i < d->count) r = d->rec[i];
+    if (!s) return r;
+    if (d->kind == 2) {
+        COL *c = s->cols + i;
+        r.type = c->type;
+        r.name = c->label ? c->label : c->column;
+        r.size = c->size;
+        r.bytes = c->size;
+        r.prec = c->prec;
+        r.scale = c->scale;
+        r.nullable = c->notnull ? SQL_NO_NULLS : SQL_NULLABLE;
+    } else if (!d->kind && i < s->nbindcols && s->bindcols[i].valp) {
+        BINDCOL *b = s->bindcols + i;
+        r.type = b->type;
+        r.data = b->valp;
+        r.bytes = b->max;
+        r.ind = b->lenp;
+    } else if ((d->kind & 1) && i < s->nbindparms && s->bindparms[i].bound) {
+        BINDPARM *p = s->bindparms + i;
+        if (d->kind == 3) {
+            r.type = p->stype;
+            r.size = p->coldef;
+            r.prec = p->coldef;
+            r.scale = p->scale;
+        } else {
+            r.type = p->type;
+            r.data = p->param0;
+            r.bytes = p->max;
+            r.ind = p->lenp0;
+        }
+    } else if (d->kind == 3) r.type = SQL_VARCHAR;
+    return r;
+}
+
+static SQLRETURN
+desc_snapshot(CISDESC *d, CISDESC *src, int count)
+{
+    int i, old = desc_count(src);
+    CISREC *recs;
+    if (count < 0 || count > 32767)
+        return desc_error(d, "HY024", "invalid record count");
+    recs = count ? xmalloc(count * sizeof(*recs)) : NULL;
+    if (count && !recs) return desc_error(d, "HY001", "out of memory");
+    for (i = 0; i < count; ++i) {
+        if (i < old) recs[i] = desc_read(src, i);
+        else {
+            memset(&recs[i], 0, sizeof(*recs));
+            recs[i].type = SQL_C_DEFAULT;
+        }
+        recs[i].name = NULL;
+    }
+    freep(&d->rec);
+    d->rec = recs;
+    d->count = count;
+    return SQL_SUCCESS;
+}
+
+/* Build replacement bindings off-statement so failure preserves live buffers. */
+static SQLRETURN
+desc_apply(CISDESC *d)
+{
+    STMT *s = d->owner, tmp;
+    int i;
+    if (!s) return SQL_SUCCESS;
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.ov3 = s->ov3;
+    tmp.dbc = s->dbc;
+    if (!d->kind && mkbindcols(&tmp, max(d->count, s->ncols)) != SQL_SUCCESS)
+        return desc_error(d, "HY001", "out of memory");
+    for (i = 0; i < d->count; ++i) {
+        CISREC *r = d->rec + i;
+        SQLRETURN rc;
+        if (!r->data) continue;
+        if (d->kind) {
+            BINDPARM *p = i < s->nbindparms ? s->bindparms + i : NULL;
+            rc = drvbindparam(&tmp, i+1, SQL_PARAM_INPUT, r->type,
+                p && p->stype ? p->stype : SQL_VARCHAR, p ? p->coldef : 0,
+                p ? p->scale : 0, r->data, r->bytes, r->ind);
+        } else {
+            rc = drvbindcol(&tmp, i+1, r->type, r->data, r->bytes, NULL);
+            if (rc == SQL_SUCCESS) tmp.bindcols[i].lenp = r->ind;
+        }
+        if (rc != SQL_SUCCESS) {
+            freep(&tmp.bindcols);
+            freep(&tmp.bindparms);
+            return desc_error(d, "HY003", "invalid binding");
+        }
+    }
+    if (d->kind) {
+        freeparams(s);
+        freep(&s->bindparms);
+        s->bindparms = tmp.bindparms;
+        s->nbindparms = tmp.nbindparms;
+    } else {
+        freep(&s->bindcols);
+        s->bindcols = tmp.bindcols;
+        s->nbindcols = tmp.nbindcols;
+    }
+    return SQL_SUCCESS;
+}
+
+/* Restore the previous record set if validation or binding fails. */
+static SQLRETURN
+desc_commit(CISDESC *d, CISDESC *candidate)
+{
+    SQLRETURN rc = desc_apply(candidate);
+    if (rc == SQL_SUCCESS) {
+        freep(&d->rec);
+        d->rec = candidate->rec;
+        d->count = candidate->count;
+    } else {
+        freep(&candidate->rec);
+        desc_error(d, candidate->state, candidate->msg);
+    }
+    return rc;
+}
+
+static SQLRETURN
+desc_replace(CISDESC *d, CISDESC *src, int count, int n, CISREC *r)
+{
+    CISDESC candidate = *d;
+    candidate.rec = NULL;
+    candidate.count = 0;
+    if (desc_snapshot(&candidate,src,count))
+        return desc_error(d,candidate.state,candidate.msg);
+    if (r) candidate.rec[n-1] = *r;
+    return desc_commit(d,&candidate);
+}
+
+static SQLRETURN
+desc_attach(STMT *s, int k, CISDESC *d)
+{
+    CISDESC *old = s->active[k];
+    if (!d) d = s->automatic + k;
+    if (d == old) return SQL_SUCCESS;
+    if (d != s->automatic + k) {
+        CISDESC *p = ((DBC *)s->dbc)->descs;
+        while (p && p != d) p = p->next;
+        if (!p || p->owner) {
+            setstat(s, -1, "descriptor unavailable or already attached", "HY024");
+            return SQL_ERROR;
+        }
+    }
+    if (desc_snapshot(old, old, desc_count(old)) != SQL_SUCCESS) return nomem(s);
+    d->kind = k;
+    d->owner = s;
+    if (desc_apply(d) != SQL_SUCCESS) {
+        d->owner = NULL;
+        setstat(s, -1, "cannot apply descriptor", "HY021");
+        return SQL_ERROR;
+    }
+    old->owner = NULL;
+    s->active[k] = d;
+    return SQL_SUCCESS;
+}
+
+static void
+desc_clear(DBC *dbc)
+{
+    while (dbc->descs) {
+        CISDESC *d = dbc->descs;
+        dbc->descs = d->next;
+        if (d->owner) {
+            STMT *s = d->owner;
+            s->active[d->kind] = s->automatic + d->kind;
+            s->automatic[d->kind].owner = s;
+        }
+        freep(&d->rec);
+        xfree(d);
+    }
+}
+
+static SQLRETURN
+desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
+           SQLINTEGER *length, int write, int wide)
+{
+    STMT *s = d->owner;
+    SQLLEN num = (SQLLEN)v;
+    CISREC r;
+    int count = desc_count(d), attr = 0;
+    d->msg[0] = 0;
+#define OUT(T,x) do { if (v) *(T *)v = (x); return SQL_SUCCESS; } while (0)
+    if (field == SQL_DESC_ALLOC_TYPE && !write)
+        OUT(SQLSMALLINT, d->user ? SQL_DESC_ALLOC_USER : SQL_DESC_ALLOC_AUTO);
+    if (field == SQL_DESC_COUNT && !write) OUT(SQLSMALLINT, count);
+    if (s) {
+        int param = d->kind & 1;
+        if (field == SQL_DESC_ARRAY_STATUS_PTR) {
+            SQLUSMALLINT **p = d->kind == 0 ? &s->row_oper :
+                d->kind == 1 ? &s->parm_oper : param ? &s->parm_status : &s->row_status;
+            if (!write) OUT(SQLPOINTER, *p);
+            *p = v;
+            return SQL_SUCCESS;
+        }
+        if (d->kind >= 2 && field == SQL_DESC_ROWS_PROCESSED_PTR) {
+            SQLULEN **p = param ? &s->parm_proc : &s->row_count;
+            if (!write) OUT(SQLPOINTER, *p);
+            *p = v;
+            return SQL_SUCCESS;
+        }
+        if (d->kind < 2) {
+            if (field == SQL_DESC_ARRAY_SIZE) {
+                if (!write) OUT(SQLULEN, param ? s->paramset_size : s->rowset_size);
+                if (num < 1 || num > INT_MAX) return desc_error(d,"HY024","invalid array size");
+                attr = param ? SQL_ATTR_PARAMSET_SIZE : SQL_ATTR_ROW_ARRAY_SIZE;
+            } else if (field == SQL_DESC_BIND_TYPE) {
+                if (!write) OUT(SQLULEN, param ? s->parm_bind_type : s->bind_type);
+                attr = param ? SQL_ATTR_PARAM_BIND_TYPE : SQL_ATTR_ROW_BIND_TYPE;
+            } else if (field == SQL_DESC_BIND_OFFSET_PTR) {
+                if (!write) OUT(SQLPOINTER, param ? s->parm_bind_offs : s->bind_offs);
+                attr = param ? SQL_ATTR_PARAM_BIND_OFFSET_PTR : SQL_ATTR_ROW_BIND_OFFSET_PTR;
+            }
+            if (attr) return drvsetstmtattr(s, attr, v, 0);
+        }
+    }
+    if (write && d->kind >= 2) return desc_error(d,"HY016","implementation records are read only");
+    if (write && field == SQL_DESC_COUNT) {
+        if (num < 0 || num > 32767) return desc_error(d,"HY024","invalid count");
+        return desc_replace(d,d,num,0,NULL);
+    }
+    if (n < 1) return desc_error(d,"07009","invalid record number");
+    if (!write && n > count) return SQL_NO_DATA;
+    if (write) {
+        memset(&r,0,sizeof(r));
+        r.type = SQL_C_DEFAULT;
+        if (n <= count) r = desc_read(d,n-1);
+        switch (field) {
+        case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: r.type = num; r.data = NULL; break;
+        case SQL_DESC_DATA_PTR: r.data = v; break;
+        case SQL_DESC_OCTET_LENGTH_PTR: case SQL_DESC_INDICATOR_PTR: r.ind = v; break;
+        case SQL_DESC_OCTET_LENGTH:
+            if (num < 0 || num > INT_MAX) return desc_error(d,"HY090","invalid length");
+            r.bytes = num; break;
+        case SQL_DESC_LENGTH: r.size = num; break;
+        case SQL_DESC_PRECISION: r.prec = num; break;
+        case SQL_DESC_SCALE: r.scale = num; break;
+        default: return desc_error(d,"HY091","unsupported descriptor field");
+        }
+        return desc_replace(d,d,max(count,n),n,&r);
+    }
+    r = desc_read(d,n-1);
+    switch (field) {
+    case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: OUT(SQLSMALLINT,r.type);
+    case SQL_DESC_DATA_PTR: OUT(SQLPOINTER,r.data);
+    case SQL_DESC_INDICATOR_PTR: case SQL_DESC_OCTET_LENGTH_PTR: OUT(SQLPOINTER,r.ind);
+    case SQL_DESC_LENGTH: OUT(SQLULEN,r.size);
+    case SQL_DESC_OCTET_LENGTH: OUT(SQLLEN,r.bytes);
+    case SQL_DESC_PRECISION: OUT(SQLSMALLINT,r.prec);
+    case SQL_DESC_SCALE: OUT(SQLSMALLINT,r.scale);
+    case SQL_DESC_NULLABLE: OUT(SQLSMALLINT,r.nullable);
+    case SQL_DESC_NAME: {
+        SQLSMALLINT len = 0;
+        SQLRETURN rc;
+        if (cap < 0) return desc_error(d,"HY090","invalid length");
+        rc = diag_copy_text(r.name ? r.name : "",v,min(cap,32767),&len,wide,1);
+        if (length) *length = len;
+        if (rc == SQL_SUCCESS_WITH_INFO) return desc_error(d,"01004","name truncated");
+        return rc;
+    }
+    default: return desc_error(d,"HY091","unsupported descriptor field");
+    }
+#undef OUT
+}
+
+static SQLRETURN
+desc_record(CISDESC *d, int n, SQLPOINTER name, SQLSMALLINT cap,
+            SQLSMALLINT *len, SQLSMALLINT *type, SQLSMALLINT *sub,
+            SQLLEN *bytes, SQLSMALLINT *prec, SQLSMALLINT *scale,
+            SQLSMALLINT *nullable, int wide)
+{
+    CISREC r;
+    SQLRETURN rc;
+    d->msg[0] = 0;
+    if (n < 1) return desc_error(d,"07009","invalid record number");
+    if (cap < 0) return desc_error(d,"HY090","invalid length");
+    if (n > desc_count(d)) return SQL_NO_DATA;
+    r = desc_read(d,n-1);
+    if (type) *type = r.type;
+    if (sub) *sub = 0;
+    if (bytes) *bytes = r.bytes;
+    if (prec) *prec = r.prec;
+    if (scale) *scale = r.scale;
+    if (nullable) *nullable = r.nullable;
+    rc = diag_copy_text(r.name ? r.name : "",name,cap,len,wide,0);
+    if (rc == SQL_SUCCESS_WITH_INFO) return desc_error(d,"01004","name truncated");
+    return rc;
+}
+
+#define DESC_ENTER(h) CISDESC *d = (CISDESC *)(h); SQLRETURN rc; \
+    if (!d) return SQL_INVALID_HANDLE; \
+    DBC *connection = d->dbc; HDBC_LOCK(connection)
+#define DESC_LEAVE() HDBC_UNLOCK(connection); return rc
 #ifndef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLGetDescField(SQLHDESC handle, SQLSMALLINT recno,
 		SQLSMALLINT fieldid, SQLPOINTER value,
 		SQLINTEGER buflen, SQLINTEGER *strlen)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_field(d,recno,fieldid,value,buflen,strlen,0,0);
+    DESC_LEAVE();
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLGetDescFieldW(SQLHDESC handle, SQLSMALLINT recno,
 		 SQLSMALLINT fieldid, SQLPOINTER value,
 		 SQLINTEGER buflen, SQLINTEGER *strlen)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_field(d,recno,fieldid,value,buflen,strlen,0,1);
+    DESC_LEAVE();
 }
 #endif
 
 #ifndef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLSetDescField(SQLHDESC handle, SQLSMALLINT recno,
 		SQLSMALLINT fieldid, SQLPOINTER value,
 		SQLINTEGER buflen)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_field(d,recno,fieldid,value,buflen,NULL,1,0);
+    DESC_LEAVE();
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLSetDescFieldW(SQLHDESC handle, SQLSMALLINT recno,
 		 SQLSMALLINT fieldid, SQLPOINTER value,
 		 SQLINTEGER buflen)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_field(d,recno,fieldid,value,buflen,NULL,1,1);
+    DESC_LEAVE();
 }
 #endif
 
 #ifndef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLGetDescRec(SQLHDESC handle, SQLSMALLINT recno,
@@ -6612,14 +6939,13 @@ SQLGetDescRec(SQLHDESC handle, SQLSMALLINT recno,
 	      SQLSMALLINT *prec, SQLSMALLINT *scale,
 	      SQLSMALLINT *nullable)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_record(d,recno,name,buflen,strlen,type,subtype,len,prec,scale,nullable,0);
+    DESC_LEAVE();
 }
 #endif
 
 #ifdef WINTERFACE
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLGetDescRecW(SQLHDESC handle, SQLSMALLINT recno,
@@ -6629,13 +6955,12 @@ SQLGetDescRecW(SQLHDESC handle, SQLSMALLINT recno,
 	       SQLSMALLINT *prec, SQLSMALLINT *scale,
 	       SQLSMALLINT *nullable)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    rc = desc_record(d,recno,name,buflen,strlen,type,subtype,len,prec,scale,nullable,1);
+    DESC_LEAVE();
 }
 #endif
 
-/**
- * Function not implemented.
- */
 
 SQLRETURN SQL_API
 SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
@@ -6644,7 +6969,24 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
 	      SQLSMALLINT scale, SQLPOINTER data,
 	      SQLLEN *strlen, SQLLEN *indicator)
 {
-    return SQL_ERROR;
+    DESC_ENTER(handle);
+    d->msg[0] = 0;
+    if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
+    else if (recno < 1) rc = desc_error(d,"07009","invalid record number");
+    else if (len < 0 || len > INT_MAX) rc = desc_error(d,"HY090","invalid length");
+    else if (indicator && strlen && indicator != strlen)
+        rc = desc_error(d,"HYC00","separate indicator buffers unsupported");
+    else {
+        CISREC temp = {0}, *r = &temp;
+        r->type = type;
+        r->bytes = len;
+        r->prec = prec;
+        r->scale = scale;
+        r->data = data;
+        r->ind = indicator ? indicator : strlen;
+        rc = desc_replace(d,d,max(recno,desc_count(d)),recno,r);
+    }
+    DESC_LEAVE();
 }
 
 /**
@@ -8936,14 +9278,18 @@ SQLTransact(SQLHENV env, SQLHDBC dbc, SQLUSMALLINT type)
     return drvendtran(SQL_HANDLE_ENV, (SQLHANDLE) env, type);
 }
 
-/**
- * Function not implemented.
- */
-
 SQLRETURN SQL_API
 SQLCopyDesc(SQLHDESC source, SQLHDESC target)
 {
-    return SQL_ERROR;
+    CISDESC *src = (CISDESC *)source;
+    DESC_ENTER(target);
+    d->msg[0] = 0;
+    if (!src) rc = SQL_INVALID_HANDLE;
+    else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
+    else if (src->dbc != d->dbc) rc = desc_error(d,"HYC00","cross-connection copy unsupported");
+    else if (src == d) rc = SQL_SUCCESS;
+    else rc = desc_replace(d,src,desc_count(src),0,NULL);
+    DESC_LEAVE();
 }
 
 /**
@@ -9563,8 +9909,15 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     switch (htype) {
     case SQL_HANDLE_ENV:
         return ((ENV *) handle)->magic == ENV_MAGIC ? SQL_NO_DATA : SQL_INVALID_HANDLE;
-    case SQL_HANDLE_DESC:
-        return SQL_NO_DATA;
+    case SQL_HANDLE_DESC: {
+        CISDESC *p = (CISDESC *)handle;
+        HDBC_LOCK(p->dbc);
+        logmsg = p->msg;
+        sqlst = p->state;
+        naterr = 0;
+        consumed = &p->consumed;
+        break;
+    }
     case SQL_HANDLE_DBC: {
         DBC *d = (DBC *) handle;
         HDBC_LOCK((SQLHDBC) handle);
@@ -9616,6 +9969,9 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 done:
     switch (htype) {
+    case SQL_HANDLE_DESC:
+        HDBC_UNLOCK(((CISDESC *)handle)->dbc);
+        break;
     case SQL_HANDLE_DBC:
         HDBC_UNLOCK((SQLHDBC) handle);
         break;
@@ -9680,8 +10036,15 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
             return SQL_SUCCESS;
         }
         return recno <= 0 ? SQL_ERROR : SQL_NO_DATA;
-    case SQL_HANDLE_DESC:
-        return SQL_NO_DATA;
+    case SQL_HANDLE_DESC: {
+        CISDESC *p = (CISDESC *)handle;
+        d = p->dbc;
+        HDBC_LOCK(p->dbc);
+        logmsg = p->msg;
+        sqlst = p->state;
+        naterr = 0;
+        break;
+    }
     case SQL_HANDLE_DBC:
         HDBC_LOCK((SQLHDBC) handle);
         d = (DBC *) handle;
@@ -9770,6 +10133,9 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 done:
     switch (htype) {
+    case SQL_HANDLE_DESC:
+        HDBC_UNLOCK(((CISDESC *)handle)->dbc);
+        break;
     case SQL_HANDLE_DBC:
         HDBC_UNLOCK((SQLHDBC) handle);
         break;
@@ -9875,12 +10241,12 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*uval = s->rowset_size;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
-    /* Needed for some driver managers, but dummies for now */
+
     case SQL_ATTR_IMP_ROW_DESC:
     case SQL_ATTR_APP_ROW_DESC:
     case SQL_ATTR_IMP_PARAM_DESC:
     case SQL_ATTR_APP_PARAM_DESC:
-	*((SQLHDESC *) uval) = (SQLHDESC) DEAD_MAGIC;
+	*((SQLHDESC *) uval) = (SQLHDESC) s->active[attr - SQL_ATTR_APP_ROW_DESC];
 	*buflen = sizeof (SQLHDESC);
 	return SQL_SUCCESS;
     case SQL_ATTR_ROW_STATUS_PTR:
@@ -10051,6 +10417,9 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     uval = (SQLULEN) val;
 #endif
     switch (attr) {
+    case SQL_ATTR_APP_ROW_DESC:
+    case SQL_ATTR_APP_PARAM_DESC:
+        return desc_attach(s,attr - SQL_ATTR_APP_ROW_DESC,val);
     case SQL_ATTR_NOSCAN:
 	return drvsetstmtnoscan(s, (SQLULEN) uval);
     case SQL_ATTR_CURSOR_TYPE:
@@ -12035,7 +12404,12 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 		flags[i >> 4] |= (1 << (i & 0xF));
 	    }
 	}
-	SET_EXISTS(SQL_API_SQLALLOCHANDLE);
+	SET_EXISTS(SQL_API_SQLCOPYDESC);
+        SET_EXISTS(SQL_API_SQLGETDESCFIELD);
+        SET_EXISTS(SQL_API_SQLSETDESCFIELD);
+        SET_EXISTS(SQL_API_SQLGETDESCREC);
+        SET_EXISTS(SQL_API_SQLSETDESCREC);
+        SET_EXISTS(SQL_API_SQLALLOCHANDLE);
 	SET_EXISTS(SQL_API_SQLFREEHANDLE);
 	SET_EXISTS(SQL_API_SQLGETSTMTATTR);
 	SET_EXISTS(SQL_API_SQLSETSTMTATTR);
@@ -12061,7 +12435,12 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	    *flags = exists[func];
 	} else {
 	    switch (func) {
-	    case SQL_API_SQLALLOCHANDLE:
+	    case SQL_API_SQLCOPYDESC:
+            case SQL_API_SQLGETDESCFIELD:
+            case SQL_API_SQLSETDESCFIELD:
+            case SQL_API_SQLGETDESCREC:
+            case SQL_API_SQLSETDESCREC:
+            case SQL_API_SQLALLOCHANDLE:
 	    case SQL_API_SQLFREEHANDLE:
 	    case SQL_API_SQLGETSTMTATTR:
 	    case SQL_API_SQLSETSTMTATTR:
@@ -12305,6 +12684,7 @@ drvfreeconnect(SQLHDBC dbc)
     while (d->stmt) {
 	freestmt((HSTMT) d->stmt);
     }
+    desc_clear(d);
     if (e && e->magic == ENV_MAGIC) {
 	DBC *n, *p;
 
@@ -13367,6 +13747,7 @@ drvdisconnect(SQLHDBC dbc)
 	}
 	d->sqlite = NULL;
     }
+    desc_clear(d);
     SetTraceFile(d, NULL);
     freep(&d->dbname);
     freep(&d->dsn);
@@ -13709,6 +14090,17 @@ freestmt(SQLHSTMT stmt)
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    {
+        int k;
+        for (k = 0; k < 4; ++k) {
+            CISDESC *p = s->active[k];
+            if (p->user) {
+                desc_snapshot(p,p,desc_count(p));
+                p->owner = NULL;
+            }
+            freep(&s->automatic[k].rec);
+        }
+    }
     s3stmt_drop(s);
     freeresult(s, 1);
     freep(&s->query);
@@ -13771,6 +14163,15 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     }
     *stmt = (SQLHSTMT) s;
     memset(s, 0, sizeof (STMT));
+    {
+        int k;
+        for (k = 0; k < 4; ++k) {
+            CISDESC *p = s->active[k] = s->automatic + k;
+            p->dbc = (DBC *)dbc;
+            p->owner = s;
+            p->kind = k;
+        }
+    }
     s->dbc = dbc;
     s->ov3 = d->ov3;
     s->bkmrk = SQL_UB_OFF;
@@ -13855,9 +14256,11 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     dbc = s->dbc;
     switch (opt) {
     case SQL_RESET_PARAMS:
+        s->active[1]->count = 0;
 	freeparams(s);
 	break;
     case SQL_UNBIND:
+        s->active[0]->count = 0;
         memset(&s->bkmrkcol, 0, sizeof(s->bkmrkcol));
 	unbindcols(s);
 	break;
@@ -14201,6 +14604,29 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
     SQLRETURN ret;
 
     switch (type) {
+    case SQL_HANDLE_DESC: {
+        DBC *dbc = (DBC *)input;
+        CISDESC *p;
+        HDBC_API_LOCK(input);
+        if (!output || !dbc->sqlite) {
+            setstatd(dbc,-1,"connection or output missing",output ? "08003" : "HY009");
+            HDBC_UNLOCK(input);
+            return SQL_ERROR;
+        }
+        *output = p = xmalloc(sizeof(*p));
+        if (!p) {
+            setstatd(dbc,-1,"out of memory","HY001");
+            HDBC_UNLOCK(input);
+            return SQL_ERROR;
+        }
+        memset(p,0,sizeof(*p));
+        p->dbc = dbc;
+        p->user = 1;
+        p->next = dbc->descs;
+        dbc->descs = p;
+        HDBC_UNLOCK(input);
+        return SQL_SUCCESS;
+    }
     case SQL_HANDLE_ENV:
 	ret = drvallocenv((SQLHENV *) output);
 	if (ret == SQL_SUCCESS) {
@@ -14233,6 +14659,26 @@ SQLRETURN SQL_API
 SQLFreeHandle(SQLSMALLINT type, SQLHANDLE h)
 {
     switch (type) {
+    case SQL_HANDLE_DESC: {
+        CISDESC *p = (CISDESC *)h, **link;
+        DBC *dbc;
+        SQLRETURN rc = SQL_SUCCESS;
+        if (!p) return SQL_INVALID_HANDLE;
+        dbc = p->dbc;
+        HDBC_LOCK(dbc);
+        if (!p->user) rc = desc_error(p,"HY017","automatic descriptor");
+        else if (p->owner && desc_attach(p->owner,p->kind,NULL))
+            rc = desc_error(p,"HY021","cannot restore automatic descriptor");
+        else {
+            link = &dbc->descs;
+            while (*link && *link != p) link = &(*link)->next;
+            if (*link) *link = p->next;
+            freep(&p->rec);
+            xfree(p);
+        }
+        HDBC_UNLOCK(dbc);
+        return rc;
+    }
     case SQL_HANDLE_ENV:
 	return drvfreeenv((SQLHENV) h);
     case SQL_HANDLE_DBC:
@@ -15083,6 +15529,11 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	return SQL_ERROR;
     }
     if (val == NULL) {
+        if (s->active[0] && col < s->active[0]->count) {
+            CISDESC *a = s->active[0];
+            memset(a->rec + col,0,sizeof(CISREC));
+            while (a->count && !a->rec[a->count-1].data) --a->count;
+        }
 	/* unbind column */
 	s->bindcols[col].type = SQL_UNKNOWN_TYPE;
 	s->bindcols[col].max = 0;

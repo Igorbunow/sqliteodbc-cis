@@ -110,6 +110,7 @@ typedef struct {
  */
 
 typedef struct dbc {
+    struct cisdesc *descs;
     int magic;			/**< Magic cookie */
     ENV *env;			/**< Pointer to environment */
     struct dbc *next;		/**< Pointer to next DBC */
@@ -236,7 +237,26 @@ typedef struct {
  * Driver internal structure representing SQL statement (HSTMT).
  */
 
+typedef struct {
+    SQLSMALLINT type, prec, scale, nullable;
+    SQLLEN bytes;
+    SQLULEN size;
+    SQLPOINTER data;
+    SQLLEN *ind;
+    const char *name;
+} CISREC;
+
+typedef struct cisdesc {
+    DBC *dbc;
+    struct stmt *owner;
+    struct cisdesc *next;
+    CISREC *rec;
+    int count, kind, user, consumed;
+    char state[6], msg[128];
+} CISDESC;
+
 typedef struct stmt {
+    CISDESC automatic[4], *active[4];
     volatile long operation;    /**< Atomic synchronous operation state */
     int cancel_seen;            /**< Worker observed a cancellation request */
     SQLUINTEGER query_timeout;  /**< Seconds per operation, zero disables */

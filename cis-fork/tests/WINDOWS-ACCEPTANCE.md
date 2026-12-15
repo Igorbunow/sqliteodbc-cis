@@ -539,7 +539,7 @@ Log SHA-256 values
 97df0795905560152063670027b8a51dabdfb4c9daf91a89581e515b99020c8a  arrays-20261215T191702.787660Z.log
 cb0814741d0a8195be8037bb16da2b24416bb987863a315ed4acee42ccf065d2  install-20261215-221651-336.log
 
-## Descriptor investigation (Windows x64, pending)
+## Descriptor investigation (Windows x64, completed)
 
 Run test_windows_descriptors.py against the installed alpha.34 DLL.
 This is an observational diagnostic, not a descriptor conformance test.
@@ -547,3 +547,17 @@ Each potentially failing call runs in its own child process while the
 parent retains ownership of the disposable DSN and database. Record all
 return codes, diagnostics and abnormal child exits before choosing an
 implementation and compatibility strategy.
+
+All six alpha.34 workers exited normally. Five descriptor functions
+reported unsupported. Explicit allocation failed without diagnostics.
+All four automatic handles returned IM001 on SQL_DESC_COUNT through
+the Windows Driver Manager.
+
+17c7d210992e63135777ee7d6012082e92d4cc3e0e5374a0c3fc21132d60858c  descriptors-20261215T192151.984715Z.log
+
+## Alpha.35 descriptor bindings (Windows x64, pending)
+
+Run test_windows_arrays.py for capability flags, all four automatic
+handles, result metadata, explicit allocation, copying, binding changes,
+invalid length diagnostics, restoration and both lifetime orders.
+Require the existing array and bulk regressions on the same DLL.
