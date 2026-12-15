@@ -13017,6 +13017,16 @@ getdsnattr(char *dsn, char *attr, char *out, int outLen)
 }
 #endif
 
+/* A reused connection handle must never inherit a previous trace target. */
+static void
+SetTraceFile(DBC *d, const char *path)
+{
+    if (d->trace) {
+        fclose(d->trace);
+    }
+    d->trace = path && path[0] ? fopen(path, "a") : NULL;
+}
+
 /**
  * Internal connect to SQLite database.
  * @param dbc database connection handle
@@ -13205,9 +13215,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "tracefile", "",
 			       tracef, sizeof (tracef), ODBC_INI);
 #endif
-    if (tracef[0] != '\0') {
-	d->trace = fopen(tracef, "a");
-    }
+    SetTraceFile(d, tracef);
     d->nowchar = getbool(nwflag);
     d->shortnames = getbool(snflag);
     d->longnames = getbool(lnflag);
@@ -13353,6 +13361,7 @@ drvdisconnect(SQLHDBC dbc)
 	}
 	d->sqlite = NULL;
     }
+    SetTraceFile(d, NULL);
     freep(&d->dbname);
     freep(&d->dsn);
     return SQL_SUCCESS;
@@ -13638,9 +13647,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 	    *connOutLen = len;
 	}
     }
-    if (tracef[0] != '\0') {
-	d->trace = fopen(tracef, "a");
-    }
+    SetTraceFile(d, tracef);
     d->shortnames = getbool(snflag);
     d->longnames = getbool(lnflag);
     d->nocreat = getbool(ncflag);
@@ -19469,6 +19476,7 @@ done:
  * Windows configuration dialog stuff.
  */
 
+#include <errno.h>
 #include <windowsx.h>
 #include <winuser.h>
 
@@ -19518,6 +19526,8 @@ typedef struct {
     char    DSN[MAXDSNAME];
     BOOL    newDSN;
     BOOL    defDSN;
+    char    tracefile[SQL_MAX_MESSAGE_LENGTH];
+    BOOL    traceEdited;
 } SETUPDLG;
 
 static struct {
@@ -19676,6 +19686,24 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 		       MB_SETFOREGROUND);
 	}
 	return FALSE;
+    }
+    if (parent && (setupdlg->traceEdited ||
+                   (renamed && setupdlg->tracefile[0]))) {
+        char saved[SQL_MAX_MESSAGE_LENGTH];
+
+        if (!SQLWritePrivateProfileString(dsn, "Tracefile",
+                                          setupdlg->tracefile, ODBC_INI)) {
+            MessageBoxA(parent, "Could not save the trace setting.",
+                        "SQLite3 ODBC Setup", MB_ICONERROR | MB_OK);
+            return FALSE;
+        }
+        SQLGetPrivateProfileString(dsn, "Tracefile", "", saved,
+                                   sizeof (saved), ODBC_INI);
+        if (strcmp(saved, setupdlg->tracefile)) {
+            MessageBoxA(parent, "Could not verify the trace setting.",
+                        "SQLite3 ODBC Setup", MB_ICONERROR | MB_OK);
+            return FALSE;
+        }
     }
     if ((setupdlg->attr[KEY_DESC].supplied ||
          (parent && renamed && setupdlg->attr[KEY_DESC].attr[0])) &&
@@ -19970,6 +19998,85 @@ GetDBFile(HWND hdlg)
     }
 }
 
+/* The trace destination belongs to the registered DSN only. */
+static void
+BrowseTrace(HWND hdlg)
+{
+    OPENFILENAMEA dialog;
+    char path[SQL_MAX_MESSAGE_LENGTH] = "";
+
+    memset(&dialog, 0, sizeof (dialog));
+    dialog.lStructSize = sizeof (dialog);
+    dialog.hwndOwner = hdlg;
+    dialog.lpstrTitle = "Choose trace file (append)";
+    dialog.lpstrFilter = "Log files (*.log)\0*.log\0All files\0*.*\0";
+    dialog.lpstrDefExt = "log";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = sizeof (path);
+    dialog.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_NOTESTFILECREATE;
+    if (GetSaveFileNameA(&dialog)) {
+        SetDlgItemTextA(hdlg, IDC_TRACEFILE, path);
+        SendDlgItemMessage(hdlg, IDC_TRACEFILE, EM_SETMODIFY, TRUE, 0);
+    }
+}
+
+static void
+CheckTrace(HWND hdlg)
+{
+    char path[SQL_MAX_MESSAGE_LENGTH], message[256];
+    FILE *file;
+
+    if (!GetDlgItemTextA(hdlg, IDC_TRACEFILE, path, sizeof (path))) {
+        MessageBoxA(hdlg, "Tracing is off. Choose a log file first.",
+                    "Trace file", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    /* Use the driver's append mode without adding data to an existing file. */
+    file = fopen(path, "a");
+    if (file && fclose(file) == 0) {
+        MessageBoxA(hdlg, "Opened for append. No trace data written.",
+                    "Trace file", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    snprintf(message, sizeof (message), "Cannot open for append: %s",
+             strerror(errno));
+    MessageBoxA(hdlg, message, "Trace file", MB_ICONERROR | MB_OK);
+}
+
+/* Copy only fixed labels, library versions and the pending on/off state. */
+static void
+CopyDiagnostics(HWND hdlg)
+{
+    char text[256];
+    HGLOBAL block;
+    char *dest;
+
+    snprintf(text, sizeof (text),
+             "SQLite3 ODBC CIS %s\r\nSQLite %s\r\nTrace setting: %s\r\n",
+             CIS_PACKAGE_VERSION, sqlite3_libversion(),
+             GetWindowTextLengthA(GetDlgItem(hdlg, IDC_TRACEFILE)) ? "on" : "off");
+    block = GlobalAlloc(GMEM_MOVEABLE, strlen(text) + 1);
+    if (block) {
+        dest = GlobalLock(block);
+        if (dest) {
+            strcpy(dest, text);
+            GlobalUnlock(block);
+            if (OpenClipboard(hdlg)) {
+                if (EmptyClipboard() && SetClipboardData(CF_TEXT, block)) {
+                    CloseClipboard();
+                    MessageBoxA(hdlg, "Versions and trace setting copied.",
+                                "Diagnostics", MB_ICONINFORMATION | MB_OK);
+                    return;
+                }
+                CloseClipboard();
+            }
+        }
+        GlobalFree(block);
+    }
+    MessageBoxA(hdlg, "Could not copy diagnostics. Try again.",
+                "Diagnostics", MB_ICONERROR | MB_OK);
+}
+
 /* Display the version embedded in this DLL and its SQLite runtime. */
 static void
 ShowBuildVersions(HWND hdlg)
@@ -20113,6 +20220,15 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 #endif
 	setupdlg = (SETUPDLG *) lparam;
 	GetAttributes(setupdlg);
+        if (!setupdlg->newDSN) {
+            SQLGetPrivateProfileString(setupdlg->DSN, "Tracefile", "",
+                                       setupdlg->tracefile,
+                                       sizeof (setupdlg->tracefile), ODBC_INI);
+        }
+        SendDlgItemMessage(hdlg, IDC_TRACEFILE, EM_LIMITTEXT,
+                           sizeof (setupdlg->tracefile) - 1, 0);
+        SetDlgItemTextA(hdlg, IDC_TRACEFILE, setupdlg->tracefile);
+        SendDlgItemMessage(hdlg, IDC_TRACEFILE, EM_SETMODIFY, FALSE, 0);
         InitCatalogMode(hdlg, setupdlg);
 	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
@@ -20215,6 +20331,15 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 	case IDC_BROWSE:
 	    GetDBFile(hdlg);
 	    break;
+        case IDC_TRACE_BROWSE:
+            BrowseTrace(hdlg);
+            return TRUE;
+        case IDC_TRACE_CHECK:
+            CheckTrace(hdlg);
+            return TRUE;
+        case IDC_COPY_DIAGNOSTICS:
+            CopyDiagnostics(hdlg);
+            return TRUE;
 	case IDC_TEST_CONNECTION:
 	    TestDatabaseConnection(hdlg);
 	    return TRUE;
@@ -20232,6 +20357,11 @@ ConfigDlgProc(HWND hdlg, WORD wmsg, WPARAM wparam, LPARAM lparam)
 			       setupdlg->attr[KEY_DSN].attr,
 			       sizeof (setupdlg->attr[KEY_DSN].attr));
 	    }
+            if (SendDlgItemMessage(hdlg, IDC_TRACEFILE, EM_GETMODIFY, 0, 0)) {
+                GetDlgItemTextA(hdlg, IDC_TRACEFILE, setupdlg->tracefile,
+                                sizeof (setupdlg->tracefile));
+                setupdlg->traceEdited = TRUE;
+            }
 	    if (SendDlgItemMessage(hdlg, IDC_DESC, EM_GETMODIFY, 0, 0)) {
 		GetDlgItemText(hdlg, IDC_DESC,
 			       setupdlg->attr[KEY_DESC].attr,
@@ -20681,16 +20811,14 @@ retry:
 	    *connOutLen = len;
 	}
     }
-    if (dsn[0]) {
-	char tracef[SQL_MAX_MESSAGE_LENGTH];
+    {
+        char tracef[SQL_MAX_MESSAGE_LENGTH] = "";
 
-	tracef[0] = '\0';
-	SQLGetPrivateProfileString(setupdlg->attr[KEY_DSN].attr,
-				   "tracefile", "", tracef,
-				   sizeof (tracef), ODBC_INI);
-	if (tracef[0] != '\0') {
-	    d->trace = fopen(tracef, "a");
-	}
+        if (dsn[0]) {
+            SQLGetPrivateProfileString(dsn, "tracefile", "", tracef,
+                                       sizeof (tracef), ODBC_INI);
+        }
+        SetTraceFile(d, tracef);
     }
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);

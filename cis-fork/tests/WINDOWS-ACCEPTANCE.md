@@ -77,6 +77,23 @@ collation and LIKE are not provided by this release.
    Do not publish raw OrCAD traces or paths from actual component databases.
 
 
+## Alpha.15 Tracefile (Windows acceptance pending)
+
+Run `py -3-64 test_windows_trace.py` from the candidate test directory
+with `test_windows_odbc.py` alongside it and the matching manifest under
+`packs/<candidate>/SHA256SUMS`. The script logs to `logs/`, creates a
+temporary database and User DSN, and checks SQLConnect and SQLDriverConnect
+(A/W), ignored connection-string overrides, manual paths, handle reuse,
+and successful queries with an inaccessible trace target.
+
+1. In the first Configure window, check a directory as the trace target.
+   Expect an append error. Cancel and verify the original profile.
+2. Choose `probe.log` in the script-created `probe` directory. Check for
+   append access, copy diagnostics and inspect the three lines for build,
+   SQLite version and trace state only. Save with OK.
+3. Verify the saved path on reopen, clear it, check for the off message
+   and click OK. Require `PASS alpha.15` and an unchanged database.
+
 ## Alpha.14 DSN dialog
 
 ### Targeted Windows acceptance passed on 2026-12-15
