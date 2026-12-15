@@ -56,6 +56,8 @@
 #define IDC_PRESET_LABEL                 451
 #define IDC_JOURNAL                      452
 #define IDC_JOURNAL_LABEL                453
+#define IDC_QUERY_LABEL                  454
+#define IDC_QUERY_SECONDS                455
 #define CIS_PACKAGE_VERSION              "unversioned"
 #define IDS_MSGTITLE                    500
 #define IDS_BADDSN                      501

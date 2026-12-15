@@ -13167,6 +13167,35 @@ SetTraceFile(DBC *d, const char *path)
     d->trace = path && path[0] ? fopen(path, "a") : NULL;
 }
 
+/* A missing DSN option preserves unlimited execution. */
+static int
+parse_query_seconds(const char *text, SQLUINTEGER *result)
+{
+    sqlite3_int64 seconds = 0;
+
+    while (*text) {
+        if (*text < '0' || *text > '9') {
+            return 0;
+        }
+        seconds = seconds * 10 + (*text++ - '0');
+        if (seconds > (SQLUINTEGER) -1) {
+            return 0;
+        }
+    }
+    *result = (SQLUINTEGER) seconds;
+    return 1;
+}
+
+static int
+load_query_seconds(DBC *d, const char *text)
+{
+    if (parse_query_seconds(text, &d->query_timeout)) {
+        return 1;
+    }
+    setstatd(d, -1, "Invalid QueryTimeout (seconds)", (*d->ov3) ? "HY024" : "S1009");
+    return 0;
+}
+
 /**
  * Internal connect to SQLite database.
  * @param dbc database connection handle
@@ -13186,6 +13215,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     int len;
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[SQL_MAX_MESSAGE_LENGTH];
+    char seconds[32];
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
     char sflag[32], spflag[32], ntflag[32], nwflag[32], biflag[32];
@@ -13246,6 +13276,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 	dbname[sizeof (dbname) - 1] = '\0';
     }
     getdsnattr(buf, "timeout", busy, sizeof (busy));
+    seconds[0] = 0;
+    getdsnattr(buf, "QueryTimeout", seconds, sizeof (seconds));
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     spflag[0] = '\0';
@@ -13283,6 +13315,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     ilflag[0] = '\0';
     getdsnattr(buf, "ilike", ilflag, sizeof (ilflag));
 #else
+    SQLGetPrivateProfileString(buf, "QueryTimeout", "0", seconds, sizeof (seconds), ODBC_INI);
     SQLGetPrivateProfileString(buf, "timeout", "100000",
 			       busy, sizeof (busy), ODBC_INI);
     SQLGetPrivateProfileString(buf, "database", "",
@@ -13353,6 +13386,9 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
         return SQL_ERROR;
     }
 #endif
+    if (!load_query_seconds(d, seconds)) {
+        return SQL_ERROR;
+    }
     tracef[0] = '\0';
 #ifdef WITHOUT_DRIVERMGR
     getdsnattr(buf, "tracefile", tracef, sizeof (tracef));
@@ -13555,6 +13591,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int len;
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
+    char seconds[32];
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
     char tracef[SQL_MAX_MESSAGE_LENGTH], loadext[SQL_MAX_MESSAGE_LENGTH];
     char pwd[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -13606,12 +13643,20 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 
     busy[0] = '\0';
     getdsnattr(buf, "timeout", busy, sizeof (busy));
+    seconds[0] = 0;
+    getdsnattr(buf, "QueryTimeout", seconds, sizeof (seconds));
 #ifndef WITHOUT_DRIVERMGR
+    if (dsn[0] && !seconds[0]) {
+        SQLGetPrivateProfileString(dsn, "QueryTimeout", "0", seconds, sizeof (seconds), ODBC_INI);
+    }
     if (dsn[0] && !busy[0]) {
 	SQLGetPrivateProfileString(dsn, "timeout", "100000",
 				   busy, sizeof (busy), ODBC_INI);
     }
 #endif
+    if (!load_query_seconds(d, seconds)) {
+        return SQL_ERROR;
+    }
     dbname[0] = '\0';
     getdsnattr(buf, "database", dbname, sizeof (dbname));
 #ifndef WITHOUT_DRIVERMGR
@@ -13774,7 +13819,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
-			 "DSN=%s;Database=%s;StepAPI=%s;Timeout=%s;"
+			 "DSN=%s;Database=%s;StepAPI=%s;Timeout=%s;QueryTimeout=%u;"
 			 "SyncPragma=%s;NoTXN=%s;ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
 			 "JournalMode=%s;LoadExt=%s;BigInt=%s;JDConv=%s;"
@@ -13783,7 +13828,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
                          ";CatalogMode=%s"
 #endif
                          ,
-			 dsn, dbname, sflag, busy, spflag, ntflag,
+			 dsn, dbname, sflag, busy, (unsigned) d->query_timeout, spflag, ntflag,
 			 snflag, lnflag, ncflag, d->main_ro, nwflag, fkflag, tracef,
 			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag
 #if defined(_WIN32) || defined(_WIN64)
@@ -13913,6 +13958,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
+    s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
@@ -19670,7 +19716,8 @@ done:
 #define KEY_UNICODESEARCH      22
 #define KEY_CATALOGMODE        23
 #define KEY_MAIN_RO            24
-#define NUMOFKEYS	       25
+#define KEY_QUERY_TIMEOUT      25
+#define NUMOFKEYS              26
 
 typedef struct {
     BOOL supplied;
@@ -19699,6 +19746,7 @@ static struct {
     { "Description", KEY_DESC},
     { "Database", KEY_DBNAME },
     { "Timeout", KEY_BUSY },
+    { "QueryTimeout", KEY_QUERY_TIMEOUT },
     { "Driver", KEY_DRIVER },
     { "StepAPI", KEY_STEPAPI },
     { "SyncPragma", KEY_SYNCP },
@@ -19826,6 +19874,12 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
             return FALSE;
         }
     }
+    if (setupdlg->attr[KEY_QUERY_TIMEOUT].supplied) {
+        SQLUINTEGER seconds;
+        if (!parse_query_seconds(setupdlg->attr[KEY_QUERY_TIMEOUT].attr, &seconds)) {
+            return FALSE;
+        }
+    }
     if (setupdlg->newDSN && strlen(dsn) == 0) {
 	return FALSE;
     }
@@ -19880,6 +19934,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 	SQLWritePrivateProfileString(dsn, "Database",
 				     setupdlg->attr[KEY_DBNAME].attr,
 				     ODBC_INI);
+    }
+    if ((parent || setupdlg->attr[KEY_QUERY_TIMEOUT].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "QueryTimeout",
+                             setupdlg->attr[KEY_QUERY_TIMEOUT].attr)) {
+        return FALSE;
     }
     if (parent || setupdlg->attr[KEY_BUSY].supplied) {
 	SQLWritePrivateProfileString(dsn, "Timeout",
@@ -20011,6 +20070,11 @@ GetAttributes(SETUPDLG *setupdlg)
 				   setupdlg->attr[KEY_DBNAME].attr,
 				   sizeof (setupdlg->attr[KEY_DBNAME].attr),
 				   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_QUERY_TIMEOUT].supplied) {
+        SQLGetPrivateProfileString(dsn, "QueryTimeout", "0",
+                                   setupdlg->attr[KEY_QUERY_TIMEOUT].attr,
+                                   sizeof (setupdlg->attr[KEY_QUERY_TIMEOUT].attr), ODBC_INI);
     }
     if (!setupdlg->attr[KEY_BUSY].supplied) {
 	SQLGetPrivateProfileString(dsn, "Timeout", "100000",
@@ -20362,6 +20426,24 @@ InitCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
 }
 
 static BOOL
+ReadQueryTimeout(HWND dialog, SETUPDLG *setup)
+{
+    char text[32];
+    SQLUINTEGER seconds;
+
+    if (GetWindowTextLengthA(GetDlgItem(dialog, IDC_QUERY_SECONDS)) >= (int) sizeof (text) ||
+        !GetDlgItemTextA(dialog, IDC_QUERY_SECONDS, text, sizeof (text)) ||
+        !parse_query_seconds(text, &seconds)) {
+        MessageBoxA(dialog, "General: enter a query timeout from 0 to 4294967295 seconds.",
+                    "SQLite3 ODBC Setup", MB_OK | MB_ICONEXCLAMATION);
+        return FALSE;
+    }
+    sprintf(setup->attr[KEY_QUERY_TIMEOUT].attr, "%u", (unsigned) seconds);
+    setup->attr[KEY_QUERY_TIMEOUT].supplied = TRUE;
+    return TRUE;
+}
+
+static BOOL
 ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
 {
     LRESULT i = SendDlgItemMessageA(hdlg, IDC_CATALOGMODE, CB_GETCURSEL, 0, 0);
@@ -20486,6 +20568,8 @@ static const struct {
     { IDC_NOCREAT, PAGE_GENERAL, "Fail if the database is missing. By itself this allows writes to existing files." },
     { IDC_MAIN_RO, PAGE_GENERAL, "Open an existing main database for reading only. TEMP is allowed. A stored DSN restriction always applies." },
     { IDC_FKSUPPORT, PAGE_GENERAL, "Enforce foreign key constraints for this connection." },
+    { IDC_QUERY_LABEL, PAGE_GENERAL, NULL },
+    { IDC_QUERY_SECONDS, PAGE_GENERAL, "Seconds per execution or fetch, including lock waits. Zero disables the limit. Applications can override it per statement." },
     { IDC_TONAMETEXT, PAGE_GENERAL, NULL },
     { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
     { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, "Set the lock timeout to 100000 milliseconds (100 seconds)." },
@@ -20664,6 +20748,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
+        SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
+                        setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
 	SetDlgItemText(hdlg, IDC_LOADEXT, setupdlg->attr[KEY_LOADEXT].attr);
 	SendDlgItemMessage(hdlg, IDC_DSNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDSNAME - 1), (LPARAM) 0);
@@ -20788,7 +20874,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 #else
 	    setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
-            if (!ReadCatalogMode(hdlg, setupdlg) || !ReadJournal(hdlg, setupdlg)) {
+            if (!ReadQueryTimeout(hdlg, setupdlg) || !ReadCatalogMode(hdlg, setupdlg) || !ReadJournal(hdlg, setupdlg)) {
                 return TRUE;
             }
 	    if (!setupdlg->defDSN) {
@@ -20961,6 +21047,8 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
+        SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
+                        setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
 	SetDlgItemText(hdlg, IDC_LOADEXT, setupdlg->attr[KEY_LOADEXT].attr);
 	SendDlgItemMessage(hdlg, IDC_DSNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDSNAME - 1), (LPARAM) 0);
@@ -21040,7 +21128,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 #else
 	    setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
-            if (!ReadCatalogMode(hdlg, setupdlg)) {
+            if (!ReadQueryTimeout(hdlg, setupdlg) || !ReadCatalogMode(hdlg, setupdlg)) {
                 return TRUE;
             }
 	    GetDlgItemText(hdlg, IDC_DSNAME,
@@ -21192,7 +21280,8 @@ retry:
     dsn = setupdlg->attr[KEY_DSN].attr;
     driver = setupdlg->attr[KEY_DRIVER].attr;
     dbname = setupdlg->attr[KEY_DBNAME].attr;
-    if (!set_catalog_mode(d, setupdlg->attr[KEY_CATALOGMODE].attr)) {
+    if (!load_query_seconds(d, setupdlg->attr[KEY_QUERY_TIMEOUT].attr) ||
+        !set_catalog_mode(d, setupdlg->attr[KEY_CATALOGMODE].attr)) {
         xfree(setupdlg);
         return SQL_ERROR;
     }
@@ -21237,7 +21326,7 @@ retry:
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
 			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;"
-			 "SyncPragma=%s;NoTXN=%s;Timeout=%s;"
+			 "SyncPragma=%s;NoTXN=%s;Timeout=%s;QueryTimeout=%u;"
 			 "ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;"
 			 "FKSupport=%s;JournalMode=%s;OEMCP=%s;LoadExt=%s;"
@@ -21252,7 +21341,7 @@ retry:
 			 setupdlg->attr[KEY_STEPAPI].attr,
 			 setupdlg->attr[KEY_SYNCP].attr,
 			 setupdlg->attr[KEY_NOTXN].attr,
-			 setupdlg->attr[KEY_BUSY].attr,
+			 setupdlg->attr[KEY_BUSY].attr, (unsigned) d->query_timeout,
 			 setupdlg->attr[KEY_SHORTNAM].attr,
 			 setupdlg->attr[KEY_LONGNAM].attr,
 			 setupdlg->attr[KEY_NOCREAT].attr,

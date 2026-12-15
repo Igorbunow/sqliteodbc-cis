@@ -320,9 +320,23 @@ bf496c00a280dd14f6dadc8bd3bec3b804ad3c743a39db2f51a6298a3023c848.
 The test log cancel-20261215T161844.258315Z.log has SHA-256
 49e91c7d376a3f28ac74e0ff46bbc0ac3d95e1979bb99d8a1c11b03d31bafd94.
 
-## Alpha.20 statement timeout (Windows x64, pending)
+## Alpha.20 statement timeout (Windows x64, passed)
 
-Run test_windows_timeout.py and test_windows_cancel.py with the same
-installed DLL. Check independent statement settings, direct and prepared
-execution, StepAPI fetch, both timeout orderings, single lock wait,
-reuse, fixture integrity and HY008 cancellation regression.
+Local b6d705dcac904408d849774fdcffb9b3c5016542 passed with installed DLL
+99796bef7c6c2b3b62fc1c167a3fd47fec89404a440be994a24d9ccf38fb4c78.
+Direct, prepared, blocked and StepAPI calls reported HYT00 in 0.999 to
+1.008 seconds. Lock-first and lock-only waits lasted 1.507 and 1.501 s
+(HY000, native 5). The alpha.19 cancellation regression on the same DLL
+passed all four HY008 paths, neighboring execution and reuse.
+
+Log SHA-256 values
+
+8cd30311f71d1d9fd08ce5e001e1fc8faae2428d49d31092a4f064f2f8130b86  cancel-20261215T163217.527018Z.log
+c92e4cc78f188fd98d94eea54794d77caa9ba70b9cc69e28d35a498db64fc375  install-20261215-193106-643.log
+bf67ed12863e3b731323093ebfa5da38e23c3e0d37fab95f9a0fd8f0d9830903  timeout-20261215T163154.884015Z.log
+
+## Alpha.21 DSN query timeout (Windows x64, pending)
+
+Run test_windows_timeout.py --dsn and test_windows_cancel.py. Verify GUI
+save and cancel, A/W overrides, statement isolation, transaction rollback,
+StepAPI fetch, lock ordering, reuse and unchanged fixture.

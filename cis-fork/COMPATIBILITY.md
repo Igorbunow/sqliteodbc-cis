@@ -64,6 +64,7 @@ integration/acceptance target, not the definition of the driver's semantics.
 
 | Setting or feature | Default / scope | Classification |
 | --- | --- | --- |
+| QueryTimeout | General, seconds (0 disables). New statements inherit the connection string value or the DSN default (0 if absent). Statement attributes override it, including explicit zero. Independent of Timeout in ms. | Execution |
 | OEMCP | Existing upstream behavior and DSN/connection-string option; leave unchecked for a UTF-8 CHAR client | Encoding compatibility |
 | ForceOEMCP | Off by default; registered DSN wins over a cached OEMCP=0; not a connection-string policy | Opt-in |
 | NoWCHAR | Existing upstream option, off for ordinary newly created DSNs | Legacy ANSI metadata compatibility |
