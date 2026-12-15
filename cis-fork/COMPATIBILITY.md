@@ -207,3 +207,12 @@ memory until SQLParamData advances. The original binding buffer size
 does not limit the payload. Empty BLOB and SQL_NULL_DATA remain distinct.
 SQL_NEED_LONG_DATA_LEN remains Y. Supply the length for long SQL types.
 This change covers binary input only, with no change to text handling.
+
+## Alpha.26 declared binary lengths
+
+SQL_C_BINARY input using SQL_LEN_DATA_AT_EXEC must match the declared
+byte count. [SQLPutData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlputdata-function?view=sql-server-ver17)
+rejects excess bytes with 22001. [SQLParamData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlparamdata-function?view=sql-server-ver17)
+reports 22026 if the transfer ends early. The failed set is not executed.
+Start a fresh execution to reuse the statement. A mismatch does not undo
+previously executed sets. SQL_DATA_AT_EXEC retains variable-length input.

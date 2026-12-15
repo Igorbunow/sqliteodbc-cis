@@ -189,6 +189,41 @@ def binary_chunks(api, dbc):
             print('PASS binary', label)
 
 
+def binary_lengths(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+    request, put = dm.SQLParamData, dm.SQLPutData
+    request.argtypes, put.argtypes = [P, C.POINTER(P)], [P, P, L]
+    request.restype = put.restype = S
+    with api.handle(3, dbc) as create:
+        api.exec(create, 'CREATE TEMP TABLE sized(payload BLOB)')
+    with api.handle(3, dbc) as stmt:
+        api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO sized VALUES(?)', 'W'), -3),
+               3, stmt, 'Prepare sized binary input')
+        marker, token, indicator = I(), P(), L(-105)  # SQL_LEN_DATA_AT_EXEC(5)
+        api.ok(api.param(stmt, 1, 1, -2, -4, 100, 0, C.byref(marker), 0, C.byref(indicator)),
+               3, stmt, 'Bind SQL_LONGVARBINARY')
+        data = C.create_string_buffer(bytes.fromhex('0001FF004142'))
+        for size, state, rows in [(4, '22026', 0), (5, None, 1), (6, '22001', 1), (5, None, 2)]:
+            require(api.execute(stmt) == 99, 'Expected SQL_NEED_DATA')
+            require(request(stmt, C.byref(token)) == 99 and token.value == C.addressof(marker),
+                    'Sized binary token')
+            api.ok(put(stmt, data, 2), 3, stmt, 'First chunk')
+            rc = put(stmt, C.byref(data, 2), size - 2)
+            if size <= 5:
+                api.ok(rc, 3, stmt, 'Second chunk')
+                rc = request(stmt, C.byref(token))
+            if state:
+                diag = api.diagnostics(3, stmt)
+                print('Length mismatch', size, rc, diag)
+                require(rc == -1 and diag and diag[0][0] == state, 'Length diagnostic')
+            else:
+                api.ok(rc, 3, stmt, 'Reuse after mismatch')
+            api.value(dbc, 'SELECT count(*) FROM sized', str(rows).encode())
+            api.value(dbc, "SELECT count(*) FROM sized WHERE hex(payload)='0001FF0041'",
+                      str(rows).encode())
+            print('PASS declared 5 received', size, 'rows', rows)
+
+
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
@@ -200,6 +235,7 @@ def checks(reg, key, api, dbc, name):
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
         binary_chunks(api, dbc)
+        binary_lengths(api, dbc)
         for rowwise in (False, True):
             api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, 'Autocommit off')
             try:
@@ -224,9 +260,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.25')
+                print('PASS alpha.26')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.25')
+                print('FAIL alpha.26')
                 raise SystemExit(1)
-    print('PASS alpha.25')
+    print('PASS alpha.26')

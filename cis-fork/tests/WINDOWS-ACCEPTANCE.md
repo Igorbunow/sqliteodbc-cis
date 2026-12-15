@@ -393,7 +393,21 @@ Log SHA-256 values
 aa8b105b06858da1b5f8904ac2ec5354bee0cb590113c615ae2cd7aa63e446fc  arrays-20261215T171050.831085Z.log
 5eb7af526dc999d9cdb68f66524d1fa9fd2770987211cae50941c76593753305  install-20261215-201038-317.log
 
-## Alpha.25 binary SQLPutData (Windows x64, pending)
+## Alpha.25 binary SQLPutData (Windows x64, passed)
 
-Run test_windows_arrays.py to check exact BLOB bytes for unknown and
-known sizes, empty BLOB, NULL, reuse and the alpha.24 matrix.
+Local af1cd87f300280b8f9af36c3680d245bb1bf0662 passed with installed DLL
+2d8b957916508f5c13817906f2995746772a983e3e5d08bc064dd46dd186bbf5.
+Unknown length, empty BLOB, NULL, reuse and known length passed.
+Both array layouts passed offsets, deferred requests and rollback.
+
+Log SHA-256 values
+
+11a5723dad7729bbc382d0a02b931608a6b045927a52ca4352ddeeb720794b4e  arrays-20261215T171740.803269Z.log
+7c748d639e15e4e20b1c4b7213064a52a3e493aaeed61186d33f2875584d6922  install-20261215-201718-353.log
+
+## Alpha.26 binary length mismatch (Windows x64, pending)
+
+Run test_windows_arrays.py. With five declared bytes, send 4, 5, 6 and
+5 bytes. Expect 22026 on completion, success, 22001 during transfer and
+success respectively. Verify exact contents and row counts 0, 1, 1, 2
+on the same statement, followed by both binding layouts.

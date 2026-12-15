@@ -5301,8 +5301,46 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *connin, SQLSMALLINT conninLen,
 }
 #endif
 
-/* SQL_DATA_AT_EXEC does not declare a payload length. Keep the buffer
- * capacity in len until SQLParamData finishes the current binary value. */
+/* Execution and deferred transfer errors share status and binding cleanup. */
+static void
+finish_parameter_sets(STMT *s, SQLRETURN ret)
+{
+    int i;
+
+    if (s->nparams && ret == SQL_ERROR) {
+        SQLULEN index = s->paramset_count++;
+        if (s->parm_status) {
+            s->parm_status[index] = SQL_PARAM_ERROR;
+            while (++index < s->paramset_size) {
+                s->parm_status[index] = SQL_PARAM_UNUSED;
+            }
+        }
+    }
+    for (i = 0; i < s->nparams; i++) {
+        BINDPARM *p = &s->bindparms[i];
+
+        freep(&p->parbuf);
+        p->param = p->param0;
+        p->lenp = p->lenp0;
+        p->need = 0;
+    }
+    s->nrows = s->paramset_nrows;
+    if (s->parm_proc) {
+        *s->parm_proc = s->paramset_count;
+    }
+    s->paramset_count = 0;
+    s->paramset_nrows = 0;
+}
+
+static SQLRETURN
+abort_binary_transfer(STMT *s)
+{
+    finish_parameter_sets(s, SQL_ERROR);
+    op_swap(s, OP_ABORTED);
+    return SQL_ERROR;
+}
+
+/* Keep capacity in len until SQLParamData finishes the binary value. */
 static SQLRETURN
 append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
 {
@@ -5321,6 +5359,11 @@ append_binary_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
         return SQL_ERROR;
     }
     required = p->offs + (int) len;
+    if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
+        required > SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
+        setstat(s, -1, "binary data exceeds declared length", "22001");
+        return SQL_ERROR;
+    }
     if (required > p->len) {
         int capacity = required;
         void *buffer;
@@ -5371,13 +5414,14 @@ seqerr:
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
-            if (type == SQL_C_BINARY && p->lenp && *p->lenp == SQL_DATA_AT_EXEC) {
+            if (type == SQL_C_BINARY && p->lenp) {
                 if (len != SQL_NULL_DATA) {
-                    return append_binary_chunk(s, p, data, len);
+                    SQLRETURN result = append_binary_chunk(s, p, data, len);
+                    return result == SQL_ERROR ? abort_binary_transfer(s) : result;
                 }
                 if (p->offs) {
                     setstat(s, -1, "cannot append NULL to binary data", "HY020");
-                    return SQL_ERROR;
+                    return abort_binary_transfer(s);
                 }
             }
 	    if (len == SQL_NULL_DATA) {
@@ -5585,7 +5629,7 @@ SQLPutData(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 
     HSTMT_API_LOCK(stmt);
     if (op_load((STMT *) stmt) == OP_ABORTED) {
-        setstat((STMT *) stmt, -1, "data request canceled", "HY010");
+        setstat((STMT *) stmt, -1, "data request no longer active", "HY010");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
     }
@@ -5654,9 +5698,7 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_BINARY:
 	p->s3type = SQLITE_BLOB;
 	p->s3val = p->param;
-	if (!p->lenp) {
-	    len = p->len;
-	} else if (*p->lenp == SQL_DATA_AT_EXEC) {
+	if (!p->lenp || p->parbuf || *p->lenp == SQL_DATA_AT_EXEC) {
 	    len = p->len;
 	} else {
 	    len = *p->lenp;
@@ -6137,8 +6179,10 @@ static SQLRETURN
 setupparbuf(STMT *s, BINDPARM *p)
 {
     if (!p->parbuf) {
-	if (*p->lenp == SQL_DATA_AT_EXEC) {
-	    p->len = p->type == SQL_C_BINARY ? 0 : p->max;
+	if (p->type == SQL_C_BINARY) {
+            p->len = 0;
+        } else if (*p->lenp == SQL_DATA_AT_EXEC) {
+            p->len = p->max;
 	} else {
 	    p->len = SQL_LEN_DATA_AT_EXEC(*p->lenp);
 	}
@@ -6183,7 +6227,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 
     HSTMT_API_LOCK(stmt);
     if (op_load((STMT *) stmt) == OP_ABORTED) {
-        setstat((STMT *) stmt, -1, "data request canceled", "HY010");
+        setstat((STMT *) stmt, -1, "data request no longer active", "HY010");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
     }
@@ -6202,7 +6246,13 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	if (p->need > 0) {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
-            if (type == SQL_C_BINARY && p->lenp && *p->lenp == SQL_DATA_AT_EXEC) {
+            if (type == SQL_C_BINARY && p->lenp) {
+                if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
+                    p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
+                    setstat(s, -1, "binary data shorter than declared length", "22026");
+                    ret = abort_binary_transfer(s);
+                    goto done;
+                }
                 p->len = p->offs;
             }
 	    p->need = (type == SQL_C_CHAR || type == SQL_C_WCHAR) ? -1 : 0;
@@ -19518,29 +19568,7 @@ done2:
     }
 cleanup:
     if (ret != SQL_NEED_DATA) {
-        if (s->nparams && ret == SQL_ERROR) {
-            SQLULEN index = s->paramset_count++;
-            if (s->parm_status) {
-                s->parm_status[index] = SQL_PARAM_ERROR;
-                while (++index < s->paramset_size) {
-                    s->parm_status[index] = SQL_PARAM_UNUSED;
-                }
-            }
-        }
-        for (i = 0; i < s->nparams; i++) {
-            BINDPARM *p = &s->bindparms[i];
-
-            freep(&p->parbuf);
-            p->param = p->param0;
-            p->lenp = p->lenp0;
-            p->need = 0;
-        }
-	s->nrows = s->paramset_nrows;
-	if (s->parm_proc) {
-	    *s->parm_proc = s->paramset_count;
-	}
-	s->paramset_count = 0;
-	s->paramset_nrows = 0;
+        finish_parameter_sets(s, ret);
     }
     /*
      * For INSERT/UPDATE/DELETE statements change the return code
