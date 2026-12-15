@@ -253,7 +253,35 @@ On 2026-12-15 the installation and readonly logs for da3c18a matched DLL
 PASS alpha.17 including TEMP, SQLITE_READONLY on main and side, 01S02
 when requesting write access, URI, missing files, reconnect and WAL.
 
-## Alpha.18 DSN presets (Windows x64, pending)
+## Alpha.18 DSN presets (Windows x64, logged checks passed)
+
+On 2026-12-15, the local build 0.2.0-alpha.18.test.local.16ed1d1 from
+16ed1d1175408fc51a95311bbf63c7bbe9b2ba16 passed the Windows x64 logged
+checks. The installer and both test logs identify the installed DLL as
+SHA-256 6d3951a139f51982bf09733029d97cbb12c589e0e6c9d651f6a9f5bf5ae3b42e.
+
+- All six preset test steps passed. The saved DSN values matched OrCAD
+  CIS, Legacy ANSI, and Standard Unicode. Manual ForceOEMCP and catalog
+  edits persisted, and independent settings kept their expected values.
+- The journal-mode steps saved WAL and verified the effective mode on
+  connection. Clearing the DSN request left the database in WAL.
+- The ReadOnly regression passed on the alpha.18 DLL. The reused harness
+  reports PASS alpha.17. It covered SQLConnect A/W, stored access policy,
+  main and attached database write refusal, TEMP writes, URI modes,
+  reconnect and WAL.
+- Custom selection on reopen and after a manual edit, intermediate
+  confirmation states, and tooltip text are visual checks. The logs
+  record the final saved values. No screenshots accompanied this run.
+
+Evidence in the shared tests/alpha18-16ed1d1/logs directory:
+
+| Log | SHA-256 |
+| --- | --- |
+| install-20261215-161410-771.log | 02f3e8f43f5a816bcca3d67222c16a3ffdaf0ab59c8753ff5ab670d82ea658c1 |
+| presets-20261215T131909.487815Z.log | 994efc5c060214b896f1a9b6127ddc5f44e68a75c2cf29c074ce10a3bd4ddd6c |
+| readonly-20261215T132333.245155Z.log | 19ffa214ef31adc718a71fee0a08fd420dcb8f5a31af546dca8e9fa424a167dc |
+
+### Test procedure
 
 Use test_windows_presets.py on a disposable DSN. Check preview rejection,
 each preset, manual edits, Custom on reopen, unaffected options, journal
