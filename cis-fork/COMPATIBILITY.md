@@ -366,3 +366,20 @@ Pointers still refer to application-owned buffers. Freeing a shared
 descriptor stages all automatic bindings before switching any statement.
 Pending Windows verification of implicit release, explicitly detach each
 statement with SQL_NULL_HDESC before freeing the shared descriptor.
+
+### Alpha.41 metadata and variable bookmark bindings
+
+IRD fields include display size, type names, literal delimiters, search
+and update attributes, row version and naming flags. Numeric precision,
+radix and length use the result metadata rules. Case sensitivity is
+reported by character type and does not inspect custom collations.
+Writable status is unknown unless the column is known to be read-only.
+IPD fields report input direction, unnamed parameters, numeric radix,
+fixed precision scale and character case sensitivity.
+
+With SQL_UB_VARIABLE enabled, use SQLSetDescRec or SQLSetDescField on
+record zero of the attached ARD. Use SQL_C_VARBOOKMARK and at least eight
+bytes. SQLCopyDesc between ARDs copies the borrowed bookmark pointers.
+Record zero is excluded from SQL_DESC_COUNT. Fixed bookmark binding still
+uses SQLBindCol. On Windows explicitly detach shared descriptors before
+release. Both single-detach orders also passed the alpha.40 focused run.

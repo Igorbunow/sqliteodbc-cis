@@ -645,3 +645,23 @@ focused comparison does not replace the default acceptance run.
 4ce876ffe95542cdca34799663b1202bb8d41163ca6ff472c507ee861208d5aa  arrays-20261215T202335.670893Z.log
 65ec4fdbe127b5d89aeabd89b11fcc236e547986a11fd5f911eca78540459cbc  implicit-dm-20261215T202335.935471Z.log
 cb970f34fd4ae80f51ba2d8b7bb4b9ae327e80ce9454d6594c0557ef08248200  install-20261215-232324-400.log
+
+### Alpha.40 focused release matrix (passed, full acceptance still failed)
+
+On the same verified DLL, release-check.py from 4db0ecc reported exit 0
+for both, first-only and second-only explicit detach. Both statements
+restored their row array size and fetched the expected third row each time.
+Implicit release with two associations remains an open Windows issue.
+
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T203021.117975Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T203021.290274Z.log
+7d4d2cf48584661dd27403f3102dfbc7cf5f9d7a3799059f8ac7ebed78a2bca6  release-matrix-20261215T203020.962103Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203021.458699Z.log
+
+## Alpha.41 metadata and bookmark bindings (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach for IRD and IPD fields,
+agreement with SQLColAttribute, 64-bit bookmark binding and copying,
+the main regressions and all three explicit release cases. This mode
+does not run the unresolved implicit DM release with two associations.
+The default invocation retains that test and its failure gate.

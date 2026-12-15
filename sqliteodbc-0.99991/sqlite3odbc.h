@@ -250,6 +250,7 @@ typedef struct {
 } CISREC;
 
 typedef struct cisdesc {
+    BINDCOL bookmark;           /**< ARD record zero, excluded from count */
     DBC *dbc;
     struct stmt *owner;
     struct cisdesc *next;
@@ -282,7 +283,6 @@ typedef struct stmt {
     int dcols;			/**< Number of entries in dyncols */
     int bkmrk;			/**< True when bookmarks used */
     SQLINTEGER *bkmrkptr;	/**< SQL_ATTR_FETCH_BOOKMARK_PTR */
-    BINDCOL bkmrkcol;		/**< Bookmark bound column */
     BINDCOL *bindcols;		/**< Array of bound columns */
     int nbindcols;		/**< Number of entries in bindcols */
     int nbindparms;		/**< Number bound parameters */

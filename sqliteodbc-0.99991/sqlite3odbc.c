@@ -6697,6 +6697,64 @@ desc_datetime(SQLSMALLINT type)
     }
 }
 
+static int cis_numeric_result_size(const COL *, int *, int *, int *,
+                                   int *, int *, int *);
+static int cis_numeric_result_attribute(const COL *, SQLUSMALLINT, SQLLEN *);
+
+static int
+desc_character(int type)
+{
+    switch (type) {
+    case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+#ifdef SQL_WCHAR
+    case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+#endif
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static int
+desc_radix(int type)
+{
+    switch (type) {
+    case SQL_INTEGER: case SQL_SMALLINT: case SQL_TINYINT:
+#ifdef SQL_BIGINT
+    case SQL_BIGINT:
+#endif
+    case SQL_NUMERIC: case SQL_DECIMAL:
+        return 10;
+    case SQL_FLOAT: case SQL_DOUBLE: case SQL_REAL:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+/* Use the declared type without its size or precision suffix. */
+static const char *
+desc_type_name(STMT *s, const COL *c)
+{
+    const char *name = c->typename ? c->typename : "varchar";
+#ifdef WINTERFACE
+    if ((c->type == SQL_WCHAR || c->type == SQL_WVARCHAR ||
+         c->type == SQL_WLONGVARCHAR) && !s->nowchar[0] && !s->nowchar[1] &&
+        !strcasecmp(name, "varchar")) return "wvarchar";
+#endif
+    return name;
+}
+
+static int
+desc_updatable(STMT *s, const COL *c)
+{
+    if (s->cursor_readonly || !c->table || !*c->table ||
+        (((DBC *)s->dbc)->main_ro && c->db && !strcasecmp(c->db, "main")))
+        return SQL_ATTR_READONLY;
+    return SQL_ATTR_READWRITE_UNKNOWN;
+}
+
+
 static CISREC
 desc_read(CISDESC *d, int i)
 {
@@ -6712,9 +6770,10 @@ desc_read(CISDESC *d, int i)
         if (d->kind == 2) r.type = variable ? SQL_BINARY : SQL_INTEGER;
         else {
             r.type = variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK;
-            r.data = s->bkmrkcol.valp;
-            r.ind = r.octets = s->bkmrkcol.lenp;
-            if (r.data) r.bytes = s->bkmrkcol.max;
+            r.data = d->bookmark.valp;
+            r.ind = d->bookmark.indp;
+            r.octets = d->bookmark.lenp;
+            if (d->bookmark.max) r.bytes = d->bookmark.max;
         }
         return r;
     }
@@ -6722,6 +6781,7 @@ desc_read(CISDESC *d, int i)
     if (!s) return r;
     if (d->kind == 2) {
         COL *c = s->cols + i;
+        int digits, bits, length, display, radix, unsign;
         r.type = c->type;
         r.name = c->label ? c->label : c->column;
         r.size = c->size;
@@ -6729,6 +6789,11 @@ desc_read(CISDESC *d, int i)
         r.prec = c->prec;
         r.scale = c->scale;
         r.nullable = c->notnull ? SQL_NO_NULLS : SQL_NULLABLE;
+        if (cis_numeric_result_size(c, &digits, &bits, &length, &display, &radix, &unsign)) {
+            r.prec = bits;
+            r.scale = 0;
+            r.size = r.bytes = 0;
+        }
     } else if (!d->kind && i < s->nbindcols && s->bindcols[i].valp) {
         BINDCOL *b = s->bindcols + i;
         r.type = b->type;
@@ -6920,6 +6985,7 @@ desc_commit(CISDESC *d, CISDESC *candidate, int header)
             d->stride = candidate->stride;
             d->offset = candidate->offset;
             d->operations = candidate->operations;
+            d->bookmark = candidate->bookmark;
         }
     } else {
         freep(&candidate->rec);
@@ -7059,6 +7125,27 @@ desc_clear(DBC *dbc)
     }
 }
 
+/* Record zero belongs to the ARD, outside its column count. */
+static SQLRETURN
+desc_set_bookmark(CISDESC *d, const CISREC *r)
+{
+    BINDCOL *b = &d->bookmark;
+
+    if (d->kind || !d->owner || d->owner->bkmrk != SQL_UB_VARIABLE)
+        return desc_error(d, "HYC00", "use SQLBindCol for fixed bookmarks");
+    if (r->type != SQL_C_VARBOOKMARK)
+        return desc_error(d, "HY003", "variable bookmarks require SQL_C_VARBOOKMARK");
+    if (r->bytes < (SQLLEN)sizeof(sqlite_int64) || r->bytes > INT_MAX)
+        return desc_error(d, "HY090", "invalid bookmark buffer length");
+    b->type = r->type;
+    b->max = r->bytes;
+    b->valp = r->data;
+    b->lenp = r->octets;
+    b->indp = r->ind;
+    b->offs = 0;
+    return SQL_SUCCESS;
+}
+
 static SQLRETURN
 desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
            SQLINTEGER *length, int write, int wide)
@@ -7066,6 +7153,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     STMT *s = d->owner;
     SQLLEN num = (SQLLEN)v;
     CISREC r;
+    char *type_name = NULL;
     int count = desc_count(d), attr = 0;
     d->msg[0] = 0;
 #define CIS_DESC_OUT(T,x) do { if (v) *(T *)v = (x); return SQL_SUCCESS; } while (0)
@@ -7133,7 +7221,6 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         return desc_replace(d,d,num,0,NULL);
     }
     if (n < 0 || (!n && !desc_bookmark(d))) return desc_error(d,"07009","invalid record number");
-    if (!n && write) return desc_error(d,"HYC00","bind bookmark using SQLBindCol");
     if (!write && n > count) return SQL_NO_DATA;
     if (write) {
         memset(&r,0,sizeof(r));
@@ -7152,12 +7239,56 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         case SQL_DESC_SCALE: r.scale = num; break;
         default: return desc_error(d,"HY091","unsupported descriptor field");
         }
+        if (!n) return desc_set_bookmark(d, &r);
         return desc_replace(d,d,max(count,n),n,&r);
     }
     r = desc_read(d,n-1);
+    if (n && d->kind >= 2) {
+        switch (field) {
+        case SQL_DESC_CASE_SENSITIVE: CIS_DESC_OUT(SQLINTEGER,desc_character(r.type));
+        case SQL_DESC_FIXED_PREC_SCALE: CIS_DESC_OUT(SQLSMALLINT,SQL_FALSE);
+        case SQL_DESC_NUM_PREC_RADIX: CIS_DESC_OUT(SQLINTEGER,desc_radix(r.type));
+        case SQL_DESC_UNNAMED:
+            CIS_DESC_OUT(SQLSMALLINT,r.name && *r.name ? SQL_NAMED : SQL_UNNAMED);
+        case SQL_DESC_PARAMETER_TYPE:
+            if (d->kind == 3) CIS_DESC_OUT(SQLSMALLINT,SQL_PARAM_INPUT);
+            break;
+        }
+    }
     if (n && d->kind == 2) {
         COL *c = s->cols + n - 1;
         switch (field) {
+        case SQL_DESC_DISPLAY_SIZE: {
+            SQLLEN display;
+            if (!cis_numeric_result_attribute(c,field,&display)) display = c->size;
+            CIS_DESC_OUT(SQLLEN,display);
+        }
+        case SQL_DESC_SEARCHABLE: CIS_DESC_OUT(SQLSMALLINT,SQL_SEARCHABLE);
+        case SQL_DESC_UPDATABLE: CIS_DESC_OUT(SQLSMALLINT,desc_updatable(s,c));
+#ifdef SQL_DESC_ROWVER
+        case SQL_DESC_ROWVER: CIS_DESC_OUT(SQLSMALLINT,SQL_FALSE);
+#endif
+        case SQL_DESC_LITERAL_PREFIX: case SQL_DESC_LITERAL_SUFFIX:
+            if (r.type == SQL_BINARY || r.type == SQL_VARBINARY || r.type == SQL_LONGVARBINARY)
+                r.name = field == SQL_DESC_LITERAL_PREFIX ? "X'" : "'";
+            else
+                r.name = desc_character(r.type) || desc_datetime(r.type) ? "'" : "";
+            field = SQL_DESC_NAME;
+            break;
+        case SQL_DESC_TYPE_NAME: case SQL_DESC_LOCAL_TYPE_NAME: {
+            char *end;
+            if (cap < 0) return desc_error(d,"HY090","invalid length");
+            type_name = xstrdup(desc_type_name(s,c));
+            if (!type_name) return desc_error(d,"HY001","out of memory");
+            end = strchr(type_name, '(');
+            if (end) {
+                while (end > type_name && ISSPACE(end[-1])) --end;
+                *end = 0;
+            }
+            r.name = type_name;
+            field = SQL_DESC_NAME;
+            break;
+        }
         case SQL_DESC_LABEL: field = SQL_DESC_NAME; break;
         case SQL_DESC_BASE_COLUMN_NAME: r.name = c->column; field = SQL_DESC_NAME; break;
         case SQL_DESC_TABLE_NAME: case SQL_DESC_BASE_TABLE_NAME:
@@ -7185,6 +7316,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         SQLRETURN rc;
         if (cap < 0) return desc_error(d,"HY090","invalid length");
         rc = diag_copy_text(r.name ? r.name : "",v,min(cap,32767),&len,wide,1);
+        freep(&type_name);
         if (length) *length = len;
         if (rc == SQL_SUCCESS_WITH_INFO) return desc_error(d,"01004","name truncated");
         return rc;
@@ -7317,7 +7449,7 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     DESC_ENTER(handle);
     d->msg[0] = 0;
     if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
-    else if (recno < 1) rc = desc_error(d,"07009","invalid record number");
+    else if (recno < 0 || (!recno && !desc_bookmark(d))) rc = desc_error(d,"07009","invalid record number");
     else if (len < 0 || len > INT_MAX) rc = desc_error(d,"HY090","invalid length");
     else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
         rc = desc_error(d,"HY021","invalid datetime subtype");
@@ -7330,7 +7462,8 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
         r->data = data;
         r->ind = indicator;
         r->octets = strlen;
-        rc = desc_replace(d,d,max(recno,desc_count(d)),recno,r);
+        rc = recno ? desc_replace(d,d,max(recno,desc_count(d)),recno,r)
+                   : desc_set_bookmark(d,r);
     }
     DESC_LEAVE();
 }
@@ -9641,6 +9774,7 @@ desc_copy_application(CISDESC *d, CISDESC *src)
     candidate.stride = src->stride;
     candidate.offset = src->offset;
     candidate.operations = src->operations;
+    if (!d->kind && !src->kind) candidate.bookmark = src->bookmark;
     return desc_commit(d, &candidate, 1);
 }
 
@@ -11685,15 +11819,25 @@ bookmark_index(STMT *s, sqlite_int64 key)
 static int
 row_bookmark(STMT *s, int row, sqlite_int64 *key, int output)
 {
-    BINDCOL *b = &s->bkmrkcol;
+    BINDCOL *b = &s->active[0]->bookmark;
     SQLULEN offset = s->bind_offs ? *s->bind_offs : 0;
     SQLULEN stride = s->bind_type;
     char *data = (char *) b->valp + offset + row * (stride ? stride : (SQLULEN) b->max);
     char *indicator = NULL;
     SQLLEN length = sizeof(*key);
+    SQLULEN delta = offset + row * (stride ? stride : sizeof(length));
+    SQLLEN flag = 0;
+    if (b->indp && b->indp != b->lenp) {
+        char *ip = (char *) b->indp + delta;
+        if (output) memcpy(ip, &flag, sizeof(flag));
+        else {
+            memcpy(&flag, ip, sizeof(flag));
+            if (flag != 0) return 0;
+        }
+    }
 
     if (b->lenp) {
-        indicator = (char *) b->lenp + offset + row * (stride ? stride : sizeof(length));
+        indicator = (char *) b->lenp + delta;
     }
     if (output) {
         memcpy(data, key, sizeof(*key));
@@ -11899,7 +12043,7 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
     int slot, first, end, ok = 0, errors = 0, warnings = 0;
     int reading = op == SQL_REFRESH;
     int bound = s->bkmrk == SQL_UB_VARIABLE &&
-                s->bkmrkcol.type == SQL_C_VARBOOKMARK && s->bkmrkcol.valp;
+                s->active[0]->bookmark.type == SQL_C_VARBOOKMARK && s->active[0]->bookmark.valp;
 
     if (s->cursor_readonly && !reading && op != SQL_POSITION) {
         setstat(s,-1,"read-only cursor","HY092");
@@ -14716,7 +14860,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
         break;
     case SQL_UNBIND:
         ret = desc_replace(s->active[0], s->active[0], 0, 0, NULL);
-        memset(&s->bkmrkcol, 0, sizeof(s->bkmrkcol));
+        memset(&s->active[0]->bookmark, 0, sizeof(s->active[0]->bookmark));
 	break;
     case SQL_CLOSE:
 	s3stmt_end_if(s);
@@ -15825,11 +15969,11 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     if (col < 1) {
 	if (col == 0 && s->bkmrk == SQL_UB_ON &&
 	    type == SQL_C_BOOKMARK) {
-	    s->bkmrkcol.type = val ? type : SQL_UNKNOWN_TYPE;
-	    s->bkmrkcol.max = val ? sizeof (SQLINTEGER) : 0;
-	    s->bkmrkcol.lenp = val ? lenp : 0;
-	    s->bkmrkcol.valp = val;
-	    s->bkmrkcol.offs = 0;
+	    s->active[0]->bookmark.type = val ? type : SQL_UNKNOWN_TYPE;
+	    s->active[0]->bookmark.max = val ? sizeof (SQLINTEGER) : 0;
+	    s->active[0]->bookmark.indp = s->active[0]->bookmark.lenp = val ? lenp : 0;
+	    s->active[0]->bookmark.valp = val;
+	    s->active[0]->bookmark.offs = 0;
 	    if (val && lenp) {
 		*lenp = 0;
 	    }
@@ -15837,11 +15981,11 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	} else if (col == 0 && s->bkmrk == SQL_UB_VARIABLE &&
 		   type == SQL_C_VARBOOKMARK &&
 		   (!val || max >= (SQLLEN) sizeof (sqlite_int64))) {
-	    s->bkmrkcol.type = val ? type : SQL_UNKNOWN_TYPE;
-	    s->bkmrkcol.max = val ? max : 0;
-	    s->bkmrkcol.lenp = val ? lenp : 0;
-	    s->bkmrkcol.valp = val;
-	    s->bkmrkcol.offs = 0;
+	    s->active[0]->bookmark.type = val ? type : SQL_UNKNOWN_TYPE;
+	    s->active[0]->bookmark.max = val ? max : 0;
+	    s->active[0]->bookmark.indp = s->active[0]->bookmark.lenp = val ? lenp : 0;
+	    s->active[0]->bookmark.valp = val;
+	    s->active[0]->bookmark.offs = 0;
 	    return SQL_SUCCESS;
 	}
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
@@ -17889,10 +18033,16 @@ dofetchbind(STMT *s, int rsi)
     int ret, i, withinfo = 0;
 
     s->row_status0[rsi] = SQL_ROW_SUCCESS;
-    if (s->bkmrk != SQL_UB_OFF && s->bkmrkcol.valp) {
+    if (s->bkmrk != SQL_UB_OFF && s->active[0]->bookmark.valp) {
 	int bsize = sizeof (SQLINTEGER);
+        if ((s->bkmrk == SQL_UB_VARIABLE) !=
+            (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK)) {
+            setstat(s, -1, "bookmark mode does not match binding", "HY003");
+            s->row_status0[rsi] = SQL_ROW_ERROR;
+            return SQL_ERROR;
+        }
 
-	if (s->bkmrkcol.type == SQL_C_VARBOOKMARK) {
+	if (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK) {
             sqlite_int64 key = s->rowp;
             if (s->has_rowid >= 0) {
                 char *data = s->rows[(s->rowp + 1) * s->ncols + s->has_rowid];
@@ -17909,23 +18059,23 @@ dofetchbind(STMT *s, int rsi)
 
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
 		val = (SQLINTEGER *)
-		    ((char *) s->bkmrkcol.valp + s->bind_type * rsi);
+		    ((char *) s->active[0]->bookmark.valp + s->bind_type * rsi);
 	    } else {
-		val = (SQLINTEGER *) s->bkmrkcol.valp + rsi;
+		val = (SQLINTEGER *) s->active[0]->bookmark.valp + rsi;
 	    }
 	    if (s->bind_offs) {
 		val = (SQLINTEGER *) ((char *) val + *s->bind_offs);
 	    }
 	    *val = s->rowp;
 	}
-	if (s->bkmrkcol.type != SQL_C_VARBOOKMARK && s->bkmrkcol.lenp) {
+	if (s->active[0]->bookmark.type != SQL_C_VARBOOKMARK && s->active[0]->bookmark.lenp) {
 	    SQLLEN *ival;
 
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
 		ival = (SQLLEN *)
-		    ((char *) s->bkmrkcol.lenp + s->bind_type * rsi);
+		    ((char *) s->active[0]->bookmark.lenp + s->bind_type * rsi);
 	    } else {
-		ival = &s->bkmrkcol.lenp[rsi];
+		ival = &s->active[0]->bookmark.lenp[rsi];
 	    }
 	    if (s->bind_offs) {
 		ival = (SQLLEN *) ((char *) ival + *s->bind_offs);
@@ -18905,13 +19055,13 @@ checkLen:
 	return SQL_SUCCESS;
     case SQL_COLUMN_CASE_SENSITIVE:
 	if (val2) {
-	    *val2 = SQL_TRUE;
+	    *val2 = desc_character(c->type);
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
     case SQL_COLUMN_UPDATABLE:
 	if (val2) {
-	    *val2 = SQL_TRUE;
+	    *val2 = desc_updatable(s,c);
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
@@ -18986,29 +19136,7 @@ checkLen:
 	goto checkLen;
 #ifdef SQL_DESC_NUM_PREC_RADIX
     case SQL_DESC_NUM_PREC_RADIX:
-	if (val2) {
-	    switch (c->type) {
-#ifdef WINTERFACE
-	    case SQL_WCHAR:
-	    case SQL_WVARCHAR:
-#ifdef SQL_LONGVARCHAR
-	    case SQL_WLONGVARCHAR:
-#endif
-#endif
-	    case SQL_CHAR:
-	    case SQL_VARCHAR:
-#ifdef SQL_LONGVARCHAR
-	    case SQL_LONGVARCHAR:
-#endif
-	    case SQL_BINARY:
-	    case SQL_VARBINARY:
-	    case SQL_LONGVARBINARY:
-		*val2 = 0;
-		break;
-	    default:
-		*val2 = 2;
-	    }
-	}
+        if (val2) *val2 = desc_radix(c->type);
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
 #endif
@@ -19285,19 +19413,8 @@ checkLen:
 	goto checkLen;
 #endif
     case SQL_DESC_TYPE_NAME: {
-	char *p = NULL, *tn = c->typename ? c->typename : "varchar";
-
-#ifdef WINTERFACE
-	if (c->type == SQL_WCHAR ||
-	    c->type == SQL_WVARCHAR ||
-	    c->type == SQL_WLONGVARCHAR) {
-	    if (!(s->nowchar[0] || s->nowchar[1])) {
-		if (strcasecmp(tn, "varchar") == 0) {
-		    tn = "wvarchar";
-		}
-	    }
-	}
-#endif
+        char *p = NULL;
+        const char *tn = desc_type_name(s,c);
 	if (valc && valMax > 0) {
 	    strncpy(valc, tn, valMax);
 	    valc[valMax - 1] = '\0';
@@ -19428,8 +19545,11 @@ checkLen:
 	    break;
 	}
 	break;
+    case SQL_DESC_CASE_SENSITIVE:
+        v = desc_character(c->type);
+        break;
     case SQL_DESC_UPDATABLE:
-	v = SQL_TRUE;
+        v = desc_updatable(s,c);
 	break;
     case SQL_COLUMN_DISPLAY_SIZE:
 	v = c->size;
@@ -19486,27 +19606,7 @@ checkLen:
 	break;
 #ifdef SQL_DESC_NUM_PREC_RADIX
     case SQL_DESC_NUM_PREC_RADIX:
-	switch (c->type) {
-#ifdef WINTERFACE
-	case SQL_WCHAR:
-	case SQL_WVARCHAR:
-#ifdef SQL_LONGVARCHAR
-	case SQL_WLONGVARCHAR:
-#endif
-#endif
-	case SQL_CHAR:
-	case SQL_VARCHAR:
-#ifdef SQL_LONGVARCHAR
-	case SQL_LONGVARCHAR:
-#endif
-	case SQL_BINARY:
-	case SQL_VARBINARY:
-	case SQL_LONGVARBINARY:
-	    v = 0;
-	    break;
-	default:
-	    v = 2;
-	}
+        v = desc_radix(c->type);
 	break;
 #endif
     default:

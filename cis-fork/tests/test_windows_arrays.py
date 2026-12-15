@@ -826,6 +826,41 @@ def descriptor_checks(api, dbc):
         api.ok(field(ard, 0, 1010, C.byref(ptr), C.sizeof(ptr), None), 4, ard, 'Bookmark pointer')
         require(ptr.value == C.addressof(key), 'Wrong bookmark address')
         count(ard, 0)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE keys41(id INTEGER PRIMARY KEY, v TEXT)')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "INSERT INTO keys41 VALUES(4294967301,'a'),(4294967302,'b')")
+    with api.handle(3, dbc) as st:
+        api.ok(assign(st, 12, 2, 0), 3, st, 'Variable bookmarks')
+        api.exec(st, 'SELECT v, id FROM keys41 ORDER BY id')
+        ard = descriptor(st, 10010)
+        first, second, length, indicator = L(), L(), L(-9), L(-9)
+        api.ok(bind(ard, 0, -2, 0, 8, 0, 0, C.byref(first), C.byref(length),
+                    C.byref(indicator)), 4, ard, 'Bind record zero')
+        count(ard, 0)
+        api.ok(api.fetch(st), 3, st, 'First descriptor bookmark')
+        require((first.value, length.value, indicator.value) == (4294967301, 8, 0),
+                f'Bookmark {first.value}, length {length.value}, indicator {indicator.value}')
+        require(put(ard, 0, 1013, P(4), 0) == -1, 'Short bookmark buffer accepted')
+        require(api.diagnostics(4, ard)[0][0] == 'HY090', 'Short bookmark diagnostic')
+        api.ok(put(ard, 0, 1010, C.byref(second), 0), 4, ard, 'Replace bookmark address')
+        api.ok(api.fetch(st), 3, st, 'Second descriptor bookmark')
+        require((first.value, second.value) == (4294967301, 4294967302), 'Bookmark rebinding')
+        count(ard, 0)
+        with api.handle(4, dbc) as duplicate:
+            api.ok(copy(ard, duplicate), 4, duplicate, 'Copy bookmark binding')
+            api.ok(assign(st, 10010, duplicate, 0), 3, st, 'Attach copied ARD')
+            ptr = P()
+            api.ok(field(duplicate, 0, 1010, C.byref(ptr), C.sizeof(ptr), None),
+                   4, duplicate, 'Copied bookmark pointer')
+            require(ptr.value == C.addressof(second), 'Bookmark lost during copy')
+            api.ok(put(duplicate, 0, 1010, None, 0), 4, duplicate, 'Unbind copied bookmark')
+            api.ok(assign(st, 10010, None, 0), 3, st, 'Restore automatic bookmark')
+        ptr = P()
+        api.ok(field(ard, 0, 1010, C.byref(ptr), C.sizeof(ptr), None),
+               4, ard, 'Original bookmark pointer')
+        require(ptr.value == C.addressof(second), 'Original bookmark changed')
+    print('PASS 64-bit ARD bookmark record zero')
     with api.handle(4, dbc) as explicit:
         api.ok(bind(explicit, 1, 9, 3, 16, 0, 0, None, None, None), 4, explicit, 'Timestamp')
         kind, sub = S(), S()
@@ -1011,6 +1046,50 @@ def metadata_checks(api, dbc):
         api.ok(count(other, C.byref(length)), 3, other, 'Privilege columns')
         require(length.value == 8 and api.fetch(other) == 100, 'Unexpected privilege metadata')
     print('PASS cursor names, IRD origins and column privileges')
+    column = fn('SQLColAttributeW', P, U, U, P, S, P, P)
+
+    def number(handle, index, code, kind):
+        result = kind(-1)
+        api.ok(field(handle, index, code, C.byref(result), C.sizeof(result), None),
+               4, handle, f'Descriptor field {index}/{code}')
+        return result.value
+
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE meta41(i INTEGER, d DOUBLE, t VARCHAR(17), b BLOB)')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT i, d, t, b FROM meta41')
+        desc = P()
+        api.ok(attr(st, 10012, C.byref(desc), C.sizeof(desc), None), 3, st, 'Metadata IRD')
+        for index, radix in enumerate((10, 2, 0, 0), 1):
+            require(number(desc, index, 32, I) == radix, f'Radix {index}')
+            require(number(desc, index, 12, I) == int(index == 3), f'Case sensitivity {index}')
+            for code, kind in ((6, L), (9, S), (10, S), (12, I), (13, S), (32, I)):
+                value = L(-1)
+                api.ok(column(st, index, code, None, 0, None, C.byref(value)),
+                       3, st, f'Column attribute {index}/{code}')
+                actual = number(desc, index, code, kind)
+                require(actual == value.value, f'Field {index}/{code}: {actual} vs {value.value}')
+            for code in (1012, 35):
+                require(number(desc, index, code, S) == 0, f'Named non-rowversion {code}')
+        for index, bits in ((1, 10), (2, 53)):
+            require(number(desc, index, 1005, S) == bits, f'Precision {index}')
+            for code in (1003, 1013):
+                require(number(desc, index, code, L) == 0, f'Numeric length {index}/{code}')
+        for index, code, expected in [(1, 14, 'integer'), (2, 29, 'double'),
+                                      (3, 27, "'"), (4, 27, "X'"), (4, 28, "'")]:
+            buf.value = type(buf.value)()
+            api.ok(field(desc, index, code, buf, C.sizeof(buf), None), 4, desc, 'IRD string')
+            require(buf.value.lower() == expected.lower(), f'IRD string {index}/{code}: {buf.value!r}')
+    with api.handle(3, dbc) as st:
+        value, size, ipd = I(41), L(4), P()
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size)),
+               3, st, 'Integer parameter')
+        api.exec(st, 'SELECT ?')
+        api.ok(attr(st, 10013, C.byref(ipd), C.sizeof(ipd), None), 3, st, 'Metadata IPD')
+        for code, kind, expected in [(33, S, 1), (32, I, 10), (1012, S, 1), (12, I, 0)]:
+            require(number(ipd, 1, code, kind) == expected, f'IPD field {code}')
+        api.data(st, 1, 1, b'41')
+    print('PASS IRD and IPD metadata and column attribute agreement')
 
 
 def implicit_dm_rows(mode=None):
@@ -1122,6 +1201,7 @@ if __name__ == '__main__':
     child = sys.argv[1:] == ["--implicit-dm"]
     prefix = "implicit-dm-" if child else "arrays-"
     diagnostic = Path(__file__).name.lower().startswith("release-")
+    explicit = sys.argv[1:] == ['--explicit-detach'] and not diagnostic
     matrix = sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
     case = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--release-case" else None
     if matrix or case:
@@ -1134,7 +1214,7 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 if not (matrix or case in ("both", "first", "second") or
-                        (not diagnostic and (child or len(sys.argv) == 1))):
+                        (not diagnostic and (child or explicit or len(sys.argv) == 1))):
                     raise ValueError("Unknown test arguments. Run the script without options.")
                 if matrix:
                     release_matrix()
@@ -1148,15 +1228,21 @@ if __name__ == '__main__':
                     print("PASS implicit DM release")
                     raise SystemExit(0)
                 main(checks)
+                if explicit:
+                    release_matrix()
+                    summary = 'PASS alpha.41 explicit detach. Known issue open: implicit DM release with two statements.'
+                    print(summary)
+                    print(summary, file=sys.__stdout__)
+                    raise SystemExit(0)
                 print("PASS main suite. Checking implicit DM release in a separate process.")
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.40')
+                print('PASS alpha.41')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.40")
+                print("FAIL release check" if matrix or case else "FAIL alpha.41")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.40')
+    print('PASS alpha.41')
