@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import traceback
 import subprocess
 import sys
+from pathlib import Path
 
 from test_windows_odbc import I, L, P, S, U, UL, require, textbuf
 from test_windows_trace import ROOT, main
@@ -1093,7 +1094,6 @@ def release_matrix():
     """Compare association order without changing the installed driver."""
     import hashlib
     import winreg
-    from pathlib import Path
     from test_windows_odbc import DRIVER, ODBC_INST
 
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
@@ -1121,7 +1121,8 @@ def release_matrix():
 if __name__ == '__main__':
     child = sys.argv[1:] == ["--implicit-dm"]
     prefix = "implicit-dm-" if child else "arrays-"
-    matrix = sys.argv[1:] == ["--release-matrix"]
+    diagnostic = Path(__file__).name.lower().startswith("release-")
+    matrix = sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
     case = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--release-case" else None
     if matrix or case:
         prefix = "release-" + (case if case in ("both", "first", "second") else "matrix") + "-"
@@ -1132,6 +1133,9 @@ if __name__ == '__main__':
     with log.open('x', encoding='utf8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
+                if not (matrix or case in ("both", "first", "second") or
+                        (not diagnostic and (child or len(sys.argv) == 1))):
+                    raise ValueError("Unknown test arguments. Run the script without options.")
                 if matrix:
                     release_matrix()
                     print("PASS release matrix only", file=sys.__stdout__)
