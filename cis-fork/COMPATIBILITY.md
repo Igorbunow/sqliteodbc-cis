@@ -536,3 +536,13 @@ read-only and lock concurrency are supported. Cursor read-only mode
 restricts positioned changes and does not make the database read-only.
 Legacy statement option calls now support SQL_USE_BOOKMARKS too.
 Driver Managers may handle these options independently.
+
+## Alpha.52 extended fetch and binding defaults
+
+New statements inherit SQL_ROWSET_SIZE (default 1), SQL_BIND_TYPE and
+SQL_ATTR_PARAM_BIND_TYPE (default column-wise) from the driver connection.
+SQLExtendedFetch uses the inherited rowset size independently of the ODBC 3
+SQL_ATTR_ROW_ARRAY_SIZE. Changing a connection default leaves allocated
+statements unchanged. The driver accepts both strides as SQLULEN values
+through its legacy statement options. Driver Managers may intercept these
+options. Use statement attributes for portable ODBC 3 code.

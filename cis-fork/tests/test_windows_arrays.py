@@ -1052,6 +1052,51 @@ def cursor_state(api, dbc, dll, step):
                 and value.value == 1, 'Legacy statement bookmarks')
     print('PASS cursor defaults, StepAPI', step)
 
+    class Record(C.Structure):
+        _fields_ = [('value', I), ('guard', I), ('length', L)]
+
+    extended = fn('SQLExtendedFetch', P, U, L, P, P)
+    stride = C.sizeof(Record)
+    for key in (5, 18):
+        require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
+        out, width = UL(), I()
+        require(getdbc(dbc, key, C.byref(out), C.sizeof(out), C.byref(width)) == 0 and
+                out.value == limit and width.value == C.sizeof(out), 'Connection stride width')
+        require(setdbc(dbc, key, stride, 0) == 0, 'Set record stride')
+    require(setlegacy(dbc, 9, 2) == 0, 'Set extended batch size')
+    for invalid in (0, 1 << 32):
+        require(setdbc(dbc, 9, invalid, 0) == -1, 'Invalid batch accepted')
+    with api.handle(3, dbc) as st:
+        for key, expected in ((5, stride), (18, stride), (9, 2)):
+            out = UL(-1)
+            require(getlegacy(dbc, key, C.byref(out)) == 0 and out.value == expected,
+                    'Legacy connection array option')
+            require(setlegacy(dbc, key, int(key == 9)) == 0, 'Restore array defaults')
+            require(option(st, key, C.byref(out)) == 0 and out.value == expected,
+                    'Inherited legacy array option')
+            read(key, expected)
+        read(27, 1)
+        records = (Record * 2)()
+        rows, status = UL(), (U * 2)()
+        for rec in records:
+            rec.guard = 777
+        api.ok(api.bind(st, 1, 4, C.byref(records), 4, C.cast(C.byref(records, Record.length.offset), C.POINTER(L))),
+               3, st, 'Bind extended records')
+        api.exec(st, 'SELECT 11 UNION ALL SELECT 22 UNION ALL SELECT 33')
+        require(extended(st, 1, 0, C.byref(rows), status) == 0 and rows.value == 2 and
+                list(status) == [0, 0], 'First extended batch')
+        require([(r.value, r.guard, r.length) for r in records] == [(11, 777, 4), (22, 777, 4)],
+                'Row stride or indicator stride')
+        require(extended(st, 1, 0, C.byref(rows), status) == 0 and rows.value == 1 and
+                list(status) == [0, 3] and records[0].value == 33, 'Last extended batch')
+    with api.handle(3, dbc) as st:
+        read(9, 1)
+        for key in (5, 18):
+            read(key, 0)
+            require(setopt(st, key, limit) == 0, 'Legacy stride setter')
+            read(key, limit)
+    print('PASS extended array defaults, StepAPI', step)
+
 
     for kind in (0, 3):
         with api.handle(3, dbc) as st:
@@ -1678,7 +1723,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.51 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.52 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1686,11 +1731,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.51')
+                print('PASS alpha.52')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.51")
+                print("FAIL release check" if matrix or case else "FAIL alpha.52")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.51')
+    print('PASS alpha.52')

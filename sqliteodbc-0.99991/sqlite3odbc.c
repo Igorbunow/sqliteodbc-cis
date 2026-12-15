@@ -11353,6 +11353,10 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_ATTR_RETRIEVE_DATA:
 	*ret = s->retr_data;
 	return SQL_SUCCESS;
+    case SQL_BIND_TYPE:
+    case SQL_ATTR_PARAM_BIND_TYPE:
+        *(SQLULEN *)param = opt == SQL_BIND_TYPE ? s->bind_type : s->parm_bind_type;
+        return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
     case SQL_ATTR_ROW_ARRAY_SIZE:
         *(SQLULEN *)param = opt == SQL_ROWSET_SIZE ? s->legacy_size : s->rowset_size;
@@ -11456,6 +11460,8 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
         return legacy_rowset(s, value);
+    case SQL_BIND_TYPE:
+    case SQL_ATTR_PARAM_BIND_TYPE:
     case SQL_USE_BOOKMARKS:
     case SQL_ATTR_ROW_ARRAY_SIZE:
         return drvsetstmtattr(stmt,opt,(SQLPOINTER)value,0);
@@ -13311,6 +13317,9 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
     }
     memset(d, 0, sizeof (DBC));
     d->curtype = SQL_CURSOR_STATIC;
+    d->legacy_size = 1;
+    d->bind_type = SQL_BIND_BY_COLUMN;
+    d->parm_bind_type = SQL_PARAM_BIND_BY_COLUMN;
     d->noscan = SQL_NOSCAN_OFF;
     d->max_rows = d->max_length = 0;
     d->retr_data = SQL_RD_ON;
@@ -13547,14 +13556,13 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         *((SQLUINTEGER *) val) = d->query_timeout;
         *buflen = sizeof(SQLUINTEGER);
         break;
+    case SQL_ROWSET_SIZE:
     case SQL_ATTR_PARAM_BIND_TYPE:
-	*((SQLULEN *) val) = SQL_PARAM_BIND_BY_COLUMN;
-	*buflen = sizeof (SQLUINTEGER);
-	break;
     case SQL_ATTR_ROW_BIND_TYPE:
-	*((SQLULEN *) val) = SQL_BIND_BY_COLUMN;
-	*buflen = sizeof (SQLULEN);
-	break;
+        *((SQLULEN *) val) = attr == SQL_ROWSET_SIZE ? d->legacy_size :
+            attr == SQL_ATTR_PARAM_BIND_TYPE ? d->parm_bind_type : d->bind_type;
+        *buflen = sizeof(SQLULEN);
+        break;
     case SQL_ATTR_USE_BOOKMARKS:
 	*((SQLINTEGER *) val) = d->bookmarks;
 	*buflen = sizeof (SQLINTEGER);
@@ -13776,6 +13784,19 @@ invalid_default:
         if (d->bookmarks != SQL_UB_VARIABLE || *d->ov3) return SQL_SUCCESS;
         d->bookmarks = SQL_UB_ON;
         goto adjusted_default;
+    case SQL_ROWSET_SIZE:
+        if (!val || (SQLULEN) val > INT_MAX) {
+            setstatd(d, -1, "invalid extended rowset size", (*d->ov3) ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
+        d->legacy_size = (SQLULEN) val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_ROW_BIND_TYPE:
+        d->bind_type = (SQLULEN) val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_PARAM_BIND_TYPE:
+        d->parm_bind_type = (SQLULEN) val;
+        return SQL_SUCCESS;
     case SQL_ATTR_MAX_ROWS:
         d->max_rows = (SQLULEN) val;
         return SQL_SUCCESS;
@@ -13909,7 +13930,6 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_TRANSLATE_DLL:
     case SQL_TRANSLATE_OPTION:
     case SQL_KEYSET_SIZE:
-    case SQL_BIND_TYPE:
     case SQL_CURRENT_QUALIFIER:
 	*((SQLINTEGER *) param) = 0;
 	break;
@@ -13935,8 +13955,9 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	*((SQLULEN *) param) = d->max_rows;
 	break;
     case SQL_ROWSET_SIZE:
-        *((SQLINTEGER *) param) = 0;
-        break;
+    case SQL_BIND_TYPE:
+    case SQL_ATTR_PARAM_BIND_TYPE:
+        return drvgetconnectattr(dbc, opt, param, sizeof(SQLULEN), NULL);
     case SQL_MAX_LENGTH:
 	*((SQLULEN *) param) = d->max_length;
 	break;
@@ -14031,6 +14052,9 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
     case SQL_CURSOR_TYPE:
     case SQL_CONCURRENCY:
     case SQL_USE_BOOKMARKS:
+    case SQL_ROWSET_SIZE:
+    case SQL_BIND_TYPE:
+    case SQL_ATTR_PARAM_BIND_TYPE:
     case SQL_MAX_ROWS:
     case SQL_MAX_LENGTH:
     case SQL_RETRIEVE_DATA:
@@ -14970,17 +14994,17 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->forward_first = 0;
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
-    s->legacy_size = 1;
+    s->legacy_size = d->legacy_size;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
     s->longnames = d->longnames;
     s->retr_data = d->retr_data;
     s->max_rows = d->max_rows;
     s->max_length = d->max_length;
-    s->bind_type = SQL_BIND_BY_COLUMN;
+    s->bind_type = d->bind_type;
     s->bind_offs = NULL;
     s->paramset_size = 1;
-    s->parm_bind_type = SQL_PARAM_BIND_BY_COLUMN;
+    s->parm_bind_type = d->parm_bind_type;
     s->one_tbl = -1;
     s->has_pk = -1;
     s->has_rowid = -1;
@@ -18668,7 +18692,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
-    if (!s->legacy_status && legacy_rowset(s,1) != SQL_SUCCESS) {
+    if (!s->legacy_status && legacy_rowset(s, s->legacy_size) != SQL_SUCCESS) {
         ret = operation_end(s,SQL_ERROR);
         HSTMT_UNLOCK(stmt);
         return ret;
