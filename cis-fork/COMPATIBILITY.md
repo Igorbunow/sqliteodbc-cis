@@ -690,3 +690,13 @@ the last visible key in query order. NEXT can then see later insertions
 past that key. RELATIVE 0 at the end preserves this boundary even after
 the key is deleted. With no prior key, NEXT can read the first rows
 inserted into an empty result. Scroll back to see earlier insertions.
+
+## Alpha.64 bookmark diagnostics
+
+This supersedes the alpha.60 missing-key behavior. SQLFetchScroll returns
+HY111 for a null bookmark pointer or a bookmark absent from the result.
+A valid bookmark with an offset outside the result still gives SQL_NO_DATA.
+A failed dynamic lookup preserves the continuation key for NEXT.
+Disabled bookmarks, invalid orientations and non-NEXT requests on a
+forward-only cursor return HY106 in ODBC 3. Legacy fixed bookmarks in
+SQLExtendedFetch still use the offset argument.

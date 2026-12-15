@@ -1359,7 +1359,7 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.fetch(st), 3, st, "Resume after bookmark end")
         require(value.value == 41, "Wrong bookmark continuation")
         api.exec(writer, 'DELETE FROM live60 WHERE id=4294967297')
-        require(scroll(st, 8, 0) == 100, 'Deleted key returned')
+        require(scroll(st, 8, 0) == -1 and any(d[0] == 'HY111' for d in api.diagnostics(3, st)), 'Deleted bookmark diagnostic')
         api.ok(close(st), 3, st, 'Close filtered cursor')
         require(run(st) == 0, 'Re-execute dynamic filter')
         api.ok(api.fetch(st), 3, st, 'Updated inputs')
@@ -1380,6 +1380,64 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.fetch(st), 3, st, 'Read after parameter reset')
         require(key.value == 8 and value.value == 80, 'Lost binary parameter')
     print('PASS dynamic parameters and variable bookmarks, StepAPI', step)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE marks64(id INTEGER PRIMARY KEY,v INTEGER)')
+        api.exec(writer, 'INSERT INTO marks64 VALUES(1,10),(2,20),(3,30),(4,40)')
+        values, sizes, rows = (I * 2)(), (L * 2)(), UL()
+        for attr, arg in ((6, 2), (27, 2), (26, C.byref(rows))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Setup bookmark navigation')
+        api.ok(api.bind(st, 1, 4, values, 4, sizes), 3, st, 'Navigation output')
+
+        def bad_fetch(direction, state):
+            rc = scroll(st, direction, 0)
+            diag = api.diagnostics(3, st)
+            require(rc == -1 and any(d[0] == state for d in diag), f'Fetch {direction}: {rc} {diag}')
+
+        command = 'SELECT v,id FROM marks64 ORDER BY id'
+        api.exec(st, command)
+        bad_fetch(8, 'HY106')
+        bad_fetch(99, 'HY106')
+        api.ok(close(st), 3, st, 'Close disabled bookmarks')
+        api.ok(put(st, 12, 2, 0), 3, st, 'Enable variable bookmarks')
+        api.exec(st, command)
+        bad_fetch(8, 'HY111')
+        saved = L(1)
+        api.ok(put(st, 16, C.byref(saved), 0), 3, st, 'Set bookmark address')
+        api.ok(api.fetch(st), 3, st, 'Read original pair')
+        require(list(values) == [10, 20], 'Wrong initial pair')
+        api.exec(writer, 'DELETE FROM marks64 WHERE id=1')
+        bad_fetch(8, 'HY111')
+        api.ok(api.fetch(st), 3, st, 'Continue after deleted bookmark')
+        require(rows.value == 2 and list(values) == [30, 40], 'Lost continuation after rejection')
+        saved.value = 3
+        require(scroll(st, 8, 99) == 100, 'Valid bookmark offset should reach EOF')
+        api.ok(close(st), 3, st, 'Close dynamic navigation')
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static navigation')
+        api.exec(st, command)
+        saved.value = 99
+        bad_fetch(8, 'HY111')
+        saved.value = 2
+        api.ok(scroll(st, 8, 1), 3, st, 'Recover with valid bookmark')
+        require(list(values) == [30, 40], 'Wrong static offset')
+        api.ok(close(st), 3, st, 'Close static navigation')
+        api.ok(put(st, 12, 1, 0), 3, st, 'Fixed bookmarks')
+        api.ok(put(st, 16, None, 0), 3, st, 'Clear bookmark address')
+        api.exec(st, command)
+        bad_fetch(8, 'HY111')
+        fixed = I(1)
+        api.ok(put(st, 16, C.byref(fixed), 0), 3, st, 'Fixed bookmark address')
+        api.ok(scroll(st, 8, 0), 3, st, 'Fixed navigation')
+        require(list(values) == [30, 40], 'Fixed row selection')
+        fixed.value = -1
+        bad_fetch(8, 'HY111')
+        api.ok(close(st), 3, st, 'Close fixed navigation')
+        api.ok(put(st, 12, 0, 0), 3, st, 'Disable bookmarks')
+        api.ok(put(st, 6, 0, 0), 3, st, 'Forward navigation')
+        api.exec(st, command)
+        bad_fetch(4, 'HY106')
+        api.ok(api.fetch(st), 3, st, 'First forward fetch after rejection')
+        require(list(values) == [20, 30], 'Rejected direction advanced cursor')
+    print('PASS bookmark diagnostics and continuation, StepAPI', step)
     with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
         api.exec(writer, 'CREATE TEMP TABLE live61(id INTEGER PRIMARY KEY,v INTEGER,visible INTEGER DEFAULT 1)')
         api.exec(writer, 'INSERT INTO live61 VALUES(4294967297,10,1),(4294967298,20,1),(4294967299,30,1)')
@@ -2239,7 +2297,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.63 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.64 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2247,11 +2305,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.63')
+                print('PASS alpha.64')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.63")
+                print("FAIL release check" if matrix or case else "FAIL alpha.64")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.63')
+    print('PASS alpha.64')

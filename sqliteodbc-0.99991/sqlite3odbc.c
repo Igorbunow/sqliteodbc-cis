@@ -12303,7 +12303,7 @@ row_result(STMT *s, int slot, SQLUSMALLINT status)
 
 #ifdef FULL_METADATA
 static SQLRETURN
-dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset);
+dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset, int *bookmark);
 static SQLRETURN
 dynamic_members(STMT *s, int first, int count);
 #endif
@@ -12390,7 +12390,7 @@ badrow:
         /* Resolve all bookmark slots against the same filtered result. */
         if (op != SQL_ADD && s->dynamic_order) {
             SQLLEN offset = 0;
-            if (dynamic_reload(s, SQL_FETCH_FIRST, &offset) != SQL_SUCCESS) return SQL_ERROR;
+            if (dynamic_reload(s, SQL_FETCH_FIRST, &offset, NULL) != SQL_SUCCESS) return SQL_ERROR;
         }
 #endif
     }
@@ -18813,7 +18813,7 @@ dynamic_members(STMT *s, int first, int count)
 }
 
 static SQLRETURN
-dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
+dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset, int *bookmark)
 {
     STMT tmp;
     int i, old = s->rowprs, end = old >= s->nrows;
@@ -18821,6 +18821,19 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
     sqlite_int64 first = 0;
 
     if (dynamic_stage(s, &tmp) != SQL_SUCCESS) return SQL_ERROR;
+    /* Reject a vanished bookmark before replacing the last good rowset. */
+    if (orient == SQL_FETCH_BOOKMARK) {
+        sqlite_int64 key;
+        memcpy(&key, s->bkmrkptr, sizeof(key));
+        *bookmark = bookmark_index(&tmp, key);
+        if (*bookmark < 0) {
+            freerows(tmp.rows);
+            freep(&tmp.cellbytes);
+            freep(&tmp.celltypes);
+            setstat(s, -1, "invalid bookmark", "HY111");
+            return SQL_ERROR;
+        }
+    }
     if (old >= 0 && !end) first = dynamic_value(s, old);
     freerows(s->rows);
     freep(&s->cellbytes);
@@ -18871,7 +18884,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     STMT *s;
     sqlite3_stmt *reload = NULL;
-    int i, withinfo = 0;
+    int i, withinfo = 0, bookmark = -1;
     SQLULEN first = 0;
     SQLRETURN ret;
 
@@ -18884,6 +18897,34 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
     }
+    if ((orient != SQL_FETCH_BOOKMARK && (orient < SQL_FETCH_NEXT || orient > SQL_FETCH_RELATIVE)) ||
+        (orient == SQL_FETCH_BOOKMARK && s->bkmrk == SQL_UB_OFF) ||
+        (s->curtype == SQL_CURSOR_FORWARD_ONLY && orient != SQL_FETCH_NEXT)) {
+        setstat(s, -1, "invalid fetch direction", *s->ov3 ? "HY106" : "S1106");
+        return SQL_ERROR;
+    }
+    if (orient == SQL_FETCH_BOOKMARK && !s->dynamic_order && s->rows) {
+        if (s->legacy_fetch && s->bkmrk == SQL_UB_ON) {
+            if (offset >= 0 && offset < s->nrows) bookmark = (int)offset;
+            offset = 0;
+        } else if (s->bkmrkptr && s->bkmrk == SQL_UB_VARIABLE) {
+            sqlite_int64 key;
+            memcpy(&key, s->bkmrkptr, sizeof(key));
+            bookmark = bookmark_index(s, key);
+        } else if (s->bkmrkptr) {
+            SQLINTEGER fixed;
+            memcpy(&fixed, s->bkmrkptr, sizeof(fixed));
+            bookmark = fixed;
+        }
+        if (bookmark < 0 || bookmark >= s->nrows) {
+            setstat(s, -1, "invalid bookmark", "HY111");
+            return SQL_ERROR;
+        }
+    }
+    if (orient == SQL_FETCH_BOOKMARK && s->dynamic_order && !s->bkmrkptr) {
+        setstat(s, -1, "missing bookmark pointer", "HY111");
+        return SQL_ERROR;
+    }
     for (i = 0; i < s->rowset_size; i++) {
 	s->row_status0[i] = SQL_ROW_NOROW;
     }
@@ -18893,7 +18934,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     }
 #ifdef FULL_METADATA
     if (s->dynamic_order) {
-        if (dynamic_reload(s, orient, &offset) != SQL_SUCCESS) {
+        if (dynamic_reload(s, orient, &offset, &bookmark) != SQL_SUCCESS) {
             s->row_count0 = 0;
             if (s->row_count) *s->row_count = 0;
             return SQL_ERROR;
@@ -18925,12 +18966,6 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	} else {
 	    /* INSERT/UPDATE/DELETE ... RETURNING ... has columns */
 	}
-    }
-    if (s->curtype == SQL_CURSOR_FORWARD_ONLY && orient != SQL_FETCH_NEXT) {
-	setstat(s, -1, "wrong fetch direction", "01000");
-	ret = SQL_ERROR;
-	i = 0;
-	goto done2;
     }
     ret = SQL_SUCCESS;
     i = 0;
@@ -19033,33 +19068,11 @@ after_end:
                                        (int)offset - 2;
             }
             break;
-	case SQL_FETCH_BOOKMARK:
-	    if (s->bkmrk == SQL_UB_ON && !s->bkmrkptr) {
-		if (offset < 0 || offset >= s->nrows) {
-		    return SQL_NO_DATA;
-		}
-		s->rowp = offset - 1;
-		break;
-	    }
-	    if (s->bkmrk != SQL_UB_OFF && s->bkmrkptr) {
-		int rowp;
-
-		if (s->bkmrk == SQL_UB_VARIABLE) {
-                    sqlite_int64 key;
-                    memcpy(&key, s->bkmrkptr, sizeof(key));
-                    rowp = bookmark_index(s, key);
-                    if (rowp < 0) {
-                        return SQL_NO_DATA;
-                    }
-		} else {
-		    rowp = *(int *) s->bkmrkptr;
-		}
-		if (offset < -(sqlite_int64)rowp) goto before_start;
-                if (offset >= (sqlite_int64)s->nrows - rowp) goto after_end;
-		s->rowp = rowp + offset - 1;
-		break;
-	    }
-	    /* fall through */
+        case SQL_FETCH_BOOKMARK:
+            if (offset < -(sqlite_int64)bookmark) goto before_start;
+            if (offset >= (sqlite_int64)s->nrows - bookmark) goto after_end;
+            s->rowp = bookmark + (int)offset - 1;
+            break;
 	default:
 	    s->row_status0[0] = SQL_ROW_ERROR;
 	    ret = SQL_ERROR;
