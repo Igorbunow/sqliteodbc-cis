@@ -93,7 +93,27 @@ clipping at the workstation's scale and page changes with pending edits.
 Verify Cancel, save from Diagnostics, reopen, and SQLDriverConnectW prompt
 Cancel and OK. Compare registry snapshots and database bytes. Test database
 remains a read-only schema probe. Record manual observations separately from
-the log. Windows acceptance pending.
+the log. For steps 4 and 5, if Windows shows Select Data Source, open
+Machine Data Source, select the temporary CIS_TEST_ entry with description
+Tabs16 and click OK. Perform Cancel or Main in the driver dialog.
+
+### Alpha.16.1 targeted Windows acceptance passed on 2026-12-15
+
+Local Win64 build `0.2.0-alpha.16.1.test.local.f7461aa` from
+`f7461aaa8eddb18bc508aa728fd4134e58457eb7` matched the installed DLL
+SHA-256 `c5196569ed5d82eac5688046c327697f91e034fcf9c8152924694a2cb7a29bf6`.
+Both package and test manifests verified.
+
+- Cancel preserved the profile. The editor reported 492 by 354 and
+  selected Standard and FULL before saving. Both values persisted along
+  with Tabs16, timeout 100000 and the extra marker. Reopen and Escape passed.
+- SQLDriverConnectW returned 100 on Cancel and 0 with Main. The query
+  returned 16042. Both profile comparisons and database integrity passed.
+- The operator confirmed the visual checks. Screenshots show the same
+  temporary DSN in the Windows picker and the three-tab driver prompt.
+  The picker screenshot is 552 by 489 pixels. Actual operation at 640 by
+  480 remains unverified.
+- Test log SHA-256 `9503116f605121ba6a72a6740e2edd3cc12bc45328bcd8538f962d8e15fccb37`.
 
 ## Alpha.15 Tracefile
 
