@@ -457,6 +457,10 @@ def bulk_checks(api, dbc, readonly=False):
         value, length = I(), L()
         check(st, api.get(st, 1, 4, C.byref(value), 4, C.byref(length)), 'Positioned value')
         require(value.value == 4, 'Wrong positioned row')
+        get_attr = fn("SQLGetStmtAttrW", P, I, P, I, P)
+        number = UL()
+        check(st, get_attr(st, 14, C.byref(number), C.sizeof(number), None), "Current row number")
+        require(number.value == 4, f"Wrong row number {number.value}")
         move(6, 0, [2, 3, 4])
         move(4, 0, [1, 2, 3], 1)
         move(1, 0, [4, 5])
@@ -919,6 +923,72 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=(0, 1)):
     print('PASS shared ARD', route, flush=True)
 
 
+def cursor_state(api, dbc, dll, step):
+    def fn(name, *args):
+        f = getattr(dll, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+    put = fn('SQLSetStmtAttrW', P, I, P, I)
+    option = fn('SQLGetStmtOptionW', P, U, P)
+    setopt = fn('SQLSetStmtOptionW', P, U, UL)
+    position = fn('SQLSetPos', P, UL, U, U)
+    scroll = fn('SQLFetchScroll', P, S, L)
+
+    def read(attr, expected):
+        out = UL(-1)
+        api.ok(get(st, attr, C.byref(out), C.sizeof(out), None), 3, st, 'Read cursor attribute')
+        require(out.value == expected, f'Attribute {attr} expected {expected}, got {out.value}')
+
+    with api.handle(3, dbc) as st:
+        limit = (1 << 32) + 17
+        api.ok(setopt(st, 1, limit), 3, st, 'Legacy max rows')
+        read(1, limit)
+        for opt, expected in ((1, limit), (3, 1000000000), (9, 1)):
+            out = UL(-1)
+            api.ok(option(st, opt, C.byref(out)), 3, st, 'Legacy option width')
+            require(out.value == expected, f'Legacy option {opt} truncated')
+
+    for kind in (0, 3):
+        with api.handle(3, dbc) as st:
+            api.ok(put(st, 6, kind, 0), 3, st, 'Cursor type')
+            api.ok(put(st, 27, 2, 0), 3, st, 'Cursor array')
+            data, sizes = (I * 2)(), (L * 2)()
+            api.ok(api.bind(st, 1, 4, data, 4, sizes), 3, st, 'Cursor data')
+            api.exec(st, 'SELECT 10 UNION ALL SELECT 20 UNION ALL SELECT 30')
+            read(14, 0)
+            api.ok(api.fetch(st), 3, st, 'First cursor batch')
+            read(14, 1)
+            if kind == 3:
+                api.ok(position(st, 2, 0, 0), 3, st, 'Select row 2')
+                read(14, 2)
+            api.ok(api.fetch(st), 3, st, 'Partial cursor batch')
+            read(14, 3)
+            require(api.fetch(st) == 100, 'Expected end of rows')
+            read(14, 0)
+            if kind == 3:
+                require(scroll(st, 5, 0) == 100, 'Expected before start')
+                read(14, 0)
+                api.ok(scroll(st, 2, 0), 3, st, 'Recover first')
+                read(14, 1)
+
+    with api.handle(3, dbc) as st, api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE snapshot48(v INTEGER)')
+        api.exec(writer, 'INSERT INTO snapshot48 VALUES(7),(8)')
+        api.ok(put(st, 6, 0, 0), 3, st, 'Forward cursor')
+        read(-2, 0)
+        require(put(st, -2, 1, 0) == 0, 'Insensitive request changed')
+        read(-2, 1)
+        value, length = I(), L()
+        api.ok(api.bind(st, 1, 4, C.byref(value), 4, C.byref(length)), 3, st, 'Snapshot bind')
+        api.exec(st, 'SELECT v FROM snapshot48')
+        api.exec(writer, 'UPDATE snapshot48 SET v=99')
+        api.ok(api.fetch(st), 3, st, 'Snapshot fetch')
+        require(value.value == 7, 'Insensitive cursor changed')
+    print('PASS cursor row numbers, legacy widths and insensitive snapshot, StepAPI', step)
+
+
 def direct_rows(path):
     from test_windows_odbc import ODBC
 
@@ -947,8 +1017,16 @@ def direct_rows(path):
                             None, 0, None, 0), 2, dbc, 'Direct connection')
             try:
                 shared_rows(api, dbc, dll, False)
+                cursor_state(api, dbc, dll, 0)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
+        with api.handle(2, env) as dbc:
+            api.ok(api.open(dbc, None, textbuf("Database=:memory:;StepAPI=1;", "W"), -3,
+                            None, 0, None, 0), 2, dbc, "Direct StepAPI connection")
+            try:
+                cursor_state(api, dbc, dll, 1)
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
 
 
 def descriptor_checks(api, dbc):
@@ -1496,7 +1574,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.47 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.48 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1504,11 +1582,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.47')
+                print('PASS alpha.48')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.47")
+                print("FAIL release check" if matrix or case else "FAIL alpha.48")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.47')
+    print('PASS alpha.48')

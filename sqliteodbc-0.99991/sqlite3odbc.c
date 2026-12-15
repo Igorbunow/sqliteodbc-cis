@@ -10775,6 +10775,16 @@ SQLGetDiagFieldW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
 }
 #endif
 
+/* A retained SQLite statement may also back a static result. Its step
+ * counter is not the application's position within that result. */
+static SQLULEN
+current_row_number(STMT *s)
+{
+    if (!s->row_count0) return 0;
+    if (s->curtype == SQL_CURSOR_FORWARD_ONLY) return s->forward_first;
+    return s->rowp < 0 || s->rowp >= s->nrows ? 0 : (SQLULEN)s->rowp + 1;
+}
+
 /**
  * Internal get option of HSTMT.
  * @param stmt statement handle
@@ -10820,17 +10830,12 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-	*uval = SQL_UNSPECIFIED;
+	*uval = s->insensitive ? SQL_INSENSITIVE : SQL_UNSPECIFIED;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
 #endif
     case SQL_ATTR_ROW_NUMBER:
-	if (s->s3stmt) {
-	    *uval = (s->s3stmt_rownum < 0) ?
-		    SQL_ROW_NUMBER_UNKNOWN : (s->s3stmt_rownum + 1);
-	} else {
-	    *uval = (s->rowp < 0) ? SQL_ROW_NUMBER_UNKNOWN : (s->rowp + 1);
-	}
+        *uval = current_row_number(s);
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_ATTR_ASYNC_ENABLE:
@@ -11151,9 +11156,12 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-	if (val != (SQLPOINTER) SQL_UNSPECIFIED) {
-	    goto e01s02;
-	}
+        if (uval == SQL_SENSITIVE) goto e01s02;
+        if (uval != SQL_UNSPECIFIED && uval != SQL_INSENSITIVE) {
+            setstat(s, -1, "invalid cursor sensitivity", "HY024");
+            return SQL_ERROR;
+        }
+        s->insensitive = uval == SQL_INSENSITIVE;
 	return SQL_SUCCESS;
 #endif
     case SQL_ATTR_QUERY_TIMEOUT:
@@ -11333,12 +11341,7 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	*ret = s->curtype;
 	return SQL_SUCCESS;
     case SQL_ROW_NUMBER:
-	if (s->s3stmt) {
-	    *ret = (s->s3stmt_rownum < 0) ?
-		   SQL_ROW_NUMBER_UNKNOWN : (s->s3stmt_rownum + 1);
-	} else {
-	    *ret = (s->rowp < 0) ? SQL_ROW_NUMBER_UNKNOWN : (s->rowp + 1);
-	}
+        *ret = (SQLUINTEGER)current_row_number(s);
 	return SQL_SUCCESS;
     case SQL_ASYNC_ENABLE:
 	*ret = SQL_ASYNC_ENABLE_OFF;
@@ -11351,13 +11354,13 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
     case SQL_ATTR_ROW_ARRAY_SIZE:
-        *ret = opt == SQL_ROWSET_SIZE ? s->legacy_size : s->rowset_size;
+        *(SQLULEN *)param = opt == SQL_ROWSET_SIZE ? s->legacy_size : s->rowset_size;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_ROWS:
-	*ret = s->max_rows;
+	*(SQLULEN *)param = s->max_rows;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
-	*ret = 1000000000;
+	*(SQLULEN *)param = 1000000000;
 	return SQL_SUCCESS;
     }
     return drvunimplstmt(stmt);
@@ -11455,7 +11458,7 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
     case SQL_ATTR_ROW_ARRAY_SIZE:
         return drvsetstmtattr(stmt,opt,(SQLPOINTER)value,0);
     case SQL_ATTR_MAX_ROWS:
-	s->max_rows = param;
+	s->max_rows = value;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
 	if (param != 1000000000) {
@@ -14903,6 +14906,8 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
+    s->insensitive = 0;
+    s->forward_first = 0;
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
     s->legacy_size = 1;
@@ -18286,6 +18291,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     STMT *s;
     int i, withinfo = 0;
+    SQLULEN first = 0;
     SQLRETURN ret;
 
     if (stmt == SQL_NULL_HSTMT) {
@@ -18339,6 +18345,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     ret = SQL_SUCCESS;
     i = 0;
     if (((DBC *) (s->dbc))->cur_s3stmt == s && s->s3stmt) {
+        first = (SQLULEN)(s->s3stmt_rownum + 1) + 1;
 	s->rowp = s->rowprs = 0;
 	for (; i < s->rowset_size; i++) {
 	    if (s->max_rows && s->s3stmt_rownum + 1 >= s->max_rows) {
@@ -18491,6 +18498,10 @@ done2:
 	       sizeof (SQLUSMALLINT) * s->rowset_size);
     }
     s->row_count0 = i;
+    if (s->curtype == SQL_CURSOR_FORWARD_ONLY) {
+        s->forward_first = i && SQL_SUCCEEDED(ret) ?
+            (first ? first : (SQLULEN)s->rowprs + 1) : 0;
+    }
     if (i && s->curtype == SQL_CURSOR_STATIC && SQL_SUCCEEDED(ret)) {
         s->rowp = s->rowprs;
     }
@@ -20608,7 +20619,7 @@ execute_set:
     freeresult(s, 0);
     if (s->isselect == 1 && !d->intrans &&
 	s->curtype == SQL_CURSOR_FORWARD_ONLY &&
-	d->step_enable && s->nparams == 0 && d->cur_s3stmt == NULL) {
+	d->step_enable && !s->insensitive && s->nparams == 0 && d->cur_s3stmt == NULL) {
 	s->nrows = -1;
 	ret = s3stmt_start(s);
 	if (ret == SQL_SUCCESS) {

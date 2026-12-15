@@ -313,6 +313,8 @@ typedef struct stmt {
     SQLUSMALLINT row_status1;	/**< Internal status array for 1 row rowsets */
     SQLULEN *row_count;		/**< Row count pointer */
     SQLULEN row_count0;		/**< Row count */
+    SQLULEN forward_first;      /**< First row number of a forward-only batch */
+    int insensitive;           /**< Force a materialized cursor snapshot */
     SQLLEN changed_rows;        /**< Changes from positioned or bulk DML */
     SQLUSMALLINT *row_oper;     /**< SQL_ATTR_ROW_OPERATION_PTR */
     SQLULEN paramset_size;	/**< SQL_ATTR_PARAMSET_SIZE */

@@ -486,3 +486,20 @@ text, signed decimal numbers with optional fraction or exponent, and
 SQLite hexadecimal BLOB literals including X''. Expressions, joins and
 aliases remain outside this subset. Snapshot and key restrictions from
 the previous versions still apply.
+
+### Alpha.48 cursor state and legacy option widths
+
+SQL_ATTR_ROW_NUMBER reports zero without a current row, the first row
+of a fetched batch, or the selected static row after SQLSetPos. The
+legacy SQL_ROW_NUMBER option uses the same position. SQLGetStmtOption
+uses SQLULEN for SQL_ROWSET_SIZE, SQL_MAX_ROWS and SQL_MAX_LENGTH.
+SQLSetStmtOption retains the complete SQL_MAX_ROWS value on Win64.
+
+Request SQL_ATTR_CURSOR_SENSITIVITY = SQL_INSENSITIVE before execution
+for a materialized snapshot even on forward-only StepAPI connections.
+Memory use scales with the result size. SQL_UNSPECIFIED restores normal
+execution for subsequent statements. SQL_SENSITIVE remains unsupported.
+
+Remaining limits include dynamic and keyset cursors, live refresh of
+static snapshots, and implicit release of a descriptor shared by two
+statements through the Windows Driver Manager. Use explicit detach.

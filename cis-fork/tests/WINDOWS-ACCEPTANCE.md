@@ -779,10 +779,29 @@ b2df9216775ce42ba3846a10c0ff050420feaf4c9e6e23e9784bd08bc3912ede  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T214533.590627Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T214533.770016Z.log
 
-## Alpha.47 multi-column positioned UPDATE (Windows x64, pending)
+## Alpha.47 multi-column positioned UPDATE (Windows x64, passed with explicit detach)
 
 Run test_windows_arrays.py --explicit-detach. Require PASS multi-column
 CURRENT OF and PASS positioned REAL and BLOB literals. Check parameter
 count and order, reuse, quoted commas, invalid later assignments and
 CHECK failure without partial changes. Keep the alpha.46 regressions,
 byte comparison and three explicit release cases.
+
+Verified b82459291cab3230bed9ed6adc01ff1272c1cb6a, installed DLL
+a950e3fafdcad44a40b8b1065477ffaa79a448a47fe6f530d1a30315a2162296.
+Multi-column updates, typed literals and byte comparison passed.
+All three explicit release cases exited zero. Implicit dual release remains open.
+
+c7edf8a00a3b10eac80a151b0cb85a870cf6fae96ec485670ee217805bd605fe  arrays-20261215T215117.631096Z.log
+02fb6b6057d690584ba579481e8c26a6d677bc4f2b328d007edd215b469cd4e1  check-20261216-005117-312.log
+86adc2f7f7ff9d6249a9c053998a41242a3b3348ebe5f3dc994d82b75c49ddd1  install-20261216-005103-380.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T215117.925101Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215118.107063Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215118.286454Z.log
+
+## Alpha.48 cursor state (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS cursor row
+numbers, legacy widths and insensitive snapshot for StepAPI 0 and 1
+directly through the DLL. Check SQL_ATTR_ROW_NUMBER after SQLSetPos
+through the Driver Manager. Keep all alpha.47 regressions.
