@@ -723,3 +723,9 @@ Run test_windows_arrays.py --explicit-detach. Require PASS WHERE CURRENT OF
 and PASS quoted identifiers. Check prepared reuse, partial batch, 64-bit
 key in column two, invalid position, wrong table and TEMP shadowing.
 Keep the alpha.43 suite and all three explicit detach cases.
+
+First Windows run on ada6c67, arrays-20261215T212050.859007Z.log:
+both positioned SQL cases and ReadOnly passed. The final byte comparison
+failed before the release matrix because the shadow fixture committed
+main.shadow44. Reproduced locally. Retest the same DLL with the fixture
+rolled back, preserving the final file comparison and release matrix.

@@ -508,22 +508,29 @@ def bulk_checks(api, dbc, readonly=False):
         failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('24000',))
         api.value(dbc, 'SELECT count(*) FROM parts', b'2')
         print('PASS WHERE CURRENT OF update, reuse, delete, wrong target and cursor boundaries')
-    with api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
-        api.exec(writer, 'CREATE TABLE shadow44(id INTEGER PRIMARY KEY, v TEXT)')
-        api.exec(writer, "INSERT INTO shadow44 VALUES(1,'original')")
-        check(reader, attr(reader, 6, 3, 0), 'Static source')
-        check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Reuse cursor name')
-        api.exec(reader, 'SELECT * FROM shadow44')
-        check(reader, api.fetch(reader), 'Fetch main')
-        api.exec(writer, """UPDATE "shadow44" SET "v"='it''s WHERE CURRENT OF' WHERE CURRENT OF "PartRows" """)
-        api.value(dbc, 'SELECT v FROM main.shadow44', b"it's WHERE CURRENT OF")
-        api.exec(writer, 'CREATE TEMP TABLE shadow44(id INTEGER PRIMARY KEY)')
-        api.exec(writer, 'INSERT INTO shadow44 VALUES(1)')
-        command = 'DELETE FROM shadow44 WHERE CURRENT OF PartRows'
-        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
-        api.value(dbc, 'SELECT count(*) FROM main.shadow44', b'1')
-        api.value(dbc, 'SELECT count(*) FROM temp.shadow44', b'1')
-        print('PASS quoted identifiers, literal and TEMP shadow guard')
+    # Exercise main/TEMP shadowing without committing the main fixture.
+    api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, "Shadow autocommit off")
+    try:
+        with api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
+            api.exec(writer, 'CREATE TABLE shadow44(id INTEGER PRIMARY KEY, v TEXT)')
+            api.exec(writer, "INSERT INTO shadow44 VALUES(1,'original')")
+            check(reader, attr(reader, 6, 3, 0), 'Static source')
+            check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Reuse cursor name')
+            api.exec(reader, 'SELECT * FROM shadow44')
+            check(reader, api.fetch(reader), 'Fetch main')
+            api.exec(writer, """UPDATE "shadow44" SET "v"='it''s WHERE CURRENT OF' WHERE CURRENT OF "PartRows" """)
+            api.value(dbc, 'SELECT v FROM main.shadow44', b"it's WHERE CURRENT OF")
+            api.exec(writer, 'CREATE TEMP TABLE shadow44(id INTEGER PRIMARY KEY)')
+            api.exec(writer, 'INSERT INTO shadow44 VALUES(1)')
+            command = 'DELETE FROM shadow44 WHERE CURRENT OF PartRows'
+            failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+            api.value(dbc, 'SELECT count(*) FROM main.shadow44', b'1')
+            api.value(dbc, 'SELECT count(*) FROM temp.shadow44', b'1')
+    finally:
+        api.ok(api.endtran(2, dbc, 1), 2, dbc, "Rollback shadow fixture")
+        api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, "Shadow autocommit on")
+    api.value(dbc, "SELECT count(*) FROM main.sqlite_master WHERE name='shadow44'", b"0")
+    print('PASS quoted identifiers, literal and TEMP shadow guard')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
