@@ -5,11 +5,11 @@
 On 2026-12-15 the operator granted continuing authorization for signed
 commits within the agreed project work, normal pushes to
 `Igorbunow/sqliteodbc-cis` on `experimental/unicode-search`, and test
-builds using `build-win64.yml` with `build_type=test` and
-`sqlite_source=bundled`. This authorization lasts until the operator
-revokes it. Preflight the configured signer and keep signing and hooks
-enabled. Verify the remote branch SHA before dispatch and verify the
-candidate artifact before transferring it to the acceptance share.
+builds. Until further operator instruction, build locally only with
+`bash cis-fork/packaging/build-win64.sh` and bundled SQLite. Do not
+dispatch GitHub Actions. Preflight the configured signer, keep signing
+and hooks enabled, and verify the remote branch SHA after pushing.
+Record the source commit and local build version in build-info.txt.
 Release workflows, tags, publication, force pushes and operations
 outside this scope require separate authorization.
 
@@ -22,11 +22,26 @@ operator runs installation and acceptance commands on Windows.
 | Directory | Purpose |
 | --- | --- |
 | `tests/` | Python acceptance scripts and their dependencies from the candidate's exact source commit, plus operator-returned logs. Use a candidate-specific subdirectory for new script sets. |
-| `packs/` | Verified CI installers with the accompanying `SHA256SUMS` and `build-info.txt`, grouped by package version and CI attempt. |
+| `packs/` | Verified local installers with the accompanying `SHA256SUMS` and `build-info.txt`, grouped by package version and source revision. |
 | `acceptance/` | Transfer instructions, test-script hashes, screenshots and any additional synthetic fixtures, grouped by candidate as needed. |
 
+Deliver all Windows PowerShell and Python scripts as separate `.ps1` and
+`.py` files in the candidate's subdirectory under `tests/`. Each script
+must save a log with its result and errors to the designated directory
+exposed to Debian, using `tests/<candidate>/logs/` on the share by default.
+Include the log location in the handoff. Keep only invocation commands,
+descriptions, and expected results in Markdown. Put multi-step commands
+and all script bodies in the script files. Keep prior logs available
+when a test is rerun.
+
+Write numbered Windows instructions in execution order. Identify the exact
+dialog and DSN, list the field and checkbox values, and name the button to
+click. State which files already exist, which paths are only temporary,
+and what result to expect before continuing. When resuming acceptance,
+start from the verified state and skip completed checks.
+
 Preserve existing files and fixture paths, including those used by registered
-test DSNs. Verify the CI manifest and source commit before transfer. Provide
+test DSNs. Verify the package manifest and source commit before transfer. Provide
 the installed DLL hash, required DSN settings and expected test results in
 the handoff. Keep production databases, private traces and credentials out of
 the share and Git. Record the results in the corresponding acceptance

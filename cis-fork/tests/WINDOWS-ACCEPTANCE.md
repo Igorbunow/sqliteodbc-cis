@@ -79,6 +79,37 @@ collation and LIKE are not provided by this release.
 
 ## Alpha.14 DSN dialog
 
+### Targeted Windows acceptance passed on 2026-12-15
+
+[Win64 run 49512172811, attempt 1](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/49512172811)
+built source `a3a4f82b6bb0d238cd70357c7a8afa9a272bb19e`. The installed DLL
+matched SHA-256 `bc559918e3ebd562cab1955b2fdc3be7a8e17933d2921a11a40c2c08d1704830`.
+
+- The installer initially returned code 2. The second invocation installed
+  the verified DLL. Headless ConfigDSN passed.
+- DRIVERCONNECT Cancel returned SQL_NO_DATA and preserved the DSN profile.
+  The first Main catalog attempt returned SQL_NO_DATA. The repeat connected
+  with CatalogMode=Main and preserved the DSN profile.
+- The fixture hashes matched the preparation baseline and missing.db
+  was absent. The operator reported that the visual checks matched the
+  guide. The logs lack paired snapshots from the same CONFIGDSN Cancel
+  or unsaved-path scenario.
+- The first legacy run stopped when CatalogMode was absent, before it
+  could read Timeout. The focused rerun prepared a profile with
+  Timeout=100000 and CatalogMode absent. The operator saw 100000 in
+  Configure, changed it to 1200, and saved. The follow-up log records
+  `PASS legacy-check`: Timeout=1200, CatalogMode=Auto, the extra registry
+  value kept, and Description and OEMCP still absent.
+- The rerun log is `legacy-check-20261215T105741.227841Z.log`, SHA-256
+  `00e6e7a192fb168e7a044d814bc9e2a6b1da760df2035bb570ea61f4d220fc45`.
+  It matches the exact CI DLL above.
+
+This closes the scoped alpha.14 DSN acceptance using the operator's manual
+observations and the recorded checks. Application and release acceptance
+remain separate.
+
+### Test procedure
+
 Run these checks on Windows x64 with the matching test installer and a
 disposable synthetic SQLite database. Use a unique User DSN and verify
 the installed DLL and displayed package version against the CI manifest.
