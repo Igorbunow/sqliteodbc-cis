@@ -570,9 +570,23 @@ bulk and parameter regression suite passed including ReadOnly.
 ce7fb45ca27de5db13d7c0e65f444a9d01c5bc2fa65a2a214cba2360fea5526d  arrays-20261215T193846.832331Z.log
 5b1dc3ae7b2383dd54892d6fa037b3223d6d46ca386b48ca844002dc88ff83c1  install-20261215-223833-672.log
 
-## Alpha.36 legacy arrays and scrolling (Windows x64, pending)
+## Alpha.36 legacy arrays and scrolling (Windows x64, passed)
 
 Run test_windows_arrays.py. Check SQLParamOptions execution and processed
 count, SQLSetScrollOptions, independent ARD size, full and partial
 SQLExtendedFetch including status and bounds, read-only positioned
 delete rejection and unchanged contents, then the alpha.35 regressions.
+
+Local 6226c0f38e24d37e806d59e6179b9bb6fab9a3f0 passed with installed DLL
+6122deb9672b0dc679b1b8ff0cd1fa14ce80cf8a5b87d4fee8324ad84357cbd4.
+Both legacy APIs, descriptor, parameter and bulk regressions passed.
+
+f694cfe60bc4bf25a211b3df893fbfce8e59d9daec1dd33a2ec2ffb4e909bcf6  arrays-20261215T194719.330643Z.log
+90b51ba7426300d960acb47a5eafff0a34da0f41fa3bc335f2ab4ad143f9daa8  install-20261215-224643-368.log
+
+## Alpha.37 browse connections and metadata (Windows x64, pending)
+
+Run test_windows_arrays.py. Verify the browse prompt, cancellation,
+completion and DSN connection, cursor name round trip and truncation,
+origin fields, empty column grants, bookmark record zero and timestamp
+subtype. Require the alpha.36 regressions on the same DLL.

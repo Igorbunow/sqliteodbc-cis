@@ -111,6 +111,7 @@ typedef struct {
 
 typedef struct dbc {
     struct cisdesc *descs;
+    char browse[SQL_MAX_MESSAGE_LENGTH * 8]; /* Pending SQLBrowseConnect input */
     int magic;			/**< Magic cookie */
     ENV *env;			/**< Pointer to environment */
     struct dbc *next;		/**< Pointer to next DBC */
@@ -264,7 +265,7 @@ typedef struct stmt {
     int timed_out;              /**< Deadline observed by worker */
     struct stmt *next;		/**< Linkage for STMT list in DBC */
     HDBC dbc;			/**< Pointer to DBC */
-    SQLCHAR cursorname[32];	/**< Cursor name */
+    SQLCHAR cursorname[255 * 4 + 1];	/**< Cursor name */
     SQLCHAR *query;		/**< Current query, raw string */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
     int *oemcp;			/**< True for Win32 OEM CP translation */

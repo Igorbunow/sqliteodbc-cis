@@ -1870,24 +1870,6 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
     s->sqlstate[5] = '\0';
 }
 
-/**
- * Report IM001 (not implemented) SQL error code for HDBC.
- * @param dbc database connection handle
- * @result ODBC error code
- */
-
-static SQLRETURN
-drvunimpldbc(HDBC dbc)
-{
-    DBC *d;
-
-    if (dbc == SQL_NULL_HDBC) {
-	return SQL_INVALID_HANDLE;
-    }
-    d = (DBC *) dbc;
-    setstatd(d, -1, "not supported", "IM001");
-    return SQL_ERROR;
-}
 
 /**
  * Report IM001 (not implemented) SQL error code for HSTMT.
@@ -5342,41 +5324,132 @@ SQLDriversW(SQLHENV env, SQLUSMALLINT dir, SQLWCHAR *drvdesc,
 }
 #endif
 
-#ifndef WINTERFACE
-/**
- * Function not implemented.
- */
+static SQLRETURN drvdriverconnect(SQLHDBC, SQLHWND, SQLCHAR *, SQLSMALLINT,
+                                  SQLCHAR *, SQLSMALLINT, SQLSMALLINT *, SQLUSMALLINT);
+static SQLRETURN diag_copy_text(const char *, SQLPOINTER, SQLSMALLINT,
+                                SQLSMALLINT *, int, int);
 
-SQLRETURN SQL_API
-SQLBrowseConnect(SQLHDBC dbc, SQLCHAR *connin, SQLSMALLINT conninLen,
-		 SQLCHAR *connout, SQLSMALLINT connoutMax,
-		 SQLSMALLINT *connoutLen)
+/* Preserve the first level until a database is supplied or the caller
+ * cancels with SQLDisconnect. Use the regular noninteractive open path. */
+static SQLRETURN
+browse_connect(DBC *d, const char *input, SQLSMALLINT size,
+               SQLPOINTER output, SQLSMALLINT cap, SQLSMALLINT *length, int wide)
 {
-    SQLRETURN ret;
-
-    HDBC_API_LOCK(dbc);
-    ret = drvunimpldbc(dbc);
-    HDBC_UNLOCK(dbc);
-    return ret;
-}
+    char request[SQL_MAX_MESSAGE_LENGTH * 8], result[sizeof(request)] = "";
+    const char *p, *answer = "Database:SQLite database file=?;";
+    size_t used = strlen(d->browse), n;
+    int ready = 0;
+    SQLRETURN rc = SQL_NEED_DATA, copied;
+    if (d->sqlite) {
+        setstatd(d,-1,"connection already established","08002");
+        return SQL_ERROR;
+    }
+    if (!input || cap < 0 || (size < 0 && size != SQL_NTS)) goto invalid;
+    n = size == SQL_NTS ? strlen(input) : (size_t)size;
+    if (used + n + 2 > sizeof(request) || memchr(input,0,n)) goto invalid;
+    memcpy(request,d->browse,used);
+    if (used && request[used-1] != ';') request[used++] = ';';
+    memcpy(request+used,input,n);
+    request[used+n] = 0;
+    /* Drop unfilled placeholders so they cannot shadow the next answer. */
+    {
+        char *dst = request;
+        for (p = request; *p; ) {
+            size_t span = strcspn(p,";");
+            const char *next = p + span;
+            if (*next) ++next;
+            if ((span >= 9 && !strncasecmp(p,"Database=",9)) ||
+                (span >= 4 && !strncasecmp(p,"DSN=",4))) {
+                int dsn = !strncasecmp(p,"DSN=",4);
+                size_t prefix = dsn ? 4 : 9;
+                if (span == prefix || (span == prefix+1 && p[prefix] == '?')) {
+                    p = next;
+                    continue;
+                }
+                if (!dsn) ready = 1;
+#ifndef WITHOUT_DRIVERMGR
+                else {
+                    char key[SQL_MAX_DSN_LENGTH+1], path[SQL_MAX_MESSAGE_LENGTH] = "";
+                    if (span-prefix >= sizeof(key)) goto invalid;
+                    memcpy(key,p+prefix,span-prefix);
+                    key[span-prefix] = 0;
+                    SQLGetPrivateProfileString(key,"Database","",path,sizeof(path),ODBC_INI);
+                    if (path[0]) ready = 1;
+                }
 #endif
+            }
+            if (span) {
+                memmove(dst,p,span);
+                dst += span;
+                *dst++ = ';';
+            }
+            p = next;
+        }
+        *dst = 0;
+    }
+    if (!ready) {
+        strcpy(d->browse,request);
+    } else {
+        memset(d->browse,0,sizeof(d->browse));
+        rc = drvdriverconnect(d,NULL,(SQLCHAR *)request,SQL_NTS,
+                              (SQLCHAR *)result,sizeof(result),NULL,SQL_DRIVER_NOPROMPT);
+        if (!SQL_SUCCEEDED(rc)) return rc;
+        answer = result;
+    }
+#if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64))
+    if (wide) {
+        char *utf = wmb_to_utf((char *)answer,-1);
+        if (!utf) {
+            setstatd(d,-1,"conversion failed","HY001");
+            return SQL_ERROR;
+        }
+        copied = diag_copy_text(utf,output,cap,length,1,0);
+        uc_free(utf);
+    } else
+#endif
+    copied = diag_copy_text(answer,output,cap,length,wide,0);
+    if (copied == SQL_SUCCESS_WITH_INFO) {
+        setstatd(d,-1,"browse result truncated","01004");
+        if (rc == SQL_SUCCESS) rc = copied;
+    }
+    return copied == SQL_ERROR ? SQL_ERROR : rc;
+invalid:
+    memset(d->browse,0,sizeof(d->browse));
+    setstatd(d,-1,"invalid browse string length","HY090");
+    return SQL_ERROR;
+}
 
-#ifdef WINTERFACE
-/**
- * Function not implemented.
- */
-
+#ifndef WINTERFACE
 SQLRETURN SQL_API
-SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *connin, SQLSMALLINT conninLen,
-		  SQLWCHAR *connout, SQLSMALLINT connoutMax,
-		  SQLSMALLINT *connoutLen)
+SQLBrowseConnect(SQLHDBC dbc, SQLCHAR *in, SQLSMALLINT size,
+                 SQLCHAR *out, SQLSMALLINT cap, SQLSMALLINT *len)
 {
-    SQLRETURN ret;
-
+    SQLRETURN rc;
     HDBC_API_LOCK(dbc);
-    ret = drvunimpldbc(dbc);
+    rc = browse_connect(dbc,(char *)in,size,out,cap,len,0);
     HDBC_UNLOCK(dbc);
-    return ret;
+    return rc;
+}
+#else
+SQLRETURN SQL_API
+SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
+                  SQLWCHAR *out, SQLSMALLINT cap, SQLSMALLINT *len)
+{
+    SQLRETURN rc;
+    char *text = NULL;
+    HDBC_API_LOCK(dbc);
+    if (in && (size == SQL_NTS || size >= 0)) {
+        if (!size) text = xstrdup("");
+#if defined(_WIN32) || defined(_WIN64)
+        else text = uc_to_wmb(in,size == SQL_NTS ? -1 : size);
+#else
+        else text = uc_to_utf_c(in,size);
+#endif
+    }
+    rc = browse_connect(dbc,text,SQL_NTS,out,cap,len,1);
+    uc_free(text);
+    HDBC_UNLOCK(dbc);
+    return rc;
 }
 #endif
 
@@ -6583,6 +6656,23 @@ desc_count(CISDESC *d)
     }
 }
 
+static int
+desc_bookmark(CISDESC *d)
+{
+    return d->owner && !(d->kind & 1) && d->owner->bkmrk != SQL_UB_OFF;
+}
+
+static SQLSMALLINT
+desc_datetime(SQLSMALLINT type)
+{
+    switch (type) {
+    case SQL_TYPE_DATE: return SQL_CODE_DATE;
+    case SQL_TYPE_TIME: return SQL_CODE_TIME;
+    case SQL_TYPE_TIMESTAMP: return SQL_CODE_TIMESTAMP;
+    default: return 0;
+    }
+}
+
 static CISREC
 desc_read(CISDESC *d, int i)
 {
@@ -6590,6 +6680,20 @@ desc_read(CISDESC *d, int i)
     CISREC r = {0};
     r.type = SQL_C_DEFAULT;
     r.nullable = SQL_NULLABLE_UNKNOWN;
+    /* Record zero describes the bookmark, outside SQL_DESC_COUNT. */
+    if (i == -1 && desc_bookmark(d)) {
+        int variable = s->bkmrk == SQL_UB_VARIABLE;
+        r.bytes = r.size = variable ? sizeof(sqlite_int64) : sizeof(SQLINTEGER);
+        r.nullable = SQL_NO_NULLS;
+        if (d->kind == 2) r.type = variable ? SQL_BINARY : SQL_INTEGER;
+        else {
+            r.type = variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK;
+            r.data = s->bkmrkcol.valp;
+            r.ind = s->bkmrkcol.lenp;
+            if (r.data) r.bytes = s->bkmrkcol.max;
+        }
+        return r;
+    }
     if (i < d->count) r = d->rec[i];
     if (!s) return r;
     if (d->kind == 2) {
@@ -6810,7 +6914,8 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         if (num < 0 || num > 32767) return desc_error(d,"HY024","invalid count");
         return desc_replace(d,d,num,0,NULL);
     }
-    if (n < 1) return desc_error(d,"07009","invalid record number");
+    if (n < 0 || (!n && !desc_bookmark(d))) return desc_error(d,"07009","invalid record number");
+    if (!n && write) return desc_error(d,"HYC00","bind bookmark using SQLBindCol");
     if (!write && n > count) return SQL_NO_DATA;
     if (write) {
         memset(&r,0,sizeof(r));
@@ -6834,8 +6939,23 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         return desc_replace(d,d,max(count,n),n,&r);
     }
     r = desc_read(d,n-1);
+    if (n && d->kind == 2) {
+        COL *c = s->cols + n - 1;
+        switch (field) {
+        case SQL_DESC_LABEL: field = SQL_DESC_NAME; break;
+        case SQL_DESC_BASE_COLUMN_NAME: r.name = c->column; field = SQL_DESC_NAME; break;
+        case SQL_DESC_TABLE_NAME: case SQL_DESC_BASE_TABLE_NAME:
+            r.name = c->table; field = SQL_DESC_NAME; break;
+        case SQL_DESC_CATALOG_NAME: r.name = c->db; field = SQL_DESC_NAME; break;
+        case SQL_DESC_SCHEMA_NAME: r.name = ""; field = SQL_DESC_NAME; break;
+        case SQL_DESC_AUTO_UNIQUE_VALUE: CIS_DESC_OUT(SQLINTEGER,c->autoinc);
+        case SQL_DESC_UNSIGNED: CIS_DESC_OUT(SQLSMALLINT,c->nosign);
+        }
+    }
     switch (field) {
-    case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: CIS_DESC_OUT(SQLSMALLINT,r.type);
+    case SQL_DESC_TYPE: CIS_DESC_OUT(SQLSMALLINT,desc_datetime(r.type) ? SQL_DATETIME : r.type);
+    case SQL_DESC_DATETIME_INTERVAL_CODE: CIS_DESC_OUT(SQLSMALLINT,desc_datetime(r.type));
+    case SQL_DESC_CONCISE_TYPE: CIS_DESC_OUT(SQLSMALLINT,r.type);
     case SQL_DESC_DATA_PTR: CIS_DESC_OUT(SQLPOINTER,r.data);
     case SQL_DESC_INDICATOR_PTR: case SQL_DESC_OCTET_LENGTH_PTR: CIS_DESC_OUT(SQLPOINTER,r.ind);
     case SQL_DESC_LENGTH: CIS_DESC_OUT(SQLULEN,r.size);
@@ -6866,12 +6986,12 @@ desc_record(CISDESC *d, int n, SQLPOINTER name, SQLSMALLINT cap,
     CISREC r;
     SQLRETURN rc;
     d->msg[0] = 0;
-    if (n < 1) return desc_error(d,"07009","invalid record number");
+    if (n < 0 || (!n && !desc_bookmark(d))) return desc_error(d,"07009","invalid record number");
     if (cap < 0) return desc_error(d,"HY090","invalid length");
     if (n > desc_count(d)) return SQL_NO_DATA;
     r = desc_read(d,n-1);
-    if (type) *type = r.type;
-    if (sub) *sub = 0;
+    if (type) *type = desc_datetime(r.type) ? SQL_DATETIME : r.type;
+    if (sub) *sub = desc_datetime(r.type);
     if (bytes) *bytes = r.bytes;
     if (prec) *prec = r.prec;
     if (scale) *scale = r.scale;
@@ -6982,11 +7102,13 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (recno < 1) rc = desc_error(d,"07009","invalid record number");
     else if (len < 0 || len > INT_MAX) rc = desc_error(d,"HY090","invalid length");
+    else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
+        rc = desc_error(d,"HY021","invalid datetime subtype");
     else if (indicator && strlen && indicator != strlen)
         rc = desc_error(d,"HYC00","separate indicator buffers unsupported");
     else {
         CISREC temp = {0}, *r = &temp;
-        r->type = type;
+        r->type = type == SQL_DATETIME ? SQL_TYPE_DATE + subtype - SQL_CODE_DATE : type;
         r->bytes = len;
         r->prec = prec;
         r->scale = scale;
@@ -7558,7 +7680,8 @@ static COL colPrivSpec2[] = {
     { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
     { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
     { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 }
+    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
 };
 
 static COL colPrivSpec3[] = {
@@ -7568,7 +7691,8 @@ static COL colPrivSpec3[] = {
     { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
     { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
     { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 }
+    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
 };
 
 #if !defined(WINTERFACE) || (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC))
@@ -12384,7 +12508,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     exists[SQL_API_SQLDESCRIBECOL] = SQL_TRUE;
     exists[SQL_API_SQLROWCOUNT] = SQL_TRUE;
     exists[SQL_API_SQLDISCONNECT] = SQL_TRUE;
-    exists[SQL_API_SQLSETCURSORNAME] = SQL_FALSE;
+    exists[SQL_API_SQLSETCURSORNAME] = SQL_TRUE;
     exists[SQL_API_SQLERROR] = SQL_TRUE;
     exists[SQL_API_SQLSETPARAM] = SQL_TRUE;
     exists[SQL_API_SQLEXECDIRECT] = SQL_TRUE;
@@ -12407,9 +12531,9 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     exists[SQL_API_SQLSTATISTICS] = SQL_TRUE;
     exists[SQL_API_SQLGETSTMTOPTION] = SQL_TRUE;
     exists[SQL_API_SQLTABLES] = SQL_TRUE;
-    exists[SQL_API_SQLBROWSECONNECT] = SQL_FALSE;
+    exists[SQL_API_SQLBROWSECONNECT] = SQL_TRUE;
     exists[SQL_API_SQLNUMPARAMS] = SQL_TRUE;
-    exists[SQL_API_SQLCOLUMNPRIVILEGES] = SQL_FALSE;
+    exists[SQL_API_SQLCOLUMNPRIVILEGES] = SQL_TRUE;
     exists[SQL_API_SQLPARAMOPTIONS] = SQL_TRUE;
     exists[SQL_API_SQLDATASOURCES] = SQL_TRUE;
     exists[SQL_API_SQLPRIMARYKEYS] = SQL_TRUE;
@@ -13763,6 +13887,7 @@ drvdisconnect(SQLHDBC dbc)
     if (d->magic != DBC_MAGIC) {
 	return SQL_INVALID_HANDLE;
     }
+    memset(d->browse,0,sizeof(d->browse));
     if (d->intrans) {
 	setstatd(d, -1, "incomplete transaction", "25000");
 	return SQL_ERROR;
@@ -14380,28 +14505,17 @@ SQLCancel(SQLHSTMT stmt)
 
 static SQLRETURN
 drvgetcursorname(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT buflen,
-		 SQLSMALLINT *lenp)
+		 SQLSMALLINT *lenp, int wide)
 {
-    STMT *s;
-
-    if (stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
+    STMT *s = (STMT *)stmt;
+    SQLRETURN rc;
+    if (buflen < 0) {
+        setstat(s,-1,"invalid cursor name buffer","HY090");
+        return SQL_ERROR;
     }
-    s = (STMT *) stmt;
-    if (lenp && !cursor) {
-	*lenp = strlen((char *) s->cursorname);
-	return SQL_SUCCESS;
-    }
-    if (cursor) {
-	if (buflen > 0) {
-	    strncpy((char *) cursor, (char *) s->cursorname, buflen - 1);
-	    cursor[buflen - 1] = '\0';
-	}
-	if (lenp) {
-	    *lenp = min(strlen((char *) s->cursorname), buflen - 1);
-	}
-    }
-    return SQL_SUCCESS;
+    rc = diag_copy_text((char *)s->cursorname,cursor,buflen,lenp,wide,0);
+    if (rc == SQL_SUCCESS_WITH_INFO) setstat(s,-1,"cursor name truncated","01004");
+    return rc;
 }
 
 #ifndef WINTERFACE
@@ -14419,43 +14533,8 @@ SQLGetCursorName(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT buflen,
 		 SQLSMALLINT *lenp)
 {
     SQLRETURN ret;
-#if defined(_WIN32) || defined(_WIN64)
-    SQLSMALLINT len = 0;
-#endif
-
     HSTMT_API_LOCK(stmt);
-#if defined(_WIN32) || defined(_WIN64)
-    if (!((STMT *) stmt)->oemcp[0]) {
-	ret = drvgetcursorname(stmt, cursor, buflen, lenp);
-	goto done;
-    }
-    ret = drvgetcursorname(stmt, cursor, buflen, &len);
-    if (ret == SQL_SUCCESS) {
-	char *c = NULL;
-
-	if (cursor) {
-	    c = utf_to_wmb((char *) cursor, len);
-	    if (!c) {
-		ret = nomem((STMT *) stmt);
-		goto done;
-	    }
-	    c[len] = 0;
-	    len = strlen(c);
-	    if (buflen > 0) {
-		strncpy((char *) cursor, c, buflen - 1);
-		cursor[buflen - 1] = 0;
-	    }
-	    uc_free(c);
-	}
-	if (lenp) {
-	    *lenp = min(len, buflen - 1);
-	}
-    }
-done:
-    ;
-#else
-    ret = drvgetcursorname(stmt, cursor, buflen, lenp);
-#endif
+    ret = drvgetcursorname(stmt,(SQLCHAR *)cursor,buflen,lenp,0);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -14476,32 +14555,8 @@ SQLGetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT buflen,
 		  SQLSMALLINT *lenp)
 {
     SQLRETURN ret;
-    SQLSMALLINT len = 0;
-
     HSTMT_API_LOCK(stmt);
-    ret = drvgetcursorname(stmt, (SQLCHAR *) cursor, buflen, &len);
-    if (ret == SQL_SUCCESS) {
-	SQLWCHAR *c = NULL;
-
-	if (cursor) {
-	    c = uc_from_utf((SQLCHAR *) cursor, len);
-	    if (!c) {
-		ret = nomem((STMT *) stmt);
-		goto done;
-	    }
-	    c[len] = 0;
-	    len = uc_strlen(c);
-	    if (buflen > 0) {
-		uc_strncpy(cursor, c, buflen - 1);
-		cursor[buflen - 1] = 0;
-	    }
-	    uc_free(c);
-	}
-	if (lenp) {
-	    *lenp = min(len, buflen - 1);
-	}
-    }
-done:
+    ret = drvgetcursorname(stmt,(SQLCHAR *)cursor,buflen,lenp,1);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -14518,26 +14573,36 @@ done:
 static SQLRETURN
 drvsetcursorname(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT len)
 {
-    STMT *s;
-
-    if (stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
+    STMT *s = (STMT *)stmt, *other;
+    char name[sizeof(s->cursorname)];
+    size_t n, i, chars = 0;
+    if (!cursor || (len < 0 && len != SQL_NTS)) {
+        setstat(s,-1,"invalid cursor name length","HY090");
+        return SQL_ERROR;
     }
-    s = (STMT *) stmt;
-    if (!cursor ||
-	!((cursor[0] >= 'A' && cursor[0] <= 'Z') ||
-	  (cursor[0] >= 'a' && cursor[0] <= 'z'))) {
-	setstat(s, -1, "invalid cursor name", (*s->ov3) ? "HYC00" : "S1C00");
-	return SQL_ERROR;
+    n = len == SQL_NTS ? strlen((char *)cursor) : (size_t)len;
+    if (!n || n >= sizeof(name) || memchr(cursor,0,n)) goto invalid;
+    for (i = 0; i < n; ++i)
+        if ((cursor[i] & 0xc0) != 0x80) ++chars;
+    if (chars > 255) goto invalid;
+    memcpy(name,cursor,n);
+    name[n] = 0;
+    if (!strncasecmp(name,"SQLCUR",6) || !strncasecmp(name,"SQL_CUR",7)) goto invalid;
+    if (s->isselect == 1 && (s->rows || s->s3stmt)) {
+        setstat(s,-1,"cursor already open","24000");
+        return SQL_ERROR;
     }
-    if (len == SQL_NTS) {
-	len = sizeof (s->cursorname) - 1;
-    } else {
-	len = min(sizeof (s->cursorname) - 1, len);
+    for (other = ((DBC *)s->dbc)->stmt; other; other = other->next) {
+        if (other != s && !strcasecmp(name,(char *)other->cursorname)) {
+            setstat(s,-1,"duplicate cursor name","3C000");
+            return SQL_ERROR;
+        }
     }
-    strncpy((char *) s->cursorname, (char *) cursor, len);
-    s->cursorname[len] = '\0';
+    memcpy(s->cursorname,name,n+1);
     return SQL_SUCCESS;
+invalid:
+    setstat(s,-1,"invalid cursor name","34000");
+    return SQL_ERROR;
 }
 
 #ifndef WINTERFACE
@@ -14601,6 +14666,11 @@ SQLSetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT len)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    if (len < 0 && len != SQL_NTS) {
+        setstat((STMT *)stmt,-1,"invalid cursor name length","HY090");
+        ret = SQL_ERROR;
+        goto done;
+    }
     if (cursor) {
 	c = uc_to_utf_c(cursor, len);
 	if (!c) {

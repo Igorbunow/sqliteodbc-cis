@@ -315,8 +315,26 @@ SQLExtendedFetch separately from SQL_ATTR_ROW_ARRAY_SIZE. Read-only
 cursor concurrency restricts positioned and bulk writes on that cursor.
 Use the ReadOnly connection setting to restrict writes to the main database.
 
-Remaining compatibility work includes SQLBrowseConnect, shared explicit
-descriptors, independent indicator and length buffers, extended metadata
-and bookmark record zero. Review cursor names and column privilege
-reporting before advertising them. Driver and DSN enumeration belong
-to the Driver Manager on Windows.
+## Alpha.37 connection discovery and metadata
+
+SQLBrowseConnect accepts a configured DSN or a driver followed by a
+Database attribute. Missing database information returns SQL_NEED_DATA.
+SQLDisconnect discards pending input. Use simple semicolon-separated
+attributes without embedded semicolons. Connection handling uses the
+same noninteractive path and Windows code page as SQLDriverConnect.
+
+SQLSetCursorName checks duplicate names on a connection and supports
+up to 255 characters. SQLGetCursorName reports the full length on
+truncation. Cursor names do not implement WHERE CURRENT OF.
+SQLColumnPrivileges supplies the eight-column result schema with no
+grant rows. SQLite has no per-column SQL grants to enumerate.
+
+Implementation row descriptors expose labels, table and column origins,
+catalog, schema, unsigned and auto-increment flags. Read bookmark record
+zero when bookmarks are enabled. Bind it through SQLBindCol. ODBC 3
+date, time and timestamp records expose SQL_DATETIME and the subtype.
+
+Remaining work includes shared explicit descriptors, separate length
+and indicator storage and additional record fields. Dynamic and keyset
+cursors remain unsupported. Windows Driver Manager handles enumeration
+of installed drivers and data sources.

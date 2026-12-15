@@ -729,10 +729,93 @@ def descriptor_checks(api, dbc):
             api.exec(st, 'SELECT ?')
             api.data(st, 1, 1, b'73')
         count(explicit, 1)
+    with api.handle(3, dbc) as st:
+        api.ok(assign(st, 12, 2, 0), 3, st, 'Enable bookmarks')
+        key, size = L(), L()
+        api.ok(api.bind(st, 0, -2, C.byref(key), 8, C.byref(size)), 3, st, 'Bookmark')
+        api.exec(st, 'SELECT id FROM sample')
+        ard = descriptor(st, 10010)
+        ptr = P()
+        api.ok(field(ard, 0, 1010, C.byref(ptr), C.sizeof(ptr), None), 4, ard, 'Bookmark pointer')
+        require(ptr.value == C.addressof(key), 'Wrong bookmark address')
+        count(ard, 0)
+    with api.handle(4, dbc) as explicit:
+        api.ok(bind(explicit, 1, 9, 3, 16, 0, 0, None, None, None), 4, explicit, 'Timestamp')
+        kind, sub = S(), S()
+        api.ok(record(explicit, 1, None, 0, None, C.byref(kind), C.byref(sub),
+                      None, None, None, None), 4, explicit, 'Timestamp subtype')
+        require((kind.value, sub.value) == (9, 3), 'Datetime type or subtype')
+    print('PASS bookmark and datetime descriptors')
     print('PASS descriptors, metadata, copy, bindings and lifetime')
 
 
+def browse_checks(api, dbc, name):
+    from test_windows_odbc import DRIVER
+    dm = C.WinDLL('odbc32.dll')
+    browse = dm.SQLBrowseConnectW
+    browse.argtypes, browse.restype = [P, P, S, P, S, P], S
+    result, length = C.create_unicode_buffer(4096), S()
+
+    def request(text, size=4096):
+        return browse(dbc, textbuf(text, 'W'), -3, result, size, C.byref(length))
+
+    driver = 'DRIVER={' + DRIVER + '};'
+    require(request(driver, 5) == 99 and length.value > 5, 'Browse prompt truncation')
+    api.ok(api.disconnect(dbc), 2, dbc, 'Cancel browse')
+    require(request(driver) == 99 and 'Database' in result.value, 'Database prompt')
+    for text in ('Database=:memory:;', f'DSN={name};'):
+        api.ok(request(text), 2, dbc, 'Browse connect', (0, 1))
+        try:
+            require(length.value == len(result.value) and length.value > 0, 'Browse length')
+            api.value(dbc, 'SELECT 37', b'37')
+        finally:
+            api.ok(api.disconnect(dbc), 2, dbc, 'Close browse')
+    print('PASS browse prompt, cancel, completion and DSN')
+
+
+def metadata_checks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+
+    def fn(name, *args):
+        f = getattr(dm, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    functions = fn('SQLGetFunctions', P, U, P)
+    for number in (21, 55, 56):
+        flag = U()
+        api.ok(functions(dbc, number, C.byref(flag)), 2, dbc, 'Capability')
+        require(flag.value == 1, f'Missing function {number}')
+    put = fn('SQLSetCursorNameW', P, P, S)
+    get = fn('SQLGetCursorNameW', P, P, S, P)
+    attr = fn('SQLGetStmtAttrW', P, I, P, I, P)
+    field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
+    columns = fn('SQLColumnPrivilegesW', P, P, S, P, S, P, S, P, S)
+    count = fn('SQLNumResultCols', P, P)
+    buf, length = C.create_unicode_buffer(300), S()
+    cursor = 'Cur_' + 'Деталь' * 20
+    with api.handle(3, dbc) as st, api.handle(3, dbc) as other:
+        api.ok(put(st, textbuf(cursor, 'W'), -3), 3, st, 'Cursor name')
+        require(put(other, textbuf(cursor, 'W'), -3) == -1, 'Duplicate name accepted')
+        require(get(st, buf, 5, C.byref(length)) == 1 and length.value == len(cursor),
+                'Truncated cursor length')
+        api.ok(get(st, buf, len(buf), C.byref(length)), 3, st, 'Read cursor')
+        require(buf.value == cursor, 'Cursor name changed')
+        api.exec(st, 'SELECT id FROM sample')
+        desc = P()
+        api.ok(attr(st, 10012, C.byref(desc), C.sizeof(desc), None), 3, st, 'IRD')
+        for code, expected in [(18, 'id'), (22, 'id'), (15, 'sample'), (23, 'sample')]:
+            api.ok(field(desc, 1, code, buf, C.sizeof(buf), None), 4, desc, 'IRD origin')
+            require(buf.value == expected, f'IRD field {code} returned {buf.value!r}')
+        api.ok(columns(other, None, 0, None, 0, textbuf('sample', 'W'), -3, None, 0),
+               3, other, 'Column privileges')
+        api.ok(count(other, C.byref(length)), 3, other, 'Privilege columns')
+        require(length.value == 8 and api.fetch(other) == 100, 'Unexpected privilege metadata')
+    print('PASS cursor names, IRD origins and column privileges')
+
+
 def checks(reg, key, api, dbc, name):
+    browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
         reg.SetValueEx(key, "OEMCP", 0, reg.REG_SZ, str(legacy))
@@ -756,6 +839,7 @@ def checks(reg, key, api, dbc, name):
         require(mode.value == 2, "Expected SQL_PARC_NO_BATCH")
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
+        metadata_checks(api, dbc)
         legacy_checks(api, dbc)
         rowset_checks(api, dbc)
         descriptor_checks(api, dbc)
@@ -796,9 +880,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.36')
+                print('PASS alpha.37')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.36')
+                print('FAIL alpha.37')
                 raise SystemExit(1)
-    print('PASS alpha.36')
+    print('PASS alpha.37')
