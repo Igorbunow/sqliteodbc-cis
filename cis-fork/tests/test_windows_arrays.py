@@ -807,6 +807,63 @@ def descriptor_checks(api, dbc):
         api.data(st, 1, 1, b'abc:null')
     print('PASS separate descriptor lengths and NULL indicators')
 
+    reset = function('SQLFreeStmt', P, U)
+    with api.handle(3, dbc) as first, api.handle(3, dbc) as second:
+        original = [I(), I()]
+        lengths = [L(), L()]
+        for i, st in enumerate((first, second)):
+            api.exec(st, f'SELECT {10+i} UNION ALL SELECT {20+i} UNION ALL SELECT {30+i}')
+            api.ok(api.bind(st, 1, 4, C.byref(original[i]), 4, C.byref(lengths[i])),
+                   3, st, 'Automatic column')
+        with api.handle(4, dbc) as shared:
+            data, sizes = (I * 2)(), (L * 2)()
+            for st in (first, second):
+                api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD')
+            api.ok(assign(second, 27, 2, 0), 3, second, 'Shared row count')
+            api.ok(api.bind(second, 1, 4, data, 4, sizes), 3, second, 'Bind through peer')
+            api.ok(api.fetch(first), 3, first, 'Fetch shared rowset')
+            require(data[:] == [10, 20], f'Shared rows {data[:]}')
+            replacement = (I * 2)()
+            api.ok(put(shared, 1, 1010, replacement, 0), 4, shared, 'Replace shared buffer')
+            api.ok(api.fetch(second), 3, second, 'Fetch replacement')
+            require(replacement[:] == [11, 21] and data[:] == [10, 20], 'Shared edit')
+            api.ok(reset(second, 2), 3, second, 'Shared unbind')
+            count(shared, 0)
+        for i, st in enumerate((first, second)):
+            api.ok(api.fetch(st), 3, st, 'Restore automatic ARD')
+            require(original[i].value == 30+i, 'Restored original buffer')
+    with api.handle(4, dbc) as shared, api.handle(3, dbc) as survivor:
+        with api.handle(3, dbc) as first:
+            for st in (first, survivor):
+                api.ok(assign(st, 10011, shared, 0), 3, st, 'Share APD')
+            value, length = I(39), L(4)
+            api.ok(api.param(survivor, 1, 1, 4, 4, 10, 0, C.byref(value), 4,
+                             C.byref(length)), 3, survivor, 'Bind shared parameter')
+            api.exec(first, 'SELECT ?')
+            api.data(first, 1, 1, b'39')
+        replacement = I(42)
+        api.ok(put(shared, 1, 1010, C.byref(replacement), 0), 4, shared, 'Edit surviving APD')
+        api.exec(survivor, 'SELECT ?')
+        api.data(survivor, 1, 1, b'42')
+        api.ok(reset(survivor, 3), 3, survivor, 'Reset parameters')
+        count(shared, 0)
+    with api.handle(4, dbc) as shared, api.handle(3, dbc) as first, api.handle(3, dbc) as peer:
+        request = function('SQLParamData', P, P)
+        send = function('SQLPutData', P, P, L)
+        for st in (first, peer):
+            api.ok(assign(st, 10011, shared, 0), 3, st, 'Share deferred APD')
+        token, length, value = P(), L(-2), I(87)
+        api.ok(api.param(first, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length)),
+               3, first, 'Bind deferred parameter')
+        require(api.direct['A'](first, b'SELECT ?', -3) == 99, 'Deferred start')
+        require(request(first, C.byref(token)) == 99, 'Deferred token')
+        require(assign(peer, SIZE, 2, 0) == -1, 'Changed active parameter array')
+        require(api.diagnostics(3, peer)[0][0] == 'HY010', 'Deferred diagnostic')
+        api.ok(send(first, C.byref(value), 4), 3, first, 'Send deferred data')
+        api.ok(request(first, C.byref(token)), 3, first, 'Complete deferred data')
+        api.data(first, 1, 1, b'87')
+    print('PASS shared ARD and APD, rebinding, reset and lifetime')
+
 
 def browse_checks(api, dbc, name):
     from test_windows_odbc import DRIVER
@@ -939,9 +996,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.38')
+                print('PASS alpha.39')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.38')
+                print('FAIL alpha.39')
                 raise SystemExit(1)
-    print('PASS alpha.38')
+    print('PASS alpha.39')

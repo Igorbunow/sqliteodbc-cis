@@ -597,8 +597,21 @@ b204dd9310130337855419785a194e16cfa92b028eeadd206c798fa5852c3f2e.
 8a0d5ea43ddad1db194097826330e266709621f13831d647a059ebebe399e802  arrays-20261215T195802.809298Z.log
 1f5ffc84edebf8ef4fa1df77b0e2739cd917543b4ef597416bf21c971bc11dc1  install-20261215-225750-630.log
 
-## Alpha.38 separate descriptor buffers (Windows x64, pending)
+## Alpha.38 separate descriptor buffers (Windows x64, passed)
 
 Run test_windows_arrays.py. Require separate ARD and APD pointers, descriptor
 copy, both binding layouts with offsets, NULL, empty and nonempty values,
 and the alpha.37 regressions on the same DLL.
+
+Local ffa9fa7b14cc61dda2b7ad292234161accd06d8f passed with installed DLL
+0dade0f663669e4cae0ecdd5979f3d8fa1d3be16fcd7ebec910712f4539568b6.
+
+9ebc533229576aae7a790249124af00f4b86de5922d9fc1ebd2f4f0c26a8e9ad  arrays-20261215T200643.361548Z.log
+f598aaffc0e8ecbc2049623125aa6bc5d1e14ddfde4fcb48ad04a825fefa65f3  install-20261215-230631-835.log
+
+## Alpha.39 shared application descriptors (Windows x64, pending)
+
+Run test_windows_arrays.py with two statements on one connection.
+Require shared ARD and APD edits, row array resizing, restoration of
+automatic bindings and fetch position, survival of statement release,
+HY010 during deferred transfer, and all alpha.38 regressions.

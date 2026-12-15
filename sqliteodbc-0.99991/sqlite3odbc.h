@@ -255,6 +255,8 @@ typedef struct cisdesc {
     struct cisdesc *next;
     CISREC *rec;
     int count, kind, user, consumed;
+    SQLULEN array_size, stride, *offset;
+    SQLUSMALLINT *operations;
     char state[6], msg[128];
 } CISDESC;
 

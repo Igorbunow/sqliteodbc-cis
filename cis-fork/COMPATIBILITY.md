@@ -299,9 +299,9 @@ SQLSetDescRec and SQLCopyDesc for binding records. Buffer pointers are
 borrowed. Keep their storage alive through execution and fetch.
 SQLFreeHandle restores the automatic application bindings.
 
-An explicit descriptor supports one attachment at a time. Copy records
-within a connection. Array header settings remain statement-local and
-are accessible while attached. Alpha.35 initially required a combined length/indicator buffer.
+Alpha.35 supported one attachment at a time. Copy records
+within a connection. Array header settings were statement-local and
+were accessible while attached. Alpha.35 initially required a combined length/indicator buffer.
 Implementation records are read-only. Parameter metadata derives from
 existing bindings, with VARCHAR as the fallback. Extended metadata,
 datetime subtypes and bookmark record zero are outside this subset.
@@ -343,6 +343,16 @@ On fetch, NULL sets only the indicator. Other values set it to zero
 and report the byte length separately. On input, SQL_NULL_DATA in the
 indicator takes precedence over the length, including deferred lengths.
 
-Remaining work includes shared explicit descriptors and additional record
-fields. Dynamic and keyset cursors remain unsupported. Windows Driver
-Manager handles enumeration of installed drivers and data sources.
+### Alpha.39 shared application descriptors
+
+Statements on one connection may share an explicit ARD or APD in the
+same role. Binding changes, unbind/reset, array size, stride, offset and
+operation pointers apply to all associations. Keep application buffers
+alive and consume fetched data before another statement reuses them.
+Result positions, implementation descriptors and execution storage stay
+local to each statement. Freeing the descriptor restores automatic
+bindings. Finish deferred parameter transfers before editing the APD.
+
+Mixed ARD/APD associations, cross-connection copies and sharing bookmark
+record zero are outside this subset. SQLCopyDesc copies records only.
+Dynamic and keyset cursors remain unsupported.
