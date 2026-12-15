@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.11 candidate; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 fixes SQLNativeSql translation, buffer lengths and connection diagnostics; Windows acceptance is pending. This is not a stable release.
+Status: **0.2.0-alpha.12 candidate; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 implements SQL_ATTR_NOSCAN and legacy SQL_NOSCAN; Windows acceptance is pending. This is not a stable release.
 
 ## Why this fork exists
 
@@ -135,7 +135,7 @@ gh workflow run build-win64.yml --ref v0.1.0-rc2 -f build_type=release -f sqlite
 
 ## Acceptance tests
 
-For alpha.11, see the focused SQLNativeSql harness and Windows acceptance steps in `cis-fork/tests/SQLNATIVESQL-ACCEPTANCE.md`. Alpha.10 diagnostic results are recorded in `cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md`.
+For alpha.12, see the focused NOSCAN harness and Windows acceptance steps in `cis-fork/tests/NOSCAN-ACCEPTANCE.md`. Alpha.11 SQLNativeSql acceptance is recorded in `cis-fork/tests/SQLNATIVESQL-ACCEPTANCE.md`; alpha.10 diagnostic results are recorded in `cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md`.
 
 For the warning-clean build, run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --bigint-only --expect-sqlite-version 3.55.0` after installation. The version assertion runs `SELECT sqlite_version()` through ODBC, independently of the bundled CLI; also run `sqlite3.exe -version` from the installed directory. This checks signed 64-bit min/max, unsigned 64-bit max, both fetch APIs and the ANSI driver-name metadata in one disposable database connection. It does not exercise bulk updates or SQL_C_DEFAULT.
 

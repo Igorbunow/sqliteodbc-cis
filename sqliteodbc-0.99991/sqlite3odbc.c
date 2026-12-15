@@ -2562,12 +2562,13 @@ checkddl(char *sql)
  * @param nparam output number of parameters
  * @param isselect output indicator for SELECT (1) or DDL statement (2)
  * @param errmsg output error message
+ * @param noscan skip ODBC escape translation, not ordinary SQL processing
  * @result newly allocated string containing query string for SQLite or NULL
  */
 
 static char *
 fixupsql(char *sql, int sqlLen, int cte, int *nparam, int *isselect,
-	 char **errmsg)
+	 char **errmsg, int noscan)
 {
     char *q = sql, *qz = NULL, *p, *inq = NULL, *out;
     int np = 0, isddl = -1, size;
@@ -2704,7 +2705,7 @@ errout:
 	     * {d 'YYYY-MM-DD'}, {t ...}, {ts ...}
 	     * {oj ...}, {fn ...} etc.
 	     */
-	    if (!inq) {
+	    if (!inq && !noscan) {
 		int ojfn = 0, brc = 0;
 		char *inq2 = NULL, *end = q + 1, *start;
 
@@ -2770,7 +2771,7 @@ errout:
 		    } else if (inq2 == NULL && *end == '{') {
 			char *nerr = 0, *nsql;
 
-			nsql = fixupsql(end, SQL_NTS, cte, 0, 0, &nerr);
+			nsql = fixupsql(end, SQL_NTS, cte, 0, 0, &nerr, 0);
 			if (nsql && !nerr) {
 			    strcpy(end, nsql);
 			} else {
@@ -8586,7 +8587,7 @@ badlen:
     if (len > (size_t) (INT_MAX - 8) / 4) goto badlen;
     if (len) {
         translated = fixupsql(text, (int) len, d->version >= 0x030805,
-                              NULL, NULL, &errp);
+                              NULL, NULL, &errp, 0);
     } else {
         translated = xmalloc(1);
         if (translated) translated[0] = 0;
@@ -9392,6 +9393,10 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*uval = 0;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
+    case SQL_ATTR_NOSCAN:
+	*uval = s->noscan;
+	*buflen = sizeof (SQLULEN);
+	return SQL_SUCCESS;
     case SQL_ATTR_CURSOR_TYPE:
 	*uval = s->curtype;
 	*buflen = sizeof (SQLULEN);
@@ -9558,6 +9563,17 @@ SQLGetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 }
 #endif
 
+static SQLRETURN
+drvsetstmtnoscan(STMT *s, SQLULEN value)
+{
+    if (value != SQL_NOSCAN_OFF && value != SQL_NOSCAN_ON) {
+        setstat(s, -1, "invalid NOSCAN value", (*s->ov3) ? "HY024" : "S1009");
+        return SQL_ERROR;
+    }
+    s->noscan = value;
+    return SQL_SUCCESS;
+}
+
 /**
  * Internal set option on HSTMT.
  * @param stmt statement handle
@@ -9582,6 +9598,8 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     uval = (SQLULEN) val;
 #endif
     switch (attr) {
+    case SQL_ATTR_NOSCAN:
+	return drvsetstmtnoscan(s, (SQLULEN) uval);
     case SQL_ATTR_CURSOR_TYPE:
 	if (val == (SQLPOINTER) SQL_CURSOR_FORWARD_ONLY) {
 	    s->curtype = SQL_CURSOR_FORWARD_ONLY;
@@ -9785,6 +9803,9 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_QUERY_TIMEOUT:
 	*ret = 0;
 	return SQL_SUCCESS;
+    case SQL_NOSCAN:
+	*ret = s->noscan;
+	return SQL_SUCCESS;
     case SQL_CURSOR_TYPE:
 	*ret = s->curtype;
 	return SQL_SUCCESS;
@@ -9868,11 +9889,14 @@ SQLGetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
  */
 
 static SQLRETURN
-drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLUINTEGER param)
+drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 {
     STMT *s = (STMT *) stmt;
+    SQLUINTEGER param = (SQLUINTEGER) value;
 
     switch (opt) {
+    case SQL_NOSCAN:
+	return drvsetstmtnoscan(s, value);
     case SQL_CURSOR_TYPE:
 	if (param == SQL_CURSOR_FORWARD_ONLY) {
 	    s->curtype = param;
@@ -9952,7 +9976,7 @@ SQLSetStmtOption(SQLHSTMT stmt, SQLUSMALLINT opt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvsetstmtoption(stmt, opt, (SQLUINTEGER) param);
+    ret = drvsetstmtoption(stmt, opt, (SQLULEN) param);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -9973,7 +9997,7 @@ SQLSetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvsetstmtoption(stmt, opt, (SQLUINTEGER) param);
+    ret = drvsetstmtoption(stmt, opt, (SQLULEN) param);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -12171,6 +12195,7 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
     }
     memset(d, 0, sizeof (DBC));
     d->curtype = SQL_CURSOR_STATIC;
+    d->noscan = SQL_NOSCAN_OFF;
     d->ov3 = &d->ov3val;
     verstr = sqlite3_libversion();
     sscanf(verstr, "%d.%d.%d", &maj, &min, &lev);
@@ -12416,7 +12441,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_NOSCAN:
-	*((SQLINTEGER *) val) = SQL_NOSCAN_ON;
+	*((SQLINTEGER *) val) = d->noscan;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_CONCURRENCY:
@@ -12553,6 +12578,18 @@ SQLGetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 }
 #endif
 
+/* Legacy connection-level NOSCAN is a default for future statements. */
+static SQLRETURN
+drvsetdbcnoscan(DBC *d, SQLULEN value)
+{
+    if (value != SQL_NOSCAN_OFF && value != SQL_NOSCAN_ON) {
+        setstatd(d, -1, "invalid NOSCAN value", (*d->ov3) ? "HY024" : "S1009");
+        return SQL_ERROR;
+    }
+    d->noscan = value;
+    return SQL_SUCCESS;
+}
+
 /**
  * Internal set connect attribute of HDBC.
  * @param dbc database connection handle
@@ -12573,6 +12610,8 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_NOSCAN:
+	return drvsetdbcnoscan(d, (SQLULEN) val);
     case SQL_ATTR_ACCESS_MODE:
         if (d->sqlite && d->unicode_search && val == (SQLPOINTER) SQL_MODE_READ_ONLY) break;
         setstatd(d, -1, "option value changed", "01S02");
@@ -12704,7 +12743,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	*((SQLINTEGER *) param) = SQL_ASYNC_ENABLE_OFF;
 	break;
     case SQL_NOSCAN:
-	*((SQLINTEGER *) param) = SQL_NOSCAN_ON;
+	*((SQLINTEGER *) param) = d->noscan;
 	break;
     case SQL_CONCURRENCY:
 	*((SQLINTEGER *) param) = SQL_CONCUR_LOCK;
@@ -12796,15 +12835,18 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
  */
 
 static SQLRETURN
-drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLUINTEGER param)
+drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
 {
     DBC *d;
+    SQLUINTEGER param = (SQLUINTEGER) value;
 
     if (dbc == SQL_NULL_HDBC) {
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
     switch (opt) {
+    case SQL_NOSCAN:
+	return drvsetdbcnoscan(d, value);
     case SQL_ACCESS_MODE:
         if (d->sqlite && d->unicode_search && param == SQL_MODE_READ_ONLY) break;
         setstatd(d, -1, "option value changed", "01S02");
@@ -13644,6 +13686,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
+    s->noscan = d->noscan;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
     s->longnames = d->longnames;
@@ -18859,7 +18902,8 @@ noconn:
     freep(&s->query);
     s->query = (SQLCHAR *) fixupsql((char *) query, queryLen,
 				    (d->version >= 0x030805),
-				    &s->nparams, &s->isselect, &errp);
+				    &s->nparams, &s->isselect, &errp,
+				    s->noscan == SQL_NOSCAN_ON);
     if (!s->query) {
 	if (errp) {
 	    setstat(s, -1, "%s", (*s->ov3) ? "HY000" : "S1000", errp);

@@ -21,7 +21,8 @@ workarounds. Translation inherits existing escape-parser behavior, supported
 syntax, single-statement policy and ILike limitations. In particular, this
 does not implement a complete ODBC scalar function translator or validate
 date/time values or general SQLite syntax without execution. NOSCAN and
-SQL_C_DEFAULT are deferred as independent work. The existing execution
+SQL_C_DEFAULT were deferred as independent work in alpha.11. NOSCAN is
+addressed in alpha.12 (see NOSCAN-ACCEPTANCE.md). The existing execution
 path, SQLGetData and data code-page conventions are unchanged.
 
 Reference:
@@ -64,3 +65,16 @@ The native test exercises ANSI UTF-8 and 16-bit W logic; actual Windows
 A/W conversion and manager behavior are only assessed in this Windows
 test. The prior accepted diagnostic and chunked suites are not requested
 for this isolated function change.
+
+
+## Accepted Windows result
+
+- Version: 0.2.0-alpha.11 (test build from GitHub Actions run 49426589113).
+- Commit: a0755da96515803f515b24f21bdd5c73771b9743.
+- Installed DLL SHA-256:
+  4c8b80ff0eb7e201bd3e2bda9221c66674a43ec831eabd365db6a8aca83b5abc.
+- CI and artifact checksum verification: PASS.
+- Windows x64: 25 PASS, 0 FAIL, including all direct W and DM A/W
+  ODBC 2/3 groups and independent fixture integrity verification.
+- Evidence: operator-provided terminal(5).log and acceptance-sqlnativesql(1).log.
+- This is API-level acceptance, not a new OrCAD application-level test.

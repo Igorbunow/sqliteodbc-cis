@@ -136,6 +136,7 @@ typedef struct dbc {
     int nocreat;		/**< Don't auto create database file */
     int fksupport;		/**< Foreign keys on or off */
     int curtype;		/**< Default cursor type */
+    SQLULEN noscan;		/**< Default SQL_NOSCAN for new statements */
     int step_enable;		/**< True for sqlite_compile/step/finalize */
     int trans_disable;		/**< True for no transaction support */
     int unicode_search;        /**< Read-only Unicode search preview */
@@ -286,6 +287,7 @@ typedef struct stmt {
     SQLULEN *parm_proc;		/**< SQL_ATTR_PARAMS_PROCESSED_PTR */
     SQLULEN parm_bind_type;	/**< SQL_ATTR_PARAM_BIND_TYPE */
     int curtype;		/**< Cursor type */
+    SQLULEN noscan;		/**< SQL_NOSCAN statement option */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */
     int s3stmt_rownum;		/**< Current row number */
