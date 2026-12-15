@@ -594,6 +594,45 @@ def bulk_checks(api, dbc, readonly=False):
             failure(reader, pos(reader, 1, 3, 0), ("HYC00",))
         api.value(dbc, 'SELECT count(*) FROM nullable_key', b'2')
         print('PASS typed keys, adjacent doubles, empty BLOB, SQLSetPos and NULL rejection')
+    with api.handle(3, dbc) as reader, api.handle(3, dbc) as writer:
+        api.exec(writer, """CREATE TEMP TABLE edits47(
+            id INTEGER PRIMARY KEY, a INTEGER, "b,c" INTEGER CHECK("b,c">0),
+            note TEXT, extra TEXT, hidden INTEGER)""")
+        api.exec(writer, "INSERT INTO edits47 VALUES(1,1,2,'one','x',8),(2,3,4,'two','y',9)")
+        check(reader, attr(reader, 6, 3, 0), 'Static multi-column source')
+        check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name multi-column source')
+        api.exec(reader, 'SELECT note,"b,c",id,a,extra FROM edits47 ORDER BY id')
+        command = """UPDATE edits47 SET "b,c"=?, note='it''s, WHERE CURRENT OF',
+                     a = ?, extra=NULL WHERE CURRENT OF PartRows"""
+        check(writer, api.prepare['W'](writer, textbuf(command, 'W'), -3), 'Prepare multi-column')
+        markers = S()
+        numparams = fn('SQLNumParams', P, C.POINTER(S))
+        check(writer, numparams(writer, C.byref(markers)), 'Count visible parameters')
+        require(markers.value == 2, 'Hidden key changed parameter count')
+        first, second, size = I(11), I(22), L(4)
+        for idx, item in enumerate((first, second), 1):
+            check(writer, api.param(writer, idx, 1, 4, 4, 10, 0, C.byref(item), 4, C.byref(size)),
+                  'Bind multi-column parameter')
+        for row in (1, 2):
+            check(reader, api.fetch(reader), 'Fetch multi-column source')
+            first.value, second.value = row * 11, row * 22
+            check(writer, api.execute(writer), 'Execute multi-column')
+            api.value(dbc, f"""SELECT a||':'||"b,c"||':'||note FROM edits47
+                               WHERE id={row} AND extra IS NULL""",
+                      f"{row * 22}:{row * 11}:it's, WHERE CURRENT OF".encode())
+        for assignment in ('id=7', 'hidden=0', '"A"=5'):
+            command = f'UPDATE edits47 SET a=99, {assignment} WHERE CURRENT OF PartRows'
+            failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+        command = 'UPDATE edits47 SET a=99, "b,c"=-1 WHERE CURRENT OF PartRows'
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HY000', '23000'))
+        api.value(dbc, "SELECT a||':'||hidden FROM edits47 WHERE id=2", b"44:9")
+        print('PASS multi-column CURRENT OF, parameter order, reuse and atomic rejection')
+        api.exec(writer, "UPDATE edits47 SET a=-1.25e-1, extra=X'00ff', note=X'' "
+                         "WHERE CURRENT OF PartRows")
+        api.value(dbc, "SELECT count(*) FROM edits47 WHERE id=2 AND a=-.125 "
+                       "AND extra=X'00FF' AND note=X''", b'1')
+        api.value(dbc, 'SELECT a FROM edits47 WHERE id=1', b'22')
+        print('PASS positioned REAL and BLOB literals')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
@@ -1457,7 +1496,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.46 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.47 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1465,11 +1504,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.46')
+                print('PASS alpha.47')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.46")
+                print("FAIL release check" if matrix or case else "FAIL alpha.47")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.46')
+    print('PASS alpha.47')

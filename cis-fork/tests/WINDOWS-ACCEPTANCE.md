@@ -760,9 +760,29 @@ f49e495b16968ba7b919f0a6c61e1864f2295eb61b736933d101d635cd578370  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T213852.239645Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T213852.417393Z.log
 
-## Alpha.46 typed static keys (Windows x64, pending)
+## Alpha.46 typed static keys (Windows x64, passed with explicit detach)
 
 Run test_windows_arrays.py --explicit-detach. Require PASS typed keys
 for adjacent doubles, empty and zero-containing binary keys, preservation
 of empty text and two NULL-key rejections. Keep the alpha.45 regression
 suite, byte comparison and three explicit release cases.
+
+Verified 230f28cd18500cdeb8bd42f5657c71285b6649b7, installed DLL
+c36e4cface953b0be8d4a706a6d36c5daee058e2c0ea4f3cdc790bbcfb1e617a.
+Typed keys and final byte comparison passed. All three explicit release
+cases exited zero. Implicit dual release remains open.
+
+0f119ce8dbea141c59708dd521856a4c621cc8ec45ffa91f1b602f6fc17375e5  arrays-20261215T214533.125293Z.log
+302c73da2351060a514a578e253fe404639202391dbb1be482df556acf2c2a0b  check-20261216-004532-791.log
+b2df9216775ce42ba3846a10c0ff050420feaf4c9e6e23e9784bd08bc3912ede  install-20261216-004518-860.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T214533.408539Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T214533.590627Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T214533.770016Z.log
+
+## Alpha.47 multi-column positioned UPDATE (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS multi-column
+CURRENT OF and PASS positioned REAL and BLOB literals. Check parameter
+count and order, reuse, quoted commas, invalid later assignments and
+CHECK failure without partial changes. Keep the alpha.46 regressions,
+byte comparison and three explicit release cases.

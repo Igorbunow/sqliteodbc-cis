@@ -468,3 +468,21 @@ by SQLGetData or the integer bookmark requirements of SQLBulkOperations.
 Both paths reject a NULL key component with HYC00. SQLite can store
 several rows with the same NULL-containing primary key on ordinary
 rowid tables, so such a key cannot reliably identify one row.
+
+### Alpha.47 multi-column positioned UPDATE
+
+A positioned UPDATE can assign several distinct projected non-key
+columns in one SQLite statement. For example:
+
+    UPDATE parts SET qty=?, price=1.25e2, note=NULL WHERE CURRENT OF PartRows
+
+SQLNumParams counts only application markers, in SET order. The driver
+checks the entire list before writing. Duplicate columns, missing
+projections and key assignments return HYC00. SQLite applies its usual
+constraint and conflict handling to the resulting UPDATE.
+
+Assignments and simple source filters accept a marker, NULL, quoted
+text, signed decimal numbers with optional fraction or exponent, and
+SQLite hexadecimal BLOB literals including X''. Expressions, joins and
+aliases remain outside this subset. Snapshot and key restrictions from
+the previous versions still apply.

@@ -20286,10 +20286,29 @@ pos_value(const char **ptr)
                 ++p;
             }
         }
+    } else if ((*p == 'x' || *p == 'X') && p[1] == '\'') {
+        size_t n;
+        p += 2;
+        n = strspn(p, xdigits);
+        if (n % 2 || p[n] != '\'') return 0;
+        p += n + 1;
     } else if (!pos_word(&p, "null")) {
+        size_t digits;
         if (*p == '-' || *p == '+') ++p;
-        if (!isdigit((unsigned char)*p)) return 0;
-        p += strspn(p, "0123456789");
+        digits = strspn(p, "0123456789");
+        p += digits;
+        if (*p == '.') {
+            size_t fraction = strspn(++p, "0123456789");
+            digits += fraction;
+            p += fraction;
+        }
+        if (!digits) return 0;
+        if (*p == 'e' || *p == 'E') {
+            ++p;
+            if (*p == '-' || *p == '+') ++p;
+            if (!isdigit((unsigned char)*p)) return 0;
+            p += strspn(p, "0123456789");
+        }
     }
     *ptr = p;
     return 1;
@@ -20358,14 +20377,42 @@ pos_table(DBC *d, COL *c)
     return ok;
 }
 
+/* First locate the end of SET without interpreting ordinary SQLite SQL.
+ * Once CURRENT OF resolves, validate every target against the projection.
+ * Preserve the parsed slice so parameter order and SQL quoting stay intact. */
+static int
+pos_assignments(const char **ptr, STMT *r, unsigned char *seen)
+{
+    const char *p = *ptr;
+    char column[1024];
+
+    for (;;) {
+        if (!pos_name(&p, column, sizeof(column)) || *p != '=') return 0;
+        if (r) {
+            int i;
+            for (i = 0; i < r->ncols; ++i)
+                if (!strcasecmp(column, r->dyncols[i].column)) break;
+            if (i == r->ncols || r->dyncols[i].ispk > 0 || seen[i]) return 0;
+            seen[i] = 1;
+        }
+        p = pos_space(p + 1);
+        if (!pos_value(&p)) return 0;
+        p = pos_space(p);
+        if (*p != ',') break;
+        ++p;
+    }
+    *ptr = p;
+    return 1;
+}
+
 static SQLRETURN
 pos_sql(STMT *s, char **out, STMT **source)
 {
     DBC *d = (DBC *)s->dbc;
     STMT *r;
-    const char *p = (const char *)s->query, *value = NULL;
-    char table[1024], column[1024], name[sizeof(s->cursorname)];
-    int update = pos_word(&p, "update"), len = 0, i;
+    const char *p = (const char *)s->query, *assignments = NULL;
+    char table[1024], name[sizeof(s->cursorname)];
+    int update = pos_word(&p, "update"), i;
     int keys = 0;
     COL *c;
 
@@ -20373,11 +20420,9 @@ pos_sql(STMT *s, char **out, STMT **source)
         return SQL_SUCCESS;
     if (!pos_name(&p, table, sizeof(table))) return SQL_SUCCESS;
     if (update) {
-        if (!pos_word(&p, "set") || !pos_name(&p, column, sizeof(column)) ||
-            *p != '=') return SQL_SUCCESS;
-        value = p = pos_space(p + 1);
-        if (!pos_value(&p)) return SQL_SUCCESS;
-        len = (int)(p - value);
+        if (!pos_word(&p, "set")) return SQL_SUCCESS;
+        assignments = p;
+        if (!pos_assignments(&p, NULL, NULL)) return SQL_SUCCESS;
     }
     if (!pos_word(&p, "where") || !pos_word(&p, "current") ||
         !pos_word(&p, "of") || !pos_name(&p, name, sizeof(name)) ||
@@ -20408,11 +20453,17 @@ pos_sql(STMT *s, char **out, STMT **source)
         if (!r->rows[j] || !r->celltypes[j] || r->celltypes[j] == SQLITE_NULL) goto unsupported;
     }
     if (update) {
-        for (i = 0; i < r->ncols; ++i)
-            if (!strcasecmp(column, c[i].column)) break;
-        if (i == r->ncols || c[i].ispk > 0) goto unsupported;
-        *out = sqlite3_mprintf("UPDATE \"%w\".\"%w\" SET \"%w\"=%.*s",
-                               c->db, c->table, c[i].column, len, value);
+        unsigned char *seen = xmalloc(r->ncols);
+        int valid;
+
+        if (!seen) return nomem(s);
+        memset(seen, 0, r->ncols);
+        p = assignments;
+        valid = pos_assignments(&p, r, seen);
+        xfree(seen);
+        if (!valid) goto unsupported;
+        *out = sqlite3_mprintf("UPDATE \"%w\".\"%w\" SET %.*s",
+                               c->db, c->table, (int)(p - assignments), assignments);
     } else {
         *out = sqlite3_mprintf("DELETE FROM \"%w\".\"%w\"", c->db, c->table);
     }
