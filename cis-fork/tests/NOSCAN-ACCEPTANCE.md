@@ -82,3 +82,17 @@ leaves registered DSNs unchanged, and checks the installed DLL hash.
 No full regression requested; the focused existing native SQLNativeSql
 test plus the Windows script exercise the affected translation path.
 The actual Windows CI build and runtime acceptance remain pending.
+
+
+## Accepted Windows result
+
+- Version: 0.2.0-alpha.12, GitHub Actions run 49428925100.
+- Commit: 841975ac5aff1800bcca611ba65fa99d12734692.
+- Installed DLL SHA-256:
+  0e196d26effed97f4b6b7861e738b7f188d3d95df75d13d356d1f1ca4254b9a1.
+- CI and downloaded artifact checksums: PASS.
+- Windows x64: 29 PASS, 0 FAIL, including direct W and DM A/W
+  ODBC 2/3 groups and independent fixture verification.
+- Native NOSCAN and both native SQLNativeSql configurations: PASS.
+- Evidence: operator-provided terminal(6).log and acceptance-noscan.log.
+- This is API-level acceptance, not a new OrCAD application-level test.

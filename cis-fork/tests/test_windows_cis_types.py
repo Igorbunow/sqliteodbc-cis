@@ -62,7 +62,7 @@ def numeric_catalog_details(o, h):
     # Read actual catalog rows, not SQLDescribeCol for the catalog result set.
     expected = {
         'Integer32': (4, 10, 4, 0, 10, 1),
-        'Integer64': (-5, 19, 20, 0, 10, 1),
+        'Integer64': (-5, 19, 8, 0, 10, 1),
         'RealValue': (8, 53, 8, None, 2, 1),
         'DecimalValue': (8, 53, 8, None, 2, 1),
     }
@@ -102,7 +102,7 @@ def result_metadata(o, h, version):
     # SQL_COLUMN_PRECISION instead use decimal digits.
     expected = (
         ('Integer32', 4, 10, 10, 4, 11, 10),
-        ('Integer64', -5, 19, 19, 20, 20, 10),
+        ('Integer64', -5, 19, 19, 8, 20, 10),
         ('RealValue', 8, 15, 53, 8, 24, 2),
         ('DecimalValue', 8, 15, 53, 8, 24, 2),
     )

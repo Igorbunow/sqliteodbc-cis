@@ -2421,7 +2421,7 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
  * Map SQL_C_DEFAULT to proper C type.
  * @param type input C type
  * @param stype input SQL type
- * @param nosign 0=signed, 0>unsigned, 0<undefined
+ * @param nosign 0=signed, >0=unsigned, <0=undefined (signed default)
  * @param nowchar when compiled with WINTERFACE don't use WCHAR
  * @result C type
  */
@@ -2429,20 +2429,24 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
 static int
 mapdeftype(int type, int stype, int nosign, int nowchar)
 {
+#ifndef WINTERFACE
+    (void) nowchar;
+#endif
     if (type == SQL_C_DEFAULT) {
 	switch (stype) {
 	case SQL_INTEGER:
 	    type = (nosign > 0) ? SQL_C_ULONG : SQL_C_LONG;
 	    break;
 	case SQL_TINYINT:
-	    type = (nosign > 0) ? SQL_C_UTINYINT : SQL_C_TINYINT;
+	    type = (nosign > 0) ? SQL_C_UTINYINT : SQL_C_STINYINT;
 	    break;
 	case SQL_SMALLINT:
 	    type = (nosign > 0) ? SQL_C_USHORT : SQL_C_SHORT;
 	    break;
-	case SQL_FLOAT:
+	case SQL_REAL:
 	    type = SQL_C_FLOAT;
 	    break;
+	case SQL_FLOAT:
 	case SQL_DOUBLE:
 	    type = SQL_C_DOUBLE;
 	    break;
@@ -2491,19 +2495,111 @@ mapdeftype(int type, int stype, int nosign, int nowchar)
 #endif
 #ifdef SQL_BIGINT
 	case SQL_BIGINT:
-	    type = SQL_C_CHAR;
+	    type = (nosign > 0) ? SQL_C_UBIGINT : SQL_C_SBIGINT;
 	    break;
 #endif
 	default:
-#ifdef WINTERFACE
-	    type = nowchar ? SQL_C_CHAR : SQL_C_WCHAR;
-#else
+	    /* ANSI character and exact decimal SQL types use CHAR. */
 	    type = SQL_C_CHAR;
-#endif
 	    break;
 	}
     }
     return type;
+}
+
+/* Fixed-width transfers use their C representation, not BufferLength.
+ * A zero result denotes a variable-width type. */
+static int
+cis_ctype_size(int type)
+{
+    switch (type) {
+    case SQL_C_TINYINT:
+    case SQL_C_STINYINT:
+    case SQL_C_UTINYINT:
+#ifdef SQL_BIT
+    case SQL_C_BIT:
+#endif
+        return sizeof (SQLCHAR);
+    case SQL_C_SHORT:
+    case SQL_C_SSHORT:
+    case SQL_C_USHORT:
+        return sizeof (SQLSMALLINT);
+    case SQL_C_LONG:
+    case SQL_C_SLONG:
+    case SQL_C_ULONG:
+        return sizeof (SQLINTEGER);
+#ifdef SQL_BIGINT
+    case SQL_C_SBIGINT:
+    case SQL_C_UBIGINT:
+        return sizeof (SQLBIGINT);
+#endif
+    case SQL_C_FLOAT:
+        return sizeof (float);
+    case SQL_C_DOUBLE:
+        return sizeof (double);
+    case SQL_C_DATE:
+#ifdef SQL_C_TYPE_DATE
+    case SQL_C_TYPE_DATE:
+#endif
+        return sizeof (DATE_STRUCT);
+    case SQL_C_TIME:
+#ifdef SQL_C_TYPE_TIME
+    case SQL_C_TYPE_TIME:
+#endif
+        return sizeof (TIME_STRUCT);
+    case SQL_C_TIMESTAMP:
+#ifdef SQL_C_TYPE_TIMESTAMP
+    case SQL_C_TYPE_TIMESTAMP:
+#endif
+        return sizeof (TIMESTAMP_STRUCT);
+    default:
+        return 0;
+    }
+}
+
+/* Resolve a default result binding against the current column metadata.
+ * Keep the original SQL_C_DEFAULT binding across preparation/execution. */
+static int
+cis_result_ctype(STMT *s, int col, int type)
+{
+    if (type != SQL_C_DEFAULT) {
+        return type;
+    }
+    if (!s->cols || col < 0 || col >= s->ncols) {
+        return SQL_UNKNOWN_TYPE;
+    }
+    return mapdeftype(type, s->cols[col].type, s->cols[col].nosign,
+                      s->nowchar[0] || s->nowchar[1]);
+}
+
+static int
+cis_bound_width(const BINDCOL *b, int type)
+{
+    int width;
+    if (b->type != SQL_C_DEFAULT) {
+        return b->max;
+    }
+    width = cis_ctype_size(type);
+    return width ? width : b->max;
+}
+
+/* SQLColumns BUFFER_LENGTH and SQL_COLUMN_LENGTH describe default C
+ * transfer bytes, independently of the SQL column size in characters. */
+static int
+cis_default_transfer_size(int stype, int nosign, int nowchar, int size)
+{
+    int type = mapdeftype(SQL_C_DEFAULT, stype, nosign, nowchar);
+    int width = cis_ctype_size(type);
+    if (width) {
+        return width;
+    }
+#ifdef WCHARSUPPORT
+    if (type == SQL_C_WCHAR) {
+        return size > INT_MAX / (int) sizeof (SQLWCHAR) ? INT_MAX :
+               size * (int) sizeof (SQLWCHAR);
+    }
+#endif
+    return size;
 }
 
 /**
@@ -5108,7 +5204,7 @@ seqerr:
     for (i = (s->pdcount < 0) ? 0 : s->pdcount; i < s->nparams; i++) {
 	p = &s->bindparms[i];
 	if (p->need > 0) {
-	    int type = mapdeftype(p->type, p->stype, -1, s->nowchar[0]);
+	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
 	    if (len == SQL_NULL_DATA) {
 		freep(&p->parbuf);
@@ -5198,7 +5294,7 @@ seqerr:
 		}
 #endif
 #if defined(_WIN32) || defined(_WIN64)
-		if (*s->oemcp) {
+		if (type == SQL_C_CHAR && *s->oemcp) {
 		    dp = wmb_to_utf(data, strlen (data));
 		    if (!dp) {
 			return nomem(s);
@@ -5359,13 +5455,7 @@ setupparam(STMT *s, char *sql, int pnum)
 	goto error;
     }
     p = &s->bindparms[pnum];
-    type = mapdeftype(p->type, p->stype, -1, s->nowchar[0]);
-#if (defined(_WIN32) || defined(_WIN64)) && defined(WINTERFACE)
-    /* MS Access hack part 4 (map SQL_C_DEFAULT to SQL_C_CHAR) */
-    if (type == SQL_C_WCHAR && p->type == SQL_C_DEFAULT) {
-	type = SQL_C_CHAR;
-    }
-#endif
+    type = mapdeftype(p->type, p->stype, -1, 0);
     if (p->need > 0) {
 	return setupparbuf(s, p);
     }
@@ -5491,11 +5581,15 @@ setupparam(STMT *s, char *sql, int pnum)
 	}
 	break;
     case SQL_C_UTINYINT:
+	p->s3type = SQLITE_INTEGER;
+	p->s3size = sizeof (int);
+	p->s3ival = *((SQLCHAR *) p->param);
+	break;
     case SQL_C_TINYINT:
     case SQL_C_STINYINT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((SQLCHAR *) p->param);
+	p->s3ival = *((signed char *) p->param);
 	break;
     case SQL_C_USHORT:
 	p->s3type = SQLITE_INTEGER;
@@ -5510,8 +5604,8 @@ setupparam(STMT *s, char *sql, int pnum)
 	break;
     case SQL_C_ULONG:
 	p->s3type = SQLITE_INTEGER;
-	p->s3size = sizeof (int);
-	p->s3ival = *((SQLUINTEGER *) p->param);
+	p->s3size = sizeof (sqlite_int64);
+	p->s3lival = *((SQLUINTEGER *) p->param);
 	break;
     case SQL_C_LONG:
     case SQL_C_SLONG:
@@ -5533,6 +5627,10 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3lival = *((sqlite_int64 *) p->param);
 	break;
     case SQL_C_UBIGINT:
+        if (*((sqlite_uint64 *) p->param) > (sqlite_uint64) 9223372036854775807LL) {
+            setstat(s, -1, "numeric value out of range", "22003");
+            return SQL_ERROR;
+        }
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (sqlite_int64);
 	p->s3lival = *((sqlite_uint64 *) p->param);
@@ -5734,64 +5832,16 @@ outofmem:
 	memset(s->bindparms, 0, npar * sizeof (BINDPARM));
 	s->nbindparms = npar;
     }
-    switch (buftype) {
-    case SQL_C_STINYINT:
-    case SQL_C_UTINYINT:
-    case SQL_C_TINYINT:
-#ifdef SQL_C_BIT
-    case SQL_C_BIT:
-#endif
-	buflen = sizeof (SQLCHAR);
-	break;
-    case SQL_C_SHORT:
-    case SQL_C_USHORT:
-    case SQL_C_SSHORT:
-	buflen = sizeof (SQLSMALLINT);
-	break;
-    case SQL_C_SLONG:
-    case SQL_C_ULONG:
-    case SQL_C_LONG:
-	buflen = sizeof (SQLINTEGER);
-	break;
-    case SQL_C_FLOAT:
-	buflen = sizeof (float);
-	break;
-    case SQL_C_DOUBLE:
-	buflen = sizeof (double);
-	break;
-    case SQL_C_TIMESTAMP:
-#ifdef SQL_C_TYPE_TIMESTAMP
-    case SQL_C_TYPE_TIMESTAMP:
-#endif
-	buflen = sizeof (TIMESTAMP_STRUCT);
-	break;
-    case SQL_C_TIME:
-#ifdef SQL_C_TYPE_TIME
-    case SQL_C_TYPE_TIME:
-#endif
-	buflen = sizeof (TIME_STRUCT);
-	break;
-    case SQL_C_DATE:
-#ifdef SQL_C_TYPE_DATE
-    case SQL_C_TYPE_DATE:
-#endif
-	buflen = sizeof (DATE_STRUCT);
-	break;
-#ifdef SQL_C_UBIGINT
-    case SQL_C_UBIGINT:
-	buflen = sizeof (SQLBIGINT);
-	break;
-#endif
-#ifdef SQL_C_SBIGINT
-    case SQL_C_SBIGINT:
-	buflen = sizeof (SQLBIGINT);
-	break;
-#endif
+    /* Parameter SQL type is explicitly supplied by the application.
+     * Resolve here so fixed-size parameter arrays get the same stride
+     * as explicit C types and deferred data uses the same representation. */
+    buftype = mapdeftype(buftype, ptype, -1, 0);
+    {
+        int width = cis_ctype_size(buftype);
 #ifdef SQL_C_BIGINT
-    case SQL_C_BIGINT:
-	buflen = sizeof (SQLBIGINT);
-	break;
+        if (buftype == SQL_C_BIGINT) width = sizeof (SQLBIGINT);
 #endif
+        if (width) buflen = width;
     }
     p = &s->bindparms[pnum];
     p->type = buftype;
@@ -5961,7 +6011,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     for (i = 0; i < s->pdcount; i++) {
 	p = &s->bindparms[i];
 	if (p->need > 0) {
-	    int type = mapdeftype(p->type, p->stype, -1, s->nowchar[0]);
+	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
 	    p->need = (type == SQL_C_CHAR || type == SQL_C_WCHAR) ? -1 : 0;
 	}
@@ -10048,13 +10098,15 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     SQLLEN *lp = 0;
     BINDCOL *b = &s->bindcols[i];
     COL *c = &s->cols[i];
+    int type = cis_result_ctype(s, i, b->type);
+    int width = cis_bound_width(b, type);
     char strbuf[128], *cp;
 
     if (b->valp) {
 	if (s->bind_type != SQL_BIND_BY_COLUMN) {
 	    dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
 	} else {
-	    dp = (SQLPOINTER) ((char *) b->valp + b->max * rsi);
+	    dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
 	}
 	if (s->bind_offs) {
 	    dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
@@ -10083,13 +10135,19 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
 	return SQL_SUCCESS;
     }
-    switch (b->type) {
+    switch (type) {
     case SQL_C_UTINYINT:
-    case SQL_C_TINYINT:
-    case SQL_C_STINYINT:
 	sqlite3_bind_int(stmt, si, *(SQLCHAR *) dp);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: %d\n", si, *(SQLCHAR *) dp);
+	    fflush(d->trace);
+	}
+	break;
+    case SQL_C_TINYINT:
+    case SQL_C_STINYINT:
+	sqlite3_bind_int(stmt, si, *(signed char *) dp);
+	if (d->trace) {
+	    fprintf(d->trace, "-- parameter %d: %d\n", si, *(signed char *) dp);
 	    fflush(d->trace);
 	}
 	break;
@@ -10121,10 +10179,10 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
 	break;
     case SQL_C_ULONG:
-	sqlite3_bind_int(stmt, si, *(SQLUINTEGER *) dp);
+	sqlite3_bind_int64(stmt, si, *(SQLUINTEGER *) dp);
 	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: %ld\n", si,
-		    (long) *(SQLUINTEGER *) dp);
+	    fprintf(d->trace, "-- parameter %d: %lu\n", si,
+		    (unsigned long) *(SQLUINTEGER *) dp);
 	    fflush(d->trace);
 	}
 	break;
@@ -10139,6 +10197,11 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef SQL_BIGINT
     case SQL_C_UBIGINT:
+        if (*(SQLUBIGINT *) dp > (SQLUBIGINT) 9223372036854775807LL) {
+            setstat(s, -1, "numeric value out of range", "22003");
+            return SQL_ERROR;
+        }
+        /* fall through */
     case SQL_C_SBIGINT:
 	sqlite3_bind_int64(stmt, si, *(SQLBIGINT *) dp);
 	if (d->trace) {
@@ -10421,6 +10484,8 @@ setposrefr(STMT *s, int rsi)
 
     for (i = 0; s->bindcols && i < s->ncols; i++) {
 	BINDCOL *b = &s->bindcols[i];
+        int type = cis_result_ctype(s, i, b->type);
+        int width = cis_bound_width(b, type);
 	SQLPOINTER dp = 0;
 	SQLLEN *lp = 0;
 
@@ -10429,7 +10494,7 @@ setposrefr(STMT *s, int rsi)
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
 		dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
 	    } else {
-		dp = (SQLPOINTER) ((char *) b->valp + b->max * rsi);
+		dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
 	    }
 	    if (s->bind_offs) {
 		dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
@@ -10449,8 +10514,8 @@ setposrefr(STMT *s, int rsi)
 	    int rowp = s->rowp;
 
 	    s->rowp = s->rowprs + rsi;
-	    ret = getrowdata(s, (SQLUSMALLINT) i, b->type, dp,
-			     b->max, lp, 0);
+	    ret = getrowdata(s, (SQLUSMALLINT) i, type, dp,
+			     width, lp, 0);
 	    s->rowp = rowp;
 	    if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;
@@ -14308,12 +14373,15 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	*lenp = SQL_NULL_DATA;
 	goto done;
     }
-    type = mapdeftype(type, s->cols[col].type, s->cols[col].nosign ? 1 : 0,
-		      s->nowchar[0]);
-#if (defined(_WIN32) || defined(_WIN64)) && defined(WINTERFACE)
-    /* MS Access hack part 3 (map SQL_C_DEFAULT to SQL_C_CHAR) */
-    if (type == SQL_C_WCHAR && otype == SQL_C_DEFAULT) {
-	type = SQL_C_CHAR;
+    type = cis_result_ctype(s, col, type);
+    if (type == SQL_UNKNOWN_TYPE) {
+        setstat(s, -1, "no C type for result column", "HY003");
+        return SQL_ERROR;
+    }
+#ifdef WCHARSUPPORT
+    if (type == SQL_C_WCHAR && len > 0 && len < (int) sizeof (SQLWCHAR)) {
+        setstat(s, -1, "invalid length", "HY090");
+        return SQL_ERROR;
     }
 #endif
     data = s->rows + s->ncols + (s->rowp * s->ncols) + col;
@@ -14424,6 +14492,13 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	    }
 	    break;
 	case SQL_C_ULONG:
+	    *((SQLUINTEGER *) val) = strtoul(*data, &endp, 0);
+	    if (endp && endp == *data) {
+		*lenp = SQL_NULL_DATA;
+	    } else {
+		*lenp = sizeof (SQLUINTEGER);
+	    }
+	    break;
 	case SQL_C_LONG:
 	case SQL_C_SLONG:
 	    *((SQLINTEGER *) val) = strtol(*data, &endp, 0);
@@ -14857,11 +14932,11 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	return SQL_ERROR;
     }
     --col;
-    if (type == SQL_C_DEFAULT) {
-	type = mapdeftype(type, s->cols[col].type, 0,
-			  s->nowchar[0] || s->nowchar[1]);
-    }
+    /* DEFAULT is intentionally resolved when accessing a row, because
+     * SQLBindCol may precede SQLPrepare or survive a new result set. */
     switch (type) {
+    case SQL_C_DEFAULT:
+        break;
     case SQL_C_LONG:
     case SQL_C_ULONG:
     case SQL_C_SLONG:
@@ -15717,34 +15792,32 @@ drvcolumns(SQLHSTMT stmt,
 			sprintf(buf, "%d", sqltype);
 			s->rows[ir + 4] = xstrdup(buf);
 			s->rows[ir + 13] = xstrdup(buf);
-			sprintf(buf, "%d", mm);
+			sprintf(buf, "%d", cis_default_transfer_size(sqltype, nosign,
+							      s->nowchar[0], mm));
 			s->rows[ir + 7] = xstrdup(buf);
 			sprintf(buf, "%d", dd);
 			s->rows[ir + 6] = xstrdup(buf);
 
-                        /* SQLColumns precision is not display size or scale.
-                         * Correct numeric catalog rows without changing the
-                         * result-column conversion or SQL_C_DEFAULT policy. */
+                        /* SQLColumns numeric precision is not display size
+                         * or scale. Transfer length was resolved above. */
                         {
-                            const char *precision = NULL, *length = NULL;
+                            const char *precision = NULL;
                             const char *scale = "0", *radix = "10";
 
                             switch (sqltype) {
                             case SQL_TINYINT:
-                                precision = "3"; length = "1"; break;
+                                precision = "3"; break;
                             case SQL_SMALLINT:
-                                precision = "5"; length = "2"; break;
+                                precision = "5"; break;
                             case SQL_INTEGER:
-                                precision = "10"; length = "4"; break;
+                                precision = "10"; break;
 #ifdef SQL_BIGINT
                             case SQL_BIGINT:
-                                /* Werner maps SQL_C_DEFAULT to CHAR here.
-                                 * Keep its legacy transfer length for now. */
                                 precision = nosign ? "20" : "19"; break;
 #endif
                             case SQL_DOUBLE:
                                 /* NUMERIC is also mapped to DOUBLE. */
-                                precision = "53"; length = "8";
+                                precision = "53";
                                 scale = NULL; radix = "2"; break;
                             default:
                                 break;
@@ -15752,10 +15825,6 @@ drvcolumns(SQLHSTMT stmt,
                             if (precision) {
                                 xfree(s->rows[ir + 6]);
                                 s->rows[ir + 6] = xstrdup(precision);
-                                if (length) {
-                                    xfree(s->rows[ir + 7]);
-                                    s->rows[ir + 7] = xstrdup(length);
-                                }
                                 xfree(s->rows[ir + 8]);
                                 s->rows[ir + 8] = scale ? xstrdup(scale) : NULL;
                                 xfree(s->rows[ir + 9]);
@@ -16950,6 +17019,8 @@ dofetchbind(STMT *s, int rsi)
     ret = SQL_SUCCESS;
     for (i = 0; s->bindcols && i < s->ncols; i++) {
 	BINDCOL *b = &s->bindcols[i];
+        int type = cis_result_ctype(s, i, b->type);
+        int width = cis_bound_width(b, type);
 	SQLPOINTER dp = 0;
 	SQLLEN *lp = 0;
 
@@ -16958,7 +17029,7 @@ dofetchbind(STMT *s, int rsi)
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
 		dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
 	    } else {
-		dp = (SQLPOINTER) ((char *) b->valp + b->max * rsi);
+		dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
 	    }
 	    if (s->bind_offs) {
 		dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
@@ -16975,7 +17046,7 @@ dofetchbind(STMT *s, int rsi)
 	    }
 	}
 	if (dp || lp) {
-	    ret = getrowdata(s, (SQLUSMALLINT) i, b->type, dp, b->max, lp, 0);
+	    ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, lp, 0);
 	    if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;
 		break;
@@ -17357,8 +17428,7 @@ SQLNumResultCols(SQLHSTMT stmt, SQLSMALLINT *ncols)
 
 /* Result metadata uses decimal column size, but descriptor precision for
  * DOUBLE is binary.  Keep this separate from getmd(), which is also used
- * by the legacy data conversion paths.  BIGINT keeps the existing CHAR
- * default-transfer policy until SQL_C_DEFAULT is addressed separately. */
+ * by the legacy data conversion paths. */
 static int
 cis_numeric_result_size(const COL *c, int *digits, int *bits,
                         int *length, int *display, int *radix, int *unsign)
@@ -17374,7 +17444,7 @@ cis_numeric_result_size(const COL *c, int *digits, int *bits,
         *digits = 10; *length = 4; break;
 #ifdef SQL_BIGINT
     case SQL_BIGINT:
-        *digits = *unsign ? 20 : 19; *length = 20; break;
+        *digits = *unsign ? 20 : 19; *length = sizeof (SQLBIGINT); break;
 #endif
     case SQL_DOUBLE:
         *digits = 15; *bits = 53; *length = 8; *display = 24;
@@ -17869,6 +17939,12 @@ checkLen:
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
     case SQL_COLUMN_LENGTH:
+        if (val2) {
+            *val2 = cis_default_transfer_size(c->type, c->nosign,
+                                             s->nowchar[0] || s->nowchar[1], c->size);
+        }
+        *valLen = sizeof (int);
+        return SQL_SUCCESS;
     case SQL_DESC_LENGTH:
 	if (val2) {
 	    *val2 = c->size;
@@ -18223,6 +18299,9 @@ checkLen:
 	}
 	break;
     case SQL_COLUMN_LENGTH:
+        v = cis_default_transfer_size(c->type, c->nosign,
+                                      s->nowchar[0] || s->nowchar[1], c->size);
+        break;
     case SQL_DESC_LENGTH:
 	v = c->size;
 	break;
