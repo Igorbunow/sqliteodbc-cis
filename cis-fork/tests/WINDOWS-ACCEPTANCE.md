@@ -306,3 +306,16 @@ test_windows_trace.py using the matching installer and manifest. Expect
 an unaffected neighboring query, HY008 on direct and prepared execution,
 busy wait and StepAPI fetch, successful reuse and unchanged fixture bytes.
 The test creates a disposable User DSN. Collect logs/cancel-*.log.
+
+On 2026-12-15 the local alpha.19 build from
+43dd72c3cac3ebdef5de5a31dc798fda6ddebe11 passed the Windows x64 test.
+The installed DLL matched SHA-256
+3125c05e9fd84a64dfca7a800e68e26eb725211e9e25a76ac1f5e4bbc767e220.
+The neighboring statement completed after cancellation of an idle
+statement. Direct ANSI, prepared execution, busy wait and StepAPI fetch
+returned HY008. Reuse passed and the test reported PASS alpha.19.
+
+The install log install-20261215-191823-400.log has SHA-256
+bf496c00a280dd14f6dadc8bd3bec3b804ad3c743a39db2f51a6298a3023c848.
+The test log cancel-20261215T161844.258315Z.log has SHA-256
+49e91c7d376a3f28ac74e0ff46bbc0ac3d95e1979bb99d8a1c11b03d31bafd94.
