@@ -443,8 +443,22 @@ Log SHA-256 values
 9483be1d96692b6f15a9d9f5de754f0ecaac16fd5363fa089915f047a1de1961  arrays-20261215T174159.517777Z.log
 c796197328a0044acf9f83a5f3461dcae00025566e3dea2daf8bf096c32fd54e  install-20261215-204147-475.log
 
-## Alpha.29 embedded NUL input (Windows x64, pending)
+## Alpha.29 embedded NUL input (Windows x64, passed)
 
-Run test_windows_arrays.py. Check hex(payload) for embedded U+0000
-in both encodings with variable and declared lengths. SQL_NTS stops
-at the first NUL in each chunk. Repeat alpha.28 on the same DLL.
+Local 2ea08db3177d00a57b393f11b0bdd50ea75a5453 passed with installed DLL
+5c3c3c667bf64a4c03af160e90b0aaf7a6cd45a5d5dc2ab6b05ec51c1ffd83c0.
+Variable, sized and SQL_NTS cases passed for both encodings, including
+the alpha.28 regression suite.
+
+Log SHA-256 values
+
+e328eb6f38b9e8794d98ec8e7e340722f1dd47ad9620faa42f5593282b708c95  arrays-20261215T175629.920033Z.log
+3da573935532d118ab1f03fe6db1eb059ddcc6b7dd9c7b791ee417bef7adbe1a  install-20261215-205618-527.log
+
+## Alpha.30 embedded NUL retrieval (Windows x64, pending)
+
+Run test_windows_arrays.py. Expect eight embedded read groups covering
+StepAPI and OEMCP on/off, CHAR and WCHAR, full and chunked retrieval,
+indicators, truncation diagnostics, guard bytes and adjacent columns.
+The OEMCP fixture uses ASCII and NUL for code-page portability.
+Repeat alpha.29 on the same DLL.

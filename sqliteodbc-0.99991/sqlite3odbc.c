@@ -1188,7 +1188,7 @@ wmb_to_utf_c(char *str, int len)
  */
 
 static char *
-utf_to_wmb(char *str, int len)
+utf_to_wmb_sized(char *str, int len, int *bytes)
 {
     WCHAR *wstr;
     OSVERSIONINFO ovi;
@@ -1214,10 +1214,19 @@ utf_to_wmb(char *str, int len)
 	return NULL;
     }
     str[0] = '\0';
-    nchar = WideCharToMultiByte(cp, 0, wstr, -1, str, nchar * 7, 0, 0);
+    nchar = WideCharToMultiByte(cp, 0, wstr, bytes ? nchar : -1, str, nchar * 7, 0, 0);
     str[nchar] = '\0';
+    if (bytes) {
+        *bytes = nchar;
+    }
     xfree(wstr);
     return str;
+}
+
+static char *
+utf_to_wmb(char *str, int len)
+{
+    return utf_to_wmb_sized(str, len, NULL);
 }
 
 #ifdef WINTERFACE
@@ -1435,6 +1444,7 @@ s3bind(DBC *d, sqlite3_stmt *stmt, int nparams, BINDPARM *p)
 
 typedef struct tblres {
     char **resarr;	/**< result array */
+    int *cellbytes;
     char *errmsg;	/**< error message or NULL */
     sqlite3_stmt *stmt;	/**< SQLite3 statement pointer */
     STMT *s;		/**< Driver statement pointer */
@@ -1449,6 +1459,35 @@ typedef struct tblres {
  * Driver's version of sqlite3_get_table() and friends which are
  * capable of dealing with blobs.
  */
+
+/* Allocate a length table only for results containing embedded NUL. */
+static char *
+copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
+{
+    const unsigned char *text = sqlite3_column_text(stmt, col);
+    int n;
+    char *copy;
+
+    if (!text) {
+        return NULL;
+    }
+    n = sqlite3_column_bytes(stmt, col);
+    if (memchr(text, 0, n)) {
+        if (!*sizes) {
+            *sizes = xmalloc(sizeof(int) * slots);
+            if (!*sizes) {
+                return NULL;
+            }
+            memset(*sizes, 0, sizeof(int) * slots);
+        }
+        (*sizes)[index] = n;
+    }
+    copy = xmalloc((size_t) n + 1);
+    if (copy) {
+        memcpy(copy, text, (size_t) n + 1);
+    }
+    return copy;
+}
 
 static int
 drvgettable_row(TBLRES *t, int ncol, int rc)
@@ -1475,6 +1514,15 @@ nomem:
 	    t->rc = SQLITE_NOMEM;
 	    return 1;
 	}
+        if (t->cellbytes) {
+            int *sizes = xrealloc(t->cellbytes, sizeof(int) * nalloc);
+            if (!sizes) {
+                t->resarr = resnew;
+                goto nomem;
+            }
+            memset(sizes + t->nalloc, 0, sizeof(int) * (nalloc - t->nalloc));
+            t->cellbytes = sizes;
+        }
 	t->nalloc = nalloc;
 	t->resarr = resnew;
     }
@@ -1558,7 +1606,7 @@ nomem:
 		}
 #endif
 	    } else if (coltype != SQLITE_NULL) {
-		p = xstrdup((char *) sqlite3_column_text(t->stmt, i));
+                p = copy_result_text(t->stmt, i, &t->cellbytes, t->nalloc, t->ndata - 1);
 		if (!p) {
 		    goto nomem;
 		}
@@ -1590,6 +1638,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
     if (ncolp) {
 	*ncolp = 0;
     }
+    tres.cellbytes = NULL;
     tres.errmsg = NULL;
     tres.nrow = 0;
     tres.ncol = 0;
@@ -1706,6 +1755,9 @@ tbldone:
     if (tres.resarr) {
 	tres.resarr[0] = (char *) (tres.ndata - 1);
     }
+    if (rc != SQLITE_OK && tres.cellbytes) {
+        xfree(tres.cellbytes);
+    }
     if (rc == SQLITE_ABORT) {
 	freerows(&tres.resarr[1]);
 	if (tres.errmsg) {
@@ -1725,6 +1777,7 @@ tbldone:
 	freerows(&tres.resarr[1]);
 	return rc;
     }
+    s->cellbytes = tres.cellbytes;
     *resp = &tres.resarr[1];
     if (ncolp) {
 	*ncolp = tres.ncol;
@@ -4829,6 +4882,7 @@ s3stmt_step(STMT *s)
 {
     DBC *d = (DBC *) s->dbc;
     char **rowd = NULL;
+    int *cellbytes = NULL;
     const char *errp = NULL;
     int i, ncols, rc;
 
@@ -5044,8 +5098,8 @@ s3stmt_step(STMT *s)
 		    rowd[i + ncols] = xstrdup(buffer);
 #endif
 		} else if (coltype != SQLITE_NULL) {
-		    value = sqlite3_column_text(s->s3stmt, i);
-		    rowd[i + ncols] = xstrdup((char *) value);
+                    rowd[i + ncols] = copy_result_text(s->s3stmt, i, &cellbytes,
+                                                       2 * ncols, i + ncols);
 		}
 	    }
 	    for (i = 0; i < ncols; i++) {
@@ -5058,6 +5112,7 @@ s3stmt_step(STMT *s)
 		    value = sqlite3_column_text(s->s3stmt, i);
 		}
 		if (value && !rowd[i + ncols]) {
+                    freep(&cellbytes);
 		    freerows(rowd);
 		    rowd = 0;
 		    break;
@@ -5067,6 +5122,7 @@ s3stmt_step(STMT *s)
 	if (rowd) {
 	    freeresult(s, 0);
 	    s->nrows = 1;
+            s->cellbytes = cellbytes;
 	    s->rows = rowd;
 	    s->rowfree = freerows;
 	    if (rc == SQLITE_DONE) {
@@ -14673,6 +14729,7 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+    freep(&s->cellbytes);
     freep(&s->bincache);
     s->bincell = NULL;
     s->binlen = 0;
@@ -14759,6 +14816,38 @@ mkbindcols(STMT *s, int ncols)
     }
     return SQL_SUCCESS;
 }
+
+#ifdef WCHARSUPPORT
+/* Convert each NUL-delimited span and retain the separators as data. */
+static SQLWCHAR *
+result_wide_text(SQLCHAR *src, int *bytes)
+{
+    int left = *bytes, used = 0;
+    SQLWCHAR *out;
+
+    if (left >= INT_MAX / (int) sizeof(SQLWCHAR)) {
+        return NULL;
+    }
+    out = xmalloc((left + 1) * sizeof(SQLWCHAR));
+    if (!out) {
+        return NULL;
+    }
+    for (;;) {
+        int span = strlen((char *) src);
+
+        uc_from_utf_buf(src, span, out + used, (span + 1) * sizeof(SQLWCHAR));
+        used += uc_strlen(out + used);
+        if (span == left) {
+            break;
+        }
+        ++used;
+        src += span + 1;
+        left -= span + 1;
+    }
+    *bytes = used * sizeof(SQLWCHAR);
+    return out;
+}
+#endif
 
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
@@ -15116,12 +15205,15 @@ converr:
 #endif
 	case SQL_C_CHAR: {
 	    int doz, zlen = len - 1;
-	    int dlen = strlen(*data);
+            int dlen = s->cellbytes ? s->cellbytes[data - s->rows] : 0;
 	    int offs = 0;
 #ifdef WCHARSUPPORT
 	    SQLWCHAR *ucdata = NULL;
 	    SQLCHAR *cdata = (SQLCHAR *) *data;
 #endif
+            if (!dlen) {
+                dlen = strlen(*data);
+            }
 
 #if (defined(_WIN32) || defined(_WIN64)) && defined(WINTERFACE)
 	    /* MS Access hack part 2 (reserved error -7748) */
@@ -15151,20 +15243,18 @@ converr:
 		break;
 	    }
 	    if (type == SQL_C_WCHAR) {
-		ucdata = uc_from_utf(cdata, dlen);
+                ucdata = result_wide_text(cdata, &dlen);
 		if (!ucdata) {
 		    return nomem(s);
 		}
-		dlen = uc_strlen(ucdata) * sizeof (SQLWCHAR);
 	    }
 #if defined(_WIN32) || defined(_WIN64)
 	    else if (*s->oemcp && type == SQL_C_CHAR) {
-		ucdata = (SQLWCHAR *) utf_to_wmb((char *) cdata, dlen);
+		ucdata = (SQLWCHAR *) utf_to_wmb_sized((char *) cdata, dlen, &dlen);
 		if (!ucdata) {
 		    return nomem(s);
 		}
 		cdata = (SQLCHAR *) ucdata;
-		dlen = strlen((char *) cdata);
 	    }
 #endif
 #else
@@ -15199,17 +15289,12 @@ converr:
 		offs = s->bindcols[col].offs;
 		dlen -= offs;
 	    }
-	    if (val && !valnull && len) {
+	    if (val && !valnull && len > 0) {
+                const char *src = *data;
 #ifdef WCHARSUPPORT
-		if (type == SQL_C_WCHAR) {
-		    uc_strncpy(val, ucdata + offs / sizeof (SQLWCHAR),
-			       (len - doz) / sizeof (SQLWCHAR));
-		} else {
-		    strncpy(val, (char *) cdata + offs, len - doz);
-		}
-#else
-		strncpy(val, *data + offs, len - doz);
+                src = type == SQL_C_WCHAR ? (char *) ucdata : (char *) cdata;
 #endif
+                memcpy(val, src + offs, min(len - doz, dlen));
 	    }
 	    if (valnull || len < 1) {
 		*lenp = dlen;

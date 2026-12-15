@@ -241,3 +241,10 @@ and SQL_C_WCHAR text through conversion and SQLite binding. SQL_NTS
 still ends each chunk at its first NUL. Verify storage with hex(payload).
 This change covers input only. SQLite string operations and text output
 may still stop at an embedded NUL.
+
+## Alpha.30 embedded NUL retrieval
+
+SQLGetData preserves embedded U+0000 when reading SQLite TEXT as
+SQL_C_CHAR or SQL_C_WCHAR in buffered and StepAPI results. Use byte
+indicators to consume the data. C string functions stop at the first
+NUL. SQLite SQL string functions are unchanged.

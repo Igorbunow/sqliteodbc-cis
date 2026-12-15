@@ -319,7 +319,51 @@ def text_chunks(api, dbc):
                 print('PASS sized text', encoding, size, 'rows', rows)
 
 
+def embedded_reads(api, dbc, step, legacy):
+    # Force result-array growth and check an ordinary column after every value.
+    eight = '(VALUES(1),(2),(3),(4),(5),(6),(7),(8))'
+    value = '\0Ж\0\0A\0' if not legacy else '\0B\0\0A\0'
+    payload = value.encode('utf-8').hex()
+    sql = f"SELECT CAST(X'{payload}' AS TEXT), 'ok' FROM {eight} a CROSS JOIN {eight} b"
+    for ctype, codec, unit in [(1, 'utf-8', 1), (-8, 'utf-16-le', 2)]:
+        expected = value.encode(codec)
+        with api.handle(3, dbc) as stmt:
+            api.exec(stmt, sql)
+            for row in range(64):
+                api.ok(api.fetch(stmt), 3, stmt, 'Embedded fetch')
+                size = 2 if row % 2 else 32
+                capacity = size + unit
+                for offset in range(0, len(expected), size):
+                    buf = C.create_string_buffer(b'\xa5' * (capacity + 8), capacity + 8)
+                    indicator = L(-999)
+                    rc = api.get(stmt, 1, ctype, buf, capacity, C.byref(indicator))
+                    left = len(expected) - offset
+                    part = expected[offset:offset + size]
+                    detail = f'{step=} {legacy=} {ctype=} {row=} {offset=} {rc=} {indicator.value=}'
+                    require(rc == int(left > size) and indicator.value == left, detail)
+                    if rc == 1:
+                        require(any(d[0] == '01004' for d in api.diagnostics(3, stmt)), detail)
+                    require(buf.raw.startswith(part + b'\0' * unit), detail)
+                    require(buf.raw[capacity:] == b'\xa5' * 8, detail)
+                require(api.get(stmt, 1, ctype, buf, capacity, C.byref(indicator)) == 100,
+                        'Expected end of embedded text')
+                api.ok(api.get(stmt, 2, 1, buf, capacity, C.byref(indicator)), 3, stmt, 'Next column')
+                require(indicator.value == 2 and buf.value == b'ok', 'Adjacent column changed')
+            require(api.fetch(stmt) == 100, 'Unexpected extra row')
+        print('PASS embedded read', step, legacy, ctype, '64 rows')
+
+
 def checks(reg, key, api, dbc, name):
+    for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
+        reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
+        reg.SetValueEx(key, "OEMCP", 0, reg.REG_SZ, str(legacy))
+        api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "Connect")
+        try:
+            embedded_reads(api, dbc, step, legacy)
+        finally:
+            api.ok(api.disconnect(dbc), 2, dbc, "Disconnect")
+    for field in ("StepAPI", "OEMCP"):
+        reg.SetValueEx(key, field, 0, reg.REG_SZ, "0")
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
     api.ok(api.connect['W'](dbc, textbuf(name, 'W'), -3, None, 0, None, 0), 2, dbc, 'Connect')
@@ -356,9 +400,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.29')
+                print('PASS alpha.30')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.29')
+                print('FAIL alpha.30')
                 raise SystemExit(1)
-    print('PASS alpha.29')
+    print('PASS alpha.30')

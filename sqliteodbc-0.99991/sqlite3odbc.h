@@ -264,6 +264,7 @@ typedef struct stmt {
     int nparams;		/**< Number of parameters in query */
     int pdcount;		/**< SQLParamData() counter */
     int nrows;			/**< Number of result rows */
+    int *cellbytes;             /**< Optional byte counts for text with embedded NUL */
     int rowp;			/**< Current result row */
     int rowprs;			/**< Current start row of rowset */
     char **rows;		/**< 2-dim array, result set */
