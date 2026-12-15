@@ -593,3 +593,23 @@ Legacy statement options now validate cursor type, concurrency and data
 retrieval at full pointer width. Invalid cursor modes report HY024 in
 ODBC 3 without changing the selected mode. Dynamic and keyset requests
 still select static cursors with a warning.
+
+## Alpha.56 opt-in keyset cursors
+
+Request SQL_CURSOR_KEYSET_DRIVEN before execution. The full keyset
+(SQL_ATTR_KEYSET_SIZE = 0) fixes order and membership at execution.
+Each fetch reloads live rows by primary key, including relative zero and
+bookmark fetches. Deletions retain slots. Inserts require reexecution.
+Visibility follows the current SQLite transaction. A reused key cannot
+be distinguished from an update until a deletion is observed.
+
+The driver keeps the full materialized result plus typed keys and performs
+one lookup per live row using a prepared statement per batch. Eligible
+queries follow the alpha.53 simple SELECT rules with complete non-NULL
+keys. Complex queries, missing keys and SQL_INSENSITIVE requests fall
+back to static with 01S02 at execution. Read SQL_ATTR_CURSOR_TYPE after
+the warning. A changed source during fetch can fail with HY000.
+Dynamic cursors, SQL_SENSITIVE and partial keysets remain unsupported.
+
+Changing cursor mode on an open result reports 24000. SQLMoreResults
+discards the current result before returning SQL_NO_DATA.

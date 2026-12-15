@@ -1108,6 +1108,65 @@ def cursor_state(api, dbc, dll, step):
     require(setdbc(dbc, 6, saved[6], 0) == 0, 'Restore initial cursor')
     print('PASS scroll and snapshot defaults, StepAPI', step)
 
+    close = fn('SQLCloseCursor', P)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE keys56(a TEXT,b INTEGER,v INTEGER,'
+                         'PRIMARY KEY(a,b)) WITHOUT ROWID')
+        api.exec(writer, "INSERT INTO keys56 VALUES('a',1,10),('a',2,20),('a',3,30)")
+        status, rows, data, sizes = (U * 2)(), UL(), (I * 2)(), (L * 2)()
+        for key, arg in ((6, 1), (8, 0), (27, 2), (25, status), (26, C.byref(rows))):
+            api.ok(put(st, key, arg, 0), 3, st, 'Keyset setup')
+        read(6, 1)
+        read(8, 0)
+        api.ok(api.bind(st, 1, 4, data, 4, sizes), 3, st, 'Keyset bind')
+        api.exec(st, 'SELECT v,b,a FROM keys56 ORDER BY v')
+        read(6, 1)
+        for key, arg in ((6, 0), (7, 1), (12, 1), (-1, 0), (-2, 1)):
+            require(put(st, key, arg, 0) == -1, f'Changed open cursor {key}')
+        require(setopt(st, 6, 3) == -1, 'Legacy changed open cursor')
+        require(any(d[0] == '24000' for d in api.diagnostics(3, st)), 'Open cursor SQLSTATE')
+        api.exec(writer, 'UPDATE keys56 SET v=100 WHERE b=1')
+        api.exec(writer, "INSERT INTO keys56 VALUES('a',4,5)")
+        api.ok(api.fetch(st), 3, st, 'Keyset first')
+        require(list(data) == [100, 20] and rows.value == 2, 'Keyset order or update')
+        api.exec(writer, 'DELETE FROM keys56 WHERE b=1')
+        api.exec(writer, 'UPDATE keys56 SET v=200 WHERE b=2')
+        api.ok(scroll(st, 6, 0), 3, st, 'Keyset relative zero')
+        require(list(status) == [1, 0] and data[1] == 200, 'Keyset delete or update')
+        api.ok(api.fetch(st), 3, st, 'Keyset remainder')
+        require(rows.value == 1 and data[0] == 30, 'Keyset membership changed')
+        require(api.fetch(st) == 100, 'Unexpected inserted row')
+        api.ok(close(st), 3, st, 'Close keyset')
+        api.ok(put(st, 6, 3, 0), 3, st, 'Change after close')
+    for command in ('SELECT v,a FROM keys56', 'SELECT v+1,a,b FROM keys56'):
+        with api.handle(3, dbc) as st:
+            api.ok(setopt(st, 6, 1), 3, st, 'Legacy keyset')
+            execute = fn('SQLExecDirectW', P, P, I)
+            require(execute(st, textbuf(command, 'W'), -3) == 1, 'Expected static fallback')
+            require(any(d[0] == '01S02' for d in api.diagnostics(3, st)), 'Fallback SQLSTATE')
+            read(6, 3)
+            api.ok(api.fetch(st), 3, st, 'Fallback fetch')
+    print('PASS keyset refresh, membership and static fallback, StepAPI', step)
+    more = fn('SQLMoreResults', P)
+    bulk = fn('SQLBulkOperations', P, S)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE mark56(id INTEGER PRIMARY KEY,v INTEGER)')
+        api.exec(writer, 'INSERT INTO mark56 VALUES(4294967297,10)')
+        api.ok(put(st, 6, 1, 0), 3, st, 'Keyset bookmarks')
+        api.ok(put(st, 12, 2, 0), 3, st, 'Variable bookmark')
+        bookmark, length, v, size = L(), L(), I(), L()
+        api.ok(api.bind(st, 0, -2, C.byref(bookmark), 8, C.byref(length)), 3, st, 'Keyset key')
+        api.ok(api.bind(st, 1, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Keyset value')
+        api.exec(st, 'SELECT v,id FROM mark56')
+        api.ok(api.fetch(st), 3, st, 'Initial keyset key')
+        require(bookmark.value == 4294967297 and length.value == 8, 'Wide keyset bookmark')
+        api.exec(writer, 'UPDATE mark56 SET v=77')
+        api.ok(bulk(st, 7), 3, st, 'Reload by bookmark')
+        require(v.value == 77, 'Stale keyset bookmark')
+        require(more(st) == 100, 'Unexpected additional results')
+        api.ok(put(st, 6, 0, 0), 3, st, 'Cursor change after SQLMoreResults')
+    print('PASS keyset bookmark and cursor close, StepAPI', step)
+
     class Record(C.Structure):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
 
@@ -1856,7 +1915,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.55 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.56 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1864,11 +1923,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.55')
+                print('PASS alpha.56')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.55")
+                print("FAIL release check" if matrix or case else "FAIL alpha.56")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.55')
+    print('PASS alpha.56')
