@@ -6779,6 +6779,7 @@ desc_snapshot(CISDESC *d, CISDESC *src, int count)
 
 /* Stage all statement-local bindings before publishing a shared edit. */
 typedef struct descstage {
+    SQLUSMALLINT *status;
     STMT *target;
     BINDCOL *cols;
     BINDPARM *params;
@@ -6847,50 +6848,79 @@ desc_install(DESCSTAGE *stage, int param)
     }
 }
 
+static void desc_load_header(STMT *, CISDESC *, SQLUSMALLINT *);
+
 static SQLRETURN
-desc_apply(CISDESC *d, CISDESC *candidate)
+desc_apply(CISDESC *d, CISDESC *candidate, int header)
 {
     DESCSTAGE *head = NULL, *p;
     STMT *s;
     SQLRETURN rc = SQL_SUCCESS;
     if (!d->owner) return rc;
     for (s = d->dbc->stmt; s; s = s->next) {
+        /* A NULL candidate restores each automatic descriptor on free. */
+        CISDESC *next = candidate ? candidate : s->automatic + d->kind;
         if (s->active[d->kind] != d) continue;
         p = xmalloc(sizeof(*p));
         if (!p) {
-            rc = desc_error(candidate, "HY001", "out of memory");
+            rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
             break;
         }
-        rc = desc_prepare(candidate, s, p);
+        rc = desc_prepare(next, s, p);
         if (rc != SQL_SUCCESS) {
+            if (!candidate) desc_error(d, next->state, next->msg);
             xfree(p);
             break;
         }
+        p->status = NULL;
+        if (header && !d->kind && next->array_size > 1 &&
+            next->array_size != s->rowset_size) {
+            p->status = xmalloc(next->array_size * sizeof(*p->status));
+            if (!p->status) rc = desc_error(candidate ? candidate : d, "HY001", "out of memory");
+        }
         p->next = head;
         head = p;
+        if (rc != SQL_SUCCESS) break;
     }
     while (head) {
         p = head;
         head = p->next;
-        if (rc == SQL_SUCCESS) desc_install(p, d->kind);
+        if (rc == SQL_SUCCESS) {
+            STMT *target = p->target;
+            CISDESC *next = candidate ? candidate : target->automatic + d->kind;
+            desc_install(p, d->kind);
+            if (header) desc_load_header(target, next, p->status);
+            if (!candidate) {
+                target->active[d->kind] = next;
+                next->owner = target;
+            }
+        }
         else {
+            freep(&p->status);
             freep(&p->cols);
             freep(&p->params);
         }
         xfree(p);
     }
+    if (!candidate && rc == SQL_SUCCESS) d->owner = NULL;
     return rc;
 }
 
 /* Restore the previous record set if validation or binding fails. */
 static SQLRETURN
-desc_commit(CISDESC *d, CISDESC *candidate)
+desc_commit(CISDESC *d, CISDESC *candidate, int header)
 {
-    SQLRETURN rc = desc_apply(d, candidate);
+    SQLRETURN rc = desc_apply(d, candidate, header);
     if (rc == SQL_SUCCESS) {
         freep(&d->rec);
         d->rec = candidate->rec;
         d->count = candidate->count;
+        if (header) {
+            d->array_size = candidate->array_size;
+            d->stride = candidate->stride;
+            d->offset = candidate->offset;
+            d->operations = candidate->operations;
+        }
     } else {
         freep(&candidate->rec);
         desc_error(d, candidate->state, candidate->msg);
@@ -6907,7 +6937,7 @@ desc_replace(CISDESC *d, CISDESC *src, int count, int n, CISREC *r)
     if (desc_snapshot(&candidate,src,count))
         return desc_error(d,candidate.state,candidate.msg);
     if (r) candidate.rec[n-1] = *r;
-    return desc_commit(d,&candidate);
+    return desc_commit(d,&candidate,0);
 }
 
 /* SQLBindCol and SQLBindParameter may be called on any association. */
@@ -7042,6 +7072,28 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     if (field == SQL_DESC_ALLOC_TYPE && !write)
         CIS_DESC_OUT(SQLSMALLINT, d->user ? SQL_DESC_ALLOC_USER : SQL_DESC_ALLOC_AUTO);
     if (field == SQL_DESC_COUNT && !write) CIS_DESC_OUT(SQLSMALLINT, count);
+    if (!s && d->kind < 2) {
+        switch (field) {
+        case SQL_DESC_ARRAY_SIZE:
+            if (!write) CIS_DESC_OUT(SQLULEN, d->array_size);
+            if (num < 1 || num > INT_MAX)
+                return desc_error(d, "HY024", "invalid array size");
+            d->array_size = num;
+            return SQL_SUCCESS;
+        case SQL_DESC_BIND_TYPE:
+            if (!write) CIS_DESC_OUT(SQLULEN, d->stride);
+            d->stride = (SQLULEN)v;
+            return SQL_SUCCESS;
+        case SQL_DESC_BIND_OFFSET_PTR:
+            if (!write) CIS_DESC_OUT(SQLPOINTER, d->offset);
+            d->offset = v;
+            return SQL_SUCCESS;
+        case SQL_DESC_ARRAY_STATUS_PTR:
+            if (!write) CIS_DESC_OUT(SQLPOINTER, d->operations);
+            d->operations = v;
+            return SQL_SUCCESS;
+        }
+    }
     if (s) {
         int param = d->kind & 1;
         if (field == SQL_DESC_ARRAY_STATUS_PTR) {
@@ -9574,6 +9626,24 @@ SQLTransact(SQLHENV env, SQLHDBC dbc, SQLUSMALLINT type)
     return drvendtran(SQL_HANDLE_ENV, (SQLHANDLE) env, type);
 }
 
+/* Copy application headers together with the records. The target keeps
+ * its allocation type, associations and private execution state. */
+static SQLRETURN
+desc_copy_application(CISDESC *d, CISDESC *src)
+{
+    CISDESC candidate = *d;
+    candidate.rec = NULL;
+    candidate.count = 0;
+    if (desc_snapshot(&candidate, src, desc_count(src)))
+        return desc_error(d, candidate.state, candidate.msg);
+    if (src->owner) desc_save_header(src, src->owner, src->kind);
+    candidate.array_size = src->array_size;
+    candidate.stride = src->stride;
+    candidate.offset = src->offset;
+    candidate.operations = src->operations;
+    return desc_commit(d, &candidate, 1);
+}
+
 SQLRETURN SQL_API
 SQLCopyDesc(SQLHDESC source, SQLHDESC target)
 {
@@ -9584,6 +9654,7 @@ SQLCopyDesc(SQLHDESC source, SQLHDESC target)
     else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (src->dbc != d->dbc) rc = desc_error(d,"HYC00","cross-connection copy unsupported");
     else if (src == d) rc = SQL_SUCCESS;
+    else if (src->kind < 2) rc = desc_copy_application(d, src);
     else rc = desc_replace(d,src,desc_count(src),0,NULL);
     DESC_LEAVE();
 }
@@ -14950,6 +15021,7 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
         memset(p,0,sizeof(*p));
         p->dbc = dbc;
         p->user = 1;
+        p->array_size = 1;
         p->next = dbc->descs;
         dbc->descs = p;
         HDBC_UNLOCK(input);
@@ -14996,10 +15068,7 @@ SQLFreeHandle(SQLSMALLINT type, SQLHANDLE h)
         HDBC_LOCK(dbc);
         if (!p->user) rc = desc_error(p,"HY017","automatic descriptor");
         else if (desc_busy(p)) rc = desc_error(p, "HY010", "parameter transfer in progress");
-        else {
-            while (p->owner && !desc_attach(p->owner, p->kind, NULL)) {}
-            if (p->owner) rc = desc_error(p,"HY021","cannot restore automatic descriptor");
-        }
+        else rc = desc_apply(p, NULL, 1);
         if (rc == SQL_SUCCESS) {
             link = &dbc->descs;
             while (*link && *link != p) link = &(*link)->next;

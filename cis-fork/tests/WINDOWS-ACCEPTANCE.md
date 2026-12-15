@@ -609,9 +609,26 @@ Local ffa9fa7b14cc61dda2b7ad292234161accd06d8f passed with installed DLL
 9ebc533229576aae7a790249124af00f4b86de5922d9fc1ebd2f4f0c26a8e9ad  arrays-20261215T200643.361548Z.log
 f598aaffc0e8ecbc2049623125aa6bc5d1e14ddfde4fcb48ad04a825fefa65f3  install-20261215-230631-835.log
 
-## Alpha.39 shared application descriptors (Windows x64, pending)
+## Alpha.39 shared application descriptors (Windows x64, failed)
 
 Run test_windows_arrays.py with two statements on one connection.
 Require shared ARD and APD edits, row array resizing, restoration of
 automatic bindings and fetch position, survival of statement release,
 HY010 during deferred transfer, and all alpha.38 regressions.
+
+Local 6319902115d3edcafb6ab2766bee4f60dd50e231 installed DLL
+171b627c8d97c053cac7703316b2c8cc913adb1277bf45562abd57ee7750f4db.
+SQLFetch raised an access violation at test_windows_arrays.py:833 after
+freeing the shared ARD. Disconnect and temporary file cleanup also failed.
+The failing module was not identified by the Python traceback.
+
+417004ed5ccc9068405a5cc02c20183f274ec94a35a06ccff77a65a3d4978f35  arrays-20261215T201525.774521Z.log
+a99e23e7e933db905c5f36d114a80901715d0d297b34ea1cd19a3a235f173092  install-20261215-231512-748.log
+
+## Alpha.40 shared descriptor release and header copy (Windows x64, pending)
+
+Run test_windows_arrays.py. Require implicit release directly via the DLL,
+explicit detach via the Driver Manager, application header copy, the
+remaining regressions and implicit release via the Driver Manager in an
+isolated process. Both statements must fetch their third row into the
+original buffers. Preserve arrays and implicit-dm logs even on failure.

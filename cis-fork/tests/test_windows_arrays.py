@@ -3,6 +3,8 @@ from contextlib import redirect_stderr, redirect_stdout
 import ctypes as C
 from datetime import datetime, timezone
 import traceback
+import subprocess
+import sys
 
 from test_windows_odbc import I, L, P, S, U, UL, require, textbuf
 from test_windows_trace import ROOT, main
@@ -664,6 +666,89 @@ def rowset_checks(api, dbc):
         print('PASS rowset', 'rowwise' if rowwise else 'columnwise', 'partial and position')
 
 
+def shared_rows(api, dbc, dm, detach, route=None):
+    def function(name, *args):
+        f = getattr(dm, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    assign = function('SQLSetStmtAttrW', P, I, P, I)
+    attr = function('SQLGetStmtAttrW', P, I, P, I, P)
+    put = function('SQLSetDescFieldW', P, S, S, P, I)
+    field = function('SQLGetDescFieldW', P, S, S, P, I, P)
+    reset = function('SQLFreeStmt', P, U)
+    route = route or ("DM explicit detach" if detach else "DLL implicit detach")
+    print('START shared ARD', route, flush=True)
+    with api.handle(3, dbc) as first, api.handle(3, dbc) as second:
+        original = [I(), I()]
+        lengths = [L(), L()]
+        for i, st in enumerate((first, second)):
+            api.exec(st, f'SELECT {10+i} UNION ALL SELECT {20+i} UNION ALL SELECT {30+i}')
+            api.ok(api.bind(st, 1, 4, C.byref(original[i]), 4, C.byref(lengths[i])),
+                   3, st, 'Automatic column')
+        with api.handle(4, dbc) as shared:
+            data, sizes = (I * 2)(), (L * 2)()
+            for st in (first, second):
+                api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD')
+            api.ok(assign(second, 27, 2, 0), 3, second, 'Shared row count')
+            api.ok(api.bind(second, 1, 4, data, 4, sizes), 3, second, 'Bind through peer')
+            api.ok(api.fetch(first), 3, first, 'Fetch shared rowset')
+            require(data[:] == [10, 20], f'Shared rows {data[:]}')
+            replacement = (I * 2)()
+            api.ok(put(shared, 1, 1010, replacement, 0), 4, shared, 'Replace shared buffer')
+            api.ok(api.fetch(second), 3, second, 'Fetch replacement')
+            require(replacement[:] == [11, 21] and data[:] == [10, 20], 'Shared edit')
+            api.ok(reset(second, 2), 3, second, 'Shared unbind')
+            count = S(-1)
+            api.ok(field(shared, 0, 1001, C.byref(count), 2, None), 4, shared, 'Count')
+            require(count.value == 0, 'Shared unbind count')
+            if detach:
+                # Release each Driver Manager association before freeing its handle.
+                for i, st in enumerate((first, second)):
+                    api.ok(assign(st, 10010, None, 0), 3, st, 'Restore automatic ARD')
+                    print('Detached ARD', i, flush=True)
+        for i, st in enumerate((first, second)):
+            print('Checking restored ARD', route, i, flush=True)
+            size = UL()
+            api.ok(attr(st, 27, C.byref(size), C.sizeof(size), None), 3, st, 'Row size')
+            require(size.value == 1, f'Unexpected restored row count {size.value}')
+            api.ok(api.fetch(st), 3, st, 'Fetch after ARD release')
+            require(original[i].value == 30+i, 'Restored original buffer')
+    print('PASS shared ARD', route, flush=True)
+
+
+def direct_rows(path):
+    from test_windows_odbc import ODBC
+
+    class Driver(ODBC):
+        def __init__(self, dll):
+            def function(name, *args):
+                f = getattr(dll, name)
+                f.argtypes, f.restype = args, S
+                return f
+            self.alloc = function('SQLAllocHandle', S, P, P)
+            self.free = function('SQLFreeHandle', S, P)
+            self.diag = function('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+            self.setenv = function('SQLSetEnvAttr', P, I, P, I)
+            self.open = function('SQLDriverConnectW', P, P, P, S, P, S, P, U)
+            self.disconnect = function('SQLDisconnect', P)
+            self.direct = {'W': function('SQLExecDirectW', P, P, I)}
+            self.fetch = function('SQLFetch', P)
+            self.bind = function('SQLBindCol', P, U, S, P, L, P)
+
+    dll = C.WinDLL(str(path))
+    api = Driver(dll)
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
+        with api.handle(2, env) as dbc:
+            api.ok(api.open(dbc, None, textbuf('Database=:memory:;', 'W'), -3,
+                            None, 0, None, 0), 2, dbc, 'Direct connection')
+            try:
+                shared_rows(api, dbc, dll, False)
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
+
+
 def descriptor_checks(api, dbc):
     dm = C.WinDLL('odbc32.dll')
 
@@ -808,30 +893,26 @@ def descriptor_checks(api, dbc):
     print('PASS separate descriptor lengths and NULL indicators')
 
     reset = function('SQLFreeStmt', P, U)
-    with api.handle(3, dbc) as first, api.handle(3, dbc) as second:
-        original = [I(), I()]
-        lengths = [L(), L()]
-        for i, st in enumerate((first, second)):
-            api.exec(st, f'SELECT {10+i} UNION ALL SELECT {20+i} UNION ALL SELECT {30+i}')
-            api.ok(api.bind(st, 1, 4, C.byref(original[i]), 4, C.byref(lengths[i])),
-                   3, st, 'Automatic column')
-        with api.handle(4, dbc) as shared:
-            data, sizes = (I * 2)(), (L * 2)()
-            for st in (first, second):
-                api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD')
-            api.ok(assign(second, 27, 2, 0), 3, second, 'Shared row count')
-            api.ok(api.bind(second, 1, 4, data, 4, sizes), 3, second, 'Bind through peer')
-            api.ok(api.fetch(first), 3, first, 'Fetch shared rowset')
-            require(data[:] == [10, 20], f'Shared rows {data[:]}')
-            replacement = (I * 2)()
-            api.ok(put(shared, 1, 1010, replacement, 0), 4, shared, 'Replace shared buffer')
-            api.ok(api.fetch(second), 3, second, 'Fetch replacement')
-            require(replacement[:] == [11, 21] and data[:] == [10, 20], 'Shared edit')
-            api.ok(reset(second, 2), 3, second, 'Shared unbind')
-            count(shared, 0)
-        for i, st in enumerate((first, second)):
-            api.ok(api.fetch(st), 3, st, 'Restore automatic ARD')
-            require(original[i].value == 30+i, 'Restored original buffer')
+    shared_rows(api, dbc, dm, True)
+    with api.handle(4, dbc) as source, api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT 40 UNION ALL SELECT 41')
+        target = descriptor(st, 10010)
+        rows, offset, ops = (Row * 3)(), UL(C.sizeof(Row)), (U * 2)()
+        for code, value in ((20, 2), (25, C.sizeof(Row)), (24, C.byref(offset)), (21, ops)):
+            api.ok(put(source, 0, code, value, 0), 4, source, f'Set header {code}')
+        api.ok(bind(source, 1, 4, 0, 4, 0, 0, C.byref(rows, Row.value.offset),
+                    C.byref(rows, Row.length.offset), C.byref(rows, Row.length.offset)),
+               4, source, 'Row binding')
+        api.ok(copy(source, target), 4, target, 'Copy header and records')
+        for code, expected in ((20, 2), (25, C.sizeof(Row)), (24, C.addressof(offset)),
+                               (21, C.addressof(ops))):
+            actual = UL()
+            api.ok(field(target, 0, code, C.byref(actual), C.sizeof(actual), None),
+                   4, target, f'Header {code}')
+            require(actual.value == expected, f'Header mismatch {code}')
+        api.ok(api.fetch(st), 3, st, 'Copied rowset')
+        require([r.value for r in rows] == [0, 40, 41], 'Copied stride and offset')
+    print('PASS application descriptor header copy')
     with api.handle(4, dbc) as shared, api.handle(3, dbc) as survivor:
         with api.handle(3, dbc) as first:
             for st in (first, survivor):
@@ -930,7 +1011,24 @@ def metadata_checks(api, dbc):
     print('PASS cursor names, IRD origins and column privileges')
 
 
+def implicit_dm_rows():
+    from test_windows_odbc import DRIVER, ODBC
+
+    api = ODBC()
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
+        with api.handle(2, env) as dbc:
+            text = 'DRIVER={' + DRIVER + '};Database=:memory:;'
+            api.ok(api.driverconnect['W'](dbc, None, textbuf(text, 'W'), -3, None, 0, None, 0),
+                   2, dbc, 'Driver Manager connection')
+            try:
+                shared_rows(api, dbc, C.WinDLL('odbc32.dll'), False, 'DM implicit detach')
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, 'Driver Manager disconnect')
+
+
 def checks(reg, key, api, dbc, name):
+    direct_rows(api.installed_dll)
     browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
@@ -987,18 +1085,29 @@ def checks(reg, key, api, dbc, name):
         api.ok(api.disconnect(dbc), 2, dbc, "Disconnect ReadOnly")
 
 
+
 if __name__ == '__main__':
+    child = sys.argv[1:] == ["--implicit-dm"]
+    prefix = "implicit-dm-" if child else "arrays-"
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
-    log = logs / datetime.now(timezone.utc).strftime('arrays-%Y%m%dT%H%M%S.%fZ.log')
+    log = logs / datetime.now(timezone.utc).strftime(prefix + '%Y%m%dT%H%M%S.%fZ.log')
     print('Log:', log)
     with log.open('x', encoding='utf8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
+                if child:
+                    implicit_dm_rows()
+                    print("PASS implicit DM release")
+                    raise SystemExit(0)
                 main(checks)
-                print('PASS alpha.39')
+                print("PASS main suite. Checking implicit DM release in a separate process.")
+                result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
+                                        stdout=stream, stderr=stream, timeout=60)
+                require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
+                print('PASS alpha.40')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.39')
+                print('FAIL alpha.40')
                 raise SystemExit(1)
-    print('PASS alpha.39')
+    print('PASS alpha.40')

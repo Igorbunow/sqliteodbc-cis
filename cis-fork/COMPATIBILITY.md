@@ -354,5 +354,15 @@ local to each statement. Freeing the descriptor restores automatic
 bindings. Finish deferred parameter transfers before editing the APD.
 
 Mixed ARD/APD associations, cross-connection copies and sharing bookmark
-record zero are outside this subset. SQLCopyDesc copies records only.
+record zero are outside this subset. Through alpha.39 SQLCopyDesc copied records only.
 Dynamic and keyset cursors remain unsupported.
+
+### Alpha.40 application headers and release
+
+Configure array size, bind type, bind offset and operation pointer on
+unattached application descriptors. SQLCopyDesc between application
+descriptors on one connection stages these fields with the records.
+Pointers still refer to application-owned buffers. Freeing a shared
+descriptor stages all automatic bindings before switching any statement.
+Pending Windows verification of implicit release, explicitly detach each
+statement with SQL_NULL_HDESC before freeing the shared descriptor.

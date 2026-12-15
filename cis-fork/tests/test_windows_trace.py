@@ -110,6 +110,7 @@ def main(checks=run_checks):
     require(digest + '  sqlite3odbc-cis.dll' in (pack / 'SHA256SUMS').read_text().splitlines(),
             'Wrong installed DLL')
     odbc = ODBC()
+    odbc.installed_dll = dll
     with tempfile.TemporaryDirectory(dir=ROOT) as folder, odbc.handle(1) as env:
         database = Path(folder) / 'sample.db'
         with closing(sqlite3.connect(database)) as db:
