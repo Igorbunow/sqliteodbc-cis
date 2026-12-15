@@ -6528,17 +6528,22 @@ SQLSetParam(SQLHSTMT stmt, SQLUSMALLINT par, SQLSMALLINT type,
     return ret;
 }
 
-/**
- * Function not implemented.
- */
-
+/* ODBC 2 parameter arrays share the APD and IPD statement attributes. */
 SQLRETURN SQL_API
 SQLParamOptions(SQLHSTMT stmt, SQLULEN rows, SQLULEN *rowp)
 {
-    SQLRETURN ret;
+    STMT *s = (STMT *)stmt;
+    SQLRETURN ret = SQL_SUCCESS;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvunimplstmt(stmt);
+    if (!rows || rows > INT_MAX) {
+        setstat(s, -1, "invalid parameter set size", "HY024");
+        ret = SQL_ERROR;
+    } else {
+        s->paramset_size = rows;
+        s->paramset_count = 0;
+        s->parm_proc = rowp;
+    }
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -10232,7 +10237,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	*uval = SQL_CONCUR_LOCK;
+	*uval = s->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_ATTR_RETRIEVE_DATA:
@@ -10241,7 +10246,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
     case SQL_ATTR_ROW_ARRAY_SIZE:
-	*uval = s->rowset_size;
+        *uval = attr == SQL_ROWSET_SIZE ? s->legacy_size : s->rowset_size;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
 
@@ -10406,6 +10411,34 @@ drvsetstmtnoscan(STMT *s, SQLULEN value)
  */
 
 static SQLRETURN
+legacy_rowset(STMT *s, SQLULEN rows)
+{
+    SQLUSMALLINT *status;
+    if (!rows || rows > INT_MAX) {
+        setstat(s,-1,"invalid extended rowset size","HY024");
+        return SQL_ERROR;
+    }
+    status = xmalloc(rows * sizeof(*status));
+    if (!status) return nomem(s);
+    freep(&s->legacy_status);
+    s->legacy_status = status;
+    s->legacy_size = rows;
+    s->legacy_fetch = 0;
+    return SQL_SUCCESS;
+}
+
+static void
+swap_rowset(STMT *s)
+{
+    SQLULEN size = s->rowset_size;
+    SQLUSMALLINT *status = s->row_status0;
+    s->rowset_size = s->legacy_size;
+    s->row_status0 = s->legacy_status;
+    s->legacy_size = size;
+    s->legacy_status = status;
+}
+
+static SQLRETURN
 drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	       SQLINTEGER buflen)
 {
@@ -10451,9 +10484,8 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	}
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	if (val != (SQLPOINTER) SQL_CONCUR_LOCK) {
-	    goto e01s02;
-	}
+	if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY) goto e01s02;
+        s->cursor_readonly = uval == SQL_CONCUR_READ_ONLY;
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
@@ -10472,8 +10504,9 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	s->retr_data = uval;
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
+        return legacy_rowset(s, uval);
     case SQL_ATTR_ROW_ARRAY_SIZE:
-	if (uval < 1) {
+        if (uval < 1 || uval > INT_MAX) {
 	    setstat(s, -1, "invalid rowset size", "HY000");
 	    return SQL_ERROR;
 	} else {
@@ -10649,14 +10682,14 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	*ret = SQL_ASYNC_ENABLE_OFF;
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	*ret = SQL_CONCUR_LOCK;
+	*ret = s->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
 	return SQL_SUCCESS;
     case SQL_ATTR_RETRIEVE_DATA:
 	*ret = s->retr_data;
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
     case SQL_ATTR_ROW_ARRAY_SIZE:
-	*ret = s->rowset_size;
+        *ret = opt == SQL_ROWSET_SIZE ? s->legacy_size : s->rowset_size;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_ROWS:
 	*ret = s->max_rows;
@@ -10742,9 +10775,8 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	}
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	if (param != SQL_CONCUR_LOCK) {
-	    goto e01s02;
-	}
+	if (param != SQL_CONCUR_LOCK && param != SQL_CONCUR_READ_ONLY) goto e01s02;
+        s->cursor_readonly = param == SQL_CONCUR_READ_ONLY;
 	return SQL_SUCCESS;
     case SQL_QUERY_TIMEOUT:
         return set_query_timeout(s, value);
@@ -10757,26 +10789,9 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	s->retr_data = (int) param;
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
+        return legacy_rowset(s, value);
     case SQL_ATTR_ROW_ARRAY_SIZE:
-	if (param < 1) {
-	    setstat(s, -1, "invalid rowset size", "HY000");
-	    return SQL_ERROR;
-	} else {
-	    SQLUSMALLINT *rst = &s->row_status1;
-
-	    if (param > 1) {
-		rst = xmalloc(sizeof (SQLUSMALLINT) * param);
-		if (!rst) {
-		    return nomem(s);
-		}
-	    }
-	    if (s->row_status0 != &s->row_status1) {
-		freep(&s->row_status0);
-	    }
-	    s->row_status0 = rst;
-	    s->rowset_size = param;
-	}
-	return SQL_SUCCESS;
+        return drvsetstmtattr(stmt,opt,(SQLPOINTER)value,0);
     case SQL_ATTR_MAX_ROWS:
 	s->max_rows = param;
 	return SQL_SUCCESS;
@@ -11469,6 +11484,10 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
     int bound = s->bkmrk == SQL_UB_VARIABLE &&
                 s->bkmrkcol.type == SQL_C_VARBOOKMARK && s->bkmrkcol.valp;
 
+    if (s->cursor_readonly && !reading && op != SQL_POSITION) {
+        setstat(s,-1,"read-only cursor","HY092");
+        return SQL_ERROR;
+    }
     if (s->rowset_size > INT_MAX) {
         setstat(s, -1, "rowset too large", "HY024");
         return SQL_ERROR;
@@ -11607,7 +11626,9 @@ SQLSetPos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
                op != SQL_UPDATE && op != SQL_DELETE) {
         ret = drvunimplstmt(stmt);
     } else {
+        if (s->legacy_fetch) swap_rowset(s);
         ret = row_operation(s, op, 0, row);
+        if (s->legacy_fetch) swap_rowset(s);
     }
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -11653,18 +11674,30 @@ SQLBulkOperations(SQLHSTMT stmt, SQLSMALLINT oper)
 }
 
 
-/**
- * Function not implemented.
- */
-
+/* Configure the legacy extended-fetch rowset independently of the ARD. */
 SQLRETURN SQL_API
 SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
 		    SQLUSMALLINT rowset)
 {
-    SQLRETURN ret;
+    STMT *s = (STMT *)stmt;
+    SQLRETURN ret = SQL_ERROR;
 
     HSTMT_API_LOCK(stmt);
-    ret = drvunimplstmt(stmt);
+    if (!rowset || (rowkeyset > 0 && rowkeyset < rowset)) {
+        setstat(s, -1, "invalid rowset or keyset size", "HY107");
+    } else if (rowkeyset != SQL_SCROLL_STATIC && rowkeyset != SQL_SCROLL_FORWARD_ONLY) {
+        setstat(s, -1, "unsupported cursor model", "HYC00");
+    } else if (concur != SQL_CONCUR_READ_ONLY && concur != SQL_CONCUR_LOCK) {
+        setstat(s, -1, "unsupported concurrency", "HYC00");
+    } else if (s->isselect == 1 && (s->rows || s->s3stmt)) {
+        setstat(s, -1, "cursor is open", "24000");
+    } else {
+        ret = legacy_rowset(s, rowset);
+        if (ret == SQL_SUCCESS) {
+            s->curtype = rowkeyset == SQL_SCROLL_STATIC ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
+            s->cursor_readonly = concur == SQL_CONCUR_READ_ONLY;
+        }
+    }
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -11963,7 +11996,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_SCROLL_CONCURRENCY:
-	*((SQLUINTEGER *) val) = SQL_SCCO_LOCK;
+	*((SQLUINTEGER *) val) = SQL_SCCO_LOCK | SQL_SCCO_READ_ONLY;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_SCROLL_OPTIONS:
@@ -12377,7 +12410,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     exists[SQL_API_SQLBROWSECONNECT] = SQL_FALSE;
     exists[SQL_API_SQLNUMPARAMS] = SQL_TRUE;
     exists[SQL_API_SQLCOLUMNPRIVILEGES] = SQL_FALSE;
-    exists[SQL_API_SQLPARAMOPTIONS] = SQL_FALSE;
+    exists[SQL_API_SQLPARAMOPTIONS] = SQL_TRUE;
     exists[SQL_API_SQLDATASOURCES] = SQL_TRUE;
     exists[SQL_API_SQLPRIMARYKEYS] = SQL_TRUE;
     exists[SQL_API_SQLDESCRIBEPARAM] = SQL_TRUE;
@@ -12387,7 +12420,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     exists[SQL_API_SQLEXTENDEDFETCH] = SQL_TRUE;
     exists[SQL_API_SQLSETPOS] = SQL_TRUE;
     exists[SQL_API_SQLFOREIGNKEYS] = SQL_TRUE;
-    exists[SQL_API_SQLSETSCROLLOPTIONS] = SQL_FALSE;
+    exists[SQL_API_SQLSETSCROLLOPTIONS] = SQL_TRUE;
     exists[SQL_API_SQLMORERESULTS] = SQL_TRUE;
     exists[SQL_API_SQLTABLEPRIVILEGES] = SQL_TRUE;
     exists[SQL_API_SQLNATIVESQL] = SQL_TRUE;
@@ -14135,6 +14168,7 @@ freestmt(SQLHSTMT stmt)
 	s->rowset_size = 1;
 	s->row_status0 = &s->row_status1;
     }
+    freep(&s->legacy_status);
     xfree(s);
     return SQL_SUCCESS;
 }
@@ -14188,6 +14222,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->curtype = d->curtype;
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
+    s->legacy_size = 1;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
     s->longnames = d->longnames;
@@ -17823,6 +17858,7 @@ SQLFetch(SQLHSTMT stmt)
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
+    ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
@@ -17844,6 +17880,7 @@ SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
+    ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, orient, offset);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
@@ -17875,6 +17912,13 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (!s->legacy_status && legacy_rowset(s,1) != SQL_SUCCESS) {
+        ret = operation_end(s,SQL_ERROR);
+        HSTMT_UNLOCK(stmt);
+        return ret;
+    }
+    swap_rowset(s);
+    s->legacy_fetch = 1;
     /* temporarily turn off SQL_ATTR_ROW_STATUS_PTR */
     rst = s->row_status;
     s->row_status = 0;
@@ -17890,6 +17934,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     if (rowcount) {
 	*rowcount = s->row_count0;
     }
+    swap_rowset(s);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;

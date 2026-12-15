@@ -587,18 +587,57 @@ def bulk_checks(api, dbc, readonly=False):
 
 
 
+def legacy_checks(api, dbc):
+    dm = C.WinDLL('odbc32.dll')
+    params, scroll, fetch = dm.SQLParamOptions, dm.SQLSetScrollOptions, dm.SQLExtendedFetch
+    params.argtypes, scroll.argtypes = [P, UL, P], [P, U, L, U]
+    fetch.argtypes = [P, U, L, P, P]
+    params.restype = scroll.restype = fetch.restype = S
+    functions = dm.SQLGetFunctions
+    functions.argtypes, functions.restype = [P, U, P], S
+    for number in (64, 69):
+        supported = U()
+        api.ok(functions(dbc, number, C.byref(supported)), 2, dbc, 'Legacy capability')
+        require(supported.value == 1, f'Missing legacy API {number}')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE legacy_batch(id INTEGER PRIMARY KEY)')
+    values, lengths, done = (I * 3)(11, 22, 33), (L * 3)(4, 4, 4), UL()
+    with api.handle(3, dbc) as st:
+        api.ok(params(st, 3, C.byref(done)), 3, st, 'SQLParamOptions')
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, values, 4, lengths), 3, st, 'Legacy bind')
+        api.exec(st, 'INSERT INTO legacy_batch VALUES(?)')
+        require(done.value == 3, 'Processed set count')
+    api.value(dbc, 'SELECT sum(id) FROM legacy_batch', b'66')
+    print('PASS SQLParamOptions')
+    with api.handle(3, dbc) as st:
+        api.ok(scroll(st, 1, -3, 2), 3, st, 'SQLSetScrollOptions')
+        attr = dm.SQLGetStmtAttrW
+        attr.argtypes, attr.restype = [P, I, P, I, P], S
+        size = UL()
+        api.ok(attr(st, 27, C.byref(size), C.sizeof(size), None), 3, st, 'ARD size')
+        require(size.value == 1, 'Legacy scroll changed ARD size')
+        api.exec(st, 'SELECT id FROM legacy_batch ORDER BY id')
+        api.ok(api.bind(st, 1, 4, values, 4, lengths), 3, st, 'Legacy column')
+        status = (U * 2)()
+        for expected in ([11, 22], [33]):
+            values[:] = [-1] * 3
+            api.ok(fetch(st, 1, 0, C.byref(done), status), 3, st, 'Extended fetch')
+            require(done.value == len(expected) and values[:len(expected)] == expected
+                    and values[len(expected)] == -1, 'Extended fetch bounds')
+            require(status[:] == ([0, 0] if len(expected) == 2 else [0, 3]), 'Legacy status')
+        position = dm.SQLSetPos
+        position.argtypes, position.restype = [P, UL, U, U], S
+        require(position(st, 1, 3, 0) == -1, 'Read-only cursor allowed delete')
+    api.value(dbc, 'SELECT count(*) FROM legacy_batch', b'3')
+    print('PASS SQLSetScrollOptions and extended fetch')
+
+
 def rowset_checks(api, dbc):
     dm = C.WinDLL('odbc32.dll')
     setter = dm.SQLSetStmtAttrW
     setter.argtypes, setter.restype = [P, I, P, I], S
-    functions = dm.SQLGetFunctions
-    functions.argtypes, functions.restype = [P, U, C.POINTER(U)], S
     position = dm.SQLSetPos
     position.argtypes, position.restype = [P, UL, U, U], S
-    supported = U(99)
-    api.ok(functions(dbc, 69, C.byref(supported)), 2, dbc, 'SQLGetFunctions')
-    require(supported.value == 0, 'Unimplemented SQLSetScrollOptions advertised')
-    print('PASS SQLSetScrollOptions capability')
     with api.handle(3, dbc) as create:
         api.exec(create, 'CREATE TEMP TABLE rowset_test(id INTEGER PRIMARY KEY)')
         api.exec(create, 'INSERT INTO rowset_test VALUES(1),(2),(3),(4),(5)')
@@ -717,6 +756,7 @@ def checks(reg, key, api, dbc, name):
         require(mode.value == 2, "Expected SQL_PARC_NO_BATCH")
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, 'CREATE TEMP TABLE batch(id INTEGER UNIQUE)')
+        legacy_checks(api, dbc)
         rowset_checks(api, dbc)
         descriptor_checks(api, dbc)
         bulk_checks(api, dbc)
@@ -756,9 +796,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.35')
+                print('PASS alpha.36')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.35')
+                print('FAIL alpha.36')
                 raise SystemExit(1)
-    print('PASS alpha.35')
+    print('PASS alpha.36')

@@ -299,6 +299,9 @@ typedef struct stmt {
     int longnames;		/**< Don't shorten column names */
     SQLULEN retr_data;		/**< SQL_ATTR_RETRIEVE_DATA */
     SQLULEN rowset_size;	/**< Size of rowset */
+    SQLULEN legacy_size;        /**< SQL_ROWSET_SIZE for SQLExtendedFetch */
+    SQLUSMALLINT *legacy_status;
+    int legacy_fetch, cursor_readonly;
     SQLUSMALLINT *row_status;	/**< Row status pointer */
     SQLUSMALLINT *row_status0;	/**< Internal status array */
     SQLUSMALLINT row_status1;	/**< Internal status array for 1 row rowsets */

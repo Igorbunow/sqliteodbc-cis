@@ -555,9 +555,24 @@ the Windows Driver Manager.
 
 17c7d210992e63135777ee7d6012082e92d4cc3e0e5374a0c3fc21132d60858c  descriptors-20261215T192151.984715Z.log
 
-## Alpha.35 descriptor bindings (Windows x64, pending)
+## Alpha.35 descriptor bindings (Windows x64, passed)
 
 Run test_windows_arrays.py for capability flags, all four automatic
 handles, result metadata, explicit allocation, copying, binding changes,
 invalid length diagnostics, restoration and both lifetime orders.
 Require the existing array and bulk regressions on the same DLL.
+
+Local b643722922f1853ef5b01458ec12a6e5d3b36017 passed with installed DLL
+d461aacdf26c7497961f79a86620e5d75ce1673467810e98cddc2f2889fa4fa1.
+Descriptor metadata, copy, bindings, lifetime and both layouts of the
+bulk and parameter regression suite passed including ReadOnly.
+
+ce7fb45ca27de5db13d7c0e65f444a9d01c5bc2fa65a2a214cba2360fea5526d  arrays-20261215T193846.832331Z.log
+5b1dc3ae7b2383dd54892d6fa037b3223d6d46ca386b48ca844002dc88ff83c1  install-20261215-223833-672.log
+
+## Alpha.36 legacy arrays and scrolling (Windows x64, pending)
+
+Run test_windows_arrays.py. Check SQLParamOptions execution and processed
+count, SQLSetScrollOptions, independent ARD size, full and partial
+SQLExtendedFetch including status and bounds, read-only positioned
+delete rejection and unchanged contents, then the alpha.35 regressions.

@@ -305,3 +305,18 @@ are accessible while attached. Use one combined length/indicator buffer.
 Implementation records are read-only. Parameter metadata derives from
 existing bindings, with VARCHAR as the fallback. Extended metadata,
 datetime subtypes and bookmark record zero are outside this subset.
+
+## Alpha.36 legacy ODBC calls
+
+SQLParamOptions sets the parameter array size and processed count pointer.
+SQLSetScrollOptions supports static and forward-only cursors with
+SQL_CONCUR_LOCK or SQL_CONCUR_READ_ONLY. SQL_ROWSET_SIZE controls
+SQLExtendedFetch separately from SQL_ATTR_ROW_ARRAY_SIZE. Read-only
+cursor concurrency restricts positioned and bulk writes on that cursor.
+Use the ReadOnly connection setting to restrict writes to the main database.
+
+Remaining compatibility work includes SQLBrowseConnect, shared explicit
+descriptors, independent indicator and length buffers, extended metadata
+and bookmark record zero. Review cursor names and column privilege
+reporting before advertising them. Driver and DSN enumeration belong
+to the Driver Manager on Windows.
