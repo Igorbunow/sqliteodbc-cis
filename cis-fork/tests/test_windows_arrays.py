@@ -1396,6 +1396,60 @@ def cursor_state(api, dbc, dll, step):
         require(width.value == 4 and caps.value & 0xf0000 == 0xf0000, 'Dynamic bulk capabilities')
     print('PASS dynamic bookmark writes and membership, StepAPI', step)
 
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE live62(id INTEGER PRIMARY KEY,v INTEGER,visible INTEGER)')
+        api.exec(writer, 'INSERT INTO live62 VALUES(10,1,1),(20,2,1),(30,3,1)')
+        cursor = 'DynamicRows62'
+        name_cursor = fn('SQLSetCursorNameW', P, P, S)
+        api.ok(name_cursor(st, textbuf(cursor, 'W'), -3), 3, st, 'Name dynamic cursor')
+        status, count = (U * 2)(), UL()
+        values, ids, vl, il = (I * 2)(), (I * 2)(), (L * 2)(), (L * 2)()
+        for attr, arg in ((6, 2), (7, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Positioned dynamic setup')
+        api.ok(api.bind(st, 1, 4, values, 4, vl), 3, st, 'Bind values')
+        api.ok(api.bind(st, 2, 4, ids, 4, il), 3, st, 'Bind keys')
+        api.exec(st, 'SELECT v,id FROM live62 WHERE visible=1 ORDER BY id')
+        read(6, 2)
+        api.ok(api.fetch(st), 3, st, 'Initial dynamic rowset')
+        api.exec(writer, 'UPDATE live62 SET visible=0 WHERE id=10')
+        values[0] = 99
+        require(position(st, 1, 2, 0) == -1, 'Updated filtered row')
+        require(any(d[0] == 'HY109' for d in api.diagnostics(3, st)), 'Filtered update state')
+        values[1] = 22
+        api.ok(position(st, 2, 2, 0), 3, st, 'Update shifted second row')
+        api.ok(position(st, 0, 1, 0), 3, st, 'Refresh old slots')
+        require(list(status) == [1, 0] and values[1] == 22 and ids[1] == 20, 'Refresh remapped slots')
+        api.ok(scroll(st, 2, 0), 3, st, 'Reposition live rows')
+        require(list(ids) == [20, 30], 'Filtered order')
+        api.ok(position(st, 2, 0, 0), 3, st, 'Position last member')
+        api.exec(writer, 'INSERT INTO live62 VALUES(5,5,1)')
+        command = 'DELETE FROM live62 WHERE CURRENT OF DynamicRows62'
+        require(execute(writer, textbuf(command, 'W'), -3) == -1, 'Deleted beyond limit')
+        require(any(d[0] == 'HY109' for d in api.diagnostics(3, writer)), 'Limit delete state')
+        api.ok(position(st, 1, 0, 0), 3, st, 'Position retained member')
+        api.exec(writer, 'UPDATE live62 SET v=23 WHERE CURRENT OF DynamicRows62')
+        api.ok(scroll(st, 2, 0), 3, st, 'Reload positioned changes')
+        require(list(values) == [5, 23], 'Wrong update target')
+        api.exec(writer, 'UPDATE live62 SET visible=0 WHERE id=5')
+        require(position(st, 1, 3, 0) == -1, 'Deleted hidden row')
+        api.exec(writer, 'SELECT sum(v) FROM live62')
+        api.ok(api.fetch(writer), 3, writer, 'Read final total')
+        total, size = I(), L()
+        api.ok(api.get(writer, 1, 4, C.byref(total), 4, C.byref(size)), 3, writer, 'Final total')
+        require(total.value == 32, 'Positioned writes changed unrelated rows')
+        api.ok(close(st), 3, st, 'Close ascending cursor')
+        api.exec(st, 'SELECT v,id FROM live62 WHERE visible=1 ORDER BY id DESC')
+        api.ok(api.fetch(st), 3, st, 'Descending rowset')
+        require(list(ids) == [30, 20], 'Wrong descending order')
+        api.exec(writer, 'UPDATE live62 SET visible=0 WHERE id=30')
+        api.ok(position(st, 1, 1, 0), 3, st, 'Refresh excluded row')
+        require(status[0] == 1, 'Excluded row reported live')
+        api.ok(position(st, 2, 3, 0), 3, st, 'Delete remaining member')
+        api.exec(writer, 'UPDATE live62 SET visible=1')
+        api.ok(scroll(st, 2, 0), 3, st, 'Verify descending delete')
+        require(list(ids) == [30, 10], 'Wrong descending delete target')
+    print('PASS dynamic positioned writes and refresh, StepAPI', step)
+
 
     class Record(C.Structure):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
@@ -2146,7 +2200,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.61 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.62 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2154,11 +2208,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.61')
+                print('PASS alpha.62')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.61")
+                print("FAIL release check" if matrix or case else "FAIL alpha.62")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.61')
+    print('PASS alpha.62')

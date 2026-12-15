@@ -12304,6 +12304,8 @@ row_result(STMT *s, int slot, SQLUSMALLINT status)
 #ifdef FULL_METADATA
 static SQLRETURN
 dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset);
+static SQLRETURN
+dynamic_members(STMT *s, int first, int count);
 #endif
 
 static SQLRETURN
@@ -12356,7 +12358,13 @@ badrow:
         setstat(s, -1, "row out of range", (*s->ov3) ? "HY107" : "S1107");
         return SQL_ERROR;
     }
+#ifdef FULL_METADATA
+    if (!bulk && s->dynamic_order && op != SQL_ADD && op != SQL_POSITION &&
+        dynamic_members(s, s->rowprs + (row ? (int)row - 1 : 0), row ? 1 : end) != SQL_SUCCESS)
+        return SQL_ERROR;
+#endif
     if (!bulk && row && op != SQL_ADD && op != SQL_POSITION &&
+        !(reading && s->dynamic_order) &&
         snapshot_deleted(s, s->rowprs + (int) row - 1)) {
         setstat(s, -1, "deleted cursor row", "HY109");
         return SQL_ERROR;
@@ -13100,6 +13108,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #ifdef FULL_METADATA
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:
         *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE |
+            SQL_CA1_POS_POSITION | SQL_CA1_POS_REFRESH | SQL_CA1_LOCK_NO_CHANGE |
+            SQL_CA1_POS_UPDATE | SQL_CA1_POS_DELETE | SQL_CA1_POSITIONED_UPDATE | SQL_CA1_POSITIONED_DELETE |
             SQL_CA1_BOOKMARK | SQL_CA1_BULK_ADD | SQL_CA1_BULK_FETCH_BY_BOOKMARK |
             SQL_CA1_BULK_UPDATE_BY_BOOKMARK | SQL_CA1_BULK_DELETE_BY_BOOKMARK;
         *valLen = sizeof(SQLUINTEGER);
@@ -18729,13 +18739,13 @@ dynamic_value(STMT *s, int row)
  * prepare API fails on schema changes instead of silently recompiling after
  * we have checked the column origins. Never repeat parameter binding. */
 static SQLRETURN
-dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
+dynamic_stage(STMT *s, STMT *tmp)
 {
     DBC *d = (DBC *)s->dbc;
-    STMT tmp = *s;
     sqlite3_stmt *q = NULL;
-    int i, rc, cols, old = s->rowprs, end = old >= s->nrows;
-    sqlite_int64 first = 0;
+    int i, rc, cols;
+
+    *tmp = *s;
 
     if (starttran(s) != SQL_SUCCESS) return SQL_ERROR;
     if (!pos_table(d, s->dyncols) || !rowset_target(s, 1)) goto changed;
@@ -18749,12 +18759,12 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
         if (!name || !db || !table || strcmp(name, c->column) ||
             strcmp(db, c->db) || strcmp(table, c->table)) goto changed;
     }
-    tmp.s3stmt = q;
-    tmp.max_rows = s->dynamic_limit;
-    tmp.guessed_types = tmp.s3stmt_noreset = 0;
-    tmp.cellbytes = NULL;
-    tmp.celltypes = NULL;
-    rc = drvgettable(&tmp, NULL, &tmp.rows, &tmp.nrows, &cols, NULL,
+    tmp->s3stmt = q;
+    tmp->max_rows = s->dynamic_limit;
+    tmp->guessed_types = tmp->s3stmt_noreset = 0;
+    tmp->cellbytes = NULL;
+    tmp->celltypes = NULL;
+    rc = drvgettable(tmp, NULL, &tmp->rows, &tmp->nrows, &cols, NULL,
                      s->dynamic_count, s->dynamic_params, NULL);
     sqlite3_finalize(q);
     q = NULL;
@@ -18762,15 +18772,54 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
         setstat(s, rc, "dynamic cursor read failed", "HY000");
         return SQL_ERROR;
     }
-    for (i = 0; i < tmp.nrows; ++i) {
+    for (i = 0; i < tmp->nrows; ++i) {
         size_t k = ((size_t)i + 1) * s->ncols + s->has_rowid;
-        if (!tmp.celltypes || tmp.celltypes[k] != SQLITE_INTEGER || !tmp.rows[k]) {
-            freerows(tmp.rows);
-            freep(&tmp.cellbytes);
-            freep(&tmp.celltypes);
+        if (!tmp->celltypes || tmp->celltypes[k] != SQLITE_INTEGER || !tmp->rows[k]) {
+            freerows(tmp->rows);
+            freep(&tmp->cellbytes);
+            freep(&tmp->celltypes);
             goto changed;
         }
     }
+    return SQL_SUCCESS;
+changed:
+    sqlite3_finalize(q);
+    setstat(s, -1, "dynamic cursor source changed", "HY000");
+    return SQL_ERROR;
+}
+
+/* Match the original slots by key, without moving the application's
+ * rowset or its NEXT continuation key. Both results are in key order. */
+static SQLRETURN
+dynamic_members(STMT *s, int first, int count)
+{
+    STMT tmp;
+    int i, j = 0;
+
+    if (dynamic_stage(s, &tmp) != SQL_SUCCESS) return SQL_ERROR;
+    for (i = first; i < first + count; ++i) {
+        sqlite_int64 key = dynamic_value(s, i);
+        while (j < tmp.nrows) {
+            sqlite_int64 current = dynamic_value(&tmp, j);
+            if (s->dynamic_order > 0 ? current >= key : current <= key) break;
+            ++j;
+        }
+        if (j == tmp.nrows || dynamic_value(&tmp, j) != key) snapshot_delete(s, i);
+    }
+    freerows(tmp.rows);
+    freep(&tmp.cellbytes);
+    freep(&tmp.celltypes);
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
+dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
+{
+    STMT tmp;
+    int i, old = s->rowprs, end = old >= s->nrows;
+    sqlite_int64 first = 0;
+
+    if (dynamic_stage(s, &tmp) != SQL_SUCCESS) return SQL_ERROR;
     if (old >= 0 && !end) first = dynamic_value(s, old);
     freerows(s->rows);
     freep(&s->cellbytes);
@@ -18804,10 +18853,6 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
     }
     if (orient != SQL_FETCH_NEXT) s->dynamic_anchor = 0;
     return SQL_SUCCESS;
-changed:
-    sqlite3_finalize(q);
-    setstat(s, -1, "dynamic cursor source changed", "HY000");
-    return SQL_ERROR;
 }
 #endif
 
@@ -21036,6 +21081,10 @@ pos_sql(STMT *s, char **out, STMT **source, int *deleting)
         r->rowp < r->rowprs || r->rowp >= r->nrows ||
         (SQLULEN)(r->rowp - r->rowprs) >= r->row_count0) {
         setstat(s, -1, "cursor is not positioned", "24000");
+        return SQL_ERROR;
+    }
+    if (r->dynamic_order && dynamic_members(r, r->rowp, 1) != SQL_SUCCESS) {
+        setstat(s, -1, "cannot verify dynamic cursor membership", "HY000");
         return SQL_ERROR;
     }
     if (snapshot_deleted(r, r->rowp)) {

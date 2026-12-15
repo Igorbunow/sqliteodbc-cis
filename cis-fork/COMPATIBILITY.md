@@ -671,3 +671,14 @@ the processed total and remain subject to the caller's transaction.
 Membership is checked at batch start, without isolation from concurrent
 changes between the read and writes. SQL_ADD returns inserted keys even
 when the next fetch excludes them. SQLGetInfo reports all four bulk flags.
+
+## Alpha.62 dynamic positioned writes
+
+SQLSetPos refresh, update and delete and WHERE CURRENT OF check original
+keys against the current dynamic filter and row limit. A removed member
+keeps its slot until refetch. Refresh reports SQL_ROW_DELETED and single
+row writes return HY109. Whole-rowset writes skip removed slots. A new
+fetch rebuilds membership. Both key orders are supported.
+
+Each check materializes one additional result. As for bookmark writes,
+the check does not lock out other connections between reading and writing.

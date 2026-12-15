@@ -994,7 +994,22 @@ f8f1d9222c9d20a44f4971e1428757cb800e4354a805d3cd58e71cdc95b002fc  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T233731.409161Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T233731.601089Z.log
 
-## Alpha.61 dynamic bookmark writes (Windows x64, pending)
+## Alpha.61 dynamic bookmark writes (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS dynamic bookmark
-writes and membership for StepAPI 0 and 1 and all prior regressions.
+Source bbebbeaa25a7d7e5ef82b1f4c888c1a098a3e2c2. Installed and tested DLL
+48ce4e994712535f971f520faa997493e8c1bedb5a15ce8c2ff6577b5ae91b5b.
+Dynamic bookmark writes and membership passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+e84eb6afe064e5f047f48ac2b08935dd934b73a0db4d78cd98ab40c283f61b97  arrays-20261215T234526.771085Z.log
+5c5c635997841a3b2a7face79deb774711dbd1ea9b7f183566590f32587ce482  check-20261216-024526-401.log
+00cc3265e5c5b30f09955fd5ca97ce5fb7c1fa6818b99d5d96270cf8e6f85729  install-20261216-024514-529.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T234527.111020Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T234527.304415Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T234527.508324Z.log
+
+## Alpha.62 dynamic positioned writes (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS dynamic positioned
+writes and refresh for StepAPI 0 and 1 and all prior regressions.
