@@ -121,6 +121,7 @@ typedef struct dbc {
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
+    SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
     sqlite3_int64 t0;			/**< Start time for SQLITE busy handler */
     struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */
     int *ov3;			/**< True for SQL_OV_ODBC3 */

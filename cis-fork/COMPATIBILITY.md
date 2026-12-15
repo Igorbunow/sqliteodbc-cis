@@ -524,3 +524,15 @@ copy the current settings at allocation. Existing handles keep their own
 values. Limits use SQLULEN. An invalid retrieval mode leaves the default
 unchanged. Driver Managers can intercept these calls. For portable ODBC 3
 applications set the attributes directly on each statement.
+
+## Alpha.51 cursor defaults
+
+After connecting, the driver also accepts SQL_QUERY_TIMEOUT (seconds),
+SQL_CURSOR_TYPE, SQL_CONCURRENCY and SQL_USE_BOOKMARKS as defaults for
+subsequent statement allocations. Timeout reads reflect the configured
+query timeout. The driver clamps oversized timeouts to UINT32_MAX.
+Dynamic and keyset requests select a static cursor with 01S02. Only
+read-only and lock concurrency are supported. Cursor read-only mode
+restricts positioned changes and does not make the database read-only.
+Legacy statement option calls now support SQL_USE_BOOKMARKS too.
+Driver Managers may handle these options independently.

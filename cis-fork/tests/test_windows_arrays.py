@@ -1016,6 +1016,42 @@ def cursor_state(api, dbc, dll, step):
         require(api.fetch(st) == 100, 'Inherited row limit')
     print('PASS connection defaults, StepAPI', step)
 
+    defaults = {0: 17, 6: 3, 7: 1, 12: 2}
+    saved = {}
+    for key in defaults:
+        value = I(-1)
+        require(getlegacy(dbc, key, C.byref(value)) == 0, 'Read initial cursor option')
+        saved[key] = value.value
+    require(setdbc(dbc, 0, limit, 0) == 1, 'Oversized timeout adjustment')
+    timeout = C.c_uint()
+    require(getlegacy(dbc, 0, C.byref(timeout)) == 0 and timeout.value == 0xffffffff,
+            'Timeout clamp')
+    require(setlegacy(dbc, 6, 2) == 1, 'Dynamic cursor adjustment')
+    require(getlegacy(dbc, 6, C.byref(value)) == 0 and value.value == 3, 'Static fallback')
+    for key, requested in defaults.items():
+        require(setlegacy(dbc, key, requested) == 0, f'Set cursor default {key}')
+        if key:
+            require(setdbc(dbc, key, 99, 0) == -1, f'Invalid cursor default {key}')
+        value, width = I(-1), I()
+        require(getdbc(dbc, key, C.byref(value), 4, C.byref(width)) == 0
+                and width.value == 4 and value.value == requested, f'Cursor default {key}')
+    with api.handle(3, dbc) as st:
+        for key, original in saved.items():
+            require(setdbc(dbc, key, original, 0) == 0, 'Restore cursor defaults')
+        for key, expected in defaults.items():
+            require(option(st, key, C.byref(value)) == 0 and value.value == expected,
+                    f'Inherited cursor option {key}')
+        api.exec(st, 'SELECT 11 UNION ALL SELECT 22')
+        require(scroll(st, 3, 0) == 0, 'Inherited static scroll')
+        read(14, 2)
+    with api.handle(3, dbc) as st:
+        for key, expected in saved.items():
+            require(option(st, key, C.byref(value)) == 0 and value.value == expected,
+                    f'Restored cursor option {key}')
+        require(setopt(st, 12, 1) == 0 and option(st, 12, C.byref(value)) == 0
+                and value.value == 1, 'Legacy statement bookmarks')
+    print('PASS cursor defaults, StepAPI', step)
+
 
     for kind in (0, 3):
         with api.handle(3, dbc) as st:
@@ -1642,7 +1678,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.50 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.51 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1650,11 +1686,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.50')
+                print('PASS alpha.51')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.50")
+                print("FAIL release check" if matrix or case else "FAIL alpha.51")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.50')
+    print('PASS alpha.51')

@@ -11329,6 +11329,9 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
     SQLUINTEGER *ret = (SQLUINTEGER *) param;
 
     switch (opt) {
+    case SQL_USE_BOOKMARKS:
+        *ret = s->bkmrk;
+        return SQL_SUCCESS;
     case SQL_QUERY_TIMEOUT:
 	*ret = s->query_timeout;
 	return SQL_SUCCESS;
@@ -11453,6 +11456,7 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	return SQL_SUCCESS;
     case SQL_ROWSET_SIZE:
         return legacy_rowset(s, value);
+    case SQL_USE_BOOKMARKS:
     case SQL_ATTR_ROW_ARRAY_SIZE:
         return drvsetstmtattr(stmt,opt,(SQLPOINTER)value,0);
     case SQL_ATTR_MAX_ROWS:
@@ -13536,10 +13540,13 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_QUIET_MODE:
     case SQL_ATTR_TRANSLATE_OPTION:
     case SQL_ATTR_KEYSET_SIZE:
-    case SQL_ATTR_QUERY_TIMEOUT:
 	*((SQLINTEGER *) val) = 0;
 	*buflen = sizeof (SQLINTEGER);
 	break;
+    case SQL_ATTR_QUERY_TIMEOUT:
+        *((SQLUINTEGER *) val) = d->query_timeout;
+        *buflen = sizeof(SQLUINTEGER);
+        break;
     case SQL_ATTR_PARAM_BIND_TYPE:
 	*((SQLULEN *) val) = SQL_PARAM_BIND_BY_COLUMN;
 	*buflen = sizeof (SQLUINTEGER);
@@ -13549,7 +13556,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLULEN);
 	break;
     case SQL_ATTR_USE_BOOKMARKS:
-	*((SQLINTEGER *) val) = SQL_UB_OFF;
+	*((SQLINTEGER *) val) = d->bookmarks;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_ASYNC_ENABLE:
@@ -13561,7 +13568,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_CONCURRENCY:
-	*((SQLINTEGER *) val) = SQL_CONCUR_LOCK;
+	*((SQLINTEGER *) val) = d->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
 	*buflen = sizeof (SQLINTEGER);
 	break;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
@@ -13740,6 +13747,35 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_QUERY_TIMEOUT:
+        d->query_timeout = (SQLUINTEGER)(SQLULEN) val;
+        if (d->query_timeout == (SQLULEN) val) return SQL_SUCCESS;
+        d->query_timeout = (SQLUINTEGER) -1;
+        goto adjusted_default;
+    case SQL_ATTR_CURSOR_TYPE:
+        if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_default;
+        d->curtype = val ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
+        if ((SQLULEN) val == (SQLULEN) d->curtype) return SQL_SUCCESS;
+        goto adjusted_default;
+    case SQL_ATTR_CONCURRENCY:
+        if ((SQLULEN) val != SQL_CONCUR_READ_ONLY &&
+            (SQLULEN) val != SQL_CONCUR_LOCK) {
+            if ((SQLULEN) val == SQL_CONCUR_ROWVER ||
+                (SQLULEN) val == SQL_CONCUR_VALUES) goto adjusted_default;
+            goto invalid_default;
+        }
+        d->cursor_readonly = (SQLULEN) val == SQL_CONCUR_READ_ONLY;
+        return SQL_SUCCESS;
+    case SQL_ATTR_USE_BOOKMARKS:
+        if ((SQLULEN) val > SQL_UB_VARIABLE) {
+invalid_default:
+            setstatd(d, -1, "invalid cursor option", (*d->ov3) ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
+        d->bookmarks = (SQLUINTEGER)(SQLULEN) val;
+        if (d->bookmarks != SQL_UB_VARIABLE || *d->ov3) return SQL_SUCCESS;
+        d->bookmarks = SQL_UB_ON;
+        goto adjusted_default;
     case SQL_ATTR_MAX_ROWS:
         d->max_rows = (SQLULEN) val;
         return SQL_SUCCESS;
@@ -13773,6 +13809,7 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	/* fall through */
 #endif
     default:
+adjusted_default:
 	setstatd(d, -1, "option value changed", "01S02");
 	return SQL_SUCCESS_WITH_INFO;
     }
@@ -13872,13 +13909,15 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_TRANSLATE_DLL:
     case SQL_TRANSLATE_OPTION:
     case SQL_KEYSET_SIZE:
-    case SQL_QUERY_TIMEOUT:
     case SQL_BIND_TYPE:
     case SQL_CURRENT_QUALIFIER:
 	*((SQLINTEGER *) param) = 0;
 	break;
+    case SQL_QUERY_TIMEOUT:
+        *((SQLUINTEGER *) param) = d->query_timeout;
+        break;
     case SQL_USE_BOOKMARKS:
-	*((SQLINTEGER *) param) = SQL_UB_OFF;
+	*((SQLINTEGER *) param) = d->bookmarks;
 	break;
     case SQL_ASYNC_ENABLE:
 	*((SQLINTEGER *) param) = SQL_ASYNC_ENABLE_OFF;
@@ -13887,7 +13926,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	*((SQLINTEGER *) param) = d->noscan;
 	break;
     case SQL_CONCURRENCY:
-	*((SQLINTEGER *) param) = SQL_CONCUR_LOCK;
+	*((SQLINTEGER *) param) = d->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
 	break;
     case SQL_SIMULATE_CURSOR:
 	*((SQLINTEGER *) param) = SQL_SC_NON_UNIQUE;
@@ -13988,6 +14027,10 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
     }
     d = (DBC *) dbc;
     switch (opt) {
+    case SQL_QUERY_TIMEOUT:
+    case SQL_CURSOR_TYPE:
+    case SQL_CONCURRENCY:
+    case SQL_USE_BOOKMARKS:
     case SQL_MAX_ROWS:
     case SQL_MAX_LENGTH:
     case SQL_RETRIEVE_DATA:
@@ -14913,7 +14956,8 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     }
     s->dbc = dbc;
     s->ov3 = d->ov3;
-    s->bkmrk = SQL_UB_OFF;
+    s->bkmrk = d->bookmarks;
+    s->cursor_readonly = d->cursor_readonly;
     s->bkmrkptr = 0;
     s->oemcp = &d->oemcp;
     s->jdconv = &d->jdconv;
