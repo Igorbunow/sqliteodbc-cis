@@ -291,6 +291,7 @@ typedef struct stmt {
     int pdcount;		/**< SQLParamData() counter */
     int nrows;			/**< Number of result rows */
     int *cellbytes;             /**< Optional byte counts for text with embedded NUL */
+    unsigned char *celltypes;   /**< SQLite storage classes for static keyed results */
     int rowp;			/**< Current result row */
     int rowprs;			/**< Current start row of rowset */
     char **rows;		/**< 2-dim array, result set */

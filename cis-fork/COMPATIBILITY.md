@@ -433,3 +433,24 @@ HY092 and unsupported targets HYC00.
 The static result is a snapshot. Requery after changes. Matching uses
 the saved key only. Do not reuse deleted keys or replace the table while
 the cursor is open. Use a transaction when concurrent changes matter.
+
+### Alpha.45 composite keys and filtered static cursors
+
+WHERE CURRENT OF now accepts a complete primary key in any projection
+order, including WITHOUT ROWID tables. Every component must have SQLite
+storage class INTEGER or TEXT. NULL, REAL, BLOB, missing components and
+updates to key columns are rejected with HYC00. The driver binds each
+key separately after application parameters, preserving embedded NULs
+and using binary text comparison. Static keyed results retain one extra
+byte per allocated result cell to distinguish SQLite storage classes.
+
+The source SELECT can filter by comparisons between a column and a
+parameter, quoted string, integer or NULL, joined by AND. ORDER BY can
+list several columns with optional ASC/DESC. For example:
+
+    SELECT v,rev,part FROM stock WHERE rev=2 AND v>=3 ORDER BY part,rev DESC
+    UPDATE stock SET v=? WHERE CURRENT OF PartRows
+
+The single-table, single-assignment and snapshot restrictions of
+alpha.44 still apply. Filters select the snapshot. Writes match the
+saved key and do not re-evaluate the original filter.

@@ -531,6 +531,37 @@ def bulk_checks(api, dbc, readonly=False):
         api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, "Shadow autocommit on")
     api.value(dbc, "SELECT count(*) FROM main.sqlite_master WHERE name='shadow44'", b"0")
     print('PASS quoted identifiers, literal and TEMP shadow guard')
+    with api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE stock(part TEXT, rev INTEGER, v INTEGER, '
+                         'PRIMARY KEY(part,rev)) WITHOUT ROWID')
+        api.exec(writer, """INSERT INTO stock VALUES ('a',1,1),('a',2,2),
+                            ('a'||char(0)||'z',2,3),('b''s',2,4),('b''s',3,5)""")
+        with api.handle(3, dbc) as reader:
+            check(reader, attr(reader, 6, 3, 0), 'Static composite cursor')
+            check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name composite cursor')
+            api.exec(reader, 'SELECT v,rev,part FROM stock WHERE rev=2 AND v>=3 ORDER BY part,rev DESC')
+            check(reader, api.fetch(reader), 'Fetch embedded NUL key')
+            command = 'UPDATE stock SET v=? WHERE CURRENT OF PartRows'
+            check(writer, api.prepare['W'](writer, textbuf(command, 'W'), -3), 'Prepare composite')
+            value, size = I(30), L(4)
+            check(writer, api.param(writer, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size)),
+                  'Bind composite update')
+            check(writer, api.execute(writer), 'Update embedded NUL key')
+            api.value(dbc, "SELECT v FROM stock WHERE hex(part)='61007A'", b'30')
+            check(reader, api.fetch(reader), 'Fetch quoted key')
+            command = 'UPDATE stock SET rev=5 WHERE CURRENT OF PartRows'
+            failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+            api.exec(writer, 'DELETE FROM stock WHERE CURRENT OF PartRows')
+            api.value(dbc, "SELECT count(*) FROM stock WHERE part='b''s' AND rev=2", b'0')
+        with api.handle(3, dbc) as reader:
+            check(reader, attr(reader, 6, 3, 0), 'Static incomplete cursor')
+            check(reader, put(reader, textbuf(cursor, 'W'), -3), 'Name incomplete cursor')
+            api.exec(reader, 'SELECT part,v FROM stock ORDER BY part')
+            check(reader, api.fetch(reader), 'Fetch incomplete key')
+            command = 'DELETE FROM stock WHERE CURRENT OF PartRows'
+            failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
+        api.value(dbc, 'SELECT group_concat(v) FROM (SELECT v FROM stock ORDER BY v)', b'1,2,5,30')
+        print('PASS composite CURRENT OF, filters, embedded NUL, key guards and unchanged neighbours')
     with api.handle(3, dbc) as setup:
         api.exec(setup, 'CREATE TEMP TABLE edits(id INTEGER PRIMARY KEY, v TEXT, b BLOB)')
         api.exec(setup, "INSERT INTO edits VALUES(10,'a',X'00FF'),(20,NULL,NULL),"
@@ -1394,7 +1425,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.44 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.45 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1402,11 +1433,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.44')
+                print('PASS alpha.45')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.44")
+                print("FAIL release check" if matrix or case else "FAIL alpha.45")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.44')
+    print('PASS alpha.45')

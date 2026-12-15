@@ -1446,6 +1446,7 @@ s3bind(DBC *d, sqlite3_stmt *stmt, int nparams, BINDPARM *p)
 typedef struct tblres {
     char **resarr;	/**< result array */
     int *cellbytes;
+    unsigned char *celltypes;
     char *errmsg;	/**< error message or NULL */
     sqlite3_stmt *stmt;	/**< SQLite3 statement pointer */
     STMT *s;		/**< Driver statement pointer */
@@ -1524,6 +1525,14 @@ nomem:
             memset(sizes + t->nalloc, 0, sizeof(int) * (nalloc - t->nalloc));
             t->cellbytes = sizes;
         }
+        if (t->celltypes) {
+            unsigned char *types = xrealloc(t->celltypes, nalloc);
+            if (!types) {
+                t->resarr = resnew;
+                goto nomem;
+            }
+            t->celltypes = types;
+        }
 	t->nalloc = nalloc;
 	t->resarr = resnew;
     }
@@ -1560,6 +1569,13 @@ nomem:
     if (rc == SQLITE_ROW) {
 	for (i = 0; i < ncol; i++) {
 	    int coltype = sqlite3_column_type(t->stmt, i);
+            if (t->s->curtype == SQL_CURSOR_STATIC && t->s->has_pk > 0) {
+                if (!t->celltypes) {
+                    t->celltypes = xmalloc(t->nalloc);
+                    if (!t->celltypes) goto nomem;
+                }
+                t->celltypes[t->ndata - 1] = (unsigned char)coltype;
+            }
 
 	    p = NULL;
 	    if (coltype == SQLITE_BLOB) {
@@ -1621,7 +1637,7 @@ nomem:
 
 static int
 drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
-	    int *ncolp, char **errp, int nparam, BINDPARM *p)
+	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source)
 {
     DBC *d = (DBC *) s->dbc;
     int rc = SQLITE_OK, keep = sql == NULL;
@@ -1640,6 +1656,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 	*ncolp = 0;
     }
     tres.cellbytes = NULL;
+    tres.celltypes = NULL;
     tres.errmsg = NULL;
     tres.nrow = 0;
     tres.ncol = 0;
@@ -1686,7 +1703,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 	    continue;
 	}
 retrieve:
-	if (sqlite3_bind_parameter_count(tres.stmt) != nparam) {
+	if (sqlite3_bind_parameter_count(tres.stmt) != nparam + (source ? source->has_pk : 0)) {
 	    if (errp) {
 		*errp =
 		    sqlite3_mprintf("%s", "parameter marker count incorrect");
@@ -1696,6 +1713,25 @@ retrieve:
 	    goto tbldone;
 	}
 	s3bind(d, tres.stmt, nparam, p);
+        /* Hidden key parameters follow the application markers. */
+        if (source) {
+            int i, k = nparam;
+            for (i = 0; i < source->ncols; ++i) {
+                size_t j = ((size_t)source->rowp + 1) * source->ncols + i;
+                const char *key;
+                int bytes;
+
+                if (source->dyncols[i].ispk <= 0) continue;
+                key = source->rows[j];
+                bytes = source->cellbytes ? source->cellbytes[j] : 0;
+                if (source->celltypes[j] == SQLITE_INTEGER)
+                    rc = sqlite3_bind_int64(tres.stmt, ++k, strtoll(key, NULL, 10));
+                else
+                    rc = sqlite3_bind_text(tres.stmt, ++k, key, bytes ? bytes : -1,
+                                           SQLITE_TRANSIENT);
+                if (rc != SQLITE_OK) goto tbldone;
+            }
+        }
 	ncol = sqlite3_column_count(tres.stmt);
 	while (1) {
 	    if (s->max_rows && tres.nrow >= s->max_rows) {
@@ -1756,6 +1792,7 @@ tbldone:
     if (tres.resarr) {
 	tres.resarr[0] = (char *) (tres.ndata - 1);
     }
+    if (rc != SQLITE_OK && tres.celltypes) xfree(tres.celltypes);
     if (rc != SQLITE_OK && tres.cellbytes) {
         xfree(tres.cellbytes);
     }
@@ -1779,6 +1816,7 @@ tbldone:
 	return rc;
     }
     s->cellbytes = tres.cellbytes;
+    s->celltypes = tres.celltypes;
     *resp = &tres.resarr[1];
     if (ncolp) {
 	*ncolp = tres.ncol;
@@ -15299,6 +15337,7 @@ freeresult(STMT *s, int clrcols)
     s->row_count0 = 0;
     s->changed_rows = 0;
     freep(&s->cellbytes);
+    freep(&s->celltypes);
     freep(&s->bincache);
     s->bincell = NULL;
     s->binlen = 0;
@@ -20175,6 +20214,30 @@ pos_end(const char *p)
     return !*p || (*p == ';' && !*pos_space(p + 1));
 }
 
+static int
+pos_value(const char **ptr)
+{
+    const char *p = *ptr;
+    if (*p == '?') {
+        ++p;
+    } else if (*p == '\'') {
+        ++p;
+        for (;;) {
+            if (!*p) return 0;
+            if (*p++ == '\'') {
+                if (*p != '\'') break;
+                ++p;
+            }
+        }
+    } else if (!pos_word(&p, "null")) {
+        if (*p == '-' || *p == '+') ++p;
+        if (!isdigit((unsigned char)*p)) return 0;
+        p += strspn(p, "0123456789");
+    }
+    *ptr = p;
+    return 1;
+}
+
 /* Exclude joins, compound queries, views and computed projections. */
 static int
 pos_source(STMT *s, const char *table)
@@ -20194,9 +20257,24 @@ pos_source(STMT *s, const char *table)
     }
     if (!pos_word(&p, "from") || !pos_name(&p, name, sizeof(name)) ||
         strcasecmp(name, table)) return 0;
+    if (pos_word(&p, "where")) {
+        do {
+            size_t n;
+            if (!pos_name(&p, name, sizeof(name))) return 0;
+            n = strspn(p, "=<>!");
+            if (!n || n > 2) return 0;
+            p = pos_space(p + n);
+            if (!pos_value(&p)) return 0;
+        } while (pos_word(&p, "and"));
+    }
     if (pos_word(&p, "order")) {
-        if (!pos_word(&p, "by") || !pos_name(&p, name, sizeof(name))) return 0;
-        if (!pos_word(&p, "asc")) pos_word(&p, "desc");
+        if (!pos_word(&p, "by")) return 0;
+        for (;;) {
+            if (!pos_name(&p, name, sizeof(name))) return 0;
+            if (!pos_word(&p, "asc")) pos_word(&p, "desc");
+            if (*p != ',') break;
+            ++p;
+        }
     }
     return pos_end(p);
 }
@@ -20224,14 +20302,14 @@ pos_table(DBC *d, COL *c)
 }
 
 static SQLRETURN
-pos_sql(STMT *s, char **out)
+pos_sql(STMT *s, char **out, STMT **source)
 {
     DBC *d = (DBC *)s->dbc;
     STMT *r;
-    const char *p = (const char *)s->query, *value = NULL, *key;
-    char table[1024], column[1024], name[sizeof(s->cursorname)], *end;
+    const char *p = (const char *)s->query, *value = NULL;
+    char table[1024], column[1024], name[sizeof(s->cursorname)];
     int update = pos_word(&p, "update"), len = 0, i;
-    sqlite_int64 id;
+    int keys = 0;
     COL *c;
 
     if (!update && !(pos_word(&p, "delete") && pos_word(&p, "from")))
@@ -20241,22 +20319,7 @@ pos_sql(STMT *s, char **out)
         if (!pos_word(&p, "set") || !pos_name(&p, column, sizeof(column)) ||
             *p != '=') return SQL_SUCCESS;
         value = p = pos_space(p + 1);
-        if (*p == '?') {
-            ++p;
-        } else if (*p == '\'') {
-            ++p;
-            for (;;) {
-                if (!*p) return SQL_SUCCESS;
-                if (*p++ == '\'') {
-                    if (*p != '\'') break;
-                    ++p;
-                }
-            }
-        } else if (!pos_word(&p, "null")) {
-            if (*p == '-' || *p == '+') ++p;
-            if (!isdigit((unsigned char)*p)) return SQL_SUCCESS;
-            p += strspn(p, "0123456789");
-        }
+        if (!pos_value(&p)) return SQL_SUCCESS;
         len = (int)(p - value);
     }
     if (!pos_word(&p, "where") || !pos_word(&p, "current") ||
@@ -20278,25 +20341,31 @@ pos_sql(STMT *s, char **out)
         setstat(s, -1, "read-only cursor", "HY092");
         return SQL_ERROR;
     }
-    if (r->curtype != SQL_CURSOR_STATIC || r->has_rowid < 0 ||
-        r->has_pk != 1 || !rowset_target(r, 1) || !pos_source(r, table))
-        goto unsupported;
-    c = &r->dyncols[r->has_rowid];
+    if (r->curtype != SQL_CURSOR_STATIC || !r->celltypes ||
+        !rowset_target(r, 1) || !pos_source(r, table)) goto unsupported;
+    c = r->dyncols;
     if (strcasecmp(c->table, table) || !pos_table(d, c)) goto unsupported;
-    key = r->rows[((size_t)r->rowp + 1) * r->ncols + r->has_rowid];
-    if (!key || !*key) goto unsupported;
-    id = strtoll(key, &end, 10);
-    if (*end) goto unsupported;
+    for (i = 0; i < r->ncols; ++i) {
+        size_t j = ((size_t)r->rowp + 1) * r->ncols + i;
+        if (c[i].ispk <= 0) continue;
+        if (!r->rows[j] || (r->celltypes[j] != SQLITE_INTEGER &&
+                            r->celltypes[j] != SQLITE_TEXT)) goto unsupported;
+    }
     if (update) {
         for (i = 0; i < r->ncols; ++i)
-            if (!strcasecmp(column, r->dyncols[i].column)) break;
-        if (i == r->ncols || i == r->has_rowid) goto unsupported;
-        *out = sqlite3_mprintf("UPDATE \"%w\".\"%w\" SET \"%w\"=%.*s WHERE \"%w\"=%lld",
-                               c->db, c->table, r->dyncols[i].column, len, value, c->column, id);
+            if (!strcasecmp(column, c[i].column)) break;
+        if (i == r->ncols || c[i].ispk > 0) goto unsupported;
+        *out = sqlite3_mprintf("UPDATE \"%w\".\"%w\" SET \"%w\"=%.*s",
+                               c->db, c->table, c[i].column, len, value);
     } else {
-        *out = sqlite3_mprintf("DELETE FROM \"%w\".\"%w\" WHERE \"%w\"=%lld",
-                               c->db, c->table, c->column, id);
+        *out = sqlite3_mprintf("DELETE FROM \"%w\".\"%w\"", c->db, c->table);
     }
+    for (i = 0; *out && i < r->ncols; ++i) {
+        if (c[i].ispk <= 0) continue;
+        *out = sqlite3_mprintf("%z %s \"%w\" COLLATE BINARY=?", *out,
+                               keys++ ? "AND" : "WHERE", c[i].column);
+    }
+    *source = r;
     return *out ? SQL_SUCCESS : nomem(s);
 unsupported:
     setstat(s, -1, "unsupported positioned target or projection", "HYC00");
@@ -20319,6 +20388,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     DBC *d;
     char *errp = NULL;
     int rc, i, ncols = 0, nrows = 0;
+    STMT *source = NULL;
     char *positioned = NULL;
     SQLRETURN ret;
 
@@ -20440,12 +20510,12 @@ execute_set:
     }
 #ifdef FULL_METADATA
     if (!s->s3stmt && !s->isselect) {
-        ret = pos_sql(s, &positioned);
+        ret = pos_sql(s, &positioned, &source);
         if (ret != SQL_SUCCESS) goto cleanup;
     }
 #endif
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
-		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms);
+		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms, source);
     sqlite3_free(positioned);
     positioned = NULL;
     dbtracerc(d, rc, errp);

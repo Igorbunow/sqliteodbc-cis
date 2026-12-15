@@ -717,7 +717,7 @@ Implicit two-statement release remains open.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T205609.320442Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T205609.495546Z.log
 
-## Alpha.44 positioned SQL (Windows x64, pending)
+## Alpha.44 positioned SQL (Windows x64, passed on retest with explicit detach)
 
 Run test_windows_arrays.py --explicit-detach. Require PASS WHERE CURRENT OF
 and PASS quoted identifiers. Check prepared reuse, partial batch, 64-bit
@@ -729,3 +729,21 @@ both positioned SQL cases and ReadOnly passed. The final byte comparison
 failed before the release matrix because the shadow fixture committed
 main.shadow44. Reproduced locally. Retest the same DLL with the fixture
 rolled back, preserving the final file comparison and release matrix.
+
+Retest 78e92af on ada6c67 passed with installed DLL
+862d794fe7b0eaefcfdea61bff6b340de57e478fbfb7b807e3cf382e8a4c8d78.
+Both positioned checks and the final byte comparison passed. All three
+explicit release cases exited zero. Implicit dual release remains open.
+
+2aaab22a551f17f4c6b2d6a87550d9ff9afec20198c8ce08ff7b8b1eda9ee1b6  arrays-20261215T212524.053108Z.log
+da74320d9bdd7763b72fb7e168e19fb18c8ec78b7f1fee121b87085468e7506f  check-20261216-002523-729.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T212524.330392Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T212524.505399Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T212524.682391Z.log
+
+## Alpha.45 composite positioned SQL (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS composite
+CURRENT OF on a filtered WITHOUT ROWID table, preservation of adjacent
+keys and rejection of incomplete keys and key changes. Keep the final
+byte comparison and all three explicit release cases.
