@@ -101,6 +101,7 @@ static struct dl_sqlite3_funcs {
     void (*free_table)(char **p0);
     int (*get_table)(sqlite3 *p0, const char *p1, char ***p2,
 		     int *p3, int *p4, char **p5);
+    int (*get_autocommit)(sqlite3 *);
     void (*progress_handler)(sqlite3 *, int, int (*)(void *), void *);
     int (*key)(sqlite3 *p0, const void *p1, int p2);
     sqlite_int64 (*last_insert_rowid)(sqlite3 *p0);
@@ -172,6 +173,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_free		      dls_funcs.free
 #define sqlite3_free_table	      dls_funcs.free_table
 #define sqlite3_get_table	      dls_funcs.get_table
+#define sqlite3_get_autocommit        dls_funcs.get_autocommit
 #define sqlite3_progress_handler      dls_funcs.progress_handler
 #define sqlite3_key		      dls_funcs.key
 #define sqlite3_last_insert_rowid     dls_funcs.last_insert_rowid
@@ -2066,13 +2068,43 @@ enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED };
 #define op_load(s) __atomic_load_n(&(s)->operation, __ATOMIC_SEQ_CST)
 #endif
 
+/* Both timeout settings use the same elapsed-time clock. */
+static sqlite3_int64
+elapsed_clock_ms(void)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    LARGE_INTEGER ticks, hz;
+
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&ticks);
+    return ticks.QuadPart / hz.QuadPart * 1000 +
+           ticks.QuadPart % hz.QuadPart * 1000 / hz.QuadPart;
+#elif defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (sqlite3_int64) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#else
+    struct timeval tv;
+
+    gettimeofday(&tv, NULL);
+    return (sqlite3_int64) tv.tv_sec * 1000 + tv.tv_usec / 1000;
+#endif
+}
+
 static int
 operation_progress(void *arg)
 {
     STMT *s = (STMT *) arg;
 
-    if (s && op_load(s) == OP_CANCEL) {
+    if (!s) return 0;
+    if (s->timed_out || s->cancel_seen) return 1;
+    if (op_load(s) == OP_CANCEL) {
         s->cancel_seen = 1;
+        return 1;
+    }
+    if (s->deadline && elapsed_clock_ms() >= s->deadline) {
+        s->timed_out = 1;
         return 1;
     }
     return 0;
@@ -2085,6 +2117,9 @@ operation_begin(STMT *s)
 
     if (d && d->sqlite) {
         s->cancel_seen = 0;
+        s->timed_out = 0;
+        s->deadline = s->query_timeout ? elapsed_clock_ms() +
+            (sqlite3_int64) s->query_timeout * 1000 : 0;
         d->active_stmt = s;
         op_swap(s, OP_RUNNING);
         sqlite3_progress_handler(d->sqlite, 1000, operation_progress, s);
@@ -2100,8 +2135,16 @@ operation_end(STMT *s, SQLRETURN result)
         sqlite3_progress_handler(d->sqlite, 0, NULL, NULL);
         d->active_stmt = NULL;
         op_swap(s, result == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
+        /* SQLite can roll back the entire transaction on interrupted DML. */
+        if (result == SQL_ERROR && d->intrans &&
+            (s->cancel_seen || s->timed_out) && sqlite3_get_autocommit(d->sqlite) == 1) {
+            d->intrans = 0;
+        }
         /* A late request cannot turn a completed write into a failure. */
-        if (s->cancel_seen && result == SQL_ERROR) {
+        if (s->timed_out && result == SQL_ERROR) {
+            setstat(s, SQLITE_INTERRUPT, "query timeout expired",
+                    *s->ov3 ? "HYT00" : "S1T00");
+        } else if (s->cancel_seen && result == SQL_ERROR) {
             setstat(s, SQLITE_INTERRUPT, "operation canceled",
                     *s->ov3 ? "HY008" : "S1008");
         }
@@ -2120,7 +2163,7 @@ static int
 busy_handler(void *udata, int count)
 {
     DBC *d = (DBC *) udata;
-    long t1;
+    sqlite3_int64 t1;
     int ret = 0;
 #if !defined(_WIN32) && !defined(_WIN64)
     struct timeval tv;
@@ -2135,21 +2178,9 @@ busy_handler(void *udata, int count)
     if (d->timeout <= 0) {
 	return ret;
     }
-    if (count <= 1) {
-#if defined(_WIN32) || defined(_WIN64)
-	d->t0 = GetTickCount();
-#else
-	gettimeofday(&tv, NULL);
-	d->t0 = tv.tv_sec * 1000 + tv.tv_usec / 1000;
-#endif
-    }
-#if defined(_WIN32) || defined(_WIN64)
-    t1 = GetTickCount();
-#else
-    gettimeofday(&tv, NULL);
-    t1 = tv.tv_sec * 1000 + tv.tv_usec / 1000;
-#endif
-    if (t1 - d->t0 > d->timeout) {
+    t1 = elapsed_clock_ms();
+    if (count == 0) d->t0 = t1;
+    if (t1 - d->t0 >= d->timeout) {
 	goto done;
     }
 #if defined(_WIN32) || defined(_WIN64)
@@ -2226,7 +2257,7 @@ setsqliteopts(sqlite3 *x, DBC *d)
 	}
 	if (rc != SQLITE_OK) {
 	    if (rc != SQLITE_BUSY ||
-		!busy_handler((void *) d, ++count)) {
+		!busy_handler((void *) d, count++)) {
 		return rc;
 	    }
 	    continue;
@@ -8474,22 +8505,12 @@ done:
 static SQLRETURN
 starttran(STMT *s)
 {
-    int ret = SQL_SUCCESS, rc, busy_count = 0;
+    int ret = SQL_SUCCESS, rc;
     char *errp = NULL;
     DBC *d = (DBC *) s->dbc;
 
     if (!d->autocommit && !d->intrans && !d->trans_disable) {
-begin_again:
 	rc = sqlite3_exec(d->sqlite, "BEGIN TRANSACTION", NULL, NULL, &errp);
-	if (rc == SQLITE_BUSY) {
-	    if (busy_handler((void *) d, ++busy_count)) {
-		if (errp) {
-		    sqlite3_free(errp);
-		    errp = NULL;
-		}
-		goto begin_again;
-	    }
-	}
 	dbtracerc(d, rc, errp);
 	if (rc != SQLITE_OK) {
 	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -8517,7 +8538,7 @@ begin_again:
 static SQLRETURN
 endtran(DBC *d, SQLSMALLINT comptype, int force)
 {
-    int ret, busy_count = 0;
+    int ret;
     char *sql, *errp = NULL;
 
     if (!d->sqlite) {
@@ -8536,15 +8557,6 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     doit:
 	ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
 	dbtracerc(d, ret, errp);
-	if (ret == SQLITE_BUSY && busy_count < 10) {
-	    if (busy_handler((void *) d, ++busy_count)) {
-		if (errp) {
-		    sqlite3_free(errp);
-		    errp = NULL;
-		}
-		goto doit;
-	    }
-	}
 	if (ret != SQLITE_OK) {
 	    setstatd(d, ret, "%s", (*d->ov3) ? "HY000" : "S1000",
 		     errp ? errp : "transaction failed");
@@ -9544,7 +9556,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     }
     switch (attr) {
     case SQL_QUERY_TIMEOUT:
-	*uval = 0;
+	*uval = s->query_timeout;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_ATTR_NOSCAN:
@@ -9718,6 +9730,18 @@ SQLGetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 #endif
 
 static SQLRETURN
+set_query_timeout(STMT *s, SQLULEN seconds)
+{
+    s->query_timeout = (SQLUINTEGER) seconds;
+    if (s->query_timeout != seconds) {
+        s->query_timeout = (SQLUINTEGER) -1;
+        setstat(s, -1, "query timeout adjusted", "01S02");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
 drvsetstmtnoscan(STMT *s, SQLULEN value)
 {
     if (value != SQL_NOSCAN_OFF && value != SQL_NOSCAN_ON) {
@@ -9792,7 +9816,7 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #endif
     case SQL_ATTR_QUERY_TIMEOUT:
-	return SQL_SUCCESS;
+        return set_query_timeout(s, (SQLULEN) val);
     case SQL_ATTR_RETRIEVE_DATA:
 	if (val != (SQLPOINTER) SQL_RD_ON &&
 	    val != (SQLPOINTER) SQL_RD_OFF) {
@@ -9955,7 +9979,7 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 
     switch (opt) {
     case SQL_QUERY_TIMEOUT:
-	*ret = 0;
+	*ret = s->query_timeout;
 	return SQL_SUCCESS;
     case SQL_NOSCAN:
 	*ret = s->noscan;
@@ -10073,7 +10097,7 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	}
 	return SQL_SUCCESS;
     case SQL_QUERY_TIMEOUT:
-	return SQL_SUCCESS;
+        return set_query_timeout(s, value);
     case SQL_RETRIEVE_DATA:
 	if (param != SQL_RD_ON && param != SQL_RD_OFF) {
     e01s02:
@@ -19216,7 +19240,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     STMT *s;
     DBC *d;
     char *errp = NULL;
-    int rc, i, ncols = 0, nrows = 0, busy_count;
+    int rc, i, ncols = 0, nrows = 0;
     SQLRETURN ret;
 
     if (stmt == SQL_NULL_HSTMT) {
@@ -19268,7 +19292,6 @@ unbound:
     if (ret != SQL_SUCCESS) {
 	goto cleanup;
     }
-    busy_count = 0;
 again:
     s3stmt_end(s);
     if (initial) {
@@ -19311,29 +19334,7 @@ again:
     rc = drvgettable(s, s->s3stmt ? NULL : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms);
     dbtracerc(d, rc, errp);
-    if (rc == SQLITE_BUSY) {
-	if (busy_handler((void *) d, ++busy_count)) {
-	    if (errp) {
-		sqlite3_free(errp);
-		errp = NULL;
-	    }
-	    for (i = 0; i < s->nparams; i++) {
-		BINDPARM *p = &s->bindparms[i];
-
-		if (p->param == p->parbuf) {
-		    p->param = NULL;
-		}
-		freep(&p->parbuf);
-		if (!p->lenp || (*p->lenp > SQL_LEN_DATA_AT_EXEC_OFFSET &&
-				 *p->lenp != SQL_DATA_AT_EXEC)) {
-		    p->param = p->param0;
-		}
-		p->lenp = p->lenp0;
-	    }
-	    s->nrows = 0;
-	    goto again;
-	}
-    }
+    /* SQLite already waited in busy_handler. Never replay a statement here. */
     if (rc != SQLITE_OK) {
 	setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
 		errp ? errp : "unknown error", rc);
@@ -22068,6 +22069,7 @@ static struct {
     DLS_ENT(free, free),
     DLS_ENT(free_table, dls_void),
     DLS_ENT(get_table, dls_error),
+    DLS_ENT(get_autocommit, dls_error),
     DLS_ENT(progress_handler, dls_void),
     DLS_ENT(key, dls_error),
     DLS_ENT(last_insert_rowid, dls_0LL),

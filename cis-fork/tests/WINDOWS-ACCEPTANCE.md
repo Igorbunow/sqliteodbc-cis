@@ -299,7 +299,7 @@ expression index refusal. OrCAD application filtering is a separate test.
 Log unicode-20261215T133725.792964Z.log SHA-256
 ba4b13d624bb0c45df6a15a703e687082a7c6762c9371ecf51a1461be07cae36.
 
-## Alpha.19 SQLCancel (Windows x64, pending)
+## Alpha.19 SQLCancel (Windows x64, passed)
 
 Run test_windows_cancel.py alongside test_windows_odbc.py and
 test_windows_trace.py using the matching installer and manifest. Expect
@@ -319,3 +319,10 @@ The install log install-20261215-191823-400.log has SHA-256
 bf496c00a280dd14f6dadc8bd3bec3b804ad3c743a39db2f51a6298a3023c848.
 The test log cancel-20261215T161844.258315Z.log has SHA-256
 49e91c7d376a3f28ac74e0ff46bbc0ac3d95e1979bb99d8a1c11b03d31bafd94.
+
+## Alpha.20 statement timeout (Windows x64, pending)
+
+Run test_windows_timeout.py and test_windows_cancel.py with the same
+installed DLL. Check independent statement settings, direct and prepared
+execution, StepAPI fetch, both timeout orderings, single lock wait,
+reuse, fixture integrity and HY008 cancellation regression.

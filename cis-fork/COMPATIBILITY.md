@@ -48,8 +48,17 @@ integration/acceptance target, not the definition of the driver's semantics.
   consistent with reported SQL types. [SQLNativeSql](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlnativesql-function)
   translates without execution. NOSCAN remains an application attribute.
   Add independent compatibility options only for demonstrated client needs.
-  Query timeout needs a working deadline and cancellation tests before a
-  DSN default. The bundled engine has no supported password codec.
+  Alpha.20 supports statement Query Timeout in seconds (zero disables it),
+  including the legacy statement options. Each prepare, execute, direct
+  execution or fetch call starts a fresh budget. Application think time
+  between fetches is excluded. The maximum is 4294967295 seconds (01S02
+  on adjustment). SQLite checks progress every 1000 VM instructions and
+  during lock waits. Long callbacks or I/O can delay interruption. An
+  observed query deadline reports HYT00 (S1T00 for ODBC 2), cancellation
+  reports HY008. Lock Timeout in ms limits each SQLite busy sequence and
+  retains the database-locked diagnostic when it wins. After interrupted
+  DML the driver checks whether SQLite rolled back the transaction.
+  The bundled engine has no supported password codec.
 
 ## Current Windows configuration inventory
 
