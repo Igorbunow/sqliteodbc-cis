@@ -18817,6 +18817,7 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
 {
     STMT tmp;
     int i, old = s->rowprs, end = old >= s->nrows;
+    int was_empty = s->nrows == 0;
     sqlite_int64 first = 0;
 
     if (dynamic_stage(s, &tmp) != SQL_SUCCESS) return SQL_ERROR;
@@ -18849,9 +18850,10 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
             (i == s->nrows || dynamic_value(s, i) != first)) --*offset;
         s->rowp = s->rowprs = i;
     } else {
-        s->rowp = s->rowprs = end ? s->nrows : -1;
+        s->rowp = s->rowprs = end && !(was_empty && orient == SQL_FETCH_NEXT) ? s->nrows : -1;
     }
-    if (orient != SQL_FETCH_NEXT) s->dynamic_anchor = 0;
+    if (orient != SQL_FETCH_NEXT && !(end && orient == SQL_FETCH_RELATIVE && !*offset))
+        s->dynamic_anchor = 0;
     return SQL_SUCCESS;
 }
 #endif
@@ -19016,6 +19018,14 @@ before_start:
                 return SQL_NO_DATA;
             } else if (offset > s->nrows) {
 after_end:
+#ifdef FULL_METADATA
+                /* A scroll past the end consumes the current range. Preserve
+                 * the boundary by key so later inserts remain visible. */
+                if (s->dynamic_order && !s->dynamic_anchor && s->nrows > 0) {
+                    s->dynamic_key = dynamic_value(s, s->nrows - 1);
+                    s->dynamic_anchor = 1;
+                }
+#endif
                 s->rowp = s->rowprs = s->nrows;
                 return SQL_NO_DATA;
             } else {

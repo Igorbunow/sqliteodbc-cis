@@ -682,3 +682,11 @@ fetch rebuilds membership. Both key orders are supported.
 
 Each check materializes one additional result. As for bookmark writes,
 the check does not lock out other connections between reading and writing.
+
+## Alpha.63 dynamic end and resume
+
+Scrolling past the end by absolute, relative or bookmark offset records
+the last visible key in query order. NEXT can then see later insertions
+past that key. RELATIVE 0 at the end preserves this boundary even after
+the key is deleted. With no prior key, NEXT can read the first rows
+inserted into an empty result. Scroll back to see earlier insertions.
