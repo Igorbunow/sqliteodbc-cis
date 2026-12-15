@@ -6766,35 +6766,35 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     CISREC r;
     int count = desc_count(d), attr = 0;
     d->msg[0] = 0;
-#define OUT(T,x) do { if (v) *(T *)v = (x); return SQL_SUCCESS; } while (0)
+#define CIS_DESC_OUT(T,x) do { if (v) *(T *)v = (x); return SQL_SUCCESS; } while (0)
     if (field == SQL_DESC_ALLOC_TYPE && !write)
-        OUT(SQLSMALLINT, d->user ? SQL_DESC_ALLOC_USER : SQL_DESC_ALLOC_AUTO);
-    if (field == SQL_DESC_COUNT && !write) OUT(SQLSMALLINT, count);
+        CIS_DESC_OUT(SQLSMALLINT, d->user ? SQL_DESC_ALLOC_USER : SQL_DESC_ALLOC_AUTO);
+    if (field == SQL_DESC_COUNT && !write) CIS_DESC_OUT(SQLSMALLINT, count);
     if (s) {
         int param = d->kind & 1;
         if (field == SQL_DESC_ARRAY_STATUS_PTR) {
             SQLUSMALLINT **p = d->kind == 0 ? &s->row_oper :
                 d->kind == 1 ? &s->parm_oper : param ? &s->parm_status : &s->row_status;
-            if (!write) OUT(SQLPOINTER, *p);
+            if (!write) CIS_DESC_OUT(SQLPOINTER, *p);
             *p = v;
             return SQL_SUCCESS;
         }
         if (d->kind >= 2 && field == SQL_DESC_ROWS_PROCESSED_PTR) {
             SQLULEN **p = param ? &s->parm_proc : &s->row_count;
-            if (!write) OUT(SQLPOINTER, *p);
+            if (!write) CIS_DESC_OUT(SQLPOINTER, *p);
             *p = v;
             return SQL_SUCCESS;
         }
         if (d->kind < 2) {
             if (field == SQL_DESC_ARRAY_SIZE) {
-                if (!write) OUT(SQLULEN, param ? s->paramset_size : s->rowset_size);
+                if (!write) CIS_DESC_OUT(SQLULEN, param ? s->paramset_size : s->rowset_size);
                 if (num < 1 || num > INT_MAX) return desc_error(d,"HY024","invalid array size");
                 attr = param ? SQL_ATTR_PARAMSET_SIZE : SQL_ATTR_ROW_ARRAY_SIZE;
             } else if (field == SQL_DESC_BIND_TYPE) {
-                if (!write) OUT(SQLULEN, param ? s->parm_bind_type : s->bind_type);
+                if (!write) CIS_DESC_OUT(SQLULEN, param ? s->parm_bind_type : s->bind_type);
                 attr = param ? SQL_ATTR_PARAM_BIND_TYPE : SQL_ATTR_ROW_BIND_TYPE;
             } else if (field == SQL_DESC_BIND_OFFSET_PTR) {
-                if (!write) OUT(SQLPOINTER, param ? s->parm_bind_offs : s->bind_offs);
+                if (!write) CIS_DESC_OUT(SQLPOINTER, param ? s->parm_bind_offs : s->bind_offs);
                 attr = param ? SQL_ATTR_PARAM_BIND_OFFSET_PTR : SQL_ATTR_ROW_BIND_OFFSET_PTR;
             }
             if (attr) return drvsetstmtattr(s, attr, v, 0);
@@ -6814,7 +6814,10 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         switch (field) {
         case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: r.type = num; r.data = NULL; break;
         case SQL_DESC_DATA_PTR: r.data = v; break;
-        case SQL_DESC_OCTET_LENGTH_PTR: case SQL_DESC_INDICATOR_PTR: r.ind = v; break;
+        case SQL_DESC_OCTET_LENGTH_PTR: case SQL_DESC_INDICATOR_PTR:
+            if (v && r.ind && r.ind != v)
+                return desc_error(d,"HYC00","clear combined indicator before replacement");
+            r.ind = v; break;
         case SQL_DESC_OCTET_LENGTH:
             if (num < 0 || num > INT_MAX) return desc_error(d,"HY090","invalid length");
             r.bytes = num; break;
@@ -6827,14 +6830,14 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     }
     r = desc_read(d,n-1);
     switch (field) {
-    case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: OUT(SQLSMALLINT,r.type);
-    case SQL_DESC_DATA_PTR: OUT(SQLPOINTER,r.data);
-    case SQL_DESC_INDICATOR_PTR: case SQL_DESC_OCTET_LENGTH_PTR: OUT(SQLPOINTER,r.ind);
-    case SQL_DESC_LENGTH: OUT(SQLULEN,r.size);
-    case SQL_DESC_OCTET_LENGTH: OUT(SQLLEN,r.bytes);
-    case SQL_DESC_PRECISION: OUT(SQLSMALLINT,r.prec);
-    case SQL_DESC_SCALE: OUT(SQLSMALLINT,r.scale);
-    case SQL_DESC_NULLABLE: OUT(SQLSMALLINT,r.nullable);
+    case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: CIS_DESC_OUT(SQLSMALLINT,r.type);
+    case SQL_DESC_DATA_PTR: CIS_DESC_OUT(SQLPOINTER,r.data);
+    case SQL_DESC_INDICATOR_PTR: case SQL_DESC_OCTET_LENGTH_PTR: CIS_DESC_OUT(SQLPOINTER,r.ind);
+    case SQL_DESC_LENGTH: CIS_DESC_OUT(SQLULEN,r.size);
+    case SQL_DESC_OCTET_LENGTH: CIS_DESC_OUT(SQLLEN,r.bytes);
+    case SQL_DESC_PRECISION: CIS_DESC_OUT(SQLSMALLINT,r.prec);
+    case SQL_DESC_SCALE: CIS_DESC_OUT(SQLSMALLINT,r.scale);
+    case SQL_DESC_NULLABLE: CIS_DESC_OUT(SQLSMALLINT,r.nullable);
     case SQL_DESC_NAME: {
         SQLSMALLINT len = 0;
         SQLRETURN rc;
@@ -6846,7 +6849,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     }
     default: return desc_error(d,"HY091","unsupported descriptor field");
     }
-#undef OUT
+#undef CIS_DESC_OUT
 }
 
 static SQLRETURN
