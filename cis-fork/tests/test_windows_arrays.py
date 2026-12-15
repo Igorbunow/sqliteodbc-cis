@@ -344,20 +344,24 @@ def bound_text(api, dbc, legacy):
             print('PASS bound text', legacy, ctype, '5 executions')
 
 
-def embedded_reads(api, dbc, step, legacy):
+def embedded_reads(api, dbc, step, legacy, odd=False):
     # Force result-array growth and check an ordinary column after every value.
     eight = '(VALUES(1),(2),(3),(4),(5),(6),(7),(8))'
     value = '\0Ж\0\0A\0' if not legacy else '\0B\0\0A\0'
     payload = value.encode('utf-8').hex()
     sql = f"SELECT CAST(X'{payload}' AS TEXT), 'ok' FROM {eight} a CROSS JOIN {eight} b"
     for ctype, codec, unit in [(1, 'utf-8', 1), (-8, 'utf-16-le', 2)]:
+        if odd and unit != 2:
+            continue
         expected = value.encode(codec)
         with api.handle(3, dbc) as stmt:
             api.exec(stmt, sql)
             for row in range(64):
                 api.ok(api.fetch(stmt), 3, stmt, 'Embedded fetch')
                 size = 2 if row % 2 else 32
-                capacity = size + unit
+                if odd:
+                    size = (2, 4, 6, 32)[row % 4]
+                capacity = size + unit + int(odd)
                 for offset in range(0, len(expected), size):
                     buf = C.create_string_buffer(b'\xa5' * (capacity + 8), capacity + 8)
                     indicator = L(-999)
@@ -370,12 +374,14 @@ def embedded_reads(api, dbc, step, legacy):
                         require(any(d[0] == '01004' for d in api.diagnostics(3, stmt)), detail)
                     require(buf.raw.startswith(part + b'\0' * unit), detail)
                     require(buf.raw[capacity:] == b'\xa5' * 8, detail)
+                    if odd:
+                        require(buf.raw[capacity - 1] == 0xa5, "Partial WCHAR overwritten " + detail)
                 require(api.get(stmt, 1, ctype, buf, capacity, C.byref(indicator)) == 100,
                         'Expected end of embedded text')
                 api.ok(api.get(stmt, 2, 1, buf, capacity, C.byref(indicator)), 3, stmt, 'Next column')
                 require(indicator.value == 2 and buf.value == b'ok', 'Adjacent column changed')
             require(api.fetch(stmt) == 100, 'Unexpected extra row')
-        print('PASS embedded read', step, legacy, ctype, '64 rows')
+        print("PASS odd WCHAR" if odd else "PASS embedded read", step, legacy, ctype, '64 rows')
 
 
 def checks(reg, key, api, dbc, name):
@@ -385,6 +391,8 @@ def checks(reg, key, api, dbc, name):
         api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "Connect")
         try:
             embedded_reads(api, dbc, step, legacy)
+            if not legacy:
+                embedded_reads(api, dbc, step, legacy, odd=True)
             if not step:
                 bound_text(api, dbc, legacy)
         finally:
@@ -427,9 +435,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.31')
+                print('PASS alpha.32')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.31')
+                print('FAIL alpha.32')
                 raise SystemExit(1)
-    print('PASS alpha.31')
+    print('PASS alpha.32')

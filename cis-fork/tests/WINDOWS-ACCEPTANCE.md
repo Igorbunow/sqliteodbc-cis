@@ -467,9 +467,21 @@ Log SHA-256 values
 b7382be741ee4c67ba19c6929084cc9387440211a20ba90effff9bd8169d8d37  arrays-20261215T180758.633283Z.log
 b462657213ce1a983ee5c891df3d57c2b33f721c13d3e0d3af843193a815ceda  install-20261215-210747-880.log
 
-## Alpha.31 directly bound text (Windows x64, pending)
+## Alpha.31 directly bound text (Windows x64, passed)
 
-Run test_windows_arrays.py. Expect four bound text groups of five
-executions each. Check explicit byte count, SQL_NTS, empty, SQL NULL
-and reuse through typeof and hex. The legacy narrow fixture uses ASCII
-and NUL for code-page portability. Repeat alpha.30 on the same DLL.
+Local fd54f8d0e7c5b22c0b5509a4a89a1abdad633d55 passed with installed DLL
+11a942edd9319b44e57c06020bacaf34cd2abaf73b22ce805c140f1be7c9ce46.
+All four bound text groups passed five executions each. Eight embedded
+read groups passed 64 rows each. Previous parameter regressions passed.
+
+Log SHA-256 values
+
+09653d0dfe693c48d5f996a63280c8c33e1373e947f6cd4c1c75861bb94f587f  arrays-20261215T181317.898790Z.log
+7445f8b8c77927852915ae313b0cc1c0b953531bab39a1427e0c75051abf1691  install-20261215-211305-759.log
+
+## Alpha.32 odd WCHAR buffer lengths (Windows x64, pending)
+
+Run test_windows_arrays.py. Expect two odd WCHAR groups with StepAPI
+off and on, 64 rows each. Check 5, 7, 9 and 35 byte capacities, the
+unused byte, buffer guards, terminators, remaining lengths, diagnostics
+and exact data. Repeat alpha.31 on the same DLL.

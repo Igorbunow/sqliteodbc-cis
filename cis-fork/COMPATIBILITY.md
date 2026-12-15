@@ -255,3 +255,10 @@ SQLBindParameter preserves embedded and trailing U+0000 with an explicit
 source byte count when converting SQL_C_WCHAR or Windows code-page
 SQL_C_CHAR to UTF-8. SQL_NTS still stops at the first NUL. A zero
 length stores empty text and SQL_NULL_DATA stores SQL NULL.
+
+## Alpha.32 wide result buffers
+
+When retrieving SQL_C_WCHAR text, only whole SQLWCHAR units count
+toward capacity, including the terminator. On Windows a five-byte
+buffer holds one UTF-16 code unit and a terminator. The spare byte
+is untouched. SQLGetData advances by the payload bytes actually copied.

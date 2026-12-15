@@ -14903,6 +14903,10 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         setstat(s, -1, "invalid length", "HY090");
         return SQL_ERROR;
     }
+    /* Keep payload, terminator and continuation offset on whole units. */
+    if (type == SQL_C_WCHAR && len > 0) {
+        len -= len % sizeof(SQLWCHAR);
+    }
 #endif
     data = s->rows + s->ncols + (s->rowp * s->ncols) + col;
     if (!val) {
