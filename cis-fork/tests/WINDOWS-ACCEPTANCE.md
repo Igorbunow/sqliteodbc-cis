@@ -77,7 +77,35 @@ collation and LIKE are not provided by this release.
    Do not publish raw OrCAD traces or paths from actual component databases.
 
 
-## Alpha.15 Tracefile (Windows acceptance pending)
+## Alpha.15 Tracefile
+
+### Targeted Windows acceptance passed on 2026-12-15
+
+Local Win64 build `0.2.0-alpha.15.test.local.fa523d0` used bundled SQLite
+3.55.0 and source `fa523d060176d6adfe96aff5404006e05fca8f90`.
+The installer and test logs both recorded installed DLL SHA-256
+`a14c5a3da228ec4767333e5d5470bc08a4d6099816be2b82c9889b9b7316d760`,
+matching the package manifest.
+
+- Tracing was off by default. SQLConnect and SQLDriverConnect (ANSI
+  and wide) passed with a manual DSN trace path, an ignored connection
+  string override where applicable, and a reused connection handle.
+  Queries succeeded with an inaccessible destination.
+- Cancel preserved the DSN profile. Saving the path produced a trace of
+  the synthetic query. Clearing the path stopped writes on reconnect.
+  The temporary database matched its baseline and the test reported
+  `PASS alpha.15`.
+- The operator confirmed the visual checks. Message text, the displayed
+  path on reopen and the copied summary are supported by that observation.
+
+Evidence from `tests/alpha15-fa523d0/logs/` on the acceptance share:
+
+- `install-20261215-141453-653.log`, SHA-256
+  `7205196ec4dd01f6b035c659ccf2fdabbb6fe18ad28983ebcf93a07871630eda`.
+- `trace-20261215T111518.100889Z.log`, SHA-256
+  `518c9986c1f9b4bec016a4b1bc8481a7aa53e5ce73070bf8c159f22ddd6d81de`.
+
+### Test procedure
 
 Run `py -3-64 test_windows_trace.py` from the candidate test directory
 with `test_windows_odbc.py` alongside it and the matching manifest under
