@@ -503,3 +503,14 @@ execution for subsequent statements. SQL_SENSITIVE remains unsupported.
 Remaining limits include dynamic and keyset cursors, live refresh of
 static snapshots, and implicit release of a descriptor shared by two
 statements through the Windows Driver Manager. Use explicit detach.
+
+## Alpha.49 statement length limits
+
+SQL_ATTR_MAX_LENGTH and legacy SQL_MAX_LENGTH share a per-statement
+SQLULEN. Set it before fetching. Zero (default) disables the cap.
+For text retrieval the driver limits UTF-8 source bytes to a complete
+character boundary before conversion. SQL_C_BINARY retrieval of BLOBs
+limits decoded bytes. Lengths describe the resulting C payload.
+A smaller client buffer can still produce 01004 and SQLGetData chunks.
+The cap does not reduce snapshot memory, alter keys or constrain numeric
+conversions. It is not a general limit on all type conversions.

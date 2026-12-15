@@ -10923,7 +10923,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
-	*((SQLULEN *) uval) = 1000000000;
+	*((SQLULEN *) uval) = s->max_length;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_METADATA_ID
@@ -11255,9 +11255,7 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	s->max_rows = uval;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
-	if (val != (SQLPOINTER) 1000000000) {
-	    goto e01s02;
-	}
+        s->max_length = uval;
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
@@ -11360,7 +11358,7 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	*(SQLULEN *)param = s->max_rows;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
-	*(SQLULEN *)param = 1000000000;
+	*(SQLULEN *)param = s->max_length;
 	return SQL_SUCCESS;
     }
     return drvunimplstmt(stmt);
@@ -11461,9 +11459,7 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
 	s->max_rows = value;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_LENGTH:
-	if (param != 1000000000) {
-	    goto e01s02;
-	}
+        s->max_length = value;
 	return SQL_SUCCESS;
     }
     return drvunimplstmt(stmt);
@@ -13579,7 +13575,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*((SQLINTEGER *) val) = 0;
 	*buflen = sizeof (SQLINTEGER);
     case SQL_ATTR_MAX_LENGTH:
-	*((SQLINTEGER *) val) = 1000000000;
+	*((SQLINTEGER *) val) = 0;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_CURSOR_TYPE:
@@ -13887,7 +13883,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	break;
     case SQL_ROWSET_SIZE:
     case SQL_MAX_LENGTH:
-	*((SQLINTEGER *) param) = 1000000000;
+	*((SQLINTEGER *) param) = 0;
 	break;
     case SQL_CURSOR_TYPE:
 	*((SQLINTEGER *) param) = d->curtype;
@@ -14916,6 +14912,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->longnames = d->longnames;
     s->retr_data = SQL_RD_ON;
     s->max_rows = 0;
+    s->max_length = 0;
     s->bind_type = SQL_BIND_BY_COLUMN;
     s->bind_offs = NULL;
     s->paramset_size = 1;
@@ -15826,6 +15823,9 @@ converr:
 		}
 		bin = s->bincache;
 	    }
+            if (s->max_length && (SQLULEN) dlen > s->max_length) {
+                dlen = (int) s->max_length;
+            }
 	    if (partial && len && s->bindcols) {
 		if (s->bindcols[col].offs >= dlen) {
 		    *lenp = 0;
@@ -15888,6 +15888,21 @@ converr:
             if (!dlen) {
                 dlen = strlen(*data);
             }
+            /* Limit the source once per value before conversion and chunking. */
+            if (s->max_length && (SQLULEN) dlen > s->max_length && s->cols) {
+                switch (s->cols[col].type) {
+                case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+#ifdef SQL_WCHAR
+                case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+#endif
+                case SQL_BINARY: case SQL_VARBINARY: case SQL_LONGVARBINARY:
+                    dlen = (int) s->max_length;
+                    while (dlen && ((*data)[dlen] & 0xc0) == 0x80) {
+                        --dlen;
+                    }
+                    break;
+                }
+            }
 
 #if (defined(_WIN32) || defined(_WIN64)) && defined(WINTERFACE)
 	    /* MS Access hack part 2 (reserved error -7748) */
@@ -15917,7 +15932,18 @@ converr:
 		break;
 	    }
 	    if (type == SQL_C_WCHAR) {
-                ucdata = result_wide_text(cdata, &dlen);
+                /* The wide converter reads NUL-delimited spans. Terminate
+                 * a capped prefix without modifying the cursor snapshot. */
+                if (cdata[dlen]) {
+                    SQLCHAR *prefix = xmalloc(dlen + 1);
+                    if (!prefix) return nomem(s);
+                    memcpy(prefix, cdata, dlen);
+                    prefix[dlen] = 0;
+                    ucdata = result_wide_text(prefix, &dlen);
+                    xfree(prefix);
+                } else {
+                    ucdata = result_wide_text(cdata, &dlen);
+                }
 		if (!ucdata) {
 		    return nomem(s);
 		}

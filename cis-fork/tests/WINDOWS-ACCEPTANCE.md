@@ -799,9 +799,22 @@ c7edf8a00a3b10eac80a151b0cb85a870cf6fae96ec485670ee217805bd605fe  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215118.107063Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215118.286454Z.log
 
-## Alpha.48 cursor state (Windows x64, pending)
+## Alpha.48 cursor state (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS cursor row
-numbers, legacy widths and insensitive snapshot for StepAPI 0 and 1
-directly through the DLL. Check SQL_ATTR_ROW_NUMBER after SQLSetPos
-through the Driver Manager. Keep all alpha.47 regressions.
+Source 2da4cea23a5a425e385433dfd36e40f5c55e5814. Installed and tested DLL
+fe9f63f214252cc941b40766e316b15b6fda7d012fe31e2ef26fff5c117aa1fa.
+Cursor positions, option widths and insensitive snapshots passed for
+both StepAPI settings. All three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+0a1b0e4f75343e2b8978ea4d6ac588def193b00840fa6465d4d14515d81fb642  arrays-20261215T215833.790278Z.log
+61eeeb5cc769e73787941a3a0913303cc2d1c28078be8cfb25d2623ff41bb201  check-20261216-005833-429.log
+4de94d0d5c12594bb63f358778f7529da6a2001bb6853fb1380c09278dc46cb2  install-20261216-005822-518.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T215834.088031Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215834.274619Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215834.454869Z.log
+
+## Alpha.49 maximum length (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS maximum length
+for StepAPI 0 and 1 through the DLL and the alpha.48 regressions.

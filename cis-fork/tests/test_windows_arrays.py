@@ -945,10 +945,40 @@ def cursor_state(api, dbc, dll, step):
         limit = (1 << 32) + 17
         api.ok(setopt(st, 1, limit), 3, st, 'Legacy max rows')
         read(1, limit)
-        for opt, expected in ((1, limit), (3, 1000000000), (9, 1)):
+        for opt, expected in ((1, limit), (3, 0), (9, 1)):
             out = UL(-1)
             api.ok(option(st, opt, C.byref(out)), 3, st, 'Legacy option width')
             require(out.value == expected, f'Legacy option {opt} truncated')
+        api.ok(setopt(st, 3, limit), 3, st, 'Legacy max length')
+        read(3, limit)
+        api.ok(put(st, 3, 0, 0), 3, st, 'Reset length')
+        read(3, 0)
+
+    for cap in (3, 0):
+        with api.handle(3, dbc) as st:
+            require(put(st, 3, cap, 0) == 0, 'Set maximum length')
+            read(3, cap)
+            buf, size = C.create_string_buffer(16), L()
+            api.ok(api.bind(st, 1, 1, buf, 16, C.byref(size)), 3, st, 'Bind limited text')
+            api.exec(st, "SELECT 'abcdef', x'4100424344', 'abcdef', 123456, NULL, char(1040,1041,1042)")
+            require(api.fetch(st) == 0, 'Length cap must not report truncation')
+            expected = b'abcdef'[:cap or None]
+            require(buf.value == expected and size.value == len(expected), 'Bound length')
+            require(api.get(st, 2, -2, buf, 16, C.byref(size)) == 0, 'Limited binary')
+            require(buf.raw[:size.value] == b'A\x00BCD'[:cap or None], 'Binary bytes')
+            require(api.get(st, 3, 1, buf, 3, C.byref(size)) == 1, 'Short buffer warning')
+            require(buf.value == b'ab' and size.value == len(expected), 'First chunk')
+            require(api.get(st, 3, 1, buf, 16, C.byref(size)) == 0, 'Read remainder')
+            require(buf.value == expected[2:] and size.value == len(expected)-2, 'Last chunk')
+            require(api.get(st, 3, 1, buf, 16, C.byref(size)) == 100, 'No hidden tail')
+            num = I()
+            require(api.get(st, 4, 4, C.byref(num), 4, C.byref(size)) == 0 and
+                    num.value == 123456, 'Integer was changed')
+            require(api.get(st, 5, 1, buf, 16, C.byref(size)) == 0 and size.value == -1, 'NULL')
+            require(api.get(st, 6, -8, buf, 16, C.byref(size)) == 0, 'Wide text')
+            wide = ('А' if cap else 'АБВ').encode('utf-16-le')
+            require(buf.raw[:size.value] == wide, 'Cut UTF-8 sequence or wrong wide length')
+    print('PASS maximum length, StepAPI', step)
 
     for kind in (0, 3):
         with api.handle(3, dbc) as st:
@@ -1574,7 +1604,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.48 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.49 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1582,11 +1612,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.48')
+                print('PASS alpha.49')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.48")
+                print("FAIL release check" if matrix or case else "FAIL alpha.49")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.48')
+    print('PASS alpha.49')

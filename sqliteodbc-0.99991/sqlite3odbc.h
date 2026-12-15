@@ -321,6 +321,7 @@ typedef struct stmt {
     SQLULEN paramset_count;	/**< Internal for paramset */
     SQLUINTEGER paramset_nrows;	/**< Row count for paramset handling */
     SQLULEN max_rows;		/**< SQL_ATTR_MAX_ROWS */
+    SQLULEN max_length;         /**< SQL_ATTR_MAX_LENGTH, zero means unlimited */
     SQLULEN bind_type;		/**< SQL_ATTR_ROW_BIND_TYPE */
     SQLULEN *bind_offs;		/**< SQL_ATTR_ROW_BIND_OFFSET_PTR */
     /* Dummies to make ADO happy */
