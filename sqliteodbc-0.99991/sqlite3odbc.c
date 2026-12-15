@@ -6107,6 +6107,11 @@ setupparbuf(STMT *s, BINDPARM *p)
 	    p->param = NULL;
 	}
     }
+    /* SQLParamData returns the original token. Identify the active set
+     * separately on every request, including after skipped positions. */
+    if (s->parm_proc) {
+        *s->parm_proc = s->paramset_count + 1;
+    }
     return SQL_NEED_DATA;
 }
 

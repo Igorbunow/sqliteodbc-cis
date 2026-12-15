@@ -367,8 +367,21 @@ Log SHA-256 values
 1e02c9006fa04f99aa75b0c382b6abd2e029414cb698fac604eea2691c06117f  install-20261215-195419-527.log
 9f953fdfb80b3490f1267ee899c97eed2514b5d7c53dbc772b8824ed13de71f4  timeout-20261215T165455.523298Z.log
 
-## Alpha.23 parameter binding offsets (Windows x64, pending)
+## Alpha.23 parameter binding offsets (Windows x64, passed)
 
-Run test_windows_arrays.py to repeat alpha.22 and check data and NULL
-indicators at two nonzero offsets, zero and after clearing the pointer
-without rebinding. Verify both binding layouts and rollback.
+Local 598038ada86a3db10fc913fff306351a6ed1304a passed with installed DLL
+9636674073c177cc5abaee6e9fcf17600fe64ac151a8c22658869bfa596ccc3a.
+Column-wise results were 5,NULL and 9,10. Row-wise results were 3,NULL
+and 5,6. Both zero and cleared offsets returned 1,2 in both layouts.
+The alpha.22 status, reuse and rollback regressions also passed.
+
+Log SHA-256 values
+
+4678766b832865cf485503ae0ef57a53399a1bbfcade1b8fdbd70e4c810979bc  arrays-20261215T170314.883738Z.log
+a716460fc1d8d44f989133aad00ffbdae711d9106cc104294df5a349b4647334  install-20261215-200300-095.log
+
+## Alpha.24 deferred parameter arrays (Windows x64, pending)
+
+Run test_windows_arrays.py for both layouts. Verify the requested set,
+stable token, skipped positions, duplicate failure, mixed immediate and
+deferred reuse, exact data, rollback and alpha.23 regressions.

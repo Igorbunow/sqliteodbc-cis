@@ -192,3 +192,10 @@ Changing the pointed-to value requires no rebinding. Column-wise binding
 uses the value width and SQLLEN width independently. Row-wise binding
 uses the same record stride for both. The offset leaves the operation,
 status and processed arrays and SQLParamData tokens unchanged.
+
+## Alpha.24 deferred parameter arrays
+
+On SQL_NEED_DATA, SQL_ATTR_PARAMS_PROCESSED_PTR identifies the current
+one-based parameter set, including skipped positions in the numbering.
+SQLParamData returns the original parameter token. Use both values to
+select the input for SQLPutData. See [ODBC parameter arrays](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/using-arrays-of-parameters?view=sql-server-ver17).

@@ -101,6 +101,59 @@ def offsets(api, dbc, rowwise):
             print('PASS offset', index, 'rowwise', rowwise, 'contents', expected)
 
 
+def deferred(api, dbc, rowwise):
+    dm = C.WinDLL('odbc32.dll')
+    setter, request, put = dm.SQLSetStmtAttrW, dm.SQLParamData, dm.SQLPutData
+    setter.argtypes, request.argtypes, put.argtypes = [P, I, P, I], [P, C.POINTER(P)], [P, P, L]
+    setter.restype = request.restype = put.restype = S
+    ops, statuses, processed = (U * 3)(), (U * 3)(), UL()
+    values, lengths, rows = (I * 3)(), (L * 3)(), (Row * 3)()
+    with api.handle(3, dbc) as clear:
+        api.exec(clear, 'DELETE FROM batch')
+    with api.handle(3, dbc) as stmt:
+        api.ok(api.prepare['W'](stmt, textbuf('INSERT INTO batch VALUES(?)', 'W'), -3),
+               3, stmt, 'Prepare deferred array')
+        for attr, ptr in [(SIZE, 3), (OPERATION, ops), (STATUS, statuses),
+                          (PROCESSED, C.byref(processed)), (BIND_TYPE, C.sizeof(Row) if rowwise else 0)]:
+            api.ok(setter(stmt, attr, ptr, 0), 3, stmt, 'Set deferred array attribute')
+        data = C.byref(rows, Row.value.offset) if rowwise else values
+        indicators = C.cast(C.byref(rows, Row.length.offset), C.POINTER(L)) if rowwise else lengths
+        api.ok(api.param(stmt, 1, 1, 4, 4, 10, 0, data, C.sizeof(I), indicators),
+               3, stmt, 'Bind deferred array')
+
+        def run(mask, positions, payload, expected, contents, mixed=False):
+            ops[:], statuses[:], processed.value = mask, [99] * 3, 99
+            for index in range(3):
+                length = C.sizeof(I) if mixed and index == 0 else -2
+                rows[index], values[index], lengths[index] = Row(15, length), 15, length
+            token = P()
+            rc = api.execute(stmt)
+            print('Deferred execute', rc, 'position', processed.value)
+            require(rc == 99 and processed.value == positions[0], 'SQLExecute position')
+            for position in positions:
+                rc = request(stmt, C.byref(token))
+                print('Deferred request', rc, 'position', processed.value)
+                require(rc == 99 and processed.value == position, 'SQLParamData position')
+                require(token.value == C.cast(data, P).value, 'Original parameter token')
+                value = I(payload[processed.value])
+                api.ok(put(stmt, C.byref(value), C.sizeof(value)), 3, stmt, 'SQLPutData')
+            rc = request(stmt, C.byref(token))
+            diag = api.diagnostics(3, stmt) if rc < 0 else []
+            print('Deferred finish', rc, processed.value, statuses[:], diag)
+            require(statuses[:] == expected, 'Deferred statuses')
+            if ERROR in expected:
+                require(rc == -1 and diag and diag[0][1] == 19 and processed.value == 2,
+                        'Duplicate at position 2')
+            else:
+                require(rc == 0 and processed.value == 3, 'Deferred completion')
+            api.value(dbc, 'SELECT group_concat(id) FROM (SELECT id FROM batch ORDER BY rowid)', contents)
+
+        run([0, 1, 0], [1, 3], {1: 10, 3: 11}, [SUCCESS, UNUSED, SUCCESS], b'10,11')
+        run([1, 0, 0], [2], {2: 10}, [UNUSED, ERROR, UNUSED], b'10,11')
+        run([0, 1, 0], [3], {3: 14}, [SUCCESS, UNUSED, SUCCESS], b'10,11,15,14', mixed=True)
+        print('PASS deferred', 'row-wise' if rowwise else 'column-wise')
+
+
 def checks(reg, key, api, dbc, name):
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
@@ -116,6 +169,7 @@ def checks(reg, key, api, dbc, name):
             try:
                 exercise(api, dbc, rowwise)
                 offsets(api, dbc, rowwise)
+                deferred(api, dbc, rowwise)
             finally:
                 api.ok(api.endtran(2, dbc, 1), 2, dbc, 'Rollback')
                 api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, 'Autocommit on')
@@ -134,9 +188,9 @@ if __name__ == '__main__':
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
                 main(checks)
-                print('PASS alpha.23')
+                print('PASS alpha.24')
             except Exception:
                 traceback.print_exc()
-                print('FAIL alpha.23')
+                print('FAIL alpha.24')
                 raise SystemExit(1)
-    print('PASS alpha.23')
+    print('PASS alpha.24')
