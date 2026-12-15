@@ -620,3 +620,23 @@ After a keyset request falls back to static at execution (01S02),
 closing the result restores the requested keyset type for reuse.
 SQLCloseCursor returns 24000 without an open cursor. Empty and exhausted
 results remain open until closed. SQLFreeStmt(SQL_CLOSE) can be repeated.
+
+## Alpha.58 opt-in dynamic cursors
+
+Request SQL_CURSOR_DYNAMIC or SQL_SENSITIVE before execution, on the
+statement or as a connection default. Both select a scrollable dynamic
+cursor. SQLSetScrollOptions also accepts SQL_SCROLL_DYNAMIC.
+
+Use a single unqualified table, direct columns including its INTEGER
+PRIMARY KEY rowid alias, and ORDER BY that key ASC or DESC. Simple
+literal comparisons joined by AND are supported. Parameters, bookmarks,
+a nonzero maximum row count or unsupported query shapes select a static
+cursor with 01S02 until result release. Sensitivity then reads as
+SQL_UNSPECIFIED. Existing default cursors are unchanged.
+
+Each fetch materializes the query again within SQLite transaction
+visibility. Allow memory for two result sets and a full scan per fetch.
+Prefer row arrays for small interactive results. NEXT continues strictly
+past the last key delivered, even after deletion or end of data.
+Inserts behind the continuation key require scrolling back. A changed key
+acts as a deletion and insertion. A missing source returns HY000.

@@ -10842,7 +10842,8 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-	*uval = s->insensitive ? SQL_INSENSITIVE : SQL_UNSPECIFIED;
+	*uval = s->insensitive ? SQL_INSENSITIVE :
+            s->curtype == SQL_CURSOR_DYNAMIC ? SQL_SENSITIVE : SQL_UNSPECIFIED;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
 #endif
@@ -11153,20 +11154,9 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
         return SQL_SUCCESS;
     case SQL_ATTR_CURSOR_TYPE:
         if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_cursor_option;
-        if (uval == SQL_CURSOR_KEYSET_DRIVEN) {
-            s->curtype = SQL_CURSOR_KEYSET_DRIVEN;
-            return SQL_SUCCESS;
-        }
-	if (val == (SQLPOINTER) SQL_CURSOR_FORWARD_ONLY) {
-	    s->curtype = SQL_CURSOR_FORWARD_ONLY;
-	} else {
-	    s->curtype = SQL_CURSOR_STATIC;
-	}
-	if (val != (SQLPOINTER) SQL_CURSOR_FORWARD_ONLY &&
-	    val != (SQLPOINTER) SQL_CURSOR_STATIC) {
-	    goto e01s02;
-	}
-	return SQL_SUCCESS;
+        s->curtype = (int)uval;
+        if (uval == SQL_CURSOR_DYNAMIC) s->insensitive = 0;
+        return SQL_SUCCESS;
     case SQL_ATTR_CURSOR_SCROLLABLE:
         if (uval != SQL_NONSCROLLABLE && uval != SQL_SCROLLABLE) {
 invalid_cursor_option:
@@ -11175,7 +11165,7 @@ invalid_cursor_option:
         }
 	if (val == (SQLPOINTER) SQL_NONSCROLLABLE) {
 	    s->curtype = SQL_CURSOR_FORWARD_ONLY;
-	} else if (s->curtype != SQL_CURSOR_KEYSET_DRIVEN) {
+	} else if (s->curtype == SQL_CURSOR_FORWARD_ONLY) {
 	    s->curtype = SQL_CURSOR_STATIC;
 	}
 	return SQL_SUCCESS;
@@ -11193,11 +11183,16 @@ invalid_cursor_option:
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-        if (uval == SQL_SENSITIVE) goto e01s02;
+        if (uval == SQL_SENSITIVE) {
+            s->curtype = SQL_CURSOR_DYNAMIC;
+            s->insensitive = 0;
+            return SQL_SUCCESS;
+        }
         if (uval != SQL_UNSPECIFIED && uval != SQL_INSENSITIVE) {
             setstat(s, -1, "invalid cursor sensitivity", "HY024");
             return SQL_ERROR;
         }
+        if (s->curtype == SQL_CURSOR_DYNAMIC) s->curtype = SQL_CURSOR_STATIC;
         s->insensitive = uval == SQL_INSENSITIVE;
 	return SQL_SUCCESS;
 #endif
@@ -12556,7 +12551,8 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     HSTMT_API_LOCK(stmt);
     if (!rowset || (rowkeyset > 0 && rowkeyset < rowset)) {
         setstat(s, -1, "invalid rowset or keyset size", "HY107");
-    } else if (rowkeyset != SQL_SCROLL_STATIC && rowkeyset != SQL_SCROLL_KEYSET_DRIVEN && rowkeyset != SQL_SCROLL_FORWARD_ONLY) {
+    } else if (rowkeyset != SQL_SCROLL_DYNAMIC && rowkeyset != SQL_SCROLL_STATIC &&
+               rowkeyset != SQL_SCROLL_KEYSET_DRIVEN && rowkeyset != SQL_SCROLL_FORWARD_ONLY) {
         setstat(s, -1, "unsupported cursor model", "HYC00");
     } else if (concur != SQL_CONCUR_READ_ONLY && concur != SQL_CONCUR_LOCK) {
         setstat(s, -1, "unsupported concurrency", "HYC00");
@@ -12565,7 +12561,9 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     } else {
         ret = legacy_rowset(s, rowset);
         if (ret == SQL_SUCCESS) {
-            s->curtype = rowkeyset == SQL_SCROLL_KEYSET_DRIVEN ? SQL_CURSOR_KEYSET_DRIVEN :
+            if (rowkeyset == SQL_SCROLL_DYNAMIC) s->insensitive = 0;
+            s->curtype = rowkeyset == SQL_SCROLL_DYNAMIC ? SQL_CURSOR_DYNAMIC :
+                rowkeyset == SQL_SCROLL_KEYSET_DRIVEN ? SQL_CURSOR_KEYSET_DRIVEN :
                 rowkeyset == SQL_SCROLL_STATIC ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
             s->cursor_readonly = concur == SQL_CONCUR_READ_ONLY;
         }
@@ -12874,7 +12872,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_SCROLL_OPTIONS:
 	*((SQLUINTEGER *) val) = SQL_SO_STATIC | SQL_SO_FORWARD_ONLY;
 #ifdef FULL_METADATA
-        *((SQLUINTEGER *) val) |= SQL_SO_KEYSET_DRIVEN;
+        *((SQLUINTEGER *) val) |= SQL_SO_KEYSET_DRIVEN | SQL_SO_DYNAMIC;
 #endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
@@ -13079,6 +13077,15 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #ifdef FULL_METADATA
+    case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:
+        *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+    case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
+        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY | SQL_CA2_LOCK_CONCURRENCY |
+            SQL_CA2_SENSITIVITY_ADDITIONS | SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
     case SQL_KEYSET_CURSOR_ATTRIBUTES1:
         *((SQLUINTEGER *) val) = SQL_CA1_NEXT | SQL_CA1_ABSOLUTE | SQL_CA1_RELATIVE |
             SQL_CA1_BOOKMARK | SQL_CA1_POS_POSITION | SQL_CA1_POS_REFRESH | SQL_CA1_LOCK_NO_CHANGE |
@@ -13094,9 +13101,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #else
     case SQL_KEYSET_CURSOR_ATTRIBUTES1:
     case SQL_KEYSET_CURSOR_ATTRIBUTES2:
-#endif
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
+#endif
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
@@ -13790,7 +13797,8 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         break;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-	*((SQLINTEGER *) val) = d->insensitive ? SQL_INSENSITIVE : SQL_UNSPECIFIED;
+	*((SQLINTEGER *) val) = d->insensitive ? SQL_INSENSITIVE :
+            d->curtype == SQL_CURSOR_DYNAMIC ? SQL_SENSITIVE : SQL_UNSPECIFIED;
 	*buflen = sizeof (SQLINTEGER);
 	break;
 #endif
@@ -13972,25 +13980,27 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_CURSOR_SCROLLABLE:
         if ((SQLULEN) val != SQL_NONSCROLLABLE && (SQLULEN) val != SQL_SCROLLABLE)
             goto invalid_default;
-        d->curtype = val ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
+        if (!val) d->curtype = SQL_CURSOR_FORWARD_ONLY;
+        else if (d->curtype == SQL_CURSOR_FORWARD_ONLY) d->curtype = SQL_CURSOR_STATIC;
         return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-        if ((SQLULEN) val == SQL_SENSITIVE) goto adjusted_default;
+        if ((SQLULEN) val == SQL_SENSITIVE) {
+            d->curtype = SQL_CURSOR_DYNAMIC;
+            d->insensitive = 0;
+            return SQL_SUCCESS;
+        }
         if ((SQLULEN) val != SQL_UNSPECIFIED && (SQLULEN) val != SQL_INSENSITIVE)
             goto invalid_default;
+        if (d->curtype == SQL_CURSOR_DYNAMIC) d->curtype = SQL_CURSOR_STATIC;
         d->insensitive = (SQLULEN) val == SQL_INSENSITIVE;
         return SQL_SUCCESS;
 #endif
     case SQL_ATTR_CURSOR_TYPE:
         if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_default;
-        if ((SQLULEN) val == SQL_CURSOR_KEYSET_DRIVEN) {
-            d->curtype = SQL_CURSOR_KEYSET_DRIVEN;
-            return SQL_SUCCESS;
-        }
-        d->curtype = val ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
-        if ((SQLULEN) val == (SQLULEN) d->curtype) return SQL_SUCCESS;
-        goto adjusted_default;
+        d->curtype = (int)(SQLULEN)val;
+        if (d->curtype == SQL_CURSOR_DYNAMIC) d->insensitive = 0;
+        return SQL_SUCCESS;
     case SQL_ATTR_CONCURRENCY:
         if ((SQLULEN) val != SQL_CONCUR_READ_ONLY &&
             (SQLULEN) val != SQL_CONCUR_LOCK) {
@@ -15216,7 +15226,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->nowchar[1] = 0;
     s->dobigint = d->dobigint;
     s->curtype = d->curtype;
-    s->keyset_fallback = 0;
+    s->fallback_type = s->dynamic_order = s->dynamic_anchor = 0;
     s->insensitive = d->insensitive;
     s->forward_first = 0;
     s->query_timeout = d->query_timeout;
@@ -15720,9 +15730,10 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
-    if (s->keyset_fallback) {
-        s->curtype = SQL_CURSOR_KEYSET_DRIVEN;
-        s->keyset_fallback = 0;
+    s->dynamic_order = s->dynamic_anchor = 0;
+    if (s->fallback_type) {
+        s->curtype = s->fallback_type;
+        s->fallback_type = 0;
     }
     s->row_count0 = 0;
     s->changed_rows = 0;
@@ -18643,6 +18654,98 @@ dofetchbind(STMT *s, int rsi)
     return ret;
 }
 
+#ifdef FULL_METADATA
+static sqlite_int64
+dynamic_value(STMT *s, int row)
+{
+    return strtoll(s->rows[((size_t)row + 1) * s->ncols + s->has_rowid], NULL, 10);
+}
+
+/* Stage a complete result before replacing the current rowset. The legacy
+ * prepare API fails on schema changes instead of silently recompiling after
+ * we have checked the column origins. Never repeat parameter binding. */
+static SQLRETURN
+dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
+{
+    DBC *d = (DBC *)s->dbc;
+    STMT tmp = *s;
+    sqlite3_stmt *q = NULL;
+    int i, rc, cols, old = s->rowprs, end = old >= s->nrows;
+    sqlite_int64 first = 0;
+
+    if (starttran(s) != SQL_SUCCESS) return SQL_ERROR;
+    if (!pos_table(d, s->dyncols) || !rowset_target(s, 1)) goto changed;
+    rc = sqlite3_prepare(d->sqlite, (char *)s->query, -1, &q, NULL);
+    if (rc != SQLITE_OK || !q || sqlite3_column_count(q) != s->ncols) goto changed;
+    for (i = 0; i < s->ncols; ++i) {
+        const char *name = sqlite3_column_origin_name(q, i);
+        const char *db = sqlite3_column_database_name(q, i);
+        const char *table = sqlite3_column_table_name(q, i);
+        COL *c = s->dyncols + i;
+        if (!name || !db || !table || strcmp(name, c->column) ||
+            strcmp(db, c->db) || strcmp(table, c->table)) goto changed;
+    }
+    tmp.s3stmt = q;
+    tmp.max_rows = 0;  /* The row limit at execution was unrestricted. */
+    tmp.guessed_types = tmp.s3stmt_noreset = 0;
+    tmp.cellbytes = NULL;
+    tmp.celltypes = NULL;
+    rc = drvgettable(&tmp, NULL, &tmp.rows, &tmp.nrows, &cols, NULL, 0, NULL, NULL);
+    sqlite3_finalize(q);
+    q = NULL;
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "dynamic cursor read failed", "HY000");
+        return SQL_ERROR;
+    }
+    for (i = 0; i < tmp.nrows; ++i) {
+        size_t k = ((size_t)i + 1) * s->ncols + s->has_rowid;
+        if (!tmp.celltypes || tmp.celltypes[k] != SQLITE_INTEGER || !tmp.rows[k]) {
+            freerows(tmp.rows);
+            freep(&tmp.cellbytes);
+            freep(&tmp.celltypes);
+            goto changed;
+        }
+    }
+    if (old >= 0 && !end) first = dynamic_value(s, old);
+    freerows(s->rows);
+    freep(&s->cellbytes);
+    freep(&s->celltypes);
+    freep(&s->bincache);
+    s->bincell = NULL;
+    s->binlen = 0;
+    s->rows = tmp.rows;
+    s->nrows = tmp.nrows;
+    s->cellbytes = tmp.cellbytes;
+    s->celltypes = tmp.celltypes;
+
+    /* NEXT resumes strictly past the last delivered key even if it vanished.
+     * PRIOR and RELATIVE refer to the start of the previous rowset. */
+    if (orient == SQL_FETCH_NEXT && s->dynamic_anchor) {
+        for (i = 0; i < s->nrows; ++i) {
+            sqlite_int64 v = dynamic_value(s, i);
+            if (s->dynamic_order > 0 ? v > s->dynamic_key : v < s->dynamic_key) break;
+        }
+        s->rowp = s->rowprs = i - 1;
+    } else if (old >= 0 && !end) {
+        for (i = 0; i < s->nrows; ++i) {
+            sqlite_int64 v = dynamic_value(s, i);
+            if (s->dynamic_order > 0 ? v >= first : v <= first) break;
+        }
+        if (orient == SQL_FETCH_RELATIVE && *offset > 0 &&
+            (i == s->nrows || dynamic_value(s, i) != first)) --*offset;
+        s->rowp = s->rowprs = i;
+    } else {
+        s->rowp = s->rowprs = end ? s->nrows : -1;
+    }
+    if (orient != SQL_FETCH_NEXT) s->dynamic_anchor = 0;
+    return SQL_SUCCESS;
+changed:
+    sqlite3_finalize(q);
+    setstat(s, -1, "dynamic cursor source changed", "HY000");
+    return SQL_ERROR;
+}
+#endif
+
 /**
  * Internal fetch function for SQLFetchScroll() and SQLExtendedFetch().
  * @param stmt statement handle
@@ -18676,6 +18779,15 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	memcpy(s->row_status, s->row_status0,
 	       sizeof (SQLUSMALLINT) * s->rowset_size);
     }
+#ifdef FULL_METADATA
+    if (s->dynamic_order) {
+        if (dynamic_reload(s, orient, &offset) != SQL_SUCCESS) {
+            s->row_count0 = 0;
+            if (s->row_count) *s->row_count = 0;
+            return SQL_ERROR;
+        }
+    } else
+#endif
     if (s->curtype != SQL_CURSOR_FORWARD_ONLY && s->rowprs >= 0 && s->row_count0) {
         s->rowp = s->rowprs + (int) s->row_count0 - 1;
     }
@@ -18891,6 +19003,12 @@ done2:
     }
     if (i && s->curtype != SQL_CURSOR_FORWARD_ONLY && SQL_SUCCEEDED(ret)) {
         s->rowp = s->rowprs;
+#ifdef FULL_METADATA
+        if (s->dynamic_order) {
+            s->dynamic_key = dynamic_value(s, s->rowprs + i - 1);
+            s->dynamic_anchor = 1;
+        }
+#endif
     }
     if (s->row_count) {
 	*s->row_count = s->row_count0;
@@ -20718,7 +20836,7 @@ pos_value(const char **ptr)
 
 /* Exclude joins, compound queries, views and computed projections. */
 static int
-pos_source(STMT *s, const char *table)
+ordered_source(STMT *s, const char *table, const char *key)
 {
     const char *p = (const char *)s->query;
     char name[1024];
@@ -20745,6 +20863,14 @@ pos_source(STMT *s, const char *table)
             if (!pos_value(&p)) return 0;
         } while (pos_word(&p, "and"));
     }
+    if (key) {
+        int direction;
+        if (!pos_word(&p, "order") || !pos_word(&p, "by") ||
+            !pos_name(&p, name, sizeof(name)) || strcasecmp(name, key)) return 0;
+        direction = pos_word(&p, "desc") ? -1 : 1;
+        if (direction == 1) pos_word(&p, "asc");
+        return pos_end(p) ? direction : 0;
+    }
     if (pos_word(&p, "order")) {
         if (!pos_word(&p, "by")) return 0;
         for (;;) {
@@ -20755,6 +20881,12 @@ pos_source(STMT *s, const char *table)
         }
     }
     return pos_end(p);
+}
+
+static int
+pos_source(STMT *s, const char *table)
+{
+    return ordered_source(s, table, NULL);
 }
 
 /* Check unqualified name resolution again in case TEMP now shadows main. */
@@ -21080,10 +21212,18 @@ done:
     mkbindcols(s, s->ncols);
 done2:
     ret = SQL_SUCCESS;
-    if (s->isselect == 1 && s->curtype == SQL_CURSOR_KEYSET_DRIVEN && !keyset_source(s)) {
-        s->keyset_fallback = 1;
+#ifdef FULL_METADATA
+    if (s->isselect == 1 && s->curtype == SQL_CURSOR_DYNAMIC &&
+        !s->nparams && !s->bkmrk && !s->max_rows && s->has_rowid >= 0 &&
+        s->has_pk == 1 && keyset_source(s)) {
+        s->dynamic_order = ordered_source(s, s->dyncols[0].table, s->dyncols[s->has_rowid].column);
+    }
+#endif
+    if (s->isselect == 1 && ((s->curtype == SQL_CURSOR_DYNAMIC && !s->dynamic_order) ||
+        (s->curtype == SQL_CURSOR_KEYSET_DRIVEN && !keyset_source(s)))) {
+        s->fallback_type = s->curtype;
         s->curtype = SQL_CURSOR_STATIC;
-        setstat(s, -1, "keyset unavailable, using static cursor", "01S02");
+        setstat(s, -1, "requested cursor unavailable, using static cursor", "01S02");
         ret = SQL_SUCCESS_WITH_INFO;
     }
     s->rowp = s->rowprs = -1;

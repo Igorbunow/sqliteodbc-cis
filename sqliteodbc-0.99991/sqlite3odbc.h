@@ -335,7 +335,10 @@ typedef struct stmt {
     SQLULEN *parm_proc;		/**< SQL_ATTR_PARAMS_PROCESSED_PTR */
     SQLULEN parm_bind_type;	/**< SQL_ATTR_PARAM_BIND_TYPE */
     int curtype;		/**< Cursor type */
-    int keyset_fallback;        /**< Restore requested type on result release */
+    int dynamic_order;          /**< 1 ascending, -1 descending, 0 inactive */
+    int dynamic_anchor;         /**< Last successful rowset has a continuation key */
+    sqlite_int64 dynamic_key;    /**< Last key returned, including after EOF */
+    int fallback_type;        /**< Restore requested type on result release */
     SQLULEN noscan;		/**< SQL_NOSCAN statement option */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */

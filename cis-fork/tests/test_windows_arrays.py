@@ -1031,8 +1031,8 @@ def cursor_state(api, dbc, dll, step):
     timeout = C.c_uint()
     require(getlegacy(dbc, 0, C.byref(timeout)) == 0 and timeout.value == 0xffffffff,
             'Timeout clamp')
-    require(setlegacy(dbc, 6, 2) == 1, 'Dynamic cursor adjustment')
-    require(getlegacy(dbc, 6, C.byref(value)) == 0 and value.value == 3, 'Static fallback')
+    require(setlegacy(dbc, 6, 2) == 0, 'Dynamic cursor request')
+    require(getlegacy(dbc, 6, C.byref(value)) == 0 and value.value == 2, 'Dynamic default')
     for key, requested in defaults.items():
         require(setlegacy(dbc, key, requested) == 0, f'Set cursor default {key}')
         if key:
@@ -1072,7 +1072,10 @@ def cursor_state(api, dbc, dll, step):
         for key in (-1, -2):
             require(setdbc(dbc, key, 99, 0) == -1, 'Invalid connection mode')
             connection_value(key, 1)
-        require(setdbc(dbc, -2, 2, 0) == 1, 'Sensitive cursor must warn')
+        require(setdbc(dbc, -2, 2, 0) == 0, 'Sensitive default')
+        connection_value(-2, 2)
+        connection_value(6, 2)
+        require(setdbc(dbc, -2, 1, 0) == 0, 'Restore snapshot')
         connection_value(-2, 1)
     with api.handle(3, dbc) as st, api.handle(3, dbc) as writer:
         require(setdbc(dbc, -1, 0, 0) == 0 and setdbc(dbc, -2, 0, 0) == 0,
@@ -1101,7 +1104,7 @@ def cursor_state(api, dbc, dll, step):
         read(7, 2)
         read(11, 1)
         read(-2, 0)
-        require(setopt(st, 6, 2) == 1, 'Dynamic fallback')
+        require(setopt(st, 6, 2) == 0, 'Dynamic request')
         read(-1, 1)
         require(put(st, -1, 0, 0) == 0, 'Forward override')
         read(6, 0)
@@ -1194,6 +1197,66 @@ def cursor_state(api, dbc, dll, step):
         require(more(st) == 100, 'Unexpected additional results')
         api.ok(put(st, 6, 0, 0), 3, st, 'Cursor change after SQLMoreResults')
     print('PASS keyset bookmark and cursor close, StepAPI', step)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE live58(id INTEGER PRIMARY KEY,v INTEGER)')
+        api.exec(writer, 'INSERT INTO live58 VALUES(10,10),(20,20),(40,40)')
+        require(put(st, -2, 2, 0) == 0, 'Request sensitive')
+        read(6, 2)
+        read(-2, 2)
+        data, sizes, count = (I * 2)(), (L * 2)(), UL()
+        api.ok(put(st, 27, 2, 0), 3, st, 'Dynamic array')
+        api.ok(put(st, 26, C.byref(count), 0), 3, st, 'Dynamic count')
+        api.ok(api.bind(st, 1, 4, data, 4, sizes), 3, st, 'Dynamic values')
+
+        def page(expected, direction=1, offset=0):
+            rc = scroll(st, direction, offset)
+            if expected:
+                api.ok(rc, 3, st, 'Dynamic fetch')
+            else:
+                require(rc == 100, f'Dynamic EOF {rc}')
+            require(count.value == len(expected) and list(data[:count.value]) == expected,
+                    f'Dynamic expected {expected}, got {list(data)} count {count.value}')
+
+        api.exec(st, 'SELECT v,id FROM live58 ORDER BY id')
+        read(6, 2)
+        api.exec(writer, 'UPDATE live58 SET v=11 WHERE id=10')
+        page([11, 20])
+        api.exec(writer, 'DELETE FROM live58 WHERE id=20')
+        api.exec(writer, 'INSERT INTO live58 VALUES(5,5),(30,30)')
+        page([30, 40])
+        page([])
+        api.exec(writer, 'INSERT INTO live58 VALUES(4294967299,50)')
+        page([50])
+        page([30, 40], 4)
+        page([5, 11], 2)
+        api.exec(writer, 'UPDATE live58 SET v=12 WHERE id=10')
+        page([5, 12], 6)
+        page([30, 40], 5, 3)
+        page([40, 50], 3)
+        api.ok(close(st), 3, st, 'Close dynamic')
+        api.exec(st, 'SELECT v,id FROM live58 ORDER BY id DESC')
+        page([50, 40])
+        api.exec(writer, 'DELETE FROM live58 WHERE id=40')
+        page([30, 12])
+        api.ok(close(st), 3, st, 'Close descending')
+        for command in ('SELECT v FROM live58 ORDER BY id', 'SELECT v,id FROM live58 ORDER BY v',
+                        'SELECT v,id FROM live58', 'SELECT v+1,id FROM live58 ORDER BY id'):
+            require(execute(st, textbuf(command, 'W'), -3) == 1, 'Expected dynamic fallback')
+            require(any(d[0] == '01S02' for d in api.diagnostics(3, st)), 'Dynamic SQLSTATE')
+            read(6, 3)
+            read(-2, 0)
+            api.ok(close(st), 3, st, 'Close dynamic fallback')
+            read(6, 2)
+            read(-2, 2)
+        api.exec(st, 'SELECT v,id FROM live58 WHERE id>4294967299 ORDER BY id ASC')
+        page([])
+        api.exec(writer, 'INSERT INTO live58 VALUES(4294967300,60)')
+        page([60])
+        api.exec(writer, 'DROP TABLE live58')
+        require(api.fetch(st) == -1 and count.value == 0, 'Returned stale dynamic results')
+        require(any(d[0] == 'HY000' for d in api.diagnostics(3, st)), 'Missing source SQLSTATE')
+    print('PASS dynamic cursor and sensitive fallback, StepAPI', step)
+
 
     class Record(C.Structure):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
@@ -1943,7 +2006,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.57 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.58 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -1951,11 +2014,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.57')
+                print('PASS alpha.58')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.57")
+                print("FAIL release check" if matrix or case else "FAIL alpha.58")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.57')
+    print('PASS alpha.58')

@@ -934,7 +934,23 @@ c2c6ac751b62dfad1e9f6ff9bd24a0ad577235b381ce126351f53c0a6c159fed  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T231026.387787Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T231026.577719Z.log
 
-## Alpha.57 cursor lifetime (Windows x64, pending)
+## Alpha.57 cursor lifetime (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS cursor lifetime
-and keyset restore with StepAPI 0 and 1 and all alpha.56 regressions.
+Source 436a50cb3d3ad5f24b66f2124ac80f93954d24ab. Installed and tested DLL
+a4f4ed449b8b8954a79c58be0b4a5f1c523fbb49f1cbb3b92886c4ea471cc9b1.
+Cursor lifetime, keyset restoration, membership and bookmark tests passed
+with StepAPI 0 and 1. All three explicit detach cases exited 0. Implicit
+shared descriptor release remains open. Log SHA-256 values follow.
+
+6c124bc299d17c5c25627f4a8e156b891d70cd9103990124dc52a722bc900dff  arrays-20261215T231736.965935Z.log
+52073d0745778d6d8c09e95077931225d8b2f52176ba62213396f5b42b156665  check-20261216-021736-605.log
+a7881b1e5c0190a224205cabb397f28caca88c30ffe9d01f4ffa4d8797798e22  install-20261216-021724-139.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T231737.294940Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T231737.494959Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T231737.682331Z.log
+
+## Alpha.58 dynamic cursor (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS dynamic cursor
+and sensitive fallback for StepAPI 0 and 1, all prior regressions and
+three successful explicit detach cases.
