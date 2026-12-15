@@ -1255,6 +1255,43 @@ def cursor_state(api, dbc, dll, step):
         api.exec(writer, 'DROP TABLE live58')
         require(api.fetch(st) == -1 and count.value == 0, 'Returned stale dynamic results')
         require(any(d[0] == 'HY000' for d in api.diagnostics(3, st)), 'Missing source SQLSTATE')
+        api.ok(close(st), 3, st, 'Close missing source')
+        api.exec(writer, 'CREATE TEMP TABLE limits59(id INTEGER PRIMARY KEY,v INTEGER)')
+        api.exec(writer, 'INSERT INTO limits59 VALUES(1,10),(2,20),(3,30),(4,40),(5,50)')
+        command = 'SELECT v,id FROM limits59 ORDER BY id'
+        prepare = fn('SQLPrepareW', P, P, I)
+        run = fn('SQLExecute', P)
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static limit')
+        api.ok(put(st, 1, 3, 0), 3, st, 'Set maximum rows')
+        api.ok(prepare(st, textbuf(command, 'W'), -3), 3, st, 'Prepare limited query')
+        for attempt in range(3):
+            api.ok(run(st), 3, st, f'Limited run {attempt}')
+            page([10, 20])
+            page([30])
+            page([])
+            api.ok(close(st), 3, st, 'Close limited query')
+        api.ok(put(st, 6, 2, 0), 3, st, 'Dynamic limit')
+        require(run(st) == 0, 'Unexpected limited dynamic fallback')
+        read(6, 2)
+        page([10, 20])
+        page([30])
+        page([])
+        api.exec(writer, 'DELETE FROM limits59 WHERE id=1')
+        page([40])
+        page([])
+        api.exec(writer, 'INSERT INTO limits59 VALUES(0,7)')
+        page([20, 30], 3)
+        page([7, 20], 2)
+        api.ok(close(st), 3, st, 'Close limited dynamic')
+        api.ok(setopt(st, 1, 1), 3, st, 'Legacy single row limit')
+        api.ok(run(st), 3, st, 'Run single row')
+        page([7])
+        page([])
+        api.ok(close(st), 3, st, 'Close single row')
+        api.ok(put(st, 1, 0, 0), 3, st, 'Clear maximum')
+        api.ok(run(st), 3, st, 'Run unrestricted')
+        page([40, 50], 3)
+    print('PASS dynamic row limit and prepared reuse, StepAPI', step)
     print('PASS dynamic cursor and sensitive fallback, StepAPI', step)
 
 
@@ -2006,7 +2043,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.58 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.59 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2014,11 +2051,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.58')
+                print('PASS alpha.59')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.58")
+                print("FAIL release check" if matrix or case else "FAIL alpha.59")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.58')
+    print('PASS alpha.59')

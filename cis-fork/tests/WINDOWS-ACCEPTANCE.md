@@ -949,8 +949,22 @@ a7881b1e5c0190a224205cabb397f28caca88c30ffe9d01f4ffa4d8797798e22  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T231737.494959Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T231737.682331Z.log
 
-## Alpha.58 dynamic cursor (Windows x64, pending)
+## Alpha.58 dynamic cursor (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS dynamic cursor
-and sensitive fallback for StepAPI 0 and 1, all prior regressions and
-three successful explicit detach cases.
+Source 9274763eb2fe602506d662cfa0158c8881361f95. Installed and tested DLL
+e4e125c1bb09b0ce9e552f4b30b3628822e3392d53fa80e6c6b86d3ae3faf59f.
+Dynamic cursors and sensitive fallback passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+4eb08033d881d067c2a18d33d7d8e22d0acf621c828c1c3be082479ac2e9c342  arrays-20261215T232547.250247Z.log
+b41194db723e0b212d4b3effe7187f258e656a867e0f279dee7ae2404c288a88  check-20261216-022546-886.log
+900437caeca48564f433347a16c6a7b584c1f25127d7adbf3d96fc1059f7bf0e  install-20261216-022533-094.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T232547.621382Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T232547.813305Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T232548.003013Z.log
+
+## Alpha.59 limited results (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS dynamic row limit
+and prepared reuse for StepAPI 0 and 1 and all prior regressions.

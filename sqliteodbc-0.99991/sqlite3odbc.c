@@ -1789,10 +1789,11 @@ retrieve:
             }
         }
 	ncol = sqlite3_column_count(tres.stmt);
+        if (keep) s->s3stmt_noreset = 0;
 	while (1) {
 	    if (s->max_rows && tres.nrow >= s->max_rows) {
 		rc = SQLITE_OK;
-		break;
+		goto tbldone;
 	    }
 	    rc = sqlite3_step(tres.stmt);
 	    if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
@@ -18686,7 +18687,7 @@ dynamic_reload(STMT *s, SQLSMALLINT orient, SQLLEN *offset)
             strcmp(db, c->db) || strcmp(table, c->table)) goto changed;
     }
     tmp.s3stmt = q;
-    tmp.max_rows = 0;  /* The row limit at execution was unrestricted. */
+    tmp.max_rows = s->dynamic_limit;
     tmp.guessed_types = tmp.s3stmt_noreset = 0;
     tmp.cellbytes = NULL;
     tmp.celltypes = NULL;
@@ -21214,8 +21215,9 @@ done2:
     ret = SQL_SUCCESS;
 #ifdef FULL_METADATA
     if (s->isselect == 1 && s->curtype == SQL_CURSOR_DYNAMIC &&
-        !s->nparams && !s->bkmrk && !s->max_rows && s->has_rowid >= 0 &&
+        !s->nparams && !s->bkmrk && s->has_rowid >= 0 &&
         s->has_pk == 1 && keyset_source(s)) {
+        s->dynamic_limit = s->max_rows;
         s->dynamic_order = ordered_source(s, s->dyncols[0].table, s->dyncols[s->has_rowid].column);
     }
 #endif

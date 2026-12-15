@@ -640,3 +640,11 @@ Prefer row arrays for small interactive results. NEXT continues strictly
 past the last key delivered, even after deletion or end of data.
 Inserts behind the continuation key require scrolling back. A changed key
 acts as a deletion and insertion. A missing source returns HY000.
+
+## Alpha.59 limited results
+
+SQL_ATTR_MAX_ROWS no longer forces dynamic cursors to static. Each
+fetch sees the first N rows in current key order using the limit saved
+at execution. Deleting a row can bring a later key into that range.
+Zero selects unrestricted results. Re-executing a prepared query after
+reaching its limit starts at the beginning, including for static cursors.

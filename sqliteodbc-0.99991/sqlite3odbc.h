@@ -336,6 +336,7 @@ typedef struct stmt {
     SQLULEN parm_bind_type;	/**< SQL_ATTR_PARAM_BIND_TYPE */
     int curtype;		/**< Cursor type */
     int dynamic_order;          /**< 1 ascending, -1 descending, 0 inactive */
+    SQLULEN dynamic_limit;       /**< Row limit captured at execution */
     int dynamic_anchor;         /**< Last successful rowset has a continuation key */
     sqlite_int64 dynamic_key;    /**< Last key returned, including after EOF */
     int fallback_type;        /**< Restore requested type on result release */
