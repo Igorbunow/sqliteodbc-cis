@@ -6835,10 +6835,10 @@ valid_wide_units(const void *data, SQLLEN units, int allow_nul)
 #endif
 
 #ifdef WINTERFACE
-/* SQL text is passed to the parser as a NUL-terminated UTF-8 string.
+/* SQL text and names are passed to the driver as a NUL-terminated UTF-8 string.
  * Check the conversion bound before reading an explicit input span. */
 static int
-wide_sql_length(SQLWCHAR *data, SQLINTEGER size, int *units)
+wide_text_length(SQLWCHAR *data, SQLINTEGER size, int *units)
 {
     size_t count, i;
 
@@ -6854,6 +6854,31 @@ wide_sql_length(SQLWCHAR *data, SQLINTEGER size, int *units)
     *units = (int)count;
     return 1;
 }
+
+/* A null catalog filter is absent. Some metadata functions return empty
+ * result sets and only need validation, without an allocated copy. */
+static SQLRETURN
+wide_name(STMT *s, SQLWCHAR *name, SQLSMALLINT size, char **out)
+{
+    int units, valid;
+
+    if (!name) return SQL_SUCCESS;
+    valid = wide_text_length(name, size, &units);
+    if (valid <= 0) {
+        if (!valid) {
+            setstat(s, -1, "invalid name length", *s->ov3 ? "HY090" : "S1090");
+        } else {
+            setstat(s, -1, "invalid Unicode input", "22018");
+        }
+        return SQL_ERROR;
+    }
+    if (out) {
+        *out = uc_to_utf_c(name, units);
+        if (!*out) return nomem(s);
+    }
+    return SQL_SUCCESS;
+}
+
 
 static int
 valid_connection_text(DBC *d, SQLWCHAR *data, SQLSMALLINT size)
@@ -10088,27 +10113,12 @@ SQLTablePrivilegesW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (catalog) {
-	c = uc_to_utf_c(catalog, catalogLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, catalog, catalogLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvtableprivileges(stmt, (SQLCHAR *) c, SQL_NTS,
 			     (SQLCHAR *) s, SQL_NTS,
 			     (SQLCHAR *) t, SQL_NTS);
@@ -10206,10 +10216,17 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, table, tableLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, column, columnLen, NULL) != SQL_SUCCESS) goto invalid;
     ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
 		      colPrivSpec3, array_size(colPrivSpec3), NULL);
     HSTMT_UNLOCK(stmt);
     return ret;
+invalid:
+    HSTMT_UNLOCK(stmt);
+    return SQL_ERROR;
 }
 #endif
 #endif
@@ -10586,27 +10603,12 @@ SQLPrimaryKeysW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (cat) {
-	c = uc_to_utf_c(cat, catLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cat, catLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvprimarykeys(stmt, (SQLCHAR *) c, SQL_NTS,
 			 (SQLCHAR *) s, SQL_NTS, (SQLCHAR *) t, SQL_NTS);
 done:
@@ -11025,27 +11027,12 @@ SQLSpecialColumnsW(SQLHSTMT stmt, SQLUSMALLINT id,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (cat) {
-	c = uc_to_utf_c(cat, catLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cat, catLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvspecialcolumns(stmt, id, (SQLCHAR *) c, SQL_NTS,
 			    (SQLCHAR *) s, SQL_NTS, (SQLCHAR *) t, SQL_NTS,
 			    scope, nullable);
@@ -11636,48 +11623,18 @@ SQLForeignKeysW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (PKcatalog) {
-	pc = uc_to_utf_c(PKcatalog, PKcatalogLen);
-	if (!pc) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (PKschema) {
-	ps = uc_to_utf_c(PKschema, PKschemaLen);
-	if (!ps) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (PKtable) {
-	pt = uc_to_utf_c(PKtable, PKtableLen);
-	if (!pt) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (FKcatalog) {
-	fc = uc_to_utf_c(FKcatalog, FKcatalogLen);
-	if (!fc) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (FKschema) {
-	fs = uc_to_utf_c(FKschema, FKschemaLen);
-	if (!fs) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (FKtable) {
-	ft = uc_to_utf_c(FKtable, FKtableLen);
-	if (!ft) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, PKcatalog, PKcatalogLen, &pc);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, PKschema, PKschemaLen, &ps);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, PKtable, PKtableLen, &pt);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, FKcatalog, FKcatalogLen, &fc);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, FKschema, FKschemaLen, &fs);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, FKtable, FKtableLen, &ft);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvforeignkeys(stmt, (SQLCHAR *) pc, SQL_NTS,
 			 (SQLCHAR *) ps, SQL_NTS, (SQLCHAR *) pt, SQL_NTS,
 			 (SQLCHAR *) fc, SQL_NTS, (SQLCHAR *) fs, SQL_NTS,
@@ -11937,7 +11894,7 @@ badlen:
     if (wide) {
         SQLWCHAR *input = (SQLWCHAR *) sqlin;
 
-        int units, valid = wide_sql_length(input, sqlinLen, &units);
+        int units, valid = wide_text_length(input, sqlinLen, &units);
         if (!valid) goto badlen;
         if (valid < 0) {
             setstatd(d, -1, "invalid Unicode input", "22018");
@@ -12142,10 +12099,16 @@ SQLProceduresW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
     ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
 		      procSpec3, array_size(procSpec3), NULL);
     HSTMT_UNLOCK(stmt);
     return ret;
+invalid:
+    HSTMT_UNLOCK(stmt);
+    return SQL_ERROR;
 }
 #endif
 
@@ -12255,10 +12218,17 @@ SQLProcedureColumnsW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
+    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
+    if (wide_name((STMT *)stmt, column, columnLen, NULL) != SQL_SUCCESS) goto invalid;
     ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
 		      procColSpec3, array_size(procColSpec3), NULL);
     HSTMT_UNLOCK(stmt);
     return ret;
+invalid:
+    HSTMT_UNLOCK(stmt);
+    return SQL_ERROR;
 }
 #endif
 
@@ -17860,13 +17830,8 @@ SQLSetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT len)
         ret = SQL_ERROR;
         goto done;
     }
-    if (cursor) {
-	c = uc_to_utf_c(cursor, len);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cursor, len, &c);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvsetcursorname(stmt, (SQLCHAR *) c, SQL_NTS);
 done:
     uc_free(c);
@@ -19352,34 +19317,14 @@ SQLTablesW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (cat) {
-	c = uc_to_utf_c(cat, catLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (type) {
-	y = uc_to_utf_c(type, typeLen);
-	if (!y) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cat, catLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, type, typeLen, &y);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvtables(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
 		    (SQLCHAR *) t, SQL_NTS, (SQLCHAR *) y, SQL_NTS);
 done:
@@ -19963,34 +19908,14 @@ SQLColumnsW(SQLHSTMT stmt,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (cat) {
-	c = uc_to_utf_c(cat, catLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (col) {
-	k = uc_to_utf_c(col, colLen);
-	if (!k) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cat, catLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, col, colLen, &k);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvcolumns(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
 		     (SQLCHAR *) t, SQL_NTS, (SQLCHAR *) k, SQL_NTS);
 done:
@@ -20866,27 +20791,12 @@ SQLStatisticsW(SQLHSTMT stmt, SQLWCHAR *cat, SQLSMALLINT catLen,
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (cat) {
-	c = uc_to_utf_c(cat, catLen);
-	if (!c) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (schema) {
-	s = uc_to_utf_c(schema, schemaLen);
-	if (!s) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
-    if (table) {
-	t = uc_to_utf_c(table, tableLen);
-	if (!t) {
-	    ret = nomem((STMT *) stmt);
-	    goto done;
-	}
-    }
+    ret = wide_name((STMT *)stmt, cat, catLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
     ret = drvstatistics(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
 			(SQLCHAR *) t, SQL_NTS, itype, resv);
 done:
@@ -23393,7 +23303,7 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
         setstat(s, -1, "invalid use of null pointer", *s->ov3 ? "HY009" : "S1009");
         return SQL_ERROR;
     }
-    valid = wide_sql_length(query, length, &units);
+    valid = wide_text_length(query, length, &units);
     if (valid <= 0) {
         if (!valid) {
             setstat(s, -1, "invalid SQL text length", *s->ov3 ? "HY090" : "S1090");

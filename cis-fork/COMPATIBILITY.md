@@ -1409,3 +1409,11 @@ conversion. Explicit lengths spanning NUL or exceeding the conversion
 limit yield HY090, invalid Unicode yields 22018 and null input yields
 HY009 (ODBC 3). SQL_NTS ends at the first NUL. Explicit lengths count
 SQLWCHAR units. This check does not apply to bound parameter values.
+
+### Alpha.141 Wide metadata and cursor names
+
+Wide catalog functions and SQLSetCursorNameW reject lengths spanning a
+NUL or unsupported negative lengths with HY090 (ODBC 3). Malformed Unicode
+returns 22018. Absent catalog filters remain optional. Explicit lengths
+count SQLWCHAR units. SQL_NTS ends at the first NUL. Procedure metadata
+still returns empty result sets for valid input.

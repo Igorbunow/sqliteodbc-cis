@@ -4143,6 +4143,42 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def wide_name_checks(api, dbc, dll):
+    filters = {'Tables': 4, 'Columns': 4, 'PrimaryKeys': 3, 'ForeignKeys': 6,
+               'Statistics': 3, 'SpecialColumns': 3, 'TablePrivileges': 3,
+               'ColumnPrivileges': 4, 'Procedures': 3, 'ProcedureColumns': 4,
+               'SetCursorName': 1}
+    name = textbuf('東😃\0x', 'W')
+    malformed = (C.c_uint16 * 2)(0xd800, 0)
+    close = dll.SQLFreeStmt
+    close.argtypes, close.restype = [P, U], S
+    checked = 0
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TABLE [東😃](k INTEGER PRIMARY KEY)')
+        for label, count in filters.items():
+            fn = getattr(dll, 'SQL' + label + 'W')
+            before = [1] if label == 'SpecialColumns' else []
+            after = {'SpecialColumns': [1, 1], 'Statistics': [0, 0]}.get(label, [])
+            fn.argtypes = [P] + [U] * len(before) + [P, S] * count + [U] * len(after)
+            fn.restype = S
+            for index in range(count):
+                for data, size, state in [(name, 5, 'HY090'), (name, -2, 'HY090'),
+                                          (malformed, 1, '22018')]:
+                    args = [None, 0] * count
+                    args[2*index:2*index+2] = [data, size]
+                    rc = fn(st, *before, *args, *after)
+                    records = api.diagnostics(3, st)
+                    require(rc == -1 and any(r[0] == state for r in records),
+                            f'{label} argument {index+1} expected {state}, got {rc}, {records}')
+                    checked += 1
+        for request, length in [(dll.SQLTablesW, 3), (dll.SQLColumnsW, -3)]:
+            api.ok(request(st, None, 0, None, 0, name, length, None, 0), 3, st, 'Reuse metadata')
+            api.ok(api.fetch(st), 3, st, 'Fetch Unicode metadata')
+            require(api.fetch(st) == 100, 'Unexpected second metadata row')
+            api.ok(close(st, 0), 3, st, 'Close metadata')
+    print('PASS wide name diagnostics and metadata reuse', checked)
+
+
 def wide_sql_checks(api, dbc, dll, step):
     prepare = dll.SQLPrepareW
     prepare.argtypes, prepare.restype = [P, P, I], S
@@ -4224,6 +4260,7 @@ def direct_rows(path):
             try:
                 if sys.platform == "win32":
                     wide_sql_checks(api, dbc, dll, 0)
+                    wide_name_checks(api, dbc, dll)
                 shared_rows(api, dbc, dll, False)
                 cursor_state(api, dbc, dll, 0)
             finally:
@@ -5254,13 +5291,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.140 — сохранить второй файл')
+                   True, 'Alpha.141 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.140 — отменить замену')
+                   False, 'Alpha.141 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5388,7 +5425,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.140 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.141 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5396,11 +5433,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.140')
+                print('PASS alpha.141')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.140")
+                print("FAIL release check" if matrix or case else "FAIL alpha.141")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.140')
+    print('PASS alpha.141')

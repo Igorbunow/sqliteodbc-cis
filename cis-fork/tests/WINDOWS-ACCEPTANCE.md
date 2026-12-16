@@ -2205,8 +2205,25 @@ cf0a764bf4080892d9434dfbca0b1fc96c726bdaa81a33fe097722fc2b2b5046  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T181228.731341Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T181229.012912Z.log
 
-## Alpha.140 Wide SQL text (Windows x64, pending)
+## Alpha.140 Wide SQL text (Windows x64, passed)
 
 Run --explicit-detach. Verify SQLPrepareW, SQLExecDirectW and SQLNativeSqlW
 diagnostics, zero inserts after rejection, then exactly two matching rows
 after SQL_NTS and explicit prefix execution under both StepAPI modes.
+
+Windows x64 passed on 0d6fd0f. Both StepAPI modes passed the no-partial-write
+and reuse checks. The arrays log contains 281 PASS lines. Three explicit
+detach cases exited with code zero. Implicit shared ARD release remains open.
+
+04dda24f9a59d116621c057594cd40be48b4e2c3e1c4e6c048347c4f1355309c  arrays-20261216T182047.674257Z.log
+615689d0fd5796bdebfa9fa23ed8f99129a81ca78a64763a3fddc03daffc40b7  check-20261216-212047-226.log
+6092b925114b01daf1ad928eaeff7c162a1bbffbc2daf55fca1fbd55739530e5  install-20261216-212036-053.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T182048.376971Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T182048.656537Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T182048.946542Z.log
+
+## Alpha.141 Wide metadata and cursor names (Windows x64, pending)
+
+Run --explicit-detach. Expect 114 direct diagnostic checks across 38 input
+positions, then successful SQLTablesW and SQLColumnsW on the same statement
+using an explicit UTF-16 prefix and SQL_NTS.
