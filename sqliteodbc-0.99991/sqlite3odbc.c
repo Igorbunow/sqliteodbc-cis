@@ -4033,6 +4033,24 @@ timestamp_utc(TIMESTAMP_STRUCT *v, int offset)
     return v->year >= 1 && v->year <= 9999 ? 0 : -1;
 }
 
+/* Recognize the clock only after a complete eight-digit calendar date. */
+static const char *
+compact_clock(const char *p)
+{
+    size_t digits = strspn(p, "0123456789");
+
+    if (digits >= 14) return p + 8;
+    if (digits == 8 && (p[8] == 'T' || p[8] == 't' || p[8] == ' ') &&
+        strspn(p + 9, "0123456789") >= 6) return p + 9;
+    return NULL;
+}
+
+static int
+digit_pair(const char *p)
+{
+    return 10 * (p[0] - '0') + (p[1] - '0');
+}
+
 /**
  * Convert string to ODBC TIMESTAMP_STRUCT.
  * @param jdconv when true, allow julian day format
@@ -4058,10 +4076,41 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
     int i, m, n, err = 0, ampm = -1, offset = 0;
     double jd;
     char *p, *q, in = '\0', sepc = '\0';
+    const char *clock;
 
     tss->year = tss->month = tss->day = 0;
     tss->hour = tss->minute = tss->second = 0;
     tss->fraction = 0;
+    p = str;
+    while (ISSPACE(*p)) ++p;
+    clock = compact_clock(p);
+    if (clock) {
+        const char *fraction = clock + 6;
+        const char *end;
+
+        tss->year = 100 * digit_pair(p) + digit_pair(p + 2);
+        tss->month = digit_pair(p + 4);
+        tss->day = digit_pair(p + 6);
+        tss->hour = digit_pair(clock);
+        tss->minute = digit_pair(clock + 2);
+        tss->second = digit_pair(clock + 4);
+        if (*fraction == '.') {
+            ++fraction;
+            if (!ISDIGIT(*fraction)) return -1;
+        }
+        end = fraction + strspn(fraction, "0123456789");
+        tss->fraction = timestamp_fraction(fraction, end);
+        while (ISSPACE(*end)) ++end;
+        if (*end == '+' || *end == '-') {
+            if (timestamp_offset(end, &offset) < 0) return -1;
+        } else {
+            if (*end == 'Z' || *end == 'z') ++end;
+            while (ISSPACE(*end)) ++end;
+            if (*end) return -1;
+        }
+        m = 7;
+        goto done;
+    }
     if (jdconv) {
         int rc = parse_julian_day(str, &jd);
         if (rc < 0) return -1;
@@ -4084,31 +4133,6 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
     p = str;
     while (*p && !ISDIGIT(*p)) {
 	++p;
-    }
-    q = p;
-    i = 0;
-    while (*q && ISDIGIT(*q)) {
-	++i;
-	++q;
-    }
-    if (i >= 14) {
-	char buf[16];
-
-	strncpy(buf, p + 0, 4); buf[4] = '\0';
-	tss->year = strtol(buf, NULL, 10);
-	strncpy(buf, p + 4, 2); buf[2] = '\0';
-	tss->month = strtol(buf, NULL, 10);
-	strncpy(buf, p + 6, 2); buf[2] = '\0';
-	tss->day = strtol(buf, NULL, 10);
-	strncpy(buf, p + 8, 2); buf[2] = '\0';
-	tss->hour = strtol(buf, NULL, 10);
-	strncpy(buf, p + 10, 2); buf[2] = '\0';
-	tss->minute = strtol(buf, NULL, 10);
-	strncpy(buf, p + 12, 2); buf[2] = '\0';
-	tss->second = strtol(buf, NULL, 10);
-        tss->fraction = timestamp_fraction(p + 14, q);
-	m = 7;
-	goto done;
     }
     m = i = 0;
     while ((m & 7) != 7) {
@@ -4289,14 +4313,15 @@ done:
     return ((m & 7) < 1) ? -1 : 0;
 }
 
-/* A signed offset can move both parts of a date-time across midnight.
+/* Compact timestamps and signed offsets need the complete date and clock.
  * Leave standalone dates, times and Julian day numbers to their parsers. */
 static int
-has_timestamp_offset(const char *p)
+needs_timestamp_projection(const char *p)
 {
     const char *clock;
 
     while (ISSPACE(*p)) ++p;
+    if (compact_clock(p)) return 1;
     clock = strchr(p, ':');
     if (!clock || p + strcspn(p, "-/") >= clock) return 0;
     clock = strchr(clock + 1, ':');
@@ -17344,7 +17369,7 @@ converr:
 #endif
         case SQL_C_DATE: {
             DATE_STRUCT date;
-            if (has_timestamp_offset(*data)) {
+            if (needs_timestamp_projection(*data)) {
                 TIMESTAMP_STRUCT stamp;
                 if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
                 date.year = stamp.year;
@@ -17360,7 +17385,7 @@ converr:
 #endif
         case SQL_C_TIME: {
             TIME_STRUCT time_value;
-            if (has_timestamp_offset(*data)) {
+            if (needs_timestamp_projection(*data)) {
                 TIMESTAMP_STRUCT stamp;
                 if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
                 time_value.hour = stamp.hour;

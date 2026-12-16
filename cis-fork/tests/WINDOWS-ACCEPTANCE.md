@@ -1864,7 +1864,22 @@ b2a14028560c2d7f7cf20360538c4a48dc91fb7cfdd4aeaef9b1c9311fe0d97b  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T144932.554395Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T144932.817910Z.log
 
-## Alpha.119 Integer Julian days (Windows x64, pending)
+## Alpha.119 Integer Julian days (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS JDConv integer noon
-round trip and PASS compact calendar dates for StepAPI 0 and 1 and previous checks.
+Source fa3fc03328e6e35c052af6317b959041e2b89799. Installed DLL
+b272149c98d59b8a11708822d3f6004c7d392f5eabffe37c2cd509ff2b26b604.
+235 PASS lines including integer noon and compact dates in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+df14cb23cce92dafa3e84cccd567b75e667fb4558af3711e39e51eefc8e72dfd  arrays-20261216T145947.955568Z.log
+28a8f59a6d2b93afd3db3e759052dbb0e71923d59862e9c01e9c72f5d49d07c1  check-20261216-175947-519.log
+ffcee4213514ef606ed317c0a4087f2985ff15728ecc78afe364150d7d782bb4  install-20261216-175938-650.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T145948.489344Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T145948.762083Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T145949.025714Z.log
+
+## Alpha.120 Compact timestamps (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS compact timestamp
+projections for StepAPI 0 and 1 and previous checks.

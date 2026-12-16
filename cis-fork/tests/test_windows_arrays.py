@@ -2204,6 +2204,44 @@ def cursor_state(api, dbc, dll, step):
         require(api.get(st, 2, 91, date, 6, C.byref(size)) == -1 and
                 any(d[0] == '22018' for d in api.diagnostics(3, st)), 'Invalid compact leap date')
     print('PASS compact calendar dates, StepAPI', step)
+    compact = (
+        ('20240229123456', (2024, 2, 29, 12, 34, 56, 0)),
+        ('20240229123456001234', (2024, 2, 29, 12, 34, 56, 1234000)),
+        ('20240301T001512.123456789+0530', (2024, 2, 29, 18, 45, 12, 123456789)),
+        ('20241231234559.25-03:30', (2025, 1, 1, 3, 15, 59, 250000000)),
+        ('20240229T120000Z', (2024, 2, 29, 12, 0, 0, 0)),
+    )
+    for bound in (False, True):
+        with api.handle(3, dbc) as st:
+            api.exec(st, ' UNION ALL '.join(f"SELECT '{raw}', '{raw}', '{raw}'" for raw, _ in compact))
+            fields = [(U * 3)(), (U * 3)(), Stamp77()]
+            sizes = [L(), L(), L()]
+            if bound:
+                for i, value in enumerate(fields):
+                    api.ok(api.bind(st, i + 1, 91 + i, C.byref(value), C.sizeof(value), C.byref(sizes[i])),
+                           3, st, 'Bind compact timestamp')
+            for raw, parts in compact:
+                api.ok(api.fetch(st), 3, st, 'Fetch compact timestamp')
+                for i, value in enumerate(fields):
+                    if not bound:
+                        api.ok(api.get(st, i + 1, 91 + i, C.byref(value), C.sizeof(value), C.byref(sizes[i])),
+                               3, st, 'Read compact timestamp')
+                    expected = Stamp77(*parts) if i == 2 else (U * 3)(*parts[i * 3:i * 3 + 3])
+                    require(sizes[i].value == C.sizeof(value) and bytes(value) == bytes(expected),
+                            f'Compact {raw}/{bound}/{i}: {bytes(value).hex()}')
+    for raw in ('20230229123456', '20240229T240000Z', '20240229120000.1+02:60'):
+        with api.handle(3, dbc) as st:
+            api.exec(st, f"SELECT '{raw}', '{raw}', '{raw}'")
+            api.ok(api.fetch(st), 3, st, 'Fetch invalid compact timestamp')
+            for idx in (1, 2, 3):
+                out, size = C.create_string_buffer(b'unchanged', 48), L(777)
+                rc = api.get(st, idx, 90 + idx, out, 48, C.byref(size))
+                require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                        f'Invalid compact timestamp accepted: {raw}/{idx}')
+                require(out.value == b'unchanged' and size.value == 777, 'Compact error changed output')
+                api.ok(api.get(st, idx, 1, out, 48, C.byref(size)), 3, st, 'Retry compact text')
+                require(out.value == raw.encode(), 'Compact retry changed source')
+    print('PASS compact timestamp projections, StepAPI', step)
     with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
@@ -4631,7 +4669,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.119 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.120 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4639,11 +4677,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.119')
+                print('PASS alpha.120')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.119")
+                print("FAIL release check" if matrix or case else "FAIL alpha.120")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.119')
+    print('PASS alpha.120')

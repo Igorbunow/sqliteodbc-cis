@@ -1161,3 +1161,11 @@ JDConv also accepts seven-digit integer Julian days within the supported
 range. SQLite numeric affinity can store noon this way. Six-digit hhmmss
 and eight-digit YYYYMMDD remain calendar input. DATE now recognizes
 compact YYYYMMDD with JDConv on or off and validates leap days.
+
+## Alpha.120 Compact timestamps
+
+DATE, TIME and TIMESTAMP read a full YYYYMMDDhhmmss or YYYYMMDDThhmmss
+value before extracting fields. Fractions may follow seconds directly or
+after a decimal point. Signed offsets adjust the date and clock to UTC.
+Invalid calendar fields, invalid offsets and trailing junk return 22018
+even when only the date or time is requested. Character reads retain the source.
