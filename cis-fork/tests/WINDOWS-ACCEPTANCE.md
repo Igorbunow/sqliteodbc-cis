@@ -2445,8 +2445,24 @@ afaea73c9647065631e0c65d078ff115a2a9c06e9234c60a1dfe0a2b238c3d92  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203737.629032Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203737.923638Z.log
 
-## Alpha.154 statements without result columns (Windows x64, pending)
+## Alpha.154 statements without result columns (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests check zero counts and 07005
 before and after INSERT, then 07009 and successful retrieval from SELECT.
 Implicit shared ARD release remains open.
+
+Windows x64 f819de0 passed with 334 PASS lines, both zero-column checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+da96d8a3a6c8fa9c1bde7c899a62f3fa6c0a80ad0de4653424a47f73193e2718  arrays-20261216T204637.194376Z.log
+599cd542a717a8d08e281a96b53b3dfee45dd0636b229ef177b5fa1bb986d944  check-20261216-234636-740.log
+515432a657f84b8953d9564b4be2f887e82ebd8d445fa38fb649e178e74320b5  install-20261216-234626-791.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T204637.931023Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T204638.233701Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T204638.528703Z.log
+
+## Alpha.155 result calls during deferred parameters (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests check seven result functions after
+SQLExecute, SQLParamData and SQLPutData. Expect HY010, unchanged outputs
+and a successful final fetch. Implicit shared ARD release remains open.

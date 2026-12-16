@@ -617,6 +617,18 @@ static int strcasecmp_(const char *a, const char *b)
     }                                                               \
 } while (0)
 
+/* Check before operation_begin can replace a pending parameter request. */
+#define HSTMT_RESULT_LOCK(hstmt) do {                               \
+    HSTMT_API_LOCK(hstmt);                                          \
+    if (op_load((STMT *)(hstmt)) == OP_NEED_DATA) {                 \
+        STMT *pending_stmt = (STMT *)(hstmt);                       \
+        setstat(pending_stmt, -1, "parameter transfer in progress",  \
+                *pending_stmt->ov3 ? "HY010" : "S1010");            \
+        HSTMT_UNLOCK(hstmt);                                        \
+        return SQL_ERROR;                                           \
+    }                                                               \
+} while (0)
+
 #if defined(ENABLE_NVFS) && (ENABLE_NVFS)
 extern void nvfs_init(void);
 extern const char *nvfs_makevfs(const char *);
@@ -17926,7 +17938,7 @@ SQLCloseCursor(SQLHSTMT stmt)
     STMT *s = (STMT *)stmt;
 
     if (!s) return SQL_INVALID_HANDLE;
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     if (!cursor_open(s)) {
         setstat(s, -1, "no open cursor", "24000");
         HSTMT_UNLOCK(stmt);
@@ -20919,7 +20931,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     STMT *s;
     SQLRETURN ret = SQL_ERROR;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -21629,7 +21641,7 @@ SQLFetch(SQLHSTMT stmt)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
@@ -21651,7 +21663,7 @@ SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, orient, offset);
@@ -21679,7 +21691,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     SQLUSMALLINT *rst;
     SQLPOINTER bkmrkptr;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     operation_begin((STMT *) stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
@@ -21725,7 +21737,7 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
 {
     STMT *s;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -22538,7 +22550,7 @@ SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
 SQLRETURN SQL_API
 SQLMoreResults(SQLHSTMT stmt)
 {
-    HSTMT_API_LOCK(stmt);
+    HSTMT_RESULT_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }

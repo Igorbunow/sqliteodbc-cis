@@ -1533,3 +1533,9 @@ SQLDescribeCol, SQLColAttribute and SQLColAttributes report 07005 for
 individual columns when the statement has no result set. Count requests
 still succeed with zero. An invalid index in a result set returns 07009
 in ODBC 3.
+
+### Alpha.155 deferred parameters and result calls
+
+During a pending SQL_NEED_DATA parameter request, SQLFetch, SQLFetchScroll,
+SQLExtendedFetch, SQLGetData, SQLRowCount, SQLMoreResults and SQLCloseCursor
+return HY010 (S1010 for ODBC 2) without disturbing the transfer.
