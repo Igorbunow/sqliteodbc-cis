@@ -1041,3 +1041,11 @@ CHAR_OCTET_LENGTH now reports bytes for text and binary columns and NULL
 otherwise. Unused scale and radix fields are NULL. CHAR_OCTET_LENGTH and
 ORDINAL_POSITION use SQL_INTEGER. BUFFER_LENGTH retains the default C
 transfer size.
+
+## Alpha.104 Column defaults
+
+SQLColumns returns a NULL indicator for absent defaults, the unquoted
+word NULL for DEFAULT NULL, and quoted SQL for string defaults. SQLite
+expressions regain parentheses for use in column definitions. COLUMN_DEF
+now advertises 65536 characters. Treat schema text as untrusted input
+when importing definitions from another database.

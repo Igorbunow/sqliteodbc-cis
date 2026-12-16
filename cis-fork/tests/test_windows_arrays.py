@@ -4037,6 +4037,32 @@ def metadata_checks(api, dbc):
     with api.handle(3, dbc) as st:
         api.exec(st, 'ROLLBACK')
     print('PASS SQLColumns temporal subtypes, precision and octet lengths')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'BEGIN')
+        api.exec(st, "CREATE TABLE meta103(a TEXT, b TEXT DEFAULT null, c TEXT DEFAULT 'NULL', "
+                 "d TEXT DEFAULT '', e TEXT DEFAULT 'O''Brien', f INTEGER DEFAULT -17, "
+                 "g BLOB DEFAULT X'410042', h TEXT DEFAULT CURRENT_TIMESTAMP, "
+                 "i INTEGER DEFAULT (1+2), j TEXT DEFAULT ('a'||'b'), k REAL DEFAULT 1.2e-3, l TEXT DEFAULT '" + 'z' * 56 + "')")
+    with api.handle(3, dbc) as st:
+        api.ok(api.columns['W'](st, None, 0, None, 0, textbuf('meta103', 'W'), -3, None, 0),
+               3, st, 'SQLColumns defaults')
+        defaults104 = []
+        for expected in (None, b'NULL', b"'NULL'", b"''", b"'O''Brien'", b'-17',
+                         b"X'410042'", b'CURRENT_TIMESTAMP', b'(1+2)', b"('a'||'b')", b'1.2e-3',
+                         b"'" + b'z' * 56 + b"'"):
+            api.ok(api.fetch(st), 3, st, 'Fetch column default')
+            actual = read102(st, 13)
+            require(actual == expected, f'COLUMN_DEF {actual!r}, expected {expected!r}')
+            defaults104.append('' if actual is None else ' DEFAULT ' + actual.decode('ascii'))
+        require(api.fetch(st) == 100, 'Unexpected default')
+    with api.handle(3, dbc) as st:
+        definitions = ','.join(f'c{idx}{suffix}' for idx, suffix in enumerate(defaults104))
+        api.exec(st, f'CREATE TABLE copy104({definitions})')
+        api.exec(st, 'INSERT INTO copy104 DEFAULT VALUES')
+    api.value(dbc, "SELECT hex(c6)||':'||c8||':'||c9 FROM copy104", b'410042:3:ab')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'ROLLBACK')
+    print('PASS SQLColumns defaults and schema round trip')
 
 
 def implicit_dm_rows(mode=None):
@@ -4177,7 +4203,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.103 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.104 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4185,11 +4211,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.103')
+                print('PASS alpha.104')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.103")
+                print("FAIL release check" if matrix or case else "FAIL alpha.104")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.103')
+    print('PASS alpha.104')

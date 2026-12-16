@@ -17856,7 +17856,7 @@ static COL colSpec2[] = {
     { "SYSTEM", "COLUMN", "RADIX", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "NULLABLE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "REMARKS", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 65536 },
     { "SYSTEM", "COLUMN", "SQL_DATA_TYPE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATETIME_SUB", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_INTEGER, 10 },
@@ -17877,13 +17877,65 @@ static COL colSpec3[] = {
     { "SYSTEM", "COLUMN", "NUM_PREC_RADIX", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "NULLABLE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "REMARKS", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 65536 },
     { "SYSTEM", "COLUMN", "SQL_DATA_TYPE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATETIME_SUB", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_INTEGER, 10 },
     { "SYSTEM", "COLUMN", "ORDINAL_POSITION", SQL_INTEGER, 10 },
     { "SYSTEM", "COLUMN", "IS_NULLABLE", SCOL_VARCHAR, 50 }
 };
+
+/* PRAGMA table_info omits the outer parentheses of DEFAULT expressions.
+ * Keep simple literals verbatim and make expressions reusable in DDL. */
+static char *
+catalog_default(const char *sql)
+{
+    const char *p = sql;
+    size_t n;
+    char *result;
+
+    if (!strcasecmp(sql, "NULL")) return xstrdup("NULL");
+    if ((*p == 'x' || *p == 'X') && p[1] == '\'') ++p;
+    if (*p == '\'' || *p == '"') {
+        char quote = *p++;
+        while (*p) {
+            if (*p++ != quote) continue;
+            if (*p != quote) break;
+            ++p;
+        }
+    } else if (*p == '+' || *p == '-' || *p == '.' || ISDIGIT(*p)) {
+        if (*p == '+' || *p == '-') ++p;
+        while (ISSPACE(*p)) ++p;
+        if (*p == '0' && (p[1] == 'x' || p[1] == 'X')) {
+            p += 2;
+            p += strspn(p, "0123456789abcdefABCDEF_");
+        } else {
+            p += strspn(p, "0123456789_");
+            if (*p == '.') {
+                ++p;
+                p += strspn(p, "0123456789_");
+            }
+            if (*p == 'e' || *p == 'E') {
+                ++p;
+                if (*p == '+' || *p == '-') ++p;
+                p += strspn(p, "0123456789_");
+            }
+        }
+    } else {
+        p += strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$");
+    }
+    if (!*p) return xstrdup(sql);
+    n = strlen(sql);
+    if (n > INT_MAX - 3) return xstrdup("TRUNCATED");
+    result = xmalloc((int)n + 3);
+    if (result) {
+        result[0] = '(';
+        memcpy(result + 1, sql, n);
+        result[n + 1] = ')';
+        result[n + 2] = 0;
+    }
+    return result;
+}
 
 static int
 catalog_datetime(int type)
@@ -18161,7 +18213,7 @@ drvcolumns(SQLHSTMT stmt,
 		    }
 		} else if (strcmp(rowp[k], "dflt_value") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
-			char *dflt = unquote(rowp[m * ncols + k]);
+			const char *dflt = rowp[m * ncols + k];
 			int ir;
 
 			if (cname[0] &&
@@ -18169,7 +18221,14 @@ drvcolumns(SQLHSTMT stmt,
 			    continue;
 			}
 			ir = asize * (roffs + mr);
-			s->rows[ir + 12] = xstrdup(dflt ? dflt : "NULL");
+			if (dflt) {
+                            s->rows[ir + 12] = catalog_default(dflt);
+                            if (!s->rows[ir + 12]) {
+                                sqlite3_free_table(rowp);
+                                sqlite3_free_table(trows);
+                                return nomem(s);
+                            }
+                        }
 			++mr;
 		    }
 		} else if (strcmp(rowp[k], "type") == 0) {
