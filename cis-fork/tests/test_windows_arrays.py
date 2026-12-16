@@ -4221,6 +4221,32 @@ def metadata_checks(api, dbc):
             require((text109.lower() in (expected, 'wvarchar') if idx == 1 else text109 == expected) and
                     length.value == len(text109) * unit109, f'Attribute {code}: {text109!r}')
     print('PASS SQLColAttribute string lengths, truncation and literal attributes')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE meta111(v VARCHAR(17), b VARBINARY(19), t TEXT)')
+        api.exec(st, 'SELECT v,b,t FROM meta111')
+        ird111 = P()
+        api.ok(attr(st, 10012, C.byref(ird111), C.sizeof(ird111), None), 3, st, 'Length IRD')
+        for request111, code111 in ((column, 1001), (legacy110, 0)):
+            for index111 in (0, 1, 9):
+                total111 = L(-1)
+                api.ok(request111(st, index111, code111, None, 0, None, C.byref(total111)),
+                       3, st, f'Column count {code111}/{index111}')
+                require(total111.value == 3, f'Count {code111}/{index111}: {total111.value}')
+        require(number(ird111, 0, 1001, S) == 3, 'IRD column count')
+        for idx, chars in enumerate((17, 19, 65536), 1):
+            sqltype111 = number(ird111, idx, 2, S)
+            octets111 = chars * (2 if sqltype111 in (-8, -9, -10) else 1)
+            for code, wanted in ((1003, chars), (1013, octets111)):
+                current = L(-1)
+                api.ok(column(st, idx, code, None, 0, None, C.byref(current)), 3, st, 'Column length')
+                pair111 = (current.value, number(ird111, idx, code, L))
+                require(pair111 == (wanted, wanted), f'Lengths {idx}/{code}: {pair111}, expected {wanted}')
+            actual111 = L(-1)
+            api.ok(record107(ird111, idx, buf, len(buf), C.byref(length), None, None,
+                             C.byref(actual111), None, None, None), 4, ird111, 'Record length')
+            require(actual111.value == octets111, f'Record {idx}: {actual111.value}')
+        require(api.fetch(st) == 100, 'Expected empty metadata fixture')
+    print('PASS column count and descriptor octet lengths')
 
 
 def implicit_dm_rows(mode=None):
@@ -4361,7 +4387,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.110 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.111 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4369,11 +4395,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.110')
+                print('PASS alpha.111')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.110")
+                print("FAIL release check" if matrix or case else "FAIL alpha.111")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.110')
+    print('PASS alpha.111')

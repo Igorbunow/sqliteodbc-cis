@@ -1097,3 +1097,9 @@ SQLColAttributes now shares the string conversion and truncation rules
 of SQLColAttribute. SQLColAttributesW reports full byte lengths on Windows
 and keeps UTF-16 surrogate pairs intact. ODBC 2 owner and qualifier names
 remain empty. Numeric and bookmark attributes retain their legacy handling.
+
+## Alpha.111 Result counts and lengths
+
+SQL_DESC_COUNT ignores the column number. Wide text result descriptors
+report SQL_DESC_LENGTH in characters and SQL_DESC_OCTET_LENGTH in bytes,
+excluding the terminator. SQLGetDescRec returns the same byte count.

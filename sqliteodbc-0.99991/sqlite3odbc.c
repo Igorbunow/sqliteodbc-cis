@@ -7394,6 +7394,19 @@ desc_updatable(STMT *s, const COL *c)
 }
 
 
+static SQLLEN
+result_octets(SQLSMALLINT type, int size)
+{
+#ifdef WINTERFACE
+    if (type == SQL_WCHAR || type == SQL_WVARCHAR || type == SQL_WLONGVARCHAR) {
+        if (sizeof(SQLLEN) == sizeof(int) && size > INT_MAX / (int)sizeof(SQLWCHAR))
+            return INT_MAX;
+        return (SQLLEN)size * (int)sizeof(SQLWCHAR);
+    }
+#endif
+    return size;
+}
+
 static CISREC
 desc_read(CISDESC *d, int i)
 {
@@ -7424,7 +7437,7 @@ desc_read(CISDESC *d, int i)
         r.type = result_sql_type(s, c, 0);
         r.name = c->label ? c->label : c->column;
         r.size = c->size;
-        r.bytes = c->size;
+        r.bytes = result_octets(r.type, c->size);
         r.prec = c->prec;
         r.scale = c->scale;
         r.nullable = result_nullable(s, c);
@@ -20543,19 +20556,17 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
-    if (!s->cols) {
-	return SQL_ERROR;
-    }
     if (!valLen) {
 	valLen = &dummy;
     }
-    if (id == SQL_COLUMN_COUNT) {
+    if (id == SQL_COLUMN_COUNT || id == SQL_DESC_COUNT) {
 	if (val2) {
-	    *val2 = s->ncols;
+	    *val2 = s->cols ? s->ncols : 0;
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
     }
+    if (!s->cols) return SQL_ERROR;
     if (id == SQL_COLUMN_TYPE && col == 0) {
 	if (val2) {
 	    *val2 = SQL_INTEGER;
@@ -20710,12 +20721,6 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
-    case SQL_DESC_COUNT:
-	if (val2) {
-	    *val2 = s->ncols;
-	}
-	*valLen = sizeof (int);
-	return SQL_SUCCESS;
 #ifdef SQL_DESC_NUM_PREC_RADIX
     case SQL_DESC_NUM_PREC_RADIX:
         if (val2) *val2 = desc_radix(c->type);
@@ -20798,7 +20803,7 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 {
     STMT *s;
     COL *c;
-    int v = 0;
+    SQLLEN v = 0;
     const char *text;
     char *owned = NULL;
     SQLRETURN rc;
@@ -20811,6 +20816,11 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (id == SQL_DESC_COUNT || id == SQL_COLUMN_COUNT) {
+        if (val2) *(SQLLEN *)val2 = s->cols ? s->ncols : 0;
+        if (valLen) *valLen = 0;
+        return SQL_SUCCESS;
+    }
     if (!s->cols) {
 	return SQL_ERROR;
     }
@@ -20879,9 +20889,6 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 
 numeric_attribute:
     switch (id) {
-    case SQL_DESC_COUNT:
-        v = s->ncols;
-        break;
     case SQL_COLUMN_LENGTH:
         v = cis_default_transfer_size(c->type, c->nosign,
                                       s->nowchar[0] || s->nowchar[1], c->size);
@@ -20890,17 +20897,8 @@ numeric_attribute:
 	v = c->size;
 	break;
     case SQL_DESC_OCTET_LENGTH:
-	v = c->size;
-#ifdef WINTERFACE
-	if (c->type == SQL_WCHAR ||
-	    c->type == SQL_WVARCHAR ||
-	    c->type == SQL_WLONGVARCHAR) {
-	    if (!(s->nowchar[0] || s->nowchar[1])) {
-		v *= sizeof (SQLWCHAR);
-	    }
-	}
-#endif
-	break;
+        v = result_octets(result_sql_type(s, c, 0), c->size);
+        break;
     case SQL_DESC_TYPE:
     case SQL_DESC_CONCISE_TYPE:
         v = result_sql_type(s, c, id == SQL_DESC_TYPE);
