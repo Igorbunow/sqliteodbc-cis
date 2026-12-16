@@ -1336,7 +1336,21 @@ SQLDataSources and SQLDrivers belong to the Driver Manager. Their direct
 DLL exports remain for binary compatibility and report unsupported in
 all three forms of SQLGetFunctions.
 
-Remaining work includes SQLGetInfoW string length and truncation behavior,
+Remaining work at alpha.134 included SQLGetInfoW string length and truncation behavior,
 implicit shared ARD release via the Windows Driver Manager, GUID and interval
 conversion targets, and decimal precision beyond SQLite numeric storage.
 Async execution is not advertised.
+
+### Alpha.135 SQLGetInfo string lengths
+
+SQLGetInfo and SQLGetInfoW report the full encoded byte length without
+the terminator, including for a NULL output pointer. A short non-NULL
+buffer returns SQL_SUCCESS_WITH_INFO and 01004. Output is terminated when
+space permits and never ends inside a UTF-8 character or UTF-16 pair.
+Negative string capacities and misaligned wide byte counts return HY090.
+The three numeric name limits for procedures, schemas and catalogs now
+return their SQLSMALLINT size. Numeric capacities remain ignored.
+
+Windows connection metadata is stored as UTF-8 after the existing profile
+and connection-string code page conversion. This does not remove the
+Windows code page restriction on input paths.

@@ -3997,6 +3997,55 @@ def cursor_state(api, dbc, dll, step):
     print('PASS composite refresh and snapshot fallback, StepAPI', step)
 
 
+def wide_info_checks(dll, dbc, database):
+    info = dll.SQLGetInfoW
+    info.argtypes, info.restype = [P, U, P, S, P], S
+    diag = dll.SQLGetDiagRecW
+    diag.argtypes, diag.restype = [S, P, S, P, P, P, S, P], S
+
+    def state():
+        buf, msg = C.create_string_buffer(12), C.create_string_buffer(512)
+        rc = diag(2, dbc, 1, buf, C.byref(I()), msg, 256, C.byref(S()))
+        if rc == 100:
+            return None
+        require(rc in (0, 1), f'Info diagnostics {rc}')
+        return buf.raw[:10].decode('utf-16-le')
+
+    for code, value in ((16, database), (13, database), (17, 'SQLite'), (47, '')):
+        data = value.encode('utf-16-le')
+        length = S(-1)
+        require(info(dbc, code, None, 0, C.byref(length)) == 0 and length.value == len(data),
+                f'Info {code} length probe {length.value} vs {len(data)}')
+        for capacity in range(0, len(data) + 6, 2):
+            buf = C.create_string_buffer(b'!' * (len(data) + 12))
+            length.value = -1
+            rc = info(dbc, code, C.byref(buf, 2), capacity, C.byref(length))
+            truncated = capacity <= len(data)
+            require(rc == int(truncated) and length.value == len(data),
+                    f'Info {code} size {capacity}: rc {rc}, bytes {length.value}')
+            prefix = data[:max(0, capacity - 2)]
+            if prefix and 0xd8 <= prefix[-1] <= 0xdb:
+                prefix = prefix[:-2]
+            expected = prefix + (b'\0\0' if capacity else b'')
+            require(buf.raw[:2] == b'!!' and buf.raw[2:2 + len(expected)] == expected
+                    and buf.raw[2 + capacity:2 + capacity + 4] == b'!!!!',
+                    f'Info {code} copy or guard {capacity}')
+            require(state() == ('01004' if truncated else None), f'Info {code} diagnostic {capacity}')
+        for capacity in (-1, 1, 5):
+            buf, length = C.create_string_buffer(b'!!!!!!'), S(99)
+            require(info(dbc, code, buf, capacity, C.byref(length)) == -1 and
+                    state() == 'HY090' and buf.value == b'!!!!!!' and length.value == 99,
+                    f'Info {code} invalid length {capacity}')
+        buf = C.create_string_buffer(len(data) + 2)
+        require(info(dbc, code, buf, len(buf), None) == 0 and buf.raw == data + b'\0\0'
+                and state() is None, f'Info {code} optional length')
+    for code, wanted in ((32, 255), (33, 0), (34, 255), (51, 7)):
+        number, length = U() if code != 51 else C.c_uint(), S(-1)
+        require(info(dbc, code, C.byref(number), 0, C.byref(length)) == 0 and
+                number.value == wanted and length.value == C.sizeof(number), f'Numeric info {code}')
+    print('PASS SQLGetInfoW UTF-16 byte lengths, truncation and diagnostics')
+
+
 def direct_rows(path):
     from test_windows_odbc import ODBC
 
@@ -4020,6 +4069,18 @@ def direct_rows(path):
 
     dll = C.WinDLL(str(path))
     api = Driver(dll)
+    if sys.platform == "win32":
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder, api.handle(1) as env135:
+            database = str(Path(folder) / "База135.db")
+            api.ok(api.setenv(env135, 200, P(3), 0), 1, env135, "Info version")
+            with api.handle(2, env135) as dbc135:
+                api.ok(api.open(dbc135, None, textbuf("Database=" + database + ";", "W"), -3,
+                                None, 0, None, 0), 2, dbc135, "Info connection")
+                try:
+                    wide_info_checks(dll, dbc135, database)
+                finally:
+                    api.ok(api.disconnect(dbc135), 2, dbc135, "Info disconnect")
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
         with api.handle(2, env) as dbc:
@@ -5091,7 +5152,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.134 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.135 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5099,11 +5160,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.134')
+                print('PASS alpha.135')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.134")
+                print("FAIL release check" if matrix or case else "FAIL alpha.135")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.134')
+    print('PASS alpha.135')

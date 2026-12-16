@@ -2089,8 +2089,24 @@ a476d0c33d0de109477683c99a721ea0d1b27bb5abfb2f06557847861015cbf7  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T164211.448053Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T164211.730020Z.log
 
-## Alpha.134 System functions and capabilities (Windows x64, pending)
+## Alpha.134 System functions and capabilities (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS DATABASE USER
-IFNULL subqueries and ALTER TABLE and PASS direct DLL function lists and DM
-boundary for StepAPI 0 and 1 and the previous checks.
+Source b36d0e6f56b6ed6dc9033edcfc31a082eb6802c6. Installed DLL
+f78175adeaf660f8911eaecc198af76397c664203d23ab312099db13ccfd72a8.
+269 PASS lines including system functions, subqueries, ALTER TABLE and
+the three forms of SQLGetFunctions in both StepAPI modes. Three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+5b61ba69306bf9f250362c7929178bd299127aa912af23deaa9dd6589b2ecf6e  arrays-20261216T165059.649110Z.log
+e361c9443602e25bb06746427266cd913526f847fa05b8a40ffcc386e98fffa7  check-20261216-195059-198.log
+8cdb56376512de077d5d2dbeabffb97ebb1028ca031d867f58f8d032a0fa3590  install-20261216-195048-590.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T165100.216996Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T165100.491427Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T165100.781059Z.log
+
+## Alpha.135 SQLGetInfoW lengths (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS SQLGetInfoW
+UTF-16 byte lengths, truncation and diagnostics and the previous checks.
+This test uses a temporary database with a Cyrillic name on the CP1251 host.

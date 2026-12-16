@@ -5994,9 +5994,21 @@ connfail:
     }
     d->timeout = busyto;
     freep(&d->dbname);
-    d->dbname = xstrdup(name);
     freep(&d->dsn);
+#if defined(_WIN32) || defined(_WIN64)
+    /* Keep connection metadata in UTF-8, like all other info strings. */
+    d->dbname = isu ? xstrdup(name) : wmb_to_utf(name, -1);
+    d->dsn = dsn ? wmb_to_utf(dsn, -1) : NULL;
+#else
+    d->dbname = xstrdup(name);
     d->dsn = xstrdup(dsn);
+#endif
+    if (!d->dbname || (dsn && !d->dsn)) {
+        sqlite3_close(d->sqlite);
+        d->sqlite = NULL;
+        setstatd(d, -1, "out of memory", "HY001");
+        return SQL_ERROR;
+    }
     if ((rc = setsqliteopts(d->sqlite, d)) != SQLITE_OK) {
 	if (d->trace) {
 	    fprintf(d->trace, "-- sqlite3_close: '%s'\n",
@@ -14708,14 +14720,69 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     return ret;
 }
 
-#define strmak(dst, src, max, lenp) { \
-    int len = strlen(src); \
-    int cnt = max > 0 ? min(len + 1, max) : 0; \
-    /* cnt never exceeds strlen(src) + 1; no padding is required. */ \
-    if (cnt > 0) { \
-        memcpy(dst, src, cnt); \
-    } \
-    *lenp = (cnt > len) ? len : cnt; \
+/* SQLGetInfo lengths are bytes, excluding the terminator. Convert the
+ * complete string under the connection lock, even for length-only calls. */
+static SQLRETURN
+info_text(DBC *d, SQLPOINTER dest, SQLSMALLINT capacity, SQLSMALLINT *length,
+          int wide, const char *source)
+{
+    size_t bytes = strlen(source), unit = 1, copied = 0;
+    const void *data = source;
+#ifdef WINTERFACE
+    SQLWCHAR *converted = NULL;
+    if (wide) unit = sizeof(SQLWCHAR);
+#else
+    (void)wide;
+#endif
+    if (capacity < 0 || (size_t)capacity % unit) {
+        setstatd(d, -1, "invalid information buffer length", "HY090");
+        return SQL_ERROR;
+    }
+#ifdef WINTERFACE
+    if (wide) {
+        if (bytes > SHRT_MAX * 4U) goto overflow;
+        converted = uc_from_utf((SQLCHAR *)source, (int)bytes);
+        if (!converted) {
+            setstatd(d, -1, "out of memory", "HY001");
+            return SQL_ERROR;
+        }
+        data = converted;
+        bytes = (size_t)uc_strlen(converted) * unit;
+    }
+#endif
+    if (bytes > SHRT_MAX) {
+#ifdef WINTERFACE
+        if (converted) uc_free(converted);
+overflow:
+#endif
+        setstatd(d, -1, "information length exceeds SQLSMALLINT", "22003");
+        return SQL_ERROR;
+    }
+    *length = (SQLSMALLINT)bytes;
+    if (dest && capacity) {
+        copied = min(bytes, (size_t)capacity - unit);
+        if (copied < bytes) {
+#ifdef WINTERFACE
+            if (wide) {
+                if (unit == 2 && copied && converted[copied / unit - 1] >= 0xd800 &&
+                    converted[copied / unit - 1] <= 0xdbff) copied -= unit;
+            } else
+#endif
+            {
+                while (copied && (source[copied] & 0xc0) == 0x80) --copied;
+            }
+        }
+        memcpy(dest, data, copied);
+        memset((char *)dest + copied, 0, unit);
+    }
+#ifdef WINTERFACE
+    if (converted) uc_free(converted);
+#endif
+    if (dest && (size_t)capacity <= bytes) {
+        setstatd(d, 0, "string data right truncated", "01004");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
 }
 
 /**
@@ -14730,10 +14797,11 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
 
 static SQLRETURN
 drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
-	   SQLSMALLINT *valLen)
+	   SQLSMALLINT *valLen, int wide)
 {
     DBC *d;
-    char dummyc[301];
+    SQLUINTEGER dummy_value;
+    SQLPOINTER dest = val;
     SQLSMALLINT dummy;
 #if defined(_WIN32) || defined(_WIN64)
     char pathbuf[301], *drvname;
@@ -14745,29 +14813,22 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
-    if (valMax) {
-	valMax--;
-    }
     if (!valLen) {
 	valLen = &dummy;
     }
-    if (!val) {
-	val = dummyc;
-	valMax = sizeof (dummyc) - 1;
-    }
+    if (!val) val = &dummy_value;
     switch (type) {
     case SQL_MAX_USER_NAME_LEN:
 	*((SQLSMALLINT *) val) = 16;
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_USER_NAME:
-	strmak(val, "", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_DRIVER_ODBC_VER:
 #if 0
-	strmak(val, (*d->ov3) ? "03.00" : "02.50", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, (*d->ov3) ? "03.00" : "02.50");
 #else
-	strmak(val, "03.00", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, "03.00");
 #endif
 	break;
     case SQL_ACTIVE_CONNECTIONS:
@@ -14821,11 +14882,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #endif
     case SQL_DATA_SOURCE_NAME:
-	strmak(val, d->dsn ? d->dsn : "", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, d->dsn ? d->dsn : "");
     case SQL_DRIVER_NAME:
 #if defined(_WIN32) || defined(_WIN64)
+        pathbuf[0] = 0;
 	GetModuleFileName(hModule, pathbuf, sizeof (pathbuf));
+        pathbuf[sizeof(pathbuf) - 1] = 0;
 	drvname = strrchr(pathbuf, '\\');
 	if (drvname == NULL) {
 	    drvname = strrchr(pathbuf, '/');
@@ -14836,19 +14898,16 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	    drvname++;
 	}
 #endif
-	strmak(val, drvname, valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, drvname);
     case SQL_DRIVER_VER:
-	strmak(val, DRIVER_VER_INFO, valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, DRIVER_VER_INFO);
     case SQL_FETCH_DIRECTION:
 	*((SQLUINTEGER *) val) = SQL_FD_FETCH_NEXT | SQL_FD_FETCH_FIRST |
 	    SQL_FD_FETCH_LAST | SQL_FD_FETCH_PRIOR | SQL_FD_FETCH_ABSOLUTE;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_ODBC_VER:
-	strmak(val, (*d->ov3) ? "03.00" : "02.50", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, (*d->ov3) ? "03.00" : "02.50");
     case SQL_ODBC_SAG_CLI_CONFORMANCE:
 	*((SQLSMALLINT *) val) = SQL_OSCC_NOT_COMPLIANT;
 	*valLen = sizeof (SQLSMALLINT);
@@ -14863,11 +14922,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_SERVER_NAME:
     case SQL_DATABASE_NAME:
-	strmak(val, d->dbname ? d->dbname : "", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, d->dbname ? d->dbname : "");
     case SQL_SEARCH_PATTERN_ESCAPE:
-	strmak(val, "\\", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "\\");
     case SQL_ODBC_SQL_CONFORMANCE:
 	*((SQLSMALLINT *) val) = SQL_OSC_MINIMUM;
 	*valLen = sizeof (SQLSMALLINT);
@@ -14877,17 +14934,14 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_DBMS_NAME:
-	strmak(val, "SQLite", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "SQLite");
     case SQL_DBMS_VER:
-	strmak(val, SQLITE_VERSION, valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, SQLITE_VERSION);
     case SQL_COLUMN_ALIAS:
     case SQL_NEED_LONG_DATA_LEN:
     case SQL_OUTER_JOINS:
     case SQL_LIKE_ESCAPE_CLAUSE:
-	strmak(val, "Y", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "Y");
     case SQL_ROW_UPDATES:
     case SQL_ACCESSIBLE_PROCEDURES:
     case SQL_PROCEDURES:
@@ -14898,20 +14952,18 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_MULT_RESULT_SETS:
     case SQL_MULTIPLE_ACTIVE_TXN:
     case SQL_MAX_ROW_SIZE_INCLUDES_LONG:
-	strmak(val, "N", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "N");
 #ifdef SQL_CATALOG_NAME
     case SQL_CATALOG_NAME:
 #if defined(_WIN32) || defined(_WIN64)
-	strmak(val, d->xcelqrx ? "Y" : "N", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "Y" : "N");
 #else
-	strmak(val, "N", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, "N");
 #endif
 	break;
 #endif
     case SQL_DATA_SOURCE_READ_ONLY:
-	strmak(val, (d->sqlite ? d->main_ro : d->requested_ro) ? "Y" : "N", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, (d->sqlite ? d->main_ro : d->requested_ro) ? "Y" : "N");
 #ifdef SQL_OJ_CAPABILITIES
     case SQL_OJ_CAPABILITIES:
 	*((SQLUINTEGER *) val) = SQL_OJ_LEFT;
@@ -14945,8 +14997,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #ifdef SQL_DESCRIBE_PARAMETER
     case SQL_DESCRIBE_PARAMETER:
-	strmak(val, "Y", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "Y");
 #endif
     case SQL_TXN_ISOLATION_OPTION:
 	*((SQLUINTEGER *) val) = SQL_TXN_SERIALIZABLE;
@@ -14957,8 +15008,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_IDENTIFIER_QUOTE_CHAR:
-	strmak(val, "\"", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "\"");
     case SQL_MAX_TABLE_NAME_LEN:
     case SQL_MAX_COLUMN_NAME_LEN:
 	*((SQLSMALLINT *) val) = 255;
@@ -14970,25 +15020,24 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_MAX_PROCEDURE_NAME_LEN:
 	*((SQLSMALLINT *) val) = 0;
+        *valLen = sizeof(SQLSMALLINT);
 	break;
     case SQL_MAX_QUALIFIER_NAME_LEN:
     case SQL_MAX_OWNER_NAME_LEN:
 	*((SQLSMALLINT *) val) = 255;
+        *valLen = sizeof(SQLSMALLINT);
 	break;
     case SQL_OWNER_TERM:
-	strmak(val, "", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_PROCEDURE_TERM:
-	strmak(val, "PROCEDURE", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "PROCEDURE");
     case SQL_QUALIFIER_NAME_SEPARATOR:
-	strmak(val, ".", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, ".");
     case SQL_QUALIFIER_TERM:
 #if defined(_WIN32) || defined(_WIN64)
-	strmak(val, d->xcelqrx ? "catalog" : "", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "catalog" : "");
 #else
-	strmak(val, "", valMax, valLen);
+        return info_text(d, dest, valMax, valLen, wide, "");
 #endif
 	break;
     case SQL_QUALIFIER_USAGE:
@@ -15013,8 +15062,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_TABLE_TERM:
-	strmak(val, "TABLE", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "TABLE");
     case SQL_TXN_CAPABLE:
 	*((SQLSMALLINT *) val) = SQL_TC_ALL;
 	*valLen = sizeof (SQLSMALLINT);
@@ -15238,16 +15286,13 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_KEYWORDS:
-	strmak(val, "CREATE,SELECT,DROP,DELETE,UPDATE,INSERT,"
-	       "INTO,VALUES,TABLE,INDEX,FROM,SET,WHERE,AND,CURRENT,OF",
-	       valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "CREATE,SELECT,DROP,DELETE,UPDATE,INSERT,"
+	       "INTO,VALUES,TABLE,INDEX,FROM,SET,WHERE,AND,CURRENT,OF");
     case SQL_SPECIAL_CHARACTERS:
 #ifdef SQL_COLLATION_SEQ
     case SQL_COLLATION_SEQ:
 #endif
-	strmak(val, "", valMax, valLen);
-	break;
+        return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_PARAM_ARRAY_ROW_COUNTS:
         *((SQLUINTEGER *) val) = SQL_PARC_NO_BATCH;
         *valLen = sizeof (SQLUINTEGER);
@@ -15343,7 +15388,7 @@ SQLGetInfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetinfo(dbc, type, val, valMax, valLen);
+    ret = drvgetinfo(dbc, type, val, valMax, valLen, 0);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -15365,92 +15410,10 @@ SQLGetInfoW(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	    SQLSMALLINT *valLen)
 {
     SQLRETURN ret;
-    SQLSMALLINT len = 0;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetinfo(dbc, type, val, valMax, &len);
+    ret = drvgetinfo(dbc, type, val, valMax, valLen, 1);
     HDBC_UNLOCK(dbc);
-    if (ret == SQL_SUCCESS) {
-	SQLWCHAR *v = NULL;
-
-	switch (type) {
-	case SQL_USER_NAME:
-	case SQL_DRIVER_ODBC_VER:
-	case SQL_DATA_SOURCE_NAME:
-	case SQL_DRIVER_NAME:
-	case SQL_DRIVER_VER:
-	case SQL_ODBC_VER:
-	case SQL_SERVER_NAME:
-	case SQL_DATABASE_NAME:
-	case SQL_SEARCH_PATTERN_ESCAPE:
-	case SQL_DBMS_NAME:
-	case SQL_DBMS_VER:
-	case SQL_NEED_LONG_DATA_LEN:
-	case SQL_ROW_UPDATES:
-	case SQL_ACCESSIBLE_PROCEDURES:
-	case SQL_PROCEDURES:
-	case SQL_EXPRESSIONS_IN_ORDERBY:
-	case SQL_ODBC_SQL_OPT_IEF:
-	case SQL_LIKE_ESCAPE_CLAUSE:
-	case SQL_ORDER_BY_COLUMNS_IN_SELECT:
-	case SQL_OUTER_JOINS:
-	case SQL_COLUMN_ALIAS:
-	case SQL_ACCESSIBLE_TABLES:
-	case SQL_MULT_RESULT_SETS:
-	case SQL_MULTIPLE_ACTIVE_TXN:
-	case SQL_MAX_ROW_SIZE_INCLUDES_LONG:
-	case SQL_DATA_SOURCE_READ_ONLY:
-#ifdef SQL_DESCRIBE_PARAMETER
-	case SQL_DESCRIBE_PARAMETER:
-#endif
-	case SQL_IDENTIFIER_QUOTE_CHAR:
-	case SQL_OWNER_TERM:
-	case SQL_PROCEDURE_TERM:
-	case SQL_QUALIFIER_NAME_SEPARATOR:
-	case SQL_QUALIFIER_TERM:
-	case SQL_TABLE_TERM:
-	case SQL_KEYWORDS:
-	case SQL_SPECIAL_CHARACTERS:
-#ifdef SQL_CATALOG_NAME
-	case SQL_CATALOG_NAME:
-#endif
-#ifdef SQL_COLLATION_SEQ
-	case SQL_COLLATION_SEQ:
-#endif
-	    if (val) {
-		if (len > 0) {
-		    v = uc_from_utf((SQLCHAR *) val, len);
-		    if (v) {
-			int vmax = valMax / sizeof (SQLWCHAR);
-
-			uc_strncpy(val, v, vmax);
-			if (len < vmax) {
-			    len = min(vmax, uc_strlen(v));
-			    v[len] = 0;
-			} else {
-			    len = vmax;
-			}
-			uc_free(v);
-			len *= sizeof (SQLWCHAR);
-		    } else {
-			len = 0;
-		    }
-		}
-		if (len <= 0) {
-		    len = 0;
-		    if (valMax >= sizeof (SQLWCHAR)) {
-			*((SQLWCHAR *)val) = 0;
-		    }
-		}
-	    } else {
-		len *= sizeof (SQLWCHAR);
-	    }
-	    break;
-	}
-	if (valLen) {
-	    *valLen = len;
-	}
-    }
     return ret;
 }
 #endif
@@ -16865,7 +16828,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     if (d->pwd) {
 	d->pwdLen = (pwdLen == SQL_NTS) ? strlen(d->pwd) : pwdLen;
     }
-    ret = dbopen(d, dbname, isu, (char *) dsn, sflag, spflag, ntflag,
+    ret = dbopen(d, dbname, isu, buf, sflag, spflag, ntflag,
 		  jmode, busy);
     if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, loadext);
