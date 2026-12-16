@@ -1714,7 +1714,22 @@ af668b5b35dda99ae7e4faa0623d0a829981cb0552339087fc9bd3b5ed864ddb  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T113350.824103Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T113351.082168Z.log
 
-## Alpha.109 Column attribute strings (Windows x64, pending)
+## Alpha.109 Column attribute strings (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS SQLColAttribute
-string lengths, truncation and literal attributes and all previous explicit checks.
+Source 9222c0e84ef600ef867b0bde611dbbe9b8432952. Installed and tested DLL
+ceddb07d220a722e9fa33b3aae346fc362ebcfa58baf6112adc6a58418e8c49b.
+217 PASS lines including SQLColAttribute string lengths, truncation and literal
+attributes. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+633a73d9f963eb8aae405df53ea17bcba71fce24f2274037ab5f4e6f1b8bfdc2  arrays-20261216T133941.369731Z.log
+ef8ca4734a4cfd15c3a6f406a565d67866b4f3e3896a67443d9d641e0d84f213  check-20261216-163940-935.log
+f932450aa6cf8f6fbd3657e45b5afd6e1f927a3c7a6733049ce92ab609cdeeb3  install-20261216-163927-430.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T133941.867777Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T133942.128856Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T133942.384773Z.log
+
+## Alpha.110 Legacy column attributes (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS SQLColAttributes
+legacy name and label lengths and all previous explicit checks.

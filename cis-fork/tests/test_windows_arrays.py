@@ -4193,15 +4193,16 @@ def metadata_checks(api, dbc):
             require(out108.value == (alias108 if wide108 else b'abcd') and length.value == 4,
                     f'Column retry {cap}: {out108.value!r}, length={length.value}')
         print('PASS SQLDescribeCol length, truncation and retry')
-        for code in (18, 1011):
+        legacy110 = fn('SQLColAttributesW', P, U, U, P, S, P, P)
+        for attr110, code in ((column, 18), (column, 1011), (legacy110, 1), (legacy110, 18)):
             unit109 = 2 if wide108 else 1
             length.value = -1
-            rc = column(st, 1, code, None, 0, C.byref(length), None)
+            rc = attr110(st, 1, code, None, 0, C.byref(length), None)
             require(rc == 0 and length.value == 4 * unit109,
                     f'Attribute length {code}: rc={rc}, bytes={length.value}')
             for cap in (1, 3, 4, 5):
                 C.memset(C.addressof(buf), 65, C.sizeof(buf))
-                rc = column(st, 1, code, buf, cap * unit109, C.byref(length), None)
+                rc = attr110(st, 1, code, buf, cap * unit109, C.byref(length), None)
                 require(rc == int(cap < 5) and length.value == 4 * unit109,
                         f'Attribute {code}/{cap}: rc={rc}, bytes={length.value}')
                 if rc == 1:
@@ -4210,6 +4211,7 @@ def metadata_checks(api, dbc):
                 require(buf.value == prefix109, f'Attribute prefix {buf.value!r}')
                 require(C.string_at(C.addressof(buf) + cap * unit109, unit109) == b'A' * unit109,
                         'Attribute exceeded capacity')
+        print('PASS SQLColAttributes legacy name and label lengths')
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT b,c FROM meta107')
         for idx, code, expected in ((1, 14, 'varchar'), (1, 29, 'varchar'), (2, 27, "X'"), (2, 28, "'")):
@@ -4359,7 +4361,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.109 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.110 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4367,11 +4369,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.109')
+                print('PASS alpha.110')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.109")
+                print("FAIL release check" if matrix or case else "FAIL alpha.110")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.109')
+    print('PASS alpha.110')

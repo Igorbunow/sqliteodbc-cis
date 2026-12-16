@@ -1090,3 +1090,10 @@ output pointer measures the string. Short buffers return 01004. On Windows
 SQLColAttributeW takes an even byte capacity and keeps surrogate pairs intact.
 Local type names and literal delimiters use the same rules as the IRD.
 The legacy SQLColAttributes entry point is unchanged.
+
+## Alpha.110 Legacy column attributes
+
+SQLColAttributes now shares the string conversion and truncation rules
+of SQLColAttribute. SQLColAttributesW reports full byte lengths on Windows
+and keeps UTF-16 surrogate pairs intact. ODBC 2 owner and qualifier names
+remain empty. Numeric and bookmark attributes retain their legacy handling.

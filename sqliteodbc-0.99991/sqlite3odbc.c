@@ -20515,6 +20515,9 @@ SQLDescribeColW(SQLHSTMT stmt, SQLUSMALLINT col, SQLWCHAR *name,
 }
 #endif
 
+static SQLRETURN drvcolattribute(SQLHSTMT, SQLUSMALLINT, SQLUSMALLINT,
+                                 SQLPOINTER, SQLSMALLINT, SQLSMALLINT *, SQLPOINTER, int);
+
 /**
  * Internal retrieve column attributes.
  * @param stmt statement handle
@@ -20530,12 +20533,11 @@ SQLDescribeColW(SQLHSTMT stmt, SQLUSMALLINT col, SQLWCHAR *name,
 static SQLRETURN
 drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 		 SQLPOINTER val, SQLSMALLINT valMax, SQLSMALLINT *valLen,
-		 SQLLEN *val2)
+		 SQLLEN *val2, int wide)
 {
     STMT *s;
     COL *c;
     SQLSMALLINT dummy;
-    char *valc = (char *) val;
 
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
@@ -20588,40 +20590,18 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     }
 
     switch (id) {
-    case SQL_COLUMN_LABEL:
-	if (c->label) {
-	    if (valc && valMax > 0) {
-		strncpy(valc, c->label, valMax);
-		valc[valMax - 1] = '\0';
-	    }
-	    *valLen = strlen(c->label);
-	    goto checkLen;
-	}
-	/* fall through */
+    case SQL_COLUMN_QUALIFIER_NAME:
+        /* ODBC 2 historically reports an empty qualifier, even for main. */
+        return drvcolattribute(stmt, col, SQL_DESC_SCHEMA_NAME, val, valMax, valLen, NULL, wide);
+    case SQL_COLUMN_OWNER_NAME:
+    case SQL_COLUMN_TABLE_NAME:
+    case SQL_DESC_BASE_TABLE_NAME:
+    case SQL_DESC_BASE_COLUMN_NAME:
     case SQL_COLUMN_NAME:
     case SQL_DESC_NAME:
-	if (valc && valMax > 0) {
-	    strncpy(valc, c->column, valMax);
-	    valc[valMax - 1] = '\0';
-	}
-	*valLen = strlen(c->column);
-checkLen:
-	if (*valLen >= valMax) {
-	    setstat(s, -1, "data right truncated", "01004");
-	    return SQL_SUCCESS_WITH_INFO;
-	}
-	return SQL_SUCCESS;
-#ifdef SQL_DESC_BASE_COLUMN_NAME
-    case SQL_DESC_BASE_COLUMN_NAME: {
-        const char *base = desc_base_column(c);
-        *valLen = strlen(base);
-        if (valc && valMax > 0) {
-            strncpy(valc, base, valMax);
-            valc[valMax - 1] = '\0';
-        }
-        goto checkLen;
-    }
-#endif
+    case SQL_COLUMN_LABEL:
+    case SQL_COLUMN_TYPE_NAME:
+        return drvcolattribute(stmt, col, id, val, valMax, valLen, NULL, wide);
     case SQL_COLUMN_TYPE:
     case SQL_DESC_TYPE:
         if (val2) *val2 = result_sql_type(s, c, id == SQL_DESC_TYPE);
@@ -20736,69 +20716,6 @@ checkLen:
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
-    case SQL_COLUMN_TYPE_NAME: {
-	char *p = NULL, *tn = c->typename ? c->typename : "varchar";
-
-#ifdef WINTERFACE
-	if (c->type == SQL_WCHAR ||
-	    c->type == SQL_WVARCHAR ||
-	    c->type == SQL_WLONGVARCHAR) {
-	    if (!(s->nowchar[0] || s->nowchar[1])) {
-		if (strcasecmp(tn, "varchar") == 0) {
-		    tn = "wvarchar";
-		}
-	    }
-	}
-#endif
-	if (valc && valMax > 0) {
-	    strncpy(valc, tn, valMax);
-	    valc[valMax - 1] = '\0';
-	    p = strchr(valc, '(');
-	    if (p) {
-		*p = '\0';
-		while (p > valc && ISSPACE(p[-1])) {
-		    --p;
-		    *p = '\0';
-		}
-	    }
-	    *valLen = strlen(valc);
-	} else {
-	    *valLen = strlen(tn);
-	    p = strchr(tn, '(');
-	    if (p) {
-		*valLen = p - tn;
-		while (p > tn && ISSPACE(p[-1])) {
-		    --p;
-		    *valLen -= 1;
-		}
-	    }
-	}
-	goto checkLen;
-    }
-    case SQL_COLUMN_OWNER_NAME:
-    case SQL_COLUMN_QUALIFIER_NAME: {
-	char *z = "";
-
-	if (valc && valMax > 0) {
-	    strncpy(valc, z, valMax);
-	    valc[valMax - 1] = '\0';
-	}
-	*valLen = strlen(z);
-	goto checkLen;
-    }
-    case SQL_COLUMN_TABLE_NAME:
-#if (SQL_COLUMN_TABLE_NAME != SQL_DESC_TABLE_NAME)
-    case SQL_DESC_TABLE_NAME:
-#endif
-#ifdef SQL_DESC_BASE_TABLE_NAME
-    case SQL_DESC_BASE_TABLE_NAME:
-#endif
-	if (valc && valMax > 0) {
-	    strncpy(valc, c->table, valMax);
-	    valc[valMax - 1] = '\0';
-	}
-	*valLen = strlen(c->table);
-	goto checkLen;
 #ifdef SQL_DESC_NUM_PREC_RADIX
     case SQL_DESC_NUM_PREC_RADIX:
         if (val2) *val2 = desc_radix(c->type);
@@ -20828,66 +20745,9 @@ SQLColAttributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 		 SQLPOINTER val, SQLSMALLINT valMax, SQLSMALLINT *valLen,
 		 SQLLEN *val2)
 {
-#if defined(_WIN32) || defined(_WIN64)
-    SQLSMALLINT len = 0;
-#endif
     SQLRETURN ret;
-
     HSTMT_API_LOCK(stmt);
-#if defined(_WIN32) || defined(_WIN64)
-    if (!((STMT *) stmt)->oemcp[0]) {
-	ret = drvcolattributes(stmt, col, id, val, valMax, valLen, val2);
-	goto done;
-    }
-    ret = drvcolattributes(stmt, col, id, val, valMax, &len, val2);
-    if (SQL_SUCCEEDED(ret)) {
-	char *v = NULL;
-
-	switch (id) {
-	case SQL_COLUMN_LABEL:
-	case SQL_COLUMN_NAME:
-	case SQL_DESC_NAME:
-	case SQL_COLUMN_TYPE_NAME:
-	case SQL_COLUMN_OWNER_NAME:
-	case SQL_COLUMN_QUALIFIER_NAME:
-	case SQL_COLUMN_TABLE_NAME:
-#if (SQL_COLUMN_TABLE_NAME != SQL_DESC_TABLE_NAME)
-	case SQL_DESC_TABLE_NAME:
-#endif
-#ifdef SQL_DESC_BASE_COLUMN_NAME
-	case SQL_DESC_BASE_COLUMN_NAME:
-#endif
-#ifdef SQL_DESC_BASE_TABLE_NAME
-    case SQL_DESC_BASE_TABLE_NAME:
-#endif
-	    if (val && valMax > 0) {
-		int vmax = valMax;
-
-		v = utf_to_wmb((char *) val, SQL_NTS);
-		if (v) {
-		    strncpy(val, v, vmax);
-		    len = min(vmax, strlen(v));
-		    uc_free(v);
-		}
-		if (vmax > 0) {
-		    v = (char *) val;
-		    v[vmax - 1] = '\0';
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-	    }
-	    break;
-	}
-	if (valLen) {
-	    *valLen = len;
-	}
-    }
-done:
-    ;
-#else
-    ret = drvcolattributes(stmt, col, id, val, valMax, valLen, val2);
-#endif
+    ret = drvcolattributes(stmt, col, id, val, valMax, valLen, val2, 0);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -20912,54 +20772,8 @@ SQLColAttributesW(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 		  SQLLEN *val2)
 {
     SQLRETURN ret;
-    SQLSMALLINT len = 0;
-
     HSTMT_API_LOCK(stmt);
-    ret = drvcolattributes(stmt, col, id, val, valMax, &len, val2);
-    if (SQL_SUCCEEDED(ret)) {
-	SQLWCHAR *v = NULL;
-
-	switch (id) {
-	case SQL_COLUMN_LABEL:
-	case SQL_COLUMN_NAME:
-	case SQL_DESC_NAME:
-	case SQL_COLUMN_TYPE_NAME:
-	case SQL_COLUMN_OWNER_NAME:
-	case SQL_COLUMN_QUALIFIER_NAME:
-	case SQL_COLUMN_TABLE_NAME:
-#if (SQL_COLUMN_TABLE_NAME != SQL_DESC_TABLE_NAME)
-	case SQL_DESC_TABLE_NAME:
-#endif
-#ifdef SQL_DESC_BASE_COLUMN_NAME
-	case SQL_DESC_BASE_COLUMN_NAME:
-#endif
-#ifdef SQL_DESC_BASE_TABLE_NAME
-    case SQL_DESC_BASE_TABLE_NAME:
-#endif
-	    if (val && valMax > 0) {
-		int vmax = valMax / sizeof (SQLWCHAR);
-
-		v = uc_from_utf((SQLCHAR *) val, SQL_NTS);
-		if (v) {
-		    uc_strncpy(val, v, vmax);
-		    len = min(vmax, uc_strlen(v));
-		    uc_free(v);
-		    len *= sizeof (SQLWCHAR);
-		}
-		if (vmax > 0) {
-		    v = (SQLWCHAR *) val;
-		    v[vmax - 1] = '\0';
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-	    }
-	    break;
-	}
-	if (valLen) {
-	    *valLen = len;
-	}
-    }
+    ret = drvcolattributes(stmt, col, id, val, valMax, valLen, val2, 1);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
