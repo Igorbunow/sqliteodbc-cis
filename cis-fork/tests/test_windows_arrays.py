@@ -2907,6 +2907,82 @@ def cursor_state(api, dbc, dll, step):
                 require(wide91.data[used] == 165 and wide91.tail == 234, 'Packed chunk guard')
             require(result91 == raw, f'Packed chunks {result91!r}')
     print('PASS packed Unicode and SQLGetData lengths, StepAPI', step)
+    invalid92 = [(b'\x00\xd8', '22018'), (b'\x00\xdc', '22018'),
+                 (b'\x00\xd8A\0', '22018'), (b'\0\0\x00\xdc', '22018'),
+                 (b'A\0B', 'HY090')]
+    good92 = 'Ж😀'.encode('utf-16-le')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE wide92(id INTEGER PRIMARY KEY,v TEXT)')
+        command = 'INSERT INTO wide92(v) VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare Unicode validation')
+        buf92, size92 = C.create_string_buffer(16), L()
+        api.ok(api.param(st, 1, 1, -8, -9, 8, 0, buf92, 16, C.byref(size92)),
+               3, st, 'Unicode validation parameter')
+        for raw92, state92 in invalid92:
+            buf92.raw = raw92
+            size92.value = len(raw92)
+            rc = execute72(st)
+            require(rc == -1 and any(d[0] == state92 for d in api.diagnostics(3, st)),
+                    f'Invalid Unicode {raw92!r} expected {state92}, got {rc}')
+            location(st, 1, 1)
+        buf92.raw = good92
+        size92.value = -3
+        api.ok(execute72(st), 3, st, 'Unicode retry')
+        size92.value = -2
+        for raw92, state92 in invalid92 + [(good92, None)]:
+            require(execute72(st) == 99, 'Deferred Unicode parameter')
+            next82(buf92, 0)
+            for byte92 in raw92:
+                chunk82(bytes([byte92]), 1)
+            rc = request74(st, C.byref(token))
+            if state92:
+                require(rc == -1 and any(d[0] == state92 for d in api.diagnostics(3, st)),
+                        f'Deferred Unicode expected {state92}, got {rc}')
+                location(st, 1, 1)
+            else:
+                api.ok(rc, 3, st, 'Byte-wise Unicode retry')
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static Unicode validation')
+        api.exec(st, 'SELECT id,v FROM wide92 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Unicode validation row')
+        api.ok(api.bind(st, 2, -8, buf92, 16, C.byref(size92)), 3, st, 'Bind Unicode validation')
+        for raw92, state92 in invalid92:
+            buf92.raw = raw92
+            size92.value = len(raw92)
+            rc = position(st, 1, 2, 0)
+            require(rc == -1 and any(d[0] == state92 for d in api.diagnostics(3, st)),
+                    f'Unicode update expected {state92}, got {rc}')
+            location(st, 1, 2)
+        size92.value = -2
+        require(position(st, 1, 2, 0) == 99, 'Deferred Unicode column')
+        next82(buf92, 0)
+        chunk82(b'\x00\xd8', 2)
+        require(request74(st, C.byref(token)) == -1 and
+                any(d[0] == '22018' for d in api.diagnostics(3, st)), 'Incomplete surrogate')
+        location(st, 1, 2)
+    with api.handle(3, dbc) as st:
+        got92, status92 = UL(), (U * 3)()
+        for attr, arg in ((6, 3), (27, 3), (25, status92), (26, C.byref(got92))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Unicode bulk attributes')
+        api.exec(st, 'SELECT id,v FROM wide92')
+        ids92 = (I * 3)(3, 4, 5)
+        values92 = C.create_string_buffer(24)
+        values92.raw = good92 + b'\0\0' + b'\x00\xdc' + bytes(6) + good92 + b'\0\0'
+        lengths92 = (L * 3)(-3, -3, -3)
+        api.ok(api.bind(st, 1, 4, ids92, 4, None), 3, st, 'Unicode row keys')
+        api.ok(api.bind(st, 2, -8, values92, 8, lengths92), 3, st, 'Unicode row text')
+        require(bulk_op(st, 4) == 1 and list(status92) == [4, 5, 3] and got92.value == 1 and
+                any(d[0] == '22018' for d in api.diagnostics(3, st)), 'Unicode bulk error')
+        location(st, 2, 2)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT hex(v) FROM wide92 ORDER BY id')
+        for _ in range(3):
+            api.ok(api.fetch(st), 3, st, 'Check Unicode storage')
+            out92 = C.create_string_buffer(32)
+            api.ok(api.get(st, 1, 1, out92, 32, C.byref(L())), 3, st, 'Read Unicode bytes')
+            require(out92.value == 'Ж😀'.encode().hex().upper().encode(), 'Changed Unicode value')
+        require(api.fetch(st) == 100, 'Invalid Unicode was stored')
+    print('PASS Unicode input validation and byte-wise retry, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3652,7 +3728,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.91 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.92 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3660,11 +3736,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.91')
+                print('PASS alpha.92')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.91")
+                print("FAIL release check" if matrix or case else "FAIL alpha.92")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.91')
+    print('PASS alpha.92')

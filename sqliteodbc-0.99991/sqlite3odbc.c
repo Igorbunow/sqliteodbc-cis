@@ -5756,6 +5756,45 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
     return SQL_SUCCESS;
 }
 
+#ifdef WCHARSUPPORT
+/* Validate complete bound values, including units after embedded NULs.
+ * Individual SQLPutData chunks need not end on a code unit boundary. */
+static SQLRETURN
+wide_input(STMT *s, const void *data, SQLLEN length, char **out, int *bytes)
+{
+    SQLLEN units, i;
+
+    if (length == SQL_NTS) {
+        units = uc_strlen(data);
+    } else {
+        if (length < 0 || length % sizeof(SQLWCHAR)) {
+            setstat(s, -1, "incomplete wide character", "HY090");
+            return SQL_ERROR;
+        }
+        units = length / sizeof(SQLWCHAR);
+    }
+    if (units > (INT_MAX - 1) / 6) {
+        setstat(s, -1, "wide text too large", "22001");
+        return SQL_ERROR;
+    }
+    for (i = 0; i < units; ++i) {
+        unsigned long c = uc_unit(data, i);
+        if (sizeof(SQLWCHAR) == 2 && c >= 0xd800 && c <= 0xdbff) {
+            if (++i == units) goto invalid;
+            c = uc_unit(data, i);
+            if (c < 0xdc00 || c > 0xdfff) goto invalid;
+        } else if ((c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff) {
+            goto invalid;
+        }
+    }
+    *out = uc_to_utf_sized(data, (int)(units * sizeof(SQLWCHAR)), bytes);
+    return *out ? SQL_SUCCESS : nomem(s);
+invalid:
+    setstat(s, -1, "invalid Unicode input", "22018");
+    return SQL_ERROR;
+}
+#endif
+
 /* Convert only after the final chunk, including split UTF-16 pairs. */
 static SQLRETURN
 finish_text_input(STMT *s, BINDPARM *p)
@@ -5766,15 +5805,8 @@ finish_text_input(STMT *s, BINDPARM *p)
     ((char *) p->param)[length] = 0;
 #ifdef WCHARSUPPORT
     if (p->type == SQL_C_WCHAR) {
-        if (length % sizeof(SQLWCHAR)) {
-            setstat(s, -1, "incomplete wide character", "HY090");
+        if (wide_input(s, p->param, length, &converted, &p->len) != SQL_SUCCESS)
             return SQL_ERROR;
-        }
-        if (length / sizeof(SQLWCHAR) > (INT_MAX - 1) / 6) {
-            setstat(s, -1, "wide text too large", "22001");
-            return SQL_ERROR;
-        }
-        converted = uc_to_utf_sized(p->param, length, &p->len);
     } else
 #endif
 #if defined(_WIN32) || defined(_WIN64)
@@ -6354,11 +6386,9 @@ setupparam(STMT *s, char *sql, int pnum)
 	}
 #ifdef WCHARSUPPORT
 	if (type == SQL_C_WCHAR) {
-	    char *dp = uc_to_utf_sized(p->param, p->max, &p->len);
-
-	    if (!dp) {
-		return nomem(s);
-	    }
+            char *dp;
+            if (wide_input(s, p->param, p->max, &dp, &p->len) != SQL_SUCCESS)
+                return SQL_ERROR;
 	    if (p->param == p->parbuf) {
 		freep(&p->parbuf);
 	    }
@@ -12134,10 +12164,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef WCHARSUPPORT
     case SQL_C_WCHAR:
-	cp = uc_to_utf_sized(dp, *lp, &bytes);
-	if (!cp) {
-	    return nomem(s);
-	}
+        if (wide_input(s, dp, *lp, &cp, &bytes) != SQL_SUCCESS) return SQL_ERROR;
 	rc = sqlite3_bind_text(stmt, si, cp, bytes, SQLITE_TRANSIENT);
 	if (d->trace) {
 	    fprintf(d->trace, "-- parameter %d: '%s'\n", si, cp);

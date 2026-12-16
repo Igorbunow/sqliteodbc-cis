@@ -946,3 +946,11 @@ SQL_C_WCHAR parameters and bound columns may start at odd byte offsets
 in packed records. SQLGetData also supports unaligned result lengths,
 including partial bookmark reads. Use explicit byte lengths for embedded
 NULs. SQL_NTS still ends at the first zero code unit.
+
+## Alpha.92 Unicode input
+
+Bound SQL_C_WCHAR text parameters and column writes reject unpaired UTF-16
+surrogates with 22018. An incomplete code unit returns HY090. With explicit
+lengths validation includes data after embedded NULs. SQLPutData chunks with
+explicit lengths can split code units and surrogate pairs. The driver checks
+the assembled value before writing the row.
