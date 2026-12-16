@@ -1669,7 +1669,22 @@ remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T105212.182601Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T105212.442275Z.log
 
-## Alpha.106 Generated column attributes (Windows x64, pending)
+## Alpha.106 Generated column attributes (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS generated column
-updatability, aliases and positioned update and all previous explicit checks.
+Source dc2f88b26d4d493b3b63d98524e86e48851fe7ea. Installed and tested DLL
+b7702ec5aeb5d51b6532cfaa9c3f039905dbd32c18b310d3f4692d48a737a84f.
+214 PASS lines including generated column updatability, aliases and positioned
+update. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+007f523a997ef9f0c639567aa08aa581a69ec59960c324611e4a1482f7584735  arrays-20261216T110105.022831Z.log
+d82dd56d20bd9e82946b7ae2b061bcec3e4432d38f06e66d17bfa1ac9e89e7c5  check-20261216-140104-589.log
+c360b363ee50ec26b5322020c20eea88ccf1723dc3615b0f1c2d3d96960c5f0c  install-20261216-140055-907.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T110105.529438Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T110105.787822Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T110106.044353Z.log
+
+## Alpha.107 Result metadata (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS result
+nullability, concise and verbose SQL types and all previous explicit checks.

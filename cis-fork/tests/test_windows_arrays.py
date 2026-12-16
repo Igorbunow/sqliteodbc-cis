@@ -4135,6 +4135,36 @@ def metadata_checks(api, dbc):
     with api.handle(3, dbc) as st:
         api.exec(st, 'ROLLBACK')
     print('PASS generated column updatability, aliases and positioned update')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE meta107(a INTEGER NOT NULL, b VARCHAR(20), '
+                 'c BLOB NOT NULL, d DATE, t TIME NOT NULL, ts TIMESTAMP)')
+        api.exec(st, 'SELECT a, b, c, d, t, ts FROM meta107')
+        ird107 = P()
+        record107 = fn('SQLGetDescRecW', P, S, P, S, P, P, P, P, P, P, P)
+        api.ok(attr(st, 10012, C.byref(ird107), C.sizeof(ird107), None), 3, st, 'Result IRD')
+        for idx, types in enumerate(((4,), (12, -9), (-2,), (91,), (92,), (93,)), 1):
+            typ, nullable = S(), S(-1)
+            api.ok(api.describe['W'](st, idx, buf, len(buf), C.byref(length), C.byref(typ),
+                                     C.byref(UL()), C.byref(S()), C.byref(nullable)),
+                   3, st, 'Describe result column')
+            require(typ.value in types, f'Column {idx} unexpected type {typ.value}')
+            verbose, subtype, nullcode = S(), S(), S(-1)
+            api.ok(record107(ird107, idx, buf, len(buf), C.byref(length), C.byref(verbose),
+                             C.byref(subtype), None, None, None, C.byref(nullcode)),
+                   4, ird107, 'Read result descriptor record')
+            require((verbose.value, subtype.value, nullcode.value) ==
+                    (9 if idx >= 4 else typ.value, max(0, idx - 3), (idx - 1) % 2),
+                    f'Descriptor record {idx}: {verbose.value}/{subtype.value}/{nullcode.value}')
+            for code, wanted in ((1008, (idx - 1) % 2), (2, typ.value),
+                                 (1002, 9 if idx >= 4 else typ.value)):
+                reported = L(-1)
+                api.ok(column(st, idx, code, None, 0, None, C.byref(reported)), 3, st, 'Column field')
+                values = (reported.value, number(ird107, idx, code, S))
+                if code == 1008:
+                    values += (nullable.value,)
+                require(all(v == wanted for v in values),
+                        f'Result column {idx}, field {code}: {values}, expected {wanted}')
+    print('PASS result nullability, concise and verbose SQL types')
 
 
 def implicit_dm_rows(mode=None):
@@ -4275,7 +4305,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.106 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.107 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4283,11 +4313,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.106')
+                print('PASS alpha.107')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.106")
+                print("FAIL release check" if matrix or case else "FAIL alpha.107")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.106')
+    print('PASS alpha.107')

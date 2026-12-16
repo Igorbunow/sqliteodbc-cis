@@ -1066,3 +1066,11 @@ generated columns. The driver checks table_xinfo on demand once per source
 table per result. An unavailable lookup leaves writability unknown.
 For positioned updates leave generated columns unbound or use SQL_COLUMN_IGNORE.
 Explicit assignments still fail.
+
+## Alpha.107 Result metadata
+
+SQLDescribeCol, SQLColAttribute and the implementation row descriptor
+use the same nullable code derived from SQLite column declarations.
+Outer joins can still introduce NULL values. SQL_DESC_CONCISE_TYPE uses
+SQL types including binary and character variants. SQL_DESC_TYPE reports
+SQL_DATETIME for ODBC 3 date, time and timestamp results.

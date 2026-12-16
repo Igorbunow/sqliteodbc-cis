@@ -7278,6 +7278,34 @@ desc_type_name(STMT *s, const COL *c)
     return name;
 }
 
+/* Descriptor types describe SQL values, independent of C binding types. */
+static SQLSMALLINT
+result_sql_type(STMT *s, const COL *c, int verbose)
+{
+    SQLSMALLINT type = c->type;
+    if (verbose && desc_datetime(type)) return SQL_DATETIME;
+#ifdef WINTERFACE
+    if (s->nowchar[0] || s->nowchar[1]) {
+        switch (type) {
+        case SQL_WCHAR: return SQL_CHAR;
+        case SQL_WVARCHAR: return SQL_VARCHAR;
+#ifdef SQL_WLONGVARCHAR
+        case SQL_WLONGVARCHAR: return SQL_LONGVARCHAR;
+#endif
+        }
+    }
+#endif
+    return type;
+}
+
+/* Dynamic columns already store the ODBC nullable code. Static catalog
+ * definitions omit this field and must not imply a NOT NULL constraint. */
+static SQLSMALLINT
+result_nullable(STMT *s, const COL *c)
+{
+    return s->cols == s->dyncols ? c->notnull : SQL_NULLABLE;
+}
+
 static const char *
 desc_base_column(const COL *c)
 {
@@ -7373,13 +7401,13 @@ desc_read(CISDESC *d, int i)
     if (d->kind == 2) {
         COL *c = s->cols + i;
         int digits, bits, length, display, radix, unsign;
-        r.type = c->type;
+        r.type = result_sql_type(s, c, 0);
         r.name = c->label ? c->label : c->column;
         r.size = c->size;
         r.bytes = c->size;
         r.prec = c->prec;
         r.scale = c->scale;
-        r.nullable = c->notnull ? SQL_NO_NULLS : SQL_NULLABLE;
+        r.nullable = result_nullable(s, c);
         if (cis_numeric_result_size(c, &digits, &bits, &length, &display, &radix, &unsign)) {
             r.prec = bits;
             r.scale = 0;
@@ -20389,26 +20417,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 	    *nameLen = strlen(c->column);
 	}
     }
-    if (type) {
-	*type = c->type;
-#ifdef WINTERFACE
-	if (s->nowchar[0] || s->nowchar[1]) {
-	    switch (c->type) {
-	    case SQL_WCHAR:
-		*type = SQL_CHAR;
-		break;
-	    case SQL_WVARCHAR:
-		*type = SQL_VARCHAR;
-		break;
-#ifdef SQL_LONGVARCHAR
-	    case SQL_WLONGVARCHAR:
-		*type = SQL_LONGVARCHAR;
-		break;
-#endif
-	    }
-	}
-#endif
-    }
+    if (type) *type = result_sql_type(s, c, 0);
     if (size) {
 	int decimal, bits, length, display, radix, unsign;
 
@@ -20420,7 +20429,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 	*digits = 0;
     }
     if (nullable) {
-	*nullable = 1;
+        *nullable = result_nullable(s, c);
     }
     return SQL_SUCCESS;
 }
@@ -20681,34 +20690,7 @@ checkLen:
 #endif
     case SQL_COLUMN_TYPE:
     case SQL_DESC_TYPE:
-#ifdef WINTERFACE
-	{
-	    int type = c->type;
-
-	    if (s->nowchar[0] || s->nowchar[1]) {
-		switch (type) {
-		case SQL_WCHAR:
-		    type = SQL_CHAR;
-		    break;
-		case SQL_WVARCHAR:
-		    type = SQL_VARCHAR;
-		    break;
-#ifdef SQL_LONGVARCHAR
-		case SQL_WLONGVARCHAR:
-		    type = SQL_LONGVARCHAR;
-		    break;
-		}
-	    }
-	    if (val2) {
-		*val2 = type;
-	    }
-#endif
-	}
-#else
-	if (val2) {
-	    *val2 = c->type;
-	}
-#endif
+        if (val2) *val2 = result_sql_type(s, c, id == SQL_DESC_TYPE);
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
     case SQL_COLUMN_DISPLAY_SIZE:
@@ -20792,7 +20774,7 @@ checkLen:
     case SQL_COLUMN_NULLABLE:
     case SQL_DESC_NULLABLE:
 	if (val2) {
-	    *val2 = c->notnull;
+	    *val2 = result_nullable(s, c);
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
@@ -21214,85 +21196,9 @@ checkLen:
 	*valLen = strlen(c->table);
 	goto checkLen;
     case SQL_DESC_TYPE:
-	v = c->type;
-#ifdef WINTERFACE
-	if (s->nowchar[0] || s->nowchar[1]) {
-	    switch (v) {
-	    case SQL_WCHAR:
-		v = SQL_CHAR;
-		break;
-	    case SQL_WVARCHAR:
-		v = SQL_VARCHAR;
-		break;
-#ifdef SQL_LONGVARCHAR
-	    case SQL_WLONGVARCHAR:
-		v = SQL_LONGVARCHAR;
-		break;
-#endif
-	    }
-	}
-#endif
-	break;
     case SQL_DESC_CONCISE_TYPE:
-	switch (c->type) {
-	case SQL_INTEGER:
-	    v = SQL_C_LONG;
-	    break;
-	case SQL_TINYINT:
-	    v = SQL_C_TINYINT;
-	    break;
-	case SQL_SMALLINT:
-	    v = SQL_C_SHORT;
-	    break;
-	case SQL_FLOAT:
-	    v = SQL_C_FLOAT;
-	    break;
-	case SQL_DOUBLE:
-	    v = SQL_C_DOUBLE;
-	    break;
-	case SQL_TIMESTAMP:
-	    v = SQL_C_TIMESTAMP;
-	    break;
-	case SQL_TIME:
-	    v = SQL_C_TIME;
-	    break;
-	case SQL_DATE:
-	    v = SQL_C_DATE;
-	    break;
-#ifdef SQL_C_TYPE_TIMESTAMP
-	case SQL_TYPE_TIMESTAMP:
-	    v = SQL_C_TYPE_TIMESTAMP;
-	    break;
-#endif
-#ifdef SQL_C_TYPE_TIME
-	case SQL_TYPE_TIME:
-	    v = SQL_C_TYPE_TIME;
-	    break;
-#endif
-#ifdef SQL_C_TYPE_DATE
-	case SQL_TYPE_DATE:
-	    v = SQL_C_TYPE_DATE;
-	    break;
-#endif
-#ifdef SQL_BIT
-	case SQL_BIT:
-	    v = SQL_C_BIT;
-	    break;
-#endif
-#ifdef SQL_BIGINT
-	case SQL_BIGINT:
-	    v = SQL_C_SBIGINT;
-	    break;
-#endif
-	default:
-#ifdef WINTERFACE
-	    v = (s->nowchar[0] || s->nowchar[1]) ? SQL_C_CHAR : SQL_C_WCHAR;
-#else
-	    v = SQL_C_CHAR;
-#endif
-	    break;
-	}
-	break;
+        v = result_sql_type(s, c, id == SQL_DESC_TYPE);
+        break;
     case SQL_DESC_CASE_SENSITIVE:
         v = desc_character(c->type);
         break;
@@ -21350,7 +21256,7 @@ checkLen:
 	v = c->autoinc;
 	break;
     case SQL_DESC_NULLABLE:
-	v = c->notnull;
+	v = result_nullable(s, c);
 	break;
 #ifdef SQL_DESC_NUM_PREC_RADIX
     case SQL_DESC_NUM_PREC_RADIX:
