@@ -2838,6 +2838,75 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.get(st, 1, 4, C.byref(count90), 4, C.byref(L())), 3, st, 'Packed update count')
         require(count90.value == 2, 'Missing packed update')
     print('PASS packed parameters, indicators, fetch and update, StepAPI', step)
+    class Wide91(C.Structure):
+        _pack_ = 1
+        _fields_ = [('guard', C.c_ubyte), ('data', C.c_ubyte * 24), ('length', L),
+                    ('tail', C.c_ubyte)]
+    wide91 = Wide91()
+    wide91.guard, wide91.tail = 123, 234
+    ptr91 = C.byref(wide91, Wide91.data.offset)
+    len91 = C.cast(C.byref(wide91, Wide91.length.offset), C.POINTER(L))
+    samples91 = ['Ж😀', 'А\0Б', '', None]
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE wide91(id INTEGER PRIMARY KEY,v TEXT)')
+        command = 'INSERT INTO wide91(v) VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare packed Unicode')
+        api.ok(api.param(st, 1, 1, -8, -9, 12, 0, ptr91, 24, len91), 3, st, 'Packed Unicode input')
+        for idx91, sample91 in enumerate(samples91):
+            raw91 = (sample91 or '').encode('utf-16-le')
+            C.memset(ptr91, 0, 24)
+            C.memmove(ptr91, raw91, len(raw91))
+            wide91.length = -1 if sample91 is None else -3 if idx91 == 0 else len(raw91)
+            api.ok(execute72(st), 3, st, 'Insert packed Unicode')
+    def check91(sample):
+        raw = (sample or '').encode('utf-16-le')
+        require(wide91.length == (-1 if sample is None else len(raw)) and
+                bytes(wide91.data[:len(raw)+2]) == raw + b'\0\0' and
+                (wide91.guard, wide91.tail) == (123, 234), f'Packed Unicode {sample!r}')
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Packed Unicode cursor')
+        api.exec(st, 'SELECT id,v FROM wide91 ORDER BY id')
+        api.ok(api.bind(st, 2, -8, ptr91, 24, len91), 3, st, 'Bind packed Unicode')
+        for idx91, sample91 in enumerate(samples91):
+            C.memset(ptr91, 165, 24)
+            api.ok(api.fetch(st), 3, st, 'Fetch packed Unicode')
+            check91(sample91)
+            if idx91 == 0:
+                raw91 = 'Я😀'.encode('utf-16-le')
+                C.memmove(ptr91, raw91, len(raw91))
+                api.ok(position(st, 1, 2, 0), 3, st, 'Update packed Unicode')
+                samples91[0] = 'Я😀'
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT v FROM wide91 ORDER BY id')
+        for sample91 in samples91:
+            api.ok(api.fetch(st), 3, st, 'Read packed Unicode')
+            C.memset(ptr91, 165, 24)
+            wide91.length = 777
+            api.ok(api.get(st, 1, -8, ptr91, 24, len91), 3, st, 'Get packed Unicode')
+            check91(sample91)
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Packed bookmark cursor')
+        api.ok(put(st, 12, 2, 0), 3, st, 'Packed variable bookmark')
+        api.exec(st, 'SELECT id,v FROM wide91 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Fetch packed bookmark')
+        for col, typ, sizes, lengths, raw in (
+                (0, -2, (3, 5), (8, 5), bytes(L(1))),
+                (2, -8, (5, 6), (6, 4), samples91[0].encode('utf-16-le'))):
+            result91 = b''
+            for part, capacity in enumerate(sizes):
+                C.memset(ptr91, 165, 24)
+                wide91.length = 777
+                rc = api.get(st, col, typ, ptr91, capacity, len91)
+                require(rc == 1 - part and wide91.length == lengths[part],
+                        f'Packed chunk {col}/{part} {rc} length {wide91.length}')
+                used = capacity if col == 0 else capacity // 2 * 2 - 2
+                result91 += bytes(wide91.data[:used])
+                if col:
+                    require(bytes(wide91.data[used:used+2]) == b'\0\0', 'Packed terminator')
+                    used += 2
+                require(wide91.data[used] == 165 and wide91.tail == 234, 'Packed chunk guard')
+            require(result91 == raw, f'Packed chunks {result91!r}')
+    print('PASS packed Unicode and SQLGetData lengths, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3583,7 +3652,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.90 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.91 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3591,11 +3660,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.90')
+                print('PASS alpha.91')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.90")
+                print("FAIL release check" if matrix or case else "FAIL alpha.91")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.90')
+    print('PASS alpha.91')

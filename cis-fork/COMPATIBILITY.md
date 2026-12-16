@@ -939,3 +939,10 @@ The driver copies fixed-size numeric and temporal inputs to aligned storage
 before conversion. Parameter array lengths and bound fetch indicators can
 reside at odd offsets in packed records. Deferred column tokens still point
 to the original application fields. Keep buffers alive through completion.
+
+## Alpha.91 Packed Unicode
+
+SQL_C_WCHAR parameters and bound columns may start at odd byte offsets
+in packed records. SQLGetData also supports unaligned result lengths,
+including partial bookmark reads. Use explicit byte lengths for embedded
+NULs. SQL_NTS still ends at the first zero code unit.

@@ -855,6 +855,15 @@ dsfree(dstr *dsp)
 
 #ifdef WCHARSUPPORT
 
+/* SQL_C_WCHAR fields in packed records can start at an odd byte offset. */
+static SQLWCHAR
+uc_unit(const void *src, size_t index)
+{
+    SQLWCHAR unit;
+    memcpy(&unit, (const char *)src + index * sizeof(unit), sizeof(unit));
+    return unit;
+}
+
 /**
  * Return length of UNICODE string.
  * @param str UNICODE string
@@ -862,15 +871,12 @@ dsfree(dstr *dsp)
  */
 
 static int
-uc_strlen(SQLWCHAR *str)
+uc_strlen(const void *str)
 {
     int len = 0;
 
     if (str) {
-	while (*str) {
-	    ++len;
-	    ++str;
-	}
+        while (uc_unit(str, len)) ++len;
     }
     return len;
 }
@@ -1021,7 +1027,7 @@ uc_from_utf(unsigned char *str, int len)
  */
 
 static char *
-uc_to_utf_sized(SQLWCHAR *str, int len, int *bytes)
+uc_to_utf_sized(const void *str, int len, int *bytes)
 {
     int i;
     char *cp, *ret = NULL;
@@ -1040,7 +1046,7 @@ uc_to_utf_sized(SQLWCHAR *str, int len, int *bytes)
     }
     ret = cp;
     for (i = 0; i < len; i++) {
-	unsigned long c = str[i];
+	unsigned long c = uc_unit(str, i);
 
 	if (sizeof (SQLWCHAR) == 2 * sizeof (char)) {
 	    c &= 0xffff;
@@ -1053,7 +1059,7 @@ uc_to_utf_sized(SQLWCHAR *str, int len, int *bytes)
 	} else if (c < 0x10000) {
 	    if (sizeof (SQLWCHAR) == 2 * sizeof (char) &&
 		c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
-		unsigned long c2 = str[i + 1] & 0xffff;
+		unsigned long c2 = uc_unit(str, i + 1) & 0xffff;
 
 		if (c2 >= 0xdc00 && c2 <= 0xdfff) {
 		    c = (((c & 0x3ff) << 10) | (c2 & 0x3ff)) + 0x10000;
@@ -12128,7 +12134,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef WCHARSUPPORT
     case SQL_C_WCHAR:
-	cp = uc_to_utf_sized((SQLWCHAR *) dp, *lp, &bytes);
+	cp = uc_to_utf_sized(dp, *lp, &bytes);
 	if (!cp) {
 	    return nomem(s);
 	}
@@ -16622,20 +16628,14 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	   SQLPOINTER val, SQLINTEGER len, SQLLEN *lenp, int partial)
 {
     char **data, valdummy[16];
-    SQLLEN dummy;
-    SQLINTEGER *ilenp = NULL;
+    SQLLEN dummy = 0;
+    SQLLEN *output = lenp;
     int valnull = 0;
     int type = otype;
     SQLRETURN sret = SQL_NO_DATA;
 
-    if (!lenp) {
-	lenp = &dummy;
-    }
-    /* workaround for JDK 1.7.0 on x86_64 */
-    if (((SQLINTEGER *) lenp) + 1 == (SQLINTEGER *) val) {
-	ilenp = (SQLINTEGER *) lenp;
-	lenp = &dummy;
-    }
+    /* Direct SQLGetData callers can supply an unaligned length field. */
+    lenp = &dummy;
     if (col >= s->ncols) {
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;
@@ -16713,7 +16713,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 #ifdef WCHARSUPPORT
 	case SQL_C_WCHAR:
 	    if (len > 0) {
-		*((SQLWCHAR *) val) = '\0';
+                memset(val, 0, sizeof(SQLWCHAR));
 	    }
 	    break;
 #endif
@@ -16968,7 +16968,7 @@ converr:
 		    if (doz && val && len) {
 #ifdef WCHARSUPPORT
 			if (type == SQL_C_WCHAR) {
-			    ((SQLWCHAR *) val)[0] = 0;
+                            memset(val, 0, sizeof(SQLWCHAR));
 			} else {
 			    ((char *) val)[0] = '\0';
 			}
@@ -17008,7 +17008,7 @@ converr:
 	    if (len && !valnull && doz) {
 #ifdef WCHARSUPPORT
 		if (type == SQL_C_WCHAR) {
-		    ((SQLWCHAR *) val)[zlen / sizeof (SQLWCHAR)] = 0;
+                    memset((char *)val + zlen - zlen % sizeof(SQLWCHAR), 0, sizeof(SQLWCHAR));
 		} else {
 		    ((char *) val)[zlen] = '\0';
 		}
@@ -17089,8 +17089,14 @@ converr:
     }
     sret = SQL_SUCCESS;
 done:
-    if (ilenp) {
-	*ilenp = *lenp;
+    if (output) {
+        /* Preserve the JDK 1.7 x86_64 workaround for a 32-bit indicator. */
+        if (partial && (char *)output + sizeof(SQLINTEGER) == (char *)val) {
+            SQLINTEGER short_length = (SQLINTEGER)dummy;
+            memcpy(output, &short_length, sizeof(short_length));
+        } else {
+            memcpy(output, &dummy, sizeof(dummy));
+        }
     }
     return sret;
 }
@@ -19151,7 +19157,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	if (s->bkmrk == SQL_UB_ON && type == SQL_C_BOOKMARK) {
             SQLULEN bookmark = current_row_number(s) - 1;
             if (val) memcpy(val, &bookmark, sizeof(bookmark));
-            if (lenp) *lenp = sizeof(bookmark);
+            if (lenp) { SQLLEN n = sizeof(bookmark); memcpy(lenp, &n, sizeof(n)); }
 	    ret = SQL_SUCCESS;
 	    goto done;
 	} else if (s->bkmrk == SQL_UB_VARIABLE && type == SQL_C_VARBOOKMARK) {
@@ -19173,7 +19179,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
             int offset = s->get_column == 1 ? s->get_bookmark_offset : 0;
             int left = (int)sizeof(key) - offset;
             int take = len < left ? (int)len : left;
-            if (lenp) *lenp = left;
+            if (lenp) { SQLLEN n = left; memcpy(lenp, &n, sizeof(n)); }
             memcpy(val, (char *)&key + offset, take);
             s->get_bookmark_offset = offset + take;
             ret = SQL_SUCCESS;
