@@ -6041,6 +6041,24 @@ valid_calendar_day(int year, int month, int day)
            day >= 1 && day <= days[month - 1] + (month == 2 && leap);
 }
 
+/* Row-wise bindings may point into packed application records. */
+typedef union {
+    SQLSMALLINT small_value;
+    SQLUSMALLINT unsigned_small;
+    SQLINTEGER integer_value;
+    SQLUINTEGER unsigned_integer;
+    sqlite_int64 wide_value;
+    sqlite_uint64 unsigned_wide;
+#ifdef SQL_BIGINT
+    SQLBIGINT bigint_value;
+#endif
+    float single;
+    double real_value;
+    DATE_STRUCT date;
+    TIME_STRUCT time;
+    TIMESTAMP_STRUCT stamp;
+} FIXED_INPUT;
+
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
 /* Packed application records can place a float at an unaligned address. */
@@ -6242,6 +6260,9 @@ setupparam(STMT *s, char *sql, int pnum)
 {
     int type, len = 0, needalloc = 0;
     BINDPARM *p;
+    FIXED_INPUT aligned;
+    void *input;
+    int width;
 
     if (!s->bindparms || pnum < 0 || pnum >= s->nbindparms) {
 	goto error;
@@ -6257,7 +6278,13 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3size = 0;
 	return SQL_SUCCESS;
     }
-    if (!valid_temporal_input(s, type, p->param)) return SQL_ERROR;
+    input = p->param;
+    width = cis_ctype_size(type);
+    if (width) {
+        memcpy(&aligned, input, width);
+        input = &aligned;
+    }
+    if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     if (type == SQL_C_CHAR &&
 	(p->stype == SQL_BINARY ||
 	 p->stype == SQL_VARBINARY ||
@@ -6374,41 +6401,41 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_UTINYINT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((SQLCHAR *) p->param);
+	p->s3ival = *((SQLCHAR *) input);
 	break;
     case SQL_C_TINYINT:
     case SQL_C_STINYINT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((signed char *) p->param);
+	p->s3ival = *((signed char *) input);
 	break;
     case SQL_C_USHORT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((SQLUSMALLINT *) p->param);
+	p->s3ival = *((SQLUSMALLINT *) input);
 	break;
     case SQL_C_SHORT:
     case SQL_C_SSHORT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((SQLSMALLINT *) p->param);
+	p->s3ival = *((SQLSMALLINT *) input);
 	break;
     case SQL_C_ULONG:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (sqlite_int64);
-	p->s3lival = *((SQLUINTEGER *) p->param);
+	p->s3lival = *((SQLUINTEGER *) input);
 	break;
     case SQL_C_LONG:
     case SQL_C_SLONG:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = *((SQLINTEGER *) p->param);
+	p->s3ival = *((SQLINTEGER *) input);
 	break;
 #ifdef SQL_BIT
     case SQL_C_BIT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-        p->s3ival = *((SQLCHAR *) p->param);
+        p->s3ival = *((SQLCHAR *) input);
         if (p->stype != SQL_BIT) p->s3ival = !!p->s3ival;
 	break;
 #endif
@@ -6416,21 +6443,21 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_SBIGINT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (sqlite_int64);
-	p->s3lival = *((sqlite_int64 *) p->param);
+	p->s3lival = *((sqlite_int64 *) input);
 	break;
     case SQL_C_UBIGINT:
-        if (*((sqlite_uint64 *) p->param) > (sqlite_uint64) 9223372036854775807LL) {
+        if (*((sqlite_uint64 *) input) > (sqlite_uint64) 9223372036854775807LL) {
             setstat(s, -1, "numeric value out of range", "22003");
             return SQL_ERROR;
         }
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (sqlite_int64);
-	p->s3lival = *((sqlite_uint64 *) p->param);
+	p->s3lival = *((sqlite_uint64 *) input);
 	break;
 #endif
     case SQL_C_FLOAT:
     case SQL_C_DOUBLE:
-        if (floating_input(s, type, p->param, &p->s3dval) != SQL_SUCCESS) return SQL_ERROR;
+        if (floating_input(s, type, input, &p->s3dval) != SQL_SUCCESS) return SQL_ERROR;
         p->s3type = SQLITE_FLOAT;
         p->s3size = sizeof(double);
         break;
@@ -6443,9 +6470,9 @@ setupparam(STMT *s, char *sql, int pnum)
 
 	    p->s3type = SQLITE_FLOAT;
 	    p->s3size = sizeof (double);
-	    y = ((DATE_STRUCT *) p->param)->year;
-	    m = ((DATE_STRUCT *) p->param)->month;
-	    d = ((DATE_STRUCT *) p->param)->day;
+	    y = ((DATE_STRUCT *) input)->year;
+	    m = ((DATE_STRUCT *) input)->month;
+	    d = ((DATE_STRUCT *) input)->day;
 	    if (m <= 2) {
 		y--;
 		m += 12;
@@ -6458,9 +6485,9 @@ setupparam(STMT *s, char *sql, int pnum)
 	    break;
 	}
 	sprintf(p->strbuf, "%04d-%02d-%02d",
-		((DATE_STRUCT *) p->param)->year,
-		((DATE_STRUCT *) p->param)->month,
-		((DATE_STRUCT *) p->param)->day);
+		((DATE_STRUCT *) input)->year,
+		((DATE_STRUCT *) input)->month,
+		((DATE_STRUCT *) input)->day);
 	p->s3type = SQLITE_TEXT;
 	p->s3size = -1;
 	p->s3val = p->strbuf;
@@ -6473,15 +6500,15 @@ setupparam(STMT *s, char *sql, int pnum)
 	    p->s3type = SQLITE_FLOAT;
 	    p->s3size = sizeof (double);
 	    p->s3dval = 2451544.5 +
-	       (((TIME_STRUCT *) p->param)->hour * 3600000.0 +
-		((TIME_STRUCT *) p->param)->minute * 60000.0 +
-		((TIME_STRUCT *) p->param)->second * 1000.0) / 86400000.0;
+	       (((TIME_STRUCT *) input)->hour * 3600000.0 +
+		((TIME_STRUCT *) input)->minute * 60000.0 +
+		((TIME_STRUCT *) input)->second * 1000.0) / 86400000.0;
 	    break;
 	}
 	sprintf(p->strbuf, "%02d:%02d:%02d",
-		((TIME_STRUCT *) p->param)->hour,
-		((TIME_STRUCT *) p->param)->minute,
-		((TIME_STRUCT *) p->param)->second);
+		((TIME_STRUCT *) input)->hour,
+		((TIME_STRUCT *) input)->minute,
+		((TIME_STRUCT *) input)->second);
 	p->s3type = SQLITE_TEXT;
 	p->s3size = -1;
 	p->s3val = p->strbuf;
@@ -6495,9 +6522,9 @@ setupparam(STMT *s, char *sql, int pnum)
 
 	    p->s3type = SQLITE_FLOAT;
 	    p->s3size = sizeof (double);
-	    y = ((TIMESTAMP_STRUCT *) p->param)->year;
-	    m = ((TIMESTAMP_STRUCT *) p->param)->month;
-	    d = ((TIMESTAMP_STRUCT *) p->param)->day;
+	    y = ((TIMESTAMP_STRUCT *) input)->year;
+	    m = ((TIMESTAMP_STRUCT *) input)->month;
+	    d = ((TIMESTAMP_STRUCT *) input)->day;
 	    if (m <= 2) {
 		y--;
 		m += 12;
@@ -6507,14 +6534,14 @@ setupparam(STMT *s, char *sql, int pnum)
 	    x1 = 36525 * (y + 4716) / 100;
 	    x2 = 306001 * (m + 1) / 10000;
 	    p->s3dval = x1 + x2 + d + b - 1524.5 +
-	       (((TIMESTAMP_STRUCT *) p->param)->hour * 3600000.0 +
-		((TIMESTAMP_STRUCT *) p->param)->minute * 60000.0 +
-		((TIMESTAMP_STRUCT *) p->param)->second * 1000.0 +
-		((TIMESTAMP_STRUCT *) p->param)->fraction / 1.0E6)
+	       (((TIMESTAMP_STRUCT *) input)->hour * 3600000.0 +
+		((TIMESTAMP_STRUCT *) input)->minute * 60000.0 +
+		((TIMESTAMP_STRUCT *) input)->second * 1000.0 +
+		((TIMESTAMP_STRUCT *) input)->fraction / 1.0E6)
 	       / 86400000.0;
 	    break;
 	}
-	len = (int) ((TIMESTAMP_STRUCT *) p->param)->fraction;
+	len = (int) ((TIMESTAMP_STRUCT *) input)->fraction;
 	len /= 1000000;
 	len = len % 1000;
 	if (len < 0) {
@@ -6522,27 +6549,27 @@ setupparam(STMT *s, char *sql, int pnum)
 	}
 	if (p->coldef && p->coldef <= 16) {
 	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:00.000",
-		    ((TIMESTAMP_STRUCT *) p->param)->year,
-		    ((TIMESTAMP_STRUCT *) p->param)->month,
-		    ((TIMESTAMP_STRUCT *) p->param)->day,
-		    ((TIMESTAMP_STRUCT *) p->param)->hour,
-		    ((TIMESTAMP_STRUCT *) p->param)->minute);
+		    ((TIMESTAMP_STRUCT *) input)->year,
+		    ((TIMESTAMP_STRUCT *) input)->month,
+		    ((TIMESTAMP_STRUCT *) input)->day,
+		    ((TIMESTAMP_STRUCT *) input)->hour,
+		    ((TIMESTAMP_STRUCT *) input)->minute);
 	} else if (p->coldef && p->coldef <= 19) {
 	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:%02d.000",
-		    ((TIMESTAMP_STRUCT *) p->param)->year,
-		    ((TIMESTAMP_STRUCT *) p->param)->month,
-		    ((TIMESTAMP_STRUCT *) p->param)->day,
-		    ((TIMESTAMP_STRUCT *) p->param)->hour,
-		    ((TIMESTAMP_STRUCT *) p->param)->minute,
-		    ((TIMESTAMP_STRUCT *) p->param)->second);
+		    ((TIMESTAMP_STRUCT *) input)->year,
+		    ((TIMESTAMP_STRUCT *) input)->month,
+		    ((TIMESTAMP_STRUCT *) input)->day,
+		    ((TIMESTAMP_STRUCT *) input)->hour,
+		    ((TIMESTAMP_STRUCT *) input)->minute,
+		    ((TIMESTAMP_STRUCT *) input)->second);
 	} else {
 	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-		    ((TIMESTAMP_STRUCT *) p->param)->year,
-		    ((TIMESTAMP_STRUCT *) p->param)->month,
-		    ((TIMESTAMP_STRUCT *) p->param)->day,
-		    ((TIMESTAMP_STRUCT *) p->param)->hour,
-		    ((TIMESTAMP_STRUCT *) p->param)->minute,
-		    ((TIMESTAMP_STRUCT *) p->param)->second,
+		    ((TIMESTAMP_STRUCT *) input)->year,
+		    ((TIMESTAMP_STRUCT *) input)->month,
+		    ((TIMESTAMP_STRUCT *) input)->day,
+		    ((TIMESTAMP_STRUCT *) input)->hour,
+		    ((TIMESTAMP_STRUCT *) input)->minute,
+		    ((TIMESTAMP_STRUCT *) input)->second,
 		    len);
 	}
 	p->s3type = SQLITE_TEXT;
@@ -11908,6 +11935,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     int type = cis_result_ctype(s, i, b->type);
     int width = cis_bound_width(b, type);
     int fixed = cis_ctype_size(type);
+    FIXED_INPUT aligned;
     char strbuf[128], *cp;
     int rc;
 #if defined(WCHARSUPPORT) || defined(_WIN32) || defined(_WIN64)
@@ -11984,6 +12012,10 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     if (fixed && *lp < 0) {
         setstat(s, -1, "invalid fixed column indicator", "HY090");
         return SQL_ERROR;
+    }
+    if (fixed) {
+        memcpy(&aligned, dp, fixed);
+        dp = &aligned;
     }
     if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
     if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
@@ -16648,29 +16680,29 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 #ifdef SQL_BIT
 	case SQL_C_BIT:
 #endif
-	    *((SQLCHAR *) val) = 0;
+	    memset(val, 0, sizeof(SQLCHAR));
 	    break;
 	case SQL_C_USHORT:
 	case SQL_C_SHORT:
 	case SQL_C_SSHORT:
-	    *((SQLSMALLINT *) val) = 0;
+	    memset(val, 0, sizeof(SQLSMALLINT));
 	    break;
 	case SQL_C_ULONG:
 	case SQL_C_LONG:
 	case SQL_C_SLONG:
-	    *((SQLINTEGER *) val) = 0;
+	    memset(val, 0, sizeof(SQLINTEGER));
 	    break;
 #ifdef SQL_BIGINT
 	case SQL_C_SBIGINT:
 	case SQL_C_UBIGINT:
-	    *((SQLBIGINT *) val) = 0;
+	    memset(val, 0, sizeof(SQLBIGINT));
 	    break;
 #endif
 	case SQL_C_FLOAT:
-	    *((float *) val) = 0;
+	    memset(val, 0, sizeof(float));
 	    break;
 	case SQL_C_DOUBLE:
-	    *((double *) val) = 0;
+	    memset(val, 0, sizeof(double));
 	    break;
 	case SQL_C_BINARY:
 	case SQL_C_CHAR:
@@ -16689,19 +16721,19 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	case SQL_C_TYPE_DATE:
 #endif
 	case SQL_C_DATE:
-	    memset((DATE_STRUCT *) val, 0, sizeof (DATE_STRUCT));
+	    memset(val, 0, sizeof (DATE_STRUCT));
 	    break;
 #ifdef SQL_C_TYPE_TIME
 	case SQL_C_TYPE_TIME:
 #endif
 	case SQL_C_TIME:
-	    memset((TIME_STRUCT *) val, 0, sizeof (TIME_STRUCT));
+	    memset(val, 0, sizeof (TIME_STRUCT));
 	    break;
 #ifdef SQL_C_TYPE_TIMESTAMP
 	case SQL_C_TYPE_TIMESTAMP:
 #endif
 	case SQL_C_TIMESTAMP:
-	    memset((TIMESTAMP_STRUCT *) val, 0, sizeof (TIMESTAMP_STRUCT));
+	    memset(val, 0, sizeof (TIMESTAMP_STRUCT));
 	    break;
 	default:
 	    return SQL_ERROR;
@@ -19286,7 +19318,9 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
                 ++*row_errors;
                 return SQL_SUCCESS_WITH_INFO;
             }
-            ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, split ? &length : lp, 0);
+            ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, &length, 0);
+            if (!split && lp && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON)
+                memcpy(lp, &length, sizeof(length));
             if (split && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON) {
                 SQLLEN ind = length == SQL_NULL_DATA ? SQL_NULL_DATA : 0;
                 if (b->indp) {
@@ -21877,12 +21911,17 @@ next_set:
          * Always derive both addresses from the original binding. */
         if (p->lenp0 || p->indp) {
             SQLULEN delta = offset + index * (stride ? stride : sizeof(SQLLEN));
-            SQLLEN *ind = p->indp ? (SQLLEN *) ((char *) p->indp + delta) : NULL;
-            if (ind && *ind == SQL_NULL_DATA) {
-                p->lenp = ind;
-                continue;
+            if (p->indp) {
+                memcpy(&p->row_length, (char *)p->indp + delta, sizeof(SQLLEN));
+                if (p->row_length == SQL_NULL_DATA) {
+                    p->lenp = &p->row_length;
+                    continue;
+                }
             }
-            if (p->lenp0) p->lenp = (SQLLEN *) ((char *) p->lenp0 + delta);
+            if (p->lenp0) {
+                memcpy(&p->row_length, (char *)p->lenp0 + delta, sizeof(SQLLEN));
+                p->lenp = &p->row_length;
+            }
         }
         if (p->lenp) {
             if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {

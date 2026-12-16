@@ -932,3 +932,10 @@ SQL_C_FLOAT and SQL_C_DOUBLE inputs now reject NaN and infinities with
 The same check applies to deferred data. SQL_NULL_DATA bypasses the value
 check. Packed input buffers may have unaligned floating point values.
 Bulk writes preserve earlier completed rows and stop on the first error.
+
+## Alpha.90 Packed bindings
+
+The driver copies fixed-size numeric and temporal inputs to aligned storage
+before conversion. Parameter array lengths and bound fetch indicators can
+reside at odd offsets in packed records. Deferred column tokens still point
+to the original application fields. Keep buffers alive through completion.

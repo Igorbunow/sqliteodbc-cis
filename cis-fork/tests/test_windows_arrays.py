@@ -2784,6 +2784,60 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.fetch(st), 3, st, 'Explicit NULL row')
             require(api.fetch(st) == 100, 'Extra NULL row')
     print('PASS finite floating bulk and positioned writes, StepAPI', step)
+    class Packed90(C.Structure):
+        _pack_ = 1
+        _fields_ = [('guard', C.c_ubyte), ('key', L), ('kl', L), ('v', I), ('vl', L),
+                    ('day', S * 3), ('dl', L), ('tail', C.c_ubyte)]
+    rows90 = (Packed90 * 2)()
+    def addr90(name):
+        return C.cast(C.byref(rows90, getattr(Packed90, name).offset), C.POINTER(L))
+    cols90 = ((1, -25, -5, 'key', 'kl', 8), (2, 4, 4, 'v', 'vl', 4), (3, 91, 91, 'day', 'dl', 6))
+    for index90, rec90 in enumerate(rows90):
+        rec90.guard, rec90.tail = 123, 234
+        rec90.key, rec90.kl = 4294967297 + index90, 8
+        rec90.v, rec90.vl = -111, -1 if index90 else 4
+        rec90.day[:], rec90.dl = [2024, 2, 28 + index90], 6
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE packed90(id INTEGER PRIMARY KEY,v INTEGER,d TEXT)')
+        command = 'INSERT INTO packed90 VALUES(?,?,?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare packed array')
+        for attr, arg in ((SIZE, 2), (BIND_TYPE, C.sizeof(Packed90))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Packed parameter attributes')
+        for col, typ, target, name, length, width in cols90:
+            api.ok(api.param(st, col, 1, typ, target, 19, 0, addr90(name), width, addr90(length)),
+                   3, st, 'Packed parameter')
+        api.ok(execute72(st), 3, st, 'Insert packed parameters')
+    with api.handle(3, dbc) as st:
+        for attr, arg in ((6, 3), (27, 2), (5, C.sizeof(Packed90))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Packed row attributes')
+        api.exec(st, 'SELECT id,v,d FROM packed90 ORDER BY id')
+        for col, typ, target, name, length, width in cols90:
+            api.ok(api.bind(st, col, typ, addr90(name), width, addr90(length)), 3, st, 'Packed column')
+        for rec90 in rows90:
+            rec90.key = rec90.v = rec90.kl = rec90.vl = rec90.dl = 99
+            rec90.day[:] = [0, 0, 0]
+        api.ok(api.fetch(st), 3, st, 'Fetch packed rows')
+        for index90, rec90 in enumerate(rows90):
+            require((rec90.guard, rec90.tail, rec90.kl, rec90.dl) == (123, 234, 8, 6) and
+                    rec90.key == 4294967297 + index90 and rec90.day[:] == [2024, 2, 28 + index90]
+                    and rec90.vl == (-1 if index90 else 4), 'Packed fetch or guards')
+        require(rows90[0].v == -111, 'Packed integer')
+        rows90[1].v, rows90[1].vl, rows90[1].day[2] = 222, 4, 27
+        api.ok(position(st, 2, 2, 0), 3, st, 'Packed update')
+        rows90[0].vl = -2
+        require(position(st, 1, 2, 0) == 99, 'Packed deferred update')
+        next82(rows90, Packed90.v.offset)
+        chunk82(C.byref(I(333)), 4)
+        api.ok(request74(st, C.byref(token)), 3, st, 'Finish packed update')
+        require(rows90[0].vl == -2 and rows90[0].v == -111 and
+                all((r.guard, r.tail) == (123, 234) for r in rows90), 'Packed input changed')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT count(*) FROM packed90 WHERE (id=4294967298 AND v=222 AND d='2024-02-27') OR (id=4294967297 AND v=333)")
+        api.ok(api.fetch(st), 3, st, 'Check packed update')
+        count90 = I()
+        api.ok(api.get(st, 1, 4, C.byref(count90), 4, C.byref(L())), 3, st, 'Packed update count')
+        require(count90.value == 2, 'Missing packed update')
+    print('PASS packed parameters, indicators, fetch and update, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3529,7 +3583,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.89 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.90 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3537,11 +3591,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.89')
+                print('PASS alpha.90')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.89")
+                print("FAIL release check" if matrix or case else "FAIL alpha.90")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.89')
+    print('PASS alpha.90')

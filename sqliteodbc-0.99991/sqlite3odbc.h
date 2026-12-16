@@ -221,6 +221,7 @@ typedef struct {
     SQLLEN max;		/**< Max. size size of parameter buffer */
     SQLLEN *lenp;	/**< Actual size of parameter buffer */
     SQLLEN *lenp0;	/**< Actual size of parameter buffer, initial value */
+    SQLLEN row_length;  /**< Aligned length for the active parameter set */
     SQLLEN *indp;       /**< Base of parameter indicators */
     void *param;	/**< Parameter buffer */
     void *param0;	/**< Parameter buffer, initial value */
