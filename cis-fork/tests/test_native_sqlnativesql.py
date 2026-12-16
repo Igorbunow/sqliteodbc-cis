@@ -93,6 +93,8 @@ int main(void) {
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {fn LEFT({fn RIGHT(?,3)},2)}","SELECT  cis_l( cis_r(?,3),2)");
+    translate(&d,"SELECT {fn LENGTH(?)}, length(?)","SELECT  cis_len(?), length(?)");
     translate(&d,"SELECT {fn UCASE({fn lcase(?)})}","SELECT  upper( lower(?))");
     translate(&d,"SELECT {fn CHAR_LENGTH(?)}","SELECT  length(?)");
     translate(&d,"SELECT {fn UCASE_extra(?)}","SELECT  UCASE_extra(?)");

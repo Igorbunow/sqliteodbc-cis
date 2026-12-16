@@ -1178,3 +1178,12 @@ to length. SQLite built-in case conversion covers ASCII. Length counts
 characters including trailing spaces up to the first embedded NUL.
 Native calls outside escapes and SQL_ATTR_NOSCAN remain unchanged.
 SQLGetInfo reports these calls plus LTRIM, RTRIM, REPLACE, ABS and IFNULL.
+
+## Alpha.122 ODBC string functions
+
+LEFT and RIGHT count UTF-8 code points. Negative counts raise an error.
+ODBC LENGTH ignores trailing spaces while native SQLite length is unchanged.
+OCTET_LENGTH and BIT_LENGTH measure UTF-8 text or raw BLOB bytes.
+NULL arguments propagate. SQLGetInfo reports all five functions.
+SQLNativeSql emits connection-local helper names for these escapes.
+Execute the translated SQL on a connection opened by this driver.

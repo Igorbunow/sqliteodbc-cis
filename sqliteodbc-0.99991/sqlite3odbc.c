@@ -130,6 +130,8 @@ static struct dl_sqlite3_funcs {
 			int p2, void (*p3)(void *));
     void (*result_error)(sqlite3_context *p0, const char *p1, int p2);
     void (*result_int)(sqlite3_context *p0, int p1);
+    void (*result_int64)(sqlite3_context *, sqlite_int64);
+    void (*result_text)(sqlite3_context *, const char *, int, void (*)(void *));
     void (*result_null)(sqlite3_context *p0);
     int (*step)(sqlite3_stmt *p0);
     int (*xstrnicmp)(const char *p0, const char *p1, int p2);
@@ -141,6 +143,7 @@ static struct dl_sqlite3_funcs {
     void * (*user_data)(sqlite3_context *p0);
     const void * (*value_blob)(sqlite3_value *p0);
     int (*value_bytes)(sqlite3_value *p0);
+    sqlite_int64 (*value_int64)(sqlite3_value *);
     const unsigned char * (*value_text)(sqlite3_value *p0);
     int (*value_type)(sqlite3_value *p0);
 } dls_funcs;
@@ -196,6 +199,8 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_result_blob	      dls_funcs.result_blob
 #define sqlite3_result_error	      dls_funcs.result_error
 #define sqlite3_result_int	      dls_funcs.result_int
+#define sqlite3_result_int64          dls_funcs.result_int64
+#define sqlite3_result_text           dls_funcs.result_text
 #define sqlite3_result_null	      dls_funcs.result_null
 #define sqlite3_step		      dls_funcs.step
 #define sqlite3_strnicmp	      dls_funcs.xstrnicmp
@@ -204,6 +209,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_user_data	      dls_funcs.user_data
 #define sqlite3_value_blob	      dls_funcs.value_blob
 #define sqlite3_value_bytes	      dls_funcs.value_bytes
+#define sqlite3_value_int64           dls_funcs.value_int64
 #define sqlite3_value_text	      dls_funcs.value_text
 #define sqlite3_value_type	      dls_funcs.value_type
 
@@ -3222,12 +3228,15 @@ errout:
 
 		    if (ojfn) {
                         /* Only map complete function names in an FN escape.
-                         * Each replacement fits in the original token. */
+                         * Each replacement fits in the original escape. */
                         if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
                             ISSPACE(start[2])) {
                             static const struct {
                                 const char *odbc, *native;
                             } names[] = {
+                                { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
+                                { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
+                                { "OCTET_LENGTH", "cis_octets" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
                                 { "SUBSTRING", "substr" },
                                 { "CHAR_LENGTH", "length" },
@@ -4407,6 +4416,88 @@ set_catalog_mode(DBC *d, const char *value)
 }
 #endif
 
+/* Connection-local targets for ODBC escapes. Count UTF-8 code points,
+ * keeping embedded zero bytes and avoiding any conversion to the ANSI page. */
+enum string_op { STR_LEFT, STR_RIGHT, STR_LENGTH, STR_OCTETS, STR_BITS };
+
+static void
+odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    enum string_op op = *(enum string_op *)sqlite3_user_data(ctx);
+    const unsigned char *text;
+    sqlite_int64 count;
+    int bytes, i, chars = 0;
+
+    if (sqlite3_value_type(args[0]) == SQLITE_NULL ||
+        (argc == 2 && sqlite3_value_type(args[1]) == SQLITE_NULL)) {
+        sqlite3_result_null(ctx);
+        return;
+    }
+    if (op == STR_OCTETS || op == STR_BITS) {
+        bytes = sqlite3_value_bytes(args[0]);
+        sqlite3_result_int64(ctx, (sqlite_int64)bytes * (op == STR_BITS ? 8 : 1));
+        return;
+    }
+    text = sqlite3_value_text(args[0]);
+    if (!text) {
+        sqlite3_result_error(ctx, "out of memory", -1);
+        return;
+    }
+    bytes = sqlite3_value_bytes(args[0]);
+    if (op == STR_LENGTH) {
+        while (bytes && text[bytes - 1] == ' ') --bytes;
+        for (i = 0; i < bytes; ++i) {
+            if ((text[i] & 0xc0) != 0x80) ++chars;
+        }
+        sqlite3_result_int(ctx, chars);
+        return;
+    }
+    count = sqlite3_value_int64(args[1]);
+    if (count < 0) {
+        sqlite3_result_error(ctx, "negative character count", -1);
+        return;
+    }
+    if (op == STR_LEFT) {
+        i = 0;
+        while (i < bytes && chars < count) {
+            ++i;
+            while (i < bytes && (text[i] & 0xc0) == 0x80) ++i;
+            ++chars;
+        }
+        sqlite3_result_text(ctx, (const char *)text, i, SQLITE_TRANSIENT);
+    } else {
+        i = bytes;
+        while (i && chars < count) {
+            --i;
+            while (i && (text[i] & 0xc0) == 0x80) --i;
+            ++chars;
+        }
+        sqlite3_result_text(ctx, (const char *)text + i, bytes - i, SQLITE_TRANSIENT);
+    }
+}
+
+static int
+register_odbc_strings(sqlite3 *db)
+{
+    static struct {
+        const char *name;
+        int argc;
+        enum string_op op;
+    } funcs[] = {
+        { "cis_l", 2, STR_LEFT }, { "cis_r", 2, STR_RIGHT },
+        { "cis_len", 1, STR_LENGTH }, { "cis_octets", 1, STR_OCTETS },
+        { "cis_bits", 1, STR_BITS }
+    };
+    int i, rc;
+
+    for (i = 0; i < (int)array_size(funcs); ++i) {
+        rc = sqlite3_create_function(db, funcs[i].name, funcs[i].argc,
+                                     SQLITE_UTF8, &funcs[i].op, odbc_string, 0, 0);
+        if (rc != SQLITE_OK) return rc;
+    }
+    return SQLITE_OK;
+}
+
 /**
  * SQLite function to import a BLOB from a file
  * @param ctx function context
@@ -4879,6 +4970,13 @@ connfail:
         fflush(d->trace);
     }
 #endif
+    rc = register_odbc_strings(d->sqlite);
+    if (rc != SQLITE_OK) {
+        setstatd(d, rc, "cannot register ODBC string functions", (*d->ov3) ? "HY000" : "S1000");
+        sqlite3_close(d->sqlite);
+        d->sqlite = NULL;
+        return SQL_ERROR;
+    }
     sqlite3_create_function(d->sqlite, "blob_import", 1, SQLITE_UTF8,
 			    d, blob_import, 0, 0);
     sqlite3_create_function(d->sqlite, "blob_export", 2, SQLITE_UTF8,
@@ -13832,6 +13930,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_STRING_FUNCTIONS:
         *((SQLUINTEGER *) val) = SQL_FN_STR_LTRIM | SQL_FN_STR_RTRIM |
             SQL_FN_STR_REPLACE | SQL_FN_STR_SUBSTRING | SQL_FN_STR_UCASE |
+            SQL_FN_STR_LEFT | SQL_FN_STR_RIGHT | SQL_FN_STR_LENGTH |
+            SQL_FN_STR_BIT_LENGTH | SQL_FN_STR_OCTET_LENGTH |
             SQL_FN_STR_LCASE | SQL_FN_STR_CHAR_LENGTH | SQL_FN_STR_CHARACTER_LENGTH;
         *valLen = sizeof (SQLUINTEGER);
         break;
@@ -24670,6 +24770,8 @@ static struct {
     DLS_ENT(result_blob, dls_void),
     DLS_ENT(result_error, dls_void),
     DLS_ENT(result_int, dls_void),
+    DLS_ENT(result_int64, dls_void),
+    DLS_ENT(result_text, dls_void),
     DLS_ENT(result_null, dls_void),
     DLS_ENT(step, dls_error),
 #if defined(_WIN32) || defined(_WIN64)
@@ -24682,6 +24784,7 @@ static struct {
     DLS_ENT(user_data, dls_null),
     DLS_ENT(value_blob, dls_null),
     DLS_ENT(value_bytes, dls_0),
+    DLS_ENT(value_int64, dls_0LL),
     DLS_ENT(value_text, dls_empty),
     DLS_ENT(value_type, dls_snull),
     DLS_END
