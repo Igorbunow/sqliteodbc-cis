@@ -2542,8 +2542,29 @@ fc37d614c960010b75d5348579afd75298ae2cf150bcff99dd8798b8e1d92b3a  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T212425.830259Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T212426.133451Z.log
 
-## Alpha.160 direct descriptor writes (Windows x64, pending)
+## Alpha.160 direct descriptor writes (Windows x64, passed)
 
 Run --explicit-detach. Verify descriptor diagnostics for 24 APD/IPD
 writes across three stages, shared APD header protection and editing
 after cancellation. Implicit shared ARD release remains open.
+
+Windows x64 4c56eb4 passed with 342 PASS lines, both APD/IPD checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+f7017143440981e963b4d792bc274f3bf0bc638f0d15124990dc8ff3863bebb8  arrays-20261216T213245.167884Z.log
+8897cf314abc9de66c97a108d5b8293a43b20337fa0d75c2d8904c5132504ef3  check-20261217-003244-692.log
+33c3b59ef023fdcc550a0111ceea4e40cfb43aa107e9d72ddc8a16cd5f5dcc8e  install-20261217-003235-538.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T213245.993385Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T213246.291535Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T213246.586527Z.log
+
+## Alpha.160 focused shared ARD probe (Windows x64, pending)
+
+Keep the installed 4c56eb4 driver. Run the diagnostic copy of
+test_windows_arrays.py with --ard-probe in the verified candidate folder.
+Three explicit controls and six implicit cases run in individual processes.
+Compare the original case with idle statements, preloaded automatic ARDs,
+reversed attachment order, reversed read order and a non-null length pointer.
+Each child logs descriptor release and restored sizes. Active queries must
+also return the original remaining rows. Inspect child logs even if the
+parent reports a failure. A failing child alone does not identify a module.
