@@ -884,3 +884,13 @@ SQLGetData and bound fetches validate the complete decimal literal, including
 the optional exponent. Malformed text returns 22018. Overflow and nonzero
 values that underflow to zero return 22003. Conversion errors preserve
 the output value and length. SQL NULL still reports SQL_NULL_DATA.
+
+## Alpha.85 BIT results
+
+SQLGetData and bound fetches now check the full decimal value for SQL_C_BIT.
+Zero and one convert exactly. Other positive values below two truncate toward
+zero with 01S07. Negative values and values at or above two return 22003.
+Text such as 'true' and 'yes' returns 22018. Applications using those strings
+can request text or explicitly map them to 0 and 1 in the query. SQLite TRUE
+and FALSE literals already yield integers. DSN flags and input bindings are
+unchanged.

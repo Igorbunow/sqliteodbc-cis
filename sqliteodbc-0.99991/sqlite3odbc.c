@@ -16400,6 +16400,11 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
         magnitude *= 10;
         --places;
     }
+#ifdef SQL_BIT
+    /* BIT truncates positive fractions below two. Reject even tiny negatives. */
+    if (type == SQL_C_BIT && (magnitude > 1 || (negative && (magnitude || fraction))))
+        goto overflow;
+#endif
     if (negative) magnitude = 0 - magnitude;
     /* Copy the checked bit pattern even for unaligned row-wise bindings. */
     switch (width) {
@@ -16559,6 +16564,9 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	}
     } else {
         switch (type) {
+#ifdef SQL_BIT
+        case SQL_C_BIT:
+#endif
         case SQL_C_FLOAT:
         case SQL_C_DOUBLE:
         case SQL_C_UTINYINT:
@@ -16578,12 +16586,6 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
                                   type, val, lenp);
             if (sret == SQL_ERROR) return sret;
             goto done;
-#ifdef SQL_BIT
-	case SQL_C_BIT:
-	    *((SQLCHAR *) val) = getbool(*data);
-	    *lenp = sizeof (SQLCHAR);
-	    break;
-#endif
 	case SQL_C_BINARY: {
 	    int dlen, offs = 0;
 	    char *bin;

@@ -2466,6 +2466,48 @@ def cursor_state(api, dbc, dll, step):
                         f'Floating diagnostic {rec} row {row.value}')
             require(api.fetch(st) == 0 and got84.value == 1 and vals84[0] == 7, 'Floating continuation')
     print('PASS checked FLOAT and DOUBLE conversions and row errors, StepAPI', step)
+    cases85 = [('2', None, '22003'), ('01', 1, None), ('-0.00', 0, None),
+               ('+1.000', 1, None), (' 10e-1 ', 1, None), ('-.1', None, '22003'),
+               ('0.99', 0, '01S07'), ('1.99', 1, '01S07'), ('1e-9999', 0, '01S07'),
+               ('-1e-9999', None, '22003'), ('1e9999', None, '22003'),
+               ('1.99999999999999999999', 1, '01S07'), ('true', None, '22018'),
+               ('0x1', None, '22018'), ('', None, '22018'), ('1x', None, '22018')]
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT ' + ','.join("'" + item[0] + "'" for item in cases85))
+        api.ok(api.fetch(st), 3, st, 'Fetch BIT values')
+        for col, (src, expected, state) in enumerate(cases85, 1):
+            value, size = C.c_ubyte(77), L(777)
+            rc = api.get(st, col, -7, C.byref(value), 1, C.byref(size))
+            want = -1 if expected is None else int(bool(state))
+            require(rc == want and (not state or any(d[0] == state for d in api.diagnostics(3, st))),
+                    f'BIT {src!r}: expected {state}, got {rc}, {value.value}')
+            if expected is None:
+                require(value.value == 77 and size.value == 777, 'BIT error changed output')
+                original = C.create_string_buffer(64)
+                api.ok(api.get(st, col, 1, original, 64, C.byref(size)), 3, st, 'Retry BIT')
+                require(original.value == src.encode(), 'BIT retry lost source')
+            else:
+                require(value.value == expected and size.value == 1, f'Wrong BIT for {src!r}')
+                require(api.get(st, col, -7, C.byref(value), 1, C.byref(size)) == 100,
+                        'Repeated fixed BIT')
+    with api.handle(3, dbc) as st:
+        got85, status85 = UL(), (U * 6)()
+        bits85, sizes85 = (C.c_ubyte * 7)(*([77] * 7)), (L * 6)(*([777] * 6))
+        for attr, arg in ((27, 6), (25, status85), (26, C.byref(got85))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'BIT batch attribute')
+        api.ok(api.bind(st, 1, -7, bits85, 1, sizes85), 3, st, 'Bind BIT values')
+        api.exec(st, "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT NULL UNION ALL SELECT 'yes' "
+                     "UNION ALL SELECT 0.25 UNION ALL SELECT 1.5 UNION ALL SELECT 0")
+        require(api.fetch(st) == 1 and got85.value == 6 and list(status85) == [0, 5, 0, 5, 6, 6],
+                f'BIT statuses {list(status85)}')
+        require(list(sizes85) == [1, 777, -1, 777, 1, 1] and bits85[:2] == [1, 77] and
+                bits85[3:] == [77, 0, 1, 77], 'BIT row outputs')
+        for rec, slot in enumerate((2, 4, 5, 6), 1):
+            row = L()
+            require(field(3, st, rec, -1248, C.byref(row), 0, None) == 0 and row.value == slot,
+                    f'BIT diagnostic {rec} row {row.value}')
+        require(api.fetch(st) == 0 and got85.value == 1 and bits85[0] == 0, 'BIT continuation')
+    print('PASS checked BIT conversion, warnings and row errors, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3211,7 +3253,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.84 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.85 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3219,11 +3261,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.84')
+                print('PASS alpha.85')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.84")
+                print("FAIL release check" if matrix or case else "FAIL alpha.85")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.84')
+    print('PASS alpha.85')

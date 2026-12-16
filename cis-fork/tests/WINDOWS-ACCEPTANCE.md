@@ -1339,8 +1339,23 @@ ff6704f4b7705e01fc6caed19016ade7ae4f5cdd4ff22982d5d533f6be4130d0  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T024125.248058Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T024125.469574Z.log
 
-## Alpha.84 Floating point results (Windows x64, pending)
+## Alpha.84 Floating point results (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS checked FLOAT
-and DOUBLE conversions and row errors for StepAPI 0 and 1, plus all
-previous checks and the three explicit detach cases.
+Source 5eefbaa6c7de7b1943a94d6b9fed719898c76d1e. Installed and tested DLL
+f8bd8ec810b28b64c31d55d87349edd0f492eeabad5c40394075574f0226e8a1.
+FLOAT and DOUBLE conversions, array stride guards and row errors passed
+with StepAPI 0 and 1. All three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+8c96bde24dcafd09df980ead45ace60305c1161859c16f4dea37151de1eb73fc  arrays-20261216T025011.132114Z.log
+bb5b5eb65bbea0bcfa5e29acc171f7d7f66d4c192ef703aac35a71a97bf8c9ad  check-20261216-055010-730.log
+19710073c5996f8a978b86b3511a03ea12cd046190ac96bc188e097efc835df1  install-20261216-055000-785.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T025011.548094Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T025011.782649Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T025012.007255Z.log
+
+## Alpha.85 BIT results (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS checked BIT
+conversion, warnings and row errors for StepAPI 0 and 1, plus all previous
+checks and the three explicit detach cases.
