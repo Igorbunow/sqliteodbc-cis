@@ -2196,6 +2196,15 @@ def cursor_state(api, dbc, dll, step):
             require(out.value == raw.encode(), 'Offset retry changed source')
     print('PASS UTC date and time projections, StepAPI', step)
     with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT '20240229', '20230229'")
+        api.ok(api.fetch(st), 3, st, 'Fetch compact dates')
+        date, size = (U * 3)(), L()
+        api.ok(api.get(st, 1, 91, date, 6, C.byref(size)), 3, st, 'Read compact date')
+        require(list(date) == [2024, 2, 29] and size.value == 6, 'Compact leap date')
+        require(api.get(st, 2, 91, date, 6, C.byref(size)) == -1 and
+                any(d[0] == '22018' for d in api.diagnostics(3, st)), 'Invalid compact leap date')
+    print('PASS compact calendar dates, StepAPI', step)
+    with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
         for col, typ, original in ((1, 91, b'1900-02-29'), (2, 92, b'25:00:00'),
@@ -3615,6 +3624,29 @@ def julian_reads(api, dbc, step):
                     f'Invalid Julian day accepted for {idx}')
             require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
     print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TABLE noon119(d DATE, t TIME, ts TIMESTAMP)')
+        values = [(U * 3)(2000, 1, 1), (U * 3)(12, 0, 0), (U * 8)(2000, 1, 1, 12, 0, 0, 0, 0)]
+        lengths = [L(C.sizeof(v)) for v in values]
+        for i, value in enumerate(values):
+            api.ok(api.param(st, i + 1, 1, 91 + i, 91 + i, (10, 8, 23)[i], 3 if i == 2 else 0,
+                             value, C.sizeof(value), C.byref(lengths[i])), 3, st, 'Bind Julian noon')
+        api.exec(st, 'INSERT INTO noon119 VALUES(?,?,?)')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT typeof(t),typeof(ts),d,t,ts,ts,'20000101','123456' FROM noon119")
+        api.ok(api.fetch(st), 3, st, 'Fetch Julian noon')
+        for idx in (1, 2):
+            storage = C.create_string_buffer(16)
+            api.ok(api.get(st, idx, 1, storage, 16, C.byref(L())), 3, st, 'Julian storage')
+            require(storage.value == b'integer', f'Expected integer storage, got {storage.value}')
+        for idx, (target, expected) in enumerate(((91, values[0]), (92, values[1]), (93, values[2]),
+                                                  (91, values[0]), (91, values[0]),
+                                                  (92, (U * 3)(12, 34, 56))), 3):
+            actual, size = (U * 8)(), L()
+            api.ok(api.get(st, idx, target, actual, 16, C.byref(size)), 3, st, f'Julian noon {idx}')
+            require(size.value == C.sizeof(expected) and bytes(actual)[:size.value] == bytes(expected),
+                    f'Julian noon {idx}: {list(actual)}')
+    print('PASS JDConv integer noon round trip, StepAPI', step)
 
 
 def descriptor_checks(api, dbc):
@@ -4599,7 +4631,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.118 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.119 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4607,11 +4639,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.118')
+                print('PASS alpha.119')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.118")
+                print("FAIL release check" if matrix or case else "FAIL alpha.119")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.118')
+    print('PASS alpha.119')

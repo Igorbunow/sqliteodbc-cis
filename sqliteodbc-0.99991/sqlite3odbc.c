@@ -3719,7 +3719,19 @@ parse_julian_day(const char *str, double *jd)
 {
     char *end;
 
-    if (!strchr(str, '.')) return 0;
+    /* SQLite numeric affinity stores an exact noon as an integer.
+     * Seven digits distinguish supported Julian days from hhmmss,
+     * yyyymmdd and compact timestamps. */
+    if (!strchr(str, '.')) {
+        const char *p = str;
+
+        while (ISSPACE(*p)) ++p;
+        if (*p == '+') ++p;
+        if (strspn(p, "0123456789") != 7) return 0;
+        p += 7;
+        while (ISSPACE(*p)) ++p;
+        if (*p) return 0;
+    }
     *jd = ln_strtod(str, &end);
     if (!end || end == str) return 0;
     while (ISSPACE(*end)) ++end;
@@ -3766,7 +3778,7 @@ str2date(int jdconv, char *str, DATE_STRUCT *ds)
     }
     q = p;
     i = 0;
-    while (*q && !ISDIGIT(*q)) {
+    while (*q && ISDIGIT(*q)) {
 	++i;
 	++q;
     }

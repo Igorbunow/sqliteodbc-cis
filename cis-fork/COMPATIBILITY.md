@@ -1154,3 +1154,10 @@ value containing a decimal point for Julian conversion. Fractional seconds
 in calendar text no longer trigger conversion of its numeric prefix.
 Julian values outside years 0001 through 9999 after millisecond rounding
 return 22018. JDConv remains opt-in.
+
+## Alpha.119 Integer Julian days and compact calendar dates
+
+JDConv also accepts seven-digit integer Julian days within the supported
+range. SQLite numeric affinity can store noon this way. Six-digit hhmmss
+and eight-digit YYYYMMDD remain calendar input. DATE now recognizes
+compact YYYYMMDD with JDConv on or off and validates leap days.
