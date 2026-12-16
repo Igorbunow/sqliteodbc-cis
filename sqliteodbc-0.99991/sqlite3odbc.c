@@ -618,7 +618,7 @@ static int strcasecmp_(const char *a, const char *b)
 } while (0)
 
 /* Check before operation_begin can replace a pending parameter request. */
-#define HSTMT_RESULT_LOCK(hstmt) do {                               \
+#define HSTMT_NO_PENDING_LOCK(hstmt) do {                               \
     HSTMT_API_LOCK(hstmt);                                          \
     if (op_load((STMT *)(hstmt)) == OP_NEED_DATA) {                 \
         STMT *pending_stmt = (STMT *)(hstmt);                       \
@@ -8289,7 +8289,7 @@ SQLBindParameter(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvbindparam(stmt, pnum, iotype, buftype, ptype, coldef,
 		       scale, data, buflen, len);
     if (ret == SQL_SUCCESS) ret = desc_publish((STMT *)stmt, 1);
@@ -8319,7 +8319,7 @@ SQLBindParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT vtype,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvbindparam(stmt, pnum, SQL_PARAM_INPUT, vtype, ptype,
 		       lenprec, scale, val, 0, lenp);
     if (ret == SQL_SUCCESS) ret = desc_publish((STMT *)stmt, 1);
@@ -8557,7 +8557,7 @@ SQLSetParam(SQLHSTMT stmt, SQLUSMALLINT par, SQLSMALLINT type,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvbindparam(stmt, par, SQL_PARAM_INPUT,
 		       type, sqltype, coldef, scale, val,
 		       SQL_SETPARAM_VALUE_MAX, nval);
@@ -8573,7 +8573,7 @@ SQLParamOptions(SQLHSTMT stmt, SQLULEN rows, SQLULEN *rowp)
     STMT *s = (STMT *)stmt;
     SQLRETURN ret = SQL_SUCCESS;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (!rows || rows > INT_MAX) {
         setstat(s, -1, "invalid parameter set size", "HY024");
         ret = SQL_ERROR;
@@ -13386,7 +13386,7 @@ SQLSetStmtAttr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvsetstmtattr(stmt, attr, val, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13409,7 +13409,7 @@ SQLSetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvsetstmtattr(stmt, attr, val, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13590,7 +13590,7 @@ SQLSetStmtOption(SQLHSTMT stmt, SQLUSMALLINT opt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvsetstmtoption(stmt, opt, (SQLULEN) param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13611,7 +13611,7 @@ SQLSetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvsetstmtoption(stmt, opt, (SQLULEN) param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -14779,7 +14779,7 @@ SQLSetPos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
     SQLRETURN ret;
     STMT *s = (STMT *) stmt;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (lock != SQL_LOCK_NO_CHANGE) {
         setstat(s, -1, "unsupported locking mode", "HYC00");
         ret = SQL_ERROR;
@@ -14828,7 +14828,7 @@ SQLBulkOperations(SQLHSTMT stmt, SQLSMALLINT oper)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvbulkoperations(stmt, oper);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -17938,7 +17938,7 @@ SQLCloseCursor(SQLHSTMT stmt)
     STMT *s = (STMT *)stmt;
 
     if (!s) return SQL_INVALID_HANDLE;
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (!cursor_open(s)) {
         setstat(s, -1, "no open cursor", "24000");
         HSTMT_UNLOCK(stmt);
@@ -19074,7 +19074,7 @@ SQLBindCol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (desc_busy(((STMT *)stmt)->active[0])) {
         setstat((STMT *)stmt, -1, "parameter transfer in progress", "HY010");
         ret = SQL_ERROR;
@@ -20931,7 +20931,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     STMT *s;
     SQLRETURN ret = SQL_ERROR;
 
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -21641,7 +21641,7 @@ SQLFetch(SQLHSTMT stmt)
 {
     SQLRETURN ret;
 
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
@@ -21663,7 +21663,7 @@ SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     SQLRETURN ret;
 
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ((STMT *)stmt)->legacy_fetch = 0;
     ret = drvfetchscroll(stmt, orient, offset);
@@ -21691,7 +21691,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     SQLUSMALLINT *rst;
     SQLPOINTER bkmrkptr;
 
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
@@ -21737,7 +21737,7 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
 {
     STMT *s;
 
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -22550,7 +22550,7 @@ SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
 SQLRETURN SQL_API
 SQLMoreResults(SQLHSTMT stmt)
 {
-    HSTMT_RESULT_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
@@ -23428,7 +23428,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ret = prepare_ansi((STMT *)stmt, query, queryLen);
     ret = operation_end((STMT *) stmt, ret);
@@ -23479,7 +23479,7 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ret = prepare_wide((STMT *)stmt, query, queryLen);
     ret = operation_end((STMT *) stmt, ret);
@@ -23499,7 +23499,7 @@ SQLExecute(SQLHSTMT stmt)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ret = drvexecute(stmt, 1);
     ret = operation_end((STMT *) stmt, ret);
@@ -23521,7 +23521,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ret = prepare_ansi((STMT *)stmt, query, queryLen);
     if (ret == SQL_SUCCESS) {
@@ -23547,7 +23547,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
     ret = prepare_wide((STMT *)stmt, query, queryLen);
     if (ret == SQL_SUCCESS) {

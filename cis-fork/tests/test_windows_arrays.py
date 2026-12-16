@@ -4435,7 +4435,7 @@ def parameter_description_checks(api, dbc, dll=None):
             request = fn('SQLParamData', P, P)
             put = fn('SQLPutData', P, P, L)
             token, indicator = P(), L(-2)
-            def pending_results():
+            def pending_calls():
                 rows, status, value = L(123), U(456), I(789)
                 calls = [
                     ('SQLFetch', (), ()),
@@ -4445,6 +4445,19 @@ def parameter_description_checks(api, dbc, dll=None):
                     ('SQLRowCount', (P,), (C.byref(rows),)),
                     ('SQLMoreResults', (), ()),
                     ('SQLCloseCursor', (), ()),
+                    ('SQLPrepareW', (P, I), (textbuf('SELECT 156', mode), -3)),
+                    ('SQLExecDirectW', (P, I), (textbuf('SELECT 156', mode), -3)),
+                    ('SQLExecute', (), ()),
+                    ('SQLBindParameter', (U, S, S, S, UL, S, P, L, P),
+                     (1, 1, 4, 4, 10, 0, C.byref(value), 4, None)),
+                    ('SQLBindParam', (U, S, S, UL, S, P, P), (1, 4, 4, 10, 0, C.byref(value), None)),
+                    ('SQLSetParam', (U, S, S, UL, S, P, P), (1, 4, 4, 10, 0, C.byref(value), None)),
+                    ('SQLBindCol', (U, S, P, L, P), (1, 4, C.byref(value), 4, None)),
+                    ('SQLParamOptions', (UL, P), (1, C.byref(rows))),
+                    ('SQLSetStmtAttrW', (I, P, I), (1, P(5), 0)),
+                    ('SQLSetStmtOption', (U, UL), (1, 5)),
+                    ('SQLSetPos', (UL, U, U), (1, 0, 0)),
+                    ('SQLBulkOperations', (S,), (4,)),
                 ]
                 for name, types, args in calls:
                     rc = fn(name, P, *types)(st, *args)
@@ -4460,21 +4473,22 @@ def parameter_description_checks(api, dbc, dll=None):
             require(execute(st) == 99, 'Expected data request')
             rejected(1, 'HY010')
             markers(None)
-            pending_results()
+            pending_calls()
             require(request(st, C.byref(token)) == 99, 'Expected deferred token')
-            pending_results()
+            require(token.value == C.addressof(length), "Deferred parameter token changed")
+            pending_calls()
             number = I(146)
             api.ok(put(st, C.byref(number), 4), 3, st, 'Send deferred integer')
             rejected(1, 'HY010')
             markers(None)
-            pending_results()
+            pending_calls()
             api.ok(request(st, C.byref(token)), 3, st, 'Finish deferred integer')
             result_metadata(1)
             print("PASS result metadata sequence and recovery")
             markers(1)
             check(1, (4, 10, 0, 2))
             api.data(st, 1, 1, b'146')
-            print("PASS seven result calls during deferred input and recovery")
+            print("PASS 19 statement calls during deferred input and recovery")
     print("PASS SQLNumParams", "DLL" if dll else "DM")
     print('PASS SQLDescribeParam and IPD rebind, reset and fallback', 'DLL' if dll else 'DM')
 
@@ -5820,13 +5834,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.155 — сохранить второй файл')
+                   True, 'Alpha.156 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.155 — отменить замену')
+                   False, 'Alpha.156 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5839,7 +5853,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.155 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.156 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -5967,7 +5981,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.155 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.156 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5975,11 +5989,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.155')
+                print('PASS alpha.156')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.155")
+                print("FAIL release check" if matrix or case else "FAIL alpha.156")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.155')
+    print('PASS alpha.156')

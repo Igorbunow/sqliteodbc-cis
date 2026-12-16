@@ -2461,8 +2461,24 @@ da96d8a3a6c8fa9c1bde7c899a62f3fa6c0a80ad0de4653424a47f73193e2718  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T204638.233701Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T204638.528703Z.log
 
-## Alpha.155 result calls during deferred parameters (Windows x64, pending)
+## Alpha.155 result calls during deferred parameters (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests check seven result functions after
 SQLExecute, SQLParamData and SQLPutData. Expect HY010, unchanged outputs
 and a successful final fetch. Implicit shared ARD release remains open.
+
+Windows x64 7b8fd6e passed with 336 PASS lines, both deferred result
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+6c0dda4cd90c389029a6b3da85b55f58a07908d6f9e4fb79b959431137478e30  arrays-20261216T205204.452587Z.log
+5a89874770ba15a12392adc1ab55732e440ae9faa1f15faa4431d54418906f4d  check-20261216-235204-009.log
+6a56724a4ffbd15d92feed9922b86e4a4863e373253f328d443e88e9b09e5365  install-20261216-235152-685.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T205205.194461Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T205205.487594Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T205205.819573Z.log
+
+## Alpha.156 statement changes during deferred input (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL checks exercise 19 calls at three stages,
+verify HY010, unmodified outputs, the original token and final value.
+Implicit shared ARD release remains open.

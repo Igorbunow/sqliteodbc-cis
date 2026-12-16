@@ -1539,3 +1539,10 @@ in ODBC 3.
 During a pending SQL_NEED_DATA parameter request, SQLFetch, SQLFetchScroll,
 SQLExtendedFetch, SQLGetData, SQLRowCount, SQLMoreResults and SQLCloseCursor
 return HY010 (S1010 for ODBC 2) without disturbing the transfer.
+
+### Alpha.156 statement changes during deferred input
+
+While SQL_NEED_DATA is pending, attempts to replace or execute the SQL,
+change parameter or column bindings, set statement options or attributes,
+set parameter array options, or call SQLSetPos or SQLBulkOperations return
+HY010 (S1010 for ODBC 2). The original parameter transfer can continue.
