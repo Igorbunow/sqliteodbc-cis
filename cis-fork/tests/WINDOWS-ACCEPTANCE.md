@@ -2413,8 +2413,24 @@ checks, matching DLL hash and all explicit detach cases. Log SHA-256:
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202602.268348Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202602.569349Z.log
 
-## Alpha.152 SQL input validation (Windows x64, pending)
+## Alpha.152 SQL input validation (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL checks cover SQLPrepareW and SQLExecDirectW
 with zero and invalid negative lengths, null input and reprepare after errors.
 Implicit shared ARD release remains open.
+
+Windows x64 a91f708 passed with 330 PASS lines, both SQL input checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+86d5455c36d9692fd0cf18f8268d5c20892ea2cf95b09afc6338a9eee06f9931  arrays-20261216T203148.333024Z.log
+2b2e18bb04389c10e93dbd661dac9e0f2572d50b9edb79a78d343f28eb56b7df  check-20261216-233147-889.log
+a69308d41e5ffc8f296caa93696a1f155a372983ac28f4e6212347b944ee0fc6  install-20261216-233139-390.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T203149.075378Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203149.365767Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203149.664473Z.log
+
+## Alpha.153 result metadata sequence (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests cover column counts, descriptions
+and both attribute APIs before preparation, after invalid input, during
+deferred input and upon recovery. Implicit shared ARD release remains open.

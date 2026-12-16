@@ -4237,6 +4237,29 @@ def parameter_description_checks(api, dbc, dll=None):
     with api.handle(3, dbc) as st:
         ipd = P()
 
+        def result_metadata(expected):
+            small, numeric = S(123), L(123)
+            calls = [
+                ('SQLNumResultCols', (P,), (C.byref(small),), small),
+                ('SQLDescribeColW', (U, P, S, P, P, P, P, P),
+                 (1, None, 0, None, C.byref(small), None, None, None), small),
+                ('SQLColAttributeW', (U, U, P, S, P, P),
+                 (1, 1001, None, 0, None, C.byref(numeric)), numeric),
+                ('SQLColAttributesW', (U, U, P, S, P, P),
+                 (1, 0, None, 0, None, C.byref(numeric)), numeric),
+            ]
+            for name, types, args, output in calls:
+                output.value = 123
+                rc = fn(name, P, *types)(st, *args)
+                if expected is None:
+                    records = api.diagnostics(3, st)
+                    require(rc == -1 and output.value == 123 and records and records[0][0] == 'HY010',
+                            f'{name} sequence: {rc}, {output.value}, {records}')
+                else:
+                    api.ok(rc, 3, st, name)
+                    require(output.value != 123 if name == 'SQLDescribeColW' else output.value == expected,
+                            f'{name} unexpected result {output.value}')
+
         def markers(expected):
             actual = S(123)
             rc = count(st, C.byref(actual))
@@ -4244,6 +4267,7 @@ def parameter_description_checks(api, dbc, dll=None):
                 records = api.diagnostics(3, st)
                 require(rc == -1 and actual.value == 123 and any(r[0] == "HY010" for r in records),
                         f"SQLNumParams sequence: {rc}, {actual.value}, {records}")
+                result_metadata(None)
             else:
                 api.ok(rc, 3, st, "Count markers")
                 require(actual.value == expected, f"Expected {expected} markers, got {actual.value}")
@@ -4274,6 +4298,8 @@ def parameter_description_checks(api, dbc, dll=None):
             rejected(1, 'HY010')
             markers(None)
         api.ok(prepare(st, textbuf('SELECT ?, ?', mode), -3), 3, st, 'Prepare two markers')
+        if dll is not None:
+            result_metadata(2)
         markers(2)
         api.ok(attr(st, 10013, C.byref(ipd), C.sizeof(ipd), None), 3, st, 'Read IPD handle')
         check(1)
@@ -4389,6 +4415,8 @@ def parameter_description_checks(api, dbc, dll=None):
             rejected(1, 'HY010')
             markers(None)
             api.ok(request(st, C.byref(token)), 3, st, 'Finish deferred integer')
+            result_metadata(1)
+            print("PASS result metadata sequence and recovery")
             markers(1)
             check(1, (4, 10, 0, 2))
             api.data(st, 1, 1, b'146')
@@ -5737,13 +5765,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.152 — сохранить второй файл')
+                   True, 'Alpha.153 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.152 — отменить замену')
+                   False, 'Alpha.153 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5756,7 +5784,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.152 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.153 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -5884,7 +5912,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.152 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.153 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5892,11 +5920,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.152')
+                print('PASS alpha.153')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.152")
+                print("FAIL release check" if matrix or case else "FAIL alpha.153")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.152')
+    print('PASS alpha.153')

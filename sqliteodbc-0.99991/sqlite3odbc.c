@@ -21737,6 +21737,15 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
     return SQL_SUCCESS;
 }
 
+/* Catalog calls can provide columns without preparing SQL text. */
+static int
+result_metadata_ready(STMT *s)
+{
+    if ((s->query || s->cols) && op_load(s) != OP_NEED_DATA) return 1;
+    setstat(s, -1, "function sequence error", *s->ov3 ? "HY010" : "S1010");
+    return 0;
+}
+
 /**
  * Return number of columns of result set given HSTMT.
  * @param stmt statement handle
@@ -21754,6 +21763,10 @@ SQLNumResultCols(SQLHSTMT stmt, SQLSMALLINT *ncols)
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (!result_metadata_ready(s)) {
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     if (ncols) {
 	*ncols = s->ncols;
     }
@@ -21866,6 +21879,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLPOINTER name,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (!result_metadata_ready(s)) return SQL_ERROR;
     if (!s->cols) {
 	setstat(s, -1, "no columns", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;
@@ -21998,6 +22012,7 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (!result_metadata_ready(s)) return SQL_ERROR;
     if (!valLen) {
 	valLen = &dummy;
     }
@@ -22258,6 +22273,7 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (!result_metadata_ready(s)) return SQL_ERROR;
     if (id == SQL_DESC_COUNT || id == SQL_COLUMN_COUNT) {
         if (val2) *(SQLLEN *)val2 = s->cols ? s->ncols : 0;
         if (valLen) *valLen = 0;

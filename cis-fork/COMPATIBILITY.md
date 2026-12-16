@@ -1519,3 +1519,10 @@ supply the missing value and retry SQLExecute.
 SQLPrepare and SQLExecDirect validate the input before conversion. A null
 pointer returns HY009, and a nonpositive length other than SQL_NTS returns
 HY090 (S1009 and S1090 for ODBC 2). Direct calls discard prior SQL on error.
+
+### Alpha.153 result metadata sequence
+
+SQLNumResultCols, SQLDescribeCol, SQLColAttribute and SQLColAttributes
+return HY010 (S1010 for ODBC 2) before preparation and while waiting for
+data. Catalog result sets remain available without prepared SQL. A valid
+prepared statement with no result columns still reports a count of zero.
