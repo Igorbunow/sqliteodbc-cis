@@ -5884,6 +5884,19 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 	    return SQL_ERROR;
 	}
     }
+    else if (strchr(name, '%')) {
+        WCHAR *input = uc_from_utf((SQLCHAR *)name, SQL_NTS);
+        DWORD size = input ? ExpandEnvironmentStringsW(input, NULL, 0) : 0;
+        WCHAR *expanded = size && size <= 32768 ? xmalloc(size * sizeof(WCHAR)) : NULL;
+        DWORD used = expanded ? ExpandEnvironmentStringsW(input, expanded, size) : 0;
+        uname = used && used <= size ? uc_to_utf(expanded, SQL_NTS) : NULL;
+        if (expanded) xfree(expanded);
+        if (input) uc_free(input);
+        if (!uname) {
+            setstatd(d, -1, "cannot expand Unicode database path", "HY000");
+            return SQL_ERROR;
+        }
+    }
 #endif
 #if defined(ENABLE_NVFS) && (ENABLE_NVFS)
     vfs_name = nvfs_makevfs(uname);
@@ -23489,8 +23502,8 @@ static struct {
  * @param setupdlg pointer to dialog data
  */
 
-static void
-ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg)
+static int
+ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
 {
     char *str = (char *) attribs, *start, key[MAXKEYLEN];
     int elem, nkey;
@@ -23498,7 +23511,7 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg)
     while (*str) {
 	start = str;
 	if ((str = strchr(str, '=')) == NULL) {
-	    return;
+            return 1;
 	}
 	elem = -1;
 	nkey = str - start;
@@ -23522,11 +23535,25 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg)
 	    int end = min(str - start, sizeof (setupdlg->attr[elem].attr) - 1);
 
 	    setupdlg->attr[elem].supplied = TRUE;
-	    memcpy(setupdlg->attr[elem].attr, start, end);
+            /* Wide noninteractive connections keep Database in UTF-8.
+             * Profile keys and the other setup options still use Windows
+             * multibyte strings. Never truncate an explicit file name. */
+            if (mode == 2 && elem == KEY_DBNAME && str - start > end) return 0;
+            if (mode == 2 && elem != KEY_DBNAME && str != start) {
+                char *converted = utf_to_wmb(start, (int)(str - start));
+                if (!converted) return 0;
+                end = min(strlen(converted), sizeof(setupdlg->attr[elem].attr) - 1);
+                memcpy(setupdlg->attr[elem].attr, converted, end);
+                uc_free(converted);
+            } else {
+                memcpy(setupdlg->attr[elem].attr, start, end);
+            }
 	    setupdlg->attr[elem].attr[end] = '\0';
 	}
+        if (mode && !*str) break;
 	++str;
     }
+    return 1;
 }
 
 /**
@@ -24700,7 +24727,7 @@ ConfigDSN(HWND hwnd, WORD request, LPCSTR driver, LPCSTR attribs)
     }
     memset(setupdlg, 0, sizeof (SETUPDLG));
     if (attribs) {
-	ParseAttributes(attribs, setupdlg);
+	ParseAttributes(attribs, setupdlg, 0);
     }
     if (setupdlg->attr[KEY_DSN].supplied) {
 	strcpy(setupdlg->DSN, setupdlg->attr[KEY_DSN].attr);
@@ -24924,15 +24951,17 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
  */
 
 static SQLRETURN
-drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
+win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
 		 SQLCHAR *connIn, SQLSMALLINT connInLen,
 		 SQLCHAR *connOut, SQLSMALLINT connOutMax,
-		 SQLSMALLINT *connOutLen, SQLUSMALLINT drvcompl)
+		 SQLSMALLINT *connOutLen, SQLUSMALLINT drvcompl, int wide)
 {
     BOOL maybeprompt, prompt = FALSE, defaultdsn = FALSE;
     DBC *d;
     SETUPDLG *setupdlg;
     SQLRETURN ret;
+    SQLRETURN output = SQL_SUCCESS;
+    int utfdb = 0;
     char *dsn = NULL, *driver = NULL, *dbname = NULL;
 
     if (dbc == SQL_NULL_HDBC) {
@@ -24954,7 +24983,12 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 	(connInLen == SQL_NTS && !connIn[0])) {
 	prompt = TRUE;
     } else {
-	ParseAttributes((LPCSTR) connIn, setupdlg);
+        if (!ParseAttributes((LPCSTR)connIn, setupdlg, wide ? 2 : 1)) {
+            setstatd(d, -1, "connection attribute too long or conversion failed", "HY090");
+            xfree(setupdlg);
+            return SQL_ERROR;
+        }
+        utfdb = wide && setupdlg->attr[KEY_DBNAME].supplied;
 	if (!setupdlg->attr[KEY_DSN].attr[0] &&
 	    drvcompl == SQL_DRIVER_COMPLETE_REQUIRED) {
 	    strcpy(setupdlg->attr[KEY_DSN].attr, "DEFAULT");
@@ -25049,7 +25083,7 @@ retry:
 			 drv_0 ? "Driver=" : "",
 			 drv_0 ? driver : "",
 			 drv_0 ? ";" : "",
-			 dbname ? dbname : "",
+			 !utfdb && dbname ? dbname : "",
 			 setupdlg->attr[KEY_STEPAPI].attr,
 			 setupdlg->attr[KEY_SYNCP].attr,
 			 setupdlg->attr[KEY_NOTXN].attr,
@@ -25072,14 +25106,44 @@ retry:
 	if (count < 0) {
 	    buf[sizeof (buf) - 1] = '\0';
 	}
-	len = min(connOutMax - 1, strlen(buf));
-	if (connOut) {
-	    strncpy((char *) connOut, buf, len);
-	    connOut[len] = '\0';
-	}
-	if (connOutLen) {
-	    *connOutLen = len;
-	}
+        if (wide) {
+            /* Format the legacy fields in their native encoding. Insert
+             * the original UTF-8 path only after converting those fields. */
+            char *base = wmb_to_utf(buf, -1);
+            char *full = base;
+            if (base && utfdb) {
+                char *slot = !strncmp(base, "Database=", 9) ? base : strstr(base, ";Database=");
+                if (slot && *slot == ';') ++slot;
+                if (slot) slot += 9;
+                full = slot ? xmalloc(strlen(base) + strlen(dbname) + 1) : NULL;
+                if (full) {
+                    size_t prefix = slot - base;
+                    memcpy(full, base, prefix);
+                    strcpy(full + prefix, dbname);
+                    strcpy(full + prefix + strlen(dbname), slot);
+                }
+            }
+            if (!full || count < 0 || (size_t)count >= sizeof(buf) ||
+                strlen(full) > SHRT_MAX) {
+                output = SQL_ERROR;
+            } else {
+                output = diag_copy_text(full, connOut, connOutMax, connOutLen, 1, 0);
+            }
+            if (full && full != base) xfree(full);
+            if (base) uc_free(base);
+            if (output == SQL_ERROR) {
+                setstatd(d, -1, "cannot format completed connection string", "HY000");
+                xfree(setupdlg);
+                return SQL_ERROR;
+            }
+        } else {
+            len = connOutMax > 0 ? min(connOutMax - 1, strlen(buf)) : 0;
+            if (connOut && connOutMax > 0) {
+                memcpy(connOut, buf, len);
+                connOut[len] = 0;
+            }
+            if (connOutLen) *connOutLen = len;
+        }
     }
     {
         char tracef[SQL_MAX_MESSAGE_LENGTH] = "";
@@ -25101,7 +25165,7 @@ retry:
     d->ilike = getbool(setupdlg->attr[KEY_ILIKE].attr);
     d->pwdLen = strlen(setupdlg->attr[KEY_PASSWD].attr);
     d->pwd = (d->pwdLen > 0) ? setupdlg->attr[KEY_PASSWD].attr : NULL;
-    ret = dbopen(d, dbname ? dbname : "", 0,
+    ret = dbopen(d, dbname ? dbname : "", utfdb,
 		 dsn ? dsn : "",
 		 setupdlg->attr[KEY_STEPAPI].attr,
 		 setupdlg->attr[KEY_SYNCP].attr,
@@ -25121,7 +25185,20 @@ retry:
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);
     }
     xfree(setupdlg);
+    if (ret == SQL_SUCCESS && output == SQL_SUCCESS_WITH_INFO) {
+        setstatd(d, 0, "connection string truncated", "01004");
+        return output;
+    }
     return ret;
+}
+
+static SQLRETURN
+drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd, SQLCHAR *connIn, SQLSMALLINT connInLen,
+                 SQLCHAR *connOut, SQLSMALLINT connOutMax, SQLSMALLINT *connOutLen,
+                 SQLUSMALLINT drvcompl)
+{
+    return win_driver_connect(dbc, hwnd, connIn, connInLen, connOut, connOutMax,
+                              connOutLen, drvcompl, 0);
 }
 
 #endif /* WITHOUT_DRIVERMGR */
@@ -25182,6 +25259,26 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
     SQLSMALLINT len = 0;
 
     HDBC_API_LOCK(dbc);
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+    if (drvcompl == SQL_DRIVER_NOPROMPT && connIn && connInLen) {
+        if ((connInLen < 0 && connInLen != SQL_NTS) || connOutMax < 0) {
+            setstatd((DBC *)dbc, -1, "invalid connection string length", "HY090");
+            HDBC_UNLOCK(dbc);
+            return SQL_ERROR;
+        }
+        ci = uc_to_utf_c(connIn, connInLen);
+        if (!ci) {
+            setstatd((DBC *)dbc, -1, "out of memory", "HY001");
+            HDBC_UNLOCK(dbc);
+            return SQL_ERROR;
+        }
+        ret = win_driver_connect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,
+                                 (SQLCHAR *)connOut, connOutMax, connOutLen, drvcompl, 1);
+        uc_free(ci);
+        HDBC_UNLOCK(dbc);
+        return ret;
+    }
+#endif
     if (connIn) {
 #if defined(_WIN32) || defined(_WIN64)
 	if (connInLen == SQL_NTS) {

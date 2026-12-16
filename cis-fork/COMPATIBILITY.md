@@ -1354,3 +1354,18 @@ return their SQLSMALLINT size. Numeric capacities remain ignored.
 Windows connection metadata is stored as UTF-8 after the existing profile
 and connection-string code page conversion. This does not remove the
 Windows code page restriction on input paths.
+
+### Alpha.136 Windows Unicode database paths
+
+SQLDriverConnectW with SQL_DRIVER_NOPROMPT now preserves an explicit
+Database value as UTF-8 through parsing, SQLite open and connection
+metadata. The completed string contains the original path. Lengths for
+this call are UTF-16 units, excluding the terminator. A short output
+buffer yields 01004. The existing database attribute holds up to 1039
+UTF-8 bytes. Longer explicit values fail instead of opening a prefix.
+Environment references in the path use ExpandEnvironmentStringsW.
+
+Other options retain Windows multibyte conversion and existing DSN
+policies. Stored DSN paths, interactive dialogs, SQLBrowseConnectW and
+ANSI calls are outside this change. Use a plain Database value without
+a semicolon. This change does not extend Windows path length limits.

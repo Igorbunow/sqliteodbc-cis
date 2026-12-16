@@ -4046,6 +4046,49 @@ def wide_info_checks(dll, dbc, database):
     print('PASS SQLGetInfoW UTF-16 byte lengths, truncation and diagnostics')
 
 
+def unicode_path_checks(api, dbc, dll=None):
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from test_windows_odbc import DRIVER
+
+    direct = dll is not None
+    route = 'DLL' if direct else 'DM'
+    connect = api.open if direct else api.driverconnect['W']
+    with tempfile.TemporaryDirectory() as folder:
+        db = Path(folder) / 'База 東 😃 136.db'
+        with closing(sqlite3.connect(db)) as seed:
+            seed.execute('CREATE TABLE path136(marker INTEGER)')
+            seed.execute('INSERT INTO path136 VALUES(136)')
+            seed.commit()
+        prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
+        text = prefix + f'Database={db};NoCreat=1;ReadOnly=1;'
+        for attempt in range(3 if direct else 1):
+            units = -3 if not attempt else len(text.encode('utf-16-le')) // 2
+            buf, length = C.create_unicode_buffer(4096), S(-1)
+            capacity = 7 if attempt == 2 else len(buf)
+            rc = connect(dbc, None, textbuf(text, 'W'), units, buf, capacity, C.byref(length), 0)
+            api.ok(rc, 2, dbc, 'Unicode path ' + route, (1,) if attempt == 2 else (0,))
+            try:
+                if attempt == 2:
+                    require(length.value > capacity and len(buf.value) == capacity - 1,
+                            'Truncated completed string')
+                    require(any(d[0] == '01004' for d in api.diagnostics(2, dbc)), 'Missing 01004')
+                else:
+                    require(f'Database={db};' in buf.value, f'Unicode path missing from {route} output')
+                    if direct:
+                        require(length.value == len(buf.value.encode('utf-16-le')) // 2,
+                                'Completed string length in UTF-16 units')
+                        text = buf.value
+                api.value(dbc, 'SELECT marker FROM path136', b'136')
+                if direct and not attempt:
+                    wide_info_checks(dll, dbc, str(db))
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect Unicode path')
+        require(list(Path(folder).iterdir()) == [db], 'Unexpected duplicate database')
+        print('PASS Unicode database path and marker via', route)
+
+
 def direct_rows(path):
     from test_windows_odbc import ODBC
 
@@ -4081,6 +4124,8 @@ def direct_rows(path):
                     wide_info_checks(dll, dbc135, database)
                 finally:
                     api.ok(api.disconnect(dbc135), 2, dbc135, "Info disconnect")
+            with api.handle(2, env135) as dbc136:
+                unicode_path_checks(api, dbc136, dll)
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
         with api.handle(2, env) as dbc:
@@ -5034,6 +5079,7 @@ def implicit_dm_rows(mode=None):
 
 def checks(reg, key, api, dbc, name):
     direct_rows(api.installed_dll)
+    unicode_path_checks(api, dbc)
     browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
@@ -5152,7 +5198,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.135 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.136 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5160,11 +5206,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.135')
+                print('PASS alpha.136')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.135")
+                print("FAIL release check" if matrix or case else "FAIL alpha.136")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.135')
+    print('PASS alpha.136')

@@ -2105,8 +2105,24 @@ e361c9443602e25bb06746427266cd913526f847fa05b8a40ffcc386e98fffa7  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T165100.491427Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T165100.781059Z.log
 
-## Alpha.135 SQLGetInfoW lengths (Windows x64, pending)
+## Alpha.135 SQLGetInfoW lengths (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS SQLGetInfoW
-UTF-16 byte lengths, truncation and diagnostics and the previous checks.
-This test uses a temporary database with a Cyrillic name on the CP1251 host.
+Source c81e0cab3271eed01c212a49516f1e3d086fd24c. Installed DLL
+98dddc01c5664b97d5186ab502620a9ffdf12d681262b2fe7d64824f3c62aa4c.
+270 PASS lines including UTF-16 lengths, truncation and diagnostics.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+abd91f25a23f2b9285edbf34f1ea38afb0205725f4f50de8e2d9def394c21dcc  arrays-20261216T170048.977093Z.log
+7aa99567462989e9a9b83aa63e343c329a363929716b15769329e18833f06aec  check-20261216-200048-517.log
+0740a247db5704ec9ea455f119842ac01635fba5585637caccbce790dc921d58  install-20261216-200039-108.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T170049.547791Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T170049.824684Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T170050.110677Z.log
+
+## Alpha.136 Unicode database paths (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS Unicode database
+path and marker via DLL and DM plus previous checks. Each path uses an
+isolated database created by Python with a marker and opened read-only.
+The direct path also tests replay and output truncation.
