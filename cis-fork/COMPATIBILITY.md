@@ -1231,3 +1231,12 @@ when the result fits. Larger rounded integers use REAL. Native round is unchange
 RAND() uses SQLite randomness. RAND(seed) repeats the same value for the
 same integer without changing connection state. Results are in [0, 1).
 The bundled driver reports all 24 SQL_NUMERIC_FUNCTIONS flags (0xffffff).
+
+## Alpha.128 Calendar and clock functions
+
+YEAR, MONTH, QUARTER, DAYOFMONTH, DAYOFYEAR, DAYOFWEEK, WEEK, DAYNAME,
+MONTHNAME, HOUR, MINUTE and SECOND use the driver's temporal conversions,
+including UTC offsets and opt-in JDConv. WEEK follows ISO week numbering.
+DAYOFWEEK starts at 1 on Sunday. Day and month names use full English names.
+NULL and failed conversions yield NULL. SQLNativeSql supports nested ODBC
+date, time and timestamp literals. SQL_TIMEDATE_FUNCTIONS reports 0x19dfc.

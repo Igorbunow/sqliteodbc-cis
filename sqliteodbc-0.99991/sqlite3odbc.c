@@ -3221,6 +3221,7 @@ errout:
 			nsql = fixupsql(end, SQL_NTS, cte, 0, 0, &nerr, 0);
 			if (nsql && !nerr) {
 			    strcpy(end, nsql);
+                            if (*end == '\'' || *end == '"') inq2 = end;
 			} else {
 			    brc++;
 			}
@@ -3256,6 +3257,12 @@ errout:
                                 { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
                                 { "MOD", "cis_m" }, { "COT", "cis_c" },
                                 { "ATAN2", "cis_at2" },
+                                { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
+                                { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
+                                { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
+                                { "WEEK", "cis_w" }, { "DAYNAME", "cis_dn" },
+                                { "MONTHNAME", "cis_mn" }, { "HOUR", "cis_h" },
+                                { "MINUTE", "cis_min" }, { "SECOND", "cis_s" },
                                 { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
                                 { "RAND", "cis_ra" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
@@ -4784,6 +4791,133 @@ odbc_numeric(sqlite3_context *ctx, int argc, sqlite3_value **args)
     }
 }
 
+/* Monday is 1 in ISO week arithmetic. 0001-01-01 was a Monday. */
+static int
+iso_january_first(int year)
+{
+    int y = year - 1;
+
+    return (y + y / 4 - y / 100 + y / 400) % 7 + 1;
+}
+
+static int
+iso_week_count(int year)
+{
+    int first = iso_january_first(year);
+
+    return first == 4 || (first == 3 && getmdays(year, 2) == 29) ? 53 : 52;
+}
+
+static void
+odbc_date_part(sqlite3_context *ctx, sqlite3_value *arg, int part)
+{
+    static const char *const weekdays[] = {
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+    };
+    static const char *const months[] = {
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    };
+    DBC *d = (DBC *)sqlite3_user_data(ctx);
+    DATE_STRUCT date;
+    TIME_STRUCT clock;
+    int i, ordinal, weekday, result;
+    int time_part = part == SQL_FN_TD_HOUR || part == SQL_FN_TD_MINUTE ||
+                    part == SQL_FN_TD_SECOND;
+    char *text;
+
+    if (sqlite3_value_type(arg) == SQLITE_NULL) return;
+    text = (char *)sqlite3_value_text(arg);
+    if (!text || !*text) return;
+    if (needs_timestamp_projection(text)) {
+        TIMESTAMP_STRUCT stamp;
+        if (str2timestamp(d->jdconv, text, &stamp) < 0) return;
+        date.year = stamp.year;
+        date.month = stamp.month;
+        date.day = stamp.day;
+        clock.hour = stamp.hour;
+        clock.minute = stamp.minute;
+        clock.second = stamp.second;
+    } else if (time_part) {
+        if (str2time(d->jdconv, text, &clock) < 0) return;
+    } else if (str2date(d->jdconv, text, &date) < 0) return;
+
+    if (time_part) {
+        sqlite3_result_int(ctx, part == SQL_FN_TD_HOUR ? clock.hour :
+                           part == SQL_FN_TD_MINUTE ? clock.minute : clock.second);
+        return;
+    }
+    if (date.year < 1 || date.year > 9999 || date.month < 1 || date.month > 12 ||
+        date.day < 1 || date.day > getmdays(date.year, date.month)) return;
+    ordinal = date.day;
+    for (i = 1; i < date.month; ++i) ordinal += getmdays(date.year, i);
+    weekday = (iso_january_first(date.year) + ordinal - 2) % 7 + 1;
+    switch (part) {
+    case SQL_FN_TD_YEAR: result = date.year; break;
+    case SQL_FN_TD_MONTH: result = date.month; break;
+    case SQL_FN_TD_QUARTER: result = (date.month - 1) / 3 + 1; break;
+    case SQL_FN_TD_DAYOFMONTH: result = date.day; break;
+    case SQL_FN_TD_DAYOFYEAR: result = ordinal; break;
+    case SQL_FN_TD_DAYOFWEEK: result = weekday % 7 + 1; break;
+    case SQL_FN_TD_WEEK:
+        result = (ordinal - weekday + 10) / 7;
+        if (!result) result = iso_week_count(date.year - 1);
+        else if (result > iso_week_count(date.year)) result = 1;
+        break;
+    case SQL_FN_TD_DAYNAME:
+        sqlite3_result_text(ctx, weekdays[weekday % 7], -1, SQLITE_STATIC);
+        return;
+    case SQL_FN_TD_MONTHNAME:
+        sqlite3_result_text(ctx, months[date.month - 1], -1, SQLITE_STATIC);
+        return;
+    default: return;
+    }
+    sqlite3_result_int(ctx, result);
+}
+
+#define DATE_CALLBACK(name) \
+static void date_##name(sqlite3_context *ctx, int argc, sqlite3_value **args) \
+{ \
+    (void)argc; \
+    odbc_date_part(ctx, args[0], SQL_FN_TD_##name); \
+}
+DATE_CALLBACK(YEAR)
+DATE_CALLBACK(MONTH)
+DATE_CALLBACK(QUARTER)
+DATE_CALLBACK(DAYOFMONTH)
+DATE_CALLBACK(DAYOFYEAR)
+DATE_CALLBACK(DAYOFWEEK)
+DATE_CALLBACK(WEEK)
+DATE_CALLBACK(DAYNAME)
+DATE_CALLBACK(MONTHNAME)
+DATE_CALLBACK(HOUR)
+DATE_CALLBACK(MINUTE)
+DATE_CALLBACK(SECOND)
+#undef DATE_CALLBACK
+
+static int
+register_odbc_dates(DBC *d)
+{
+    static const struct {
+        const char *name;
+        void (*fn)(sqlite3_context *, int, sqlite3_value **);
+    } funcs[] = {
+        { "cis_y", date_YEAR }, { "cis_mo", date_MONTH }, { "cis_q", date_QUARTER },
+        { "cis_dom", date_DAYOFMONTH }, { "cis_doy", date_DAYOFYEAR },
+        { "cis_dow", date_DAYOFWEEK }, { "cis_w", date_WEEK },
+        { "cis_dn", date_DAYNAME }, { "cis_mn", date_MONTHNAME },
+        { "cis_h", date_HOUR }, { "cis_min", date_MINUTE }, { "cis_s", date_SECOND }
+    };
+    int i, rc;
+
+    for (i = 0; i < (int)array_size(funcs); ++i) {
+        rc = sqlite3_create_function(d->sqlite, funcs[i].name, 1, SQLITE_UTF8,
+                                     d, funcs[i].fn, 0, 0);
+        if (rc != SQLITE_OK) return rc;
+    }
+    return SQLITE_OK;
+}
+
 static int
 register_odbc_numeric(sqlite3 *db)
 {
@@ -5305,6 +5439,7 @@ connfail:
 #endif
     rc = register_odbc_strings(d->sqlite);
     if (rc == SQLITE_OK) rc = register_odbc_numeric(d->sqlite);
+    if (rc == SQLITE_OK) rc = register_odbc_dates(d);
     if (rc != SQLITE_OK) {
         setstatd(d, rc, "cannot register ODBC scalar functions", (*d->ov3) ? "HY000" : "S1000");
         sqlite3_close(d->sqlite);
@@ -14284,7 +14419,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_TIMEDATE_FUNCTIONS:
-	*((SQLUINTEGER *) val) = 0;
+        *((SQLUINTEGER *) val) = SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
+            SQL_FN_TD_DAYOFMONTH | SQL_FN_TD_DAYOFYEAR | SQL_FN_TD_DAYOFWEEK | SQL_FN_TD_WEEK |
+            SQL_FN_TD_DAYNAME | SQL_FN_TD_MONTHNAME | SQL_FN_TD_HOUR | SQL_FN_TD_MINUTE | SQL_FN_TD_SECOND;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_CONVERT_BIGINT:

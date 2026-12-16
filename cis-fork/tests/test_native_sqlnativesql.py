@@ -93,6 +93,9 @@ int main(void) {
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
+    translate(&d,"SELECT {fn HOUR({t '12:34:56'})}","SELECT  cis_h('12:34:56')");
+    translate(&d,"SELECT {fn YEAR({ts '2024-02-29 12:34:56'})}","SELECT  cis_y('2024-02-29 12:34:56')");
     translate(&d,"SELECT {fn ROUND({fn RAND(?)},2)}, round(1,2)","SELECT  cis_rnd( cis_ra(?),2), round(1,2)");
     translate(&d,"SELECT {fn TRUNCATE(?,-1)}, {fn RAND()}","SELECT  cis_trunc(?,-1),  cis_ra()");
     translate(&d,"SELECT {fn ATAN2(?,?)}, atan2(?,?)","SELECT  cis_at2(?,?), atan2(?,?)");

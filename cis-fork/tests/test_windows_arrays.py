@@ -2011,6 +2011,32 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0xffffff == 0xffffff, f'Numeric functions {caps.value:#x}')
     print('PASS ROUND, TRUNCATE, RAND and 24 numeric flags, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn YEAR(?)}, {fn MONTH({d '2024-02-29'})}, "
+                   "{fn DAYOFMONTH('20240229')}, {fn DAYOFYEAR('2024-02-29')}, "
+                   "{fn DAYOFWEEK('2024-03-03')}, {fn DAYNAME('2024-02-29')}, "
+                   "{fn MONTHNAME('2024-02-29')}, {fn QUARTER('2024-10-01')}, "
+                   "{fn WEEK('2021-01-01')}, {fn WEEK('2024-12-30')}, "
+                   "{fn HOUR({t '12:34:56'})}, {fn MINUTE('12:34:56')}, "
+                   "{fn SECOND('12:34:56.789')}, {fn YEAR('2024-12-31T23:30:00-02:00')}, "
+                   "{fn HOUR('2024-03-01T00:15:12+05:30')}, {fn DAYOFMONTH(NULL)}, "
+                   "{fn MONTH('2023-02-29')}, {fn HOUR('25:00:00')}, "
+                   "{fn DAYOFYEAR('2000-12-31')}, {fn WEEK('2021-01-04')}")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare date functions')
+        arg, size = C.create_string_buffer(b'2024-02-29'), L(10)
+        api.ok(api.param(st, 1, 1, 1, 12, 10, 0, arg, 11, C.byref(size)), 3, st, 'Bind date')
+        api.ok(execute72(st), 3, st, 'Execute date functions')
+        api.ok(api.fetch(st), 3, st, 'Fetch date functions')
+        results = (b'2024', b'2', b'29', b'60', b'1', b'Thursday', b'February', b'4',
+                   b'53', b'1', b'12', b'34', b'56', b'2025', b'18', None, None, None, b'366', b'1')
+        for idx, expected in enumerate(results, 1):
+            out, length = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(length)), 3, st, 'Read date function')
+            actual = None if length.value == -1 else out.value
+            require(actual == expected, f'Date function {idx}: {actual} vs {expected}')
+    api.ok(info(dbc, 52, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Date function mask')
+    require(caps.value & 0x19dfc == 0x19dfc, f'Date mask {caps.value:#x}')
+    print('PASS ODBC calendar and clock functions, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -3832,6 +3858,14 @@ def julian_reads(api, dbc, step):
             require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
     print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
     with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}')
+        api.ok(api.fetch(st), 3, st, 'Julian scalar results')
+        for idx, expected in enumerate((2000, 12, 7), 1):
+            value, size = I(), L()
+            api.ok(api.get(st, idx, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Julian scalar')
+            require(size.value == 4 and value.value == expected, f'Julian scalar {idx}: {value.value}')
+    print('PASS JDConv calendar and clock functions, StepAPI', step)
+    with api.handle(3, dbc) as st:
         api.exec(st, 'CREATE TABLE noon119(d DATE, t TIME, ts TIMESTAMP)')
         values = [(U * 3)(2000, 1, 1), (U * 3)(12, 0, 0), (U * 8)(2000, 1, 1, 12, 0, 0, 0, 0)]
         lengths = [L(C.sizeof(v)) for v in values]
@@ -4838,7 +4872,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.127 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.128 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4846,11 +4880,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.127')
+                print('PASS alpha.128')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.127")
+                print("FAIL release check" if matrix or case else "FAIL alpha.128")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.127')
+    print('PASS alpha.128')
