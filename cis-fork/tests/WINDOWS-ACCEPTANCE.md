@@ -2623,3 +2623,20 @@ Run the wrapper on trace-2028a76. The control must pass before implicit
 release. Both statements must report size one. No direct driver calls,
 bindings or SQL. A matching Windows event may identify the faulting module
 but cannot rule out earlier incorrect state. Keep this issue open.
+
+dea8165 on trace-2028a76, DM 03.81.22621.0000: explicit detach passed
+both size checks and cleanup. Implicit release succeeded, then statement
+zero failed its first SQLGetStmtAttrW with c0000005 in ntdll.dll
+10.0.22621.580. No queries or bindings are required. The event identifies
+the exception site, not which module called it. Native log SHA-256:
+500679d877534c511265e392099bf41d90a40e0adb0750d2f48bb1388fadeb89.
+
+### Native ARD module sequence (pending)
+
+Build the revised client with
+`x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 ard_native.c -lodbc32 -ldbghelp -o ard_stack.exe`.
+List its SHA-256 first in stack.sha256. Run test_native_ard.py (distributed
+as check_stack.py) alongside the client on the same installation. Compare
+the control module sequence with the exception sequence, if present.
+Only allowlisted labels are recorded. An incomplete stack is inconclusive.
+Do not treat an explicit-only pass as standard release acceptance.

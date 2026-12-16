@@ -6,6 +6,52 @@
 #include <sqlext.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN64
+#include <dbghelp.h>
+
+/* Record only module labels for this single-threaded test process. */
+static const char *module_label(DWORD64 pc)
+{
+    HMODULE owner = NULL;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)(ULONG_PTR)pc, &owner)) return "unknown";
+    if (owner == GetModuleHandleA(NULL)) return "client";
+    if (owner == GetModuleHandleA("ntdll.dll")) return "ntdll";
+    if (owner == GetModuleHandleA("odbc32.dll")) return "ODBC32";
+    if (owner == GetModuleHandleA("sqlite3odbc-cis.dll")) return "CIS";
+    if (owner == GetModuleHandleA("kernelbase.dll")) return "KernelBase";
+    if (owner == GetModuleHandleA("kernel32.dll")) return "Kernel32";
+    return "other";
+}
+
+static void report_modules(const CONTEXT *source)
+{
+    CONTEXT ctx = *source;
+    STACKFRAME64 frame = {0};
+    int i;
+    frame.AddrPC.Offset = ctx.Rip;
+    frame.AddrStack.Offset = ctx.Rsp;
+    frame.AddrFrame.Offset = ctx.Rbp;
+    frame.AddrPC.Mode = frame.AddrStack.Mode = frame.AddrFrame.Mode = AddrModeFlat;
+    printf("origin %s\n", module_label(ctx.Rip));
+    for (i = 0; i < 32; ++i) {
+        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), GetCurrentThread(),
+                         &frame, &ctx, NULL, SymFunctionTableAccess64, SymGetModuleBase64,
+                         NULL) || !frame.AddrPC.Offset) break;
+        printf("frame %d %s\n", i, module_label(frame.AddrPC.Offset));
+    }
+    puts("end modules");
+}
+
+static LONG WINAPI report_failure(EXCEPTION_POINTERS *fault)
+{
+    puts("exception modules");
+    report_modules(fault->ContextRecord);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 
 #define CHECK(call) do { \
     SQLRETURN rc; \
@@ -42,6 +88,17 @@ int main(int argc, char **argv)
 #endif
     CHECK(SQLGetInfo(dbc, SQL_DM_VER, version, sizeof(version), NULL));
     printf("DM %s\n", (char *)version);
+#ifdef _WIN64
+    {
+        CONTEXT sample;
+        SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
+        if (!SymInitialize(GetCurrentProcess(), ".", TRUE)) return 4;
+        puts("control modules");
+        RtlCaptureContext(&sample);
+        report_modules(&sample);
+        SetUnhandledExceptionFilter(report_failure);
+    }
+#endif
     for (i = 0; i < 2; ++i) {
         CHECK(SQLAllocHandle(SQL_HANDLE_STMT, dbc, &stmt[i]));
     }
@@ -69,6 +126,9 @@ int main(int argc, char **argv)
     CHECK(SQLDisconnect(dbc));
     CHECK(SQLFreeHandle(SQL_HANDLE_DBC, dbc));
     CHECK(SQLFreeHandle(SQL_HANDLE_ENV, env));
+#ifdef _WIN64
+    SymCleanup(GetCurrentProcess());
+#endif
     puts("PASS native ARD");
     return 0;
 }
