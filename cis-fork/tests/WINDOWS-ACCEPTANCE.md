@@ -2362,9 +2362,26 @@ b3f96dec809e9cfe3d336d292ca77a64865c808730b6ae3a17db6666055b79e8  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200020.819334Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200021.110899Z.log
 
-## Alpha.149 SQL comments and optional ILike translation (Windows x64, pending)
+## Alpha.149 SQL comments and optional ILike translation (Windows x64, passed)
 
 Run --explicit-detach. Check SQLNativeSqlW and execution with ILike off
 and on, including comments after a terminator. Direct negative cases
 reject additional SQL after a commented SELECT. The implicit shared
 ARD release case remains open.
+
+Windows x64 eac73e9 passed with 320 PASS lines, both ILike modes
+through DLL and DM and both explicit detach orders. Log SHA-256:
+
+821646639e5db14c4e1c1b1a2ba53d608632e04d54539c783c2ae63744d8c592  arrays-20261216T200750.594809Z.log
+f8a25a680ab94a446b6be4eec8c10fc3dd27fac5d4789fca73bf6fd9d2ff553e  check-20261216-230750-130.log
+c3bb3c00da275b358f02d2dcc7789670a08b9fc319a1a6af7873b959d7d9240b  install-20261216-230734-578.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T200751.409359Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200751.703778Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200751.994869Z.log
+
+## Alpha.150 parameter count and recovery (Windows x64, pending)
+
+Run --explicit-detach. Verify SQLNumParams through DLL and DM before
+and after binding reset. Direct checks cover HY010 during deferred input,
+failed translation, SQLite syntax error and successful reprepare.
+Implicit shared ARD release remains open.

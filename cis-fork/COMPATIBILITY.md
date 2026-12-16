@@ -1499,3 +1499,11 @@ delimited identifiers. It retains the existing whitespace rule and no
 longer stalls at a line comment. SQLNativeSql and statement execution
 accept comments after a terminating semicolon. A second SELECT after
 a comment remains rejected. The existing DDL policy is unchanged.
+
+### Alpha.150 parameter counts
+
+SQLNumParams follows SQLDescribeParam sequence checks. Before preparation,
+after rejected SQL and while waiting for data it returns HY010 (S1010 for
+ODBC 2) without writing the count. Reprepare discards previous SQL and
+result metadata but retains parameter bindings. SQL_RESET_PARAMS clears
+bindings while keeping the prepared marker count.

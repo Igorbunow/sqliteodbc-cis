@@ -8329,11 +8329,14 @@ SQLNumParams(SQLHSTMT stmt, SQLSMALLINT *nparam)
     STMT *s;
     SQLSMALLINT dummy;
 
+    if (stmt == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;
     HSTMT_API_LOCK(stmt);
-    if (stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
-    }
     s = (STMT *) stmt;
+    if (!s->query || op_load(s) == OP_NEED_DATA) {
+        setstat(s, -1, "function sequence error", *s->ov3 ? "HY010" : "S1010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     if (!nparam) {
 	nparam = &dummy;
     }
@@ -22688,6 +22691,18 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
     return ret;
 }
 
+/* Parameter bindings survive a new preparation, previous SQL does not. */
+static void
+clear_preparation(STMT *s)
+{
+    s3stmt_end(s);
+    s3stmt_drop(s);
+    freeresult(s, -1);
+    freep(&s->query);
+    s->nparams = 0;
+    s->isselect = 0;
+}
+
 /**
  * Internal query preparation used by SQLPrepare() and SQLExecDirect().
  * @param stmt statement handle
@@ -22716,13 +22731,11 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
-    s3stmt_end(s);
-    s3stmt_drop(s);
+    clear_preparation(s);
     sret = starttran(s);
     if (sret != SQL_SUCCESS) {
 	return sret;
     }
-    freep(&s->query);
     s->query = (SQLCHAR *) fixupsql((char *) query, queryLen,
 				    (d->version >= 0x030805),
 				    &s->nparams, &s->isselect, &errp,
@@ -22738,7 +22751,6 @@ noconn:
 	replilike((char *) s->query);
     }
     errp = NULL;
-    freeresult(s, -1);
     if (s->isselect == 1) {
 	int ret, ncols, nretry = 0;
 	const char *rest;
@@ -22773,6 +22785,7 @@ noconn:
 	    }
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
 		    sqlite3_errmsg(d->sqlite), ret);
+            clear_preparation(s);
 	    return SQL_ERROR;
 	}
 	if (sqlite3_bind_parameter_count(s3stmt) != s->nparams) {
@@ -22780,6 +22793,7 @@ noconn:
 	    sqlite3_finalize(s3stmt);
 	    setstat(s, SQLITE_ERROR, "parameter marker count incorrect",
 		    (*s->ov3) ? "HY000" : "S1000");
+            clear_preparation(s);
 	    return SQL_ERROR;
 	}
 	ncols = sqlite3_column_count(s3stmt);
@@ -23112,7 +23126,7 @@ noconn:
 	goto noconn;
     }
     if (!s->query) {
-	setstat(s, -1, "no query prepared", (*s->ov3) ? "HY000" : "S1000");
+	setstat(s, -1, "no query prepared", (*s->ov3) ? "HY010" : "S1010");
 	return SQL_ERROR;
     }
     if (s->nbindparms < s->nparams) {
@@ -23363,6 +23377,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
     }
     q = wmb_to_utf_c((char *) query, queryLen);
     if (!q) {
+        clear_preparation((STMT *)stmt);
 	ret = nomem((STMT *) stmt);
 	goto done;
     }
@@ -23390,11 +23405,13 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
     int units, valid;
 
     if (!query) {
+        clear_preparation(s);
         setstat(s, -1, "invalid use of null pointer", *s->ov3 ? "HY009" : "S1009");
         return SQL_ERROR;
     }
     valid = wide_text_length(query, length, &units);
     if (valid <= 0) {
+        clear_preparation(s);
         if (!valid) {
             setstat(s, -1, "invalid SQL text length", *s->ov3 ? "HY090" : "S1090");
         } else {
@@ -23403,7 +23420,10 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
         return SQL_ERROR;
     }
     text = uc_to_utf_c(query, units);
-    if (!text) return nomem(s);
+    if (!text) {
+        clear_preparation(s);
+        return nomem(s);
+    }
     ret = drvprepare(s, (SQLCHAR *)text, SQL_NTS);
     uc_free(text);
     return ret;
@@ -23479,6 +23499,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
     }
     q = wmb_to_utf_c((char *) query, queryLen);
     if (!q) {
+        clear_preparation((STMT *)stmt);
 	ret = nomem((STMT *) stmt);
 	goto done;
     }

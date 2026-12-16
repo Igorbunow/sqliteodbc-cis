@@ -4229,12 +4229,24 @@ def parameter_description_checks(api, dbc, dll=None):
         return call
 
     prepare = fn('SQLPrepareW', P, P, I)
+    count = fn("SQLNumParams", P, C.POINTER(S))
     describe = fn('SQLDescribeParam', P, U, P, P, P, P)
     attr = fn('SQLGetStmtAttrW', P, I, P, I, P)
     field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
     reset = fn('SQLFreeStmt', P, U)
     with api.handle(3, dbc) as st:
         ipd = P()
+
+        def markers(expected):
+            actual = S(123)
+            rc = count(st, C.byref(actual))
+            if expected is None:
+                records = api.diagnostics(3, st)
+                require(rc == -1 and actual.value == 123 and any(r[0] == "HY010" for r in records),
+                        f"SQLNumParams sequence: {rc}, {actual.value}, {records}")
+            else:
+                api.ok(rc, 3, st, "Count markers")
+                require(actual.value == expected, f"Expected {expected} markers, got {actual.value}")
 
         def rejected(index, state):
             guard = UL(123)
@@ -4260,7 +4272,9 @@ def parameter_description_checks(api, dbc, dll=None):
 
         if dll is not None:
             rejected(1, 'HY010')
+            markers(None)
         api.ok(prepare(st, textbuf('SELECT ?, ?', mode), -3), 3, st, 'Prepare two markers')
+        markers(2)
         api.ok(attr(st, 10013, C.byref(ipd), C.sizeof(ipd), None), 3, st, 'Read IPD handle')
         check(1)
         value, length = C.create_string_buffer(64), L(1)
@@ -4304,27 +4318,42 @@ def parameter_description_checks(api, dbc, dll=None):
             rejected(3, '07009')
             api.ok(describe(st, 2, None, None, None, None), 3, st, 'Optional outputs')
             api.ok(prepare(st, textbuf('SELECT ?', mode), -3), 3, st, 'Prepare fewer markers')
+            markers(1)
             rejected(2, '07009')
             api.ok(prepare(st, textbuf('SELECT ?, ?', mode), -3), 3, st, 'Restore markers')
         api.ok(reset(st, 3), 3, st, 'Reset parameter bindings')
+        markers(2)
         check(2)
         if dll is not None:
+            execute = fn("SQLExecute", P)
+            for bad in ("SELECT 1; SELECT 2", "SELECT ? FROM"):
+                api.ok(prepare(st, textbuf("SELECT ?, ?", mode), -3), 3, st, "Prepare before error")
+                require(prepare(st, textbuf(bad, mode), -3) == -1, "Invalid SQL accepted")
+                markers(None)
+                rejected(1, "HY010")
+                require(execute(st) == -1 and any(r[0] == "HY010" for r in api.diagnostics(3, st)),
+                        "Execute after failed prepare")
+            api.ok(prepare(st, textbuf("SELECT 150", mode), -3), 3, st, "Recover preparation")
+            markers(0)
             request = fn('SQLParamData', P, P)
             put = fn('SQLPutData', P, P, L)
-            execute = fn('SQLExecute', P)
             token, indicator = P(), L(-2)
             api.ok(prepare(st, textbuf('SELECT ?', mode), -3), 3, st, 'Prepare deferred marker')
             api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(length), 4, C.byref(indicator)),
                    3, st, 'Deferred marker')
             require(execute(st) == 99, 'Expected data request')
             rejected(1, 'HY010')
+            markers(None)
             require(request(st, C.byref(token)) == 99, 'Expected deferred token')
             number = I(146)
             api.ok(put(st, C.byref(number), 4), 3, st, 'Send deferred integer')
             rejected(1, 'HY010')
+            markers(None)
             api.ok(request(st, C.byref(token)), 3, st, 'Finish deferred integer')
+            markers(1)
             check(1, (4, 10, 0, 2))
             api.data(st, 1, 1, b'146')
+    print("PASS SQLNumParams", "DLL" if dll else "DM")
     print('PASS SQLDescribeParam and IPD rebind, reset and fallback', 'DLL' if dll else 'DM')
 
 
@@ -5669,13 +5698,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.149 — сохранить второй файл')
+                   True, 'Alpha.150 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.149 — отменить замену')
+                   False, 'Alpha.150 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5688,7 +5717,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.149 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.150 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -5816,7 +5845,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.149 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.150 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5824,11 +5853,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.149')
+                print('PASS alpha.150')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.149")
+                print("FAIL release check" if matrix or case else "FAIL alpha.150")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.149')
+    print('PASS alpha.150')
