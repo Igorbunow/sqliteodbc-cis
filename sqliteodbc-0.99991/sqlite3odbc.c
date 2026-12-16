@@ -5631,8 +5631,17 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
 }
 
 static SQLRETURN
-abort_parameter_transfer(STMT *s)
+parameter_location(STMT *s, int index)
 {
+    s->diag_row = (SQLLEN) s->paramset_count + 1;
+    s->diag_column = index + 1;
+    return SQL_ERROR;
+}
+
+static SQLRETURN
+abort_parameter_transfer(STMT *s, int index)
+{
+    parameter_location(s, index);
     finish_parameter_sets(s, SQL_ERROR);
     op_swap(s, OP_ABORTED);
     return SQL_ERROR;
@@ -5784,11 +5793,11 @@ seqerr:
             if ((type == SQL_C_BINARY && p->lenp) || deferred_text_input(p)) {
                 if (len != SQL_NULL_DATA) {
                     SQLRETURN result = append_parameter_chunk(s, p, data, len);
-                    return result == SQL_ERROR ? abort_parameter_transfer(s) : result;
+                    return result == SQL_ERROR ? abort_parameter_transfer(s, i) : result;
                 }
                 if (p->offs) {
                     setstat(s, -1, "cannot append NULL to parameter data", "HY020");
-                    return abort_parameter_transfer(s);
+                    return abort_parameter_transfer(s, i);
                 }
             }
 	    if (len == SQL_NULL_DATA) {
@@ -6642,12 +6651,12 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
                 if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
                     p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
                     setstat(s, -1, "parameter data shorter than declared length", "22026");
-                    ret = abort_parameter_transfer(s);
+                    ret = abort_parameter_transfer(s, i);
                     goto done;
                 }
                 p->len = p->offs;
                 if (deferred_text_input(p) && finish_text_input(s, p) != SQL_SUCCESS) {
-                    ret = abort_parameter_transfer(s);
+                    ret = abort_parameter_transfer(s, i);
                     goto done;
                 }
             }
@@ -6659,6 +6668,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	if (p->need > 0) {
 	    *pind = (SQLPOINTER) p->param0;
 	    ret = setupparbuf(s, p);
+            if (ret == SQL_ERROR) ret = abort_parameter_transfer(s, i);
 	    s->pdcount = i;
 	    goto done;
 	}
@@ -21419,7 +21429,7 @@ next_set:
             }
             if (*p->lenp < 0 && *p->lenp != SQL_NTS) {
                 setstat(s, -1, "invalid length reference", "HY009");
-                ret = SQL_ERROR;
+                ret = parameter_location(s, i);
                 goto cleanup;
             }
         }
@@ -21439,6 +21449,7 @@ execute_set:
     if (s->nparams) {
 	for (i = 0; i < s->nparams; i++) {
 	    ret = setupparam(s, (char *) s->query, i);
+            if (ret == SQL_ERROR) parameter_location(s, i);
 	    if (ret != SQL_SUCCESS) {
 		goto cleanup;
 	    }

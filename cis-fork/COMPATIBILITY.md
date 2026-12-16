@@ -780,3 +780,11 @@ Statement execution reports 23000 for SQLITE_CONSTRAINT and 25006
 for SQLITE_READONLY, matching positioned and bulk writes. Applications
 that previously matched HY000 for these failures should use the specific
 states. The native result code and SQLite message remain available.
+
+## Alpha.74 Parameter input locations
+
+Parameter setup and deferred text or binary transfer failures report the
+one-based set and parameter through SQL_DIAG_ROW_NUMBER and
+SQL_DIAG_COLUMN_NUMBER. Ignored sets retain their original positions.
+A single set has row number 1. SQLite constraints with ambiguous inputs
+still report SQL_COLUMN_NUMBER_UNKNOWN for parameter arrays.

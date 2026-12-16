@@ -1882,6 +1882,50 @@ def cursor_state(api, dbc, dll, step):
         api.exec(st, 'INSERT INTO states73 VALUES(2,2)')
         require(field(3, st, 1, 5, C.byref(I()), 0, None) == 100, 'Stale write diagnostic')
     print('PASS constraint and read-only SQLSTATE, StepAPI', step)
+    request74 = fn('SQLParamData', P, P)
+    send74 = fn('SQLPutData', P, P, L)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE params74(id INTEGER, v BLOB)')
+        command = 'INSERT INTO params74 VALUES(?,?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare input locations')
+        ids, lengths = (I * 3)(11, 22, 33), (L * 3)(4, 4, 4)
+        mask, status, count = (U * 3)(1, 0, 0), (U * 3)(), UL()
+        marks, lens = (I * 3)(), (L * 3)(0, -7, 0)
+        for attr, arg in ((SIZE, 3), (STATUS, status), (OPERATION, mask), (PROCESSED, C.byref(count))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Input location attribute')
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, ids, 4, lengths), 3, st, 'First parameter')
+        api.ok(api.param(st, 2, 1, -2, -4, 100, 0, marks, 4, lens), 3, st, 'Second parameter')
+        def input_error(rc, state, column):
+            require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                    f'Expected {state}, got {rc}')
+            location(st, 2, column)
+            require(count.value == 2 and list(status) == [7, 5, 7], 'Parameter failure status')
+        input_error(execute72(st), 'HY009', 2)
+        lengths[1], lens[1] = -7, -103
+        input_error(execute72(st), 'HY009', 1)
+        lengths[1] = 4
+        token, data = P(), C.create_string_buffer(b'abcd')
+        for size, state in ((4, '22001'), (2, '22026'), (3, None)):
+            require(execute72(st) == 99 and request74(st, C.byref(token)) == 99,
+                    'Request second parameter')
+            rc = send74(st, data, size)
+            if size <= 3:
+                api.ok(rc, 3, st, 'Send second parameter')
+                rc = request74(st, C.byref(token))
+            if state:
+                input_error(rc, state, 2)
+            else:
+                require(rc == 0 and count.value == 3 and list(status) == [7, 0, 0],
+                        'Reuse after input failure')
+                require(field(3, st, 1, -1247, C.byref(I()), 0, None) == 100, 'Stale input error')
+        api.ok(put(st, SIZE, 1, 0), 3, st, 'Single input set')
+        mask[0], lens[0] = 0, -103
+        require(execute72(st) == 99 and request74(st, C.byref(token)) == 99, 'Single request')
+        api.ok(send74(st, data, 1), 3, st, 'Single byte')
+        require(send74(st, None, -1) == -1 and any(d[0] == 'HY020' for d in api.diagnostics(3, st)),
+                'NULL after a partial value')
+        location(st, 1, 2)
+    print('PASS parameter input locations and recovery, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2627,7 +2671,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.73 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.74 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2635,11 +2679,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.73')
+                print('PASS alpha.74')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.73")
+                print("FAIL release check" if matrix or case else "FAIL alpha.74")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.73')
+    print('PASS alpha.74')
