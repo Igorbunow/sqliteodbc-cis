@@ -17691,13 +17691,21 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
     }
+    if ((opt == SQL_RESET_PARAMS || opt == SQL_UNBIND) &&
+        desc_busy(s->active[opt == SQL_RESET_PARAMS ? 1 : 0])) {
+        setstat(s, -1, "shared descriptor transfer in progress",
+                *s->ov3 ? "HY010" : "S1010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     switch (opt) {
     case SQL_RESET_PARAMS:
         ret = desc_replace(s->active[1], s->active[1], 0, 0, NULL);
         break;
     case SQL_UNBIND:
         ret = desc_replace(s->active[0], s->active[0], 0, 0, NULL);
-        memset(&s->active[0]->bookmark, 0, sizeof(s->active[0]->bookmark));
+        if (ret == SQL_SUCCESS)
+            memset(&s->active[0]->bookmark, 0, sizeof(s->active[0]->bookmark));
 	break;
     case SQL_CLOSE:
 	s3stmt_end_if(s);

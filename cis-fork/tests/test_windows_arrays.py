@@ -4525,6 +4525,41 @@ def parameter_description_checks(api, dbc, dll=None):
             api.exec(st, 'SELECT 158')
             api.data(st, 1, 1, b'158')
             print('PASS cancellation, close, unbind, reset and reuse')
+    if dll is not None:
+        assign = fn('SQLSetStmtAttrW', P, I, P, I)
+        for role, option in ((10011, 3), (10010, 2)):
+            with api.handle(4, dbc) as shared, api.handle(3, dbc) as owner, api.handle(3, dbc) as peer:
+                api.ok(assign(owner, 10011, shared, 0), 3, owner, 'Attach owner APD')
+                api.ok(assign(peer, role, shared, 0), 3, peer, 'Attach peer descriptor')
+                value, size = I(159), L(-2)
+                api.ok(api.param(owner, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size)),
+                       3, owner, 'Share deferred integer')
+                api.ok(prepare(owner, textbuf('SELECT ?', mode), -3), 3, owner, 'Prepare shared input')
+
+                def blocked_reset():
+                    rc = reset(peer, option)
+                    records = api.diagnostics(3, peer)
+                    require(rc == -1 and records and records[0][0] == 'HY010',
+                            f'Peer reset {option}: {rc}, {records}')
+
+                for abort in (False, True):
+                    require(execute(owner) == 99, 'Shared input expected')
+                    blocked_reset()
+                    require(request(owner, C.byref(token)) == 99 and token.value == C.addressof(value),
+                            'Shared token changed')
+                    blocked_reset()
+                    api.ok(put(owner, C.byref(value), 4), 3, owner, 'Send shared input')
+                    blocked_reset()
+                    if abort:
+                        api.ok(cancel(owner), 3, owner, 'Cancel shared input')
+                    else:
+                        api.ok(request(owner, C.byref(token)), 3, owner, 'Complete shared input')
+                        api.data(owner, 1, 1, b'159')
+                        api.ok(reset(owner, 0), 3, owner, 'Close shared result')
+                api.ok(reset(peer, option), 3, peer, 'Peer reset after cancellation')
+                api.ok(assign(peer, role, None, 0), 3, peer, 'Detach peer')
+                api.ok(assign(owner, 10011, None, 0), 3, owner, 'Detach owner')
+        print('PASS shared APD peer reset and unbind, completion and cancellation')
     print("PASS SQLNumParams", "DLL" if dll else "DM")
     print('PASS SQLDescribeParam and IPD rebind, reset and fallback', 'DLL' if dll else 'DM')
 
@@ -5870,13 +5905,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.158 — сохранить второй файл')
+                   True, 'Alpha.159 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.158 — отменить замену')
+                   False, 'Alpha.159 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5889,7 +5924,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.158 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.159 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -6017,7 +6052,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.158 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.159 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -6025,11 +6060,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.158')
+                print('PASS alpha.159')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.158")
+                print("FAIL release check" if matrix or case else "FAIL alpha.159")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.158')
+    print('PASS alpha.159')

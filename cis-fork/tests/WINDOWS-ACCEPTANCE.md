@@ -2510,8 +2510,24 @@ c156d241abbef0bec9b2c220561b7e76907627f8c8ae81f46d45cfe364564bd1  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T210916.821257Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T210917.130441Z.log
 
-## Alpha.158 statement state and cancellation (Windows x64, pending)
+## Alpha.158 statement state and cancellation (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests cover 38 calls at three stages,
 then verify cancellation, close, unbind, reset and reuse on the same handle.
+Implicit shared ARD release remains open.
+
+Windows x64 9f27ba5 passed with 338 PASS lines, both 38-call and cancellation
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+2a287f3b8d11e89305d8fe86d18f8f0137ba23ad18871f9a9336c5d6a941d1fd  arrays-20261216T211730.092253Z.log
+f6aebc4ac9a9148e01df14a78f8430b0dec18b94c0d5a101a92e703fa44c8dda  check-20261217-001729-623.log
+8f44a9b9e8faecba5e0f5d4ff37f3ba535236a4a5ef909490868cd8377437b53  install-20261217-001718-056.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T211730.827659Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T211731.136835Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T211731.431517Z.log
+
+## Alpha.159 shared descriptor reset (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests check peer SQL_RESET_PARAMS and
+SQL_UNBIND during deferred parameter transfer, completion and cancellation.
 Implicit shared ARD release remains open.

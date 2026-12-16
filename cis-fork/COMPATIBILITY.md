@@ -1560,3 +1560,10 @@ and SQLFreeStmt with SQL_CLOSE, SQL_UNBIND or SQL_RESET_PARAMS return HY010
 during deferred parameter input. SQLCancel marks the operation for cleanup
 under the connection lock. Bindings can then be reset and the statement reused.
 SQL_DROP and deferred row transfers keep their existing cleanup behavior.
+
+### Alpha.159 shared descriptor reset
+
+SQLFreeStmt reports HY010 on the calling statement when SQL_RESET_PARAMS
+or SQL_UNBIND would change a shared descriptor busy with another statement's
+transfer. A rejected unbind preserves the bookmark binding. After SQLCancel
+the peer can reset the descriptor without an extra call on the owner.
