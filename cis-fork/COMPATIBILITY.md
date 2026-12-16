@@ -1507,3 +1507,9 @@ after rejected SQL and while waiting for data it returns HY010 (S1010 for
 ODBC 2) without writing the count. Reprepare discards previous SQL and
 result metadata but retains parameter bindings. SQL_RESET_PARAMS clears
 bindings while keeping the prepared marker count.
+
+### Alpha.151 missing parameter bindings
+
+SQLExecute and SQLExecDirect report 07002 when a required parameter
+is unbound. Existing bindings survive the error, so the application can
+supply the missing value and retry SQLExecute.

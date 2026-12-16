@@ -2379,9 +2379,26 @@ c3bb3c00da275b358f02d2dcc7789670a08b9fc319a1a6af7873b959d7d9240b  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200751.703778Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200751.994869Z.log
 
-## Alpha.150 parameter count and recovery (Windows x64, pending)
+## Alpha.150 parameter count and recovery (Windows x64, passed)
 
 Run --explicit-detach. Verify SQLNumParams through DLL and DM before
 and after binding reset. Direct checks cover HY010 during deferred input,
 failed translation, SQLite syntax error and successful reprepare.
+Implicit shared ARD release remains open.
+
+Windows x64 c2e2a1b passed with 326 PASS lines, SQLNumParams through DLL
+and DM, all explicit detach cases and matching DLL hash. Log SHA-256:
+
+3db978147883f591ec74b7495757e24b086889be916f6ab6ea08cd95f9ee9b8f  arrays-20261216T202113.124683Z.log
+bfd36ca287653ffd0c29a61a093284fd634d2f6df8d1812b3d1d45322688d708  check-20261216-232112-664.log
+5ceee913f56e7a6de9a3a95ae2a040b947940869cae08a0de8167f96f8d57ad7  install-20261216-232104-289.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T202113.858344Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202114.151210Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202114.446833Z.log
+
+## Alpha.151 missing parameters (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests expect 07002 for missing bindings
+in SQLExecDirect and SQLExecute, including a gap and SQL_RESET_PARAMS.
+Binding the missing integer must allow retry without reprepare.
 Implicit shared ARD release remains open.

@@ -23132,7 +23132,7 @@ noconn:
     if (s->nbindparms < s->nparams) {
 unbound:
 	setstat(s, -1, "unbound parameters in query",
-		(*s->ov3) ? "HY000" : "S1000");
+		"07002");
 	return SQL_ERROR;
     }
     for (i = 0; i < s->nparams; i++) {

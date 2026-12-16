@@ -4326,6 +4326,32 @@ def parameter_description_checks(api, dbc, dll=None):
         check(2)
         if dll is not None:
             execute = fn("SQLExecute", P)
+            direct = fn('SQLExecDirectW', P, P, I)
+
+            def missing(rc):
+                records = api.diagnostics(3, st)
+                require(rc == -1 and records and records[0][0] == '07002',
+                        f'Missing parameter: {rc}, {records}')
+
+            sql = textbuf('SELECT ? + ?', mode)
+            missing(direct(st, sql, -3))
+            api.ok(prepare(st, sql, -3), 3, st, 'Prepare parameter gap')
+            left, right, size = I(150), I(1), L(4)
+
+            def bind_integer(index, number):
+                api.ok(api.param(st, index, 1, 4, 4, 10, 0, C.byref(number), 4, C.byref(size)),
+                       3, st, 'Bind integer')
+
+            bind_integer(2, right)
+            missing(execute(st))
+            markers(2)
+            bind_integer(1, left)
+            api.ok(execute(st), 3, st, 'Retry complete bindings')
+            api.data(st, 1, 1, b'151')
+            api.ok(reset(st, 0), 3, st, 'Close retry cursor')
+            api.ok(reset(st, 3), 3, st, 'Clear retry bindings')
+            missing(execute(st))
+            print('PASS SQLExecute and SQLExecDirect missing parameters and retry')
             for bad in ("SELECT 1; SELECT 2", "SELECT ? FROM"):
                 api.ok(prepare(st, textbuf("SELECT ?, ?", mode), -3), 3, st, "Prepare before error")
                 require(prepare(st, textbuf(bad, mode), -3) == -1, "Invalid SQL accepted")
@@ -5698,13 +5724,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.150 — сохранить второй файл')
+                   True, 'Alpha.151 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.150 — отменить замену')
+                   False, 'Alpha.151 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5717,7 +5743,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.150 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.151 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -5845,7 +5871,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.150 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.151 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5853,11 +5879,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.150')
+                print('PASS alpha.151')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.150")
+                print("FAIL release check" if matrix or case else "FAIL alpha.151")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.150')
+    print('PASS alpha.151')
