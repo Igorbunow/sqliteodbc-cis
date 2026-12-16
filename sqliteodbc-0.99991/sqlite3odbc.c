@@ -3001,6 +3001,55 @@ checkddl(char *sql)
     return isddl;
 }
 
+/* Match the final type token from the right. The expression may contain
+ * quoted commas, nested function calls or already translated escapes. */
+static char *
+convert_prefix(char *name, char *end, char **out)
+{
+    static const struct {
+        const char *type;
+        char code;
+    } types[] = {
+        { "CHAR", 'c' }, { "VARCHAR", 'c' }, { "LONGVARCHAR", 'c' },
+        { "WCHAR", 'c' }, { "WVARCHAR", 'c' }, { "WLONGVARCHAR", 'c' },
+        { "BINARY", 'b' }, { "VARBINARY", 'b' }, { "LONGVARBINARY", 'b' },
+        { "BIT", '0' }, { "TINYINT", '1' }, { "SMALLINT", '2' },
+        { "INTEGER", '4' }, { "BIGINT", '8' }, { "NUMERIC", 'n' },
+        { "DECIMAL", 'n' }, { "REAL", 'r' }, { "DOUBLE", 'f' }, { "FLOAT", 'f' },
+        { "DATE", 'd' }, { "TIME", 't' }, { "TIMESTAMP", 's' },
+        { "TYPE_DATE", 'd' }, { "TYPE_TIME", 't' }, { "TYPE_TIMESTAMP", 's' }
+    };
+    char *open, *last = end;
+    int i;
+
+    if (end - name < 15 || strncasecmp(name, "CONVERT", 7)) return name;
+    open = name + 7;
+    while (open < end && ISSPACE(*open)) ++open;
+    if (open == end || *open != '(') return name;
+    while (last > open && ISSPACE(last[-1])) --last;
+    if (last == open || *--last != ')') return name;
+    while (last > open && ISSPACE(last[-1])) --last;
+    for (i = 0; i < (int)array_size(types); ++i) {
+        size_t n = strlen(types[i].type);
+        char *p;
+        if ((size_t)(last - open) < n + 6) continue;
+        p = last - n - 4;
+        if (strncasecmp(p, "SQL_", 4) || strncasecmp(p + 4, types[i].type, n)) continue;
+        while (p > open && ISSPACE(p[-1])) --p;
+        if (p == open || p[-1] != ',') continue;
+        memcpy(*out, "cis_cv", 6);
+        *out += 6;
+        memcpy(*out, open, p - open);
+        *out += p - open;
+        *(*out)++ = 39;
+        *(*out)++ = types[i].code;
+        *(*out)++ = 39;
+        *(*out)++ = ')';
+        return end;
+    }
+    return name;
+}
+
 /* POSITION uses IN instead of a comma. Only split the outer arguments.
  * Nested escapes have already been translated by fixupsql. */
 static char *
@@ -3391,6 +3440,7 @@ errout:
                             while (name < end && ISSPACE(*name)) *p++ = *name++;
                             start = temporal_prefix(name, end, &p);
                             if (start == name) start = position_prefix(name, end, &p);
+                            if (start == name) start = convert_prefix(name, end, &p);
                             for (k = 0; start == name && k < (int) array_size(names); ++k) {
                                 size_t len = strlen(names[k].odbc);
                                 char *paren;
@@ -5178,6 +5228,109 @@ read_stamp(DBC *d, sqlite3_value *v, TIMESTAMP_STRUCT *t)
            t->year >= 1 && t->year <= 9999;
 }
 
+/* Preserve the storage class and byte length of the converted value.
+ * SQLite CAST silently turns malformed numeric input into zero. */
+static void
+odbc_convert(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    DBC *d = sqlite3_user_data(ctx);
+    sqlite3_value *v = args[0];
+    const unsigned char *target = sqlite3_value_text(args[1]);
+    int type = sqlite3_value_type(v), bytes, code;
+    char *s, buf[48];
+    double x;
+    sqlite_int64 n;
+    (void)argc;
+    if (type == SQLITE_NULL || !target) return;
+    code = target[0];
+    if (code == 'b') {
+        const void *blob = sqlite3_value_blob(v);
+        bytes = sqlite3_value_bytes(v);
+        if (!blob && bytes) goto invalid;
+        sqlite3_result_blob(ctx, bytes ? blob : (const void *)"", bytes, SQLITE_TRANSIENT);
+        return;
+    }
+    if (type == SQLITE_BLOB) goto invalid;
+    if (code == 'c' || type == SQLITE_TEXT || code == 'd' || code == 't' || code == 's') {
+        s = (char *)sqlite3_value_text(v);
+        if (!s) goto invalid;
+        bytes = sqlite3_value_bytes(v);
+        if (code == 'c') {
+            sqlite3_result_text(ctx, s, bytes, SQLITE_TRANSIENT);
+            return;
+        }
+        if (!bytes || memchr(s, 0, bytes)) goto invalid;
+        /* SQLite can promote out-of-range integer text to REAL, rounding
+         * -9223372036854775809 back to INT64_MIN. Check the digits first. */
+        if (code == '8') {
+            const char *digits = s, *last, *tail;
+            int negative;
+            while (ISSPACE(*digits)) ++digits;
+            negative = *digits == '-';
+            if (negative || *digits == '+') ++digits;
+            while (*digits == '0') ++digits;
+            last = digits + strspn(digits, "0123456789");
+            tail = last;
+            while (ISSPACE(*tail)) ++tail;
+            if (!*tail && (last - digits > 19 ||
+                (last - digits == 19 && memcmp(digits, negative ?
+                 "9223372036854775808" : "9223372036854775807", 19) > 0))) goto range;
+        }
+        if (code == 'd' || code == 't' || code == 's') {
+            TIMESTAMP_STRUCT ts;
+            if (code == 'd' && !needs_timestamp_projection(s)) {
+                DATE_STRUCT date;
+                if (str2date(d->jdconv, s, &date) < 0 || date.year < 1 || date.year > 9999)
+                    goto invalid;
+                snprintf(buf, sizeof(buf), "%04d-%02d-%02d", date.year, date.month, date.day);
+            } else if (code == 't' && !needs_timestamp_projection(s)) {
+                TIME_STRUCT clock;
+                if (str2time(d->jdconv, s, &clock) < 0) goto invalid;
+                snprintf(buf, sizeof(buf), "%02d:%02d:%02d", clock.hour, clock.minute, clock.second);
+            } else {
+                if (!read_stamp(d, v, &ts)) goto invalid;
+                snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d.%09u",
+                         ts.year, ts.month, ts.day, ts.hour, ts.minute, ts.second, (unsigned)ts.fraction);
+                if (code == 'd') buf[10] = 0;
+                else if (!ts.fraction || code == 't') buf[19] = 0;
+                if (code == 't') memmove(buf, buf + 11, 9);
+            }
+            sqlite3_result_text(ctx, buf, -1, SQLITE_TRANSIENT);
+            return;
+        }
+    }
+    type = sqlite3_value_numeric_type(v);
+    if (type != SQLITE_INTEGER && type != SQLITE_FLOAT) goto invalid;
+    x = sqlite3_value_double(v);
+    if (!(x >= -DBL_MAX && x <= DBL_MAX)) goto range;
+    if (code == 'f' || code == 'r' || (code == 'n' && type == SQLITE_FLOAT)) {
+        if (code == 'r') {
+            if (x < -FLT_MAX || x > FLT_MAX || (x != 0 && (float)x == 0)) goto range;
+            x = (float)x;
+        }
+        sqlite3_result_double(ctx, x);
+        return;
+    }
+    if (type == SQLITE_FLOAT && (x < -9223372036854775808.0 || x >= 9223372036854775808.0))
+        goto range;
+    n = sqlite3_value_int64(v);
+    switch (code) {
+    case '0': if (x != 0 && x != 1) goto range; break;
+    case '1': if (n < -128 || n > 127) goto range; break;
+    case '2': if (n < -32768 || n > 32767) goto range; break;
+    case '4': if (n < -2147483648LL || n > 2147483647LL) goto range; break;
+    case '8': case 'n': break;
+    default: goto invalid;
+    }
+    sqlite3_result_int64(ctx, n);
+    return;
+invalid:
+    sqlite3_result_error(ctx, "invalid ODBC CONVERT input", -1);
+    return;
+range:
+    sqlite3_result_error(ctx, "ODBC CONVERT out of range", -1);
+}
+
 /* Index order matches the SQL_TSI_ tokens in temporal_prefix. */
 static const int interval_scale[] = { 0, 1, 60, 3600, 86400, 604800, 1, 3, 12 };
 
@@ -5886,6 +6039,8 @@ connfail:
     rc = register_odbc_strings(d->sqlite);
     if (rc == SQLITE_OK) rc = register_odbc_numeric(d->sqlite);
     if (rc == SQLITE_OK) rc = register_odbc_dates(d);
+    if (rc == SQLITE_OK) rc = sqlite3_create_function(d->sqlite, "cis_cv", 2, SQLITE_UTF8,
+                                                       d, odbc_convert, 0, 0);
     if (rc != SQLITE_OK) {
         setstatd(d, rc, "cannot register ODBC scalar functions", (*d->ov3) ? "HY000" : "S1000");
         sqlite3_close(d->sqlite);
@@ -14831,7 +14986,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_CONVERT_FUNCTIONS:
-	*((SQLUINTEGER *) val) = 0;
+	*((SQLUINTEGER *) val) = SQL_FN_CVT_CONVERT;
 	*valLen = sizeof (SQLUINTEGER);
        break;
     case SQL_SYSTEM_FUNCTIONS:
@@ -14875,36 +15030,54 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
             SQL_FN_TD_DAYNAME | SQL_FN_TD_MONTHNAME | SQL_FN_TD_HOUR | SQL_FN_TD_MINUTE | SQL_FN_TD_SECOND;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
+    case SQL_CONVERT_WCHAR:
+    case SQL_CONVERT_WVARCHAR:
+    case SQL_CONVERT_WLONGVARCHAR:
+    case SQL_CONVERT_CHAR:
+    case SQL_CONVERT_VARCHAR:
+    case SQL_CONVERT_LONGVARCHAR:
+    case SQL_CONVERT_BINARY:
+    case SQL_CONVERT_VARBINARY:
+    case SQL_CONVERT_LONGVARBINARY:
     case SQL_CONVERT_BIGINT:
     case SQL_CONVERT_BIT:
-    case SQL_CONVERT_CHAR:
-    case SQL_CONVERT_DATE:
     case SQL_CONVERT_DECIMAL:
     case SQL_CONVERT_DOUBLE:
     case SQL_CONVERT_FLOAT:
     case SQL_CONVERT_INTEGER:
-    case SQL_CONVERT_LONGVARCHAR:
     case SQL_CONVERT_NUMERIC:
     case SQL_CONVERT_REAL:
     case SQL_CONVERT_SMALLINT:
+    case SQL_CONVERT_TINYINT:
+    case SQL_CONVERT_DATE:
     case SQL_CONVERT_TIME:
     case SQL_CONVERT_TIMESTAMP:
-    case SQL_CONVERT_TINYINT:
-    case SQL_CONVERT_VARCHAR:
-	*((SQLUINTEGER *) val) =
-	    SQL_CVT_CHAR | SQL_CVT_NUMERIC | SQL_CVT_DECIMAL |
-	    SQL_CVT_INTEGER | SQL_CVT_SMALLINT | SQL_CVT_FLOAT | SQL_CVT_REAL |
-	    SQL_CVT_DOUBLE | SQL_CVT_VARCHAR | SQL_CVT_LONGVARCHAR |
-	    SQL_CVT_BIT | SQL_CVT_TINYINT | SQL_CVT_BIGINT |
-	    SQL_CVT_DATE | SQL_CVT_TIME | SQL_CVT_TIMESTAMP;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
-    case SQL_CONVERT_BINARY:
-    case SQL_CONVERT_VARBINARY:
-    case SQL_CONVERT_LONGVARBINARY:
-	*((SQLUINTEGER *) val) = 0;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
+    {
+        SQLUINTEGER chars = SQL_CVT_CHAR | SQL_CVT_VARCHAR | SQL_CVT_LONGVARCHAR |
+            SQL_CVT_WCHAR | SQL_CVT_WVARCHAR | SQL_CVT_WLONGVARCHAR;
+        SQLUINTEGER blobs = SQL_CVT_BINARY | SQL_CVT_VARBINARY | SQL_CVT_LONGVARBINARY;
+        SQLUINTEGER numbers = SQL_CVT_NUMERIC | SQL_CVT_DECIMAL | SQL_CVT_INTEGER |
+            SQL_CVT_SMALLINT | SQL_CVT_FLOAT | SQL_CVT_REAL | SQL_CVT_DOUBLE |
+            SQL_CVT_BIT | SQL_CVT_TINYINT | SQL_CVT_BIGINT;
+        SQLUINTEGER dates = SQL_CVT_DATE | SQL_CVT_TIME | SQL_CVT_TIMESTAMP;
+        SQLUINTEGER mask;
+        switch (type) {
+        case SQL_CONVERT_BINARY: case SQL_CONVERT_VARBINARY: case SQL_CONVERT_LONGVARBINARY:
+            mask = blobs;
+            break;
+        case SQL_CONVERT_CHAR: case SQL_CONVERT_VARCHAR: case SQL_CONVERT_LONGVARCHAR:
+        case SQL_CONVERT_WCHAR: case SQL_CONVERT_WVARCHAR: case SQL_CONVERT_WLONGVARCHAR:
+            mask = chars | blobs | numbers | dates;
+            break;
+        case SQL_CONVERT_DATE: mask = chars | SQL_CVT_DATE | SQL_CVT_TIMESTAMP; break;
+        case SQL_CONVERT_TIME: mask = chars | SQL_CVT_TIME | SQL_CVT_TIMESTAMP; break;
+        case SQL_CONVERT_TIMESTAMP: mask = chars | dates; break;
+        default: mask = chars | numbers; break;
+        }
+        *((SQLUINTEGER *)val) = mask;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+    }
     case SQL_POSITIONED_STATEMENTS:
 	*((SQLUINTEGER *) val) = 0;
 #ifdef FULL_METADATA

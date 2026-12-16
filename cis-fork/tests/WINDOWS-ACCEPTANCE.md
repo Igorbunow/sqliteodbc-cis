@@ -2059,8 +2059,22 @@ d712164e5054b4c7804c72dc9a8a972fa65c81f7c53eaf88ed4558abc199878c  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T162633.815273Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T162634.090838Z.log
 
-## Alpha.132 String functions (Windows x64, pending)
+## Alpha.132 String functions (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS ASCII CHAR
-POSITION SOUNDEX DIFFERENCE and 24 string flags for StepAPI 0 and 1
-and previous checks.
+Source df67b9544e67a1c71a2316b7d47e5e7e3ba3f3d5. Installed DLL
+f1652d03c40b11791754866e90299427f7557d28f4de2be6d10be81731f77ff8.
+263 PASS lines including all five new scalar functions and 24 string flags
+in both StepAPI modes. Three explicit detach cases exited 0. Implicit
+shared descriptor release remains open. Log SHA-256 values follow.
+
+d135c0dfdbe49bccdb79175f383551fb85ce3bce98ac26ed40e95d140d85f4d2  arrays-20261216T163419.551327Z.log
+91ced313d6f5732f2571cd29060547b32cdfe1fdfee040b345f998667b875ff9  check-20261216-193419-110.log
+3b24b6410ca876d2667bec0b678a853262da20217a0ee8220d5eba1096f1793b  install-20261216-193407-984.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T163420.109001Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T163420.381391Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T163420.658368Z.log
+
+## Alpha.133 CONVERT (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS ODBC CONVERT
+and 22 source masks for StepAPI 0 and 1 and the previous checks.

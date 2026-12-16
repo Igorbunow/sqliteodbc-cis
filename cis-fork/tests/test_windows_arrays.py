@@ -1934,6 +1934,51 @@ def cursor_state(api, dbc, dll, step):
             require(actual == expected, f'String scalar {idx}: {actual} vs {expected}')
     require(caps.value & 0xffffff == 0xffffff, f'String flags {caps.value:#x}')
     print('PASS ASCII CHAR POSITION SOUNDEX DIFFERENCE and 24 string flags, StepAPI', step)
+    conversions = [
+        ("?", "INTEGER", b'42'), ("'-128'", "TINYINT", b'-128'),
+        ("32767", "SMALLINT", b'32767'), ("-123.9", "INTEGER", b'-123'),
+        ("'9223372036854775807'", "BIGINT", b'9223372036854775807'),
+        ("'-9223372036854775808'", "BIGINT", b'-9223372036854775808'),
+        ("'1'", "BIT", b'1'), ("'3.25'", "NUMERIC", b'3.25'),
+        ("'-2.5'", "DECIMAL", b'-2.5'), ("'2.25'", "FLOAT", b'2.25'),
+        ("'1.5'", "REAL", b'1.5'), ("'1.25e1'", "DOUBLE", b'12.5'),
+        ("{ts '2024-02-29 12:34:56'}", "DATE", b'2024-02-29'),
+        ("{ts '2024-02-29 12:34:56'}", "TIME", b'12:34:56'),
+        ("{d '2024-02-29'}", "TIMESTAMP", b'2024-02-29 00:00:00'),
+        ("'2024-12-31T23:30:00.123456789-02:00'", "TYPE_TIMESTAMP", b'2025-01-01 01:30:00.123456789'),
+        ("'2024-12-31T23:30:00-02:00'", "TYPE_DATE", b'2025-01-01'),
+        ("{t '12:34:56'}", "TYPE_TIME", b'12:34:56'),
+        ("{fn CONVERT('0042',SQL_INTEGER)}", "VARCHAR", b'42'),
+        ("NULL", "INTEGER", None), ("NULL", "BINARY", None)]
+    expressions = [('{fn CONVERT(' + source + ', SQL_' + target + ')}', expected)
+                   for source, target, expected in conversions]
+    for target in ('CHAR', 'VARCHAR', 'LONGVARCHAR', 'WCHAR', 'WVARCHAR', 'WLONGVARCHAR'):
+        expressions.append(("hex({fn CONVERT(char(1046,0,90),SQL_" + target + ")})", b'D096005A'))
+    for target in ('BINARY', 'VARBINARY', 'LONGVARBINARY'):
+        expressions.append(("hex({fn CONVERT(X'00FF',SQL_" + target + ")})", b'00FF'))
+    expressions.extend([("typeof({fn CONVERT('',SQL_BINARY)})", b'blob'),
+                        ("hex({fn CONVERT(char(1046),SQL_VARBINARY)})", b'D096'),
+                        ("CAST('bad' AS INTEGER)", b'0')])
+    with api.handle(3, dbc) as st:
+        command = 'SELECT ' + ', '.join(expr for expr, _ in expressions)
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare CONVERT')
+        number133, size = C.create_string_buffer(b'42'), L(2)
+        api.ok(api.param(st, 1, 1, 1, 12, 2, 0, number133, 3, C.byref(size)), 3, st, 'Bind CONVERT')
+        api.ok(execute72(st), 3, st, 'Execute CONVERT')
+        api.ok(api.fetch(st), 3, st, 'Fetch CONVERT')
+        for idx, (expr, expected) in enumerate(expressions, 1):
+            out, size = C.create_string_buffer(64), L()
+            api.ok(api.get(st, idx, 1, out, 64, C.byref(size)), 3, st, 'Read CONVERT')
+            actual = None if size.value == -1 else out.value
+            require(actual == expected, f'{expr}: {actual} vs {expected}')
+    for codes, expected in [((48,), 1), ((54, 69, 71), 0x40c00),
+                            ((56, 62, 70, 122, 125, 126), 0xe7ffff),
+                            ((53, 55, 58, 59, 60, 61, 63, 64, 65, 68), 0xe073ff),
+                            ((57,), 0xe28301), ((66,), 0xe30301), ((67,), 0xe38301)]:
+        for code in codes:
+            api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'CONVERT mask')
+            require(caps.value == expected, f'CONVERT info {code}: {caps.value:#x} vs {expected:#x}')
+    print('PASS ODBC CONVERT and 22 source masks, StepAPI', step)
     with api.handle(3, dbc) as st:
         command = ("SELECT {fn REPEAT('ab',?)}, hex({fn SPACE(3)}), "
                    "hex({fn REPEAT(char(1046,128512),2)}), hex({fn REPEAT(char(65,0),3)}), "
@@ -1956,7 +2001,12 @@ def cursor_state(api, dbc, dll, step):
                  "CURRENT_TIMESTAMP(10)", "CURRENT_TIME(-1)", "CURRENT_TIME(1.5)", "CURRENT_TIME('bad')",
                  "TIMESTAMPADD(SQL_TSI_DAY,1,'9999-12-31')",
                  "TIMESTAMPADD(SQL_TSI_WEEK,9223372036854775807,'2024-01-01')",
-                 "TIMESTAMPDIFF(SQL_TSI_FRAC_SECOND,'1500-01-01','2024-01-01')"):
+                 "TIMESTAMPDIFF(SQL_TSI_FRAC_SECOND,'1500-01-01','2024-01-01')",
+                 "CONVERT('12abc',SQL_INTEGER)", "CONVERT(128,SQL_TINYINT)",
+                 "CONVERT(2,SQL_BIT)", "CONVERT(2147483648,SQL_INTEGER)",
+                 "CONVERT('-9223372036854775809',SQL_BIGINT)",
+                 "CONVERT('9223372036854775808',SQL_BIGINT)", "CONVERT('2023-02-29',SQL_DATE)",
+                 "CONVERT('1e50',SQL_REAL)", "CONVERT(X'00FF',SQL_INTEGER)"):
         with api.handle(3, dbc) as st:
             command = 'SELECT {fn ' + expr + '}'
             api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare invalid scalar')
@@ -3985,9 +4035,9 @@ def julian_reads(api, dbc, step):
             require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
     print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
     with api.handle(3, dbc) as st:
-        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}, {fn EXTRACT(SECOND FROM 2451545.5)}, {fn TIMESTAMPDIFF(SQL_TSI_HOUR,2451544.5,2451545)}')
+        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}, {fn EXTRACT(SECOND FROM 2451545.5)}, {fn TIMESTAMPDIFF(SQL_TSI_HOUR,2451544.5,2451545)}, {fn YEAR({fn CONVERT(2451545,SQL_TIMESTAMP)})}')
         api.ok(api.fetch(st), 3, st, 'Julian scalar results')
-        for idx, expected in enumerate((2000, 12, 7, 0, 12), 1):
+        for idx, expected in enumerate((2000, 12, 7, 0, 12, 2000), 1):
             value, size = I(), L()
             api.ok(api.get(st, idx, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Julian scalar')
             require(size.value == 4 and value.value == expected, f'Julian scalar {idx}: {value.value}')
@@ -4999,7 +5049,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.132 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.133 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5007,11 +5057,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.132')
+                print('PASS alpha.133')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.132")
+                print("FAIL release check" if matrix or case else "FAIL alpha.133")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.132')
+    print('PASS alpha.133')

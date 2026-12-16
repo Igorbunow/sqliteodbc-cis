@@ -104,6 +104,10 @@ int main(void) {
     translate(&d,"{fn TIMESTAMPDIFF(SQL_TSI_YEAR,?,?)}"," cis_dif(8,?,?)");
     translate(&d,"{fn TIMESTAMPADD(SQL_TSI_DAYX,?,?)}"," TIMESTAMPADD(SQL_TSI_DAYX,?,?)");
     translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
+    translate(&d,"{fn convert (coalesce(?, 'a,b'), sql_wvarchar )}"," cis_cv(coalesce(?, 'a,b'),'c')");
+    translate(&d,"{fn CONVERT({fn CONVERT(?,SQL_INTEGER)},SQL_CHAR)}"," cis_cv( cis_cv(?,'4'),'c')");
+    translate(&d,"{fn CONVERT(?,SQL_INTX)}"," CONVERT(?,SQL_INTX)");
+    translate(&d,"SELECT CONVERT(?,SQL_INTEGER)","SELECT CONVERT(?,SQL_INTEGER)");
     translate(&d,"{fn POSITION(' IN ' IN ?)}"," cis_loc(' IN ' , ?)");
     translate(&d,"{fn position(? /* IN */ in 'abc')}"," cis_loc(? /* IN */ , 'abc')");
     translate(&d,"{fn POSITION([IN] IN ?)}"," cis_loc([IN] , ?)");
@@ -188,7 +192,7 @@ def main():
     locks = src[src.index('#define HDBC_API_LOCK'):src.index(
         '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')

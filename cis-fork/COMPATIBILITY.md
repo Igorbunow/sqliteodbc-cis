@@ -1293,3 +1293,28 @@ SQL_STRING_FUNCTIONS reports 0xffffff (24 flags). In ODBC escapes:
 
 NULL arguments propagate. Existing code-page conversion at the ODBC boundary
 is unchanged.
+
+### Alpha.133 ODBC CONVERT
+
+{fn CONVERT(expression, SQL_type)} supports 22 target keywords and accepts
+SQL_TYPE_DATE, SQL_TYPE_TIME and SQL_TYPE_TIMESTAMP as aliases. SQLGetInfo
+reports SQL_FN_CVT_CONVERT. SQLite CAST outside an escape is unchanged.
+The source masks describe these portable conversions:
+
+- CHAR, VARCHAR, LONGVARCHAR and their wide equivalents can target all
+  22 types. Character results preserve UTF-8 and embedded zero bytes.
+- BINARY, VARBINARY and LONGVARBINARY preserve bytes. Converting text to
+  binary returns its UTF-8 bytes. Binary sources advertise binary targets only.
+- BIT, TINYINT, SMALLINT, INTEGER, BIGINT, REAL, FLOAT, DOUBLE, NUMERIC and
+  DECIMAL support numeric and character targets. Integer widths are signed
+  and fractions truncate toward zero. BIT accepts only zero and one.
+  REAL narrows to single precision. NUMERIC and DECIMAL use SQLite integer
+  or double storage, without guaranteed arbitrary decimal precision.
+- DATE and TIME support their own type, TIMESTAMP and character targets.
+  TIMESTAMP supports all three temporal and all character targets. The
+  existing timestamp parser supplies the local date for a time-only input,
+  normalizes explicit offsets to UTC and honors JDConv.
+
+NULL propagates. Invalid numeric text and out-of-range integers raise a
+SQLite function error. GUID, SQL interval targets and size/scale modifiers
+are not implemented.
