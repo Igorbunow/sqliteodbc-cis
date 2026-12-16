@@ -17946,6 +17946,37 @@ catalog_datetime(int type)
     return desc_datetime(type);
 }
 
+/* Keep generated columns (hidden 2/3), excluding virtual-table internals
+ * (hidden 1). Filter identically in the sizing and materialization passes.
+ * Swap complete rows so sqlite3_free_table still owns every cell once. */
+static int
+catalog_columns(char **rows, int count, int width, char *pattern, int *name)
+{
+    int i, k, hidden = -1, kept = 0;
+
+    *name = -1;
+    if (!count || !width) return 0;
+    for (k = 0; k < width; ++k) {
+        if (!strcmp(rows[k], "name")) *name = k;
+        if (!strcmp(rows[k], "hidden")) hidden = k;
+    }
+    if (*name < 0) return 0;
+    for (i = 1; i <= count; ++i) {
+        char **row = rows + i * width;
+        if (hidden >= 0 && row[hidden] && !strcmp(row[hidden], "1")) continue;
+        if (*pattern && !namematch(row[*name], pattern, 1)) continue;
+        if (++kept != i) {
+            char **dest = rows + kept * width;
+            for (k = 0; k < width; ++k) {
+                char *tmp = dest[k];
+                dest[k] = row[k];
+                row[k] = tmp;
+            }
+        }
+    }
+    return kept;
+}
+
 /**
  * Internal retrieve column information on table.
  * @param stmt statement handle
@@ -17969,6 +18000,7 @@ drvcolumns(SQLHSTMT stmt,
 {
     SQLRETURN sret;
     STMT *s;
+    const char *pragma;
     DBC *d;
     int ret, nrows, ncols, asize, i, k, roffs, namec;
     int tnrows, tncols, npatt;
@@ -17982,6 +18014,7 @@ drvcolumns(SQLHSTMT stmt,
     }
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
+    pragma = d->version >= verinfo(3,31,0) ? "PRAGMA table_xinfo(%Q)" : "PRAGMA table_info(%Q)";
     if (!table) {
 	size = 1;
 	tname[0] = '%';
@@ -18048,7 +18081,7 @@ drvcolumns(SQLHSTMT stmt,
     }
     size = 0;
     for (i = 1; i <= tnrows; i++) {
-	sql = sqlite3_mprintf("PRAGMA table_info(%Q)", trows[i]);
+	sql = sqlite3_mprintf(pragma, trows[i]);
 	if (!sql) {
 	    sqlite3_free_table(trows);
 	    return nomem(s);
@@ -18070,26 +18103,7 @@ drvcolumns(SQLHSTMT stmt,
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-	if (ncols * nrows > 0) {
-	    namec = -1;
-	    for (k = 0; k < ncols; k++) {
-		if (strcmp(rowp[k], "name") == 0) {
-		    namec = k;
-		    break;
-		}
-	    }
-	    if (cname[0]) {
-		if (namec >= 0) {
-		    for (k = 1; k <= nrows; k++) {
-			if (namematch(rowp[k * ncols + namec], cname, 1)) {
-			    size++;
-			}
-		    }
-		}
-	    } else {
-		size += nrows;
-	    }
-	}
+        size += catalog_columns(rowp, nrows, ncols, cname, &namec);
 	sqlite3_free_table(rowp);
     }
     /* pass 2: fill result set */
@@ -18111,7 +18125,7 @@ drvcolumns(SQLHSTMT stmt,
     s->rowfree = freerows;
     roffs = 1;
     for (i = 1; i <= tnrows; i++) {
-	sql = sqlite3_mprintf("PRAGMA table_info(%Q)", trows[i]);
+	sql = sqlite3_mprintf(pragma, trows[i]);
 	if (!sql) {
 	    sqlite3_free_table(trows);
 	    return nomem(s);
@@ -18133,26 +18147,15 @@ drvcolumns(SQLHSTMT stmt,
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-	if (ncols * nrows > 0) {
-	    int m, mr, nr = nrows;
-
-	    namec = -1;
-	    for (k = 0; k < ncols; k++) {
-		if (strcmp(rowp[k], "name") == 0) {
-		    namec = k;
-		    break;
-		}
-	    }
-	    if (cname[0]) {
-		nr = 0;
-		if (namec >= 0) {
-		    for (k = 1; k <= nrows; k++) {
-			if (namematch(rowp[k * ncols + namec], cname, 1)) {
-			    nr++;
-			}
-		    }
-		}
-	    }
+        nrows = catalog_columns(rowp, nrows, ncols, cname, &namec);
+        if (nrows > 0) {
+            int m, mr, nr = nrows;
+            if (nr > s->nrows - roffs + 1) {
+                sqlite3_free_table(rowp);
+                sqlite3_free_table(trows);
+                setstat(s, -1, "schema changed during SQLColumns", "HY000");
+                return SQL_ERROR;
+            }
 	    for (k = 0; k < nr; k++) {
 		m = asize * (roffs + k);
 #if defined(_WIN32) || defined(_WIN64)
@@ -18170,10 +18173,6 @@ drvcolumns(SQLHSTMT stmt,
 			char buf[256];
 			int ir, coln = k;
 
-			if (cname[0] &&
-			    !namematch(rowp[m * ncols + namec], cname, 1)) {
-			    continue;
-			}
 			ir = asize * (roffs + mr);
 			sscanf(rowp[m * ncols + k], "%d", &coln);
 			sprintf(buf, "%d", coln + 1);
@@ -18184,10 +18183,6 @@ drvcolumns(SQLHSTMT stmt,
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			int ir;
 
-			if (cname[0] &&
-			    !namematch(rowp[m * ncols + namec], cname, 1)) {
-			    continue;
-			}
 			ir = asize * (roffs + mr);
 			s->rows[ir + 3] = xstrdup(rowp[m * ncols + k]);
 			++mr;
@@ -18196,10 +18191,6 @@ drvcolumns(SQLHSTMT stmt,
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			int ir;
 
-			if (cname[0] &&
-			    !namematch(rowp[m * ncols + namec], cname, 1)) {
-			    continue;
-			}
 			ir = asize * (roffs + mr);
 			if (*rowp[m * ncols + k] != '0') {
 			    s->rows[ir + 10] = xstrdup(stringify(SQL_FALSE));
@@ -18216,10 +18207,6 @@ drvcolumns(SQLHSTMT stmt,
 			const char *dflt = rowp[m * ncols + k];
 			int ir;
 
-			if (cname[0] &&
-			    !namematch(rowp[m * ncols + namec], cname, 1)) {
-			    continue;
-			}
 			ir = asize * (roffs + mr);
 			if (dflt) {
                             s->rows[ir + 12] = catalog_default(dflt);
@@ -18237,10 +18224,6 @@ drvcolumns(SQLHSTMT stmt,
 			int sqltype, mm, dd, ir, nosign = 0;
 			char buf[256];
 
-			if (cname[0] &&
-			    !namematch(rowp[m * ncols + namec], cname, 1)) {
-			    continue;
-			}
 			ir = asize * (roffs + mr);
 			s->rows[ir + 5] = xstrdup(typename);
 			sqltype = mapsqltype(typename, &nosign, *s->ov3,
@@ -18312,6 +18295,10 @@ drvcolumns(SQLHSTMT stmt,
 	sqlite3_free_table(rowp);
     }
     sqlite3_free_table(trows);
+    if (roffs - 1 != s->nrows) {
+        setstat(s, -1, "schema changed during SQLColumns", "HY000");
+        return SQL_ERROR;
+    }
     return SQL_SUCCESS;
 }
 

@@ -4063,6 +4063,33 @@ def metadata_checks(api, dbc):
     with api.handle(3, dbc) as st:
         api.exec(st, 'ROLLBACK')
     print('PASS SQLColumns defaults and schema round trip')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'BEGIN')
+        api.exec(st, 'CREATE TABLE meta103(base INTEGER, calc1 INTEGER AS (base+1) VIRTUAL, '
+                 'note VARCHAR(12), calc2 INTEGER AS (base*2) STORED, tail INTEGER)')
+        api.exec(st, "INSERT INTO meta103(base,note,tail) VALUES(7,'ok',99)")
+    all105 = [(b'base', 1), (b'calc1', 2), (b'note', 3), (b'calc2', 4), (b'tail', 5)]
+    for pattern, expected105 in ((None, all105), ('calc%', all105[1::2]), ('calc2', [all105[3]])):
+        with api.handle(3, dbc) as st:
+            col105 = textbuf(pattern, 'W') if pattern else None
+            api.ok(api.columns['W'](st, None, 0, None, 0, textbuf('meta103', 'W'), -3,
+                                    col105, -3 if pattern else 0), 3, st, 'Generated columns')
+            actual105 = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch generated column')
+                key105 = read102(st, 4)
+                if key105.startswith(b'calc'):
+                    require(read102(st, 5) == b'4' and read102(st, 13) is None,
+                            f'Generated column type or default {key105}')
+                actual105.append((key105, int(read102(st, 17))))
+            require(actual105 == expected105, f'Generated columns {pattern}: {actual105}')
+    api.value(dbc, "SELECT calc1||':'||calc2 FROM meta103", b'8:14')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'ROLLBACK')
+    print('PASS SQLColumns generated columns, filters and ordinals')
 
 
 def implicit_dm_rows(mode=None):
@@ -4203,7 +4230,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.104 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.105 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4211,11 +4238,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.104')
+                print('PASS alpha.105')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.104")
+                print("FAIL release check" if matrix or case else "FAIL alpha.105")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.104')
+    print('PASS alpha.105')

@@ -1049,3 +1049,11 @@ word NULL for DEFAULT NULL, and quoted SQL for string defaults. SQLite
 expressions regain parentheses for use in column definitions. COLUMN_DEF
 now advertises 65536 characters. Treat schema text as untrusted input
 when importing definitions from another database.
+
+## Alpha.105 Generated columns
+
+On SQLite 3.31 and later SQLColumns includes VIRTUAL and STORED generated
+columns in declaration order, retaining original ordinals under name filters.
+Hidden virtual-table fields remain excluded. Earlier engines use table_info.
+This change concerns discovery only. Generated columns cannot be assigned
+directly in INSERT or UPDATE.
