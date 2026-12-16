@@ -788,3 +788,12 @@ one-based set and parameter through SQL_DIAG_ROW_NUMBER and
 SQL_DIAG_COLUMN_NUMBER. Ignored sets retain their original positions.
 A single set has row number 1. SQLite constraints with ambiguous inputs
 still report SQL_COLUMN_NUMBER_UNKNOWN for parameter arrays.
+
+## Alpha.75 Deferred parameter sequence
+
+SQLPutData accepts input only for the token returned by SQLParamData.
+Supply at least one chunk per token, even for an empty value. Premature
+calls and attempts to skip a token return HY010. A second fixed-size
+value returns HY019. Combining NULL with another chunk in either order
+returns HY020, including a zero-byte chunk. Restart execution after
+HY019 or HY020. See [SQLPutData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlputdata-function?view=sql-server-ver17).

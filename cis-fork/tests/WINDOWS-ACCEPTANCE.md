@@ -1189,7 +1189,22 @@ bd97d977f37d436fddf5ddb36a53af9ca72df8f6d775385567557408f9d2e3f6  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T010039.050116Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T010039.256973Z.log
 
-## Alpha.74 Parameter input locations (Windows x64, pending)
+## Alpha.74 Parameter input locations (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS parameter input
-locations and recovery for StepAPI 0 and 1 and all prior regressions.
+Source 69278dbcbcdc7718409e59498c3c7e821f9dfe7e. Installed and tested DLL
+eeff8d867ab70d29196640a981850c5d55349d085fc92c26afc0930f27f902b3.
+Parameter input locations and recovery passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+9420f96f6988dca64493e06ad9fc4a535fc9da932cf5dea6550d75c1343beed5  arrays-20261216T011317.035442Z.log
+52d4832b4f658ba38f705bd5cf1e43ceddd0ec5cbf4d12b0dfa74eb191b178d4  check-20261216-041316-659.log
+361cc1d9efb5826c258575bf66fca34cf33856ad92f42e027b39328ec461b1c6  install-20261216-041304-497.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T011317.426635Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T011317.639850Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T011317.854777Z.log
+
+## Alpha.75 Deferred parameter sequence (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS deferred token
+sequence and reuse for StepAPI 0 and 1 and all prior regressions.

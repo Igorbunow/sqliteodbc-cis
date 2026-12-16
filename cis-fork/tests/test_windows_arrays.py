@@ -1926,6 +1926,53 @@ def cursor_state(api, dbc, dll, step):
                 'NULL after a partial value')
         location(st, 1, 2)
     print('PASS parameter input locations and recovery, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE seq75(a INTEGER,b BLOB)')
+        command = 'INSERT INTO seq75 VALUES(?,?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare token sequence')
+        first75, second75, ind75 = I(42), I(), L(-2)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(first75), 4, C.byref(ind75)),
+               3, st, 'Deferred integer')
+        api.ok(api.param(st, 2, 1, -2, -4, 100, 0, C.byref(second75), 0, C.byref(ind75)),
+               3, st, 'Deferred binary')
+        def token75(marker):
+            require(request74(st, C.byref(token)) == 99 and token.value == C.addressof(marker),
+                    'Wrong active parameter')
+        def reject75(rc, state, col):
+            require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                    f'Expected {state} on parameter {col}, got {rc}')
+            if col:
+                location(st, 1, col)
+        for mode in ('repeat', 'after null', 'empty then null', 'valid'):
+            require(execute72(st) == 99, 'Begin token sequence')
+            if mode == 'valid':
+                reject75(send74(st, data, 1), 'HY010', 0)
+            token75(first75)
+            if mode == 'valid':
+                reject75(request74(st, C.byref(token)), 'HY010', 0)
+            api.ok(send74(st, C.byref(first75), 4), 3, st, 'Send integer')
+            if mode == 'repeat':
+                reject75(send74(st, C.byref(first75), 4), 'HY019', 1)
+                continue
+            token75(second75)
+            if mode == 'after null':
+                api.ok(send74(st, None, -1), 3, st, 'Send NULL')
+                reject75(send74(st, data, 1), 'HY020', 2)
+            elif mode == 'empty then null':
+                api.ok(send74(st, data, 0), 3, st, 'Send empty chunk')
+                reject75(send74(st, None, -1), 'HY020', 2)
+            else:
+                api.ok(send74(st, data, 2), 3, st, 'First binary chunk')
+                api.ok(send74(st, C.byref(data, 2), 2), 3, st, 'Second binary chunk')
+                api.ok(request74(st, C.byref(token)), 3, st, 'Finish token sequence')
+                reject75(request74(st, C.byref(token)), 'HY010', 0)
+        api.exec(st, "SELECT count(*),max(a),max(hex(b)) FROM seq75")
+        api.ok(api.fetch(st), 3, st, 'Verify submitted data')
+        for col, expected in enumerate((b'1', b'42', b'61626364'), 1):
+            out = C.create_string_buffer(32)
+            api.ok(api.get(st, col, 1, out, 32, C.byref(L())), 3, st, 'Read submitted value')
+            require(out.value == expected, 'Incorrect deferred value')
+    print('PASS deferred token sequence and reuse, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2671,7 +2718,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.74 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.75 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2679,11 +2726,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.74')
+                print('PASS alpha.75')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.74")
+                print("FAIL release check" if matrix or case else "FAIL alpha.75")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.74')
+    print('PASS alpha.75')

@@ -300,6 +300,7 @@ typedef struct stmt {
     BINDPARM *bindparms;	/**< Array of bound parameters */
     int nparams;		/**< Number of parameters in query */
     int pdcount;		/**< SQLParamData() counter */
+    int put_seen;               /**< SQLPutData succeeded for the current token */
     int nrows;			/**< Number of result rows */
     int *cellbytes;             /**< Optional byte counts for text with embedded NUL */
     unsigned char *celltypes;   /**< SQLite storage classes for static keyed results */

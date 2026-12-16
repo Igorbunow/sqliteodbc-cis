@@ -5773,31 +5773,35 @@ static SQLRETURN
 drvputdata(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 {
     STMT *s;
-    int i, dlen, done = 0;
+    int i, dlen;
     BINDPARM *p;
 
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
-    if (!s->query || s->nparams <= 0) {
-seqerr:
-	setstat(s, -1, "sequence error", "HY010");
-	return SQL_ERROR;
+    /* Only SQLParamData can select another parameter. */
+    i = s->pdcount;
+    if (!s->query || op_load(s) != OP_NEED_DATA || i < 0 || i >= s->nparams) {
+        setstat(s, -1, "no active parameter token", "HY010");
+        return SQL_ERROR;
     }
-    for (i = (s->pdcount < 0) ? 0 : s->pdcount; i < s->nparams; i++) {
-	p = &s->bindparms[i];
-	if (p->need > 0) {
+    p = &s->bindparms[i];
+    if (s->put_seen && (len == SQL_NULL_DATA || p->len == SQL_NULL_DATA)) {
+        setstat(s, -1, "cannot concatenate NULL parameter data", "HY020");
+        return abort_parameter_transfer(s, i);
+    }
+    if (p->need <= 0) {
+        setstat(s, -1, "fixed-size parameter already supplied", "HY019");
+        return abort_parameter_transfer(s, i);
+    }
+    {
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
             if ((type == SQL_C_BINARY && p->lenp) || deferred_text_input(p)) {
                 if (len != SQL_NULL_DATA) {
                     SQLRETURN result = append_parameter_chunk(s, p, data, len);
                     return result == SQL_ERROR ? abort_parameter_transfer(s, i) : result;
-                }
-                if (p->offs) {
-                    setstat(s, -1, "cannot append NULL to parameter data", "HY020");
-                    return abort_parameter_transfer(s, i);
                 }
             }
 	    if (len == SQL_NULL_DATA) {
@@ -5980,12 +5984,6 @@ seqerr:
 #endif
 		}
 	    }
-	    done = 1;
-	    break;
-	}
-    }
-    if (!done) {
-	goto seqerr;
     }
     return SQL_SUCCESS;
 }
@@ -6004,12 +6002,8 @@ SQLPutData(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
     SQLRETURN ret;
 
     HSTMT_API_LOCK(stmt);
-    if (op_load((STMT *) stmt) == OP_ABORTED) {
-        setstat((STMT *) stmt, -1, "data request no longer active", "HY010");
-        HSTMT_UNLOCK(stmt);
-        return SQL_ERROR;
-    }
     ret = drvputdata(stmt, data, len);
+    if (SQL_SUCCEEDED(ret)) ((STMT *) stmt)->put_seen = 1;
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -6627,7 +6621,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     BINDPARM *p;
 
     HSTMT_API_LOCK(stmt);
-    if (op_load((STMT *) stmt) == OP_ABORTED) {
+    if (op_load((STMT *) stmt) != OP_NEED_DATA) {
         setstat((STMT *) stmt, -1, "data request no longer active", "HY010");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
@@ -6638,6 +6632,11 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     s = (STMT *) stmt;
     if (!pind) {
 	pind = &dummy;
+    }
+    if (s->pdcount >= 0 && !s->put_seen) {
+        setstat(s, -1, "parameter data required before next token", "HY010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
     }
     if (s->pdcount < s->nparams) {
 	s->pdcount++;
@@ -6687,6 +6686,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
         }
     }
 done:
+    if (ret == SQL_NEED_DATA) s->put_seen = 0;
     HSTMT_UNLOCK(stmt);
     return ret;
 }
