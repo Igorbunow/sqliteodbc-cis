@@ -5999,6 +5999,8 @@ connfail:
         }
     }
     if (d->trace) {
+        fprintf(d->trace, "-- access app_ro=%d unicode_search=%d actual_ro=%d\n",
+                !!d->requested_ro, !!d->unicode_search, !!d->main_ro);
 	fprintf(d->trace, "-- sqlite3_open: '%s'\n", d->dbname);
 	fflush(d->trace);
     }
@@ -16294,6 +16296,11 @@ drvsetaccess(DBC *d, SQLULEN mode)
         setstatd(d, -1, "invalid access mode", (*d->ov3) ? "HY024" : "S1009");
         return SQL_ERROR;
     }
+    if (d->sqlite && d->trace) {
+        fprintf(d->trace, "-- access post_connect_ro=%d actual_ro=%d\n",
+                mode == SQL_MODE_READ_ONLY, !!d->main_ro);
+        fflush(d->trace);
+    }
     if (!d->sqlite) {
         d->requested_ro = mode == SQL_MODE_READ_ONLY;
     } else if (d->main_ro != (mode == SQL_MODE_READ_ONLY)) {
@@ -17043,6 +17050,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->longnames = getbool(lnflag);
     d->nocreat = getbool(ncflag);
     d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
+    if (d->trace) fprintf(d->trace, "-- SQLConnect database=profile stored_ro=%d\n", !!getbool(roflag));
     d->fksupport = getbool(fkflag);
     d->jdconv = getbool(jdflag);
     d->ilike = getbool(ilflag);
@@ -25230,6 +25238,7 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
 		 SQLSMALLINT *connOutLen, SQLUSMALLINT drvcompl, int wide)
 {
     BOOL maybeprompt, prompt = FALSE, defaultdsn = FALSE;
+    int stored_ro = 0;
     DBC *d;
     SETUPDLG *setupdlg;
     SQLRETURN ret;
@@ -25336,7 +25345,8 @@ retry:
     if (dsn[0] && !defaultdsn) {
         char stored[32];
         SQLGetPrivateProfileString(dsn, "ReadOnly", "0", stored, sizeof (stored), ODBC_INI);
-        d->main_ro |= !!getbool(stored);
+        stored_ro = !!getbool(stored);
+        d->main_ro |= stored_ro;
     }
     if (connOut || connOutLen) {
 	char buf[SQL_MAX_MESSAGE_LENGTH * 8];
@@ -25430,6 +25440,13 @@ retry:
                                        sizeof (tracef), ODBC_INI);
         }
         SetTraceFile(d, tracef);
+        if (d->trace) {
+            fprintf(d->trace, "-- SQLDriverConnect database=%s stored_ro=%d option_ro=%d explicit_ro=%d\n",
+                    prompt ? "dialog" : setupdlg->attr[KEY_DBNAME].supplied ? "connection" : "profile",
+                    stored_ro, !!getbool(setupdlg->attr[KEY_MAIN_RO].attr),
+                    !!setupdlg->attr[KEY_MAIN_RO].supplied);
+            fflush(d->trace);
+        }
     }
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);
