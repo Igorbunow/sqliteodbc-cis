@@ -4490,6 +4490,29 @@ def parameter_description_checks(api, dbc, dll=None):
                     require((rows.value, status.value, value.value) == (123, 456, 789),
                             f'{name} modified output during parameter transfer')
 
+            apd = P()
+            api.ok(attr(st, 10011, C.byref(apd), C.sizeof(apd), None), 3, st, 'Read APD handle')
+            change = fn('SQLSetDescFieldW', P, S, S, P, I)
+            replace = fn('SQLSetDescRec', P, S, S, S, L, S, S, P, P, P)
+            copy_desc = fn('SQLCopyDesc', P, P)
+            offset, operation, processed = UL(), U(), UL()
+
+            def blocked_write(handle, rc, label):
+                records = api.diagnostics(4, handle)
+                require(rc == -1 and records and records[0][0] == 'HY010',
+                        f'{label} during transfer: {rc}, {records}')
+
+            def pending_descriptors():
+                for handle, field_id, pointer in (
+                        (apd, 20, P(2)), (apd, 25, P(16)), (apd, 24, C.byref(offset)),
+                        (apd, 21, C.byref(operation)), (ipd, 21, C.byref(operation)),
+                        (ipd, 34, C.byref(processed))):
+                    blocked_write(handle, change(handle, 0, field_id, pointer, 0), field_id)
+                blocked_write(apd, replace(apd, 1, 4, 0, 4, 0, 0, C.byref(length), None, None),
+                              'SQLSetDescRec')
+                with api.handle(4, dbc) as empty:
+                    blocked_write(apd, copy_desc(empty, apd), 'SQLCopyDesc')
+
             api.ok(prepare(st, textbuf('SELECT ?', mode), -3), 3, st, 'Prepare deferred marker')
             api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(length), 4, C.byref(indicator)),
                    3, st, 'Deferred marker')
@@ -4497,6 +4520,7 @@ def parameter_description_checks(api, dbc, dll=None):
             rejected(1, 'HY010')
             markers(None)
             pending_calls()
+            pending_descriptors()
             require(request(st, C.byref(token)) == 99, 'Expected deferred token')
             require(token.value == C.addressof(length), "Deferred parameter token changed")
             with api.handle(3, dbc) as other:
@@ -4504,11 +4528,13 @@ def parameter_description_checks(api, dbc, dll=None):
                 api.ok(info(other, 4), 3, other, "Type info on independent statement")
                 api.ok(api.fetch(other), 3, other, "Read independent type info")
             pending_calls()
+            pending_descriptors()
             number = I(146)
             api.ok(put(st, C.byref(number), 4), 3, st, 'Send deferred integer')
             rejected(1, 'HY010')
             markers(None)
             pending_calls()
+            pending_descriptors()
             api.ok(request(st, C.byref(token)), 3, st, 'Finish deferred integer')
             result_metadata(1)
             print("PASS result metadata sequence and recovery")
@@ -4520,6 +4546,8 @@ def parameter_description_checks(api, dbc, dll=None):
             require(execute(st) == 99, 'Expected second deferred execution')
             cancel = fn('SQLCancel', P)
             api.ok(cancel(st), 3, st, 'Cancel deferred execution')
+            api.ok(change(apd, 0, 20, P(1), 0), 4, apd, "Edit APD after cancel")
+            print("PASS APD and IPD writes blocked during transfer and restored after cancel")
             for option in (0, 2, 3):
                 api.ok(reset(st, option), 3, st, f'FreeStmt {option} after cancellation')
             api.exec(st, 'SELECT 158')
@@ -4537,6 +4565,7 @@ def parameter_description_checks(api, dbc, dll=None):
                 api.ok(prepare(owner, textbuf('SELECT ?', mode), -3), 3, owner, 'Prepare shared input')
 
                 def blocked_reset():
+                    blocked_write(shared, change(shared, 0, 20, P(2), 0), "Shared APD size")
                     rc = reset(peer, option)
                     records = api.diagnostics(3, peer)
                     require(rc == -1 and records and records[0][0] == 'HY010',
@@ -5905,13 +5934,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.159 — сохранить второй файл')
+                   True, 'Alpha.160 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.159 — отменить замену')
+                   False, 'Alpha.160 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5924,7 +5953,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.159 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.160 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -6052,7 +6081,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.159 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.160 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -6060,11 +6089,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.159')
+                print('PASS alpha.160')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.159")
+                print("FAIL release check" if matrix or case else "FAIL alpha.160")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.159')
+    print('PASS alpha.160')

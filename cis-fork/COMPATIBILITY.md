@@ -1567,3 +1567,11 @@ SQLFreeStmt reports HY010 on the calling statement when SQL_RESET_PARAMS
 or SQL_UNBIND would change a shared descriptor busy with another statement's
 transfer. A rejected unbind preserves the bookmark binding. After SQLCancel
 the peer can reset the descriptor without an extra call on the owner.
+
+### Alpha.160 direct descriptor writes
+
+During deferred parameter input, SQLSetDescField, SQLSetDescRec and
+SQLCopyDesc reject writes to busy descriptors with HY010 on the target.
+This covers direct changes to parameter array size, stride, offsets,
+operation and status arrays and the processed count pointer. The APD can
+be edited again after cancellation.

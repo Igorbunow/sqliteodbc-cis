@@ -8621,6 +8621,18 @@ desc_error(CISDESC *d, const char *state, const char *msg)
     return state[0] == '0' && state[1] == '1' ? SQL_SUCCESS_WITH_INFO : SQL_ERROR;
 }
 
+/* Descriptor entry points bypass the statement API lock checks. */
+static int
+desc_write_busy(CISDESC *d)
+{
+    STMT *s = d->owner;
+
+    if (d->user) return desc_busy(d);
+    if (!s || s->active[d->kind] != d) return 0;
+    release_cancelled_parameters(s);
+    return op_load(s) == OP_NEED_DATA;
+}
+
 static int
 desc_count(CISDESC *d)
 {
@@ -9364,6 +9376,8 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     char *type_name = NULL;
     int count = desc_count(d), attr = 0;
     d->msg[0] = 0;
+    if (write && desc_write_busy(d))
+        return desc_error(d, "HY010", "descriptor transfer in progress");
 #define CIS_DESC_OUT(T,x) do { if (v) *(T *)v = (x); return SQL_SUCCESS; } while (0)
     if (field == SQL_DESC_ALLOC_TYPE && !write)
         CIS_DESC_OUT(SQLSMALLINT, d->user ? SQL_DESC_ALLOC_USER : SQL_DESC_ALLOC_AUTO);
@@ -9679,7 +9693,8 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
 {
     DESC_ENTER(handle);
     d->msg[0] = 0;
-    if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
+    if (desc_write_busy(d)) rc = desc_error(d, "HY010", "descriptor transfer in progress");
+    else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (recno < 0 || (!recno && !desc_bookmark(d))) rc = desc_error(d,"07009","invalid record number");
     else if (len < 0) rc = desc_error(d,"HY090","invalid length");
     else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
@@ -11948,6 +11963,7 @@ SQLCopyDesc(SQLHDESC source, SQLHDESC target)
     DESC_ENTER(target);
     d->msg[0] = 0;
     if (!src) rc = SQL_INVALID_HANDLE;
+    else if (desc_write_busy(d)) rc = desc_error(d, "HY010", "descriptor transfer in progress");
     else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (src->dbc != d->dbc) rc = desc_error(d,"HYC00","cross-connection copy unsupported");
     else if (src == d) rc = SQL_SUCCESS;
