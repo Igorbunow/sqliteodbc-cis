@@ -840,3 +840,11 @@ assignment list with 21S02. INSERT uses SQLite defaults, including
 DEFAULT VALUES when every column is omitted. SQL_NULL_DATA explicitly
 writes NULL. The complete key must still be projected for updates.
 The first failed write stops the batch as before.
+
+## Alpha.81 Fixed writes without indicators
+
+SQLSetPos and SQLBulkOperations accept bound non-NULL fixed-size C
+values without length pointers. SQL_NULL_DATA and SQL_COLUMN_IGNORE
+still require an indicator. Unsupported deferred column markers return
+HYC00 before writing that row. Invalid negative fixed indicators return
+HY090. Deferred statement parameters via SQLBindParameter are unchanged.

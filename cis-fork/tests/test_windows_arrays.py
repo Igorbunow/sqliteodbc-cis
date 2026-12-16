@@ -2198,6 +2198,56 @@ def cursor_state(api, dbc, dll, step):
     check80([b'1/111/201/keep', b'2/102/202/keep', b'3/333/NULL/keep',
              b'4/17/23/keep', b'5/17/23/keep'])
     print('PASS selective insert and update, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE fixed81(id INTEGER PRIMARY KEY, v INTEGER, t TEXT)')
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static fixed input')
+        api.ok(put(st, 27, 2, 0), 3, st, 'Two fixed inputs')
+        api.exec(st, 'SELECT id,v,t FROM fixed81')
+        ids, values = (I * 2)(1, 2), (I * 2)(11, 22)
+        for col, array in ((1, ids), (2, values)):
+            api.ok(api.bind(st, col, 4, array, 4, None), 3, st, 'Fixed input without indicator')
+        api.ok(bulk_op(st, 4), 3, st, 'Insert fixed inputs without indicators')
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Fixed update cursor')
+        api.exec(st, 'SELECT id,v,t FROM fixed81 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Fetch first input')
+        v, size = I(99), L()
+        api.ok(api.bind(st, 2, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Fixed update')
+        for indicator, state in ((-2, 'HYC00'), (-104, 'HYC00'), (-7, 'HY090')):
+            size.value = indicator
+            rc = position(st, 1, 2, 0)
+            require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                    f'Expected {state} for indicator {indicator}, got {rc}')
+            location(st, 1, 2)
+        api.ok(api.fetch(st), 3, st, 'Next fixed row')
+        v.value = 33
+        api.ok(api.bind(st, 2, 4, C.byref(v), 4, None), 3, st, 'Rebind without indicator')
+        api.ok(position(st, 1, 2, 0), 3, st, 'Update fixed input without indicator')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT v FROM fixed81 ORDER BY id')
+        for expected in (11, 33):
+            api.ok(api.fetch(st), 3, st, 'Verify fixed row')
+            api.ok(api.get(st, 1, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Read fixed value')
+            require(v.value == expected, f'Unexpected stored value {v.value}')
+    with api.handle(3, dbc) as st:
+        status, got = (U * 3)(), UL()
+        for attr, arg in ((6, 3), (27, 3), (25, status), (26, C.byref(got))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Mixed fixed input attributes')
+        api.exec(st, 'SELECT id,v FROM fixed81')
+        ids, values, sizes = (I * 3)(3, 4, 5), (I * 3)(44, 55, 66), (L * 3)(4, -2, 4)
+        api.ok(api.bind(st, 1, 4, ids, 4, None), 3, st, 'Fixed batch IDs')
+        api.ok(api.bind(st, 2, 4, values, 4, sizes), 3, st, 'Fixed batch values')
+        rc = bulk_op(st, 4)
+        require(rc == 1 and list(status) == [4, 5, 3] and got.value == 1 and
+                any(d[0] == 'HYC00' for d in api.diagnostics(3, st)), 'Mixed fixed batch status')
+        location(st, 2, 2)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT count(*),sum(v) FROM fixed81')
+        api.ok(api.fetch(st), 3, st, 'Check partial insert')
+        for col, expected in ((1, 3), (2, 88)):
+            api.ok(api.get(st, col, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Partial insert totals')
+            require(v.value == expected, 'Unexpected partial insert')
+    print('PASS fixed writes without indicators, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2943,7 +2993,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.80 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.81 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2951,11 +3001,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.80')
+                print('PASS alpha.81')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.80")
+                print("FAIL release check" if matrix or case else "FAIL alpha.81")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.80')
+    print('PASS alpha.81')

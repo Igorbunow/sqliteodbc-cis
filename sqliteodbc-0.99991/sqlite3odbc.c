@@ -11702,6 +11702,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     COL *c = &s->cols[i];
     int type = cis_result_ctype(s, i, b->type);
     int width = cis_bound_width(b, type);
+    int fixed = cis_ctype_size(type);
     char strbuf[128], *cp;
     int rc;
 #if defined(WCHARSUPPORT) || defined(_WIN32) || defined(_WIN64)
@@ -11718,12 +11719,17 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	    dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
 	}
     }
+    /* Fixed C values have an implicit width unless an indicator overrides it. */
+    if (fixed) {
+        input = fixed;
+        lp = &input;
+    }
     if (b->lenp || b->indp) {
         SQLULEN delta = (s->bind_offs ? *s->bind_offs : 0) +
             rsi * (s->bind_type ? s->bind_type : sizeof(SQLLEN));
         SQLLEN ind = 0;
         if (b->indp) memcpy(&ind, (char *) b->indp + delta, sizeof(ind));
-        if (ind == SQL_NULL_DATA) input = ind;
+        if (ind < 0) input = ind;
         else if (b->lenp) memcpy(&input, (char *) b->lenp + delta, sizeof(input));
         lp = &input;
     }
@@ -11739,6 +11745,14 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	    fflush(d->trace);
 	}
         goto bound;
+    }
+    if (*lp == SQL_DATA_AT_EXEC || *lp <= SQL_LEN_DATA_AT_EXEC_OFFSET) {
+        setstat(s, -1, "deferred column writes are unsupported", "HYC00");
+        return SQL_ERROR;
+    }
+    if (fixed && *lp < 0) {
+        setstat(s, -1, "invalid fixed column indicator", "HY090");
+        return SQL_ERROR;
     }
     if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
     if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
