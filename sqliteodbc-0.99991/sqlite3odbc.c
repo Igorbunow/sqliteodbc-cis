@@ -1486,7 +1486,8 @@ typedef struct tblres {
  * capable of dealing with blobs.
  */
 
-/* Allocate a length table only for results containing embedded NUL. */
+/* Record exact text lengths for embedded NULs and text that resembles
+ * the driver's internal X'...' BLOB representation. */
 static char *
 copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
 {
@@ -1498,7 +1499,8 @@ copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
         return NULL;
     }
     n = sqlite3_column_bytes(stmt, col);
-    if (memchr(text, 0, n)) {
+    if (memchr(text, 0, n) ||
+        (n >= 2 && (text[0] == 'X' || text[0] == 'x') && text[1] == 0x27)) {
         if (!*sizes) {
             *sizes = xmalloc(sizeof(int) * slots);
             if (!*sizes) {
@@ -16822,6 +16824,8 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	    int dlen, offs = 0;
 	    char *bin;
 
+            /* An explicit text length rules out an encoded SQLite BLOB. */
+            if (s->cellbytes && s->cellbytes[data - s->rows]) goto doCHAR;
 	    if (valnull) {
 		freep(&s->bincache);
 		s->binlen = 0;
@@ -16952,7 +16956,7 @@ converr:
 #endif
                 case SQL_BINARY: case SQL_VARBINARY: case SQL_LONGVARBINARY:
                     dlen = (int) s->max_length;
-                    while (dlen && ((*data)[dlen] & 0xc0) == 0x80) {
+                    while (type != SQL_C_BINARY && dlen && ((*data)[dlen] & 0xc0) == 0x80) {
                         --dlen;
                     }
                     break;

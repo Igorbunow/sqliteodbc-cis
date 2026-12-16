@@ -3022,6 +3022,56 @@ def cursor_state(api, dbc, dll, step):
         require(api.fetch(st) == 0 and got93.value == 1 and data93.raw[:2] == b'B\0',
                 'Unicode fetch continuation')
     print('PASS strict UTF-8 to Unicode, boundaries and row errors, StepAPI', step)
+    samples94 = [b"X'4142'", b'AB', b"x'00ff'", b'\x00\xff', b"X'GG'", b"X''", b'',
+                 b"X'41'\0tail", b'\xd0\x96\xf0\x9f\x98\x80']
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE binary94(id INTEGER PRIMARY KEY,v)')
+        api.exec(st, "INSERT INTO binary94(v) VALUES('X''4142'''),(X'4142'),('x''00ff'''),"
+                 "(X'00FF'),('X''GG'''),('X'''''),(X''),(CAST(X'5827343127007461696C' AS TEXT)),"
+                 "(CAST(X'D096F09F9880' AS TEXT))")
+    for cursor94 in (0, 3):
+        for cap94 in (0, 1, 3):
+            with api.handle(3, dbc) as st:
+                for attr, arg in ((6, cursor94), (3, cap94)):
+                    api.ok(put(st, attr, arg, 0), 3, st, 'Binary length attributes')
+                api.exec(st, 'SELECT v FROM binary94 ORDER BY id')
+                for src94 in samples94:
+                    api.ok(api.fetch(st), 3, st, 'Fetch binary source')
+                    expected94 = src94[:cap94 or None]
+                    got94 = b''
+                    while True:
+                        buf94, size94 = C.create_string_buffer(b'ZZZ', 3), L(777)
+                        rc = api.get(st, 1, -2, buf94, 2, C.byref(size94))
+                        left94 = len(expected94) - len(got94)
+                        require(rc == int(left94 > 2) and size94.value == left94,
+                                f'Binary {src94!r} cap {cap94} expected {left94}, got {rc}/{size94.value}')
+                        require(buf94.raw[2] == 90, 'Binary guard overwritten')
+                        got94 += buf94.raw[:min(2, left94)]
+                        if rc == 0:
+                            break
+                    require(got94 == expected94, f'Binary {src94!r} changed to {got94!r}')
+                    require(api.get(st, 1, -2, buf94, 2, C.byref(size94)) == 100, 'Binary hidden tail')
+    with api.handle(3, dbc) as st:
+        values94, sizes94 = C.create_string_buffer(16 * 9), (L * 9)()
+        api.ok(put(st, 27, 9, 0), 3, st, 'Binary rowset')
+        api.ok(api.bind(st, 1, -2, values94, 16, sizes94), 3, st, 'Bind binary rowset')
+        api.exec(st, 'SELECT v FROM binary94 ORDER BY id')
+        require(api.fetch(st) == 0, 'Binary rowset conversion')
+        for i94, src94 in enumerate(samples94):
+            require(sizes94[i94] == len(src94) and
+                    values94.raw[16*i94:16*i94+sizes94[i94]] == src94, f'Binary row {i94}')
+    with api.handle(3, dbc) as st, api.handle(3, dbc) as writer:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static binary cursor')
+        api.exec(st, 'SELECT id,v FROM binary94 WHERE id=2')
+        api.ok(api.fetch(st), 3, st, 'Fetch binary key')
+        buf94, size94 = C.create_string_buffer(16), L()
+        for sql94, expected94 in ((None, b'AB'), ("'X''4142'''", b"X'4142'"), ("X'4142'", b'AB')):
+            if sql94:
+                api.exec(writer, f'UPDATE binary94 SET v={sql94} WHERE id=2')
+                api.ok(position(st, 1, 1, 0), 3, st, 'Refresh storage class')
+            api.ok(api.get(st, 2, -2, buf94, 16, C.byref(size94)), 3, st, 'Read storage class')
+            require(buf94.raw[:size94.value] == expected94, 'Stale binary cache after refresh')
+    print('PASS binary text and BLOB distinction, caps and chunks, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3767,7 +3817,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.93 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.94 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3775,11 +3825,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.93')
+                print('PASS alpha.94')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.93")
+                print("FAIL release check" if matrix or case else "FAIL alpha.94")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.93')
+    print('PASS alpha.94')

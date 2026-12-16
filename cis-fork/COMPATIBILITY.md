@@ -962,3 +962,11 @@ SQLGetData preserves the output buffer and length on conversion error.
 An application can retry as SQL_C_BINARY to inspect the original bytes.
 Bound fetches mark failed rows and continue the batch. Embedded NULs
 remain part of the value. ANSI conversion is unchanged.
+
+## Alpha.94 Binary retrieval
+
+SQL_C_BINARY preserves SQLite TEXT bytes even when the text looks like
+a BLOB literal. The text X'4142' returns seven bytes and the corresponding
+SQLite BLOB returns two. SQL_ATTR_MAX_LENGTH counts raw bytes for binary
+retrieval even inside a UTF-8 sequence. Character retrieval continues to
+respect UTF-8 boundaries.

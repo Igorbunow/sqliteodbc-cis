@@ -317,7 +317,7 @@ typedef struct stmt {
     ROWTRANSFER *transfer;
     int put_seen;               /**< SQLPutData succeeded for the current token */
     int nrows;			/**< Number of result rows */
-    int *cellbytes;             /**< Optional byte counts for text with embedded NUL */
+    int *cellbytes;             /**< Optional byte counts for text with embedded NUL or a BLOB-like prefix */
     unsigned char *celltypes;   /**< SQLite storage classes for static keyed results */
     int rowp;			/**< Current result row */
     int rowprs;			/**< Current start row of rowset */

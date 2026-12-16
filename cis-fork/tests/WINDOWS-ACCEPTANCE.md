@@ -1474,8 +1474,23 @@ b0147b0158a99603ab7f5d28e97ea1390b4eeb3816026d1e957b9acb4b927fc3  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T091344.996987Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T091345.240520Z.log
 
-## Alpha.93 Unicode results (Windows x64, pending)
+## Alpha.93 Unicode results (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS strict UTF-8 to
-Unicode, boundaries and row errors for StepAPI 0 and 1, plus all previous
+Source 00d3c7184f57dc1ed779be5ee5ddb0a5d152a55a. Installed and tested DLL
+46cecb7a81e969b3638b593c5369f94b9503f5008f2a9bcf1bb4bb9c3900f71f.
+Strict UTF-8 conversion, boundaries and row errors passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+a1fcd81236466d211fbfd05cbeeb8b0b618a8b0f6c75817e4a14ec90af34056f  arrays-20261216T092204.507091Z.log
+7e9739c473e7d459df76c251258e540cd02508119fd95361a7769267043a33ce  check-20261216-122204-093.log
+67f8e33a8175c9699fcf49ae7d3bd4cefbd0655b567ec60c054ed46b7bbe0177  install-20261216-122153-875.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T092204.960759Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T092205.203124Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T092205.450499Z.log
+
+## Alpha.94 Binary retrieval (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS binary text and
+BLOB distinction, caps and chunks for StepAPI 0 and 1, plus all previous
 checks and the three explicit detach cases.
