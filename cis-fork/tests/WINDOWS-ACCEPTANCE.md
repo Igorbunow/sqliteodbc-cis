@@ -1939,7 +1939,22 @@ efa4a5da01f3ddd0295b758ab5f4ea4ee5684be6d36b327fcb8a609bcc167f29  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T152938.709056Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T152938.983046Z.log
 
-## Alpha.124 String repetition (Windows x64, pending)
+## Alpha.124 String repetition (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS ODBC repeat,
-space and size limits for StepAPI 0 and 1 and previous checks.
+Source 76b57f103f6199686e49c4a1c7362eb2a6da3afd. Installed DLL
+5720b8fe94681ccb69b1c058ddba910108b87b25aa2b6517558eb22525e983bd.
+245 PASS lines including REPEAT, SPACE and size limits in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+3f391b25d8eb764cf3111fb8e394400494bd333ee1134d2ed661530dea476da8  arrays-20261216T153618.070937Z.log
+c847271e86f343f5d96f958444f63d70879569446a46fa1dbbc6a31e4c879ceb  check-20261216-183617-634.log
+08419814fc69547eac2edce1d65facff583b81cd4bd09b9386f25bc44422bd84  install-20261216-183608-628.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T153618.607119Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T153618.875925Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T153619.148081Z.log
+
+## Alpha.125 Numeric functions (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS ODBC math functions
+and numeric mask for StepAPI 0 and 1 and previous checks.

@@ -3238,6 +3238,7 @@ errout:
                             static const struct {
                                 const char *odbc, *native;
                             } names[] = {
+                                { "LOG", "ln" },
                                 { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
                                 { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
                                 { "OCTET_LENGTH", "cis_octets" },
@@ -14085,6 +14086,16 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_NUMERIC_FUNCTIONS:
         *((SQLUINTEGER *) val) = SQL_FN_NUM_ABS;
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
+        if (sqlite3_compileoption_used("ENABLE_MATH_FUNCTIONS")) {
+            *((SQLUINTEGER *) val) |= SQL_FN_NUM_ACOS | SQL_FN_NUM_ASIN |
+                SQL_FN_NUM_ATAN | SQL_FN_NUM_CEILING | SQL_FN_NUM_COS |
+                SQL_FN_NUM_EXP | SQL_FN_NUM_FLOOR | SQL_FN_NUM_LOG |
+                SQL_FN_NUM_SIGN | SQL_FN_NUM_SIN | SQL_FN_NUM_SQRT |
+                SQL_FN_NUM_TAN | SQL_FN_NUM_PI | SQL_FN_NUM_DEGREES |
+                SQL_FN_NUM_LOG10 | SQL_FN_NUM_POWER | SQL_FN_NUM_RADIANS;
+        }
+#endif
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_STRING_FUNCTIONS:

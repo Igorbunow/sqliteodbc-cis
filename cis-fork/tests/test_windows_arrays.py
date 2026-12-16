@@ -1937,6 +1937,31 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x40080 == 0x40080, f'Repetition mask {caps.value:#x}')
     print('PASS ODBC repeat, space and size limits, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn LOG({fn EXP(?)})}, {fn LOG10(100)}, log(100), "
+                   "{fn ABS(-9)}, {fn ACOS(1)}, {fn ASIN(0)}, {fn ATAN(0)}, "
+                   "{fn CEILING(-1.25)}, {fn COS(0)}, {fn FLOOR(-1.25)}, "
+                   "{fn SIGN(-0.5)}, {fn SIN(0)}, {fn SQRT(81)}, {fn TAN(0)}, "
+                   "{fn PI()}, {fn DEGREES({fn PI()})}, {fn POWER(2,10)}, "
+                   "{fn RADIANS(180)}, {fn SQRT(-1)}, {fn LOG(0)}, {fn POWER(NULL,2)}")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare math escapes')
+        arg, size = I(2), L(4)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(arg), 4, C.byref(size)), 3, st, 'Math argument')
+        api.ok(execute72(st), 3, st, 'Execute math escapes')
+        api.ok(api.fetch(st), 3, st, 'Fetch math functions')
+        pi = 3.141592653589793
+        results = (2, 2, 2, 9, 0, 0, 0, -1, 1, -2, -1, 0, 9, 0, pi, 180, 1024, pi, None, None, None)
+        for idx, expected in enumerate(results, 1):
+            out, length = C.c_double(), L()
+            api.ok(api.get(st, idx, 8, C.byref(out), 8, C.byref(length)), 3, st, 'Read math function')
+            if expected is None:
+                require(length.value == -1, f'Math NULL {idx}: {length.value}')
+            else:
+                require(length.value == 8 and abs(out.value - expected) < 1e-10,
+                        f'Math function {idx}: {out.value} vs {expected}')
+    api.ok(info(dbc, 49, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Numeric mask')
+    require(caps.value & 0x3df76f == 0x3df76f, f'Numeric mask {caps.value:#x}')
+    print('PASS ODBC math functions and numeric mask, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -4764,7 +4789,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.124 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.125 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4772,11 +4797,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.124')
+                print('PASS alpha.125')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.124")
+                print("FAIL release check" if matrix or case else "FAIL alpha.125")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.124')
+    print('PASS alpha.125')

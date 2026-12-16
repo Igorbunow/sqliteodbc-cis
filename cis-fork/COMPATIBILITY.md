@@ -1204,3 +1204,13 @@ Negative counts and results exceeding the SQLite connection length limit
 are errors. REPEAT preserves embedded zero bytes. INSERT and CONCAT now
 also check the connection limit before allocating their output.
 SQLNativeSql translations use functions registered by this driver.
+
+## Alpha.125 Numeric functions
+
+The bundled Windows driver and CLI enable SQLite math functions.
+The ODBC escape {fn LOG(x)} maps to ln(x). Native log(x) and ODBC LOG10
+use base 10. SQLite domain errors such as SQRT(-1) return NULL.
+SQL_NUMERIC_FUNCTIONS reports ABS plus ACOS, ASIN, ATAN, CEILING, COS,
+EXP, FLOOR, LOG, SIGN, SIN, SQRT, TAN, PI, DEGREES, LOG10, POWER and RADIANS
+when linked SQLite reports ENABLE_MATH_FUNCTIONS. Dynamic loading and
+builds without that capability report only ABS.
