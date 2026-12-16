@@ -3072,6 +3072,76 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, 2, -2, buf94, 16, C.byref(size94)), 3, st, 'Read storage class')
             require(buf94.raw[:size94.value] == expected94, 'Stale binary cache after refresh')
     print('PASS binary text and BLOB distinction, caps and chunks, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE hex95(v)')
+        command = 'INSERT INTO hex95 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare hex input')
+        expected95 = []
+        for target in (-2, -3, -4):
+            for typ, codec in ((1, 'ascii'), (-8, 'utf-16-le')):
+                buf95, size95 = C.create_string_buffer(32), L()
+                api.ok(api.param(st, 1, 1, typ, target, 2, 0, buf95, 32, C.byref(size95)),
+                       3, st, 'Bind hex input')
+                for src95, result95 in [('4142', '4142'), ('00fF', '00FF'), ('ABC', 'AB'),
+                                        ('01GG', '22018'), ('0\x00', '22018'),
+                                        ('010203', '22001'), ('', ''), ('ab', 'AB')]:
+                    raw95 = src95.encode(codec)
+                    C.memset(buf95, 0, 32)
+                    C.memmove(buf95, raw95, len(raw95))
+                    size95.value = -3 if src95 == '00fF' else len(raw95)
+                    rc = execute72(st)
+                    if result95 in ('22018', '22001'):
+                        require(rc == -1 and any(d[0] == result95 for d in api.diagnostics(3, st)),
+                                f'Hex {src95!r} expected {result95}, got {rc}')
+                        location(st, 1, 1)
+                    else:
+                        api.ok(rc, 3, st, 'Write hex input')
+                        expected95.append('blob:' + result95)
+                    require(buf95.raw[:len(raw95)] == raw95, 'Converted application buffer in place')
+                size95.value = -2
+                require(execute72(st) == 99, 'Deferred hex input')
+                next82(buf95, 0)
+                for byte95 in 'aB01'.encode(codec):
+                    chunk82(bytes([byte95]), 1)
+                api.ok(request74(st, C.byref(token)), 3, st, 'Finish deferred hex')
+                expected95.append('blob:AB01')
+                size95.value = -1
+                api.ok(execute72(st), 3, st, 'NULL hex input')
+                expected95.append('null:')
+        raw95, size95 = C.create_string_buffer(b'4142'), L(4)
+        api.ok(api.param(st, 1, 1, -2, -3, 4, 0, raw95, 4, C.byref(size95)), 3, st, 'Raw binary')
+        api.ok(execute72(st), 3, st, 'Write raw binary')
+        expected95.append('blob:34313432')
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO hex95(v) SELECT ? WHERE ?=1'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare mixed hex input')
+        first95, len95 = C.create_string_buffer(8), L(4)
+        second95, deferred95 = I(1), L(-2)
+        api.ok(api.param(st, 1, 1, 1, -3, 2, 0, first95, 8, C.byref(len95)), 3, st, 'First hex')
+        api.ok(api.param(st, 2, 1, 4, 4, 10, 0, C.byref(second95), 4, C.byref(deferred95)),
+               3, st, 'Deferred second parameter')
+        for src95 in (b'41\x00F', b'4142'):
+            first95.raw = src95
+            require(execute72(st) == 99, 'Mixed hex token')
+            next82(second95, 0)
+            chunk82(C.byref(second95), 4)
+            rc = request74(st, C.byref(token))
+            if src95 == b'4142':
+                api.ok(rc, 3, st, 'Mixed hex retry')
+                expected95.append('blob:4142')
+            else:
+                require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                        f'Mixed hex input lost explicit length, rc={rc}')
+                location(st, 1, 1)
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT typeof(v)||':'||hex(v) FROM hex95 ORDER BY rowid")
+        for expected in expected95:
+            api.ok(api.fetch(st), 3, st, 'Fetch hex input')
+            out95 = C.create_string_buffer(64)
+            api.ok(api.get(st, 1, 1, out95, 64, C.byref(L())), 3, st, 'Read hex input')
+            require(out95.value == expected.encode(), f'Hex storage {out95.value}, expected {expected}')
+        require(api.fetch(st) == 100, 'Unexpected hex insert')
+    print('PASS hexadecimal parameters, deferred input and raw bytes, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3817,7 +3887,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.94 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.95 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3825,11 +3895,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.94')
+                print('PASS alpha.95')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.94")
+                print("FAIL release check" if matrix or case else "FAIL alpha.95")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.94')
+    print('PASS alpha.95')

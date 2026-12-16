@@ -6284,6 +6284,45 @@ valid_temporal_input(STMT *s, int type, SQLPOINTER value)
     return 0;
 }
 
+/* Decode character bindings only after all deferred inputs have arrived.
+ * A second setup pass must never interpret decoded bytes as more hex. */
+static SQLRETURN
+hex_parameter(STMT *s, BINDPARM *p)
+{
+    const unsigned char *src = p->s3val;
+    size_t i, n = p->s3size < 0 ? strlen((const char *)src) : (size_t)p->s3size;
+    unsigned char *out;
+    unsigned int high = 0;
+
+    if (n / 2 > INT_MAX || (p->coldef > 0 && n / 2 > (size_t)p->coldef)) {
+        setstat(s, -1, "binary parameter too long", "22001");
+        return SQL_ERROR;
+    }
+    /* Preserve a non-NULL pointer for an empty SQLite BLOB. */
+    out = xmalloc(n / 2 ? n / 2 : 1);
+    if (!out) return nomem(s);
+    for (i = 0; i < n; ++i) {
+        unsigned int c = src[i];
+        if (c >= '0' && c <= '9') c -= '0';
+        else if (c >= 'A' && c <= 'F') c -= 'A' - 10;
+        else if (c >= 'a' && c <= 'f') c -= 'a' - 10;
+        else {
+            xfree(out);
+            setstat(s, -1, "invalid hexadecimal parameter", "22018");
+            return SQL_ERROR;
+        }
+        /* A final unpaired digit produces no byte. */
+        if (i & 1) out[i / 2] = (unsigned char)(high | c);
+        else high = c << 4;
+    }
+    freep(&p->parbuf);
+    p->param = p->parbuf = out;
+    p->s3val = out;
+    p->s3size = (int)(n / 2);
+    p->s3type = SQLITE_BLOB;
+    return SQL_SUCCESS;
+}
+
 /**
  * Setup SQLite3 parameter for statement parameter.
  * @param s statement pointer
@@ -6325,12 +6364,6 @@ setupparam(STMT *s, char *sql, int pnum)
         input = &aligned;
     }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
-    if (type == SQL_C_CHAR &&
-	(p->stype == SQL_BINARY ||
-	 p->stype == SQL_VARBINARY ||
-	 p->stype == SQL_LONGVARBINARY)) {
-	type = SQL_C_BINARY;
-    }
     switch (type) {
     case SQL_C_BINARY:
 	p->s3type = SQLITE_BLOB;
@@ -6381,9 +6414,8 @@ setupparam(STMT *s, char *sql, int pnum)
 	    }
 	}
 	if (p->need < 0 && p->parbuf == p->param) {
-            if (deferred_text_input(p)) {
-                p->s3size = p->len;
-            }
+            /* Resuming another parameter must preserve this converted length. */
+            p->s3size = p->len;
 	    break;
 	}
 #ifdef WCHARSUPPORT
@@ -22009,6 +22041,22 @@ execute_set:
 		goto cleanup;
 	    }
 	}
+        for (i = 0; i < s->nparams; ++i) {
+            BINDPARM *p = &s->bindparms[i];
+            if (p->s3type != SQLITE_TEXT ||
+                (p->stype != SQL_BINARY && p->stype != SQL_VARBINARY &&
+                 p->stype != SQL_LONGVARBINARY)) continue;
+            if (p->type != SQL_C_CHAR
+#ifdef WCHARSUPPORT
+                && p->type != SQL_C_WCHAR
+#endif
+                ) continue;
+            ret = hex_parameter(s, p);
+            if (ret != SQL_SUCCESS) {
+                parameter_location(s, i);
+                goto cleanup;
+            }
+        }
     }
     freeresult(s, 0);
     if (s->isselect == 1 && !d->intrans &&

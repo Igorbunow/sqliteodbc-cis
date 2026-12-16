@@ -970,3 +970,15 @@ a BLOB literal. The text X'4142' returns seven bytes and the corresponding
 SQLite BLOB returns two. SQL_ATTR_MAX_LENGTH counts raw bytes for binary
 retrieval even inside a UTF-8 sequence. Character retrieval continues to
 respect UTF-8 boundaries.
+
+## Alpha.95 Hexadecimal parameters
+
+SQL_C_CHAR and SQL_C_WCHAR inputs to SQL_BINARY, SQL_VARBINARY and
+SQL_LONGVARBINARY parameters are hexadecimal digits. Each pair produces
+one byte. A trailing single digit is ignored. Invalid digits return 22018
+and exceeding a positive declared binary size returns 22001.
+Use SQL_C_BINARY for raw bytes. Empty input produces a zero-length BLOB.
+SQL_NULL_DATA still produces NULL. Resuming a deferred parameter preserves
+explicit byte lengths of previously converted strings in the same set.
+
+[ODBC character input conversions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17)
