@@ -2601,3 +2601,9 @@ Run --ard-check on the trace build. Keep standard SQLFreeHandle semantics.
 Compare synthetic connection traces for compare-safe and compare-implicit.
 Count automatic ARD restorations during release and size reads entering
 and leaving the driver after the two direct verification reads.
+
+Both 2028a76 runs (220534Z and 225755Z) passed seven cases. The implicit
+case failed after both original driver descriptors were confirmed.
+No traces were produced because Windows reads Tracefile from the DSN.
+Repeat --ard-check with parent-owned temporary user DSNs. Require a
+nonempty trace before release and a restoration event after child exit.

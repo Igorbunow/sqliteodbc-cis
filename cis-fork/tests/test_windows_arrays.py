@@ -957,6 +957,9 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
         if compare:
             read = driver_ard_reader(api, dbc, statements)
             before = read('automatic', 1)
+            import os
+            trace = Path(os.environ["CIS_ARD_LOG"])
+            require(trace.is_file() and trace.stat().st_size > 0, "Driver trace missing before release")
             require(before[0] != before[1], 'Expected distinct automatic ARDs')
         with row_descriptor(api, dbc, assign, detach, indices) as (shared, attached):
             data, sizes = (I * 2)(), (L * 2)()
@@ -5936,9 +5939,10 @@ def implicit_dm_rows(mode=None):
         with api.handle(2, env) as dbc:
             text = 'DRIVER={' + DRIVER + '};Database=:memory:;'
             if mode in ('compare-safe', 'compare-implicit'):
-                trace = log.with_suffix('.trace')
-                text += f'Tracefile={trace};'
-                print('Synthetic connection trace', trace, flush=True)
+                import os
+                text = "DSN=" + os.environ["CIS_ARD_DSN"] + ";Database=:memory:;"
+                trace = Path(os.environ["CIS_ARD_LOG"])
+                print("Synthetic connection trace", trace, flush=True)
             api.ok(api.driverconnect['W'](dbc, None, textbuf(text, 'W'), -3, None, 0, None, 0),
                    2, dbc, 'Driver Manager connection')
             try:
@@ -6120,17 +6124,44 @@ def checks(reg, key, api, dbc, name):
 
 
 
+def release_child(mode, dll):
+    import os
+    import winreg
+    from test_windows_odbc import ODBC_INI, user_dsn
+
+    command = [sys.executable, '-X', 'utf8', __file__, '--release-case', mode]
+    options = dict(capture_output=True, encoding='utf8', errors='replace', timeout=60)
+    if mode not in ('compare-safe', 'compare-implicit'):
+        return subprocess.run(command, **options)
+
+    # Keep registry cleanup in the parent even if the child terminates abruptly.
+    trace = log.with_suffix('.' + mode + '.trace')
+    require(not trace.exists(), 'Trace already exists')
+    with user_dsn(winreg, ':memory:', dll, 0, 0, 0) as name:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + name,
+                            0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+            winreg.SetValueEx(key, 'Tracefile', 0, winreg.REG_SZ, str(trace))
+        result = subprocess.run(command, env=dict(os.environ, CIS_ARD_DSN=name,
+                                                  CIS_ARD_LOG=str(trace)), **options)
+    print(mode, 'exit', result.returncode, 'trace', trace, flush=True)
+    events = trace.read_bytes().splitlines() if trace.exists() else []
+    for event in events:
+        if event.startswith((b'-- ARD ', b'-- descriptor ')):
+            print(event.decode('ascii'))
+    require(b'-- descriptor restored' in events, 'Missing release trace')
+    return result
+
+
 def release_matrix(probe=False, check=False):
     """Compare association order without changing the installed driver."""
-    verified_driver_path()
+    dll = verified_driver_path()
     failures = []
     modes = DETACH_CASES + ARD_PROBES if probe else DETACH_CASES
     if check:
         modes = SAFE_CASES + ('compare-safe', 'compare-implicit')
     for mode in modes:
         try:
-            result = subprocess.run([sys.executable, '-X', 'utf8', __file__, '--release-case', mode],
-                                    capture_output=True, encoding='utf8', errors='replace', timeout=60)
+            result = release_child(mode, dll)
             print(result.stdout, result.stderr, 'case', mode, 'exit', result.returncode)
             if result.returncode:
                 failures.append(mode)
