@@ -16467,34 +16467,63 @@ mkbindcols(STMT *s, int ncols)
 }
 
 #ifdef WCHARSUPPORT
-/* Convert each NUL-delimited span and retain the separators as data. */
-static SQLWCHAR *
-result_wide_text(SQLCHAR *src, int *bytes)
+/* Decode exactly the selected byte span, including embedded NULs. Keep the
+ * caller's buffer untouched until the whole span has been validated. */
+static SQLRETURN
+result_wide_text(STMT *s, const SQLCHAR *src, int *bytes, SQLWCHAR **result)
 {
-    int left = *bytes, used = 0;
+    int i = 0, used = 0, size = *bytes;
     SQLWCHAR *out;
 
-    if (left >= INT_MAX / (int) sizeof(SQLWCHAR)) {
-        return NULL;
-    }
-    out = xmalloc((left + 1) * sizeof(SQLWCHAR));
-    if (!out) {
-        return NULL;
-    }
-    for (;;) {
-        int span = strlen((char *) src);
+    if (size < 0 || size >= INT_MAX / (int)sizeof(SQLWCHAR)) return nomem(s);
+    out = xmalloc((size + 1) * sizeof(SQLWCHAR));
+    if (!out) return nomem(s);
+    while (i < size) {
+        unsigned int c = src[i++], minimum;
+        int extra;
 
-        uc_from_utf_buf(src, span, out + used, (span + 1) * sizeof(SQLWCHAR));
-        used += uc_strlen(out + used);
-        if (span == left) {
-            break;
+        if (c < 0x80) {
+            out[used++] = (SQLWCHAR)c;
+            continue;
         }
-        ++used;
-        src += span + 1;
-        left -= span + 1;
+        if (c >= 0xc2 && c <= 0xdf) {
+            extra = 1;
+            minimum = 0x80;
+            c &= 0x1f;
+        } else if (c >= 0xe0 && c <= 0xef) {
+            extra = 2;
+            minimum = 0x800;
+            c &= 0x0f;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            extra = 3;
+            minimum = 0x10000;
+            c &= 0x07;
+        } else {
+            goto invalid;
+        }
+        if (extra > size - i) goto invalid;
+        while (extra--) {
+            unsigned int next = src[i++];
+            if ((next & 0xc0) != 0x80) goto invalid;
+            c = (c << 6) | (next & 0x3f);
+        }
+        if (c < minimum || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
+            goto invalid;
+        if (sizeof(SQLWCHAR) == 2 && c >= 0x10000) {
+            c -= 0x10000;
+            out[used++] = (SQLWCHAR)(0xd800 + (c >> 10));
+            c = 0xdc00 + (c & 0x3ff);
+        }
+        out[used++] = (SQLWCHAR)c;
     }
+    out[used] = 0;
     *bytes = used * sizeof(SQLWCHAR);
-    return out;
+    *result = out;
+    return SQL_SUCCESS;
+invalid:
+    xfree(out);
+    setstat(s, -1, "invalid UTF-8 result", "22018");
+    return SQL_ERROR;
 }
 #endif
 
@@ -16958,21 +16987,8 @@ converr:
 		break;
 	    }
 	    if (type == SQL_C_WCHAR) {
-                /* The wide converter reads NUL-delimited spans. Terminate
-                 * a capped prefix without modifying the cursor snapshot. */
-                if (cdata[dlen]) {
-                    SQLCHAR *prefix = xmalloc(dlen + 1);
-                    if (!prefix) return nomem(s);
-                    memcpy(prefix, cdata, dlen);
-                    prefix[dlen] = 0;
-                    ucdata = result_wide_text(prefix, &dlen);
-                    xfree(prefix);
-                } else {
-                    ucdata = result_wide_text(cdata, &dlen);
-                }
-		if (!ucdata) {
-		    return nomem(s);
-		}
+                if (result_wide_text(s, cdata, &dlen, &ucdata) != SQL_SUCCESS)
+                    return SQL_ERROR;
 	    }
 #if defined(_WIN32) || defined(_WIN64)
 	    else if (*s->oemcp && type == SQL_C_CHAR) {

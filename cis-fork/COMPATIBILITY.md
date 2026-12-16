@@ -954,3 +954,11 @@ surrogates with 22018. An incomplete code unit returns HY090. With explicit
 lengths validation includes data after embedded NULs. SQLPutData chunks with
 explicit lengths can split code units and surrogate pairs. The driver checks
 the assembled value before writing the row.
+
+## Alpha.93 Unicode results
+
+SQL_C_WCHAR result conversion rejects malformed UTF-8 with 22018.
+SQLGetData preserves the output buffer and length on conversion error.
+An application can retry as SQL_C_BINARY to inspect the original bytes.
+Bound fetches mark failed rows and continue the batch. Embedded NULs
+remain part of the value. ANSI conversion is unchanged.

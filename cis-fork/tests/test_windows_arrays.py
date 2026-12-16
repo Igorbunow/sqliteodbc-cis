@@ -2983,6 +2983,45 @@ def cursor_state(api, dbc, dll, step):
             require(out92.value == 'Ж😀'.encode().hex().upper().encode(), 'Changed Unicode value')
         require(api.fetch(st) == 100, 'Invalid Unicode was stored')
     print('PASS Unicode input validation and byte-wise retry, StepAPI', step)
+    bad93 = ('80', 'C080', 'C2', 'E08080', 'EDA080', 'F0808080', 'F4908080',
+             'F5808080', 'F09F98', 'E228A1', '4100FF')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT ' + ','.join(f"CAST(X'{h}' AS TEXT)" for h in bad93))
+        api.ok(api.fetch(st), 3, st, 'Read malformed UTF-8')
+        for col, h in enumerate(bad93, 1):
+            buf93, len93 = C.create_string_buffer(b'unchanged', 32), L(777)
+            rc = api.get(st, col, -8, buf93, 32, C.byref(len93))
+            require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                    f'UTF-8 {h} expected 22018, got {rc} length {len93.value}')
+            require(buf93.value == b'unchanged' and len93.value == 777, 'UTF-8 error changed output')
+            api.ok(api.get(st, col, -2, buf93, 32, C.byref(len93)), 3, st, 'Retry UTF-8 as binary')
+            require(buf93.raw[:len93.value] == bytes.fromhex(h), f'Binary retry changed {h}')
+    with api.handle(3, dbc) as st:
+        valid93 = 'A\0\x7f\x80\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff'
+        api.exec(st, f"SELECT CAST(X'{valid93.encode().hex()}' AS TEXT)")
+        api.ok(api.fetch(st), 3, st, 'Read Unicode boundaries')
+        buf93, len93 = C.create_string_buffer(64), L()
+        api.ok(api.get(st, 1, -8, buf93, 64, C.byref(len93)), 3, st, 'Unicode boundaries')
+        require(buf93.raw[:len93.value] == valid93.encode('utf-16-le'), 'Wrong Unicode boundaries')
+    with api.handle(3, dbc) as st:
+        got93, status93, sizes93 = UL(), (U * 4)(), (L * 4)(777, 777, 777, 777)
+        data93 = C.create_string_buffer(b'Z' * 64, 64)
+        for attr, arg in ((27, 4), (25, status93), (26, C.byref(got93))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Unicode fetch attributes')
+        api.ok(api.bind(st, 1, -8, data93, 16, sizes93), 3, st, 'Bind Unicode batch')
+        api.exec(st, "SELECT 'A' UNION ALL SELECT CAST(X'EDA080' AS TEXT) UNION ALL SELECT NULL "
+                     "UNION ALL SELECT CAST(X'4100FF' AS TEXT) UNION ALL SELECT 'B'")
+        require(api.fetch(st) == 1 and got93.value == 4 and list(status93) == [0, 5, 0, 5],
+                f'Unicode batch {list(status93)}')
+        require(list(sizes93) == [2, 777, -1, 777] and data93.raw[16:32] == b'Z' * 16
+                and data93.raw[48:] == b'Z' * 16, 'Malformed UTF-8 changed row buffers')
+        for rec, slot in enumerate((2, 4), 1):
+            row = L()
+            require(field(3, st, rec, -1248, C.byref(row), 0, None) == 0 and row.value == slot,
+                    f'Unicode diagnostic {rec} row {row.value}')
+        require(api.fetch(st) == 0 and got93.value == 1 and data93.raw[:2] == b'B\0',
+                'Unicode fetch continuation')
+    print('PASS strict UTF-8 to Unicode, boundaries and row errors, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3728,7 +3767,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.92 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.93 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3736,11 +3775,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.92')
+                print('PASS alpha.93')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.92")
+                print("FAIL release check" if matrix or case else "FAIL alpha.93")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.92')
+    print('PASS alpha.93')
