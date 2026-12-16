@@ -6043,6 +6043,58 @@ valid_calendar_day(int year, int month, int day)
 
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
+static SQLRETURN
+checked_float(STMT *s, double number, int nonzero, int type, void *val, SQLLEN *lenp)
+{
+    if (!(number >= -DBL_MAX && number <= DBL_MAX) || (nonzero && number == 0))
+        goto overflow;
+    if (type == SQL_C_FLOAT) {
+        float narrow;
+        if (number > FLT_MAX || number < -FLT_MAX) goto overflow;
+        narrow = (float)number;
+        if (nonzero && narrow == 0) goto overflow;
+        memcpy(val, &narrow, sizeof(narrow));
+        *lenp = sizeof(narrow);
+    } else {
+        memcpy(val, &number, sizeof(number));
+        *lenp = sizeof(number);
+    }
+    return SQL_SUCCESS;
+overflow:
+    setstat(s, -1, "floating point value out of range", "22003");
+    return SQL_ERROR;
+}
+
+/* Match mapdeftype. SQLite stores both precisions as doubles. */
+static SQLRETURN
+floating_parameter(STMT *s, BINDPARM *p)
+{
+    int type = p->stype == SQL_REAL ? SQL_C_FLOAT : SQL_C_DOUBLE;
+    float single;
+    double result;
+    void *out = type == SQL_C_FLOAT ? (void *)&single : (void *)&result;
+    SQLLEN length;
+    SQLRETURN rc;
+
+    if (p->s3type == SQLITE_TEXT) {
+        rc = numeric_result(s, p->s3val, p->s3size, type, out, &length, 1);
+    } else {
+        double number;
+        if (p->s3type == SQLITE_INTEGER)
+            number = p->s3size == sizeof(int) ? p->s3ival : (double)p->s3lival;
+        else if (p->s3type == SQLITE_FLOAT)
+            number = p->s3dval;
+        else
+            return SQL_SUCCESS;
+        rc = checked_float(s, number, number != 0, type, out, &length);
+    }
+    if (rc != SQL_SUCCESS) return rc;
+    p->s3type = SQLITE_FLOAT;
+    p->s3size = sizeof(double);
+    p->s3dval = type == SQL_C_FLOAT ? (double)single : result;
+    return SQL_SUCCESS;
+}
+
 /* SQLite INTEGER is wider than several ODBC parameter types. Check the
  * declared SQL target before SQLite applies the destination affinity. */
 static SQLRETURN
@@ -6495,6 +6547,8 @@ setupparam(STMT *s, char *sql, int pnum)
     if (p->stype == SQL_BIT) return bit_parameter(s, p);
 #endif
     switch (p->stype) {
+    case SQL_REAL: case SQL_FLOAT: case SQL_DOUBLE:
+        return floating_parameter(s, p);
     case SQL_TINYINT: return integer_parameter(s, p, 8);
     case SQL_SMALLINT: return integer_parameter(s, p, 16);
     case SQL_INTEGER: return integer_parameter(s, p, 32);
@@ -16412,23 +16466,7 @@ floating_result(STMT *s, const char *src, const char *end, int type,
         return SQL_ERROR;
     }
     freep(&copy);
-    if (!(number >= -DBL_MAX && number <= DBL_MAX) || (nonzero && number == 0))
-        goto overflow;
-    if (type == SQL_C_FLOAT) {
-        float narrow;
-        if (number > FLT_MAX || number < -FLT_MAX) goto overflow;
-        narrow = (float)number;
-        if (nonzero && narrow == 0) goto overflow;
-        memcpy(val, &narrow, sizeof(narrow));
-        *lenp = sizeof(narrow);
-    } else {
-        memcpy(val, &number, sizeof(number));
-        *lenp = sizeof(number);
-    }
-    return SQL_SUCCESS;
-overflow:
-    setstat(s, -1, "floating point value out of range", "22003");
-    return SQL_ERROR;
+    return checked_float(s, number, nonzero, type, val, lenp);
 }
 
 /* For integer targets, accumulate decimal digits only after locating the shifted decimal point.

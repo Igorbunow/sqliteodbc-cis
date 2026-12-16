@@ -2638,6 +2638,80 @@ def cursor_state(api, dbc, dll, step):
             require(out87.value == f'integer:{expected}'.encode(), f'Integer storage {out87.value}')
         require(api.fetch(st) == 100, 'Unexpected integer insert')
     print('PASS signed integer parameter limits and storage, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE floats88(v)')
+        command = 'INSERT INTO floats88 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare floating targets')
+        stored88 = []
+        for target in (7, 6, 8):
+            precision88 = 7 if target == 7 else 15
+            for typ, value, state in ((8, C.c_double(float('nan')), '22003'),
+                                      (8, C.c_double(float('inf')), '22003'),
+                                      (7, C.c_float(float('-inf')), '22003'),
+                                      (8, C.c_double(1e40), '22003' if target == 7 else None),
+                                      (8, C.c_double(1e-50), '22003' if target == 7 else None),
+                                      (4, I(16777217), None), (7, C.c_float(0.25), None),
+                                      (1, b'2.5x', '22018'), (1, b'1\x00x', '22018'),
+                                      (1, b'1e9999', '22003'), (1, b'1e-9999', '22003'),
+                                      (1, b'1e40', '22003' if target == 7 else None),
+                                      (1, b'16777217', None), (-8, '1.25e1'.encode('utf-16-le'), None)):
+                buf = C.create_string_buffer(value) if isinstance(value, bytes) else value
+                size = L(len(value) if isinstance(value, bytes) else C.sizeof(buf))
+                api.ok(api.param(st, 1, 1, typ, target, precision88, 0, C.byref(buf),
+                                 C.sizeof(buf), C.byref(size)), 3, st, 'Bind floating target')
+                rc = execute72(st)
+                if state:
+                    require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                            f'Floating target {target} {value!r} expected {state}, got {rc}')
+                    location(st, 1, 1)
+                else:
+                    api.ok(rc, 3, st, 'Write floating parameter')
+                    n88 = 12.5 if typ == -8 else float(value) if typ == 1 else value.value
+                    stored88.append(C.c_float(n88).value if target == 7 else n88)
+        marker88, size88 = I(), L(-2)
+        api.ok(api.param(st, 1, 1, 1, 7, 7, 0, C.byref(marker88), 4, C.byref(size88)),
+               3, st, 'Deferred REAL')
+        for last88 in (b'40', b'2'):
+            require(execute72(st) == 99 and request74(st, C.byref(token)) == 99, 'REAL token')
+            api.ok(send74(st, b'1e', 2), 3, st, 'REAL prefix')
+            api.ok(send74(st, last88, len(last88)), 3, st, 'REAL exponent')
+            rc = request74(st, C.byref(token))
+            if last88 == b'40':
+                require(rc == -1 and any(d[0] == '22003' for d in api.diagnostics(3, st)),
+                        'Deferred REAL overflow')
+                location(st, 1, 1)
+            else:
+                api.ok(rc, 3, st, 'Retry REAL')
+                stored88.append(100)
+        size88.value = -1
+        api.ok(execute72(st), 3, st, 'NULL REAL')
+        stored88.append(None)
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO floats88 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare REAL array')
+        values88, lengths88 = (C.c_double * 3)(1.25, 1e40, 7), (L * 3)(8, 8, 8)
+        processed88, statuses88 = UL(), (U * 3)()
+        for attr, arg in ((SIZE, 3), (STATUS, statuses88), (PROCESSED, C.byref(processed88))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'REAL array attribute')
+        api.ok(api.param(st, 1, 1, 8, 7, 7, 0, values88, 8, lengths88), 3, st, 'REAL sets')
+        require(execute72(st) == -1 and processed88.value == 2 and list(statuses88) == [0, 5, 7]
+                and any(d[0] == '22003' for d in api.diagnostics(3, st)), 'REAL overflow')
+        location(st, 2, 1)
+        stored88.append(1.25)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT typeof(v),v FROM floats88 ORDER BY rowid')
+        for expected in stored88:
+            api.ok(api.fetch(st), 3, st, 'Read floating parameter')
+            kind88, num88, len88 = C.create_string_buffer(16), C.c_double(), L()
+            api.ok(api.get(st, 1, 1, kind88, 16, C.byref(len88)), 3, st, 'Storage class')
+            api.ok(api.get(st, 2, 8, C.byref(num88), 8, C.byref(len88)), 3, st, 'Stored number')
+            if expected is None:
+                require(kind88.value == b'null' and len88.value == -1, 'Missing REAL NULL')
+            else:
+                require(kind88.value == b'real' and num88.value == expected,
+                        f'Floating storage {kind88.value} {num88.value}, expected {expected}')
+        require(api.fetch(st) == 100, 'Unexpected floating insert')
+    print('PASS REAL FLOAT DOUBLE parameters, precision and deferred retry, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3383,7 +3457,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.87 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.88 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3391,11 +3465,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.87')
+                print('PASS alpha.88')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.87")
+                print("FAIL release check" if matrix or case else "FAIL alpha.88")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.87')
+    print('PASS alpha.88')

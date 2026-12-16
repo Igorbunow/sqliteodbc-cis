@@ -915,3 +915,12 @@ integer in range. Loss of digits returns 22001 and malformed input returns
 22018. Accepted values reach SQLite as integers before column affinity.
 This applies to parameter arrays and deferred inputs. It does not change
 the meaning of INTEGER in SQLite table declarations.
+
+## Alpha.88 Floating point parameters
+
+Explicit SQL_REAL parameters use single precision. SQL_FLOAT and SQL_DOUBLE
+use double precision. Numeric and character inputs reach SQLite as floating
+point values before column affinity. Malformed numeric text returns 22018.
+Nonfinite numeric inputs, overflow and nonzero values that round to zero
+return 22003. NULL remains NULL. The checks include arrays and deferred
+input. SQLite REAL column declarations are unchanged.
