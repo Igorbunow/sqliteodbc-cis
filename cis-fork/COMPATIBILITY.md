@@ -1417,3 +1417,13 @@ NUL or unsupported negative lengths with HY090 (ODBC 3). Malformed Unicode
 returns 22018. Absent catalog filters remain optional. Explicit lengths
 count SQLWCHAR units. SQL_NTS ends at the first NUL. Procedure metadata
 still returns empty result sets for valid input.
+
+### Alpha.142 Explicit SQL_C_GUID result conversion
+
+When the ODBC headers provide SQL_C_GUID, SQLGetData and SQLBindCol
+accept 36 ASCII characters in 8-4-4-4-12 hexadecimal form, in either
+case. The first three SQLGUID fields are native integers. The final
+eight bytes keep display order. NULL uses SQL_NULL_DATA. Invalid text,
+including braces, padding or embedded NUL, yields 22018.
+This driver extension does not change SQL_C_DEFAULT or SQL type metadata.
+It does not define a binary BLOB layout or GUID input parameters.

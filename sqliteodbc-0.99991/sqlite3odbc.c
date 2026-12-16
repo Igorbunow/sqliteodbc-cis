@@ -18304,6 +18304,42 @@ overflow:
     return SQL_ERROR;
 }
 
+#ifdef SQL_C_GUID
+/* Decode text fields into native integers. The last eight bytes retain
+ * display order. Copy only after validation, including for packed rows. */
+static int
+guid_result(const char *text, int bytes, void *out)
+{
+    SQLGUID value;
+    unsigned char octets[16];
+    int i, offset = 0;
+
+    if ((bytes ? (size_t)bytes : strlen(text)) != 36) return 0;
+    for (i = 0; i < 16; ++i) {
+        int j, byte = 0;
+        if (i == 4 || i == 6 || i == 8 || i == 10) {
+            if (text[offset++] != '-') return 0;
+        }
+        for (j = 0; j < 2; ++j) {
+            unsigned char c = text[offset++];
+            byte *= 16;
+            if (c >= '0' && c <= '9') byte += c - '0';
+            else if (c >= 'a' && c <= 'f') byte += c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') byte += c - 'A' + 10;
+            else return 0;
+        }
+        octets[i] = (unsigned char)byte;
+    }
+    value.Data1 = ((SQLUINTEGER)octets[0] << 24) | (octets[1] << 16) |
+                  (octets[2] << 8) | octets[3];
+    value.Data2 = (octets[4] << 8) | octets[5];
+    value.Data3 = (octets[6] << 8) | octets[7];
+    memcpy(value.Data4, octets + 8, 8);
+    memcpy(out, &value, sizeof(value));
+    return 1;
+}
+#endif
+
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
  * friends and SQLGetData().
@@ -18368,6 +18404,10 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
     if (*data == NULL) {
 	*lenp = SQL_NULL_DATA;
 	switch (type) {
+#ifdef SQL_C_GUID
+        case SQL_C_GUID:
+            break;
+#endif
 	case SQL_C_UTINYINT:
 	case SQL_C_TINYINT:
 	case SQL_C_STINYINT:
@@ -18434,6 +18474,15 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	}
     } else {
         switch (type) {
+#ifdef SQL_C_GUID
+        case SQL_C_GUID:
+            if (!guid_result(*data, s->cellbytes ? s->cellbytes[data - s->rows] : 0, val)) {
+                setstat(s, -1, "invalid GUID text", "22018");
+                return SQL_ERROR;
+            }
+            *lenp = sizeof(SQLGUID);
+            break;
+#endif
 #ifdef SQL_BIT
         case SQL_C_BIT:
 #endif
@@ -18852,6 +18901,11 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     /* DEFAULT is intentionally resolved when accessing a row, because
      * SQLBindCol may precede SQLPrepare or survive a new result set. */
     switch (type) {
+#ifdef SQL_C_GUID
+    case SQL_C_GUID:
+        sz = sizeof(SQLGUID);
+        break;
+#endif
     case SQL_C_DEFAULT:
         break;
     case SQL_C_LONG:

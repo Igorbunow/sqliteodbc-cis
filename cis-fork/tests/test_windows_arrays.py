@@ -4143,6 +4143,55 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def guid_reads(api, dbc, step, dll=None):
+    direct = dll is not None
+    from uuid import UUID
+
+    text = 'f0112233-4455-6677-8899-aAbBcCdDeEfF'
+    expected = UUID(text).bytes_le
+    buf = C.create_string_buffer(18)
+    target = C.byref(buf, 1)
+    length = L()
+    for bound in (False, True):
+        with api.handle(3, dbc) as st:
+            if bound:
+                api.ok(api.bind(st, 1, -11, target, 16, C.byref(length)), 3, st, 'Bind GUID')
+            api.exec(st, f"SELECT '{text}' UNION ALL SELECT NULL")
+            for row in range(2):
+                C.memset(buf, 0x7e, 18)
+                api.ok(api.fetch(st), 3, st, 'Fetch GUID')
+                if not bound:
+                    api.ok(api.get(st, 1, -11, target, 16, C.byref(length)), 3, st, 'Get GUID')
+                require(length.value == (-1 if row else 16), 'GUID length or NULL')
+                require(buf.raw[::17] == b'~~', 'GUID buffer boundary')
+                if not row:
+                    require(buf.raw[1:17] == expected, 'GUID field byte order')
+    if direct:
+        for expr in ("'bad'", f"'{text[:-1]}g'", f"'{text.replace('-', ':')}'",
+                     f"'{text}' || char(0) || 'x'", f"'{{{text}}}'"):
+            with api.handle(3, dbc) as st:
+                api.exec(st, 'SELECT ' + expr)
+                api.ok(api.fetch(st), 3, st, 'Fetch invalid GUID')
+                C.memset(buf, 0x7e, 18)
+                rc = api.get(st, 1, -11, target, 0, C.byref(length))
+                require(rc == -1 and any(r[0] == '22018' for r in api.diagnostics(3, st)),
+                        'Expected invalid GUID diagnostic')
+                require(buf.raw == b'~' * 18, 'Invalid GUID changed target')
+        setter = dll.SQLSetStmtAttrW
+        setter.argtypes, setter.restype = [P, I, P, I], S
+        with api.handle(3, dbc) as st:
+            values = C.create_string_buffer(50)
+            indicators = (L * 3)()
+            api.ok(setter(st, 27, P(3), 0), 3, st, 'GUID row array size')
+            api.ok(api.bind(st, 1, -11, C.byref(values, 1), 0, indicators), 3, st, 'GUID array')
+            api.exec(st, f"SELECT '{text}' UNION ALL SELECT NULL UNION ALL SELECT '{UUID(int=1)}'")
+            api.ok(api.fetch(st), 3, st, 'GUID array fetch')
+            require(list(indicators) == [16, -1, 16], 'GUID array lengths')
+            require(values.raw[1:17] == expected and values.raw[33:49] == UUID(int=1).bytes_le,
+                    'GUID array stride')
+    print('PASS SQL_C_GUID text, byte order and NULL', 'DLL' if direct else 'DM', step)
+
+
 def wide_name_checks(api, dbc, dll):
     filters = {'Tables': 4, 'Columns': 4, 'PrimaryKeys': 3, 'ForeignKeys': 6,
                'Statistics': 3, 'SpecialColumns': 3, 'TablePrivileges': 3,
@@ -4262,6 +4311,7 @@ def direct_rows(path):
                     wide_sql_checks(api, dbc, dll, 0)
                     wide_name_checks(api, dbc, dll)
                 shared_rows(api, dbc, dll, False)
+                guid_reads(api, dbc, 0, dll)
                 cursor_state(api, dbc, dll, 0)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
@@ -4271,6 +4321,7 @@ def direct_rows(path):
             try:
                 if sys.platform == "win32":
                     wide_sql_checks(api, dbc, dll, 1)
+                guid_reads(api, dbc, 1, dll)
                 cursor_state(api, dbc, dll, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
@@ -5291,13 +5342,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.141 — сохранить второй файл')
+                   True, 'Alpha.142 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.141 — отменить замену')
+                   False, 'Alpha.142 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5313,6 +5364,7 @@ def checks(reg, key, api, dbc, name):
         reg.SetValueEx(key, "OEMCP", 0, reg.REG_SZ, str(legacy))
         api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "Connect")
         try:
+            guid_reads(api, dbc, step)
             embedded_reads(api, dbc, step, legacy)
             if not legacy:
                 embedded_reads(api, dbc, step, legacy, odd=True)
@@ -5425,7 +5477,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.141 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.142 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5433,11 +5485,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.141')
+                print('PASS alpha.142')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.141")
+                print("FAIL release check" if matrix or case else "FAIL alpha.142")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.141')
+    print('PASS alpha.142')

@@ -2222,8 +2222,25 @@ detach cases exited with code zero. Implicit shared ARD release remains open.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T182048.656537Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T182048.946542Z.log
 
-## Alpha.141 Wide metadata and cursor names (Windows x64, pending)
+## Alpha.141 Wide metadata and cursor names (Windows x64, passed)
 
 Run --explicit-detach. Expect 114 direct diagnostic checks across 38 input
 positions, then successful SQLTablesW and SQLColumnsW on the same statement
 using an explicit UTF-16 prefix and SQL_NTS.
+
+Windows x64 passed on 56572f7. The arrays log contains 282 PASS lines,
+including 114 name checks and subsequent metadata reuse. All three
+explicit detach cases exited with code zero. Implicit release remains open.
+
+142948a1de7b39e47bb9b2e393b452a984042c5f441d029f49d03c10f4855a2b  arrays-20261216T184359.824364Z.log
+00f3f1aa90b66c4cabd48f16e12312b9ceab79ab16e5a86d220abf95ab0fd9a4  check-20261216-214359-360.log
+a27f7eae159e47ad32c2b0d7256a4f9ecd4f79b88c784666644b143c923e2cf2  install-20261216-214349-744.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T184400.595542Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T184400.888693Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T184401.172638Z.log
+
+## Alpha.142 SQL_C_GUID result conversion (Windows x64, pending)
+
+Run --explicit-detach. Verify SQLGetData and SQLBindCol through the DLL
+and Driver Manager, both StepAPI modes, NULL and native GUID layout.
+Direct cases include invalid text, unaligned output and row arrays.
