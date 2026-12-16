@@ -32,6 +32,7 @@
 #include "sqlite3odbc.h"
 #include <limits.h>
 #include <float.h>
+#include <math.h>
 #include <locale.h>
 #include <ctype.h>
 
@@ -133,6 +134,7 @@ static struct dl_sqlite3_funcs {
     void (*result_error)(sqlite3_context *p0, const char *p1, int p2);
     void (*result_int)(sqlite3_context *p0, int p1);
     void (*result_int64)(sqlite3_context *, sqlite_int64);
+    void (*result_double)(sqlite3_context *, double);
     void (*result_text)(sqlite3_context *, const char *, int, void (*)(void *));
     void (*result_null)(sqlite3_context *p0);
     int (*step)(sqlite3_stmt *p0);
@@ -146,6 +148,8 @@ static struct dl_sqlite3_funcs {
     const void * (*value_blob)(sqlite3_value *p0);
     int (*value_bytes)(sqlite3_value *p0);
     sqlite_int64 (*value_int64)(sqlite3_value *);
+    double (*value_double)(sqlite3_value *);
+    int (*value_numeric_type)(sqlite3_value *);
     const unsigned char * (*value_text)(sqlite3_value *p0);
     int (*value_type)(sqlite3_value *p0);
 } dls_funcs;
@@ -204,6 +208,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_result_error	      dls_funcs.result_error
 #define sqlite3_result_int	      dls_funcs.result_int
 #define sqlite3_result_int64          dls_funcs.result_int64
+#define sqlite3_result_double         dls_funcs.result_double
 #define sqlite3_result_text           dls_funcs.result_text
 #define sqlite3_result_null	      dls_funcs.result_null
 #define sqlite3_step		      dls_funcs.step
@@ -214,6 +219,8 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_value_blob	      dls_funcs.value_blob
 #define sqlite3_value_bytes	      dls_funcs.value_bytes
 #define sqlite3_value_int64           dls_funcs.value_int64
+#define sqlite3_value_double          dls_funcs.value_double
+#define sqlite3_value_numeric_type    dls_funcs.value_numeric_type
 #define sqlite3_value_text	      dls_funcs.value_text
 #define sqlite3_value_type	      dls_funcs.value_type
 
@@ -3245,6 +3252,8 @@ errout:
                                 { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
                                 { "CONCAT", "cis_cat" },
                                 { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
+                                { "MOD", "cis_m" }, { "COT", "cis_c" },
+                                { "ATAN2", "cis_at2" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
                                 { "SUBSTRING", "substr" },
                                 { "CHAR_LENGTH", "length" },
@@ -4634,6 +4643,59 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
     }
 }
 
+enum numeric_op { NUM_MOD, NUM_ATAN2, NUM_COT };
+
+static void
+odbc_numeric(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    enum numeric_op op = *(enum numeric_op *)sqlite3_user_data(ctx);
+    int i;
+
+    for (i = 0; i < argc; ++i) {
+        int type = sqlite3_value_numeric_type(args[i]);
+        if (type != SQLITE_INTEGER && type != SQLITE_FLOAT) {
+            sqlite3_result_null(ctx);
+            return;
+        }
+    }
+    if (op == NUM_MOD) {
+        sqlite_int64 a = sqlite3_value_int64(args[0]);
+        sqlite_int64 b = sqlite3_value_int64(args[1]);
+
+        /* Avoid signed division overflow for INT64_MIN and -1. */
+        if (!b) sqlite3_result_null(ctx);
+        else sqlite3_result_int64(ctx, b == -1 ? 0 : a % b);
+    } else if (op == NUM_ATAN2) {
+        /* ODBC passes x first. The C library takes y first. */
+        sqlite3_result_double(ctx, atan2(sqlite3_value_double(args[1]),
+                                         sqlite3_value_double(args[0])));
+    } else {
+        double tangent = tan(sqlite3_value_double(args[0]));
+        if (tangent == 0.0) sqlite3_result_null(ctx);
+        else sqlite3_result_double(ctx, 1.0 / tangent);
+    }
+}
+
+static int
+register_odbc_numeric(sqlite3 *db)
+{
+    static struct {
+        const char *name;
+        int argc;
+        enum numeric_op op;
+    } funcs[] = {
+        { "cis_m", 2, NUM_MOD }, { "cis_at2", 2, NUM_ATAN2 }, { "cis_c", 1, NUM_COT }
+    };
+    int i, rc;
+
+    for (i = 0; i < (int)array_size(funcs); ++i) {
+        rc = sqlite3_create_function(db, funcs[i].name, funcs[i].argc,
+                                     SQLITE_UTF8, &funcs[i].op, odbc_numeric, 0, 0);
+        if (rc != SQLITE_OK) return rc;
+    }
+    return SQLITE_OK;
+}
+
 static int
 register_odbc_strings(sqlite3 *db)
 {
@@ -5132,8 +5194,9 @@ connfail:
     }
 #endif
     rc = register_odbc_strings(d->sqlite);
+    if (rc == SQLITE_OK) rc = register_odbc_numeric(d->sqlite);
     if (rc != SQLITE_OK) {
-        setstatd(d, rc, "cannot register ODBC string functions", (*d->ov3) ? "HY000" : "S1000");
+        setstatd(d, rc, "cannot register ODBC scalar functions", (*d->ov3) ? "HY000" : "S1000");
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
         return SQL_ERROR;
@@ -14085,7 +14148,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_NUMERIC_FUNCTIONS:
-        *((SQLUINTEGER *) val) = SQL_FN_NUM_ABS;
+        *((SQLUINTEGER *) val) = SQL_FN_NUM_ABS | SQL_FN_NUM_MOD |
+            SQL_FN_NUM_ATAN2 | SQL_FN_NUM_COT;
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
         if (sqlite3_compileoption_used("ENABLE_MATH_FUNCTIONS")) {
             *((SQLUINTEGER *) val) |= SQL_FN_NUM_ACOS | SQL_FN_NUM_ASIN |
@@ -24946,6 +25010,7 @@ static struct {
     DLS_ENT(result_error, dls_void),
     DLS_ENT(result_int, dls_void),
     DLS_ENT(result_int64, dls_void),
+    DLS_ENT(result_double, dls_void),
     DLS_ENT(result_text, dls_void),
     DLS_ENT(result_null, dls_void),
     DLS_ENT(step, dls_error),
@@ -24960,6 +25025,8 @@ static struct {
     DLS_ENT(value_blob, dls_null),
     DLS_ENT(value_bytes, dls_0),
     DLS_ENT(value_int64, dls_0LL),
+    DLS_ENT(value_double, dls_00),
+    DLS_ENT(value_numeric_type, dls_snull),
     DLS_ENT(value_text, dls_empty),
     DLS_ENT(value_type, dls_snull),
     DLS_END

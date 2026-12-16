@@ -93,6 +93,8 @@ int main(void) {
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {fn ATAN2(?,?)}, atan2(?,?)","SELECT  cis_at2(?,?), atan2(?,?)");
+    translate(&d,"SELECT {fn MOD(?,?)}, {fn COT(?)}","SELECT  cis_m(?,?),  cis_c(?)");
     translate(&d,"SELECT {fn LOG({fn EXP(?)})}, log(100)","SELECT  ln( EXP(?)), log(100)");
     translate(&d,"SELECT {fn LOG10(100)}","SELECT  LOG10(100)");
     translate(&d,"SELECT {fn REPEAT({fn SPACE(?)},?)}","SELECT  cis_rep( cis_sp(?),?)");

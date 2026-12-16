@@ -1214,3 +1214,11 @@ SQL_NUMERIC_FUNCTIONS reports ABS plus ACOS, ASIN, ATAN, CEILING, COS,
 EXP, FLOOR, LOG, SIGN, SIN, SQRT, TAN, PI, DEGREES, LOG10, POWER and RADIANS
 when linked SQLite reports ENABLE_MATH_FUNCTIONS. Dynamic loading and
 builds without that capability report only ABS.
+
+## Alpha.126 Additional numeric functions
+
+ODBC MOD uses signed 64-bit integer remainder. ATAN2 takes x then y and
+returns radians. COT takes radians. MOD by zero, COT(0), NULL inputs and
+nonnumeric arguments return NULL. Native SQLite function calls are unchanged.
+These three functions use connection-local helpers and are advertised even
+without ENABLE_MATH_FUNCTIONS, bringing the bundled numeric mask to 0x3dffff.
