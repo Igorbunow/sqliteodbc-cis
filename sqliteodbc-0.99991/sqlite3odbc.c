@@ -572,7 +572,7 @@ static int strcasecmp_(const char *a, const char *b)
     ((DBC *) (hdbc))->diag_consumed = 0;                           \
 } while (0)
 
-#define HSTMT_API_LOCK(hstmt) do {                                  \
+#define HSTMT_TRANSFER_LOCK(hstmt) do {                                  \
     HSTMT_LOCK(hstmt);                                              \
     if ((hstmt) == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;        \
     ((STMT *) (hstmt))->logmsg[0] = 0;                              \
@@ -584,6 +584,15 @@ static int strcasecmp_(const char *a, const char *b)
         xfree(((STMT *) (hstmt))->saved_diag);                      \
         ((STMT *) (hstmt))->saved_diag = NULL;                      \
         ((STMT *) (hstmt))->saved_capacity = 0;                     \
+    }                                                               \
+} while (0)
+
+#define HSTMT_API_LOCK(hstmt) do {                                  \
+    HSTMT_TRANSFER_LOCK(hstmt);                                     \
+    if (((STMT *)(hstmt))->transfer && row_transfer_busy((STMT *)(hstmt))) { \
+        setstat((STMT *)(hstmt), -1, "column transfer in progress", "HY010"); \
+        HSTMT_UNLOCK(hstmt);                                        \
+        return SQL_ERROR;                                           \
     }                                                               \
 } while (0)
 
@@ -2264,6 +2273,27 @@ enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED };
 #define op_load(s) __atomic_load_n(&(s)->operation, __ATOMIC_SEQ_CST)
 #endif
 
+static void
+release_row_transfer(STMT *s)
+{
+    ROWTRANSFER *t = s->transfer;
+    int i;
+    if (!t) return;
+    for (i = 0; i < t->count; ++i) freep(&t->inputs[i].data.parbuf);
+    freep(&s->transfer);
+    op_swap(s, OP_IDLE);
+}
+
+/* SQLCancel only changes the atomic state. Reclaim buffers under the lock. */
+static int
+row_transfer_busy(STMT *s)
+{
+    if (s->transfer && op_load(s) == OP_ABORTED) release_row_transfer(s);
+    return s->transfer != NULL;
+}
+
+static SQLRETURN column_data(STMT *s, SQLPOINTER *token);
+static SQLRETURN column_chunk(STMT *s, SQLPOINTER data, SQLLEN len);
 /* Both timeout settings use the same elapsed-time clock. */
 static sqlite3_int64
 elapsed_clock_ms(void)
@@ -5966,7 +5996,12 @@ SQLPutData(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_TRANSFER_LOCK(stmt);
+    if (row_transfer_busy((STMT *)stmt)) {
+        ret = column_chunk((STMT *)stmt, data, len);
+        HSTMT_UNLOCK(stmt);
+        return ret;
+    }
     ret = drvputdata(stmt, data, len);
     if (SQL_SUCCEEDED(ret)) ((STMT *) stmt)->put_seen = 1;
     HSTMT_UNLOCK(stmt);
@@ -6399,6 +6434,7 @@ desc_busy(CISDESC *d)
     int i;
     if (!d || !d->user) return 0;
     for (p = d->dbc->stmt; p; p = p->next) {
+        if (p->active[0] == d && row_transfer_busy(p)) return 1;
         if (p->active[1] != d) continue;
         for (i = 0; i < p->nbindparms; ++i)
             if (p->bindparms[i].need) return 1;
@@ -6635,7 +6671,12 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
     SQLRETURN ret;
     BINDPARM *p;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_TRANSFER_LOCK(stmt);
+    if (row_transfer_busy((STMT *)stmt)) {
+        ret = column_data((STMT *)stmt, pind);
+        HSTMT_UNLOCK(stmt);
+        return ret;
+    }
     if (op_load((STMT *) stmt) != OP_NEED_DATA) {
         setstat((STMT *) stmt, -1, "data request no longer active", "HY010");
         HSTMT_UNLOCK(stmt);
@@ -7095,6 +7136,10 @@ desc_apply(CISDESC *d, CISDESC *candidate, int header)
     int role;
     SQLRETURN rc = SQL_SUCCESS;
     if (!d->owner) return rc;
+    for (s = d->dbc->stmt; s; s = s->next) {
+        if (s->active[0] == d && row_transfer_busy(s))
+            return desc_error(candidate ? candidate : d, "HY010", "column transfer in progress");
+    }
     for (role = 0; role < 2 && rc == SQL_SUCCESS; ++role) {
         for (s = d->dbc->stmt; s; s = s->next) {
             /* A NULL candidate restores each automatic descriptor on free. */
@@ -11738,6 +11783,36 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		(*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+    if (*lp == SQL_DATA_AT_EXEC || *lp <= SQL_LEN_DATA_AT_EXEC_OFFSET) {
+        ROWTRANSFER *t = s->transfer;
+        ROWINPUT *in;
+        BINDPARM *p;
+        if (!t) {
+            size_t bytes;
+            if ((size_t)s->ncols > (INT_MAX - sizeof(*t)) / sizeof(ROWINPUT)) return nomem(s);
+            bytes = sizeof(*t) + s->ncols * sizeof(ROWINPUT);
+            t = xmalloc(bytes);
+            if (!t) return nomem(s);
+            memset(t, 0, bytes);
+            t->count = s->ncols;
+            t->offset = s->bind_offs ? *s->bind_offs : 0;
+            s->transfer = t;
+        }
+        in = t->inputs + i;
+        p = &in->data;
+        if (!p->lenp) {
+            in->declared = *lp;
+            p->lenp = &in->declared;
+            p->type = type;
+            p->param0 = dp;
+            t->col = i;
+            t->requested = t->supplied = 0;
+            return SQL_NEED_DATA;
+        }
+        input = p->len;
+        dp = p->parbuf;
+        width = p->len;
+    }
     if (*lp == SQL_NULL_DATA) {
 	rc = sqlite3_bind_null(stmt, si);
 	if (d->trace) {
@@ -11745,10 +11820,6 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	    fflush(d->trace);
 	}
         goto bound;
-    }
-    if (*lp == SQL_DATA_AT_EXEC || *lp <= SQL_LEN_DATA_AT_EXEC_OFFSET) {
-        setstat(s, -1, "deferred column writes are unsupported", "HYC00");
-        return SQL_ERROR;
     }
     if (fixed && *lp < 0) {
         setstat(s, -1, "invalid fixed column indicator", "HY090");
@@ -12394,7 +12465,9 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
     if (op != SQL_DELETE) {
         for (i = 0; i < s->ncols; ++i) {
             if (!columns[i]) continue;
-            if (setposbind(s, stmt, i, k++, slot) != SQL_SUCCESS) {
+            SQLRETURN result = setposbind(s, stmt, i, k++, slot);
+            if (result == SQL_NEED_DATA) return result;
+            if (result != SQL_SUCCESS) {
                 s->diag_column = i + 1;
                 return SQL_ERROR;
             }
@@ -12467,6 +12540,18 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
     int bound = s->bkmrk == SQL_UB_VARIABLE &&
                 s->active[0]->bookmark.type == SQL_C_VARBOOKMARK && s->active[0]->bookmark.valp;
 
+    if (s->transfer) {
+        first = s->transfer->slot;
+        end = s->transfer->end;
+        ok = s->transfer->ok;
+        columns = xmalloc(s->ncols);
+        if (!columns) {
+            release_row_transfer(s);
+            return nomem(s);
+        }
+        memset(columns, 0, s->ncols);
+        goto resume_write;
+    }
     if (desc_busy(s->active[0])) {
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
@@ -12570,6 +12655,7 @@ badrow:
     if (row) {
         end = first + 1;
     }
+resume_write:
     for (slot = first; slot < end; ++slot) {
         SQLRETURN ret;
         sqlite_int64 key = 0;
@@ -12658,6 +12744,21 @@ badrow:
                 }
             }
             ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL, columns);
+            if (ret == SQL_NEED_DATA) {
+                ROWTRANSFER *t = s->transfer;
+                t->op = op;
+                t->bulk = bulk;
+                t->row = row;
+                t->slot = slot;
+                t->end = end;
+                t->ok = ok;
+                s->changed_rows = ok;
+                if (s->row_count) *s->row_count = ok;
+                sqlite3_finalize(stmt);
+                freep(&columns);
+                op_swap(s, OP_NEED_DATA);
+                return SQL_NEED_DATA;
+            }
             if (ret == SQL_ERROR) {
                 s->diag_row = (SQLLEN) slot + 1;
                 /* SQLite constraints may span several projected columns. */
@@ -12666,6 +12767,11 @@ badrow:
             }
             if (op == SQL_DELETE && SQL_SUCCEEDED(ret)) snapshot_delete(s, index);
             sqlite3_reset(stmt);
+            if (s->transfer) {
+                sqlite3_finalize(stmt);
+                stmt = NULL;
+                release_row_transfer(s);
+            }
             row_result(s, slot, ret == SQL_ERROR ? SQL_ROW_ERROR :
                        op == SQL_ADD ? SQL_ROW_ADDED :
                        op == SQL_UPDATE ? SQL_ROW_UPDATED : SQL_ROW_DELETED);
@@ -12682,6 +12788,7 @@ badrow:
         }
     }
     if (stmt) sqlite3_finalize(stmt);
+    release_row_transfer(s);
     freep(&columns);
     if (!reading) s->changed_rows = ok;
     if (s->row_count) {
@@ -12689,6 +12796,90 @@ badrow:
     }
     return errors && !ok ? SQL_ERROR :
            errors || warnings ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+}
+
+static SQLRETURN
+column_failure(STMT *s, char *state, char *message)
+{
+    ROWTRANSFER *t = s->transfer;
+    if (state) setstat(s, -1, "%s", state, message);
+    s->diag_row = (SQLLEN)t->slot + 1;
+    s->diag_column = t->col + 1;
+    if (!t->bulk && s->legacy_fetch) swap_rowset(s);
+    row_result(s, t->slot, SQL_ROW_ERROR);
+    if (!t->bulk && s->legacy_fetch) swap_rowset(s);
+    release_row_transfer(s);
+    return SQL_ERROR;
+}
+
+static SQLRETURN
+column_chunk(STMT *s, SQLPOINTER data, SQLLEN len)
+{
+    ROWTRANSFER *t = s->transfer;
+    BINDPARM *p = &t->inputs[t->col].data;
+    int size = cis_ctype_size(p->type);
+
+    if (!t->requested) {
+        setstat(s, -1, "no active column token", "HY010");
+        return SQL_ERROR;
+    }
+    if (t->supplied && (p->len == SQL_NULL_DATA || len == SQL_NULL_DATA))
+        return column_failure(s, "HY020", "cannot concatenate NULL column data");
+    if (len == SQL_NULL_DATA) {
+        p->len = SQL_NULL_DATA;
+    } else if (size) {
+        if (t->supplied) return column_failure(s, "HY019", "fixed column already supplied");
+        if (!data) return column_failure(s, "HY009", "missing fixed column data");
+        if (len < 0 && len != SQL_NTS)
+            return column_failure(s, "HY090", "invalid fixed column length");
+        p->parbuf = xmalloc(size);
+        if (!p->parbuf) return column_failure(s, "HY001", "out of memory");
+        memcpy(p->parbuf, data, size);
+        p->len = size;
+    } else {
+        if (!p->parbuf) {
+            p->param = p->parbuf = xmalloc(2);
+            if (!p->parbuf) return column_failure(s, "HY001", "out of memory");
+            memset(p->parbuf, 0, 2);
+        }
+        if (append_parameter_chunk(s, p, data, len) != SQL_SUCCESS)
+            return column_failure(s, NULL, NULL);
+    }
+    t->supplied = 1;
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
+column_data(STMT *s, SQLPOINTER *token)
+{
+    ROWTRANSFER *t = s->transfer;
+    BINDPARM *p = &t->inputs[t->col].data;
+    SQLRETURN rc;
+    int legacy = !t->bulk && s->legacy_fetch;
+
+    if (t->requested) {
+        if (!t->supplied) {
+            setstat(s, -1, "column data required", "HY010");
+            return SQL_ERROR;
+        }
+        if (p->len != SQL_NULL_DATA && !cis_ctype_size(p->type)) {
+            if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
+                p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp)
+                return column_failure(s, "22026", "short column data");
+            p->len = p->offs;
+        }
+        if (t->offset != (s->bind_offs ? *s->bind_offs : 0))
+            return column_failure(s, "HY010", "binding offset changed during transfer");
+        if (legacy) swap_rowset(s);
+        rc = row_operation(s, t->op, t->bulk, t->row);
+        if (legacy) swap_rowset(s);
+        if (rc != SQL_NEED_DATA) return rc;
+        t = s->transfer;
+        p = &t->inputs[t->col].data;
+    }
+    if (token) *token = p->param0;
+    t->requested = 1;
+    return SQL_NEED_DATA;
 }
 
 SQLRETURN SQL_API
@@ -15517,9 +15708,14 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
-    HSTMT_API_LOCK(stmt);
+    HSTMT_TRANSFER_LOCK(stmt);
     s = (STMT *) stmt;
     dbc = s->dbc;
+    if (row_transfer_busy(s) && opt != SQL_DROP && opt != SQL_CLOSE) {
+        setstat(s, -1, "column transfer in progress", "HY010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     switch (opt) {
     case SQL_RESET_PARAMS:
         ret = desc_replace(s->active[1], s->active[1], 0, 0, NULL);
@@ -15948,6 +16144,7 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+    release_row_transfer(s);
     while (s->dynamic_count > 0) {
         --s->dynamic_count;
         freep(&s->dynamic_params[s->dynamic_count].s3val);

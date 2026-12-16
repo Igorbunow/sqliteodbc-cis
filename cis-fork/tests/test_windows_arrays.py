@@ -2213,12 +2213,11 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.fetch(st), 3, st, 'Fetch first input')
         v, size = I(99), L()
         api.ok(api.bind(st, 2, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Fixed update')
-        for indicator, state in ((-2, 'HYC00'), (-104, 'HYC00'), (-7, 'HY090')):
-            size.value = indicator
-            rc = position(st, 1, 2, 0)
-            require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
-                    f'Expected {state} for indicator {indicator}, got {rc}')
-            location(st, 1, 2)
+        size.value = -7
+        rc = position(st, 1, 2, 0)
+        require(rc == -1 and any(d[0] == 'HY090' for d in api.diagnostics(3, st)),
+                f'Expected HY090 for invalid fixed indicator, got {rc}')
+        location(st, 1, 2)
         api.ok(api.fetch(st), 3, st, 'Next fixed row')
         v.value = 33
         api.ok(api.bind(st, 2, 4, C.byref(v), 4, None), 3, st, 'Rebind without indicator')
@@ -2234,12 +2233,12 @@ def cursor_state(api, dbc, dll, step):
         for attr, arg in ((6, 3), (27, 3), (25, status), (26, C.byref(got))):
             api.ok(put(st, attr, arg, 0), 3, st, 'Mixed fixed input attributes')
         api.exec(st, 'SELECT id,v FROM fixed81')
-        ids, values, sizes = (I * 3)(3, 4, 5), (I * 3)(44, 55, 66), (L * 3)(4, -2, 4)
+        ids, values, sizes = (I * 3)(3, 4, 5), (I * 3)(44, 55, 66), (L * 3)(4, -7, 4)
         api.ok(api.bind(st, 1, 4, ids, 4, None), 3, st, 'Fixed batch IDs')
         api.ok(api.bind(st, 2, 4, values, 4, sizes), 3, st, 'Fixed batch values')
         rc = bulk_op(st, 4)
         require(rc == 1 and list(status) == [4, 5, 3] and got.value == 1 and
-                any(d[0] == 'HYC00' for d in api.diagnostics(3, st)), 'Mixed fixed batch status')
+                any(d[0] == 'HY090' for d in api.diagnostics(3, st)), 'Mixed fixed batch status')
         location(st, 2, 2)
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT count(*),sum(v) FROM fixed81')
@@ -2248,6 +2247,131 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, col, 4, C.byref(v), 4, C.byref(size)), 3, st, 'Partial insert totals')
             require(v.value == expected, 'Unexpected partial insert')
     print('PASS fixed writes without indicators, StepAPI', step)
+    cancel82 = fn('SQLCancel', P)
+    with api.handle(3, dbc) as st:
+        api.exec(st, "CREATE TEMP TABLE stream82(id INTEGER PRIMARY KEY,t TEXT,b BLOB,n INTEGER)")
+        for attr, arg in ((6, 3), (27, 3), (25, status), (26, C.byref(got))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Deferred row attributes')
+        api.exec(st, 'SELECT id,t,b,n FROM stream82')
+        ids = (I * 3)(1, 2, 3)
+        words = C.create_string_buffer(b'one\0two\0end\0', 12)
+        blobs, nums = C.create_string_buffer(12), (I * 3)(11, 22, 33)
+        tl, bl, nl = (L * 3)(3,-2,3), (L * 3)(-1,-105,-2), (L * 3)(4,-2,4)
+        for col, typ, buf, lens in ((1,4,ids,None),(2,1,words,tl),(3,-2,blobs,bl),(4,4,nums,nl)):
+            api.ok(api.bind(st, col, typ, buf, 4, lens), 3, st, 'Bind streamed columns')
+        def next82(buf, offset):
+            rc = request74(st, C.byref(token))
+            require(rc == 99 and token.value == C.addressof(buf) + offset,
+                    f'Wrong column token or return {rc} {api.diagnostics(3, st)}')
+        def chunk82(raw, length):
+            api.ok(send74(st, raw, length), 3, st, 'Send column data')
+        require(bulk_op(st, 4) == 99 and got.value == 1, 'Pause on second row')
+        next82(words, 4)
+        require(api.bind(st, 1, 4, ids, 4, None) == -1, 'Rebind during transfer')
+        chunk82(b'long', -3)
+        chunk82(b' text', 5)
+        next82(blobs, 4)
+        chunk82(b'A\0', 2)
+        chunk82(b'BCD', 3)
+        next82(nums, 4)
+        number = I(222)
+        chunk82(C.byref(number), 0)
+        next82(blobs, 8)
+        require(got.value == 2, 'Second row not completed')
+        chunk82(None, -1)
+        require(request74(st, C.byref(token)) == 0 and got.value == 3 and
+                list(status) == [4,4,4], 'Finish mixed streamed rows')
+    def verify82(expected):
+        with api.handle(3, dbc) as check:
+            api.exec(check, "SELECT printf('%d:%s:%s:%s:%d',id,t,typeof(b),hex(b),n) "
+                     "FROM stream82 ORDER BY id")
+            for value in expected:
+                api.ok(api.fetch(check), 3, check, 'Read streamed row')
+                out = C.create_string_buffer(128)
+                api.ok(api.get(check, 1, 1, out, 128, C.byref(L())), 3, check, 'Read streamed data')
+                require(out.value == value, f'Streamed row {out.value}, expected {value}')
+            require(api.fetch(check) == 100, 'Repeated streamed row')
+    expected82 = [b'1:one:null::11', b'2:long text:blob:4100424344:222', b'3:end:null::33']
+    verify82(expected82)
+    print('PASS deferred column inserts, StepAPI', step)
+
+    class Row82(C.Structure):
+        _fields_ = [('key', L), ('kl', L), ('buf', C.c_char * 8), ('size', L)]
+
+    set82 = fn('SQLSetConnectAttrW', P, I, P, I)
+    end82 = fn('SQLEndTran', S, P, S)
+    for manual in (True, False):
+        if manual:
+            api.ok(set82(dbc, 102, None, 0), 2, dbc, 'Manual transaction')
+        with api.handle(3, dbc) as st:
+            records = (Row82 * 3)(Row82(999, 8, b'guard', 5), Row82(3, 8, b'', -2),
+                                  Row82(1, 8, b'', -2))
+            offset = UL(C.sizeof(Row82))
+            for attr, arg in ((6, 3), (12, 2), (27, 2), (5, offset.value),
+                              (23, C.byref(offset)), (25, status), (26, C.byref(got))):
+                api.ok(put(st, attr, arg, 0), 3, st, 'Deferred bookmark attributes')
+            api.exec(st, 'SELECT id,t,b,n FROM stream82 ORDER BY id')
+            def member82(name):
+                return C.cast(C.byref(records, getattr(Row82, name).offset), C.POINTER(L))
+            api.ok(api.bind(st, 0, -2, member82('key'), 8, member82('kl')), 3, st, 'Keys')
+            api.ok(api.bind(st, 2, 1, member82('buf'), 8, member82('size')), 3, st, 'Text')
+            require(bulk_op(st, 5) == 99, 'Deferred bookmark update')
+            next82(records, offset.value + Row82.buf.offset)
+            chunk82(None, 0)
+            next82(records, 2 * offset.value + Row82.buf.offset)
+            require(got.value == 1 and status[0] == 2, 'Missing first update')
+            chunk82(b'partial', 7)
+            api.ok(cancel82(st), 3, st, 'Cancel second update')
+            require(request74(st, C.byref(token)) == -1 and
+                    any(d[0] == 'HY010' for d in api.diagnostics(3, st)), 'Stale token')
+            require(records[0].buf == b'guard', 'Modified offset guard')
+        verify82(expected82[:2] + [b'3::null::33'])
+        if manual:
+            api.ok(end82(2, dbc, 1), 2, dbc, 'Roll back first update')
+            api.ok(set82(dbc, 102, P(1), 0), 2, dbc, 'Restore autocommit')
+            verify82(expected82)
+    expected82[2] = b'3::null::33'
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static stream cursor')
+        api.exec(st, 'SELECT id,t,b,n FROM stream82 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Fetch stream target')
+        size82 = L(-103)
+        api.ok(api.bind(st, 2, 1, words, 4, C.byref(size82)), 3, st, 'Positioned text')
+        for length, state in ((2, '22026'), (4, '22001'), (3, None)):
+            require(position(st, 1, 2, 0) == 99, 'Positioned update request')
+            next82(words, 0)
+            rc = send74(st, b'four', length)
+            if rc == 0:
+                rc = request74(st, C.byref(token))
+            if state:
+                require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                        f'Expected {state}, got {rc}')
+                location(st, 1, 2)
+                verify82(expected82)
+            else:
+                api.ok(rc, 3, st, 'Retry positioned update')
+    expected82[0] = b'1:fou:null::11'
+    verify82(expected82)
+    print('PASS deferred column updates, cancel, rollback and retry, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Wide update cursor')
+        api.exec(st, 'SELECT id,t FROM stream82 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Wide update target')
+        raw82 = 'Язык'.encode('utf-16-le')
+        size82 = L(-100 - len(raw82))
+        api.ok(api.bind(st, 2, -8, words, 4, C.byref(size82)), 3, st, 'Wide text')
+        require(position(st, 1, 2, 0) == 99, 'Wide update request')
+        next82(words, 0)
+        chunk82(raw82[:1], 1)
+        chunk82(raw82[1:], len(raw82) - 1)
+        api.ok(request74(st, C.byref(token)), 3, st, 'Finish split UTF-16')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT hex(t) FROM stream82 WHERE id=1')
+        api.ok(api.fetch(st), 3, st, 'Read UTF-8 bytes')
+        out = C.create_string_buffer(64)
+        api.ok(api.get(st, 1, 1, out, 64, C.byref(L())), 3, st, 'Read UTF-8 hex')
+        require(out.value == 'Язык'.encode().hex().upper().encode(), 'Split UTF-16 changed')
+    print('PASS deferred column split UTF-16, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2993,7 +3117,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.81 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.82 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3001,11 +3125,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.81')
+                print('PASS alpha.82')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.81")
+                print("FAIL release check" if matrix or case else "FAIL alpha.82")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.81')
+    print('PASS alpha.82')

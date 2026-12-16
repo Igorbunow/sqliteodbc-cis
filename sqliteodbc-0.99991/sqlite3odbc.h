@@ -238,6 +238,19 @@ typedef struct {
     double s3dval;	/**< SQLite3 float value */
 } BINDPARM;
 
+/* Owned only while a positioned write is waiting for column data. */
+typedef struct {
+    BINDPARM data;
+    SQLLEN declared;
+} ROWINPUT;
+
+typedef struct {
+    int op, bulk, slot, end, ok, count, col, requested, supplied;
+    SQLSETPOSIROW row;
+    SQLULEN offset;
+    ROWINPUT inputs[];
+} ROWTRANSFER;
+
 /**
  * @typedef STMT
  * @struct stmt
@@ -300,6 +313,7 @@ typedef struct stmt {
     BINDPARM *bindparms;	/**< Array of bound parameters */
     int nparams;		/**< Number of parameters in query */
     int pdcount;		/**< SQLParamData() counter */
+    ROWTRANSFER *transfer;
     int put_seen;               /**< SQLPutData succeeded for the current token */
     int nrows;			/**< Number of result rows */
     int *cellbytes;             /**< Optional byte counts for text with embedded NUL */

@@ -1308,3 +1308,9 @@ a53172f0a6ff60505cd918324cbdd076e8d67d3af332442239b7aa161eb4fba5  check-20261216
 677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T021251.426496Z.log
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T021251.640700Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T021251.859479Z.log
+
+## Alpha.82 Deferred column writes (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS deferred column
+inserts, updates with cancellation and rollback, and split UTF-16 for both
+StepAPI modes in the direct DLL checks. Retain the explicit detach matrix.

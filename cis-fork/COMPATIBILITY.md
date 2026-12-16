@@ -848,3 +848,18 @@ values without length pointers. SQL_NULL_DATA and SQL_COLUMN_IGNORE
 still require an indicator. Unsupported deferred column markers return
 HYC00 before writing that row. Invalid negative fixed indicators return
 HY090. Deferred statement parameters via SQLBindParameter are unchanged.
+
+## Alpha.82 Deferred column writes
+
+SQLSetPos and SQLBulkOperations accept SQL_DATA_AT_EXEC and
+SQL_LEN_DATA_AT_EXEC on bound insert and update values. On SQL_NEED_DATA
+call SQLParamData for the field address (including the bind offset and
+row stride), send SQLPutData chunks, then call SQLParamData again until
+completion. Keep bindings and row buffers stable throughout the operation.
+Send fixed C values once. Text and binary values may span chunks. Use a
+single SQL_NULL_DATA for NULL. Declared variable lengths count bytes.
+
+The driver buffers deferred values for one row and applies complete rows
+in order. SQLCancel discards the pending write. Earlier rows remain applied
+under autocommit or can be rolled back by the application in a manual
+transaction. Use a manual transaction for all-or-nothing batches.
