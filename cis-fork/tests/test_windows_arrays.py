@@ -4006,6 +4006,37 @@ def metadata_checks(api, dbc):
         check102(catalog, 0)
     api.value(dbc, "SELECT hex(X'410042')", b'410042')
     print('PASS SQLGetTypeInfo datetime, numeric radix, BLOB literals and concurrent catalog')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'BEGIN')
+        api.exec(st, 'CREATE TABLE meta103(i INTEGER, f DOUBLE, d DATE, t TIME, '
+                 'ts TIMESTAMP, v VARCHAR(17), b VARBINARY(19), l LONGVARBINARY)')
+    with api.handle(3, dbc) as st:
+        api.ok(api.columns['W'](st, None, 0, None, 0, textbuf('meta103', 'W'), -3, None, 0),
+               3, st, 'SQLColumns metadata')
+        expected103 = {
+            b'i': (4, 10, 0, 10, 4, None, None),
+            b'f': (8, 53, None, 2, 8, None, None),
+            b'd': (91, 10, None, None, 9, 1, None),
+            b't': (92, 8, 0, None, 9, 2, None),
+            b'ts': (93, 32, 3, None, 9, 3, None),
+            b'b': (-3, 19, None, None, -3, None, 19),
+            b'l': (-4, 65536, None, None, -4, None, 65536),
+        }
+        for ordinal in range(1, 9):
+            api.ok(api.fetch(st), 3, st, 'Fetch SQLColumns metadata')
+            name103 = read102(st, 4)
+            values103 = tuple(None if raw is None else int(raw) for raw in
+                              (read102(st, col) for col in (5, 7, 9, 10, 14, 15, 16)))
+            if name103 == b'v':
+                require(values103 in ((12, 17, None, None, 12, None, 17),
+                                      (-9, 17, None, None, -9, None, 34)), f'VARCHAR {values103}')
+            else:
+                require(values103 == expected103[name103], f'SQLColumns {name103}: {values103}')
+            require(int(read102(st, 17)) == ordinal, 'Column ordinal')
+        require(api.fetch(st) == 100, 'Unexpected SQLColumns row')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'ROLLBACK')
+    print('PASS SQLColumns temporal subtypes, precision and octet lengths')
 
 
 def implicit_dm_rows(mode=None):
@@ -4146,7 +4177,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.102 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.103 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4154,11 +4185,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.102')
+                print('PASS alpha.103')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.102")
+                print("FAIL release check" if matrix or case else "FAIL alpha.103")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.102')
+    print('PASS alpha.103')

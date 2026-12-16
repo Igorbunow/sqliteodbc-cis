@@ -1609,8 +1609,22 @@ remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T102224.195525Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T102224.449061Z.log
 
-## Alpha.102 Type catalog (Windows x64, pending)
+## Alpha.102 Type catalog (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS SQLGetTypeInfo
-datetime, numeric radix, BLOB literals and concurrent catalog and all
-previous explicit checks.
+Source de105fae7dd236ad55f154d931bbf6e9c15292b5. Installed and tested DLL
+14f499c652127122473ca22eb36d7f34117b5a17bf2c57e086d80293eceab709.
+210 PASS lines including SQLGetTypeInfo datetime, numeric radix, BLOB
+literals and concurrent catalog. Three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+98662f1fba300e9984404a82ba81209e74435a26b9fd1568ede90600a9017cf2  arrays-20261216T102833.048980Z.log
+ceaecc7f86994713066a3f8628ff210f2f22acd53d8c31232eac5dc29cc50ef3  check-20261216-132832-649.log
+2cdba4b3245a1669d3cf6fbb9749555f99144eff6370940765da90942189eb38  install-20261216-132822-208.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T102833.532275Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T102833.820709Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T102834.073419Z.log
+
+## Alpha.103 Column catalog (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS SQLColumns
+temporal subtypes, precision and octet lengths and all previous explicit checks.

@@ -1033,3 +1033,11 @@ subcode in ODBC 3. Non-temporal subcodes are NULL. The catalog reports
 10 decimal digits for INTEGER and 24 or 53 binary digits for FLOAT or
 DOUBLE. Binary literal delimiters produce SQLite X'...' syntax.
 Each open catalog owns its type codes across calls on other statements.
+
+## Alpha.103 Column catalog
+
+SQLColumns reports temporal subtypes consistently with SQLGetTypeInfo.
+CHAR_OCTET_LENGTH now reports bytes for text and binary columns and NULL
+otherwise. Unused scale and radix fields are NULL. CHAR_OCTET_LENGTH and
+ORDINAL_POSITION use SQL_INTEGER. BUFFER_LENGTH retains the default C
+transfer size.

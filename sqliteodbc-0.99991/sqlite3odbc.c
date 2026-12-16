@@ -17859,8 +17859,8 @@ static COL colSpec2[] = {
     { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATA_TYPE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATETIME_SUB", SQL_SMALLINT, 50 },
-    { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_SMALLINT, 50 },
-    { "SYSTEM", "COLUMN", "ORDINAL_POSITION", SQL_SMALLINT, 50 },
+    { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_INTEGER, 10 },
+    { "SYSTEM", "COLUMN", "ORDINAL_POSITION", SQL_INTEGER, 10 },
     { "SYSTEM", "COLUMN", "IS_NULLABLE", SCOL_VARCHAR, 50 }
 };
 
@@ -17880,10 +17880,19 @@ static COL colSpec3[] = {
     { "SYSTEM", "COLUMN", "COLUMN_DEF", SCOL_VARCHAR, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATA_TYPE", SQL_SMALLINT, 50 },
     { "SYSTEM", "COLUMN", "SQL_DATETIME_SUB", SQL_SMALLINT, 50 },
-    { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_SMALLINT, 50 },
-    { "SYSTEM", "COLUMN", "ORDINAL_POSITION", SQL_SMALLINT, 50 },
+    { "SYSTEM", "COLUMN", "CHAR_OCTET_LENGTH", SQL_INTEGER, 10 },
+    { "SYSTEM", "COLUMN", "ORDINAL_POSITION", SQL_INTEGER, 10 },
     { "SYSTEM", "COLUMN", "IS_NULLABLE", SCOL_VARCHAR, 50 }
 };
+
+static int
+catalog_datetime(int type)
+{
+    if (type == SQL_DATE) return SQL_CODE_DATE;
+    if (type == SQL_TIME) return SQL_CODE_TIME;
+    if (type == SQL_TIMESTAMP) return SQL_CODE_TIMESTAMP;
+    return desc_datetime(type);
+}
 
 /**
  * Internal retrieve column information on table.
@@ -18102,9 +18111,6 @@ drvcolumns(SQLHSTMT stmt,
 		s->rows[m + 1] = xstrdup("");
 #endif
 		s->rows[m + 2] = xstrdup(trows[i]);
-		s->rows[m + 8] = xstrdup("10");
-		s->rows[m + 9] = xstrdup("0");
-		s->rows[m + 15] = xstrdup("16384");
 	    }
 	    for (k = 0; nr && k < ncols; k++) {
 		if (strcmp(rowp[k], "cid") == 0) {
@@ -18196,47 +18202,47 @@ drvcolumns(SQLHSTMT stmt,
 			if (sqltype == SQL_VARBINARY && mm > 255) {
 			    sqltype = SQL_LONGVARBINARY;
 			}
-			sprintf(buf, "%d", sqltype);
-			s->rows[ir + 4] = xstrdup(buf);
-			s->rows[ir + 13] = xstrdup(buf);
-			sprintf(buf, "%d", cis_default_transfer_size(sqltype, nosign,
-							      s->nowchar[0], mm));
-			s->rows[ir + 7] = xstrdup(buf);
-			sprintf(buf, "%d", dd);
-			s->rows[ir + 6] = xstrdup(buf);
-
-                        /* SQLColumns numeric precision is not display size
-                         * or scale. Transfer length was resolved above. */
+                        /* Keep character counts separate from transfer bytes.
+                         * Unused catalog fields remain SQL NULL. */
                         {
-                            const char *precision = NULL;
-                            const char *scale = "0", *radix = "10";
-
+                            int sub = catalog_datetime(sqltype);
+                            int radix = desc_radix(sqltype);
+                            int size = mm, scale = -1;
+                            int bytes = cis_default_transfer_size(sqltype, nosign,
+                                                                  s->nowchar[0], mm);
                             switch (sqltype) {
-                            case SQL_TINYINT:
-                                precision = "3"; break;
-                            case SQL_SMALLINT:
-                                precision = "5"; break;
-                            case SQL_INTEGER:
-                                precision = "10"; break;
+                            case SQL_TINYINT: size = 3; scale = 0; break;
+                            case SQL_SMALLINT: size = 5; scale = 0; break;
+                            case SQL_INTEGER: size = 10; scale = 0; break;
 #ifdef SQL_BIGINT
-                            case SQL_BIGINT:
-                                precision = nosign ? "20" : "19"; break;
+                            case SQL_BIGINT: size = nosign ? 20 : 19; scale = 0; break;
 #endif
-                            case SQL_DOUBLE:
-                                /* NUMERIC is also mapped to DOUBLE. */
-                                precision = "53";
-                                scale = NULL; radix = "2"; break;
+                            case SQL_FLOAT: size = 24; break;
+                            case SQL_DOUBLE: size = 53; break;
                             default:
+                                if (sub == SQL_CODE_TIME || sub == SQL_CODE_TIMESTAMP)
+                                    scale = dd;
                                 break;
                             }
-                            if (precision) {
-                                xfree(s->rows[ir + 6]);
-                                s->rows[ir + 6] = xstrdup(precision);
-                                xfree(s->rows[ir + 8]);
-                                s->rows[ir + 8] = scale ? xstrdup(scale) : NULL;
-                                xfree(s->rows[ir + 9]);
-                                s->rows[ir + 9] = xstrdup(radix);
+                            sprintf(buf, "%d", sqltype);
+                            s->rows[ir + 4] = xstrdup(buf);
+                            s->rows[ir + 13] = xstrdup(sub ? stringify(SQL_DATETIME) : buf);
+                            if (sub) {
+                                sprintf(buf, "%d", sub);
+                                s->rows[ir + 14] = xstrdup(buf);
                             }
+                            sprintf(buf, "%d", size);
+                            s->rows[ir + 6] = xstrdup(buf);
+                            sprintf(buf, "%d", bytes);
+                            s->rows[ir + 7] = xstrdup(buf);
+                            if (desc_character(sqltype) || sqltype == SQL_BINARY ||
+                                sqltype == SQL_VARBINARY || sqltype == SQL_LONGVARBINARY)
+                                s->rows[ir + 15] = xstrdup(buf);
+                            if (scale >= 0) {
+                                sprintf(buf, "%d", scale);
+                                s->rows[ir + 8] = xstrdup(buf);
+                            }
+                            if (radix) s->rows[ir + 9] = xstrdup(radix == 10 ? "10" : "2");
                         }
 			++mr;
 		    }
@@ -18467,11 +18473,8 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
     s->rows[offs] = typename;
     s->rows[offs + 1] = tcode;
     if (asize >= 19) {
-        int sub = desc_datetime(type);
+        int sub = catalog_datetime(type);
         int radix = desc_radix(type);
-        if (type == SQL_DATE) sub = SQL_CODE_DATE;
-        if (type == SQL_TIME) sub = SQL_CODE_TIME;
-        if (type == SQL_TIMESTAMP) sub = SQL_CODE_TIMESTAMP;
         s->rows[offs + 15] = sub ? stringify(SQL_DATETIME) : tcode;
         s->rows[offs + 16] = sub == SQL_CODE_DATE ? stringify(SQL_CODE_DATE) :
                              sub == SQL_CODE_TIME ? stringify(SQL_CODE_TIME) :
