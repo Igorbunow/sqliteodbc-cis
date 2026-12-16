@@ -2712,6 +2712,78 @@ def cursor_state(api, dbc, dll, step):
                         f'Floating storage {kind88.value} {num88.value}, expected {expected}')
         require(api.fetch(st) == 100, 'Unexpected floating insert')
     print('PASS REAL FLOAT DOUBLE parameters, precision and deferred retry, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE floats89(id INTEGER PRIMARY KEY,v REAL)')
+    for typ, scalar in ((7, C.c_float), (8, C.c_double)):
+        width89 = C.sizeof(scalar)
+        with api.handle(3, dbc) as st:
+            if typ == 8:
+                api.exec(st, 'DELETE FROM floats89')
+            status89, got89 = (U * 3)(), UL()
+            for attr, arg in ((6, 3), (27, 3), (25, status89), (26, C.byref(got89))):
+                api.ok(put(st, attr, arg, 0), 3, st, 'Floating bulk attributes')
+            api.exec(st, 'SELECT id,v FROM floats89')
+            ids89 = (I * 3)(1, 2, 3)
+            vals89 = (scalar * 3)(1.25, float('nan'), 3.5)
+            lens89 = (L * 3)(width89, width89, width89)
+            api.ok(api.bind(st, 1, 4, ids89, 4, None), 3, st, 'Floating IDs')
+            api.ok(api.bind(st, 2, typ, vals89, width89, lens89), 3, st, 'Floating batch')
+            rc = bulk_op(st, 4)
+            require(rc == 1 and list(status89) == [4, 5, 3] and got89.value == 1 and
+                    any(d[0] == '22003' for d in api.diagnostics(3, st)),
+                    f'Floating batch {typ} returned {rc} {list(status89)}')
+            location(st, 2, 2)
+        with api.handle(3, dbc) as st:
+            api.ok(put(st, 6, 3, 0), 3, st, 'Static floating cursor')
+            api.exec(st, 'SELECT id,v FROM floats89 ORDER BY id')
+            api.ok(api.fetch(st), 3, st, 'Floating update target')
+            raw89, size89 = C.create_string_buffer(width89 + 1), L(width89)
+            ptr89 = C.byref(raw89, 1)
+            api.ok(api.bind(st, 2, typ, ptr89, width89, C.byref(size89)), 3, st, 'Packed value')
+            for number89 in (float('inf'), float('-inf'), 2.5):
+                C.memmove(ptr89, C.byref(scalar(number89)), width89)
+                rc = position(st, 1, 2, 0)
+                if number89 == 2.5:
+                    api.ok(rc, 3, st, 'Packed update')
+                else:
+                    require(rc == -1 and any(d[0] == '22003' for d in api.diagnostics(3, st)),
+                            'Nonfinite packed update')
+                    location(st, 1, 2)
+            size89.value = -2
+            for number89 in (float('nan'), 4.5):
+                require(position(st, 1, 2, 0) == 99, 'Deferred floating update')
+                next82(raw89, 1)
+                chunk82(C.byref(scalar(number89)), width89)
+                rc = request74(st, C.byref(token))
+                if number89 == 4.5:
+                    api.ok(rc, 3, st, 'Retry floating update')
+                else:
+                    require(rc == -1 and any(d[0] == '22003' for d in api.diagnostics(3, st)),
+                            'Deferred nonfinite update')
+                    location(st, 1, 2)
+        with api.handle(3, dbc) as st:
+            api.exec(st, 'SELECT v FROM floats89 ORDER BY id')
+            api.ok(api.fetch(st), 3, st, 'Read floating update')
+            out89 = C.c_double()
+            api.ok(api.get(st, 1, 8, C.byref(out89), 8, C.byref(L())), 3, st, 'Stored update')
+            require(out89.value == 4.5 and api.fetch(st) == 100, 'Unexpected floating rows')
+        with api.handle(3, dbc) as st:
+            command = 'INSERT INTO floats89(v) VALUES(?)'
+            api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare packed parameter')
+            C.memmove(ptr89, C.byref(scalar(float('nan'))), width89)
+            size89.value = width89
+            api.ok(api.param(st, 1, 1, typ, 12, 32, 0, ptr89, width89, C.byref(size89)),
+                   3, st, 'Packed parameter')
+            require(execute72(st) == -1 and any(d[0] == '22003' for d in api.diagnostics(3, st)),
+                    'Nonfinite parameter passed through')
+            location(st, 1, 1)
+            size89.value = -1
+            api.ok(execute72(st), 3, st, 'NULL ignores nonfinite buffer')
+        with api.handle(3, dbc) as st:
+            api.exec(st, 'SELECT id FROM floats89 WHERE v IS NULL')
+            api.ok(api.fetch(st), 3, st, 'Explicit NULL row')
+            require(api.fetch(st) == 100, 'Extra NULL row')
+    print('PASS finite floating bulk and positioned writes, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3457,7 +3529,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.88 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.89 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3465,11 +3537,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.88')
+                print('PASS alpha.89')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.88")
+                print("FAIL release check" if matrix or case else "FAIL alpha.89")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.88')
+    print('PASS alpha.89')

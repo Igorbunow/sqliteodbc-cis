@@ -6043,6 +6043,22 @@ valid_calendar_day(int year, int month, int day)
 
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
+/* Packed application records can place a float at an unaligned address. */
+static SQLRETURN
+floating_input(STMT *s, int type, const void *data, double *number)
+{
+    if (type == SQL_C_FLOAT) {
+        float single;
+        memcpy(&single, data, sizeof(single));
+        *number = single;
+    } else {
+        memcpy(number, data, sizeof(*number));
+    }
+    if (*number >= -DBL_MAX && *number <= DBL_MAX) return SQL_SUCCESS;
+    setstat(s, -1, "nonfinite floating point input", "22003");
+    return SQL_ERROR;
+}
+
 static SQLRETURN
 checked_float(STMT *s, double number, int nonzero, int type, void *val, SQLLEN *lenp)
 {
@@ -6413,15 +6429,11 @@ setupparam(STMT *s, char *sql, int pnum)
 	break;
 #endif
     case SQL_C_FLOAT:
-	p->s3type = SQLITE_FLOAT;
-	p->s3size = sizeof (double);
-	p->s3dval = *((float *) p->param);
-	break;
     case SQL_C_DOUBLE:
-	p->s3type = SQLITE_FLOAT;
-	p->s3size = sizeof (double);
-	p->s3dval = *((double *) p->param);
-	break;
+        if (floating_input(s, type, p->param, &p->s3dval) != SQL_SUCCESS) return SQL_ERROR;
+        p->s3type = SQLITE_FLOAT;
+        p->s3size = sizeof(double);
+        break;
 #ifdef SQL_C_TYPE_DATE
     case SQL_C_TYPE_DATE:
 #endif
@@ -12065,21 +12077,16 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #endif
     case SQL_C_FLOAT:
-	rc = sqlite3_bind_double(stmt, si, *(float *) dp);
-	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: %g\n", si,
-		    *(float *) dp);
-	    fflush(d->trace);
-	}
-	break;
-    case SQL_C_DOUBLE:
-	rc = sqlite3_bind_double(stmt, si, *(double *) dp);
-	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: %g\n", si,
-		    *(double *) dp);
-	    fflush(d->trace);
-	}
-	break;
+    case SQL_C_DOUBLE: {
+        double number;
+        if (floating_input(s, type, dp, &number) != SQL_SUCCESS) return SQL_ERROR;
+        rc = sqlite3_bind_double(stmt, si, number);
+        if (d->trace) {
+            fprintf(d->trace, "-- parameter %d: %g\n", si, number);
+            fflush(d->trace);
+        }
+        break;
+    }
     case SQL_C_BINARY:
 	rc = sqlite3_bind_blob(stmt, si, (char *) dp, *lp, SQLITE_STATIC);
 	if (d->trace) {

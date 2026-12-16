@@ -924,3 +924,11 @@ point values before column affinity. Malformed numeric text returns 22018.
 Nonfinite numeric inputs, overflow and nonzero values that round to zero
 return 22003. NULL remains NULL. The checks include arrays and deferred
 input. SQLite REAL column declarations are unchanged.
+
+## Alpha.89 Floating point writes
+
+SQL_C_FLOAT and SQL_C_DOUBLE inputs now reject NaN and infinities with
+22003 for bound columns and parameters regardless of the target SQL type.
+The same check applies to deferred data. SQL_NULL_DATA bypasses the value
+check. Packed input buffers may have unaligned floating point values.
+Bulk writes preserve earlier completed rows and stop on the first error.
