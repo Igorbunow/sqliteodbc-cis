@@ -1159,8 +1159,22 @@ c2353dcdebeb530740b6495f146ccfcac8861f37ffb42e46cceee14ba23fb30c  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T004715.330464Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T004715.552183Z.log
 
-## Alpha.72 Write diagnostic locations (Windows x64, pending)
+## Alpha.72 Write diagnostic locations (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require positioned and bulk
-diagnostic locations and parameter set diagnostic locations for StepAPI
-0 and 1 and all prior regressions.
+Source ec5ba7bb23689002a8ba7a108b6356d7e67941bb. Installed and tested DLL
+8a24b1bea07639117d5eb75ce664b203d34b61b92266cc31e9d03508cdc2f5a0.
+Positioned, bulk and parameter set diagnostics passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+38dad4adf798fa4db3803cf5f4c5b1ca44814f14896ac711947dffb710a3589e  arrays-20261216T005452.339979Z.log
+dc71ff3349af489812cbd7033e9b07e2811742b67df677c2fe9e349cc9ae2f2e  check-20261216-035451-968.log
+84e8fa2ee361ca99b222187f5fdd92cd1e2ebf4fdb1d44b1b53f7512c8e6dcd5  install-20261216-035432-354.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T005452.706949Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T005452.912490Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T005453.119151Z.log
+
+## Alpha.73 Execution SQLSTATE (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS constraint
+and read-only SQLSTATE for StepAPI 0 and 1 and all prior regressions.

@@ -1932,6 +1932,18 @@ setstatd(DBC *d, int naterr, char *msg, char *st, ...)
     d->sqlstate[5] = '\0';
 }
 
+/* Use the primary SQLite result for classification, retaining the full
+ * native result in the diagnostic record. Keep existing ODBC 2 fallbacks. */
+static char *
+execution_state(int rc, char *fallback)
+{
+    switch (rc & 255) {
+    case SQLITE_CONSTRAINT: return "23000";
+    case SQLITE_READONLY: return "25006";
+    default: return fallback;
+    }
+}
+
 /* Keep the newest record inline. Allocate history only when another
  * diagnostic replaces a located fetch record in the same API call. */
 static void
@@ -5256,7 +5268,7 @@ killstmt:
     if (d->cur_s3stmt == s) {
 	d->cur_s3stmt = NULL;
     }
-    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
+    setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
 	    errp ? errp : "unknown error", rc);
     return SQL_ERROR;
 }
@@ -12368,8 +12380,7 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
         rc = sqlite3_step(stmt);
     }
     if (rc != SQLITE_DONE) {
-        setstat(s, rc, "%s (%d)", (rc & 255) == SQLITE_READONLY ? "25006" :
-                (rc & 255) == SQLITE_CONSTRAINT ? "23000" : "HY000",
+        setstat(s, rc, "%s (%d)", execution_state(rc, "HY000"),
                 sqlite3_errmsg(d->sqlite), rc);
         return SQL_ERROR;
     }
@@ -21458,7 +21469,7 @@ execute_set:
     dbtracerc(d, rc, errp);
     /* SQLite already waited in busy_handler. Never replay a statement here. */
     if (rc != SQLITE_OK) {
-	setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
+	setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
 		errp ? errp : "unknown error", rc);
 	if (errp) {
 	    sqlite3_free(errp);

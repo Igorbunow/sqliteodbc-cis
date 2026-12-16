@@ -53,7 +53,7 @@ def exercise(api, dbc, rowwise):
             require(statuses[:] == expected, 'Parameter statuses')
             require(processed.value == (2 if affected is None else 3), 'Processed count')
             if affected is None:
-                require(rc == -1 and diag, 'Expected unique constraint error')
+                require(rc == -1 and diag and diag[0][0] == '23000', 'Expected unique constraint error')
             else:
                 require(rc == (0 if affected else 100), 'Execution result')
                 if affected:
@@ -146,7 +146,7 @@ def deferred(api, dbc, rowwise):
             print('Deferred finish', rc, processed.value, statuses[:], diag)
             require(statuses[:] == expected, 'Deferred statuses')
             if ERROR in expected:
-                require(rc == -1 and diag and diag[0][1] == 19 and processed.value == 2,
+                require(rc == -1 and diag and diag[0][0] == '23000' and diag[0][1] == 19 and processed.value == 2,
                         'Duplicate at position 2')
             else:
                 require(rc == 0 and processed.value == 3, 'Deferred completion')
@@ -416,7 +416,7 @@ def bulk_checks(api, dbc, readonly=False):
             check(st, api.bind(st, 1, 4, C.byref(value), 4, C.byref(length)), 'Bind id')
             api.exec(st, 'SELECT id FROM sample')
             length.value = 4
-            failure(st, bulk(st, 4), ('25006', 'HY000'))
+            failure(st, bulk(st, 4), ('25006',))
         api.value(dbc, 'SELECT count(*) FROM sample', b'0')
         print('PASS bulk ReadOnly')
         return
@@ -630,7 +630,7 @@ def bulk_checks(api, dbc, readonly=False):
             command = f'UPDATE edits47 SET a=99, {assignment} WHERE CURRENT OF PartRows'
             failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HYC00',))
         command = 'UPDATE edits47 SET a=99, "b,c"=-1 WHERE CURRENT OF PartRows'
-        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('HY000', '23000'))
+        failure(writer, api.direct['W'](writer, textbuf(command, 'W'), -3), ('23000',))
         api.value(dbc, "SELECT a||':'||hidden FROM edits47 WHERE id=2", b"44:9")
         print('PASS multi-column CURRENT OF, parameter order, reuse and atomic rejection')
         api.exec(writer, "UPDATE edits47 SET a=-1.25e-1, extra=X'00ff', note=X'' "
@@ -1851,11 +1851,37 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.param(st, 1, 1, 4, 4, 10, 0, values, 4, lengths), 3, st, 'Diagnostic sets')
         require(execute72(st) == -1 and processed.value == 2 and list(statuses) == [0, 5, 7],
                 'Failed set and unused tail')
+        require(any(d[0] == '23000' for d in api.diagnostics(3, st)), 'Parameter constraint state')
         location(st, 2, -2)
         values[:] = [91, 92, 93]
         require(execute72(st) == 0 and list(statuses) == [0, 0, 0], 'Reuse parameter sets')
         require(field(3, st, 1, -1248, C.byref(L()), 0, None) == 100, 'Stale set location')
     print('PASS parameter set diagnostic locations, StepAPI', step)
+    direct73 = fn('SQLExecDirectW', P, P, I)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE states73(id INTEGER PRIMARY KEY, v INTEGER NOT NULL CHECK(v>0))')
+        api.exec(st, 'INSERT INTO states73 VALUES(1,1)')
+
+        def reject_write(command, state, code):
+            rc = direct73(st, textbuf(command, 'W'), -3)
+            diag = api.diagnostics(3, st)
+            require(rc == -1 and any(d[0] == state for d in diag),
+                    f'Expected {state} for {command}, got {rc} {diag}')
+            native = I()
+            require(field(3, st, 1, 5, C.byref(native), 0, None) == 0 and
+                    native.value & 255 == code, f'Wrong SQLite code {native.value}')
+
+        reject_write('INSERT INTO states73 VALUES(1,2)', '23000', 19)
+        reject_write('INSERT INTO states73 VALUES(2,NULL)', '23000', 19)
+        reject_write('UPDATE states73 SET v=0', '23000', 19)
+        api.exec(st, 'PRAGMA query_only=ON')
+        try:
+            reject_write('DELETE FROM states73', '25006', 8)
+        finally:
+            api.exec(st, 'PRAGMA query_only=OFF')
+        api.exec(st, 'INSERT INTO states73 VALUES(2,2)')
+        require(field(3, st, 1, 5, C.byref(I()), 0, None) == 100, 'Stale write diagnostic')
+    print('PASS constraint and read-only SQLSTATE, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2601,7 +2627,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.72 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.73 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2609,11 +2635,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.72')
+                print('PASS alpha.73')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.72")
+                print("FAIL release check" if matrix or case else "FAIL alpha.73")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.72')
+    print('PASS alpha.73')

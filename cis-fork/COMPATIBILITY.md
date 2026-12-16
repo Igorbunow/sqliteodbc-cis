@@ -773,3 +773,10 @@ the projected column. Parameter array execution errors report the
 one-based failing set. When SQLite cannot identify a single input,
 the driver reports SQL_COLUMN_NUMBER_UNKNOWN (-2). Writes still stop
 on the first failure. Bookmark reads can report multiple invalid slots.
+
+## Alpha.73 Execution SQLSTATE
+
+Statement execution reports 23000 for SQLITE_CONSTRAINT and 25006
+for SQLITE_READONLY, matching positioned and bulk writes. Applications
+that previously matched HY000 for these failures should use the specific
+states. The native result code and SQLite message remain available.
