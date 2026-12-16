@@ -1069,7 +1069,22 @@ ea564e327ca75af1f426446eddcd4dbd1e721af90c113cfd79682ddbe748dcd2  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T000957.562686Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T000957.765560Z.log
 
-## Alpha.66 forward bookmarks (Windows x64, pending)
+## Alpha.66 forward bookmarks (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS forward variable
-bookmark batches for StepAPI 0 and 1 and all prior regressions.
+Source 3df327871eb269241e5756e0925d85f2b56382a4. Installed and tested DLL
+abd0132e1be0d86dd31e38f0bb00a6a10be51540e2e8eafdf85e20c834592e76.
+Forward variable bookmark batches passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+4095293ce8224c3bfbb964e3d4d425941de9cc5fe6d685e062af778e6e2b4190  arrays-20261216T001540.469861Z.log
+b60f9204aea9042e340112bc0d091f435b1dac0e84ccaa3e1913597c94e66bee  check-20261216-031540-124.log
+30014ec54dda660d83cab4a4929789c8052d0dbdd6ee993d7ed95623e1738fdb  install-20261216-031529-448.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T001540.835574Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T001541.037153Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T001541.237775Z.log
+
+## Alpha.67 SQLGetData cursor state (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS GetData cursor
+state and forward batches for StepAPI 0 and 1 and all prior regressions.

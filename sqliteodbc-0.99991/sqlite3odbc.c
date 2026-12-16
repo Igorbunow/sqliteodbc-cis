@@ -18535,6 +18535,10 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
+    if (len < 0) {
+        setstat(s, -1, "negative buffer length", *s->ov3 ? "HY090" : "S1090");
+        goto done;
+    }
     if (snapshot_deleted(s, s->rowp)) {
         setstat(s, -1, "deleted cursor row", "HY109");
         goto done;
@@ -18583,6 +18587,16 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     if (col < 1 || col > s->ncols) {
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	goto done;
+    }
+    if (!current_row_number(s)) {
+        setstat(s, -1, "no current row", "24000");
+        goto done;
+    }
+    /* Column zero remains available for bookmarks. Use the size in
+     * effect at fetch time, including a partial legacy rowset. */
+    if (s->curtype == SQL_CURSOR_FORWARD_ONLY && s->forward_block) {
+        setstat(s, -1, "use bound columns for forward rowsets", *s->ov3 ? "HY109" : "S1109");
+        goto done;
     }
     --col;
     ret = getrowdata(s, col, type, val, len, lenp, 1);
@@ -19148,6 +19162,7 @@ done2:
     }
     s->row_count0 = i;
     if (s->curtype == SQL_CURSOR_FORWARD_ONLY) {
+        s->forward_block = s->rowset_size > 1;
         s->forward_first = i && SQL_SUCCEEDED(ret) ?
             (first ? first : (SQLULEN)s->rowprs + 1) : 0;
     }

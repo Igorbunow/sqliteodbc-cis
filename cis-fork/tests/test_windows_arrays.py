@@ -1594,6 +1594,8 @@ def cursor_state(api, dbc, dll, step):
         require(saved.value == 2, 'Forward bookmark position')
         api.ok(api.get(st, 0, -27, C.byref(fetched), 8, C.byref(n)), 3, st, 'Final fixed bookmark')
         require(fetched.value == 2 and n.value == 8, 'Lost partial fixed bookmark')
+        require(api.get(st, 1, 4, C.byref(fetched), 4, C.byref(n)) == -1 and
+                any(d[0] == 'HY109' for d in api.diagnostics(3, st)), 'Legacy block GetData')
     print('PASS fixed bookmark width and legacy replay, StepAPI', step)
     with api.handle(3, dbc) as writer:
         api.exec(writer, 'CREATE TEMP TABLE forward66(id INTEGER PRIMARY KEY,v INTEGER)')
@@ -1621,6 +1623,51 @@ def cursor_state(api, dbc, dll, step):
                 require(api.get(st, 0, -2, C.byref(key), 8, C.byref(size)) == -1, 'Stale EOF key')
                 require(any(d[0] == '24000' for d in api.diagnostics(3, st)), 'EOF bookmark state')
     print('PASS forward variable bookmark batches, StepAPI', step)
+
+    for kind in (0, 3):
+        with api.handle(3, dbc) as st:
+            api.ok(put(st, 6, kind, 0), 3, st, 'GetData cursor')
+            api.ok(put(st, 27, 2, 0), 3, st, 'GetData rowset')
+            data, sizes = (I * 2)(), (L * 2)()
+            api.ok(api.bind(st, 1, 4, data, 4, sizes), 3, st, 'GetData array')
+            api.exec(st, 'SELECT 11 UNION ALL SELECT 22 UNION ALL SELECT 33')
+            def check_data(expected, length=4):
+                result, n = I(777), L(888)
+                rc = api.get(st, 1, 4, C.byref(result), length, C.byref(n))
+                if isinstance(expected, str):
+                    diag = api.diagnostics(3, st)
+                    require(rc == -1 and any(d[0] == expected for d in diag),
+                            f'GetData expected {expected}, got {rc} {diag}')
+                    require((result.value, n.value) == (777, 888), 'Rejected read changed output')
+                else:
+                    require((rc, result.value, n.value) == (0, expected, 4), 'Wrong current value')
+            check_data('24000')
+            api.ok(api.fetch(st), 3, st, 'GetData first batch')
+            require(list(data) == [11, 22], 'Bound array changed')
+            check_data('HY090', -1)
+            if kind == 0:
+                api.ok(put(st, 27, 1, 0), 3, st, 'Resize after block fetch')
+                check_data('HY109')
+                api.ok(put(st, 27, 2, 0), 3, st, 'Restore block size')
+            check_data('HY109' if kind == 0 else 11)
+            if kind == 3:
+                api.ok(position(st, 2, 0, 0), 3, st, 'GetData second row')
+                check_data(22)
+            api.ok(api.fetch(st), 3, st, 'GetData partial batch')
+            require(data[0] == 33, 'Bound partial row')
+            check_data('HY109' if kind == 0 else 33)
+            require(api.fetch(st) == 100, 'GetData EOF')
+            check_data('24000')
+            api.ok(close(st), 3, st, 'Close GetData cursor')
+            api.ok(put(st, 27, 1, 0), 3, st, 'Single row')
+            api.exec(st, 'SELECT NULL UNION ALL SELECT 44')
+            api.ok(api.fetch(st), 3, st, 'Actual NULL')
+            result, n = I(), L()
+            require(api.get(st, 1, 4, C.byref(result), 4, C.byref(n)) == 0 and n.value == -1,
+                    'Actual NULL treated as cursor error')
+            api.ok(api.fetch(st), 3, st, 'Single row after NULL')
+            check_data(44)
+    print('PASS GetData cursor state and forward batches, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2366,7 +2413,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.66 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.67 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2374,11 +2421,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.66')
+                print('PASS alpha.67')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.66")
+                print("FAIL release check" if matrix or case else "FAIL alpha.67")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.66')
+    print('PASS alpha.67')

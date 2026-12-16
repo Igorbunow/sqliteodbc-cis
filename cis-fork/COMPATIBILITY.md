@@ -719,3 +719,13 @@ forward-only batch, including a partial final batch. The driver retains
 the variable key independently of the application buffer. Without a
 projected rowid alias, ordinal bookmarks advance across StepAPI fetches.
 After SQL_NO_DATA the current bookmark is unavailable (24000).
+
+## Alpha.67 SQLGetData cursor state
+
+For ordinary columns on forward-only cursors, use SQLBindCol for
+multirow fetches or request one row per fetch for SQLGetData.
+The driver returns HY109 for a forward batch requested with size above
+one, even for a partial batch or after resizing. Bookmark column zero
+remains available. Scrollable cursors support SQLSetPos and SQLGetData.
+An unpositioned result returns 24000 and negative buffer lengths return
+HY090 in ODBC 3. An actual NULL still reports SQL_NULL_DATA.
