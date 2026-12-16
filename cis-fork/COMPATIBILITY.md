@@ -1116,3 +1116,11 @@ width of 23. Precision zero gives width 19. Precision p from 1 to 9 gives
 width 20 + p. Other declared precisions fall back to three digits.
 This changes the former fixed width of 32 in SQLColumns and result metadata.
 It does not impose rounding on stored SQLite values.
+
+## Alpha.114 Timestamp writes
+
+For timestamp structures written as SQLite text to timestamp targets, parameter
+bindings use DecimalDigits and positioned or bulk writes use column precision.
+Precision 0 omits the decimal point. Precisions 1 through 9 preserve leading
+zeros and truncate excess fractional digits. Julian day mode and writes to
+non-timestamp targets retain their previous formatting. Existing rows are unchanged.

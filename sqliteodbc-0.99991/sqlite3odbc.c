@@ -6315,6 +6315,32 @@ valid_temporal_input(STMT *s, int type, SQLPOINTER value)
     return 0;
 }
 
+/* Validated ODBC timestamp fractions are nanoseconds. Keep leading zeros
+ * and truncate at the declared precision without rounding into the next second. */
+static void
+format_timestamp(char *out, const TIMESTAMP_STRUCT *input, int type,
+                 int precision, SQLULEN width)
+{
+    TIMESTAMP_STRUCT value = *input;
+    const TIMESTAMP_STRUCT *v = &value;
+
+    if (type != SQL_TIMESTAMP
+#ifdef SQL_TYPE_TIMESTAMP
+        && type != SQL_TYPE_TIMESTAMP
+#endif
+    ) {
+        /* Preserve the legacy width rules for non-timestamp targets. */
+        precision = 3;
+        if (width && width <= 19) value.fraction = 0;
+        if (width && width <= 16) value.second = 0;
+    }
+    if (precision < 0 || precision > 9) precision = 3;
+    sprintf(out, "%04d-%02d-%02d %02d:%02d:%02d.%09u",
+            v->year, v->month, v->day, v->hour, v->minute, v->second,
+            (unsigned)v->fraction);
+    out[precision ? 20 + precision : 19] = 0;
+}
+
 /* Decode character bindings only after all deferred inputs have arrived.
  * A second setup pass must never interpret decoded bytes as more hex. */
 static SQLRETURN
@@ -6650,37 +6676,8 @@ setupparam(STMT *s, char *sql, int pnum)
 	       / 86400000.0;
 	    break;
 	}
-	len = (int) ((TIMESTAMP_STRUCT *) input)->fraction;
-	len /= 1000000;
-	len = len % 1000;
-	if (len < 0) {
-	    len = 0;
-	}
-	if (p->coldef && p->coldef <= 16) {
-	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:00.000",
-		    ((TIMESTAMP_STRUCT *) input)->year,
-		    ((TIMESTAMP_STRUCT *) input)->month,
-		    ((TIMESTAMP_STRUCT *) input)->day,
-		    ((TIMESTAMP_STRUCT *) input)->hour,
-		    ((TIMESTAMP_STRUCT *) input)->minute);
-	} else if (p->coldef && p->coldef <= 19) {
-	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:%02d.000",
-		    ((TIMESTAMP_STRUCT *) input)->year,
-		    ((TIMESTAMP_STRUCT *) input)->month,
-		    ((TIMESTAMP_STRUCT *) input)->day,
-		    ((TIMESTAMP_STRUCT *) input)->hour,
-		    ((TIMESTAMP_STRUCT *) input)->minute,
-		    ((TIMESTAMP_STRUCT *) input)->second);
-	} else {
-	    sprintf(p->strbuf, "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-		    ((TIMESTAMP_STRUCT *) input)->year,
-		    ((TIMESTAMP_STRUCT *) input)->month,
-		    ((TIMESTAMP_STRUCT *) input)->day,
-		    ((TIMESTAMP_STRUCT *) input)->hour,
-		    ((TIMESTAMP_STRUCT *) input)->minute,
-		    ((TIMESTAMP_STRUCT *) input)->second,
-		    len);
-	}
+        format_timestamp(p->strbuf, (const TIMESTAMP_STRUCT *)input,
+                         p->stype, p->scale, p->coldef);
 	p->s3type = SQLITE_TEXT;
 	p->s3size = -1;
 	p->s3val = p->strbuf;
@@ -12577,39 +12574,8 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 		fflush(d->trace);
 	    }
 	} else {
-	    int frac;
-
-	    frac = (int) ((TIMESTAMP_STRUCT *) dp)->fraction;
-	    frac /= 1000000;
-	    frac = frac % 1000;
-	    if (frac < 0) {
-		frac = 0;
-	    }
-	    if (c->prec && c->prec <= 16) {
-		sprintf(strbuf, "%04d-%02d-%02d %02d:%02d:00.000",
-			((TIMESTAMP_STRUCT *) dp)->year,
-			((TIMESTAMP_STRUCT *) dp)->month,
-			((TIMESTAMP_STRUCT *) dp)->day,
-			((TIMESTAMP_STRUCT *) dp)->hour,
-			((TIMESTAMP_STRUCT *) dp)->minute);
-	    } else if (c->prec && c->prec <= 19) {
-		sprintf(strbuf, "%04d-%02d-%02d %02d:%02d:%02d.000",
-			((TIMESTAMP_STRUCT *) dp)->year,
-			((TIMESTAMP_STRUCT *) dp)->month,
-			((TIMESTAMP_STRUCT *) dp)->day,
-			((TIMESTAMP_STRUCT *) dp)->hour,
-			((TIMESTAMP_STRUCT *) dp)->minute,
-			((TIMESTAMP_STRUCT *) dp)->second);
-	    } else {
-		sprintf(strbuf, "%04d-%02d-%02d %02d:%02d:%02d.%03d",
-			((TIMESTAMP_STRUCT *) dp)->year,
-			((TIMESTAMP_STRUCT *) dp)->month,
-			((TIMESTAMP_STRUCT *) dp)->day,
-			((TIMESTAMP_STRUCT *) dp)->hour,
-			((TIMESTAMP_STRUCT *) dp)->minute,
-			((TIMESTAMP_STRUCT *) dp)->second,
-			frac);
-	    }
+            format_timestamp(strbuf, (const TIMESTAMP_STRUCT *)dp,
+                             c->type, c->prec, c->prec);
 	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
 	    if (d->trace) {
 		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);

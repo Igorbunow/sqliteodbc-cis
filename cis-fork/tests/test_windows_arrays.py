@@ -2060,6 +2060,57 @@ def cursor_state(api, dbc, dll, step):
         require(actual.value == 1, 'Missing calendar NULL')
     print('PASS date time and timestamp validation, StepAPI', step)
     with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE stamp114(id INTEGER PRIMARY KEY, a TIMESTAMP(0), '
+                     'b TIMESTAMP(3), c TIMESTAMP(6), d TIMESTAMP(9))')
+    stamp = Stamp77(2024, 2, 29, 12, 34, 56, 1234567)
+    scales = (0, 3, 6, 9)
+    lengths = [L(16) for _ in scales]
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Timestamp static cursor')
+        for i in range(4):
+            api.ok(api.bind(st, i + 1, 93, C.byref(stamp), 16, C.byref(lengths[i])),
+                   3, st, 'Bind timestamp column')
+        api.exec(st, 'SELECT a,b,c,d FROM stamp114')
+        api.ok(bulk_op(st, 4), 3, st, 'Add timestamps')
+    for deferred in (False, True):
+        with api.handle(3, dbc) as st:
+            command = 'INSERT INTO stamp114(a,b,c,d) VALUES(?,?,?,?)'
+            api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare timestamps')
+            for i, scale in enumerate(scales):
+                lengths[i].value = -2 if deferred else 16
+                api.ok(api.param(st, i + 1, 1, 93, 93, 20 + scale if scale else 19, scale,
+                                 C.byref(stamp), 16, C.byref(lengths[i])),
+                       3, st, 'Bind timestamp parameter')
+            rc = execute72(st)
+            if deferred:
+                require(rc == 99, 'Expected timestamp data request')
+                for _ in scales:
+                    require(request74(st, C.byref(token)) == 99, 'Missing timestamp token')
+                    api.ok(send74(st, C.byref(stamp), 16), 3, st, 'Send timestamp')
+                rc = request74(st, C.byref(token))
+            api.ok(rc, 3, st, 'Insert timestamps')
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Timestamp update cursor')
+        api.exec(st, 'SELECT id,c FROM stamp114 WHERE id=3')
+        api.ok(api.fetch(st), 3, st, 'Fetch timestamp row')
+        stamp.second = 57
+        size = L(16)
+        api.ok(api.bind(st, 2, 93, C.byref(stamp), 16, C.byref(size)), 3, st, 'Bind timestamp update')
+        api.ok(position(st, 1, 2, 0), 3, st, 'Update timestamp')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT a,b,c,d FROM stamp114 ORDER BY id')
+        for row in range(3):
+            api.ok(api.fetch(st), 3, st, 'Read timestamp text')
+            for i, scale in enumerate(scales):
+                expected = b'2024-02-29 12:34:5' + (b'7' if (row, i) == (2, 2) else b'6')
+                if scale:
+                    expected += b'.001234567'[:scale + 1]
+                out = C.create_string_buffer(32)
+                api.ok(api.get(st, i + 1, 1, out, 32, C.byref(L())), 3, st, 'Read timestamp')
+                require(out.value == expected, f'Timestamp {row}/{scale}: {out.value} vs {expected}')
+        require(api.fetch(st) == 100, 'Extra timestamp row')
+    print('PASS timestamp parameter, deferred, bulk and positioned precision, StepAPI', step)
+    with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
         for col, typ, original in ((1, 91, b'1900-02-29'), (2, 92, b'25:00:00'),
@@ -4424,7 +4475,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.113 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.114 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4432,11 +4483,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.113')
+                print('PASS alpha.114')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.113")
+                print("FAIL release check" if matrix or case else "FAIL alpha.114")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.113')
+    print('PASS alpha.114')
