@@ -1879,7 +1879,22 @@ ffcee4213514ef606ed317c0a4087f2985ff15728ecc78afe364150d7d782bb4  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T145948.762083Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T145949.025714Z.log
 
-## Alpha.120 Compact timestamps (Windows x64, pending)
+## Alpha.120 Compact timestamps (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS compact timestamp
-projections for StepAPI 0 and 1 and previous checks.
+Source faedd7173435f55def8e5242505367803d9d9b0a. Installed DLL
+dd06ae4ff08d37875089d510fb8cc56eabbef732403c732880251bd22cc68e8f.
+237 PASS lines including compact timestamps in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+87864afa501816469ee0a8c23a732a2df63c7e501beb42d16f447267dc23b6c2  arrays-20261216T150830.829902Z.log
+af0d5f9b78a3f4da9a0d265eda0bbc60541c80cd4c1257f1673cad7fd759ec89  check-20261216-180830-408.log
+952d0717dadbab19dbc0132ca24a5f08fabdd80755b6fba70a7537b167e0fe82  install-20261216-180820-967.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T150831.356485Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T150831.626110Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T150831.893936Z.log
+
+## Alpha.121 Scalar functions (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS scalar escapes,
+nesting and function masks for StepAPI 0 and 1 and previous checks.

@@ -1169,3 +1169,12 @@ value before extracting fields. Fractions may follow seconds directly or
 after a decimal point. Signed offsets adjust the date and clock to UTC.
 Invalid calendar fields, invalid offsets and trailing junk return 22018
 even when only the date or time is requested. Character reads retain the source.
+
+## Alpha.121 Scalar functions
+
+SQLNativeSql and statement scanning translate ODBC FN calls UCASE and LCASE
+to upper and lower, SUBSTRING to substr, and CHAR_LENGTH and CHARACTER_LENGTH
+to length. SQLite built-in case conversion covers ASCII. Length counts
+characters including trailing spaces up to the first embedded NUL.
+Native calls outside escapes and SQL_ATTR_NOSCAN remain unchanged.
+SQLGetInfo reports these calls plus LTRIM, RTRIM, REPLACE, ABS and IFNULL.

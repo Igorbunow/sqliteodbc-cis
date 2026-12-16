@@ -93,6 +93,10 @@ int main(void) {
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {fn UCASE({fn lcase(?)})}","SELECT  upper( lower(?))");
+    translate(&d,"SELECT {fn CHAR_LENGTH(?)}","SELECT  length(?)");
+    translate(&d,"SELECT {fn UCASE_extra(?)}","SELECT  UCASE_extra(?)");
+    translate(&d,"SELECT UCASE(?)","SELECT UCASE(?)");
     translate(&d,"SELECT {d '2026-12-14'}","SELECT '2026-12-14'");
     translate(&d,"SELECT 'a%b' LIKE 'a!%b' {escape '!'}",
                   "SELECT 'a%b' LIKE 'a!%b'  ESCAPE '!'");
@@ -156,7 +160,7 @@ def main():
     routines = '\n'.join(function(src,n) for n in
                          ('freep','setstatd','checkddl','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
-                     ('uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
+                     ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')
     api = src[a:src.index('/**\n * Columns for result set of SQLProcedures()',a)]
     with tempfile.TemporaryDirectory() as tmp:

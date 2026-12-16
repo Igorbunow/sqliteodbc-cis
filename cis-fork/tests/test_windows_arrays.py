@@ -1842,6 +1842,26 @@ def cursor_state(api, dbc, dll, step):
     prepare72 = fn('SQLPrepareW', P, P, I)
     execute72 = fn('SQLExecute', P)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn uCaSe ({fn LCASE(?)})}, {fn SUBSTRING('abcdef',2,3)}, "
+                   "{fn CHAR_LENGTH('ab ')}, {fn CHARACTER_LENGTH('abc')}, "
+                   "{fn LTRIM('  x')}, {fn RTRIM('x  ')}, {fn REPLACE('abc','b','d')}, "
+                   "{fn ABS(-7)}, {fn IFNULL(NULL,'ok')}, '{fn UCASE(x)}'")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare scalar escapes')
+        arg, size = C.create_string_buffer(b'aBc'), L(3)
+        api.ok(api.param(st, 1, 1, 1, 12, 3, 0, arg, 4, C.byref(size)), 3, st, 'Scalar argument')
+        api.ok(execute72(st), 3, st, 'Execute scalar escapes')
+        api.ok(api.fetch(st), 3, st, 'Fetch scalar functions')
+        results = (b'ABC', b'bcd', b'3', b'3', b'x', b'x', b'adc', b'7', b'ok', b'{fn UCASE(x)}')
+        for idx, expected in enumerate(results, 1):
+            out = C.create_string_buffer(48)
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(L())), 3, st, 'Read scalar')
+            require(out.value == expected, f'Scalar {idx}: {out.value}')
+    for code, mask in ((49, 1), (50, 0x301d48), (51, 4)):
+        caps, width = C.c_uint(), S()
+        api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Scalar functions')
+        require(width.value == 4 and caps.value & mask == mask, f'Scalar mask {code}: {caps.value:#x}')
+    print('PASS scalar escapes, nesting and function masks, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -4669,7 +4689,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.120 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.121 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4677,11 +4697,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.120')
+                print('PASS alpha.121')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.120")
+                print("FAIL release check" if matrix or case else "FAIL alpha.121")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.120')
+    print('PASS alpha.121')

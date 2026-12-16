@@ -3221,12 +3221,41 @@ errout:
 		    char *end2 = end - 1;
 
 		    if (ojfn) {
-			while (start < end) {
-			    if (ISSPACE(*start)) {
-				break;
-			    }
-			    ++start;
-			}
+                        /* Only map complete function names in an FN escape.
+                         * Each replacement fits in the original token. */
+                        if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
+                            ISSPACE(start[2])) {
+                            static const struct {
+                                const char *odbc, *native;
+                            } names[] = {
+                                { "UCASE", "upper" }, { "LCASE", "lower" },
+                                { "SUBSTRING", "substr" },
+                                { "CHAR_LENGTH", "length" },
+                                { "CHARACTER_LENGTH", "length" }
+                            };
+                            char *name = start + 2;
+                            int k;
+
+                            while (name < end && ISSPACE(*name)) *p++ = *name++;
+                            start = name;
+                            for (k = 0; k < (int) array_size(names); ++k) {
+                                size_t len = strlen(names[k].odbc);
+                                char *paren;
+
+                                if ((size_t)(end - name) <= len ||
+                                    strncasecmp(name, names[k].odbc, len)) continue;
+                                paren = name + len;
+                                while (paren < end && ISSPACE(*paren)) ++paren;
+                                if (paren == end || *paren != '(') continue;
+                                start += len;
+                                len = strlen(names[k].native);
+                                memcpy(p, names[k].native, len);
+                                p += len;
+                                break;
+                            }
+                        } else {
+                            while (start < end && !ISSPACE(*start)) ++start;
+                        }
 			while (start < end) {
 			    *p++ = *start;
 			    ++start;
@@ -13793,8 +13822,19 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
        break;
     case SQL_SYSTEM_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_FN_SYS_IFNULL;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
     case SQL_NUMERIC_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_FN_NUM_ABS;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
     case SQL_STRING_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_FN_STR_LTRIM | SQL_FN_STR_RTRIM |
+            SQL_FN_STR_REPLACE | SQL_FN_STR_SUBSTRING | SQL_FN_STR_UCASE |
+            SQL_FN_STR_LCASE | SQL_FN_STR_CHAR_LENGTH | SQL_FN_STR_CHARACTER_LENGTH;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
     case SQL_TIMEDATE_FUNCTIONS:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
