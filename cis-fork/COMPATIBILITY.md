@@ -1576,7 +1576,7 @@ This covers direct changes to parameter array size, stride, offsets,
 operation and status arrays and the processed count pointer. The APD can
 be edited again after cancellation.
 
-### Alpha.160 Windows shared ARD lifetime
+### Alpha.160 known issue — Windows shared ARD lifetime
 
 For a shared application row descriptor, track each successful attachment.
 Before freeing it, call SQLSetStmtAttr(stmt, SQL_ATTR_APP_ROW_DESC,
@@ -1592,4 +1592,30 @@ shows ODBC32 calling ntdll without a CIS driver frame. Earlier direct
 checks confirmed restoration of both automatic ARDs. This localizes the
 failure to the manager call path, while the underlying cause remains
 unconfirmed. Keep standard driver release semantics. Other Windows
-versions and drivers have not been compared.
+versions and drivers have not been tested locally.
+
+#### Standards and independent evidence
+
+Microsoft permits [sharing an explicit application descriptor](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlallochandle-function?view=sql-server-ver17)
+on one connection. [Freeing Descriptors](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/freeing-descriptors?view=sql-server-ver17)
+requires automatic restoration on every associated statement.
+[SQLSetStmtAttr](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17)
+also permits returning each statement to its original ARD explicitly.
+The explicit detach above is a tested client workaround on the affected
+system, not a general ODBC requirement.
+
+[MySQL Connector/ODBC t_mult_stmt_free](https://github.com/mysql/mysql-connector-odbc/blob/trunk/test/my_desc.c#L362-L440)
+shares an ARD and APD across three statements. Its Windows exclusion
+covers free followed by statement reuse. The authors report the same
+crash with SQL Server on older MDAC 2.8 systems. This historical report
+supports the diagnosis without proving identical underlying causes.
+[FreeTDS odbc_SQLFreeDesc](https://github.com/FreeTDS/freetds/blob/master/src/odbc/odbc.c#L4165-L4197)
+restores each affected statement's original ARD and APD before release.
+Our desc_apply likewise restores each association, staging bindings first.
+
+No documented driver API was found to reset the manager's associations
+on behalf of the application. Keep implicit release in the driver and
+retain the isolated [native regression](tests/ard_native.c). Recheck
+after a manager update or with an independent driver on the same Windows
+build. Acceptance requires both original array sizes and successful
+statement cleanup without explicit detachment.
