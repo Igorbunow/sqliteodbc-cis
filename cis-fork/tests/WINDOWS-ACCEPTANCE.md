@@ -2631,7 +2631,7 @@ zero failed its first SQLGetStmtAttrW with c0000005 in ntdll.dll
 the exception site, not which module called it. Native log SHA-256:
 500679d877534c511265e392099bf41d90a40e0adb0750d2f48bb1388fadeb89.
 
-### Native ARD module sequence (pending)
+### Native ARD module sequence (Windows x64, reproduced)
 
 Build the revised client with
 `x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 ard_native.c -lodbc32 -ldbghelp -o ard_stack.exe`.
@@ -2640,3 +2640,15 @@ as check_stack.py) alongside the client on the same installation. Compare
 the control module sequence with the exception sequence, if present.
 Only allowlisted labels are recorded. An incomplete stack is inconclusive.
 Do not treat an explicit-only pass as standard release acceptance.
+
+7dff3f5 on trace-2028a76, DM 03.81.22621.0000, 2026-12-16 23:15 UTC.
+Explicit release passed both reads and cleanup. With implicit release,
+SQLFreeHandle succeeded. The first SQLGetStmtAttrW for ROW_ARRAY_SIZE
+on statement 0 raised 0xc0000005. From the client toward the exception,
+three ODBC32 frames precede ntdll (10.0.22621.580). No CIS frame appears.
+Both control stacks reached the client. This agrees with the earlier
+missing size marker. The stack cannot establish which component first
+created incorrect state. Keep the native reproducer for comparisons
+across Driver Manager builds and independent drivers supporting shared ARDs.
+
+874fd236711901cb5975b31b0b01a76f400dcdb8bbad020145b321d1be5cb9d1  stack-20261216T231500.906994Z.log
