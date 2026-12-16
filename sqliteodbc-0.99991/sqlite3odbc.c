@@ -5992,6 +5992,55 @@ freeparams(STMT *s)
     return SQL_SUCCESS;
 }
 
+/* Validate structured input before either text or Julian conversion.
+ * Keep SQLite's four-digit year range, including year zero. */
+static int
+valid_calendar_day(int year, int month, int day)
+{
+    static const int days[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+
+    return year >= 0 && year <= 9999 && month >= 1 && month <= 12 &&
+           day >= 1 && day <= days[month - 1] + (month == 2 && leap);
+}
+
+static int
+valid_temporal_input(STMT *s, int type, SQLPOINTER value)
+{
+    switch (type) {
+#ifdef SQL_C_TYPE_DATE
+    case SQL_C_TYPE_DATE:
+#endif
+    case SQL_C_DATE: {
+        const DATE_STRUCT *v = value;
+        if (valid_calendar_day(v->year, v->month, v->day)) return 1;
+        break;
+    }
+#ifdef SQL_C_TYPE_TIME
+    case SQL_C_TYPE_TIME:
+#endif
+    case SQL_C_TIME: {
+        const TIME_STRUCT *v = value;
+        if (v->hour < 24 && v->minute < 60 && v->second < 60) return 1;
+        break;
+    }
+#ifdef SQL_C_TYPE_TIMESTAMP
+    case SQL_C_TYPE_TIMESTAMP:
+#endif
+    case SQL_C_TIMESTAMP: {
+        const TIMESTAMP_STRUCT *v = value;
+        if (valid_calendar_day(v->year, v->month, v->day) &&
+            v->hour < 24 && v->minute < 60 && v->second < 60 &&
+            v->fraction < 1000000000U) return 1;
+        break;
+    }
+    default:
+        return 1;
+    }
+    setstat(s, -1, "date or time field out of range", "22008");
+    return 0;
+}
+
 /**
  * Setup SQLite3 parameter for statement parameter.
  * @param s statement pointer
@@ -6023,6 +6072,7 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3size = 0;
 	return SQL_SUCCESS;
     }
+    if (!valid_temporal_input(s, type, p->param)) return SQL_ERROR;
     if (type == SQL_C_CHAR &&
 	(p->stype == SQL_BINARY ||
 	 p->stype == SQL_VARBINARY ||
@@ -11692,6 +11742,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	}
         goto bound;
     }
+    if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
     if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
         ((*lp < 0 && (*lp != SQL_NTS || type == SQL_C_BINARY)) ||
          *lp > width)) {

@@ -1219,7 +1219,22 @@ fe0f7580c07e037b183e8c89fb5618aa0a7b6e5885e88d2b674b47522ea54d97  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T012447.245566Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T012447.454523Z.log
 
-## Alpha.76 Fixed input validation (Windows x64, pending)
+## Alpha.76 Fixed input validation (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS fixed input
-validation and reuse for StepAPI 0 and 1 and all prior regressions.
+Source 5356d0c910b75c9223c9aba54c2676b4d3fbfca9. Installed and tested DLL
+aa6f504f7cf9ed50d9fbd6331dd065d7950eddfcbac4503715a8a29f7a4ac6b9.
+Fixed input validation and reuse passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+1e7a4a4062e202fc694a31752c6fb0a55d5ec802bd7d35a90cb658c97a11bde4  arrays-20261216T013448.295199Z.log
+97f1e97669118d64766ba12b01ae4274e05a492ebbfc05e6ab63f7a3128286e8  check-20261216-043447-934.log
+4cac6d07c69ccfb68e759e68fc5292d644acdc90354f5f3492aa6ca606cb6c13  install-20261216-043438-063.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T013448.674484Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T013448.882768Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T013449.096633Z.log
+
+## Alpha.77 Structured date and time inputs (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS date time
+and timestamp validation for StepAPI 0 and 1 and all prior regressions.

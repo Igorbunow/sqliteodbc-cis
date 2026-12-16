@@ -2001,6 +2001,64 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, col, 4, C.byref(actual), 4, C.byref(L())), 3, st, 'Fixed total')
             require(actual.value == expected, 'Fixed input or NULL was not preserved')
     print('PASS fixed input validation and reuse, StepAPI', step)
+    class Stamp77(C.Structure):
+        _fields_ = [('year', S), ('month', U), ('day', U), ('hour', U),
+                    ('minute', U), ('second', U), ('fraction', C.c_uint32)]
+
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE dates77(v TEXT)')
+        command = 'INSERT INTO dates77 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare calendar values')
+        stamp, length = Stamp77(), L()
+        for typ, width, good, bad in (
+                (91, 6, (2000, 2, 29), [(10000, 1, 1), (-1, 1, 1), (1900, 2, 29), (2025, 4, 31), (2026, 0, 1), (2026, 1, 0)]),
+                (92, 6, (23, 59, 59), [(24, 0, 0), (1, 60, 0), (1, 0, 60)]),
+                (93, 16, (2024, 2, 29, 23, 59, 59, 999999999),
+                 [(2023, 2, 29), (2024, 1, 1, 24), (2024, 1, 1, 1, 2, 3, 1000000000)])):
+            for deferred in (False, True):
+                length.value = -2 if deferred else width
+                api.ok(api.param(st, 1, 1, typ, typ, 23, 3, C.byref(stamp), width, C.byref(length)),
+                       3, st, 'Bind temporal input')
+                for parts in bad + [good]:
+                    value = Stamp77(*parts)
+                    C.memmove(C.byref(stamp), C.byref(value), 16)
+                    rc = execute72(st)
+                    if deferred:
+                        require(rc == 99 and request74(st, C.byref(token)) == 99, 'Temporal token')
+                        api.ok(send74(st, C.byref(stamp), width), 3, st, 'Send temporal input')
+                        rc = request74(st, C.byref(token))
+                    if parts == good:
+                        api.ok(rc, 3, st, 'Valid calendar value')
+                    else:
+                        require(rc == -1 and any(d[0] == '22008' for d in api.diagnostics(3, st)),
+                                f'Expected 22008 for {parts}, got {rc}')
+                        location(st, 1, 1)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT v FROM dates77 ORDER BY rowid')
+        for expected in (b'2000-02-29', b'23:59:59', b'2024-02-29 23:59:59.999'):
+            for _ in range(2):
+                api.ok(api.fetch(st), 3, st, 'Read calendar value')
+                out = C.create_string_buffer(32)
+                api.ok(api.get(st, 1, 1, out, 32, C.byref(L())), 3, st, 'Read calendar text')
+                require(out.value == expected, f'Unexpected calendar text {out.value}')
+        require(api.fetch(st) == 100, 'Invalid temporal value persisted')
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Calendar static cursor')
+        invalid, size77 = Stamp77(2100, 2, 29), L(6)
+        api.ok(api.bind(st, 1, 91, C.byref(invalid), 6, C.byref(size77)), 3, st, 'Bind calendar row')
+        api.exec(st, 'SELECT v FROM dates77')
+        require(bulk_op(st, 4) == -1 and any(d[0] == '22008' for d in api.diagnostics(3, st)),
+                'Invalid calendar row accepted')
+        location(st, 1, 1)
+        size77.value = -1
+        api.ok(bulk_op(st, 4), 3, st, 'NULL ignores calendar fields')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'SELECT count(*) FROM dates77 WHERE v IS NULL')
+        api.ok(api.fetch(st), 3, st, 'Read NULL count')
+        actual = I()
+        api.ok(api.get(st, 1, 4, C.byref(actual), 4, C.byref(L())), 3, st, 'Calendar NULL')
+        require(actual.value == 1, 'Missing calendar NULL')
+    print('PASS date time and timestamp validation, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2746,7 +2804,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.76 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.77 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2754,11 +2812,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.76')
+                print('PASS alpha.77')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.76")
+                print("FAIL release check" if matrix or case else "FAIL alpha.77")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.76')
+    print('PASS alpha.77')

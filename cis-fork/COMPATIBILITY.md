@@ -805,3 +805,13 @@ A valid pointer with a zero length still supplies the whole value.
 For fixed inputs, a missing value pointer returns HY009 unless the
 indicator is SQL_NULL_DATA. Invalid negative lengths return HY090.
 After a rejected value restart execution to request a new token.
+
+## Alpha.77 Structured date and time inputs
+
+DATE_STRUCT, TIME_STRUCT and TIMESTAMP_STRUCT inputs are validated
+before text or Julian conversion. Invalid fields return 22008 with
+the input location. Accepted years are 0000 through 9999 with Gregorian
+leap years. Time fields range from 00:00:00 through 23:59:59 and
+timestamp fractions from 0 through 999999999 nanoseconds. Existing
+text output precision is unchanged. SQL NULL skips field checks.
+Character input and existing database values are unaffected.
