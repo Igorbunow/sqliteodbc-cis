@@ -3217,6 +3217,31 @@ def cursor_state(api, dbc, dll, step):
             require(out96.value == expected.encode(), f'Binary storage {out96.value}, expected {expected}')
         require(api.fetch(st) == 100, 'Unexpected binary insert')
     print('PASS raw binary limits, indicators and array retry, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE text97(v)')
+        command = 'INSERT INTO text97 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare text lengths')
+        for typ, unit, data in ((1, 1, b'A\0B'), (-8, 2, 'A\0B'.encode('utf-16-le'))):
+            buf97 = C.create_string_buffer(data, len(data) + unit)
+            size97 = L((1 << 32) + unit)
+            api.ok(api.param(st, 1, 1, typ, 12, 16, 0, buf97, C.sizeof(buf97), C.byref(size97)),
+                   3, st, 'Bind text lengths')
+            rc = execute72(st)
+            require(rc == -1 and any(d[0] == '22001' for d in api.diagnostics(3, st)),
+                    f'Text length overflow {typ} expected 22001, got {rc}')
+            location(st, 1, 1)
+            for length in (unit, len(data), -3, 0):
+                size97.value = length
+                api.ok(execute72(st), 3, st, 'Retry text length')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT typeof(v)||':'||hex(v) FROM text97 ORDER BY rowid")
+        for expected in (b'text:41', b'text:410042', b'text:41', b'text:') * 2:
+            api.ok(api.fetch(st), 3, st, 'Fetch text length')
+            out97 = C.create_string_buffer(64)
+            api.ok(api.get(st, 1, 1, out97, 64, C.byref(L())), 3, st, 'Read text length')
+            require(out97.value == expected, f'Text storage {out97.value}, expected {expected}')
+        require(api.fetch(st) == 100, 'Unexpected text insert')
+    print('PASS text length overflow and retry, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3962,7 +3987,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.96 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.97 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3970,11 +3995,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.96')
+                print('PASS alpha.97')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.96")
+                print("FAIL release check" if matrix or case else "FAIL alpha.97")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.96')
+    print('PASS alpha.97')

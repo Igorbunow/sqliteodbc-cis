@@ -992,3 +992,9 @@ size leaves the target limit unspecified. Direct input without an indicator
 or with SQL_NTS ends at the first zero byte, bounded by a positive buffer
 length. Supply an explicit byte count to preserve embedded zero bytes.
 A zero byte count stores an empty BLOB. SQL_NULL_DATA stores NULL.
+
+## Alpha.97 Text parameter lengths
+
+Direct SQL_C_CHAR and SQL_C_WCHAR inputs keep the binding capacity across
+executions. Oversized byte counts that cannot fit the conversion buffers
+return 22001 before copying. Retry with a valid length on the same binding.

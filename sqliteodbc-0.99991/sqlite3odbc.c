@@ -6414,28 +6414,32 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3type = SQLITE_TEXT;
 	p->s3size = -1;
 	p->s3val = p->param;
-	if (!p->parbuf) {
-#ifdef WCHARSUPPORT
-	    if (type == SQL_C_WCHAR) {
-		if (!p->lenp || *p->lenp == SQL_NTS) {
-		    p->max = uc_strlen(p->param) * sizeof (SQLWCHAR);
-		} else if (*p->lenp >= 0) {
-		    p->max = *p->lenp;
-		}
-	    } else
-#endif
-	    if (type == SQL_C_CHAR) {
-		if (!p->lenp || *p->lenp == SQL_NTS) {
-		    p->len = p->max = strlen(p->param);
+        if (!p->parbuf && type == SQL_C_CHAR) {
+            SQLLEN bytes = p->lenp ? *p->lenp : SQL_NTS;
+
+            if (bytes == SQL_NTS) {
+                bytes = (SQLLEN)strlen(p->param);
 #if defined(_WIN32) || defined(_WIN64)
-		    needalloc = 1;
+                needalloc = 1;
 #endif
-		} else if (*p->lenp >= 0) {
-		    p->len = p->max = *p->lenp;
-		    needalloc = 1;
-		}
-	    }
-	}
+            } else {
+                needalloc = 1;
+            }
+            if (bytes < 0) {
+                setstat(s, -1, "invalid text length", "HY090");
+                return SQL_ERROR;
+            }
+            /* Keep room for the terminator and Windows code page expansion. */
+            if (bytes >= INT_MAX
+#if defined(_WIN32) || defined(_WIN64)
+                || (*s->oemcp && bytes > INT_MAX / 7 - 1)
+#endif
+            ) {
+                setstat(s, -1, "text too large", "22001");
+                return SQL_ERROR;
+            }
+            p->len = (int)bytes;
+        }
 	if (p->need < 0 && p->parbuf == p->param) {
             /* Resuming another parameter must preserve this converted length. */
             p->s3size = p->len;
@@ -6444,7 +6448,7 @@ setupparam(STMT *s, char *sql, int pnum)
 #ifdef WCHARSUPPORT
 	if (type == SQL_C_WCHAR) {
             char *dp;
-            if (wide_input(s, p->param, p->max, &dp, &p->len) != SQL_SUCCESS)
+            if (wide_input(s, p->param, p->lenp ? *p->lenp : SQL_NTS, &dp, &p->len) != SQL_SUCCESS)
                 return SQL_ERROR;
 	    if (p->param == p->parbuf) {
 		freep(&p->parbuf);
