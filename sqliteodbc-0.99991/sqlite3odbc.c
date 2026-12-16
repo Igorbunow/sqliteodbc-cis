@@ -16621,6 +16621,38 @@ load_query_seconds(DBC *d, const char *text)
     return 0;
 }
 
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+/* Let the installer API resolve the current user/system configuration
+ * scope. The DSN key still follows the existing Windows ANSI API. */
+static int
+read_database_path(const char *dsn, char *path, int capacity)
+{
+    WCHAR section[SQL_MAX_DSN_LENGTH + 1], value[1041] = { 0 };
+    int n;
+
+    path[0] = 0;
+    if (!dsn || !*dsn) return 1;
+    if (!MultiByteToWideChar(CP_ACP, 0, dsn, -1, section, array_size(section))) return 0;
+    n = SQLGetPrivateProfileStringW(section, L"Database", L"", value,
+                                    array_size(value), L"ODBC.INI");
+    if (n < 0 || n >= (int)array_size(value) - 1) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, value, -1, path, capacity, NULL, NULL) > 0;
+}
+
+static int
+write_database_path(const char *dsn, const char *path)
+{
+    WCHAR section[SQL_MAX_DSN_LENGTH + 1], value[1040];
+    char actual[1040];
+
+    return MultiByteToWideChar(CP_ACP, 0, dsn, -1, section, array_size(section)) &&
+           MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
+                               value, array_size(value)) &&
+           SQLWritePrivateProfileStringW(section, L"Database", value, L"ODBC.INI") &&
+           read_database_path(dsn, actual, sizeof(actual)) && !strcmp(actual, path);
+}
+#endif
+
 /**
  * Internal connect to SQLite database.
  * @param dbc database connection handle
@@ -16639,7 +16671,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     DBC *d;
     int len;
     SQLRETURN ret;
-    char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[SQL_MAX_MESSAGE_LENGTH];
+    char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[1040];
     char seconds[32];
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -16743,11 +16775,14 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "QueryTimeout", "0", seconds, sizeof (seconds), ODBC_INI);
     SQLGetPrivateProfileString(buf, "timeout", "100000",
 			       busy, sizeof (busy), ODBC_INI);
-    SQLGetPrivateProfileString(buf, "database", "",
-			       dbname, sizeof (dbname), ODBC_INI);
 #if defined(_WIN32) || defined(_WIN64)
-    /* database name read from registry is not UTF8 !!! */
-    isu = 0;
+    if (!read_database_path(buf, dbname, sizeof(dbname))) {
+        setstatd(d, -1, "cannot read database path", "HY090");
+        return SQL_ERROR;
+    }
+    isu = 1;
+#else
+    SQLGetPrivateProfileString(buf, "database", "", dbname, sizeof(dbname), ODBC_INI);
 #endif
     SQLGetPrivateProfileString(buf, "stepapi", "",
 			       sflag, sizeof (sflag), ODBC_INI);
@@ -23535,11 +23570,20 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
 	    int end = min(str - start, sizeof (setupdlg->attr[elem].attr) - 1);
 
 	    setupdlg->attr[elem].supplied = TRUE;
-            /* Wide noninteractive connections keep Database in UTF-8.
+            /* Store database paths as UTF-8 on every setup and connection route.
              * Profile keys and the other setup options still use Windows
              * multibyte strings. Never truncate an explicit file name. */
             if (mode == 2 && elem == KEY_DBNAME && str - start > end) return 0;
-            if (mode == 2 && elem != KEY_DBNAME && str != start) {
+            if (mode != 2 && elem == KEY_DBNAME && str != start) {
+                char *utf = wmb_to_utf(start, (int)(str - start));
+                if (!utf || strlen(utf) >= sizeof(setupdlg->attr[elem].attr)) {
+                    if (utf) uc_free(utf);
+                    return 0;
+                }
+                end = (int)strlen(utf);
+                memcpy(setupdlg->attr[elem].attr, utf, end);
+                uc_free(utf);
+            } else if (mode == 2 && elem != KEY_DBNAME && str != start) {
                 char *converted = utf_to_wmb(start, (int)(str - start));
                 if (!converted) return 0;
                 end = min(strlen(converted), sizeof(setupdlg->attr[elem].attr) - 1);
@@ -23670,9 +23714,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
         return FALSE;
     }
     if (parent || setupdlg->attr[KEY_DBNAME].supplied) {
-	SQLWritePrivateProfileString(dsn, "Database",
-				     setupdlg->attr[KEY_DBNAME].attr,
-				     ODBC_INI);
+        if (!write_database_path(dsn, setupdlg->attr[KEY_DBNAME].attr)) {
+            if (parent) MessageBoxA(parent, "Could not verify the saved database path.",
+                                    "SQLite3 ODBC Setup", MB_ICONERROR);
+            return FALSE;
+        }
     }
     if ((parent || setupdlg->attr[KEY_QUERY_TIMEOUT].supplied) &&
         !WriteVerifiedOption(parent, dsn, "QueryTimeout",
@@ -23793,7 +23839,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
  * @param setupdlg pointer to dialog data
  */
 
-static void
+static BOOL
 GetAttributes(SETUPDLG *setupdlg)
 {
     char *dsn = setupdlg->attr[KEY_DSN].attr;
@@ -23805,10 +23851,8 @@ GetAttributes(SETUPDLG *setupdlg)
 				   ODBC_INI);
     }
     if (!setupdlg->attr[KEY_DBNAME].supplied) {
-	SQLGetPrivateProfileString(dsn, "Database", "",
-				   setupdlg->attr[KEY_DBNAME].attr,
-				   sizeof (setupdlg->attr[KEY_DBNAME].attr),
-				   ODBC_INI);
+        if (!read_database_path(dsn, setupdlg->attr[KEY_DBNAME].attr,
+                                sizeof(setupdlg->attr[KEY_DBNAME].attr))) return FALSE;
     }
     if (!setupdlg->attr[KEY_QUERY_TIMEOUT].supplied) {
         SQLGetPrivateProfileString(dsn, "QueryTimeout", "0",
@@ -23942,6 +23986,40 @@ GetAttributes(SETUPDLG *setupdlg)
 				   sizeof (setupdlg->attr[KEY_ILIKE].attr),
 				   ODBC_INI);
     }
+    return TRUE;
+}
+
+/* KEY_DBNAME is UTF-8 throughout setup. Only the filename control uses
+ * wide text. Other controls retain the legacy profile encoding. */
+static BOOL
+show_database_path(HWND hdlg, SETUPDLG *setup)
+{
+    WCHAR path[1040] = { 0 };
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                             setup->attr[KEY_DBNAME].attr, -1, path, array_size(path)) ||
+        !SetDlgItemTextW(hdlg, IDC_DBNAME, path)) {
+        MessageBoxA(hdlg, "Cannot display the database path.", "SQLite3 ODBC", MB_ICONERROR);
+        EndDialog(hdlg, 0);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+capture_database_path(HWND hdlg, SETUPDLG *setup)
+{
+    WCHAR path[1040] = { 0 };
+    ATTR *field = &setup->attr[KEY_DBNAME];
+    int n = GetWindowTextLengthW(GetDlgItem(hdlg, IDC_DBNAME));
+    if (n >= (int)array_size(path) ||
+        GetDlgItemTextW(hdlg, IDC_DBNAME, path, array_size(path)) != n ||
+        !WideCharToMultiByte(CP_UTF8, 0, path, -1, field->attr, sizeof(field->attr),
+                             NULL, NULL)) {
+        MessageBoxA(hdlg, "The database path is too long.", "SQLite3 ODBC", MB_ICONERROR);
+        return FALSE;
+    }
+    field->supplied = TRUE;
+    return TRUE;
 }
 
 /**
@@ -23957,7 +24035,8 @@ GetDBFile(HWND hdlg)
 #else
     SETUPDLG *setupdlg = (SETUPDLG *) GetWindowLong(hdlg, DWL_USER);
 #endif
-    OPENFILENAME ofn;
+    OPENFILENAMEW ofn;
+    WCHAR path[1040] = { 0 };
 
     memset(&ofn, 0, sizeof (ofn));
     ofn.lStructSize = sizeof (ofn);
@@ -23967,13 +24046,14 @@ GetDBFile(HWND hdlg)
 #else
     ofn.hInstance = (HINSTANCE) GetWindowLong(hdlg, GWL_HINSTANCE);
 #endif
-    ofn.lpstrFile = (LPTSTR) setupdlg->attr[KEY_DBNAME].attr;
-    ofn.nMaxFile = MAXPATHLEN;
+    GetDlgItemTextW(hdlg, IDC_DBNAME, path, array_size(path));
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = array_size(path);
     ofn.Flags = OFN_HIDEREADONLY | OFN_PATHMUSTEXIST |
 		OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_FILEMUSTEXIST;
-    if (GetOpenFileName(&ofn)) {
-	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
-	setupdlg->attr[KEY_DBNAME].supplied = TRUE;
+    if (GetOpenFileNameW(&ofn)) {
+        SetDlgItemTextW(hdlg, IDC_DBNAME, path);
+        capture_database_path(hdlg, setupdlg);
     }
 }
 
@@ -24078,7 +24158,7 @@ static void
 TestDatabaseConnection(HWND hdlg)
 {
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
-    char name[MAXDBNAME], expanded[SQL_MAX_MESSAGE_LENGTH * 2];
+    WCHAR name[1040], expanded[32768];
     char message[512];
     WCHAR wide[512];
     char *utf8;
@@ -24087,27 +24167,27 @@ TestDatabaseConnection(HWND hdlg)
     int rc;
     UINT icon = MB_ICONERROR;
 
-    if (!GetDlgItemTextA(hdlg, IDC_DBNAME, name, sizeof (name))) {
+    if (!GetDlgItemTextW(hdlg, IDC_DBNAME, name, array_size(name))) {
         MessageBoxA(hdlg, "Select an existing database file first.",
                     "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
-    length = ExpandEnvironmentStringsA(name, expanded, sizeof (expanded));
-    if (!length || length > sizeof (expanded)) {
+    length = ExpandEnvironmentStringsW(name, expanded, array_size(expanded));
+    if (!length || length > array_size(expanded)) {
         MessageBoxA(hdlg, "Cannot expand the database filename.",
                     "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
     /* Reject SQLite special names and URIs: the probe must not silently
      * select an in-memory database or allow a URI to override its mode. */
-    if (!expanded[0] || strcmp(expanded, ":memory:") == 0 ||
-        strncasecmp(expanded, "file:", 5) == 0) {
+    if (!expanded[0] || wcscmp(expanded, L":memory:") == 0 ||
+        _wcsnicmp(expanded, L"file:", 5) == 0) {
         MessageBoxA(hdlg, "Select a regular database filename, not a SQLite URI or :memory:.",
                     "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
         return;
     }
-    /* Use the same ANSI-to-UTF-8 filename conversion as dbopen(). */
-    utf8 = wmb_to_utf(expanded, -1);
+    /* Keep the selected path in Unicode until the SQLite call. */
+    utf8 = uc_to_utf(expanded, SQL_NTS);
     if (!utf8) {
         MessageBoxA(hdlg, "Cannot convert the database filename.",
                     "SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
@@ -24443,7 +24523,7 @@ SettingsDialog(int resource, HWND parent, DLGPROC proc, SETUPDLG *setup)
         MessageBoxA(parent, "Cannot initialize Windows tab controls.", "SQLite3 ODBC", MB_ICONERROR);
         return -1;
     }
-    return DialogBoxParam(hModule, MAKEINTRESOURCE(resource), parent, proc, (LPARAM) setup);
+    return DialogBoxParamW(hModule, MAKEINTRESOURCEW(resource), parent, proc, (LPARAM) setup);
 }
 
 /**
@@ -24470,7 +24550,11 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SetWindowLong(hdlg, DWL_USER, lparam);
 #endif
 	setupdlg = (SETUPDLG *) lparam;
-	GetAttributes(setupdlg);
+        if (!GetAttributes(setupdlg)) {
+            MessageBoxA(hdlg, "Cannot read the database path.", "SQLite3 ODBC", MB_ICONERROR);
+            EndDialog(hdlg, 0);
+            return TRUE;
+        }
         if (!setupdlg->newDSN) {
             SQLGetPrivateProfileString(setupdlg->DSN, "Tracefile", "",
                                        setupdlg->tracefile,
@@ -24485,7 +24569,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
-	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
+        if (!show_database_path(hdlg, setupdlg)) return TRUE;
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
                         setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
@@ -24496,7 +24580,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   sizeof (setupdlg->attr[KEY_DESC].attr) - 1, 0);
 	SendDlgItemMessage(hdlg, IDC_DESC, EM_SETMODIFY, FALSE, 0);
 	SendDlgItemMessage(hdlg, IDC_DBNAME, EM_LIMITTEXT,
-			   (WPARAM) (MAXDBNAME - 1), (LPARAM) 0);
+			   (WPARAM) (1040 - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_TONAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
@@ -24632,9 +24716,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			       sizeof (setupdlg->attr[KEY_DESC].attr));
 		setupdlg->attr[KEY_DESC].supplied = TRUE;
 	    }
-	    GetDlgItemText(hdlg, IDC_DBNAME,
-			   setupdlg->attr[KEY_DBNAME].attr,
-			   sizeof (setupdlg->attr[KEY_DBNAME].attr));
+            if (!capture_database_path(hdlg, setupdlg)) return TRUE;
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
 			   sizeof (setupdlg->attr[KEY_BUSY].attr));
@@ -24727,7 +24809,7 @@ ConfigDSN(HWND hwnd, WORD request, LPCSTR driver, LPCSTR attribs)
     }
     memset(setupdlg, 0, sizeof (SETUPDLG));
     if (attribs) {
-	ParseAttributes(attribs, setupdlg, 0);
+        if (!ParseAttributes(attribs, setupdlg, 0)) { xfree(setupdlg); return FALSE; }
     }
     if (setupdlg->attr[KEY_DSN].supplied) {
 	strcpy(setupdlg->DSN, setupdlg->attr[KEY_DSN].attr);
@@ -24784,7 +24866,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	setupdlg = (SETUPDLG *) lparam;
         InitCatalogMode(hdlg, setupdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
-	SetDlgItemText(hdlg, IDC_DBNAME, setupdlg->attr[KEY_DBNAME].attr);
+        if (!show_database_path(hdlg, setupdlg)) return TRUE;
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
                         setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
@@ -24792,7 +24874,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_DSNAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXDSNAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_DBNAME, EM_LIMITTEXT,
-			   (WPARAM) (MAXDBNAME - 1), (LPARAM) 0);
+			   (WPARAM) (1040 - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_TONAME, EM_LIMITTEXT,
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
@@ -24873,9 +24955,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    GetDlgItemText(hdlg, IDC_DSNAME,
 			   setupdlg->attr[KEY_DSN].attr,
 			   sizeof (setupdlg->attr[KEY_DSN].attr));
-	    GetDlgItemText(hdlg, IDC_DBNAME,
-			   setupdlg->attr[KEY_DBNAME].attr,
-			   sizeof (setupdlg->attr[KEY_DBNAME].attr));
+            if (!capture_database_path(hdlg, setupdlg)) return TRUE;
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
 			   sizeof (setupdlg->attr[KEY_BUSY].attr));
@@ -24961,7 +25041,6 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
     SETUPDLG *setupdlg;
     SQLRETURN ret;
     SQLRETURN output = SQL_SUCCESS;
-    int utfdb = 0;
     char *dsn = NULL, *driver = NULL, *dbname = NULL;
 
     if (dbc == SQL_NULL_HDBC) {
@@ -24988,13 +25067,16 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
             xfree(setupdlg);
             return SQL_ERROR;
         }
-        utfdb = wide && setupdlg->attr[KEY_DBNAME].supplied;
 	if (!setupdlg->attr[KEY_DSN].attr[0] &&
 	    drvcompl == SQL_DRIVER_COMPLETE_REQUIRED) {
 	    strcpy(setupdlg->attr[KEY_DSN].attr, "DEFAULT");
 	    defaultdsn = TRUE;
 	}
-	GetAttributes(setupdlg);
+        if (!GetAttributes(setupdlg)) {
+            setstatd(d, -1, "cannot read database path", "HY090");
+            xfree(setupdlg);
+            return SQL_ERROR;
+        }
 	if (drvcompl == SQL_DRIVER_PROMPT ||
 	    (maybeprompt &&
 	     !setupdlg->attr[KEY_DBNAME].attr[0])) {
@@ -25065,6 +25147,7 @@ retry:
     }
     if (connOut || connOutLen) {
 	char buf[SQL_MAX_MESSAGE_LENGTH * 8];
+        char *legacy_path = wide ? NULL : utf_to_wmb(dbname, -1);
 	int len, count;
 	char dsn_0 = (dsn && !defaultdsn) ? dsn[0] : '\0';
 	char drv_0 = driver ? driver[0] : '\0';
@@ -25083,7 +25166,7 @@ retry:
 			 drv_0 ? "Driver=" : "",
 			 drv_0 ? driver : "",
 			 drv_0 ? ";" : "",
-			 !utfdb && dbname ? dbname : "",
+                         legacy_path ? legacy_path : "",
 			 setupdlg->attr[KEY_STEPAPI].attr,
 			 setupdlg->attr[KEY_SYNCP].attr,
 			 setupdlg->attr[KEY_NOTXN].attr,
@@ -25103,6 +25186,7 @@ retry:
 			 setupdlg->attr[KEY_ATTAS].attr,
 			 setupdlg->attr[KEY_ILIKE].attr,
                          catalog_modes[d->xcelqrx + 1]);
+        if (legacy_path) uc_free(legacy_path);
 	if (count < 0) {
 	    buf[sizeof (buf) - 1] = '\0';
 	}
@@ -25111,7 +25195,7 @@ retry:
              * the original UTF-8 path only after converting those fields. */
             char *base = wmb_to_utf(buf, -1);
             char *full = base;
-            if (base && utfdb) {
+            if (base) {
                 char *slot = !strncmp(base, "Database=", 9) ? base : strstr(base, ";Database=");
                 if (slot && *slot == ';') ++slot;
                 if (slot) slot += 9;
@@ -25165,7 +25249,7 @@ retry:
     d->ilike = getbool(setupdlg->attr[KEY_ILIKE].attr);
     d->pwdLen = strlen(setupdlg->attr[KEY_PASSWD].attr);
     d->pwd = (d->pwdLen > 0) ? setupdlg->attr[KEY_PASSWD].attr : NULL;
-    ret = dbopen(d, dbname ? dbname : "", utfdb,
+    ret = dbopen(d, dbname ? dbname : "", 1,
 		 dsn ? dsn : "",
 		 setupdlg->attr[KEY_STEPAPI].attr,
 		 setupdlg->attr[KEY_SYNCP].attr,
@@ -25260,14 +25344,14 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 
     HDBC_API_LOCK(dbc);
 #if (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
-    if (drvcompl == SQL_DRIVER_NOPROMPT && connIn && connInLen) {
+    {
         if ((connInLen < 0 && connInLen != SQL_NTS) || connOutMax < 0) {
             setstatd((DBC *)dbc, -1, "invalid connection string length", "HY090");
             HDBC_UNLOCK(dbc);
             return SQL_ERROR;
         }
-        ci = uc_to_utf_c(connIn, connInLen);
-        if (!ci) {
+        ci = connIn ? uc_to_utf_c(connIn, connInLen) : NULL;
+        if (connIn && !ci) {
             setstatd((DBC *)dbc, -1, "out of memory", "HY001");
             HDBC_UNLOCK(dbc);
             return SQL_ERROR;

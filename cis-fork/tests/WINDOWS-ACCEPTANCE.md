@@ -2120,9 +2120,25 @@ abd91f25a23f2b9285edbf34f1ea38afb0205725f4f50de8e2d9def394c21dcc  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T170049.824684Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T170050.110677Z.log
 
-## Alpha.136 Unicode database paths (Windows x64, pending)
+## Alpha.136 Unicode database paths (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS Unicode database
-path and marker via DLL and DM plus previous checks. Each path uses an
-isolated database created by Python with a marker and opened read-only.
-The direct path also tests replay and output truncation.
+Source 21e3b0603e43ae900e43c2da21afa45b4fd39071. Installed DLL
+e6b4a1044e39c78b0b3465d86ff17d6740c19cae6b1054fd5dac779c251586e8.
+273 PASS lines including Unicode database path and marker via DLL and DM.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+40c8f08babea5f63a138fb1c42b84c012c1e51620c70169cc74aa1604681f948  arrays-20261216T171335.507452Z.log
+ce5641b0f47c450b215fe0b57222ca578228966e5f1cf8a67979747dd8a8b2b7  check-20261216-201335-051.log
+3ba1580334d039deed31c1557da37b833b5458fd78deaffa1cefd49df80305c5  install-20261216-201324-768.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T171336.181215Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T171336.461255Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T171336.738540Z.log
+
+## Alpha.137 Unicode DSN setup (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. On the first temporary DSN
+dialog browse from file 1 to file 2, test the database and save with OK.
+Reopen, verify file 2, select file 1 and cancel. Expect marker sequence
+1, 2, 2 through SQLConnect A/W and SQLDriverConnectW, PASS Unicode DSN
+dialog save, reopen and cancel and all previous checks.

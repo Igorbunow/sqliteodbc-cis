@@ -1369,3 +1369,18 @@ Other options retain Windows multibyte conversion and existing DSN
 policies. Stored DSN paths, interactive dialogs, SQLBrowseConnectW and
 ANSI calls are outside this change. Use a plain Database value without
 a semicolon. This change does not extend Windows path length limits.
+
+### Alpha.137 Windows DSN paths and setup dialogs
+
+The Database value in a Windows ODBC profile is now read and written
+through the Unicode installer API. Setup verifies the stored value after
+writing it. SQLConnect and SQLDriverConnect use that path as UTF-8 for
+SQLite. The database edit control, file picker and read-only connection
+test use UTF-16. Explicit Unicode paths are also retained for interactive
+SQLDriverConnectW calls. Other profile attributes and the DSN name still
+use legacy Windows encoding. SQLBrowseConnectW explicit path input and
+ANSI connection strings retain their code page limitations.
+
+Paths must fit the existing 1039-byte UTF-8 setup field. Windows filesystem
+limits still apply. The database setting in the setup dialog is independent
+of the application data conversion profile.

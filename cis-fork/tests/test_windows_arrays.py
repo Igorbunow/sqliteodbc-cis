@@ -5077,9 +5077,63 @@ def implicit_dm_rows(mode=None):
                 api.ok(api.disconnect(dbc), 2, dbc, 'Driver Manager disconnect')
 
 
+def unicode_dsn_checks(reg, api, dbc):
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from test_windows_odbc import ODBC_INI, user_dsn
+    from test_windows_trace import dialog
+
+    with tempfile.TemporaryDirectory() as folder:
+        first = Path(folder) / '1-База-東-137.db'
+        second = Path(folder) / '2-База-東京-😃-137.db'
+        for marker, database in enumerate((first, second), 1):
+            with closing(sqlite3.connect(database)) as seed:
+                seed.execute('CREATE TABLE dsn137(marker INTEGER)')
+                seed.execute('INSERT INTO dsn137 VALUES(?)', (marker,))
+                seed.commit()
+        with user_dsn(reg, first, api.installed_dll, 0, 0, 0) as name:
+            def verify(path, marker):
+                with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as profile:
+                    require(reg.QueryValueEx(profile, 'Database')[0] == str(path), 'Saved Unicode path')
+                for mode in ('W', 'A'):
+                    api.ok(api.connect[mode](dbc, textbuf(name, mode), -3, None, 0, None, 0),
+                           2, dbc, 'Unicode DSN SQLConnect' + mode)
+                    try:
+                        api.value(dbc, 'SELECT marker FROM dsn137', marker)
+                    finally:
+                        api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect SQLConnect')
+                out, length = C.create_unicode_buffer(4096), S()
+                api.ok(api.driverconnect['W'](dbc, None, textbuf(f'DSN={name};', 'W'), -3,
+                                             out, len(out), C.byref(length), 0), 2, dbc, 'Unicode DSN')
+                try:
+                    require(f'Database={path};' in out.value, 'Completed Unicode DSN path')
+                    api.value(dbc, 'SELECT marker FROM dsn137', marker)
+                finally:
+                    api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect Unicode DSN')
+                print('PASS Unicode DSN SQLConnect A/W and SQLDriverConnectW marker', marker)
+
+            verify(first, b'1')
+            dialog(name, '1/2. На вкладке General нажмите Browse. В той же папке выберите '
+                   'файл с началом 2-База. Нажмите Test database. После сообщения об успехе '
+                   'нажмите OK в сообщении и OK в настройках. Другие поля не меняйте.'
+                   f'\n\nПапка с двумя файлами — {folder}',
+                   True, 'Alpha.137 — сохранить второй файл')
+            verify(second, b'2')
+            dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
+                   'с началом 2-База. Через Browse выберите файл с началом 1-База. '
+                   'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
+                   f'\n\nПапка с двумя файлами — {folder}',
+                   False, 'Alpha.137 — отменить замену')
+            verify(second, b'2')
+            require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
+            print('PASS Unicode DSN dialog save, reopen and cancel')
+
+
 def checks(reg, key, api, dbc, name):
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
+    unicode_dsn_checks(reg, api, dbc)
     browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))
@@ -5198,7 +5252,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.136 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.137 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5206,11 +5260,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.136')
+                print('PASS alpha.137')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.136")
+                print("FAIL release check" if matrix or case else "FAIL alpha.137")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.136')
+    print('PASS alpha.137')
