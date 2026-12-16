@@ -1204,7 +1204,22 @@ release remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T011317.639850Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T011317.854777Z.log
 
-## Alpha.75 Deferred parameter sequence (Windows x64, pending)
+## Alpha.75 Deferred parameter sequence (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS deferred token
-sequence and reuse for StepAPI 0 and 1 and all prior regressions.
+Source 14b69bc0264b42c600aecb1635fdcac60618275a. Installed and tested DLL
+faeac235cb047de19f55e077ce95aaad1052917417430496e37e846647ab6cb9.
+Deferred token sequence and reuse passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+f59b7f8428f3c04b4fb3ebdcff0b04cfbf19a25b9cf66d4bee61a8d654fcff00  arrays-20261216T012446.657310Z.log
+420d3937bfbb41d4d0effd7956bc95a4404cf5653bd306168e700d1916187b91  check-20261216-042446-295.log
+fe0f7580c07e037b183e8c89fb5618aa0a7b6e5885e88d2b674b47522ea54d97  install-20261216-042436-012.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T012447.037346Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T012447.245566Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T012447.454523Z.log
+
+## Alpha.76 Fixed input validation (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS fixed input
+validation and reuse for StepAPI 0 and 1 and all prior regressions.

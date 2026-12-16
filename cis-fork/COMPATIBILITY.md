@@ -797,3 +797,11 @@ calls and attempts to skip a token return HY010. A second fixed-size
 value returns HY019. Combining NULL with another chunk in either order
 returns HY020, including a zero-byte chunk. Restart execution after
 HY019 or HY020. See [SQLPutData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlputdata-function?view=sql-server-ver17).
+
+## Alpha.76 Fixed input validation
+
+SQLPutData reads fixed-size values using the resolved C type width.
+A valid pointer with a zero length still supplies the whole value.
+For fixed inputs, a missing value pointer returns HY009 unless the
+indicator is SQL_NULL_DATA. Invalid negative lengths return HY090.
+After a rejected value restart execution to request a new token.

@@ -1973,6 +1973,34 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, col, 1, out, 32, C.byref(L())), 3, st, 'Read submitted value')
             require(out.value == expected, 'Incorrect deferred value')
     print('PASS deferred token sequence and reuse, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE fixed76(v INTEGER)')
+        command = 'INSERT INTO fixed76 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare fixed input')
+        marker76, ind76, value76 = I(), L(-2), I(76)
+        for ctype in (4, 99):  # SQL_C_LONG and SQL_C_DEFAULT
+            api.ok(api.param(st, 1, 1, ctype, 4, 10, 0, C.byref(marker76), 4, C.byref(ind76)),
+                   3, st, 'Deferred integer binding')
+            for ptr, length, expected in ((C.byref(value76), -7, 'HY090'),
+                                          (None, 4, 'HY009'), (None, 0, 'HY009'),
+                                          (None, -1, None), (C.byref(value76), 0, None)):
+                require(execute72(st) == 99 and request74(st, C.byref(token)) == 99 and
+                        token.value == C.addressof(marker76), 'Fixed input token')
+                rc = send74(st, ptr, length)
+                if expected:
+                    require(rc == -1 and any(d[0] == expected for d in api.diagnostics(3, st)),
+                            f'Expected {expected} for fixed input, got {rc}')
+                    location(st, 1, 1)
+                else:
+                    api.ok(rc, 3, st, 'Send fixed value')
+                    api.ok(request74(st, C.byref(token)), 3, st, 'Finish fixed value')
+        api.exec(st, 'SELECT count(*), count(v), sum(v) FROM fixed76')
+        api.ok(api.fetch(st), 3, st, 'Read fixed input totals')
+        for col, expected in enumerate((4, 2, 152), 1):
+            actual = I()
+            api.ok(api.get(st, col, 4, C.byref(actual), 4, C.byref(L())), 3, st, 'Fixed total')
+            require(actual.value == expected, 'Fixed input or NULL was not preserved')
+    print('PASS fixed input validation and reuse, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2718,7 +2746,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.75 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.76 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2726,11 +2754,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.75')
+                print('PASS alpha.76')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.75")
+                print("FAIL release check" if matrix or case else "FAIL alpha.76")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.75')
+    print('PASS alpha.76')

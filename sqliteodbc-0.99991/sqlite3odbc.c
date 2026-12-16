@@ -5814,63 +5814,28 @@ drvputdata(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 		       && type != SQL_C_WCHAR
 #endif
 		       && type != SQL_C_BINARY) {
-		int size = 0;
+                int size = cis_ctype_size(type);
 
-		switch (type) {
-		case SQL_C_TINYINT:
-		case SQL_C_UTINYINT:
-		case SQL_C_STINYINT:
-#ifdef SQL_BIT
-		case SQL_C_BIT:
-#endif
-		    size = sizeof (SQLCHAR);
-		    break;
-		case SQL_C_SHORT:
-		case SQL_C_USHORT:
-		case SQL_C_SSHORT:
-		    size = sizeof (SQLSMALLINT);
-		    break;
-		case SQL_C_LONG:
-		case SQL_C_ULONG:
-		case SQL_C_SLONG:
-		    size = sizeof (SQLINTEGER);
-		    break;
-#ifdef SQL_BIGINT
-		case SQL_C_UBIGINT:
-		case SQL_C_SBIGINT:
-		    size = sizeof (SQLBIGINT);
-		    break;
-#endif
-		case SQL_C_FLOAT:
-		    size = sizeof (float);
-		    break;
-		case SQL_C_DOUBLE:
-		    size = sizeof (double);
-		    break;
-#ifdef SQL_C_TYPE_DATE
-		case SQL_C_TYPE_DATE:
-#endif
-		case SQL_C_DATE:
-		    size = sizeof (DATE_STRUCT);
-		    break;
-#ifdef SQL_C_TYPE_DATE
-		case SQL_C_TYPE_TIME:
-#endif
-		case SQL_C_TIME:
-		    size = sizeof (TIME_STRUCT);
-		    break;
-#ifdef SQL_C_TYPE_DATE
-		case SQL_C_TYPE_TIMESTAMP:
-#endif
-		case SQL_C_TIMESTAMP:
-		    size = sizeof (TIMESTAMP_STRUCT);
-		    break;
-		}
-		freep(&p->parbuf);
-		p->parbuf = xmalloc(size);
-		if (!p->parbuf) {
-		    return nomem(s);
-		}
+                /* A fixed C value always uses its type width, even when
+                 * the application supplies a zero byte count. */
+                if (!data) {
+                    setstat(s, -1, "missing fixed parameter data", "HY009");
+                    return abort_parameter_transfer(s, i);
+                }
+                if (len < 0 && len != SQL_NTS) {
+                    setstat(s, -1, "invalid parameter length", "HY090");
+                    return abort_parameter_transfer(s, i);
+                }
+                if (!size) {
+                    setstat(s, -1, "unsupported fixed parameter type", "HY003");
+                    return abort_parameter_transfer(s, i);
+                }
+                freep(&p->parbuf);
+                p->parbuf = xmalloc(size);
+                if (!p->parbuf) {
+                    nomem(s);
+                    return abort_parameter_transfer(s, i);
+                }
 		p->param = p->parbuf;
 		memcpy(p->param, data, size);
 		p->len = size;
