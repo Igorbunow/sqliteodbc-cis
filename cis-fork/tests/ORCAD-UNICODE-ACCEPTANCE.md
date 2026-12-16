@@ -50,3 +50,17 @@ matched both resistor case variants in Cyrillic. Exclude its remaining
 four answers: equality and Contains were both used for ёж and the final
 three predicates are absent from the trace. Direct ODBC checks passed
 six cases per mode. This session covers search only.
+
+## Capture 25.1 path and write diagnosis (pending)
+
+Use the 920ea23 diagnostic build and diagnose_cis.py alongside the fixture
+generator, ODBC and trace helpers, and the verified prior synthetic OFF.DBC
+as template.DBC. The template stays on the acceptance station. No working
+configuration is copied. Run with py -3-64 -X utf8 diagnose_cis.py.
+
+Compare a fresh connection after setup changes A to B against replay of
+the completed A connection string. Inspect both Capture traces for database
+source, actual file, pre-connect access request, stored and effective
+read-only state, writes and SQLite errors. Keep the same DBC and DSN.
+Check edits and creation only on the disposable databases. Collection
+is not a pass. No access or database selection policy is changed.
