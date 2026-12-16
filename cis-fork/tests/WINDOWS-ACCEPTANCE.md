@@ -2493,9 +2493,25 @@ matching DLL hash and all explicit detach cases. Log SHA-256:
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T205826.806201Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T205827.110006Z.log
 
-## Alpha.157 catalog calls during deferred input (Windows x64, pending)
+## Alpha.157 catalog calls during deferred input (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests exercise 30 calls at three stages,
 including 11 catalog functions. Verify HY010, successful SQLGetTypeInfo
 on another statement, original token and final value.
+Implicit shared ARD release remains open.
+
+Windows x64 7227f8b passed with 336 PASS lines, both 30-call checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+0bb4fc001fc50bfe6afaee7749b7137747e3fb5d63ce59c53d8ca3c55eaa1b20  arrays-20261216T210915.722813Z.log
+3e920c2354061e7421d098d129ec4358e5efb8c4d2e6487dff6aeb2d205dc3a5  check-20261217-000915-268.log
+c156d241abbef0bec9b2c220561b7e76907627f8c8ae81f46d45cfe364564bd1  install-20261217-000841-831.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T210916.525767Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T210916.821257Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T210917.130441Z.log
+
+## Alpha.158 statement state and cancellation (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests cover 38 calls at three stages,
+then verify cancellation, close, unbind, reset and reuse on the same handle.
 Implicit shared ARD release remains open.

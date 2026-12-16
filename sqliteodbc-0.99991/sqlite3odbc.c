@@ -593,9 +593,11 @@ static int strcasecmp_(const char *a, const char *b)
     ((DBC *) (hdbc))->diag_consumed = 0;                           \
 } while (0)
 
+static void release_cancelled_parameters(STMT *s);
 #define HSTMT_TRANSFER_LOCK(hstmt) do {                                  \
     HSTMT_LOCK(hstmt);                                              \
     if ((hstmt) == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;        \
+    release_cancelled_parameters((STMT *)(hstmt));                   \
     ((STMT *) (hstmt))->logmsg[0] = 0;                              \
     ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
     ((STMT *) (hstmt))->naterr = 0;                                 \
@@ -6998,11 +7000,36 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 }
 #endif
 
+static void
+restore_parameter_bindings(STMT *s)
+{
+    int i;
+    for (i = 0; i < s->nparams && i < s->nbindparms; i++) {
+        BINDPARM *p = &s->bindparms[i];
+
+        freep(&p->parbuf);
+        p->param = p->param0;
+        p->lenp = p->lenp0;
+        p->need = 0;
+    }
+}
+
+/* SQLCancel only marks the operation. Reclaim driver-owned buffers under
+ * the connection lock without touching application status pointers. */
+static void
+release_cancelled_parameters(STMT *s)
+{
+    if (!s->transfer && op_load(s) == OP_ABORTED) {
+        restore_parameter_bindings(s);
+        s->paramset_count = s->paramset_nrows = 0;
+        op_swap(s, OP_IDLE);
+    }
+}
+
 /* Execution and deferred transfer errors share status and binding cleanup. */
 static void
 finish_parameter_sets(STMT *s, SQLRETURN ret)
 {
-    int i;
 
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
@@ -7018,14 +7045,7 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
             }
         }
     }
-    for (i = 0; i < s->nparams; i++) {
-        BINDPARM *p = &s->bindparms[i];
-
-        freep(&p->parbuf);
-        p->param = p->param0;
-        p->lenp = p->lenp0;
-        p->need = 0;
-    }
+    restore_parameter_bindings(s);
     s->nrows = s->paramset_nrows;
     if (s->parm_proc) {
         *s->parm_proc = s->paramset_count;
@@ -8177,6 +8197,7 @@ desc_busy(CISDESC *d)
     for (p = d->dbc->stmt; p; p = p->next) {
         if (p->active[0] == d && row_transfer_busy(p)) return 1;
         if (p->active[1] != d) continue;
+        release_cancelled_parameters(p);
         for (i = 0; i < p->nbindparms; ++i)
             if (p->bindparms[i].need) return 1;
     }
@@ -9026,6 +9047,7 @@ desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
     stage->role = role;
     stage->target = s;
     if (role) {
+        release_cancelled_parameters(s);
         for (i = 0; i < s->nbindparms; ++i)
             if (s->bindparms[i].need)
                 return desc_error(d, "HY010", "parameter transfer in progress");
@@ -13036,7 +13058,7 @@ SQLGetStmtAttr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetstmtattr(stmt, attr, val, bufmax, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13060,7 +13082,7 @@ SQLGetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetstmtattr(stmt, attr, val, bufmax, buflen);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13508,7 +13530,7 @@ SQLGetStmtOption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetstmtoption(stmt, opt, param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -13528,7 +13550,7 @@ SQLGetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetstmtoption(stmt, opt, param);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -14843,7 +14865,7 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     STMT *s = (STMT *)stmt;
     SQLRETURN ret = SQL_ERROR;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (!rowset || (rowkeyset > 0 && rowkeyset < rowset)) {
         setstat(s, -1, "invalid rowset or keyset size", "HY107");
     } else if (rowkeyset != SQL_SCROLL_DYNAMIC && rowkeyset != SQL_SCROLL_STATIC &&
@@ -17659,6 +17681,11 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     HSTMT_TRANSFER_LOCK(stmt);
     s = (STMT *) stmt;
     dbc = s->dbc;
+    if (opt != SQL_DROP && !s->transfer && op_load(s) == OP_NEED_DATA) {
+        setstat(s, -1, "parameter transfer in progress", *s->ov3 ? "HY010" : "S1010");
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     if (row_transfer_busy(s) && opt != SQL_DROP && opt != SQL_CLOSE) {
         setstat(s, -1, "column transfer in progress", "HY010");
         HSTMT_UNLOCK(stmt);
@@ -17778,7 +17805,7 @@ SQLGetCursorName(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT buflen,
 		 SQLSMALLINT *lenp)
 {
     SQLRETURN ret;
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetcursorname(stmt,(SQLCHAR *)cursor,buflen,lenp,0);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -17800,7 +17827,7 @@ SQLGetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT buflen,
 		  SQLSMALLINT *lenp)
 {
     SQLRETURN ret;
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgetcursorname(stmt,(SQLCHAR *)cursor,buflen,lenp,1);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -17867,7 +17894,7 @@ SQLSetCursorName(SQLHSTMT stmt, SQLCHAR *cursor, SQLSMALLINT len)
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvsetcursorname(stmt, cursor, len);
@@ -17910,7 +17937,7 @@ SQLSetCursorNameW(SQLHSTMT stmt, SQLWCHAR *cursor, SQLSMALLINT len)
     char *c = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (len < 0 && len != SQL_NTS) {
         setstat((STMT *)stmt,-1,"invalid cursor name length","HY090");
         ret = SQL_ERROR;

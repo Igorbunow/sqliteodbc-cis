@@ -1552,3 +1552,11 @@ HY010 (S1010 for ODBC 2). The original parameter transfer can continue.
 Catalog calls on a statement waiting for parameter data return HY010
 (S1010 for ODBC 2) and preserve the transfer. Another statement on the
 same connection can still retrieve catalog information.
+
+### Alpha.158 deferred parameter cancellation
+
+Statement attribute and option reads, cursor name access, SQLSetScrollOptions
+and SQLFreeStmt with SQL_CLOSE, SQL_UNBIND or SQL_RESET_PARAMS return HY010
+during deferred parameter input. SQLCancel marks the operation for cleanup
+under the connection lock. Bindings can then be reset and the statement reused.
+SQL_DROP and deferred row transfers keep their existing cleanup behavior.
