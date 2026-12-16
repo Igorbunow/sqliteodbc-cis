@@ -265,6 +265,13 @@ typedef struct cisdesc {
     char state[6], msg[128];
 } CISDESC;
 
+typedef struct {
+    SQLLEN row;
+    SQLINTEGER column;
+    int native_code;
+    char state[6], message[1024];
+} FETCHDIAG;
+
 typedef struct stmt {
     CISDESC automatic[4], *active[4];
     volatile long operation;    /**< Atomic synchronous operation state */
@@ -306,6 +313,8 @@ typedef struct stmt {
     int diag_consumed;         /**< Legacy SQLError cursor advanced */
     SQLLEN diag_row;           /**< One-based position within the fetched rowset */
     SQLINTEGER diag_column;    /**< Result column, zero for a bookmark */
+    FETCHDIAG *saved_diag;
+    int saved_count, saved_capacity;
     int nowchar[2];		/**< Don't try to use WCHAR */
     int dobigint;		/**< Force SQL_BIGINT for INTEGER columns */
     int longnames;		/**< Don't shorten column names */

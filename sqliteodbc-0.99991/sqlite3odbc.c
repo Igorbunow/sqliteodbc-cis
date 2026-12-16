@@ -579,6 +579,12 @@ static int strcasecmp_(const char *a, const char *b)
     ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
     ((STMT *) (hstmt))->naterr = 0;                                 \
     ((STMT *) (hstmt))->diag_consumed = 0;                          \
+    ((STMT *) (hstmt))->saved_count = 0;                            \
+    if (((STMT *) (hstmt))->saved_capacity > 16) {                  \
+        xfree(((STMT *) (hstmt))->saved_diag);                      \
+        ((STMT *) (hstmt))->saved_diag = NULL;                      \
+        ((STMT *) (hstmt))->saved_capacity = 0;                     \
+    }                                                               \
 } while (0)
 
 #if defined(ENABLE_NVFS) && (ENABLE_NVFS)
@@ -1926,6 +1932,29 @@ setstatd(DBC *d, int naterr, char *msg, char *st, ...)
     d->sqlstate[5] = '\0';
 }
 
+/* Keep the newest record inline. Allocate history only when another
+ * diagnostic replaces a located fetch record in the same API call. */
+static void
+save_fetch_diag(STMT *s)
+{
+    FETCHDIAG *p;
+    if (!s->logmsg[0] || s->diag_row <= 0 || s->saved_count >= SHRT_MAX - 1)
+        return;
+    if (s->saved_count == s->saved_capacity) {
+        int capacity = s->saved_capacity ? 2 * s->saved_capacity : 2;
+        p = xrealloc(s->saved_diag, capacity * sizeof(*p));
+        if (!p) return;
+        s->saved_diag = p;
+        s->saved_capacity = capacity;
+    }
+    p = &s->saved_diag[s->saved_count++];
+    p->row = s->diag_row;
+    p->column = s->diag_column;
+    p->native_code = s->naterr;
+    memcpy(p->state, s->sqlstate, sizeof(p->state));
+    memcpy(p->message, s->logmsg, sizeof(p->message));
+}
+
 /**
  * Set error message and SQL state on statement
  * @param s statement pointer
@@ -1947,6 +1976,7 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
     if (!s) {
 	return;
     }
+    save_fetch_diag(s);
     s->naterr = naterr;
     s->diag_consumed = 0;
     s->diag_row = SQL_NO_ROW_NUMBER;
@@ -10550,12 +10580,22 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         sqlst = s->sqlstate;
         naterr = s->naterr;
         consumed = &s->diag_consumed;
+        {
+            int index = legacy ? *consumed : recno - 1;
+            if (index < s->saved_count) {
+                FETCHDIAG *p = s->saved_diag + index;
+                logmsg = p->message;
+                sqlst = p->state;
+                naterr = p->native_code;
+            }
+            recno = index <= s->saved_count ? 1 : 2;
+        }
         break;
     }
     default:
         return SQL_INVALID_HANDLE;
     }
-    if (recno > 1 || !logmsg[0] || (legacy && *consumed)) {
+    if (recno > 1 || !logmsg[0] || (legacy && htype != SQL_HANDLE_STMT && *consumed)) {
         ret = SQL_NO_DATA;
         goto done;
     }
@@ -10581,7 +10621,7 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
     ret = diag_copy_text(logmsg, msg, buflen, msglen, wide, 0);
     if (legacy && (ret == SQL_SUCCESS || ret == SQL_SUCCESS_WITH_INFO)) {
-        *consumed = 1;
+        ++*consumed;
     }
 done:
     switch (htype) {
@@ -10631,6 +10671,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
                 SQLSMALLINT id, SQLPOINTER info, SQLSMALLINT buflen,
                 SQLSMALLINT *stringlen, int wide)
 {
+    FETCHDIAG *previous = NULL;
     DBC *d = NULL;
     STMT *s = NULL;
     const char *logmsg, *sqlst, *text = NULL;
@@ -10684,7 +10725,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     switch (id) {
     case SQL_DIAG_NUMBER:
         if (info) {
-            *((SQLINTEGER *) info) = logmsg[0] != 0;
+            *((SQLINTEGER *) info) = (s ? s->saved_count : 0) + (logmsg[0] != 0);
             ret = SQL_SUCCESS;
         }
         goto done;
@@ -10708,7 +10749,13 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 
     if (recno <= 0) goto done;
-    if (recno > 1 || !logmsg[0]) {
+    if (s && recno <= s->saved_count) {
+        previous = s->saved_diag + recno - 1;
+        logmsg = previous->message;
+        sqlst = previous->state;
+        naterr = previous->native_code;
+    }
+    if (recno > 1 + (s ? s->saved_count : 0) || !logmsg[0]) {
         ret = SQL_NO_DATA;
         goto done;
     }
@@ -10716,13 +10763,13 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     switch (id) {
     case SQL_DIAG_ROW_NUMBER:
         if (s && info) {
-            *((SQLLEN *) info) = s->diag_row;
+            *((SQLLEN *) info) = previous ? previous->row : s->diag_row;
             ret = SQL_SUCCESS;
         }
         goto done;
     case SQL_DIAG_COLUMN_NUMBER:
         if (s && info) {
-            *((SQLINTEGER *) info) = s->diag_column;
+            *((SQLINTEGER *) info) = previous ? previous->column : s->diag_column;
             ret = SQL_SUCCESS;
         }
         goto done;
@@ -15246,6 +15293,7 @@ freestmt(SQLHSTMT stmt)
 	s->row_status0 = &s->row_status1;
     }
     freep(&s->legacy_status);
+    freep(&s->saved_diag);
     xfree(s);
     return SQL_SUCCESS;
 }

@@ -754,3 +754,13 @@ Bound fetch conversion diagnostics use one-based rowset and column
 positions, with column zero for bookmark binding errors. Unassociated
 records return -1 for both fields. The driver still retains one record.
 Use the row status array to identify all affected rows.
+
+## Alpha.71 Multiple fetch diagnostics
+
+Bound fetches now retain successive located diagnostics in encounter
+order. SQL_DIAG_NUMBER counts the retained records. SQLGetDiagRec and
+SQLGetDiagField support repeated indexed reads independently of the
+sequential SQLError cursor. The next ordinary statement call clears
+the records. History is limited by the signed record index (32767)
+and available memory. On allocation failure intermediate records may
+be lost. Consult row statuses for the complete set of affected rows.

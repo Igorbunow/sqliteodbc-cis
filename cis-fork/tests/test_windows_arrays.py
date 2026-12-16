@@ -1761,6 +1761,53 @@ def cursor_state(api, dbc, dll, step):
         require(api.get(st, 1, 4, C.byref(I()), -1, None) == -1, 'Bad length')
         location(st, -1, -1)
     print('PASS diagnostic row and column, StepAPI', step)
+    legacy_error = fn('SQLErrorW', P, P, P, P, P, P, S, P)
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 27, 3, 0), 3, st, 'Diagnostic batch')
+        text, numbers = C.create_string_buffer(12), (I * 3)()
+        api.ok(api.bind(st, 1, 1, text, 4, None), 3, st, 'Diagnostic text')
+        api.ok(api.bind(st, 2, 4, numbers, 4, None), 3, st, 'Diagnostic numbers')
+        api.exec(st, "SELECT 'long',1 UNION ALL SELECT 'ok',NULL UNION ALL SELECT 'more',3")
+        require(api.fetch(st) == 1, 'Mixed diagnostic fetch')
+        count = I()
+        require(field(3, st, 0, 2, C.byref(count), 0, None) == 0 and count.value == 3,
+                f'Expected three diagnostics, got {count.value}')
+        state, msg, native = C.create_string_buffer(12), C.create_string_buffer(512), I()
+        def record(index, legacy=False):
+            args = (state, C.byref(native), msg, 256, None)
+            C.memset(state, 0, 12)
+            rc = legacy_error(None, None, st, *args) if legacy else api.diag(3, st, index, *args)
+            if index == 4:
+                require(rc == 100, 'Diagnostic end')
+                return
+            expected = b'22002' if index == 2 else b'01004'
+            require(rc == 0 and state.raw.replace(b'\0', b'') == expected, f'Diagnostic {index}')
+        for index in (3, 1, 2, 4):
+            record(index)
+            if index == 4:
+                continue
+            for code, value, target in ((-1248, L(), index), (-1247, I(), 2 if index == 2 else 1)):
+                require(field(3, st, index, code, C.byref(value), 0, None) == 0 and
+                        value.value == target, f'Diagnostic location {index} {code}')
+        for index in range(1, 5):
+            record(index, True)
+        record(2)
+        require(api.fetch(st) == 100 and field(3, st, 0, 2, C.byref(count), 0, None) == 0
+                and count.value == 0, 'Diagnostic batch not cleared')
+        api.ok(close(st), 3, st, 'Close diagnostic batch')
+        api.ok(put(st, 27, 40, 0), 3, st, 'Larger diagnostic batch')
+        text, numbers = C.create_string_buffer(160), (I * 40)()
+        api.ok(api.bind(st, 1, 1, text, 4, None), 3, st, 'Larger text array')
+        api.ok(api.bind(st, 2, 4, numbers, 4, None), 3, st, 'Larger integer array')
+        api.exec(st, " UNION ALL ".join(["SELECT 'long',1"] * 40))
+        require(api.fetch(st) == 1 and field(3, st, 0, 2, C.byref(count), 0, None) == 0
+                and count.value == 40, 'Diagnostic array growth')
+        for index in (40, 1, 17, 39):
+            row = L()
+            require(field(3, st, index, -1248, C.byref(row), 0, None) == 0 and row.value == index,
+                    'Lost diagnostic after growth')
+        require(api.fetch(st) == 100, 'Large diagnostic batch EOF')
+    print('PASS multiple fetch diagnostics, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2506,7 +2553,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.70 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.71 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2514,11 +2561,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.70')
+                print('PASS alpha.71')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.70")
+                print("FAIL release check" if matrix or case else "FAIL alpha.71")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.70')
+    print('PASS alpha.71')
