@@ -1926,7 +1926,10 @@ def cursor_state(api, dbc, dll, step):
             actual = None if length.value == -1 else out.value
             require(actual == expected, f'Repetition {idx}: {actual} vs {expected}')
     for expr in ("REPEAT('abc',9223372036854775807)", "SPACE(4294967296)", "SPACE(-1)", "REPEAT('a',-1)",
-                 "CURRENT_TIMESTAMP(10)", "CURRENT_TIME(-1)", "CURRENT_TIME(1.5)", "CURRENT_TIME('bad')"):
+                 "CURRENT_TIMESTAMP(10)", "CURRENT_TIME(-1)", "CURRENT_TIME(1.5)", "CURRENT_TIME('bad')",
+                 "TIMESTAMPADD(SQL_TSI_DAY,1,'9999-12-31')",
+                 "TIMESTAMPADD(SQL_TSI_WEEK,9223372036854775807,'2024-01-01')",
+                 "TIMESTAMPDIFF(SQL_TSI_FRAC_SECOND,'1500-01-01','2024-01-01')"):
         with api.handle(3, dbc) as st:
             command = 'SELECT {fn ' + expr + '}'
             api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare invalid scalar')
@@ -2092,6 +2095,47 @@ def cursor_state(api, dbc, dll, step):
             require(any(value == t.strftime(pattern) for t in candidates), f'Clock {idx}: {value}')
     require(caps.value & 0xe0203 == 0xe0203, f'Missing clock flags {caps.value:#x}')
     print('PASS six ODBC local clocks and native UTC, StepAPI', step)
+    origin = "'2024-01-31 12:00:00'"
+    cases = []
+    for unit, result in (
+            ('FRAC_SECOND', '2024-01-31 12:00:00.000000001'),
+            ('SECOND', '2024-01-31 12:00:01'), ('MINUTE', '2024-01-31 12:01:00'),
+            ('HOUR', '2024-01-31 13:00:00'), ('DAY', '2024-02-01 12:00:00'),
+            ('WEEK', '2024-02-07 12:00:00'), ('MONTH', '2024-02-29 12:00:00'),
+            ('QUARTER', '2024-04-30 12:00:00'), ('YEAR', '2025-01-31 12:00:00')):
+        add = '{fn TIMESTAMPADD(SQL_TSI_' + unit + ',1,' + origin + ')}'
+        diff = '{fn TIMESTAMPDIFF(SQL_TSI_' + unit + ','
+        cases.extend([(add, result), (diff + origin + ',' + add + ')}', '1'),
+                      (diff + add + ',' + origin + ')}', '-1')])
+    cases.extend([
+        ("{fn TIMESTAMPADD(SQL_TSI_SECOND,315537897599,'0001-01-01')}", '9999-12-31 23:59:59'),
+        ("{fn TIMESTAMPDIFF(SQL_TSI_DAY,'0001-01-01','9999-12-31')}", '3652058'),
+        ("{fn TIMESTAMPADD(SQL_TSI_MONTH,1,'1900-01-31')}", '1900-02-28 00:00:00'),
+        ("{fn TIMESTAMPADD(SQL_TSI_YEAR,-1,{d '2024-02-29'})}", '2023-02-28 00:00:00'),
+        ("{fn TIMESTAMPADD(SQL_TSI_FRAC_SECOND,-1,'2000-03-01 00:00:00')}", '2000-02-29 23:59:59.999999999'),
+        ("{fn TIMESTAMPADD(SQL_TSI_SECOND,1,'2024-12-31T23:59:59-02:00')}", '2025-01-01 02:00:00'),
+        ("{fn TIMESTAMPDIFF(SQL_TSI_MONTH,'2024-01-31 12:00:00','2024-02-29 11:59:59')}", '0'),
+        ("{fn TIMESTAMPDIFF(SQL_TSI_SECOND,'2024-01-01 00:00:01','2024-01-01 00:00:00.1')}", '0'),
+        ("{fn TIMESTAMPADD(SQL_TSI_DAY,NULL,'2024-02-29')}", None),
+        ("{fn TIMESTAMPDIFF(SQL_TSI_DAY,NULL,'2024-02-29')}", None)])
+    for ns_bound in ('9223372036854775807', '-9223372036854775808'):
+        add = '{fn TIMESTAMPADD(SQL_TSI_FRAC_SECOND,' + ns_bound + ',' + origin + ')}'
+        cases.append(('{fn TIMESTAMPDIFF(SQL_TSI_FRAC_SECOND,' + origin + ',' + add + ')}', ns_bound))
+    with api.handle(3, dbc) as st:
+        command = 'SELECT ' + ', '.join(expr for expr, _ in cases)
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare interval arithmetic')
+        api.ok(execute72(st), 3, st, 'Execute interval arithmetic')
+        api.ok(api.fetch(st), 3, st, 'Fetch interval arithmetic')
+        for idx, (expr, expected) in enumerate(cases, 1):
+            out, length = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(length)), 3, st, 'Read interval')
+            actual = None if length.value == -1 else out.value.decode('ascii')
+            require(actual == expected, f'{expr}: {actual} vs {expected}')
+    require(caps.value & 0x1fffff == 0x1fffff, f'Date functions {caps.value:#x}')
+    for code in (109, 110):
+        api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Interval mask')
+        require(caps.value == 0x1ff, f'Interval mask {code}: {caps.value:#x}')
+    print('PASS TIMESTAMPADD and TIMESTAMPDIFF all nine intervals, StepAPI', step)
     with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
@@ -3914,9 +3958,9 @@ def julian_reads(api, dbc, step):
             require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
     print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
     with api.handle(3, dbc) as st:
-        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}, {fn EXTRACT(SECOND FROM 2451545.5)}')
+        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}, {fn EXTRACT(SECOND FROM 2451545.5)}, {fn TIMESTAMPDIFF(SQL_TSI_HOUR,2451544.5,2451545)}')
         api.ok(api.fetch(st), 3, st, 'Julian scalar results')
-        for idx, expected in enumerate((2000, 12, 7, 0), 1):
+        for idx, expected in enumerate((2000, 12, 7, 0, 12), 1):
             value, size = I(), L()
             api.ok(api.get(st, idx, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Julian scalar')
             require(size.value == 4 and value.value == expected, f'Julian scalar {idx}: {value.value}')
@@ -4928,7 +4972,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.130 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.131 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4936,11 +4980,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.130')
+                print('PASS alpha.131')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.130")
+                print("FAIL release check" if matrix or case else "FAIL alpha.131")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.130')
+    print('PASS alpha.131')

@@ -1260,3 +1260,18 @@ optional integer precision from 0 (default) through 9. Fractions truncate
 or pad with zeros beyond host resolution (milliseconds on Windows,
 microseconds on POSIX). NULL precision yields NULL. SQL_TIMEDATE_FUNCTIONS
 reports 0x1f9fff.
+
+### Alpha.131 Timestamp arithmetic
+
+ODBC TIMESTAMPADD and TIMESTAMPDIFF accept all nine SQL_TSI_ keywords.
+FRAC_SECOND means nanoseconds. SECOND through WEEK use fixed durations
+with 86400 seconds per day. MONTH, QUARTER and YEAR shift calendar months
+and clamp to the last day of the destination month. Differences count
+whole intervals from the earlier timestamp, then apply the direction sign.
+January 31 to February 28 in 1900 is one month at equal clock times.
+Explicit offsets normalize to UTC before arithmetic. Addition returns
+timestamp text with nine fractional digits when nonzero. NULL propagates.
+Counts must be integers. Out-of-range additions (years 0001 to 9999)
+and differences exceeding signed 64-bit nanoseconds report an error.
+SQL_TIMEDATE_FUNCTIONS reports 0x1fffff. SQL_TIMEDATE_ADD_INTERVALS and
+SQL_TIMEDATE_DIFF_INTERVALS each report 0x1ff.

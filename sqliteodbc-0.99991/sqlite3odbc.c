@@ -3001,10 +3001,10 @@ checkddl(char *sql)
     return isddl;
 }
 
-/* Translate only the EXTRACT prefix. Leave the source expression and
+/* Translate only the temporal prefix. Leave the source expression and
  * closing parenthesis to the normal escape scanner. */
 static char *
-extract_prefix(char *name, char *end, char **out)
+temporal_prefix(char *name, char *end, char **out)
 {
     static const struct {
         const char *field, *target;
@@ -3015,6 +3015,34 @@ extract_prefix(char *name, char *end, char **out)
     char *s;
     int i;
 
+    /* The first argument is an ODBC keyword, never a column reference.
+     * Replace only that token and retain both SQL expressions verbatim. */
+    if (end - name >= 13 && !strncasecmp(name, "TIMESTAMP", 9)) {
+        static const char *const units[] = {
+            "FRAC_SECOND", "SECOND", "MINUTE", "HOUR", "DAY",
+            "WEEK", "MONTH", "QUARTER", "YEAR"
+        };
+        int add = !strncasecmp(name + 9, "ADD", 3);
+        if (!add && strncasecmp(name + 9, "DIFF", 4)) return name;
+        s = name + (add ? 12 : 13);
+        while (s < end && ISSPACE(*s)) ++s;
+        if (s == end || *s++ != '(') return name;
+        while (s < end && ISSPACE(*s)) ++s;
+        if (end - s < 8 || strncasecmp(s, "SQL_TSI_", 8)) return name;
+        s += 8;
+        for (i = 0; i < (int)array_size(units); ++i) {
+            size_t n = strlen(units[i]);
+            if ((size_t)(end - s) <= n || strncasecmp(s, units[i], n)) continue;
+            s += n;
+            while (s < end && ISSPACE(*s)) ++s;
+            if (s == end || *s != ',') return name;
+            memcpy(*out, add ? "cis_add(" : "cis_dif(", 8);
+            *out += 8;
+            *(*out)++ = '0' + i;
+            return s;
+        }
+        return name;
+    }
     if (end - name < 8 || strncasecmp(name, "EXTRACT", 7)) return name;
     s = name + 7;
     while (s < end && ISSPACE(*s)) ++s;
@@ -3314,7 +3342,7 @@ errout:
                             int k;
 
                             while (name < end && ISSPACE(*name)) *p++ = *name++;
-                            start = extract_prefix(name, end, &p);
+                            start = temporal_prefix(name, end, &p);
                             for (k = 0; start == name && k < (int) array_size(names); ++k) {
                                 size_t len = strlen(names[k].odbc);
                                 char *paren;
@@ -4968,6 +4996,148 @@ DATE_CALLBACK(MINUTE)
 DATE_CALLBACK(SECOND)
 DATE_CALLBACK(EXTRACT)
 #undef DATE_CALLBACK
+/* Separate seconds and nanoseconds so the full Gregorian range fits. */
+static int
+days_before_year(int year)
+{
+    int y = year - 1;
+    return y * 365 + y / 4 - y / 100 + y / 400;
+}
+
+static sqlite_int64
+stamp_seconds(const TIMESTAMP_STRUCT *t)
+{
+    int m, days = days_before_year(t->year) + t->day - 1;
+    for (m = 1; m < t->month; ++m) days += getmdays(t->year, m);
+    return (sqlite_int64)days * 86400 + t->hour * 3600 + t->minute * 60 + t->second;
+}
+
+static void
+stamp_set_seconds(TIMESTAMP_STRUCT *t, sqlite_int64 seconds)
+{
+    int low = 1, high = 10000, days = (int)(seconds / 86400);
+    while (low + 1 < high) {
+        int mid = (low + high) / 2;
+        if (days_before_year(mid) <= days) low = mid;
+        else high = mid;
+    }
+    t->year = low;
+    days -= days_before_year(low);
+    t->month = 1;
+    while (days >= getmdays(low, t->month)) {
+        days -= getmdays(low, t->month);
+        ++t->month;
+    }
+    t->day = days + 1;
+    t->hour = (int)(seconds / 3600 % 24);
+    t->minute = (int)(seconds / 60 % 60);
+    t->second = (int)(seconds % 60);
+}
+
+static int
+stamp_month(TIMESTAMP_STRUCT *t, int index)
+{
+    int last;
+    if (index < 0 || index >= 9999 * 12) return 0;
+    t->year = index / 12 + 1;
+    t->month = index % 12 + 1;
+    last = getmdays(t->year, t->month);
+    if (t->day > last) t->day = last;
+    return 1;
+}
+
+static int
+read_stamp(DBC *d, sqlite3_value *v, TIMESTAMP_STRUCT *t)
+{
+    char *s = (char *)sqlite3_value_text(v);
+    return s && str2timestamp(d->jdconv, s, t) == 0 &&
+           t->year >= 1 && t->year <= 9999;
+}
+
+/* Index order matches the SQL_TSI_ tokens in temporal_prefix. */
+static const int interval_scale[] = { 0, 1, 60, 3600, 86400, 604800, 1, 3, 12 };
+
+static void
+odbc_stamp_add(sqlite3_context *ctx, int argc, sqlite3_value **v)
+{
+    TIMESTAMP_STRUCT t;
+    sqlite_int64 n, seconds, fraction, unit = sqlite3_value_int64(v[0]);
+    char text[48];
+    (void)argc;
+    if (unit < 0 || unit > 8 || sqlite3_value_type(v[1]) == SQLITE_NULL ||
+        !read_stamp(sqlite3_user_data(ctx), v[2], &t)) return;
+    if (sqlite3_value_numeric_type(v[1]) != SQLITE_INTEGER) {
+        sqlite3_result_error(ctx, "TIMESTAMPADD requires an integer count", -1);
+        return;
+    }
+    n = sqlite3_value_int64(v[1]);
+    if (unit >= 6) {
+        int index = (t.year - 1) * 12 + t.month - 1;
+        if (n < -120000 || n > 120000 ||
+            !stamp_month(&t, index + (int)n * interval_scale[unit])) goto range;
+    } else {
+        seconds = stamp_seconds(&t);
+        if (!unit) {
+            fraction = (sqlite_int64)t.fraction + n % 1000000000;
+            seconds += n / 1000000000;
+            if (fraction < 0) { fraction += 1000000000; --seconds; }
+            if (fraction >= 1000000000) { fraction -= 1000000000; ++seconds; }
+            t.fraction = (SQLUINTEGER)fraction;
+        } else {
+            if (n < -315537897599LL || n > 315537897599LL) goto range;
+            seconds += n * interval_scale[unit];
+        }
+        if (seconds < 0 || seconds > 315537897599LL) goto range;
+        stamp_set_seconds(&t, seconds);
+    }
+    snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d.%09u",
+             t.year, t.month, t.day, t.hour, t.minute, t.second, (unsigned)t.fraction);
+    if (!t.fraction) text[19] = 0;
+    sqlite3_result_text(ctx, text, -1, SQLITE_TRANSIENT);
+    return;
+range:
+    sqlite3_result_error(ctx, "TIMESTAMPADD outside years 0001 through 9999", -1);
+}
+
+static void
+odbc_stamp_diff(sqlite3_context *ctx, int argc, sqlite3_value **v)
+{
+    DBC *d = sqlite3_user_data(ctx);
+    TIMESTAMP_STRUCT a, b;
+    sqlite_int64 seconds, fraction, unit = sqlite3_value_int64(v[0]);
+    int sign = 1;
+    (void)argc;
+    if (unit < 0 || unit > 8 || !read_stamp(d, v[1], &a) || !read_stamp(d, v[2], &b)) return;
+    seconds = stamp_seconds(&b) - stamp_seconds(&a);
+    fraction = (sqlite_int64)b.fraction - a.fraction;
+    if (seconds < 0 || (!seconds && fraction < 0)) {
+        TIMESTAMP_STRUCT tmp = a;
+        a = b;
+        b = tmp;
+        sign = -1;
+        seconds = -seconds;
+        fraction = -fraction;
+    }
+    if (fraction < 0) { --seconds; fraction += 1000000000; }
+    if (unit >= 6) {
+        int target = (b.year - 1) * 12 + b.month - 1;
+        int months = target - ((a.year - 1) * 12 + a.month - 1);
+        stamp_month(&a, target);
+        if (stamp_seconds(&a) > stamp_seconds(&b) ||
+            (stamp_seconds(&a) == stamp_seconds(&b) && a.fraction > b.fraction)) --months;
+        sqlite3_result_int(ctx, sign * (months / interval_scale[unit]));
+    } else if (unit) {
+        sqlite3_result_int64(ctx, sign * (seconds / interval_scale[unit]));
+    } else {
+        if (seconds > 9223372036LL ||
+            (seconds == 9223372036LL && fraction > (sign < 0 ? 854775808 : 854775807))) {
+            sqlite3_result_error(ctx, "TIMESTAMPDIFF exceeds signed 64-bit nanoseconds", -1);
+            return;
+        }
+        sqlite3_result_int64(ctx, sign * seconds * 1000000000 + sign * fraction);
+    }
+}
+
 /* Local wall clock for ODBC escapes only. Native SQLite keeps UTC.
  * Never mark these functions deterministic or cache a prepared value. */
 enum clock_kind { CLOCK_DATE_PART, CLOCK_TIME_PART, CLOCK_STAMP_PART };
@@ -5063,7 +5233,9 @@ register_odbc_dates(DBC *d)
                                      SQLITE_UTF8, &clocks[i].kind, odbc_local_clock, 0, 0);
         if (rc != SQLITE_OK) return rc;
     }
-    return SQLITE_OK;
+    rc = sqlite3_create_function(d->sqlite, "cis_add", 3, SQLITE_UTF8, d, odbc_stamp_add, 0, 0);
+    if (rc != SQLITE_OK) return rc;
+    return sqlite3_create_function(d->sqlite, "cis_dif", 3, SQLITE_UTF8, d, odbc_stamp_diff, 0, 0);
 }
 
 static int
@@ -14567,7 +14739,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_TIMEDATE_FUNCTIONS:
-        *((SQLUINTEGER *) val) = SQL_FN_TD_NOW | SQL_FN_TD_CURDATE | SQL_FN_TD_CURTIME |
+        *((SQLUINTEGER *) val) = SQL_FN_TD_TIMESTAMPADD | SQL_FN_TD_TIMESTAMPDIFF |
+            SQL_FN_TD_NOW | SQL_FN_TD_CURDATE | SQL_FN_TD_CURTIME |
             SQL_FN_TD_CURRENT_DATE | SQL_FN_TD_CURRENT_TIME | SQL_FN_TD_CURRENT_TIMESTAMP |
             SQL_FN_TD_EXTRACT | SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
             SQL_FN_TD_DAYOFMONTH | SQL_FN_TD_DAYOFYEAR | SQL_FN_TD_DAYOFWEEK | SQL_FN_TD_WEEK |
@@ -14623,10 +14796,15 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLUINTEGER *) val) = SQL_U_UNION | SQL_U_UNION_ALL;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
-    case SQL_OWNER_USAGE:
-    case SQL_SUBQUERIES:
     case SQL_TIMEDATE_ADD_INTERVALS:
     case SQL_TIMEDATE_DIFF_INTERVALS:
+        *((SQLUINTEGER *) val) = SQL_FN_TSI_FRAC_SECOND | SQL_FN_TSI_SECOND | SQL_FN_TSI_MINUTE |
+            SQL_FN_TSI_HOUR | SQL_FN_TSI_DAY | SQL_FN_TSI_WEEK | SQL_FN_TSI_MONTH |
+            SQL_FN_TSI_QUARTER | SQL_FN_TSI_YEAR;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+    case SQL_OWNER_USAGE:
+    case SQL_SUBQUERIES:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
