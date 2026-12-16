@@ -1249,3 +1249,14 @@ follow the corresponding scalar functions. EXTRACT SECOND returns a SQLite
 REAL including up to nine fractional digits for text timestamps and times.
 SECOND remains integer. SQL_TIMEDATE_FUNCTIONS now reports 0x119dfc.
 SQLite has no native interval type. Interval sources are outside this subset.
+
+### Alpha.130 Local clocks
+
+ODBC escapes NOW(), CURDATE(), CURTIME(), CURRENT_DATE(), CURRENT_TIME()
+and CURRENT_TIMESTAMP() read local wall time at evaluation. Native SQLite
+CURRENT_DATE, CURRENT_TIME and CURRENT_TIMESTAMP retain UTC. Separate calls
+can straddle a clock tick. CURRENT_TIME and CURRENT_TIMESTAMP accept an
+optional integer precision from 0 (default) through 9. Fractions truncate
+or pad with zeros beyond host resolution (milliseconds on Windows,
+microseconds on POSIX). NULL precision yields NULL. SQL_TIMEDATE_FUNCTIONS
+reports 0x1f9fff.

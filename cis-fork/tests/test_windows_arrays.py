@@ -1925,10 +1925,11 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, idx, 1, out, 48, C.byref(length)), 3, st, 'Read repetition')
             actual = None if length.value == -1 else out.value
             require(actual == expected, f'Repetition {idx}: {actual} vs {expected}')
-    for expr in ("REPEAT('abc',9223372036854775807)", "SPACE(4294967296)", "SPACE(-1)", "REPEAT('a',-1)"):
+    for expr in ("REPEAT('abc',9223372036854775807)", "SPACE(4294967296)", "SPACE(-1)", "REPEAT('a',-1)",
+                 "CURRENT_TIMESTAMP(10)", "CURRENT_TIME(-1)", "CURRENT_TIME(1.5)", "CURRENT_TIME('bad')"):
         with api.handle(3, dbc) as st:
             command = 'SELECT {fn ' + expr + '}'
-            api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare invalid repetition')
+            api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare invalid scalar')
             rc = execute72(st)
             if rc in (0, 1):
                 rc = api.fetch(st)
@@ -2055,6 +2056,42 @@ def cursor_state(api, dbc, dll, step):
             require(actual == expected, f'EXTRACT {idx}: {actual} vs {expected}')
     require(caps.value & 0x100000, f'Missing EXTRACT flag {caps.value:#x}')
     print('PASS EXTRACT fields and fractional seconds, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        command = ("SELECT {fn NOW()}, {fn CURDATE()}, {fn CURTIME()}, {fn CURRENT_DATE()}, "
+                   "{fn CURRENT_TIME}, {fn CURRENT_TIMESTAMP}, {fn CURRENT_TIME(3)}, "
+                   "{fn CURRENT_TIMESTAMP(9)}, {fn CURRENT_TIME(0)}, {fn CURRENT_TIMESTAMP()}, "
+                   "{fn CURRENT_TIME()}, {fn YEAR({fn NOW()})}, CURRENT_TIMESTAMP, "
+                   "{fn CURRENT_TIME(NULL)}, '{fn NOW()}'")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare local clocks')
+        before = datetime.now()
+        api.ok(execute72(st), 3, st, 'Execute local clocks')
+        api.ok(api.fetch(st), 3, st, 'Fetch local clocks')
+        after = datetime.now()
+        formats = ('stamp', 'date', 'time', 'date', 'time', 'stamp', 'time3',
+                   'stamp9', 'time', 'stamp', 'time', 'year', 'utc', 'null', 'literal')
+        for idx, fmt in enumerate(formats, 1):
+            out, length = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(length)), 3, st, 'Read local clock')
+            if fmt == 'null':
+                require(length.value == -1, 'NULL precision')
+                continue
+            value = out.value.decode('ascii')
+            if fmt == 'literal':
+                require(value == '{fn NOW()}', 'Quoted escape changed')
+                continue
+            if fmt[-1].isdigit():
+                value, dot, fraction = value.partition('.')
+                require(dot and fraction.isdigit() and len(fraction) == int(fmt[-1]),
+                        f'Clock precision {idx}: {out.value}')
+                fmt = fmt[:-1]
+            pattern = {'date': '%Y-%m-%d', 'time': '%H:%M:%S', 'year': '%Y'}.get(
+                fmt, '%Y-%m-%d %H:%M:%S')
+            candidates = (datetime.fromtimestamp(ts, timezone.utc) if fmt == 'utc'
+                          else datetime.fromtimestamp(ts)
+                          for ts in range(int(before.timestamp()) - 1, int(after.timestamp()) + 2))
+            require(any(value == t.strftime(pattern) for t in candidates), f'Clock {idx}: {value}')
+    require(caps.value & 0xe0203 == 0xe0203, f'Missing clock flags {caps.value:#x}')
+    print('PASS six ODBC local clocks and native UTC, StepAPI', step)
     with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
@@ -4891,7 +4928,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.129 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.130 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4899,11 +4936,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.129')
+                print('PASS alpha.130')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.129")
+                print("FAIL release check" if matrix or case else "FAIL alpha.130")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.129')
+    print('PASS alpha.130')

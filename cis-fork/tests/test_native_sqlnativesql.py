@@ -96,6 +96,10 @@ int main(void) {
     translate(&d,"SELECT {fn extract (day FROM ?)}","SELECT  cis_dom(?)");
     translate(&d,"{fn EXTRACT(YEAR FROMAGE)}"," EXTRACT(YEAR FROMAGE)");
     translate(&d,"{fn EXTRACT(WEEK FROM ?)}"," EXTRACT(WEEK FROM ?)");
+    translate(&d,"SELECT {fn YEAR({fn NOW()})}","SELECT  cis_y( cis_now())");
+    translate(&d,"{fn current_time}, CURRENT_TIMESTAMP"," cis_time(), CURRENT_TIMESTAMP");
+    translate(&d,"{fn CURRENT_TIMESTAMP(3)}"," cis_stamp(3)");
+    translate(&d,"{fn NOWHERE()}"," NOWHERE()");
     translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
     translate(&d,"SELECT {fn HOUR({t '12:34:56'})}","SELECT  cis_h('12:34:56')");
     translate(&d,"SELECT {fn YEAR({ts '2024-02-29 12:34:56'})}","SELECT  cis_y('2024-02-29 12:34:56')");

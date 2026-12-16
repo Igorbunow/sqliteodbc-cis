@@ -3294,6 +3294,9 @@ errout:
                                 { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
                                 { "MOD", "cis_m" }, { "COT", "cis_c" },
                                 { "ATAN2", "cis_at2" },
+                                { "NOW", "cis_now" }, { "CURDATE", "cis_cd" },
+                                { "CURTIME", "cis_ct" }, { "CURRENT_DATE", "cis_cd" },
+                                { "CURRENT_TIME", "cis_time" }, { "CURRENT_TIMESTAMP", "cis_stamp" },
                                 { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
                                 { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
                                 { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
@@ -3316,10 +3319,19 @@ errout:
                                 size_t len = strlen(names[k].odbc);
                                 char *paren;
 
-                                if ((size_t)(end - name) <= len ||
+                                if ((size_t)(end - name) < len ||
                                     strncasecmp(name, names[k].odbc, len)) continue;
                                 paren = name + len;
                                 while (paren < end && ISSPACE(*paren)) ++paren;
+                                if (paren == end && !strncmp(names[k].odbc, "CURRENT_", 8)) {
+                                    len = strlen(names[k].native);
+                                    memcpy(p, names[k].native, len);
+                                    p += len;
+                                    *p++ = '(';
+                                    *p++ = ')';
+                                    start = end;
+                                    break;
+                                }
                                 if (paren == end || *paren != '(') continue;
                                 start += len;
                                 len = strlen(names[k].native);
@@ -4956,6 +4968,64 @@ DATE_CALLBACK(MINUTE)
 DATE_CALLBACK(SECOND)
 DATE_CALLBACK(EXTRACT)
 #undef DATE_CALLBACK
+/* Local wall clock for ODBC escapes only. Native SQLite keeps UTC.
+ * Never mark these functions deterministic or cache a prepared value. */
+enum clock_kind { CLOCK_DATE_PART, CLOCK_TIME_PART, CLOCK_STAMP_PART };
+
+static void
+odbc_local_clock(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    enum clock_kind kind = *(enum clock_kind *)sqlite3_user_data(ctx);
+    int year, month, day, hour, minute, second, nanos, precision = 0;
+    char text[48];
+#ifdef _WIN32
+    SYSTEMTIME t;
+#else
+    struct timeval tv;
+    struct tm t;
+#endif
+
+    if (argc) {
+        double n;
+        if (sqlite3_value_type(args[0]) == SQLITE_NULL) return;
+        n = sqlite3_value_double(args[0]);
+        if (sqlite3_value_numeric_type(args[0]) != SQLITE_INTEGER ||
+            !(n >= 0 && n <= 9)) {
+            sqlite3_result_error(ctx, "clock precision must be an integer from 0 to 9", -1);
+            return;
+        }
+        precision = (int)n;
+    }
+#ifdef _WIN32
+    GetLocalTime(&t);
+    year = t.wYear;
+    month = t.wMonth;
+    day = t.wDay;
+    hour = t.wHour;
+    minute = t.wMinute;
+    second = t.wSecond;
+    nanos = t.wMilliseconds * 1000000;
+#else
+    if (gettimeofday(&tv, NULL) || !localtime_r(&tv.tv_sec, &t)) {
+        sqlite3_result_error(ctx, "local clock unavailable", -1);
+        return;
+    }
+    year = t.tm_year + 1900;
+    month = t.tm_mon + 1;
+    day = t.tm_mday;
+    hour = t.tm_hour;
+    minute = t.tm_min;
+    second = t.tm_sec;
+    nanos = (int)tv.tv_usec * 1000;
+#endif
+    snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d.%09d",
+             year, month, day, hour, minute, second, nanos);
+    text[precision ? 20 + precision : 19] = 0;
+    if (kind == CLOCK_DATE_PART) text[10] = 0;
+    sqlite3_result_text(ctx, text + (kind == CLOCK_TIME_PART ? 11 : 0),
+                        -1, SQLITE_TRANSIENT);
+}
+
 
 static int
 register_odbc_dates(DBC *d)
@@ -4971,11 +5041,26 @@ register_odbc_dates(DBC *d)
         { "cis_dn", date_DAYNAME }, { "cis_mn", date_MONTHNAME },
         { "cis_h", date_HOUR }, { "cis_min", date_MINUTE }, { "cis_s", date_SECOND }
     };
+    static struct {
+        const char *name;
+        int argc;
+        enum clock_kind kind;
+    } clocks[] = {
+        { "cis_cd", 0, CLOCK_DATE_PART }, { "cis_ct", 0, CLOCK_TIME_PART },
+        { "cis_now", 0, CLOCK_STAMP_PART }, { "cis_time", 0, CLOCK_TIME_PART },
+        { "cis_time", 1, CLOCK_TIME_PART }, { "cis_stamp", 0, CLOCK_STAMP_PART },
+        { "cis_stamp", 1, CLOCK_STAMP_PART }
+    };
     int i, rc;
 
     for (i = 0; i < (int)array_size(funcs); ++i) {
         rc = sqlite3_create_function(d->sqlite, funcs[i].name, 1, SQLITE_UTF8,
                                      d, funcs[i].fn, 0, 0);
+        if (rc != SQLITE_OK) return rc;
+    }
+    for (i = 0; i < (int)array_size(clocks); ++i) {
+        rc = sqlite3_create_function(d->sqlite, clocks[i].name, clocks[i].argc,
+                                     SQLITE_UTF8, &clocks[i].kind, odbc_local_clock, 0, 0);
         if (rc != SQLITE_OK) return rc;
     }
     return SQLITE_OK;
@@ -14482,7 +14567,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_TIMEDATE_FUNCTIONS:
-        *((SQLUINTEGER *) val) = SQL_FN_TD_EXTRACT | SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
+        *((SQLUINTEGER *) val) = SQL_FN_TD_NOW | SQL_FN_TD_CURDATE | SQL_FN_TD_CURTIME |
+            SQL_FN_TD_CURRENT_DATE | SQL_FN_TD_CURRENT_TIME | SQL_FN_TD_CURRENT_TIMESTAMP |
+            SQL_FN_TD_EXTRACT | SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
             SQL_FN_TD_DAYOFMONTH | SQL_FN_TD_DAYOFYEAR | SQL_FN_TD_DAYOFWEEK | SQL_FN_TD_WEEK |
             SQL_FN_TD_DAYNAME | SQL_FN_TD_MONTHNAME | SQL_FN_TD_HOUR | SQL_FN_TD_MINUTE | SQL_FN_TD_SECOND;
 	*valLen = sizeof (SQLUINTEGER);
