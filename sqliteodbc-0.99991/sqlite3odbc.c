@@ -6041,6 +6041,45 @@ valid_calendar_day(int year, int month, int day)
            day >= 1 && day <= days[month - 1] + (month == 2 && leap);
 }
 
+#ifdef SQL_BIT
+static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
+
+/* Validate before SQLite affinity can change the representation. */
+static SQLRETURN
+bit_parameter(STMT *s, BINDPARM *p)
+{
+    int bit;
+    if (p->s3type == SQLITE_TEXT) {
+        SQLCHAR value;
+        SQLLEN length;
+        if (numeric_result(s, p->s3val, p->s3size, SQL_C_BIT, &value, &length, 1)
+            != SQL_SUCCESS) return SQL_ERROR;
+        bit = value;
+    } else if (p->s3type == SQLITE_INTEGER) {
+        sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
+        if (n != 0 && n != 1) goto range;
+        bit = (int)n;
+    } else if (p->s3type == SQLITE_FLOAT) {
+        double n = p->s3dval;
+        if (!(n >= 0 && n < 2)) goto range;
+        if (n != 0 && n != 1) {
+            setstat(s, -1, "fractional BIT parameter", "22001");
+            return SQL_ERROR;
+        }
+        bit = (int)n;
+    } else {
+        return SQL_SUCCESS;
+    }
+    p->s3type = SQLITE_INTEGER;
+    p->s3size = sizeof(int);
+    p->s3ival = bit;
+    return SQL_SUCCESS;
+range:
+    setstat(s, -1, "BIT parameter out of range", "22003");
+    return SQL_ERROR;
+}
+#endif
+
 static int
 valid_temporal_input(STMT *s, int type, SQLPOINTER value)
 {
@@ -6260,7 +6299,8 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_BIT:
 	p->s3type = SQLITE_INTEGER;
 	p->s3size = sizeof (int);
-	p->s3ival = (*((SQLCHAR *) p->param)) ? 1 : 0;
+        p->s3ival = *((SQLCHAR *) p->param);
+        if (p->stype != SQL_BIT) p->s3ival = !!p->s3ival;
 	break;
 #endif
 #ifdef SQL_BIGINT
@@ -6410,6 +6450,9 @@ setupparam(STMT *s, char *sql, int pnum)
 		(*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
     }
+#ifdef SQL_BIT
+    if (p->stype == SQL_BIT) return bit_parameter(s, p);
+#endif
     return SQL_SUCCESS;
 }
 
@@ -16342,7 +16385,7 @@ overflow:
 /* For integer targets, accumulate decimal digits only after locating the shifted decimal point.
  * A double cannot distinguish adjacent integers near the 64-bit limits. */
 static SQLRETURN
-numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp)
+numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp, int parameter)
 {
     const char *p = src, *digits, *end;
     int negative, dot = 0, seen = 0, fraction = 0, uns;
@@ -16405,6 +16448,10 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
     if (type == SQL_C_BIT && (magnitude > 1 || (negative && (magnitude || fraction))))
         goto overflow;
 #endif
+    if (parameter && fraction) {
+        setstat(s, -1, "fractional BIT parameter", "22001");
+        return SQL_ERROR;
+    }
     if (negative) magnitude = 0 - magnitude;
     /* Copy the checked bit pattern even for unaligned row-wise bindings. */
     switch (width) {
@@ -16583,7 +16630,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         case SQL_C_SBIGINT:
 #endif
             sret = numeric_result(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
-                                  type, val, lenp);
+                                  type, val, lenp, 0);
             if (sret == SQL_ERROR) return sret;
             goto done;
 	case SQL_C_BINARY: {

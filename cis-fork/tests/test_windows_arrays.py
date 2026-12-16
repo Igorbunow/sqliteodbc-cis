@@ -2508,6 +2508,68 @@ def cursor_state(api, dbc, dll, step):
                     f'BIT diagnostic {rec} row {row.value}')
         require(api.fetch(st) == 0 and got85.value == 1 and bits85[0] == 0, 'BIT continuation')
     print('PASS checked BIT conversion, warnings and row errors, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE bits86(v)')
+        command = 'INSERT INTO bits86 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare BIT insert')
+        for typ, value, state in ((4, I(2), '22003'), (-25, L(-1), '22003'),
+                                  (-7, C.c_ubyte(2), '22003'), (99, C.c_ubyte(1), None),
+                                  (7, C.c_float(0.25), '22001'), (8, C.c_double(1.5), '22001'),
+                                  (8, C.c_double(-0.5), '22003'), (8, C.c_double(0), None),
+                                  (1, b'yes', '22018'), (1, b'1\x00x', '22018'),
+                                  (1, b'1.000000000000000000001', '22001'),
+                                  (1, b'-1e-9999', '22003'), (1, b'10e-1', None),
+                                  (-8, '0.5'.encode('utf-16-le'), '22001'),
+                                  (-8, '01'.encode('utf-16-le'), None)):
+            buf = C.create_string_buffer(value) if isinstance(value, bytes) else value
+            size = L(len(value) if isinstance(value, bytes) else C.sizeof(buf))
+            api.ok(api.param(st, 1, 1, typ, -7, 1, 0, C.byref(buf), C.sizeof(buf), C.byref(size)),
+                   3, st, 'Bind BIT input')
+            rc = execute72(st)
+            if state:
+                require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                        f'BIT parameter {typ} {value!r}: expected {state}, got {rc} {api.diagnostics(3, st)}')
+                location(st, 1, 1)
+            else:
+                api.ok(rc, 3, st, 'Write BIT parameter')
+        marker86, size86 = I(), L(-2)
+        api.ok(api.param(st, 1, 1, 1, -7, 1, 0, C.byref(marker86), 4, C.byref(size86)),
+               3, st, 'Deferred BIT input')
+        for tail86, state in ((b'5', '22001'), (b'0', None)):
+            require(execute72(st) == 99 and request74(st, C.byref(token)) == 99, 'BIT token')
+            api.ok(send74(st, b'1.', 2), 3, st, 'BIT first chunk')
+            api.ok(send74(st, tail86, 1), 3, st, 'BIT final chunk')
+            rc = request74(st, C.byref(token))
+            if state:
+                require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)), 'Deferred BIT error')
+                location(st, 1, 1)
+            else:
+                api.ok(rc, 3, st, 'Retry BIT input')
+        size86.value = -1
+        api.ok(execute72(st), 3, st, 'NULL BIT parameter')
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO bits86 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare BIT array')
+        values86, lengths86 = (I * 3)(0, 2, 1), (L * 3)(4, 4, 4)
+        processed86, statuses86 = UL(), (U * 3)()
+        for attr, arg in ((SIZE, 3), (STATUS, statuses86), (PROCESSED, C.byref(processed86))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'BIT set attribute')
+        api.ok(api.param(st, 1, 1, 4, -7, 1, 0, values86, 4, lengths86), 3, st, 'BIT sets')
+        require(execute72(st) == -1 and processed86.value == 2 and list(statuses86) == [0, 5, 7]
+                and any(d[0] == '22003' for d in api.diagnostics(3, st)), 'BIT set failure')
+        location(st, 2, 1)
+        values86[:] = [1, 1, 0]
+        require(execute72(st) == 0 and processed86.value == 3 and list(statuses86) == [0, 0, 0],
+                'Retry BIT sets')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT group_concat(typeof(v)||':'||coalesce(v,'-'),',') "
+                 "FROM (SELECT v FROM bits86 ORDER BY rowid)")
+        api.ok(api.fetch(st), 3, st, 'Read stored BIT values')
+        out86 = C.create_string_buffer(256)
+        api.ok(api.get(st, 1, 1, out86, 256, C.byref(L())), 3, st, 'Verify BIT storage')
+        require(out86.value == b'integer:1,integer:0,integer:1,integer:1,integer:1,null:-,integer:0,integer:1,integer:1,integer:0',
+                f'BIT storage {out86.value}')
+    print('PASS checked BIT parameters, deferred retry and NULL, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3253,7 +3315,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.85 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.86 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3261,11 +3323,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.85')
+                print('PASS alpha.86')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.85")
+                print("FAIL release check" if matrix or case else "FAIL alpha.86")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.85')
+    print('PASS alpha.86')

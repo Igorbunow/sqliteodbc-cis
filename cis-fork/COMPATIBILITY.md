@@ -894,3 +894,13 @@ Text such as 'true' and 'yes' returns 22018. Applications using those strings
 can request text or explicitly map them to 0 and 1 in the query. SQLite TRUE
 and FALSE literals already yield integers. DSN flags and input bindings are
 unchanged.
+
+## Alpha.86 BIT parameters
+
+For parameters explicitly declared SQL_BIT, numeric and character inputs
+must represent exactly zero or one. The driver passes these as SQLite
+integers before column affinity applies. NULL remains NULL. Other positive
+values below two fail with 22001, negative values and values at or above
+two with 22003, and malformed text with 22018. This includes deferred
+input and parameter arrays. This check does not infer a parameter type
+from the SQLite schema or change positional column writes.
