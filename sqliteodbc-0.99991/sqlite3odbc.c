@@ -4283,6 +4283,20 @@ done:
     return ((m & 7) < 1) ? -1 : 0;
 }
 
+/* A signed offset can move both parts of a date-time across midnight.
+ * Leave standalone dates, times and Julian day numbers to their parsers. */
+static int
+has_timestamp_offset(const char *p)
+{
+    const char *clock;
+
+    while (ISSPACE(*p)) ++p;
+    clock = strchr(p, ':');
+    if (!clock || p + strcspn(p, "-/") >= clock) return 0;
+    clock = strchr(clock + 1, ':');
+    return clock && strpbrk(clock + 1, "+-") != NULL;
+}
+
 /**
  * Get boolean flag from string.
  * @param string string to be inspected
@@ -17324,7 +17338,13 @@ converr:
 #endif
         case SQL_C_DATE: {
             DATE_STRUCT date;
-            if (str2date(*s->jdconv, *data, &date) < 0) goto invalid_temporal;
+            if (has_timestamp_offset(*data)) {
+                TIMESTAMP_STRUCT stamp;
+                if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
+                date.year = stamp.year;
+                date.month = stamp.month;
+                date.day = stamp.day;
+            } else if (str2date(*s->jdconv, *data, &date) < 0) goto invalid_temporal;
             memcpy(val, &date, sizeof(date));
             *lenp = sizeof(date);
             break;
@@ -17334,7 +17354,13 @@ converr:
 #endif
         case SQL_C_TIME: {
             TIME_STRUCT time_value;
-            if (str2time(*s->jdconv, *data, &time_value) < 0) goto invalid_temporal;
+            if (has_timestamp_offset(*data)) {
+                TIMESTAMP_STRUCT stamp;
+                if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
+                time_value.hour = stamp.hour;
+                time_value.minute = stamp.minute;
+                time_value.second = stamp.second;
+            } else if (str2time(*s->jdconv, *data, &time_value) < 0) goto invalid_temporal;
             memcpy(val, &time_value, sizeof(time_value));
             *lenp = sizeof(time_value);
             break;

@@ -2165,6 +2165,36 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, 1, 1, out, 48, C.byref(size)), 3, st, 'Retry UTC text')
             require(out.value == raw.encode(), 'UTC retry changed source')
     print('PASS UTC offsets and calendar boundaries, StepAPI', step)
+    for bound in (False, True):
+        with api.handle(3, dbc) as st:
+            api.exec(st, ' UNION ALL '.join(f"SELECT '{raw}', '{raw}'" for raw, _ in zones))
+            fields = [(U * 3)(), (U * 3)()]
+            sizes = [L(), L()]
+            if bound:
+                for i in range(2):
+                    api.ok(api.bind(st, i + 1, 91 + i, fields[i], 6, C.byref(sizes[i])),
+                           3, st, 'Bind UTC date and time')
+            for raw, parts in zones:
+                api.ok(api.fetch(st), 3, st, 'Fetch UTC date and time')
+                for i in range(2):
+                    if not bound:
+                        api.ok(api.get(st, i + 1, 91 + i, fields[i], 6, C.byref(sizes[i])),
+                               3, st, 'Read UTC date and time')
+                    require(sizes[i].value == 6 and tuple(fields[i]) == parts[i * 3:i * 3 + 3],
+                            f'UTC projection {raw}/{i}/{bound}: {tuple(fields[i])}')
+    for target in (91, 92):
+        with api.handle(3, dbc) as st:
+            raw = '2024-02-29T22:30:00+02:60'
+            api.exec(st, f"SELECT '{raw}'")
+            api.ok(api.fetch(st), 3, st, 'Fetch invalid offset')
+            out, size = C.create_string_buffer(b'unchanged', 48), L(777)
+            rc = api.get(st, 1, target, out, 48, C.byref(size))
+            require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                    f'Invalid offset accepted for {target}')
+            require(out.value == b'unchanged' and size.value == 777, 'UTC conversion changed output')
+            api.ok(api.get(st, 1, 1, out, 48, C.byref(size)), 3, st, 'Retry offset text')
+            require(out.value == raw.encode(), 'Offset retry changed source')
+    print('PASS UTC date and time projections, StepAPI', step)
     with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
@@ -4530,7 +4560,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.116 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.117 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4538,11 +4568,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.116')
+                print('PASS alpha.117')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.116")
+                print("FAIL release check" if matrix or case else "FAIL alpha.117")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.116')
+    print('PASS alpha.117')

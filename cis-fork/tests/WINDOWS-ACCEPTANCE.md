@@ -1819,7 +1819,22 @@ ece33dd0a93b61ada0753ecc2ff6a89190e32a13482428a06847c30db74bdd98  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T142758.669628Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T142758.928843Z.log
 
-## Alpha.116 UTC offsets (Windows x64, pending)
+## Alpha.116 UTC offsets (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS UTC offsets
-and calendar boundaries for StepAPI 0 and 1 and previous checks.
+Source d22e2ce0ec26299c8e4111c545f98edf2dabb2f4. Installed DLL
+c75cad7f770bee2b953ba323434c018d8853db4696a09f2cb82bc82c9e2af348.
+227 PASS lines including UTC offsets and calendar boundaries in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+f68961b250d8f32c8f07cfa6ba476904d569d722874ff77fab27985fc3782af8  arrays-20261216T143652.351920Z.log
+8b6fe0375eea2735c3114a552364d8d4558b5ad8fccaade94eb878d87fdd06a0  check-20261216-173651-930.log
+8a99485a2a9642dfeab9954791d9384b46d74e8503ec0c08c3000adaf74f96b5  install-20261216-173640-520.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T143652.878256Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T143653.141442Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T143653.399668Z.log
+
+## Alpha.117 UTC date and time (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS UTC date and time
+projections for StepAPI 0 and 1 and previous checks.

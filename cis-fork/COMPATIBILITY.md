@@ -1139,3 +1139,10 @@ offsets in HH, HHMM or HH:MM form adjust the result to UTC even without
 fractional seconds. The driver checks the local date and time before
 adjustment. Invalid offsets such as +01:60 return 22018. The original
 text remains available for a character retry.
+
+## Alpha.117 UTC date and time
+
+For a separated date followed by hh:mm:ss and a signed offset, DATE and
+TIME bindings now return the respective UTC parts of TIMESTAMP. This can
+change the calendar day. Invalid offsets return 22018 and allow a text retry.
+Standalone dates and times retain their existing conversion paths.
