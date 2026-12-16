@@ -2607,3 +2607,19 @@ case failed after both original driver descriptors were confirmed.
 No traces were produced because Windows reads Tracefile from the DSN.
 Repeat --ard-check with parent-owned temporary user DSNs. Require a
 nonempty trace before release and a restoration event after child exit.
+
+3b57155 on 2028a76 produced both traces at 230636Z. Seven cases passed.
+Implicit release restored two ARDs, followed by two completed direct
+size reads. The first DM read failed before the next size marker.
+The marker follows HSTMT_NO_PENDING_LOCK, so driver entry is not excluded.
+Parent SHA-256 12e8f342897970cd65ec61c101da8cd5b8f4083805be05af4191473f5b9481b6.
+
+### Native ARD reproduction (Windows x64, pending)
+
+Build in the tests directory with
+`x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 ard_native.c -lodbc32 -o ard_native.exe`.
+Place its SHA-256 in native.sha256 alongside the client and test_native_ard.py.
+Run the wrapper on trace-2028a76. The control must pass before implicit
+release. Both statements must report size one. No direct driver calls,
+bindings or SQL. A matching Windows event may identify the faulting module
+but cannot rule out earlier incorrect state. Keep this issue open.
