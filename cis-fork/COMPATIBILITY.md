@@ -1393,3 +1393,11 @@ paths in explicit answers and registered DSNs can contain characters
 outside the ANSI code page. DSN keys still use the system code page.
 Output lengths count UTF-16 units. Explicit input spanning a NUL is
 rejected with HY090 and clears the pending request.
+
+### Alpha.139 Wide connection input
+
+SQLDriverConnectW and SQLBrowseConnectW check the input string before
+conversion. SQLConnectW checks the DSN and password when supplied.
+Explicit lengths spanning a NUL return HY090. Malformed Unicode returns
+22018. SQL_NTS still ends at the first NUL. Length-delimited bound
+values retain embedded NULs.

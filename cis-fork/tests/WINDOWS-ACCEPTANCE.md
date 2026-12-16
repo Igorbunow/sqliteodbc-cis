@@ -2168,10 +2168,28 @@ e3bffc08af73e8b70667eb414decd66f1037ad62c541449527d40b3c0a0fdc37  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T173846.224239Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T173846.502416Z.log
 
-## Alpha.138 Unicode SQLBrowseConnectW (Windows x64, pending)
+## Alpha.138 Unicode SQLBrowseConnectW (Windows x64, passed)
 
 Run --explicit-detach. Check the two-step path and marker through both
 the DLL and Driver Manager, direct truncation and embedded NUL, and a
 registered temporary DSN pointing to file 2. Set CIS_TEST_DSN_DIALOG=1
 only for the separate interactive save/cancel regression instead of the
 automated DSN switch. Implicit shared ARD release remains excluded.
+
+Windows x64 passed on 8776b21. Both browse routes and the registered
+DSN returned the expected markers. The arrays log has 278 PASS lines.
+All three explicit detach subprocesses exited with status zero.
+
+cae1a101fd3bb54d4304abec31abf2984e61b93100a35b4f1dae57c0a40ebc28  arrays-20261216T180226.129319Z.log
+c7a42fd36dc4de9d62728c0b3dcd09db3731249514e5cabfb7fe7996fb57e4c6  check-20261216-210225-664.log
+bf27eb919389ba5f4c3b14e63e4eb410ca89d0f41533295c88ed77eb3f6ef3f6  install-20261216-210216-231.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T180226.812852Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T180227.106582Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T180227.390035Z.log
+
+## Alpha.139 Wide connection input (Windows x64, pending)
+
+Run --explicit-detach. Direct calls must reject invalid lengths and
+embedded NUL with HY090, and unpaired surrogates with 22018. Reuse the
+same handle with SQL_NTS and a valid prefix length. Repeat the Unicode
+path and DSN checks through the Driver Manager.

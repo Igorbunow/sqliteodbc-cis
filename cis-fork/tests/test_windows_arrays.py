@@ -4111,6 +4111,33 @@ def unicode_path_checks(api, dbc, dll=None):
             require(browse(dbc, textbuf(bad, 'W'), len(bad), buf, len(buf), C.byref(length)) == -1,
                     'Embedded NUL accepted')
             require(any(d[0] == 'HY090' for d in api.diagnostics(2, dbc)), 'Browse HY090')
+            login = dll.SQLConnectW
+            login.argtypes, login.restype = [P, P, S, P, S, P, S], S
+
+            def rejected(rc, state, label):
+                records = api.diagnostics(2, dbc)
+                require(rc == -1 and any(d[0] == state for d in records),
+                        f'{label} expected {state}, got {rc}, {records}')
+
+            prefix139 = 'Database=:memory:;'
+            embedded = prefix139 + '\0ReadOnly=1;'
+            malformed = (C.c_uint16 * 2)(0xd800, 0)
+            for data, count, state in [(textbuf(embedded, 'W'), len(embedded), 'HY090'),
+                                       (textbuf('x', 'W'), -2, 'HY090'),
+                                       (malformed, 1, '22018'), (malformed, -3, '22018')]:
+                rejected(connect(dbc, None, data, count, buf, len(buf), C.byref(length), 0),
+                         state, 'SQLDriverConnectW')
+                rejected(login(dbc, data, count, None, 0, None, 0), state, 'SQLConnectW')
+                rejected(browse(dbc, data, count, buf, len(buf), C.byref(length)),
+                         state, 'SQLBrowseConnectW')
+            for count in (-3, len(prefix139)):
+                api.ok(connect(dbc, None, textbuf(embedded, 'W'), count, buf, len(buf),
+                               C.byref(length), 0), 2, dbc, 'Reuse after invalid connection')
+                try:
+                    api.value(dbc, 'SELECT 139', b'139')
+                finally:
+                    api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect after reuse')
+            print('PASS wide connection lengths, malformed Unicode and reuse')
         print('PASS Unicode SQLBrowseConnectW via', route)
         require(list(Path(folder).iterdir()) == [db], 'Unexpected duplicate database')
         print('PASS Unicode database path and marker via', route)
@@ -5187,13 +5214,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.138 — сохранить второй файл')
+                   True, 'Alpha.139 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.138 — отменить замену')
+                   False, 'Alpha.139 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5321,7 +5348,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.138 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.139 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5329,11 +5356,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.138')
+                print('PASS alpha.139')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.138")
+                print("FAIL release check" if matrix or case else "FAIL alpha.139")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.138')
+    print('PASS alpha.139')

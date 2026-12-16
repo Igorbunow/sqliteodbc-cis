@@ -6813,6 +6813,51 @@ SQLDriversW(SQLHENV env, SQLUSMALLINT dir, SQLWCHAR *drvdesc,
 }
 #endif
 
+#ifdef WCHARSUPPORT
+/* Bound text may contain NUL. Connection attributes become C strings. */
+static int
+valid_wide_units(const void *data, SQLLEN units, int allow_nul)
+{
+    SQLLEN i;
+    for (i = 0; i < units; ++i) {
+        unsigned long c = uc_unit(data, i);
+        if (!allow_nul && !c) return 0;
+        if (sizeof(SQLWCHAR) == 2 && c >= 0xd800 && c <= 0xdbff) {
+            if (++i == units) return 0;
+            c = uc_unit(data, i);
+            if (c < 0xdc00 || c > 0xdfff) return 0;
+        } else if ((c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff) {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
+#ifdef WINTERFACE
+static int
+valid_connection_text(DBC *d, SQLWCHAR *data, SQLSMALLINT size)
+{
+    SQLLEN units;
+
+    if (!data) return 1;
+    if (size < 0 && size != SQL_NTS) goto invalid;
+    units = size == SQL_NTS ? (SQLLEN)uc_strlen(data) : size;
+    if (valid_wide_units(data, units, 0)) return 1;
+    if (size != SQL_NTS) {
+        SQLLEN i;
+        for (i = 0; i < units; ++i) {
+            if (!uc_unit(data, i)) goto invalid;
+        }
+    }
+    setstatd(d, -1, "invalid Unicode input", "22018");
+    return 0;
+invalid:
+    setstatd(d, -1, "invalid connection string length", "HY090");
+    return 0;
+}
+#endif
+
 #if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
 static int read_database_path(const char *, char *, int);
 static SQLRETURN win_driver_connect(SQLHDBC, SQLHWND, SQLCHAR *, SQLSMALLINT,
@@ -6949,16 +6994,18 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
     SQLRETURN rc;
     char *text = NULL;
     HDBC_API_LOCK(dbc);
-    if (in && (size == SQL_NTS || size >= 0)) {
-        int i;
-        for (i = 0; i < size && uc_unit(in, i); ++i) {}
-        if (size == SQL_NTS || i == size) {
+    if (!valid_connection_text((DBC *)dbc, in, size)) {
+        DBC *d = (DBC *)dbc;
+        memset(d->browse, 0, sizeof(d->browse));
+        HDBC_UNLOCK(dbc);
+        return SQL_ERROR;
+    }
+    if (in) {
 #if (defined(_WIN32) || defined(_WIN64)) && defined(WITHOUT_DRIVERMGR)
-            text = size ? uc_to_wmb(in, size == SQL_NTS ? -1 : size) : xstrdup("");
+        text = size ? uc_to_wmb(in, size == SQL_NTS ? -1 : size) : xstrdup("");
 #else
-            text = size ? uc_to_utf_c(in, size) : xstrdup("");
+        text = size ? uc_to_utf_c(in, size) : xstrdup("");
 #endif
-        }
     }
     rc = browse_connect(dbc,text,SQL_NTS,out,cap,len,1);
     uc_free(text);
@@ -7116,7 +7163,7 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
 static SQLRETURN
 wide_input(STMT *s, const void *data, SQLLEN length, char **out, int *bytes)
 {
-    SQLLEN units, i;
+    SQLLEN units;
 
     if (length == SQL_NTS) {
         units = uc_strlen(data);
@@ -7131,16 +7178,7 @@ wide_input(STMT *s, const void *data, SQLLEN length, char **out, int *bytes)
         setstat(s, -1, "wide text too large", "22001");
         return SQL_ERROR;
     }
-    for (i = 0; i < units; ++i) {
-        unsigned long c = uc_unit(data, i);
-        if (sizeof(SQLWCHAR) == 2 && c >= 0xd800 && c <= 0xdbff) {
-            if (++i == units) goto invalid;
-            c = uc_unit(data, i);
-            if (c < 0xdc00 || c > 0xdfff) goto invalid;
-        } else if ((c >= 0xd800 && c <= 0xdfff) || c > 0x10ffff) {
-            goto invalid;
-        }
-    }
+    if (!valid_wide_units(data, units, 1)) goto invalid;
     *out = uc_to_utf_sized(data, (int)(units * sizeof(SQLWCHAR)), bytes);
     return *out ? SQL_SUCCESS : nomem(s);
 invalid:
@@ -16960,6 +16998,11 @@ SQLConnectW(SQLHDBC dbc, SQLWCHAR *dsn, SQLSMALLINT dsnLen,
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
+    if (!valid_connection_text((DBC *)dbc, dsn, dsnLen) ||
+        !valid_connection_text((DBC *)dbc, pwd, pwdLen)) {
+        HDBC_UNLOCK(dbc);
+        return SQL_ERROR;
+    }
     if (dsn) {
 	dsna = uc_to_utf_c(dsn, dsnLen);
 	if (!dsna) {
@@ -25368,9 +25411,13 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
     SQLSMALLINT len = 0;
 
     HDBC_API_LOCK(dbc);
+    if (!valid_connection_text((DBC *)dbc, connIn, connInLen)) {
+        HDBC_UNLOCK(dbc);
+        return SQL_ERROR;
+    }
 #if (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
     {
-        if ((connInLen < 0 && connInLen != SQL_NTS) || connOutMax < 0) {
+        if (connOutMax < 0) {
             setstatd((DBC *)dbc, -1, "invalid connection string length", "HY090");
             HDBC_UNLOCK(dbc);
             return SQL_ERROR;
