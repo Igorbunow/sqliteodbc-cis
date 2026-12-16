@@ -5077,6 +5077,22 @@ def implicit_dm_rows(mode=None):
                 api.ok(api.disconnect(dbc), 2, dbc, 'Driver Manager disconnect')
 
 
+def check_dsn_file(expected, stored, source):
+    """Allow Windows 8.3 parent aliases, but require the exact Unicode leaf and file."""
+    actual = Path(stored)
+    print(source, 'expected leaf', ascii(expected.name), 'actual leaf', ascii(actual.name),
+          'exact spelling', stored == str(expected))
+    require(actual.is_absolute() and actual.name == expected.name,
+            f'{source}: wrong Unicode database filename')
+    try:
+        same = actual.samefile(expected)
+        print(source, 'same file', same, 'resolved paths equal',
+              actual.resolve() == expected.resolve())
+    except OSError as exc:
+        raise AssertionError(f'{source}: cannot identify saved file ({exc.errno})') from exc
+    require(same, f'{source}: different database file')
+
+
 def unicode_dsn_checks(reg, api, dbc):
     import sqlite3
     import tempfile
@@ -5093,9 +5109,12 @@ def unicode_dsn_checks(reg, api, dbc):
                 seed.execute('INSERT INTO dsn137 VALUES(?)', (marker,))
                 seed.commit()
         with user_dsn(reg, first, api.installed_dll, 0, 0, 0) as name:
-            def verify(path, marker):
+            def verify(path, marker, previous=None):
                 with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as profile:
-                    require(reg.QueryValueEx(profile, 'Database')[0] == str(path), 'Saved Unicode path')
+                    stored = reg.QueryValueEx(profile, "Database")[0]
+                check_dsn_file(path, stored, "DSN registry")
+                if previous is not None:
+                    require(stored == previous, "Cancel changed the stored Database value")
                 for mode in ('W', 'A'):
                     api.ok(api.connect[mode](dbc, textbuf(name, mode), -3, None, 0, None, 0),
                            2, dbc, 'Unicode DSN SQLConnect' + mode)
@@ -5107,25 +5126,29 @@ def unicode_dsn_checks(reg, api, dbc):
                 api.ok(api.driverconnect['W'](dbc, None, textbuf(f'DSN={name};', 'W'), -3,
                                              out, len(out), C.byref(length), 0), 2, dbc, 'Unicode DSN')
                 try:
-                    require(f'Database={path};' in out.value, 'Completed Unicode DSN path')
+                    values = [item.partition("=")[2] for item in out.value.split(";")
+                              if item.lower().startswith("database=")]
+                    require(len(values) == 1, "Expected one completed Database attribute")
+                    check_dsn_file(path, values[0], "SQLDriverConnectW")
                     api.value(dbc, 'SELECT marker FROM dsn137', marker)
                 finally:
                     api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect Unicode DSN')
                 print('PASS Unicode DSN SQLConnect A/W and SQLDriverConnectW marker', marker)
+                return stored
 
             verify(first, b'1')
             dialog(name, '1/2. На вкладке General нажмите Browse. В той же папке выберите '
-                   'файл с началом 2-База. Нажмите Test database. После сообщения об успехе '
-                   'нажмите OK в сообщении и OK в настройках. Другие поля не меняйте.'
+                   'файл с началом 2-База. Затем '
+                   'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
                    True, 'Alpha.137 — сохранить второй файл')
-            verify(second, b'2')
+            saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
                    False, 'Alpha.137 — отменить замену')
-            verify(second, b'2')
+            verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
 

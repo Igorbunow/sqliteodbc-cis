@@ -2135,10 +2135,24 @@ ce5641b0f47c450b215fe0b57222ca578228966e5f1cf8a67979747dd8a8b2b7  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T171336.461255Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T171336.738540Z.log
 
-## Alpha.137 Unicode DSN setup (Windows x64, pending)
+## Alpha.137 Unicode DSN setup (Windows x64, retest pending)
 
-Run test_windows_arrays.py --explicit-detach. On the first temporary DSN
-dialog browse from file 1 to file 2, test the database and save with OK.
-Reopen, verify file 2, select file 1 and cancel. Expect marker sequence
-1, 2, 2 through SQLConnect A/W and SQLDriverConnectW, PASS Unicode DSN
-dialog save, reopen and cancel and all previous checks.
+Source 74dcf7326f6c372deff50daa612e51fad2d7f371. Installed DLL
+1e59bba027765aeee50fa36b14630b08efa194c6e1e7c3f1a6e7528d2e18240d.
+Both runs read marker 1 and returned success from Configure. Both then
+failed the literal registry path comparison before reading marker 2.
+The operator confirmed successful Test database checks on both files.
+The temporary directory had an 8.3 parent component. The saved spelling
+was not logged, so a path alias is a hypothesis. Original log SHA-256:
+
+6795cdd09388bed7bf4160b6599057c2cbc787c2ae592ee52e77a2b3969ec45d  arrays-20261216T172329.751673Z.log
+320ae626071ac2ef6775f21e198326cc1ebb6630ee5ef00e6f60b1f2444f3a8c  arrays-20261216T172620.535019Z.log
+961127a680f0828c8959432a90f4d575d9e7020fb15f49a08dd57f71e4278aca  check-20261216-202329-306.log
+ab90d72d492291dc10aecce9e909b622dda443b0c51a68270b273b61810bc157  check-20261216-202620-136.log
+7cedfb9c4ba304801f1559c1bd926157b7bf1d0506833297a23e9017f3929c5a  install-20261216-202313-427.log
+
+Retest with the installed DLL and revised test_windows_arrays.py
+--explicit-detach. Compare the exact Unicode leaf and file identity in
+the registry and completed connection string. Save file 2, then select
+file 1 and cancel. Require an unchanged registry string across Cancel,
+markers 1, 2, 2 and the remaining explicit detach regressions.
