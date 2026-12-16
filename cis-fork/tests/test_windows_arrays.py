@@ -2059,6 +2059,58 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.get(st, 1, 4, C.byref(actual), 4, C.byref(L())), 3, st, 'Calendar NULL')
         require(actual.value == 1, 'Missing calendar NULL')
     print('PASS date time and timestamp validation, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
+        api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
+        for col, typ, original in ((1, 91, b'1900-02-29'), (2, 92, b'25:00:00'),
+                                   (3, 93, b'2025-04-31 12:00:00'), (4, 91, b'02/30/2024')):
+            out, size = C.create_string_buffer(b'unchanged', 32), L(777)
+            rc = api.get(st, col, typ, out, 32, C.byref(size))
+            require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                    f'Expected 22018 for {original}, got {rc} and length {size.value}')
+            require(out.value == b'unchanged' and size.value == 777, 'Temporal error changed output')
+            api.ok(api.get(st, col, 1, out, 32, C.byref(size)), 3, st, 'Retry as text')
+            require(out.value == original, 'Temporal retry lost source')
+        api.ok(api.get(st, 5, 93, out, 32, C.byref(size)), 3, st, 'Real NULL timestamp')
+        require(size.value == -1, 'Missing timestamp NULL indicator')
+    with api.handle(3, dbc) as st:
+        rows78, status78, sizes78 = UL(), (U * 4)(), (L * 4)(777, 777, 777, 777)
+        dates78 = (S * 12)(*([777] * 12))
+        for attr, arg in ((27, 4), (25, status78), (26, C.byref(rows78))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Temporal batch attribute')
+        api.ok(api.bind(st, 1, 91, dates78, 6, sizes78), 3, st, 'Bind dates')
+        api.exec(st, "SELECT '02/29/2000' UNION ALL SELECT '02/29/1900' UNION ALL SELECT NULL "
+                     "UNION ALL SELECT '2025-02-29' UNION ALL SELECT '2024-02-29'")
+        require(api.fetch(st) == 1 and rows78.value == 4 and list(status78) == [0, 5, 0, 5],
+                'Mixed temporal rowset')
+        require(list(sizes78) == [6, 777, -1, 777] and dates78[:6] == [2000, 2, 29, 777, 777, 777],
+                'Bound dates or NULL changed')
+        for rec, slot in ((1, 2), (2, 4)):
+            row = L()
+            require(field(3, st, rec, -1248, C.byref(row), 0, None) == 0 and row.value == slot,
+                    'Temporal diagnostic order')
+        require(api.fetch(st) == 0 and rows78.value == 1 and dates78[:3] == [2024, 2, 29],
+                'Temporal continuation')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT '23:59:59', '2000-02-29 12:34:56'")
+        api.ok(api.fetch(st), 3, st, 'Valid temporal values')
+        clock, stamp, size = (U * 3)(), Stamp77(), L()
+        api.ok(api.get(st, 1, 92, clock, 6, C.byref(size)), 3, st, 'Read valid time')
+        require(size.value == 6 and list(clock) == [23, 59, 59], 'Time fields')
+        api.ok(api.get(st, 2, 93, C.byref(stamp), 16, C.byref(size)), 3, st, 'Read valid timestamp')
+        require(size.value == 16 and bytes(stamp) == bytes(Stamp77(2000, 2, 29, 12, 34, 56)),
+                'Timestamp fields')
+    with api.handle(3, dbc) as st:
+        value, length = (U * 3)(), L(888)
+        api.ok(api.bind(st, 1, 92, value, 6, C.byref(length)), 3, st, 'Bind invalid time')
+        api.exec(st, "SELECT '24:00:00'")
+        length.value = 888  # Measure SQLFetch after binding and execution.
+        rc = api.fetch(st)
+        diag = api.diagnostics(3, st)
+        require(rc == -1 and length.value == 888 and any(d[0] == '22018' for d in diag),
+                f'Single invalid time {rc} {length.value} {diag}')
+        location(st, 1, 1)
+    print('PASS temporal read errors and recovery, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2804,7 +2856,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.77 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.78 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2812,11 +2864,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.77')
+                print('PASS alpha.78')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.77")
+                print("FAIL release check" if matrix or case else "FAIL alpha.78")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.77')
+    print('PASS alpha.78')

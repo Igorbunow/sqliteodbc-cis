@@ -1234,7 +1234,22 @@ release remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T013448.882768Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T013449.096633Z.log
 
-## Alpha.77 Structured date and time inputs (Windows x64, pending)
+## Alpha.77 Structured date and time inputs (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS date time
-and timestamp validation for StepAPI 0 and 1 and all prior regressions.
+Source 142f3b33d643bb62c57692611bf1df384badcb76. Installed and tested DLL
+c9b35670e1dd702f6d38a53e4b331dc03484e75b4369dae560119c327922fb04.
+Date, time and timestamp validation passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+bdb291f91e334042b74addb2d7a8edd3cd0073fe2e322449c030652bc36dfcbe  arrays-20261216T014151.558959Z.log
+0f684f0999e9c400df374215e8aeafe83d4a514c5eaab0d7ede93a912e453c8e  check-20261216-044151-207.log
+00fc7f9b20594e25503d22bbb7d2959081cb18774b00bba93ab3d56cab706cda  install-20261216-044140-049.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T014151.954599Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T014152.176358Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T014152.388363Z.log
+
+## Alpha.78 Temporal read errors (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS temporal read
+errors and recovery for StepAPI 0 and 1 and all prior regressions.

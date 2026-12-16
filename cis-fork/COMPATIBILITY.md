@@ -815,3 +815,12 @@ leap years. Time fields range from 00:00:00 through 23:59:59 and
 timestamp fractions from 0 through 999999999 nanoseconds. Existing
 text output precision is unchanged. SQL NULL skips field checks.
 Character input and existing database values are unaffected.
+
+## Alpha.78 Temporal read errors
+
+Failed date, time and timestamp conversions now report 22018 instead
+of SQL_NULL_DATA. A failed read leaves the destination and indicator
+unchanged. SQLGetData can retry the same field as text. Bound fetches
+mark the affected rows SQL_ROW_ERROR and continue the batch. Real SQL
+NULL still returns SQL_NULL_DATA. MM/DD/YYYY checks the day against
+the actual month length. SQLBindCol still initializes the first indicator.

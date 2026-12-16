@@ -3769,7 +3769,7 @@ done:
 	    ds->day = t[1];
 	    ds->month = t[0];
 	    if (ds->month >= 1 && ds->month <= 12 &&
-		(ds->day >= 1 || ds->day <= getmdays(ds->year, ds->month))) {
+		(ds->day >= 1 && ds->day <= getmdays(ds->year, ds->month))) {
 		return 0;
 	    }
 	}
@@ -12054,7 +12054,7 @@ bound:
     return SQL_SUCCESS;
 }
 
-static SQLRETURN dofetchbind(STMT *s, int rsi, int *null_errors);
+static SQLRETURN dofetchbind(STMT *s, int rsi, int *row_errors);
 
 /* A deleted static slot has no usable storage classes. Reserve a value
  * outside SQLite's type range in its first cell until result teardown. */
@@ -16563,47 +16563,49 @@ converr:
 #ifdef SQL_C_TYPE_DATE
 	case SQL_C_TYPE_DATE:
 #endif
-	case SQL_C_DATE:
-	    if (str2date(*s->jdconv, *data, (DATE_STRUCT *) val) < 0) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (DATE_STRUCT);
-	    }
-	    break;
+        case SQL_C_DATE: {
+            DATE_STRUCT date;
+            if (str2date(*s->jdconv, *data, &date) < 0) goto invalid_temporal;
+            memcpy(val, &date, sizeof(date));
+            *lenp = sizeof(date);
+            break;
+        }
 #ifdef SQL_C_TYPE_TIME
 	case SQL_C_TYPE_TIME:
 #endif
-	case SQL_C_TIME:
-	    if (str2time(*s->jdconv, *data, (TIME_STRUCT *) val) < 0) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (TIME_STRUCT);
-	    }
-	    break;
+        case SQL_C_TIME: {
+            TIME_STRUCT time_value;
+            if (str2time(*s->jdconv, *data, &time_value) < 0) goto invalid_temporal;
+            memcpy(val, &time_value, sizeof(time_value));
+            *lenp = sizeof(time_value);
+            break;
+        }
 #ifdef SQL_C_TYPE_TIMESTAMP
 	case SQL_C_TYPE_TIMESTAMP:
 #endif
-	case SQL_C_TIMESTAMP:
-	    if (str2timestamp(*s->jdconv, *data,
-			      (TIMESTAMP_STRUCT *) val) < 0) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (TIMESTAMP_STRUCT);
-	    }
+        case SQL_C_TIMESTAMP: {
+            TIMESTAMP_STRUCT stamp;
+            if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
 	    switch (s->cols[col].prec) {
 	    case 0:
-		((TIMESTAMP_STRUCT *) val)->fraction = 0;
+		stamp.fraction = 0;
 		break;
 	    case 1:
-		((TIMESTAMP_STRUCT *) val)->fraction /= 100000000;
-		((TIMESTAMP_STRUCT *) val)->fraction *= 100000000;
+		stamp.fraction /= 100000000;
+		stamp.fraction *= 100000000;
 		break;
 	    case 2:
-		((TIMESTAMP_STRUCT *) val)->fraction /= 10000000;
-		((TIMESTAMP_STRUCT *) val)->fraction *= 10000000;
+		stamp.fraction /= 10000000;
+		stamp.fraction *= 10000000;
 		break;
 	    }
-	    break;
+            memcpy(val, &stamp, sizeof(stamp));
+            *lenp = sizeof(stamp);
+            break;
+        }
+        invalid_temporal:
+            setstat(s, -1, "invalid date or time conversion", "22018");
+            return SQL_ERROR;
 	default:
 	    return SQL_ERROR;
 	}
@@ -18747,7 +18749,7 @@ done:
  */
 
 static SQLRETURN
-dofetchbind(STMT *s, int rsi, int *null_errors)
+dofetchbind(STMT *s, int rsi, int *row_errors)
 {
     int ret, i, withinfo = 0;
     if (snapshot_deleted(s, s->rowp)) {
@@ -18839,8 +18841,8 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
                 s->row_status0[rsi] = SQL_ROW_ERROR;
                 s->diag_row = (SQLLEN) rsi + 1;
                 s->diag_column = i + 1;
-                if (!null_errors) return SQL_ERROR;
-                ++*null_errors;
+                if (!row_errors) return SQL_ERROR;
+                ++*row_errors;
                 return SQL_SUCCESS_WITH_INFO;
             }
             ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, split ? &length : lp, 0);
@@ -18862,6 +18864,10 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
             }
             if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;
+                if (row_errors && !strcmp(s->sqlstate, "22018")) {
+                    ++*row_errors;
+                    return SQL_SUCCESS_WITH_INFO;
+                }
 		break;
 	    }
 	    if (ret != SQL_SUCCESS) {
@@ -19070,7 +19076,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     STMT *s;
     sqlite3_stmt *reload = NULL;
-    int i, withinfo = 0, bookmark = -1, null_errors = 0;
+    int i, withinfo = 0, bookmark = -1, row_errors = 0;
     SQLULEN first = 0;
     SQLRETURN ret;
 
@@ -19171,7 +19177,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	    if (s->nrows < 1) {
 		break;
 	    }
-	    ret = dofetchbind(s, i, &null_errors);
+	    ret = dofetchbind(s, i, &row_errors);
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
@@ -19291,7 +19297,7 @@ after_end:
                     break;
                 }
             }
-	    ret = dofetchbind(s, i, &null_errors);
+	    ret = dofetchbind(s, i, &row_errors);
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
@@ -19309,7 +19315,7 @@ done:
     }
     if (SQL_SUCCEEDED(ret)) {
 	ret = withinfo ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
-        if (null_errors == i) ret = SQL_ERROR;
+        if (row_errors == i) ret = SQL_ERROR;
     }
 done2:
     if (s->row_status) {
