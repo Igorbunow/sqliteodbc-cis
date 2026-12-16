@@ -1949,6 +1949,8 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
     }
     s->naterr = naterr;
     s->diag_consumed = 0;
+    s->diag_row = SQL_NO_ROW_NUMBER;
+    s->diag_column = SQL_NO_COLUMN_NUMBER;
     s->logmsg[0] = '\0';
     if (msg) {
 	int count;
@@ -10712,6 +10714,18 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 
     switch (id) {
+    case SQL_DIAG_ROW_NUMBER:
+        if (s && info) {
+            *((SQLLEN *) info) = s->diag_row;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
+    case SQL_DIAG_COLUMN_NUMBER:
+        if (s && info) {
+            *((SQLINTEGER *) info) = s->diag_column;
+            ret = SQL_SUCCESS;
+        }
+        goto done;
     case SQL_DIAG_CLASS_ORIGIN:
         text = (sqlst[0] == 'I' && sqlst[1] == 'M') ? "ODBC 3.0" : "ISO 9075";
         break;
@@ -18645,6 +18659,8 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
         if (bound && ((s->bkmrk == SQL_UB_VARIABLE) !=
             (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK))) {
             setstat(s, -1, "bookmark mode does not match binding", "HY003");
+            s->diag_row = (SQLLEN) rsi + 1;
+            s->diag_column = 0;
             s->row_status0[rsi] = SQL_ROW_ERROR;
             return SQL_ERROR;
         }
@@ -18665,6 +18681,8 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
             }
             if (bound && !valid) {
                 setstat(s, -1, "missing bookmark", "HY111");
+                s->diag_row = (SQLLEN) rsi + 1;
+                s->diag_column = 0;
                 s->row_status0[rsi] = SQL_ROW_ERROR;
                 return SQL_ERROR;
             }
@@ -18713,6 +18731,8 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
                 !s->rows[((size_t)s->rowp + 1) * s->ncols + i]) {
                 setstat(s, -1, "indicator required for NULL", "22002");
                 s->row_status0[rsi] = SQL_ROW_ERROR;
+                s->diag_row = (SQLLEN) rsi + 1;
+                s->diag_column = i + 1;
                 if (!null_errors) return SQL_ERROR;
                 ++*null_errors;
                 return SQL_SUCCESS_WITH_INFO;
@@ -18729,6 +18749,10 @@ dofetchbind(STMT *s, int rsi, int *null_errors)
                     ret = SQL_ERROR;
                 }
                 if (!ind && lp) memcpy(lp, &length, sizeof(length));
+            }
+            if (ret != SQL_SUCCESS && s->logmsg[0]) {
+                s->diag_row = (SQLLEN) rsi + 1;
+                s->diag_column = i + 1;
             }
             if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;

@@ -1712,6 +1712,16 @@ def cursor_state(api, dbc, dll, step):
         api.ok(position(st, 1, 0, 0), 3, st, 'Reposition stream')
         require(part(0, -2, 8, 0) == bytes(L(1)), 'Position did not reset bookmark')
     print('PASS GetData stream restart and exhaustion, StepAPI', step)
+    field = fn('SQLGetDiagFieldW', S, P, S, S, P, S, P)
+
+    def location(st, row, column):
+        for code, value, expected in ((-1248, L(999), row), (-1247, I(999), column)):
+            rc = field(3, st, 1, code, C.byref(value), 0, None)
+            require(rc == 0 and value.value == expected,
+                    f'Diagnostic field {code} expected {expected}, got {rc} {value.value}')
+            require(field(3, st, 2, code, C.byref(value), 0, None) == 100,
+                    'Unexpected second diagnostic')
+
     for kind in (0, 3):
         with api.handle(3, dbc) as st:
             count, status = L(), (C.c_ushort * 3)()
@@ -1724,6 +1734,7 @@ def cursor_state(api, dbc, dll, step):
             diag = api.diagnostics(3, st)
             require(rc == 1 and any(d[0] == '22002' for d in diag),
                     f'Missing bound indicator {rc} {diag} {list(values)}')
+            location(st, 2, 1)
             require(count.value == 3 and list(status) == [0, 5, 0] and
                     list(values) == [11, 777, 33], 'Mixed NULL rowset')
             api.ok(api.fetch(st), 3, st, 'Fetch after NULL rowset')
@@ -1734,7 +1745,22 @@ def cursor_state(api, dbc, dll, step):
             api.exec(st, 'SELECT NULL')
             require(api.fetch(st) == -1 and any(d[0] == '22002' for d in api.diagnostics(3, st)),
                     'Single bound NULL without indicator')
+            location(st, 1, 1)
     print('PASS bound NULL indicators and row recovery, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 27, 2, 0), 3, st, 'Truncation rowset')
+        data, sizes = C.create_string_buffer(8), (L * 2)()
+        api.ok(api.bind(st, 2, 1, data, 4, sizes), 3, st, 'Short bound text')
+        api.exec(st, "SELECT 1,'abcdef' UNION ALL SELECT 2,'xy' UNION ALL SELECT 3,'ok'")
+        require(api.fetch(st) == 1 and any(d[0] == '01004' for d in api.diagnostics(3, st)),
+                'Expected bound text truncation')
+        location(st, 1, 2)
+        require(data.raw == b'abc\0xy\0\0' and list(sizes) == [6, 2], 'Truncated batch')
+        api.ok(api.fetch(st), 3, st, 'Next text row')
+        require(field(3, st, 1, -1248, C.byref(L()), 0, None) == 100, 'Stale location')
+        require(api.get(st, 1, 4, C.byref(I()), -1, None) == -1, 'Bad length')
+        location(st, -1, -1)
+    print('PASS diagnostic row and column, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2480,7 +2506,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.69 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.70 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2488,11 +2514,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.69')
+                print('PASS alpha.70')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.69")
+                print("FAIL release check" if matrix or case else "FAIL alpha.70")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.69')
+    print('PASS alpha.70')

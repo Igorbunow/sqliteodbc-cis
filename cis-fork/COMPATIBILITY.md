@@ -745,3 +745,12 @@ reports 22002 and leaves that field untouched. Fetch marks the affected
 row SQL_ROW_ERROR and continues the batch. Mixed batches return
 SQL_SUCCESS_WITH_INFO. If every fetched row lacks a required indicator,
 fetch returns SQL_ERROR. Bind an SQLLEN indicator to accept NULL.
+
+## Alpha.70 Fetch diagnostic locations
+
+SQLGetDiagField exposes SQL_DIAG_ROW_NUMBER (SQLLEN) and
+SQL_DIAG_COLUMN_NUMBER (SQLINTEGER) for the retained statement record.
+Bound fetch conversion diagnostics use one-based rowset and column
+positions, with column zero for bookmark binding errors. Unassociated
+records return -1 for both fields. The driver still retains one record.
+Use the row status array to identify all affected rows.

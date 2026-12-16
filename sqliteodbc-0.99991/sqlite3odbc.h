@@ -304,6 +304,8 @@ typedef struct stmt {
     char sqlstate[6];		/**< SQL state for SQLError() */
     SQLCHAR logmsg[1024];       /**< Last diagnostic message, UTF-8 */
     int diag_consumed;         /**< Legacy SQLError cursor advanced */
+    SQLLEN diag_row;           /**< One-based position within the fetched rowset */
+    SQLINTEGER diag_column;    /**< Result column, zero for a bookmark */
     int nowchar[2];		/**< Don't try to use WCHAR */
     int dobigint;		/**< Force SQL_BIGINT for INTEGER columns */
     int longnames;		/**< Don't shorten column names */
