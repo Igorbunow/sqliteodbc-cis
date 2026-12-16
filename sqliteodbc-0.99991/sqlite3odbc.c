@@ -7291,6 +7291,7 @@ desc_read(CISDESC *d, int i)
         }
     } else if (!d->kind && i < s->nbindcols && s->bindcols[i].valp) {
         BINDCOL *b = s->bindcols + i;
+        r.pending_datetime = 0;
         r.type = b->type;
         r.data = b->valp;
         r.bytes = b->max;
@@ -7304,6 +7305,7 @@ desc_read(CISDESC *d, int i)
             r.prec = p->coldef <= SHRT_MAX ? (SQLSMALLINT)p->coldef : 0;
             r.scale = p->scale;
         } else {
+            r.pending_datetime = 0;
             r.type = p->type;
             r.data = p->param0;
             r.bytes = p->max;
@@ -7742,8 +7744,34 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         r.type = SQL_C_DEFAULT;
         if (n <= count) r = desc_read(d,n-1);
         switch (field) {
-        case SQL_DESC_TYPE: case SQL_DESC_CONCISE_TYPE: r.type = num; r.data = NULL; break;
-        case SQL_DESC_DATA_PTR: r.data = v; break;
+        case SQL_DESC_TYPE:
+            if (desc_datetime((SQLSMALLINT)num))
+                return desc_error(d,"HY021","use concise type for datetime");
+            r.type = num;
+            r.data = NULL;
+            r.pending_datetime = num == SQL_DATETIME;
+            break;
+        case SQL_DESC_CONCISE_TYPE:
+            r.type = num;
+            r.data = NULL;
+            r.pending_datetime = 0;
+            if (desc_datetime(r.type))
+                r.prec = r.type == SQL_TYPE_TIMESTAMP ? 6 : 0;
+            break;
+        case SQL_DESC_DATETIME_INTERVAL_CODE:
+            if ((!r.pending_datetime && !desc_datetime(r.type)) ||
+                num < SQL_CODE_DATE || num > SQL_CODE_TIMESTAMP)
+                return desc_error(d,"HY021","invalid datetime subtype");
+            r.type = SQL_TYPE_DATE + num - SQL_CODE_DATE;
+            r.prec = num == SQL_CODE_TIMESTAMP ? 6 : 0;
+            r.pending_datetime = 0;
+            r.data = NULL;
+            break;
+        case SQL_DESC_DATA_PTR:
+            if (v && r.pending_datetime)
+                return desc_error(d,"HY021","missing datetime subtype");
+            r.data = v;
+            break;
         case SQL_DESC_OCTET_LENGTH_PTR: r.octets = v; break;
         case SQL_DESC_INDICATOR_PTR: r.ind = v; break;
         case SQL_DESC_OCTET_LENGTH:

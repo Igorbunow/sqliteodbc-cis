@@ -3520,6 +3520,50 @@ def descriptor_checks(api, dbc):
         api.ok(api.fetch(st), 3, st, 'Fetch after large binding')
         require(buf99.value == b'restored' and size99.value == 8, 'Restored column binding')
     print('PASS 64-bit column capacity and descriptor rebind')
+    with api.handle(3, dbc) as st:
+        ard100 = descriptor(st, 10010)
+        stamp100 = (S * 8)()
+        size100 = L()
+        def set100(code, value):
+            api.ok(put(ard100, 1, code, value, 0), 4, ard100, f'Set datetime field {code}')
+
+        def read100(code):
+            result = S(-1)
+            api.ok(field(ard100, 1, code, C.byref(result), C.sizeof(result), None),
+                   4, ard100, f'Read datetime field {code}')
+            return result.value
+
+        for subtype in (1, 2, 3):
+            for verbose in (False, True):
+                if verbose:
+                    set100(1002, 9)
+                    set100(1007, subtype)
+                else:
+                    set100(2, 90 + subtype)
+                expected = (9, subtype, 90 + subtype, 6 if subtype == 3 else 0)
+                actual = tuple(read100(code) for code in (1002, 1007, 2, 1005))
+                require(actual == expected, f'Datetime metadata {actual}, expected {expected}')
+        set100(1013, C.sizeof(stamp100))
+        set100(1004, C.byref(size100))
+        set100(1010, stamp100)
+        require(put(ard100, 1, 1007, 4, 0) == -1, 'Invalid datetime subtype accepted')
+        require(api.diagnostics(4, ard100)[0][0] == 'HY021', 'Datetime consistency diagnostic')
+        require(read100(2) == 93, 'Lost timestamp after failed subtype change')
+        api.exec(st, "SELECT '2024-02-29 13:14:15'")
+        api.ok(api.fetch(st), 3, st, 'Fetch timestamp through ARD')
+        require(tuple(stamp100[:6]) == (2024, 2, 29, 13, 14, 15) and size100.value == 16,
+                f'Timestamp binding {list(stamp100)}, length {size100.value}')
+    with api.handle(3, dbc) as st:
+        apd100 = descriptor(st, 10011)
+        date100 = (S * 3)(2024, 2, 29)
+        api.ok(put(apd100, 1, 1002, 9, 0), 4, apd100, 'APD datetime')
+        require(put(apd100, 1, 1010, date100, 0) == -1, 'Missing subtype accepted')
+        require(api.diagnostics(4, apd100)[0][0] == 'HY021', 'Incomplete datetime diagnostic')
+        api.ok(put(apd100, 1, 1007, 1, 0), 4, apd100, 'APD date subtype')
+        api.ok(put(apd100, 1, 1010, date100, 0), 4, apd100, 'APD date pointer')
+        api.exec(st, 'SELECT ?')
+        api.data(st, 1, 1, b'2024-02-29')
+    print('PASS datetime descriptor fields, timestamp fetch and date input')
 
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT 35 AS answer UNION ALL SELECT 36')
@@ -4034,7 +4078,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.99 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.100 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4042,11 +4086,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.99')
+                print('PASS alpha.100')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.99")
+                print("FAIL release check" if matrix or case else "FAIL alpha.100")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.99')
+    print('PASS alpha.100')

@@ -1010,3 +1010,11 @@ The SQLite value length and conversion limits still apply to actual data.
 Variable-length SQLBindCol buffers and descriptor octet lengths retain
 SQLLEN capacity. Column-wise fetch and positioned writes use the full
 stride. Individual SQLite values remain subject to conversion size limits.
+
+## Alpha.100 Datetime descriptor fields
+
+Application descriptors accept SQL_DESC_CONCISE_TYPE for DATE, TIME and
+TIMESTAMP or SQL_DESC_TYPE set to SQL_DATETIME followed by the corresponding
+SQL_DESC_DATETIME_INTERVAL_CODE. Bind the data pointer last. Missing or
+invalid datetime subtypes return HY021 on binding or subtype assignment.
+Interval types remain outside this change.

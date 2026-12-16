@@ -260,6 +260,7 @@ typedef struct {
 
 typedef struct {
     SQLSMALLINT type, prec, scale, nullable;
+    int pending_datetime; /* SQL_DATETIME shares its value with SQL_C_DATE. */
     SQLLEN bytes;
     SQLULEN size;
     SQLPOINTER data;
