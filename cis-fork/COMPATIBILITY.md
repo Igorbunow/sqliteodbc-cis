@@ -711,3 +711,11 @@ use zero-based positions. SQLExtendedFetch accepts the saved position
 as its bookmark argument on scrollable cursors. Forward-only cursors
 number successive rows across fetches but still require NEXT.
 Variable bookmarks continue to use eight opaque bytes.
+
+## Alpha.66 forward bookmarks
+
+SQLGetData on column zero returns the first bookmark of a successful
+forward-only batch, including a partial final batch. The driver retains
+the variable key independently of the application buffer. Without a
+projected rowid alias, ordinal bookmarks advance across StepAPI fetches.
+After SQL_NO_DATA the current bookmark is unavailable (24000).

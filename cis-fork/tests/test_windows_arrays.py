@@ -1592,7 +1592,35 @@ def cursor_state(api, dbc, dll, step):
         require(rows.value == 1 and keys[0] == 2, 'Partial forward bookmark')
         api.ok(option(st, 13, C.byref(saved)), 3, st, 'Forward bookmark option')
         require(saved.value == 2, 'Forward bookmark position')
+        api.ok(api.get(st, 0, -27, C.byref(fetched), 8, C.byref(n)), 3, st, 'Final fixed bookmark')
+        require(fetched.value == 2 and n.value == 8, 'Lost partial fixed bookmark')
     print('PASS fixed bookmark width and legacy replay, StepAPI', step)
+    with api.handle(3, dbc) as writer:
+        api.exec(writer, 'CREATE TEMP TABLE forward66(id INTEGER PRIMARY KEY,v INTEGER)')
+        api.exec(writer, 'INSERT INTO forward66 VALUES(-7,1),(4294967297,2),(4294967298,3)')
+    for projection, expected in (('v', [0, 1, 2]), ('v,id', [-7, 4294967297, 4294967298])):
+        for bound in (True, False):
+            with api.handle(3, dbc) as st:
+                count, key, size = UL(), L(), L()
+                keys, lengths = (L * 3)(-1, -1, 777), (L * 3)(-1, -1, 888)
+                for attr, arg in ((6, 0), (12, 2), (27, 2), (26, C.byref(count))):
+                    api.ok(put(st, attr, arg, 0), 3, st, 'Forward bookmark setup')
+                if bound:
+                    api.ok(api.bind(st, 0, -2, keys, 8, lengths), 3, st, 'Forward key array')
+                api.exec(st, f'SELECT {projection} FROM forward66 ORDER BY id')
+                for batch in (expected[:2], expected[2:]):
+                    api.ok(api.fetch(st), 3, st, 'Forward key fetch')
+                    require(count.value == len(batch), 'Forward batch size')
+                    if bound:
+                        require(list(keys[:len(batch)]) == batch and keys[2] == 777 and lengths[2] == 888,
+                                f'Expected {batch}, got {list(keys)}')
+                        keys[0] = 999
+                    api.ok(api.get(st, 0, -2, C.byref(key), 8, C.byref(size)), 3, st, 'Current key')
+                    require(key.value == batch[0] and size.value == 8, 'Wrong current key')
+                require(api.fetch(st) == 100, 'Forward EOF')
+                require(api.get(st, 0, -2, C.byref(key), 8, C.byref(size)) == -1, 'Stale EOF key')
+                require(any(d[0] == '24000' for d in api.diagnostics(3, st)), 'EOF bookmark state')
+    print('PASS forward variable bookmark batches, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2338,7 +2366,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.65 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.66 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2346,11 +2374,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.65')
+                print('PASS alpha.66')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.65")
+                print("FAIL release check" if matrix or case else "FAIL alpha.66")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.65')
+    print('PASS alpha.66')

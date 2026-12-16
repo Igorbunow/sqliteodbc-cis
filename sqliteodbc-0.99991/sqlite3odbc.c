@@ -18540,22 +18540,25 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
         goto done;
     }
     if (col == 0 && s->bkmrk != SQL_UB_OFF) {
-        if (!s->rows || s->rowp < 0 || s->rowp >= s->nrows) {
+        if (!current_row_number(s)) {
             setstat(s, -1, "no current row", "24000");
             goto done;
         }
 	if (s->bkmrk == SQL_UB_ON && type == SQL_C_BOOKMARK) {
-            SQLULEN bookmark = ((DBC *)s->dbc)->cur_s3stmt == s ?
-                (SQLULEN)s->s3stmt_rownum : (SQLULEN)s->rowp;
-            if (s->curtype == SQL_CURSOR_FORWARD_ONLY && s->forward_first)
-                bookmark = s->forward_first - 1;
+            SQLULEN bookmark = current_row_number(s) - 1;
             if (val) memcpy(val, &bookmark, sizeof(bookmark));
             if (lenp) *lenp = sizeof(bookmark);
 	    ret = SQL_SUCCESS;
 	    goto done;
 	} else if (s->bkmrk == SQL_UB_VARIABLE && type == SQL_C_VARBOOKMARK) {
             sqlite_int64 key = s->rowp;
-            if (s->has_rowid >= 0) {
+            if (s->curtype == SQL_CURSOR_FORWARD_ONLY) {
+                if (!s->forward_key_valid) {
+                    setstat(s, -1, "missing bookmark", "HY111");
+                    goto done;
+                }
+                key = s->forward_key;
+            } else if (s->has_rowid >= 0) {
                 char *data = s->rows[(s->rowp + 1) * s->ncols + s->has_rowid];
                 if (!data) {
                     setstat(s, -1, "missing bookmark", "HY111");
@@ -18605,27 +18608,39 @@ dofetchbind(STMT *s, int rsi)
     }
 
     s->row_status0[rsi] = SQL_ROW_SUCCESS;
-    if (s->bkmrk != SQL_UB_OFF && s->active[0]->bookmark.valp) {
-        if ((s->bkmrk == SQL_UB_VARIABLE) !=
-            (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK)) {
+    /* StepAPI reuses slot zero and can release it when probing for EOF.
+     * Keep the first key even when column zero has no application binding. */
+    if (s->bkmrk != SQL_UB_OFF && (s->active[0]->bookmark.valp ||
+        (!rsi && s->curtype == SQL_CURSOR_FORWARD_ONLY && s->bkmrk == SQL_UB_VARIABLE))) {
+        int bound = s->active[0]->bookmark.valp != NULL;
+        if (bound && ((s->bkmrk == SQL_UB_VARIABLE) !=
+            (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK))) {
             setstat(s, -1, "bookmark mode does not match binding", "HY003");
             s->row_status0[rsi] = SQL_ROW_ERROR;
             return SQL_ERROR;
         }
 
-	if (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK) {
-            sqlite_int64 key = s->rowp;
+        if (s->bkmrk == SQL_UB_VARIABLE) {
+            sqlite_int64 key = ((DBC *)s->dbc)->cur_s3stmt == s ?
+                (sqlite_int64)s->s3stmt_rownum : (sqlite_int64)s->rowp;
+            int valid = 1;
+
             if (s->has_rowid >= 0) {
                 char *data = s->rows[(s->rowp + 1) * s->ncols + s->has_rowid];
-                if (!data) {
-                    setstat(s, -1, "missing bookmark", "HY111");
-                    s->row_status0[rsi] = SQL_ROW_ERROR;
-                    return SQL_ERROR;
-                }
-                key = strtoll(data, NULL, 10);
+                valid = data != NULL;
+                if (valid) key = strtoll(data, NULL, 10);
             }
-            row_bookmark(s, rsi, &key, 1);
-	} else {
+            if (!rsi && s->curtype == SQL_CURSOR_FORWARD_ONLY) {
+                s->forward_key = key;
+                s->forward_key_valid = valid;
+            }
+            if (bound && !valid) {
+                setstat(s, -1, "missing bookmark", "HY111");
+                s->row_status0[rsi] = SQL_ROW_ERROR;
+                return SQL_ERROR;
+            }
+            if (bound) row_bookmark(s, rsi, &key, 1);
+        } else {
             SQLULEN bookmark = ((DBC *)s->dbc)->cur_s3stmt == s ?
                 (SQLULEN)s->s3stmt_rownum : (SQLULEN)s->rowp;
             row_bookmark(s, rsi, &bookmark, 1);

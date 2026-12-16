@@ -318,6 +318,8 @@ typedef struct stmt {
     SQLULEN *row_count;		/**< Row count pointer */
     SQLULEN row_count0;		/**< Row count */
     SQLULEN forward_first;      /**< First row number of a forward-only batch */
+    sqlite_int64 forward_key;    /**< First variable bookmark of a forward batch */
+    int forward_key_valid;       /**< The first row supplied a bookmark */
     int insensitive;           /**< Force a materialized cursor snapshot */
     SQLLEN changed_rows;        /**< Changes from positioned or bulk DML */
     SQLUSMALLINT *row_oper;     /**< SQL_ATTR_ROW_OPERATION_PTR */
