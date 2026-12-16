@@ -3961,6 +3961,51 @@ def metadata_checks(api, dbc):
         require(api.diagnostics(4, ipd101)[0][0] == '01004' and buf.value == expected101[:3]
                 and length101.value == len(name101) * unit101, 'Parameter type truncation diagnostic')
     print('PASS IPD type names, signedness, rebind and truncation')
+    typeinfo = fn('SQLGetTypeInfoW', P, S)
+    expected102 = {
+        6: (b'24', None, None, b'6', None, b'2'),
+        4: (b'10', None, None, b'4', None, b'10'),
+        8: (b'53', None, None, b'8', None, b'2'),
+        91: (b'10', b"'", b"'", b'9', b'1', None),
+        92: (b'8', b"'", b"'", b'9', b'2', None),
+        93: (b'32', b"'", b"'", b'9', b'3', None),
+        -3: (b'255', b"X'", b"'", b'-3', None, None),
+        -4: (b'65536', b"X'", b"'", b'-4', None, None),
+    }
+
+    def read102(handle, index):
+        out, length = C.create_string_buffer(64), L()
+        api.ok(api.get(handle, index, 1, out, 64, C.byref(length)), 3, handle, 'Type information')
+        return None if length.value == -1 else out.value
+
+    def check102(handle, target):
+        seen = set()
+        while True:
+            rc = api.fetch(handle)
+            if rc == 100:
+                break
+            api.ok(rc, 3, handle, 'Fetch type information')
+            name = read102(handle, 1)
+            code = int(read102(handle, 2))
+            require(not target or code == target, f'Filtered type {target} returned {code}')
+            if name in (b'wchar', b'wvarchar'):
+                require(code == {b'wchar': -8, b'wvarchar': -9}[name], f'Changed type {name} {code}')
+            if code in expected102:
+                row = tuple(read102(handle, col) for col in (3, 4, 5, 16, 17, 18))
+                require(row == expected102[code], f'Type metadata {code}: {row}')
+            seen.add(code)
+        require(({target} if target else set(expected102)) <= seen, f'Missing type {target}: {seen}')
+
+    with api.handle(3, dbc) as catalog:
+        api.ok(typeinfo(catalog, 0), 3, catalog, 'All types')
+        for target in (*expected102, -8, -9):
+            with api.handle(3, dbc) as filtered:
+                api.ok(typeinfo(filtered, target), 3, filtered, 'Filtered types')
+                if target in expected102:
+                    check102(filtered, target)
+        check102(catalog, 0)
+    api.value(dbc, "SELECT hex(X'410042')", b'410042')
+    print('PASS SQLGetTypeInfo datetime, numeric radix, BLOB literals and concurrent catalog')
 
 
 def implicit_dm_rows(mode=None):
@@ -4101,7 +4146,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.101 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.102 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4109,11 +4154,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.101')
+                print('PASS alpha.102')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.101")
+                print("FAIL release check" if matrix or case else "FAIL alpha.102")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.101')
+    print('PASS alpha.102')

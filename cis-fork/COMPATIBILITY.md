@@ -1025,3 +1025,11 @@ SQLBindParameter exposes the bound parameter in the IPD before preparation.
 SQL_DESC_TYPE_NAME and SQL_DESC_LOCAL_TYPE_NAME return the same canonical
 name, or an empty string for unknown types. SQL_DESC_UNSIGNED is false for
 signed numeric types and true for nonnumeric types and BIT.
+
+## Alpha.102 Type catalog
+
+SQLGetTypeInfo reports SQL_DATETIME and the date, time or timestamp
+subcode in ODBC 3. Non-temporal subcodes are NULL. The catalog reports
+10 decimal digits for INTEGER and 24 or 53 binary digits for FLOAT or
+DOUBLE. Binary literal delimiters produce SQLite X'...' syntax.
+Each open catalog owns its type codes across calls on other statements.

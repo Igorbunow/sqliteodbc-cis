@@ -1594,7 +1594,23 @@ a8021c98fa2cd3390156be7249d19bd4e8898aafbb0be64ab89a8ad09e6b7fef  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T101207.277468Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T101207.524876Z.log
 
-## Alpha.101 Parameter metadata (Windows x64, pending)
+## Alpha.101 Parameter metadata (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS IPD type names,
-signedness, rebind and truncation and all previous explicit checks.
+Source 521eaa0c97ee6938ca69c2d1b08e439ec9afadd3. Installed and tested DLL
+89265224c7e961db03f6125932626a3cae4010196ae852f2ab36575dfbe8879a.
+209 PASS lines including IPD type names, signedness, rebind and truncation.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+0a094376f108fe3833ff7d4cc4d67ad1cd741246c821d97c128e8a321b99d5c6  arrays-20261216T102223.471981Z.log
+23278a8faebc05c0fa4acb9febd429d1e9916ca7e3e89df26396adad6cfc820c  check-20261216-132223-043.log
+42c4f34b90005ad3fabd7c8faa9405f33d343ccd997553f357a3a45e86cfdf6d  install-20261216-132213-864.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T102223.946964Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T102224.195525Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T102224.449061Z.log
+
+## Alpha.102 Type catalog (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS SQLGetTypeInfo
+datetime, numeric radix, BLOB literals and concurrent catalog and all
+previous explicit checks.
