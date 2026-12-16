@@ -20383,14 +20383,18 @@ cis_numeric_result_attribute(const COL *c, SQLUSMALLINT id, SQLLEN *value)
  */
 
 static SQLRETURN
-drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
+drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLPOINTER name,
 	       SQLSMALLINT nameMax, SQLSMALLINT *nameLen,
 	       SQLSMALLINT *type, SQLULEN *size,
-	       SQLSMALLINT *digits, SQLSMALLINT *nullable)
+	       SQLSMALLINT *digits, SQLSMALLINT *nullable, int wide)
 {
     STMT *s;
     COL *c;
-    int didname = 0;
+    SQLRETURN rc;
+    const char *text;
+#if defined(_WIN32) || defined(_WIN64)
+    char *converted = NULL;
+#endif
 
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
@@ -20405,18 +20409,26 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 	return SQL_ERROR;
     }
     c = s->cols + col - 1;
-    if (name && nameMax > 0) {
-	strncpy((char *) name, c->column, nameMax);
-	name[nameMax - 1] = '\0';
-	didname = 1;
+    if (nameMax < 0) {
+        setstat(s, -1, "invalid column name buffer", "HY090");
+        return SQL_ERROR;
     }
-    if (nameLen) {
-	if (didname) {
-	    *nameLen = strlen((char *) name);
-	} else {
-	    *nameLen = strlen(c->column);
-	}
+    /* Convert the entire name before measuring or truncating it. */
+    text = c->column ? c->column : "";
+#if defined(_WIN32) || defined(_WIN64)
+    if (!wide && s->oemcp[0] && *text) {
+        converted = utf_to_wmb((char *)text, SQL_NTS);
+        if (!converted) return nomem(s);
+        text = converted;
     }
+#endif
+    rc = diag_copy_text(text, name, nameMax, nameLen, wide, 0);
+#if defined(_WIN32) || defined(_WIN64)
+    if (converted) uc_free(converted);
+#endif
+    if (rc == SQL_ERROR) return nomem(s);
+    if (rc == SQL_SUCCESS_WITH_INFO)
+        setstat(s, -1, "column name truncated", "01004");
     if (type) *type = result_sql_type(s, c, 0);
     if (size) {
 	int decimal, bits, length, display, radix, unsign;
@@ -20431,7 +20443,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
     if (nullable) {
         *nullable = result_nullable(s, c);
     }
-    return SQL_SUCCESS;
+    return rc;
 }
 
 #ifndef WINTERFACE
@@ -20455,60 +20467,9 @@ SQLDescribeCol(SQLHSTMT stmt, SQLUSMALLINT col, SQLCHAR *name,
 	       SQLSMALLINT *type, SQLULEN *size,
 	       SQLSMALLINT *digits, SQLSMALLINT *nullable)
 {
-#if defined(_WIN32) || defined(_WIN64)
-    SQLSMALLINT len = 0;
-#endif
     SQLRETURN ret;
-
     HSTMT_API_LOCK(stmt);
-#if defined(_WIN32) || defined(_WIN64)
-    if (!((STMT *) stmt)->oemcp[0]) {
-	ret = drvdescribecol(stmt, col, name, nameMax, nameLen,
-			     type, size, digits, nullable);
-	goto done;
-    }
-    ret = drvdescribecol(stmt, col, name, nameMax,
-			 &len, type, size, digits, nullable);
-    if (ret == SQL_SUCCESS) {
-	if (name) {
-	    if (len > 0) {
-		SQLCHAR *n = NULL;
-
-		n = (SQLCHAR *) utf_to_wmb((char *) name, len);
-		if (n) {
-		    strncpy((char *) name, (char *) n, nameMax);
-		    n[len] = 0;
-		    len = min(nameMax, strlen((char *) n));
-		    uc_free(n);
-		} else {
-		    len = 0;
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-		if (nameMax > 0) {
-		    name[0] = 0;
-		}
-	    }
-	} else {
-	    STMT *s = (STMT *) stmt;
-	    COL *c = s->cols + col - 1;
-
-	    len = 0;
-	    if (c->column) {
-		len = strlen(c->column);
-	    }
-	}
-	if (nameLen) {
-	    *nameLen = len;
-	}
-    }
-done:
-    ;
-#else
-    ret = drvdescribecol(stmt, col, name, nameMax, nameLen,
-			 type, size, digits, nullable);
-#endif
+    ret = drvdescribecol(stmt, col, name, nameMax, nameLen, type, size, digits, nullable, 0);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -20536,46 +20497,8 @@ SQLDescribeColW(SQLHSTMT stmt, SQLUSMALLINT col, SQLWCHAR *name,
 		SQLSMALLINT *digits, SQLSMALLINT *nullable)
 {
     SQLRETURN ret;
-    SQLSMALLINT len = 0;
-
     HSTMT_API_LOCK(stmt);
-    ret = drvdescribecol(stmt, col, (SQLCHAR *) name,
-			 (SQLSMALLINT) (nameMax * sizeof (SQLWCHAR)),
-			 &len, type, size, digits, nullable);
-    if (ret == SQL_SUCCESS) {
-	if (name) {
-	    if (len > 0) {
-		SQLWCHAR *n = NULL;
-
-		n = uc_from_utf((SQLCHAR *) name, len);
-		if (n) {
-		    uc_strncpy(name, n, nameMax);
-		    n[len] = 0;
-		    len = min(nameMax, uc_strlen(n));
-		    uc_free(n);
-		} else {
-		    len = 0;
-		}
-	    }
-	    if (len <= 0) {
-		len = 0;
-		if (nameMax > 0) {
-		    name[0] = 0;
-		}
-	    }
-	} else {
-	    STMT *s = (STMT *) stmt;
-	    COL *c = s->cols + col - 1;
-
-	    len = 0;
-	    if (c->column) {
-		len = strlen(c->column);
-	    }
-	}
-	if (nameLen) {
-	    *nameLen = len;
-	}
-    }
+    ret = drvdescribecol(stmt, col, name, nameMax, nameLen, type, size, digits, nullable, 1);
     HSTMT_UNLOCK(stmt);
     return ret;
 }

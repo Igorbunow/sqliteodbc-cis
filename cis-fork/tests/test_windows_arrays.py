@@ -4165,6 +4165,34 @@ def metadata_checks(api, dbc):
                 require(all(v == wanted for v in values),
                         f'Result column {idx}, field {code}: {values}, expected {wanted}')
     print('PASS result nullability, concise and verbose SQL types')
+    with api.handle(3, dbc) as st:
+        wide108 = not isinstance(buf.value, bytes)
+        alias108 = 'Я😀Ж' if wide108 else 'abcd'
+        api.exec(st, f'SELECT a AS "{alias108}" FROM meta107')
+        def describe108(out, cap):
+            length.value = -1
+            typ.value = 0
+            return api.describe['W'](st, 1, out, cap, C.byref(length), C.byref(typ),
+                                     None, None, None)
+        api.ok(describe108(None, 0), 3, st, 'Measure column name')
+        require(length.value == 4, f'Column name length {length.value}')
+        for cap in (1, 3, 4):
+            C.memset(C.addressof(buf), 65, C.sizeof(buf))
+            rc = describe108(buf, cap)
+            require(rc == 1 and length.value == 4 and typ.value == 4,
+                    f'Column name truncation {cap}: rc={rc}, length={length.value}')
+            require(api.diagnostics(3, st)[0][0] == '01004', 'Missing column truncation warning')
+            prefix108 = {1: '', 3: 'Я', 4: 'Я😀'}[cap] if wide108 else b'abcd'[:cap - 1]
+            require(buf.value == prefix108, f'Column prefix {buf.value!r}')
+            unit108 = C.sizeof(buf) // len(buf)
+            require(C.string_at(C.addressof(buf) + cap * unit108, unit108) == b'A' * unit108,
+                    'Column name exceeded capacity')
+        for cap in (5, 20000):
+            out108 = C.create_unicode_buffer(cap)
+            api.ok(describe108(out108, cap), 3, st, 'Retry column name')
+            require(out108.value == (alias108 if wide108 else b'abcd') and length.value == 4,
+                    f'Column retry {cap}: {out108.value!r}, length={length.value}')
+    print('PASS SQLDescribeCol length, truncation and retry')
 
 
 def implicit_dm_rows(mode=None):
@@ -4305,7 +4333,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.107 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.108 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4313,11 +4341,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.107')
+                print('PASS alpha.108')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.107")
+                print("FAIL release check" if matrix or case else "FAIL alpha.108")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.107')
+    print('PASS alpha.108')

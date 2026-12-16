@@ -1074,3 +1074,11 @@ use the same nullable code derived from SQLite column declarations.
 Outer joins can still introduce NULL values. SQL_DESC_CONCISE_TYPE uses
 SQL types including binary and character variants. SQL_DESC_TYPE reports
 SQL_DATETIME for ODBC 3 date, time and timestamp results.
+
+## Alpha.108 Column name lengths
+
+SQLDescribeCol returns the full name length even when a short output
+buffer triggers SQL_SUCCESS_WITH_INFO and 01004. SQLDescribeColW measures
+UTF-16 units on Windows, excluding the terminator. A truncated prefix
+will not end with an isolated high surrogate. A NULL output pointer can
+be used to measure the name before allocating a buffer.
