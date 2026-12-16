@@ -7163,8 +7163,8 @@ desc_count(CISDESC *d)
     int n = d->count;
     if (!s) return n;
     if (d->kind == 2) return s->cols ? s->ncols : 0;
-    if (d->kind == 3) return max(0, s->nparams);
-    if (d->kind == 1) {
+    if (d->kind == 3) n = max(0, s->nparams);
+    if (d->kind & 1) {
         int i = s->nbindparms;
         while (i > n && !s->bindparms[i-1].bound) --i;
         return max(n, i);
@@ -7224,6 +7224,41 @@ desc_radix(int type)
         return 2;
     default:
         return 0;
+    }
+}
+
+/* IPD records carry a SQL type code without a declared SQLite column. */
+static const char *
+desc_parameter_name(int type)
+{
+    switch (type) {
+    case SQL_CHAR: return "char";
+    case SQL_VARCHAR: return "varchar";
+    case SQL_LONGVARCHAR: return "longvarchar";
+#ifdef SQL_WCHAR
+    case SQL_WCHAR: return "wchar";
+    case SQL_WVARCHAR: return "wvarchar";
+    case SQL_WLONGVARCHAR: return "longwvarchar";
+#endif
+    case SQL_BINARY: return "binary";
+    case SQL_VARBINARY: return "varbinary";
+    case SQL_LONGVARBINARY: return "longvarbinary";
+    case SQL_BIT: return "bit";
+    case SQL_TINYINT: return "tinyint";
+    case SQL_SMALLINT: return "smallint";
+    case SQL_INTEGER: return "integer";
+#ifdef SQL_BIGINT
+    case SQL_BIGINT: return "bigint";
+#endif
+    case SQL_NUMERIC: return "numeric";
+    case SQL_DECIMAL: return "decimal";
+    case SQL_FLOAT: return "float";
+    case SQL_REAL: return "real";
+    case SQL_DOUBLE: return "double";
+    case SQL_DATE: case SQL_TYPE_DATE: return "date";
+    case SQL_TIME: case SQL_TYPE_TIME: return "time";
+    case SQL_TIMESTAMP: case SQL_TYPE_TIMESTAMP: return "timestamp";
+    default: return "";
     }
 }
 
@@ -7786,6 +7821,16 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         return desc_replace(d,d,max(count,n),n,&r);
     }
     r = desc_read(d,n-1);
+    if (n && d->kind == 3) {
+        switch (field) {
+        case SQL_DESC_TYPE_NAME: case SQL_DESC_LOCAL_TYPE_NAME:
+            r.name = desc_parameter_name(r.type);
+            field = SQL_DESC_NAME;
+            break;
+        case SQL_DESC_UNSIGNED:
+            CIS_DESC_OUT(SQLSMALLINT,desc_radix(r.type) ? SQL_FALSE : SQL_TRUE);
+        }
+    }
     if (n && d->kind >= 2) {
         switch (field) {
         case SQL_DESC_CASE_SENSITIVE: CIS_DESC_OUT(SQLINTEGER,desc_character(r.type));

@@ -3938,6 +3938,29 @@ def metadata_checks(api, dbc):
             require(number(ipd, 1, code, kind) == expected, f'IPD field {code}')
         api.data(st, 1, 1, b'41')
     print('PASS IRD and IPD metadata and column attribute agreement')
+    with api.handle(3, dbc) as st:
+        value101, size101, ipd101 = C.create_string_buffer(b'1'), L(1), P()
+        api.ok(attr(st, 10013, C.byref(ipd101), C.sizeof(ipd101), None), 3, st, 'Parameter metadata')
+        unit101 = C.sizeof(buf) // len(buf)
+        for target, name101, unsigned in ((4, 'integer', 0), (-5, 'bigint', 0), (8, 'double', 0),
+                                          (12, 'varchar', 1), (-3, 'varbinary', 1),
+                                          (91, 'date', 1), (92, 'time', 1), (93, 'timestamp', 1)):
+            api.ok(api.param(st, 1, 1, 1, target, 32, 0, value101, 2, C.byref(size101)),
+                   3, st, 'Rebind parameter metadata')
+            require(number(ipd101, 0, 1001, S) == 1, 'IPD count before prepare')
+            for code in (14, 29):
+                expected101 = name101.encode() if isinstance(buf.value, bytes) else name101
+                length101 = I()
+                api.ok(field(ipd101, 1, code, buf, C.sizeof(buf), C.byref(length101)),
+                       4, ipd101, f'Parameter type name {target}/{code}')
+                require(buf.value == expected101 and length101.value == unit101 * len(name101),
+                        f'Parameter type {target}/{code}: {buf.value!r}, bytes {length101.value}')
+            require(number(ipd101, 1, 8, S) == unsigned, f'Parameter unsigned {target}')
+        require(field(ipd101, 1, 14, buf, 4 * unit101, C.byref(length101)) == 1,
+                'Expected truncated parameter type name')
+        require(api.diagnostics(4, ipd101)[0][0] == '01004' and buf.value == expected101[:3]
+                and length101.value == len(name101) * unit101, 'Parameter type truncation diagnostic')
+    print('PASS IPD type names, signedness, rebind and truncation')
 
 
 def implicit_dm_rows(mode=None):
@@ -4078,7 +4101,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.100 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.101 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4086,11 +4109,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.100')
+                print('PASS alpha.101')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.100")
+                print("FAIL release check" if matrix or case else "FAIL alpha.101")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.100')
+    print('PASS alpha.101')

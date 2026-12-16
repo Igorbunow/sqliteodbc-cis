@@ -1579,7 +1579,22 @@ b105d5df74c0034f0a17efcc04ba10a59a99e55347ef7ac9fca78eb61a0bbd8e  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T100551.154992Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T100551.400989Z.log
 
-## Alpha.100 Datetime descriptor fields (Windows x64, pending)
+## Alpha.100 Datetime descriptor fields (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS datetime descriptor
-fields, timestamp fetch and date input and all previous explicit checks.
+Source 93579f187b285d11c8b1688283530db06cb00a9b. Installed and tested DLL
+b6e1cd61d930b74d6885f998186f053a805f57044bf2dcbc8ca021201d044476.
+208 PASS lines including datetime descriptor fields, timestamp fetch and date input.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+994d0de1c706e445c55ac54b765b380524c2e0d486ffc1ed3eb28314edf306ef  arrays-20261216T101206.561968Z.log
+58b5ac7ddb4427399be5228622564a6f6676f101013b0287b7c3ce1d1617a7fd  check-20261216-131206-172.log
+a8021c98fa2cd3390156be7249d19bd4e8898aafbb0be64ab89a8ad09e6b7fef  install-20261216-131156-779.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T101207.030382Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T101207.277468Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T101207.524876Z.log
+
+## Alpha.101 Parameter metadata (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS IPD type names,
+signedness, rebind and truncation and all previous explicit checks.

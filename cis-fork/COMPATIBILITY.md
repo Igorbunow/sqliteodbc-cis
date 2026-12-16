@@ -1018,3 +1018,10 @@ TIMESTAMP or SQL_DESC_TYPE set to SQL_DATETIME followed by the corresponding
 SQL_DESC_DATETIME_INTERVAL_CODE. Bind the data pointer last. Missing or
 invalid datetime subtypes return HY021 on binding or subtype assignment.
 Interval types remain outside this change.
+
+## Alpha.101 Parameter metadata
+
+SQLBindParameter exposes the bound parameter in the IPD before preparation.
+SQL_DESC_TYPE_NAME and SQL_DESC_LOCAL_TYPE_NAME return the same canonical
+name, or an empty string for unknown types. SQL_DESC_UNSIGNED is false for
+signed numeric types and true for nonnumeric types and BIT.
