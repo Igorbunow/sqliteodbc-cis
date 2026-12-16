@@ -3142,6 +3142,81 @@ def cursor_state(api, dbc, dll, step):
             require(out95.value == expected.encode(), f'Hex storage {out95.value}, expected {expected}')
         require(api.fetch(st) == 100, 'Unexpected hex insert')
     print('PASS hexadecimal parameters, deferred input and raw bytes, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE raw96(v)')
+        command = 'INSERT INTO raw96 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare raw binary')
+        expected96 = []
+        buf96 = C.create_string_buffer(b'AB\0\xffZ', 5)
+        for target in (-2, -3, -4):
+            for typ in (-2, 99):
+                size96 = L()
+                api.ok(api.param(st, 1, 1, typ, target, 4, 0, buf96, 5, C.byref(size96)),
+                       3, st, 'Bind raw binary')
+                for n96 in (5, (1 << 32) + 1, 4, 0, -1, -3):
+                    size96.value = n96
+                    rc = execute72(st)
+                    if n96 > 4:
+                        require(rc == -1 and any(d[0] == '22001' for d in api.diagnostics(3, st)),
+                                f'Binary length {n96} expected 22001, got {rc}')
+                        location(st, 1, 1)
+                    else:
+                        api.ok(rc, 3, st, 'Raw binary retry')
+                        expected96.append({4: 'blob:414200FF', 0: 'blob:', -1: 'null:', -3: 'blob:4142'}[n96])
+                for n96 in (-2, -105):
+                    size96.value = n96
+                    require(execute72(st) == 99, 'Raw binary request')
+                    next82(buf96, 0)
+                    chunk82(b'AB\0', 3)
+                    rc = send74(st, b'\xffZ', 2)
+                    require(rc == -1 and any(d[0] == '22001' for d in api.diagnostics(3, st)),
+                            f'Overlong binary chunk {rc}')
+                    location(st, 1, 1)
+                size96.value = -104
+                require(execute72(st) == 99, 'Raw binary retry request')
+                next82(buf96, 0)
+                chunk82(buf96, 4)
+                api.ok(request74(st, C.byref(token)), 3, st, 'Finish raw binary')
+                expected96.append('blob:414200FF')
+                api.ok(api.param(st, 1, 1, typ, target, 4, 0, buf96, 5, None), 3, st, 'Implicit binary length')
+                api.ok(execute72(st), 3, st, 'Binary without length pointer')
+                expected96.append('blob:4142')
+        api.ok(api.param(st, 1, 1, -2, -4, 0, 0, buf96, 5, C.byref(size96)),
+               3, st, 'Unspecified binary limit')
+        for length96, hex96 in ((1, '41'), (-3, '4142'), (5, '414200FF5A')):
+            size96.value = length96
+            api.ok(execute72(st), 3, st, 'Reuse binary buffer')
+            expected96.append('blob:' + hex96)
+        size96.value = -2
+        require(execute72(st) == 99, 'Unspecified binary size request')
+        next82(buf96, 0)
+        chunk82(buf96, 5)
+        chunk82(b'\0', 1)
+        api.ok(request74(st, C.byref(token)), 3, st, 'Deferred binary exceeds token size')
+        expected96.append('blob:414200FF5A00')
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO raw96 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare raw binary array')
+        vals96 = C.create_string_buffer(b'ABCD1234WXYZ', 12)
+        lens96, processed96, statuses96 = (L * 3)(1, 4, 2), UL(), (U * 3)()
+        for attr, arg in ((SIZE, 3), (STATUS, statuses96), (PROCESSED, C.byref(processed96))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Raw array attribute')
+        api.ok(api.param(st, 1, 1, -2, -3, 3, 0, vals96, 4, lens96), 3, st, 'Raw sets')
+        require(execute72(st) == -1 and processed96.value == 2 and list(statuses96) == [0, 5, 7]
+                and any(d[0] == '22001' for d in api.diagnostics(3, st)), 'Binary set failure')
+        location(st, 2, 1)
+        lens96[1] = 3
+        require(execute72(st) == 0 and list(statuses96) == [0, 0, 0], 'Retry raw sets')
+        expected96.extend(['blob:41', 'blob:41', 'blob:313233', 'blob:5758'])
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT typeof(v)||':'||hex(v) FROM raw96 ORDER BY rowid")
+        for expected in expected96:
+            api.ok(api.fetch(st), 3, st, 'Fetch raw binary')
+            out96 = C.create_string_buffer(64)
+            api.ok(api.get(st, 1, 1, out96, 64, C.byref(L())), 3, st, 'Read raw binary')
+            require(out96.value == expected.encode(), f'Binary storage {out96.value}, expected {expected}')
+        require(api.fetch(st) == 100, 'Unexpected binary insert')
+    print('PASS raw binary limits, indicators and array retry, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3887,7 +3962,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.95 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.96 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3895,11 +3970,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.95')
+                print('PASS alpha.96')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.95")
+                print("FAIL release check" if matrix or case else "FAIL alpha.96")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.95')
+    print('PASS alpha.96')

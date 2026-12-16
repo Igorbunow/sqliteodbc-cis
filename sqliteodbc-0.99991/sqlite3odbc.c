@@ -5688,6 +5688,23 @@ abort_parameter_transfer(STMT *s, int index)
 }
 
 static int
+binary_target(const BINDPARM *p)
+{
+    return p->stype == SQL_BINARY || p->stype == SQL_VARBINARY ||
+           p->stype == SQL_LONGVARBINARY;
+}
+
+static SQLRETURN
+binary_size(STMT *s, const BINDPARM *p, SQLLEN bytes)
+{
+    if (bytes > INT_MAX || (binary_target(p) && p->coldef > 0 && bytes > p->coldef)) {
+        setstat(s, -1, "binary parameter too long", "22001");
+        return SQL_ERROR;
+    }
+    return SQL_SUCCESS;
+}
+
+static int
 deferred_text_input(BINDPARM *p)
 {
     if (!p->lenp || (*p->lenp != SQL_DATA_AT_EXEC &&
@@ -5732,6 +5749,8 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
         return SQL_ERROR;
     }
     required = p->offs + (int) len;
+    if (p->type == SQL_C_BINARY && binary_size(s, p, required) != SQL_SUCCESS)
+        return SQL_ERROR;
     if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
         required > SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
         setstat(s, -1, "parameter data exceeds declared length", "22001");
@@ -6365,25 +6384,29 @@ setupparam(STMT *s, char *sql, int pnum)
     }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
-    case SQL_C_BINARY:
-	p->s3type = SQLITE_BLOB;
-	p->s3val = p->param;
-	if (!p->lenp || p->parbuf || *p->lenp == SQL_DATA_AT_EXEC) {
-	    len = p->len;
-	} else {
-	    len = *p->lenp;
-	    if (len <= SQL_LEN_DATA_AT_EXEC_OFFSET) {
-		len = SQL_LEN_DATA_AT_EXEC(len);
-	    }
-	}
-	if (len < 0) {
-	    setstat(s, -1, "invalid length", "HY009");
-	    return SQL_ERROR;
-	}
-	p->len = len;
-	p->max = p->len;
-	p->s3size = len;
-	break;
+    case SQL_C_BINARY: {
+        SQLLEN bytes;
+
+        if (p->parbuf) {
+            /* Deferred bytes belong to the driver, independent of token size. */
+            bytes = p->len;
+        } else if (!p->lenp || *p->lenp == SQL_NTS) {
+            const char *src = p->param;
+            const char *end = p->max > 0 ? memchr(src, 0, p->max) : NULL;
+            bytes = p->max > 0 ? (end ? end - src : p->max) : (SQLLEN)strlen(src);
+        } else {
+            bytes = *p->lenp;
+        }
+        if (bytes < 0) {
+            setstat(s, -1, "invalid binary length", "HY090");
+            return SQL_ERROR;
+        }
+        if (binary_size(s, p, bytes) != SQL_SUCCESS) return SQL_ERROR;
+        p->s3type = SQLITE_BLOB;
+        p->s3val = p->param;
+        p->s3size = (int)bytes;
+        break;
+    }
 #ifdef WCHARSUPPORT
     case SQL_C_WCHAR:
 #endif
@@ -22043,9 +22066,7 @@ execute_set:
 	}
         for (i = 0; i < s->nparams; ++i) {
             BINDPARM *p = &s->bindparms[i];
-            if (p->s3type != SQLITE_TEXT ||
-                (p->stype != SQL_BINARY && p->stype != SQL_VARBINARY &&
-                 p->stype != SQL_LONGVARBINARY)) continue;
+            if (p->s3type != SQLITE_TEXT || !binary_target(p)) continue;
             if (p->type != SQL_C_CHAR
 #ifdef WCHARSUPPORT
                 && p->type != SQL_C_WCHAR

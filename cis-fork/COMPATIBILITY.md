@@ -982,3 +982,13 @@ SQL_NULL_DATA still produces NULL. Resuming a deferred parameter preserves
 explicit byte lengths of previously converted strings in the same set.
 
 [ODBC character input conversions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17)
+
+## Alpha.96 Raw binary parameters
+
+SQL_C_BINARY input exceeding a positive SQL_BINARY, SQL_VARBINARY or
+SQL_LONGVARBINARY parameter size returns 22001. Deferred input checks the
+running byte total independently of the binding token size. A zero column
+size leaves the target limit unspecified. Direct input without an indicator
+or with SQL_NTS ends at the first zero byte, bounded by a positive buffer
+length. Supply an explicit byte count to preserve embedded zero bytes.
+A zero byte count stores an empty BLOB. SQL_NULL_DATA stores NULL.
