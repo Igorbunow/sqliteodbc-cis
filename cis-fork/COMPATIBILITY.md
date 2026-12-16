@@ -737,3 +737,11 @@ column is read successfully or the cursor is repositioned. A zero-byte
 probe with a valid buffer reports the remaining nonempty text or binary
 length and 01004 without advancing. Variable bookmarks support partial
 reads. A NULL value requires an indicator (22002).
+
+## Alpha.69 Bound NULL indicators
+
+When a bound column returns NULL without an indicator, the driver
+reports 22002 and leaves that field untouched. Fetch marks the affected
+row SQL_ROW_ERROR and continues the batch. Mixed batches return
+SQL_SUCCESS_WITH_INFO. If every fetched row lacks a required indicator,
+fetch returns SQL_ERROR. Bind an SQLLEN indicator to accept NULL.

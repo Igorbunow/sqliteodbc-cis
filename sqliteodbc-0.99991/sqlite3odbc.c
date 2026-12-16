@@ -11950,7 +11950,7 @@ bound:
     return SQL_SUCCESS;
 }
 
-static SQLRETURN dofetchbind(STMT *s, int rsi);
+static SQLRETURN dofetchbind(STMT *s, int rsi, int *null_errors);
 
 /* A deleted static slot has no usable storage classes. Reserve a value
  * outside SQLite's type range in its first cell until result teardown. */
@@ -12499,7 +12499,7 @@ badrow:
                 }
             }
             s->rowp = index;
-            ret = dofetchbind(s, slot);
+            ret = dofetchbind(s, slot, NULL);
             s->rowp = bulk || !row ? saved : index;
             row_result(s, slot, s->row_status0[slot]);
         } else {
@@ -18627,7 +18627,7 @@ done:
  */
 
 static SQLRETURN
-dofetchbind(STMT *s, int rsi)
+dofetchbind(STMT *s, int rsi, int *null_errors)
 {
     int ret, i, withinfo = 0;
     if (snapshot_deleted(s, s->rowp)) {
@@ -18707,6 +18707,16 @@ dofetchbind(STMT *s, int rsi)
 	if (dp || lp) {
             SQLLEN length = 0;
             int split = b->indp != b->lenp;
+            /* Reject before conversion can overwrite the application buffer. */
+            if (!b->indp && s->retr_data == SQL_RD_ON && s->rows &&
+                s->rowp >= 0 && s->rowp < s->nrows &&
+                !s->rows[((size_t)s->rowp + 1) * s->ncols + i]) {
+                setstat(s, -1, "indicator required for NULL", "22002");
+                s->row_status0[rsi] = SQL_ROW_ERROR;
+                if (!null_errors) return SQL_ERROR;
+                ++*null_errors;
+                return SQL_SUCCESS_WITH_INFO;
+            }
             ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, split ? &length : lp, 0);
             if (split && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON) {
                 SQLLEN ind = length == SQL_NULL_DATA ? SQL_NULL_DATA : 0;
@@ -18930,7 +18940,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
     STMT *s;
     sqlite3_stmt *reload = NULL;
-    int i, withinfo = 0, bookmark = -1;
+    int i, withinfo = 0, bookmark = -1, null_errors = 0;
     SQLULEN first = 0;
     SQLRETURN ret;
 
@@ -19031,7 +19041,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	    if (s->nrows < 1) {
 		break;
 	    }
-	    ret = dofetchbind(s, i);
+	    ret = dofetchbind(s, i, &null_errors);
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
@@ -19151,7 +19161,7 @@ after_end:
                     break;
                 }
             }
-	    ret = dofetchbind(s, i);
+	    ret = dofetchbind(s, i, &null_errors);
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
@@ -19169,6 +19179,7 @@ done:
     }
     if (SQL_SUCCEEDED(ret)) {
 	ret = withinfo ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+        if (null_errors == i) ret = SQL_ERROR;
     }
 done2:
     if (s->row_status) {

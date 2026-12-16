@@ -1712,6 +1712,29 @@ def cursor_state(api, dbc, dll, step):
         api.ok(position(st, 1, 0, 0), 3, st, 'Reposition stream')
         require(part(0, -2, 8, 0) == bytes(L(1)), 'Position did not reset bookmark')
     print('PASS GetData stream restart and exhaustion, StepAPI', step)
+    for kind in (0, 3):
+        with api.handle(3, dbc) as st:
+            count, status = L(), (C.c_ushort * 3)()
+            values = (I * 3)(777, 777, 777)
+            for attr, arg in ((6, kind), (27, 3), (25, status), (26, C.byref(count))):
+                api.ok(put(st, attr, arg, 0), 3, st, 'NULL rowset attribute')
+            api.ok(api.bind(st, 1, 4, values, 4, None), 3, st, 'Bind without indicator')
+            api.exec(st, 'SELECT 11 UNION ALL SELECT NULL UNION ALL SELECT 33 UNION ALL SELECT 44')
+            rc = api.fetch(st)
+            diag = api.diagnostics(3, st)
+            require(rc == 1 and any(d[0] == '22002' for d in diag),
+                    f'Missing bound indicator {rc} {diag} {list(values)}')
+            require(count.value == 3 and list(status) == [0, 5, 0] and
+                    list(values) == [11, 777, 33], 'Mixed NULL rowset')
+            api.ok(api.fetch(st), 3, st, 'Fetch after NULL rowset')
+            require(count.value == 1 and values[0] == 44 and list(status) == [0, 3, 3],
+                    'Wrong continuation after NULL')
+            api.ok(close(st), 3, st, 'Close mixed NULL cursor')
+            api.ok(put(st, 27, 1, 0), 3, st, 'Single NULL row')
+            api.exec(st, 'SELECT NULL')
+            require(api.fetch(st) == -1 and any(d[0] == '22002' for d in api.diagnostics(3, st)),
+                    'Single bound NULL without indicator')
+    print('PASS bound NULL indicators and row recovery, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2457,7 +2480,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.68 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.69 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2465,11 +2488,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.68')
+                print('PASS alpha.69')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.68")
+                print("FAIL release check" if matrix or case else "FAIL alpha.69")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.68')
+    print('PASS alpha.69')
