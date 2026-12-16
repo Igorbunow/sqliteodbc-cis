@@ -3958,6 +3958,59 @@ timestamp_fraction(const char *digits, const char *end)
     return value;
 }
 
+/* Parse a trailing ISO offset before the general separator scan consumes
+ * its sign. The caller has already parsed a date followed by a time. */
+static int
+timestamp_offset(const char *p, int *offset)
+{
+    int sign = *p++ == '+' ? 1 : -1;
+    int hour, minute = 0;
+
+    if (!ISDIGIT(p[0]) || !ISDIGIT(p[1])) return -1;
+    hour = (p[0] - '0') * 10 + (p[1] - '0');
+    p += 2;
+    if (*p == ':' || ISDIGIT(*p)) {
+        if (*p == ':') ++p;
+        if (!ISDIGIT(p[0]) || !ISDIGIT(p[1])) return -1;
+        minute = (p[0] - '0') * 10 + (p[1] - '0');
+        p += 2;
+    }
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p || hour > 23 || minute > 59) return -1;
+    *offset = sign * (hour * 60 + minute);
+    return 0;
+}
+
+/* Shift a validated local calendar value by less than one day. */
+static int
+timestamp_utc(TIMESTAMP_STRUCT *v, int offset)
+{
+    int minutes = v->hour * 60 + v->minute - offset;
+
+    if (minutes < 0) {
+        minutes += 1440;
+        if (--v->day == 0) {
+            if (--v->month == 0) {
+                v->month = 12;
+                --v->year;
+            }
+            v->day = getmdays(v->year, v->month);
+        }
+    } else if (minutes >= 1440) {
+        minutes -= 1440;
+        if (++v->day > getmdays(v->year, v->month)) {
+            v->day = 1;
+            if (++v->month > 12) {
+                v->month = 1;
+                ++v->year;
+            }
+        }
+    }
+    v->hour = minutes / 60;
+    v->minute = minutes % 60;
+    return v->year >= 1 && v->year <= 9999 ? 0 : -1;
+}
+
 /**
  * Convert string to ODBC TIMESTAMP_STRUCT.
  * @param jdconv when true, allow julian day format
@@ -3980,7 +4033,7 @@ timestamp_fraction(const char *digits, const char *end)
 static int
 str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
 {
-    int i, m, n, err = 0, ampm = -1;
+    int i, m, n, err = 0, ampm = -1, offset = 0;
     double jd;
     char *p, *q, in = '\0', sepc = '\0';
 
@@ -4154,6 +4207,10 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
 	    in = '\0';
 	skip2:
 	    while (*q && !ISDIGIT(*q)) {
+                if ((m & 8) && (m & 2) && (*q == '+' || *q == '-')) {
+                    if (timestamp_offset(q, &offset) < 0) return -1;
+                    goto done;
+                }
 		if ((q[0] == 'a' || q[0] == 'A') &&
 		    (q[1] == 'm' || q[1] == 'M')) {
 		    ampm = 0;
@@ -4167,66 +4224,6 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
 	    }
 	}
 	p = q;
-    }
-    if ((m & 7) > 1 && (m & 8)) {
-	/* ISO8601 timezone */
-	if (p > str && ISDIGIT(*p)) {
-	    int nn, sign;
-
-	    q = p - 1;
-	    if (*q != '+' && *q != '-') {
-		goto done;
-	    }
-	    sign = (*q == '+') ? -1 : 1;
-	    q = NULL;
-	    n = strtol(p, &q, 10);
-	    if (!q || *q++ != ':' || !ISDIGIT(*q)) {
-		goto done;
-	    }
-	    p = q;
-	    q = NULL;
-	    nn = strtol(p, &q, 10);
-	    tss->minute += nn * sign;
-	    if ((SQLSMALLINT) tss->minute < 0) {
-		tss->hour -= 1;
-		tss->minute += 60;
-	    } else if (tss->minute >= 60) {
-		tss->hour += 1;
-		tss->minute -= 60;
-	    }
-	    tss->hour += n * sign;
-	    if ((SQLSMALLINT) tss->hour < 0) {
-		tss->day -= 1;
-		tss->hour += 24;
-	    } else if (tss->hour >= 24) {
-		tss->day += 1;
-		tss->hour -= 24;
-	    }
-	    if ((short) tss->day < 1 || tss->day >= 28) {
-		int mday, pday, pmon;
-
-		mday = getmdays(tss->year, tss->month);
-		pmon = tss->month - 1;
-		if (pmon < 1) {
-		    pmon = 12;
-		}
-		pday = getmdays(tss->year, pmon);
-		if ((SQLSMALLINT) tss->day < 1) {
-		    tss->month -= 1;
-		    tss->day = pday;
-		} else if (tss->day > mday) {
-		    tss->month += 1;
-		    tss->day = 1;
-		}
-		if ((SQLSMALLINT) tss->month < 1) {
-		    tss->year -= 1;
-		    tss->month = 12;
-		} else if (tss->month > 12) {
-		    tss->year += 1;
-		    tss->month = 1;
-		}
-	    }
-	}
     }
 done:
     if ((m & 1) &&
@@ -4282,6 +4279,7 @@ done:
 	    }
 	}
     }
+    if (offset) return timestamp_utc(tss, offset);
     return ((m & 7) < 1) ? -1 : 0;
 }
 

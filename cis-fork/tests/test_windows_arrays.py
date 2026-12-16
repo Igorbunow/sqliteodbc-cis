@@ -2133,6 +2133,38 @@ def cursor_state(api, dbc, dll, step):
                 require(size.value == 16 and bytes(value) == bytes(Stamp77(2024, 2, 29, 12, 34, 56, fraction)),
                         f'Timestamp read {bound}/{idx}: {value.fraction}, expected {fraction}')
     print('PASS timestamp fractions via SQLGetData and SQLBindCol, StepAPI', step)
+    zones = (
+        ('2024-03-01T00:15:12+05:30', (2024, 2, 29, 18, 45, 12, 0)),
+        ('2024-12-31T23:45:59.001234567-03:30', (2025, 1, 1, 3, 15, 59, 1234567)),
+        ('2025-01-01 00:00:01 +00:30', (2024, 12, 31, 23, 30, 1, 0)),
+        ('2024-02-29T12:30:00Z', (2024, 2, 29, 12, 30, 0, 0)),
+        ('2024-03-01T01:00:00.25+0545', (2024, 2, 29, 19, 15, 0, 250000000)),
+    )
+    for bound in (False, True):
+        with api.handle(3, dbc) as st:
+            api.exec(st, ' UNION ALL '.join(f"SELECT '{raw}'" for raw, _ in zones))
+            stamp, size = Stamp77(), L()
+            if bound:
+                api.ok(api.bind(st, 1, 93, C.byref(stamp), 16, C.byref(size)), 3, st, 'Bind UTC')
+            for raw, parts in zones:
+                api.ok(api.fetch(st), 3, st, 'Fetch UTC')
+                if not bound:
+                    api.ok(api.get(st, 1, 93, C.byref(stamp), 16, C.byref(size)), 3, st, 'Read UTC')
+                require(size.value == 16 and bytes(stamp) == bytes(Stamp77(*parts)),
+                        f'UTC {raw} bound={bound}: {stamp.day} {stamp.hour}:{stamp.minute}')
+    for raw in ('2023-02-29T00:15:00+01:00', '2024-01-01T24:00:00+02:00',
+                '2024-01-01T00:00:00+01:60', '2024-01-01T00:00:00.1-24:00'):
+        with api.handle(3, dbc) as st:
+            api.exec(st, f"SELECT '{raw}'")
+            api.ok(api.fetch(st), 3, st, 'Fetch invalid UTC')
+            out, size = C.create_string_buffer(b'unchanged', 48), L(777)
+            rc = api.get(st, 1, 93, out, 48, C.byref(size))
+            require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                    f'Invalid timestamp accepted: {raw}')
+            require(out.value == b'unchanged' and size.value == 777, 'UTC error changed output')
+            api.ok(api.get(st, 1, 1, out, 48, C.byref(size)), 3, st, 'Retry UTC text')
+            require(out.value == raw.encode(), 'UTC retry changed source')
+    print('PASS UTC offsets and calendar boundaries, StepAPI', step)
     with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
@@ -4498,7 +4530,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.115 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.116 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4506,11 +4538,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.115')
+                print('PASS alpha.116')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.115")
+                print("FAIL release check" if matrix or case else "FAIL alpha.116")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.115')
+    print('PASS alpha.116')

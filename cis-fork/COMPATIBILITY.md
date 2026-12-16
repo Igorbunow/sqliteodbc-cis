@@ -1131,3 +1131,11 @@ SQLGetData and SQLBindCol preserve fractions from character columns when
 converting to TIMESTAMP_STRUCT. Compact and separated input use the first
 nine fractional digits, padding shorter fractions on the right with zeros.
 Existing precision handling for declared timestamp columns is unchanged.
+
+## Alpha.116 UTC offsets
+
+When converting a separated date and time to TIMESTAMP_STRUCT, signed
+offsets in HH, HHMM or HH:MM form adjust the result to UTC even without
+fractional seconds. The driver checks the local date and time before
+adjustment. Invalid offsets such as +01:60 return 22018. The original
+text remains available for a character retry.
