@@ -998,3 +998,9 @@ A zero byte count stores an empty BLOB. SQL_NULL_DATA stores NULL.
 Direct SQL_C_CHAR and SQL_C_WCHAR inputs keep the binding capacity across
 executions. Oversized byte counts that cannot fit the conversion buffers
 return 22001 before copying. Retry with a valid length on the same binding.
+
+## Alpha.98 Parameter widths
+
+SQLBindParameter retains SQLULEN ColumnSize and SQLLEN BufferLength through
+binding and descriptor reads. Column-wise arrays use the full binding stride.
+The SQLite value length and conversion limits still apply to actual data.

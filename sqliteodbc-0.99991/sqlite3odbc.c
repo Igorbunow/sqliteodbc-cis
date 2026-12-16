@@ -5697,7 +5697,7 @@ binary_target(const BINDPARM *p)
 static SQLRETURN
 binary_size(STMT *s, const BINDPARM *p, SQLLEN bytes)
 {
-    if (bytes > INT_MAX || (binary_target(p) && p->coldef > 0 && bytes > p->coldef)) {
+    if (bytes > INT_MAX || (binary_target(p) && p->coldef > 0 && (SQLULEN)bytes > p->coldef)) {
         setstat(s, -1, "binary parameter too long", "22001");
         return SQL_ERROR;
     }
@@ -6033,9 +6033,9 @@ drvputdata(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 		    if (p->type == SQL_C_WCHAR &&
 			(p->stype == SQL_VARCHAR ||
 			 p->stype == SQL_LONGVARCHAR) &&
-			 p->len == p->coldef * sizeof (SQLWCHAR)) {
+			 p->coldef <= INT_MAX && (SQLULEN)p->len == p->coldef * sizeof (SQLWCHAR)) {
 			/* fix for MS-Access */
-			p->len = p->coldef;
+			p->len = (int)p->coldef;
 		    }
 #endif
 		}
@@ -6731,9 +6731,9 @@ static SQLRETURN drvsetstmtattr(SQLHSTMT, SQLINTEGER, SQLPOINTER, SQLINTEGER);
 
 static SQLRETURN
 drvbindparam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
-	     SQLSMALLINT buftype, SQLSMALLINT ptype, SQLUINTEGER coldef,
+	     SQLSMALLINT buftype, SQLSMALLINT ptype, SQLULEN coldef,
 	     SQLSMALLINT scale,
-	     SQLPOINTER data, SQLINTEGER buflen, SQLLEN *len)
+	     SQLPOINTER data, SQLLEN buflen, SQLLEN *len)
 {
     STMT *s;
     BINDPARM *p;
@@ -6797,7 +6797,6 @@ outofmem:
     p->coldef = coldef;
     p->scale = scale;
     p->max = buflen;
-    p->inc = buflen;
     p->lenp = p->lenp0 = len;
     p->indp = len;
     p->offs = 0;
@@ -7302,7 +7301,7 @@ desc_read(CISDESC *d, int i)
         if (d->kind == 3) {
             r.type = p->stype;
             r.size = p->coldef;
-            r.prec = p->coldef;
+            r.prec = p->coldef <= SHRT_MAX ? (SQLSMALLINT)p->coldef : 0;
             r.scale = p->scale;
         } else {
             r.type = p->type;
@@ -22049,7 +22048,7 @@ next_set:
         }
         if (p->param0) {
             if (stride == SQL_PARAM_BIND_BY_COLUMN) {
-                stride = p->inc > 0 ? p->inc : 0;
+                stride = p->max > 0 ? p->max : 0;
             }
             p->param = (char *) p->param0 + offset + index * stride;
         }

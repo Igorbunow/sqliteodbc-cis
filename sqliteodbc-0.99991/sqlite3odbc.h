@@ -217,7 +217,8 @@ typedef struct {
 
 typedef struct {
     int type, stype;	/**< ODBC and SQL types */
-    int coldef, scale;	/**< from SQLBindParameter() */
+    SQLULEN coldef;
+    int scale;	/**< from SQLBindParameter() */
     SQLLEN max;		/**< Max. size size of parameter buffer */
     SQLLEN *lenp;	/**< Actual size of parameter buffer */
     SQLLEN *lenp0;	/**< Actual size of parameter buffer, initial value */
@@ -225,7 +226,6 @@ typedef struct {
     SQLLEN *indp;       /**< Base of parameter indicators */
     void *param;	/**< Parameter buffer */
     void *param0;	/**< Parameter buffer, initial value */
-    int inc;		/**< Increment for paramset size > 1 */
     int need;		/**< True when SQL_LEN_DATA_AT_EXEC */
     int bound;		/**< True when SQLBindParameter() called */
     int offs, len;	/**< Offset/length for SQLParamData()/SQLPutData() */

@@ -3475,6 +3475,29 @@ def descriptor_checks(api, dbc):
         require(value.value == expected, f'Count {value.value}, expected {expected}')
 
     with api.handle(3, dbc) as st:
+        capacity, maximum = (1 << 32) + 8, (1 << 32) + 1
+        buf98, length98 = C.create_string_buffer(b'A\0BC'), L(4)
+        api.ok(api.param(st, 1, 1, -2, -3, maximum, 0, buf98, 5, C.byref(length98)),
+               3, st, 'Bind large binary target')
+        api.exec(st, 'SELECT hex(?)')
+        api.data(st, 1, 1, b'41004243')
+        ipd = descriptor(st, 10013)
+        reported = UL()
+        api.ok(field(ipd, 1, 1003, C.byref(reported), C.sizeof(reported), None),
+               4, ipd, 'IPD parameter size')
+        require(reported.value == maximum, f'IPD size {reported.value}')
+    with api.handle(3, dbc) as st:
+        # Metadata only. Do not execute with a synthetic capacity.
+        api.ok(api.param(st, 1, 1, -2, -3, maximum, 0, buf98, capacity, C.byref(length98)),
+               3, st, 'Bind large parameter capacity')
+        apd = descriptor(st, 10011)
+        width98 = L()
+        api.ok(field(apd, 1, 1013, C.byref(width98), C.sizeof(width98), None),
+               4, apd, 'APD buffer capacity')
+        require(width98.value == capacity, f'APD capacity {width98.value}')
+    print('PASS 64-bit parameter size and buffer capacity')
+
+    with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT 35 AS answer UNION ALL SELECT 36')
         ard, apd, ird, ipd = [descriptor(st, k) for k in range(10010, 10014)]
         for handle, expected in zip((ard, apd, ird, ipd), (0, 0, 1, 0)):
@@ -3987,7 +4010,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.97 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.98 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3995,11 +4018,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.97')
+                print('PASS alpha.98')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.97")
+                print("FAIL release check" if matrix or case else "FAIL alpha.98")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.97')
+    print('PASS alpha.98')
