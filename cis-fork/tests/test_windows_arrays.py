@@ -904,23 +904,82 @@ def driver_ard_reader(api, dbc, statements):
     return read
 
 
+def current_ard(api, attr, st):
+    handle = P()
+    api.ok(attr(st, 10010, C.byref(handle), C.sizeof(handle), None), 3, st, 'Read current ARD')
+    require(handle.value, 'Missing ARD')
+    return handle.value
+
+
 @contextmanager
-def row_descriptor(api, dbc, assign, detach, indices):
-    """Detach every successful association, including on an early exit."""
+def row_descriptor(api, dbc, assign, attr, detach=True, indices=None):
+    """Own the descriptor while the participating statements remain live."""
     shared, attached = P(), []
     api.ok(api.alloc(4, dbc, C.byref(shared)), 2, dbc, 'Allocate shared ARD')
+
+    def attach(st):
+        api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD', (0, 1))
+        attached.append(st)
+
     try:
-        yield shared, attached
+        yield shared, attach
     finally:
-        if detach:
-            # Partial detach is reserved for the two diagnostic controls.
+        if shared and detach:
+            # Partial detach is reserved for the diagnostic controls.
             for i in (range(len(attached)) if indices is None else indices):
-                if i < len(attached):
-                    api.ok(assign(attached[i], 10010, None, 0), 3, attached[i],
-                           'Restore automatic ARD')
-                    print('Detached ARD', i, flush=True)
+                if i >= len(attached):
+                    continue
+                st = attached[i]
+                if current_ard(api, attr, st) != shared.value:
+                    continue  # A later assignment belongs to the caller.
+                api.ok(assign(st, 10010, None, 0), 3, st, 'Restore automatic ARD')
+                print('Detached ARD', i, flush=True)
         # A failed detach must never fall through to implicit shared release.
-        api.ok(api.free(4, shared), 4, shared, 'Free shared ARD')
+        if shared:
+            api.ok(api.free(4, shared), 4, shared, 'Free shared ARD')
+
+
+def interrupted_ard(api, dbc, assign, attr):
+    class StopSharing(Exception):
+        pass
+
+    with api.handle(3, dbc) as a, api.handle(3, dbc) as b, api.handle(3, dbc) as c:
+        statements = (a, b, c)
+        values, lengths = (I * 3)(), (L * 3)()
+        for i, st in enumerate(statements):
+            api.exec(st, f'SELECT {71+i}')
+            api.ok(api.bind(st, 1, 4, C.byref(values, i*4), 4,
+                            C.cast(C.byref(lengths, i*C.sizeof(L)), C.POINTER(L))),
+                   3, st, 'Bind original ARD')
+
+        def active():
+            return [current_ard(api, attr, st) for st in statements]
+
+        original = active()
+        require(len(set(original)) == 3, 'Expected three automatic ARDs')
+        for count in (1, 2, 3):
+            try:
+                with row_descriptor(api, dbc, assign, attr) as (shared, attach):
+                    for st in statements[:count]:
+                        attach(st)
+                    require(active() == [shared.value]*count + original[count:], 'Partial attach')
+                    raise StopSharing
+            except StopSharing:
+                require(active() == original, 'Interrupted ARD restoration')
+            print('PASS interrupted ARD after', count, 'attachments', flush=True)
+
+        with api.handle(4, dbc) as replacement:
+            with row_descriptor(api, dbc, assign, attr) as (_, attach):
+                for st in statements:
+                    attach(st)
+                api.ok(assign(b, 10010, replacement, 0), 3, b, 'Replace middle ARD')
+            require(active() == [original[0], replacement.value, original[2]], 'Replacement lost')
+            api.ok(assign(b, 10010, None, 0), 3, b, 'Restore middle ARD')
+        require(active() == original, 'Final ARD restoration')
+        for st in statements:
+            api.ok(api.fetch(st), 3, st, 'Reuse after interrupted sharing')
+        require(values[:] == [71, 72, 73] and lengths[:] == [4, 4, 4], 'Original bindings')
+        print('PASS replaced ARD preserved and all three buffers restored', flush=True)
 
 
 def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
@@ -931,6 +990,8 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
 
     assign = function('SQLSetStmtAttrW', P, I, P, I)
     attr = function('SQLGetStmtAttrW', P, I, P, I, P)
+    if probe == 'interrupted':
+        return interrupted_ard(api, dbc, assign, attr)
     put = function('SQLSetDescFieldW', P, S, S, P, I)
     field = function('SQLGetDescFieldW', P, S, S, P, I, P)
     reset = function('SQLFreeStmt', P, U)
@@ -958,14 +1019,26 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
             read = driver_ard_reader(api, dbc, statements)
             before = read('automatic', 1)
             require(before[0] != before[1], 'Expected distinct automatic ARDs')
-        with row_descriptor(api, dbc, assign, detach, indices) as (shared, attached):
+        with row_descriptor(api, dbc, assign, attr, detach, indices) as (shared, attach):
             data, sizes = (I * 2)(), (L * 2)()
             for st in (reversed(statements) if probe == 'reverse-bind' else statements):
-                api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD')
-                attached.append(st)
+                attach(st)
             api.ok(assign(second, 27, 2, 0), 3, second, 'Shared row count')
             if probe != 'idle':
                 api.ok(api.bind(second, 1, 4, data, 4, sizes), 3, second, 'Bind through peer')
+                if probe in GUARD_CASES:
+                    print('Free with two active ARDs', probe, flush=True)
+                    rc = api.free(4, shared)
+                    if rc != -1:
+                        shared.value = None  # Never retry a successful free.
+                        raise AssertionError(f'Expected SQL_ERROR, got {rc}')
+                    records = api.diagnostics(4, shared)
+                    print('Shared release diagnostic', records, flush=True)
+                    require(any(r[0] == 'HY000' and 'detach shared ARD' in r[2] for r in records),
+                            'Missing driver refusal')
+                    for st in statements:
+                        require(current_ard(api, attr, st) == shared.value, 'Lost shared ARD')
+                    print('PASS shared ARD refusal retained both associations', flush=True)
                 api.ok(api.fetch(first), 3, first, 'Fetch shared rowset')
                 require(data[:] == [10, 20], f'Shared rows {data[:]}')
                 replacement = (I * 2)()
@@ -4920,7 +4993,7 @@ def wide_sql_checks(api, dbc, dll, step):
     print('PASS wide SQL diagnostics, no partial writes and reuse, StepAPI', step)
 
 
-def direct_rows(path):
+def direct_rows(path, guard=False):
     from test_windows_odbc import ODBC
 
     class Driver(ODBC):
@@ -4943,7 +5016,7 @@ def direct_rows(path):
 
     dll = C.WinDLL(str(path))
     api = Driver(dll)
-    if sys.platform == "win32":
+    if not guard and sys.platform == "win32":
         import tempfile
         with tempfile.TemporaryDirectory() as folder, api.handle(1) as env135:
             database = str(Path(folder) / "База135.db")
@@ -4964,9 +5037,11 @@ def direct_rows(path):
             api.ok(api.open(dbc, None, textbuf('Database=:memory:;', 'W'), -3,
                             None, 0, None, 0), 2, dbc, 'Direct connection')
             try:
-                if sys.platform == "win32":
+                if not guard and sys.platform == "win32":
                     wide_sql_checks(api, dbc, dll, 0)
                     wide_name_checks(api, dbc, dll)
+                if guard:
+                    return shared_rows(api, dbc, dll, True, "DLL guard", (0,), "guard-direct")
                 shared_rows(api, dbc, dll, False)
                 guid_reads(api, dbc, 0, dll)
                 guid_writes(api, dbc, 0, dll)
@@ -5909,7 +5984,8 @@ def metadata_checks(api, dbc):
 DETACH_CASES = ('both', 'first', 'second')
 ARD_PROBES = ('implicit', 'idle', 'preload', 'reverse-bind', 'reverse-read', 'length')
 SAFE_CASES = tuple('safe-' + name for name in ARD_PROBES)
-RELEASE_CASES = DETACH_CASES + ARD_PROBES + SAFE_CASES + ('compare-safe', 'compare-implicit')
+GUARD_CASES = ("guard-direct", "guard-first", "guard-second")
+RELEASE_CASES = GUARD_CASES + ("interrupted",) + DETACH_CASES + ARD_PROBES + SAFE_CASES + ('compare-safe', 'compare-implicit')
 
 
 def verified_driver_path():
@@ -5938,7 +6014,8 @@ def implicit_dm_rows(mode=None):
             api.ok(api.driverconnect['W'](dbc, None, textbuf(text, 'W'), -3, None, 0, None, 0),
                    2, dbc, 'Driver Manager connection')
             try:
-                indices = {None: (), "both": (0, 1), "first": (0,), "second": (1,)}.get(mode, ())
+                indices = {None: (), "both": (0, 1), "first": (0,), "second": (1,),
+                           "guard-first": (0,), "guard-second": (1,)}.get(mode, ())
                 managed = mode in SAFE_CASES or mode == 'compare-safe'
                 variant = mode[5:] if mode in SAFE_CASES else mode
                 shared_rows(api, dbc, C.WinDLL("odbc32.dll"), managed or bool(indices),
@@ -6116,13 +6193,15 @@ def checks(reg, key, api, dbc, name):
 
 
 
-def release_matrix(probe=False, check=False):
+def release_matrix(probe=False, check=False, guard=False):
     """Compare association order without changing the installed driver."""
     verified_driver_path()
     failures = []
     modes = DETACH_CASES + ARD_PROBES if probe else DETACH_CASES
     if check:
         modes = SAFE_CASES + ('compare-safe', 'compare-implicit')
+    if guard:
+        modes = GUARD_CASES + ("interrupted", "compare-safe") + SAFE_CASES + DETACH_CASES
     for mode in modes:
         try:
             result = subprocess.run([sys.executable, '-X', 'utf8', __file__, '--release-case', mode],
@@ -6142,7 +6221,7 @@ def release_matrix(probe=False, check=False):
     if probe:
         print('ARD probe failures', failures, flush=True)
     require(not failures, f'Failed release cases {failures}')
-    if not (probe or check):
+    if not (probe or check or guard):
         print('PASS release matrix only. Full implicit DM release remains unresolved.')
 
 
@@ -6153,7 +6232,8 @@ if __name__ == '__main__':
     explicit = sys.argv[1:] == ['--explicit-detach'] and not diagnostic
     probe = sys.argv[1:] == ['--ard-probe']
     check = sys.argv[1:] == ["--ard-check"]
-    matrix = check or probe or sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
+    guard = sys.argv[1:] == ["--ard-guard"]
+    matrix = guard or check or probe or sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
     case = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--release-case" else None
     if matrix or case:
         prefix = "release-" + (case if case in RELEASE_CASES else "matrix") + "-"
@@ -6161,6 +6241,8 @@ if __name__ == '__main__':
         prefix = "ard-probe-"
     if check:
         prefix = "ard-check-"
+    if guard:
+        prefix = "ard-guard-"
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
     log = logs / datetime.now(timezone.utc).strftime(prefix + '%Y%m%dT%H%M%S.%fZ.log')
@@ -6172,10 +6254,15 @@ if __name__ == '__main__':
                         (not diagnostic and (child or explicit or len(sys.argv) == 1))):
                     raise ValueError("Unknown test arguments. Run the script without options.")
                 if matrix:
-                    release_matrix(probe, check)
+                    release_matrix(probe, check, guard)
                     result = "PASS ARD comparison" if check else "PASS ARD probe" if probe else "PASS release matrix only"
+                    if guard:
+                        result = "PASS experimental ARD guard"
                     print(result)
                     print(result, file=sys.__stdout__)
+                    raise SystemExit(0)
+                if case == "guard-direct":
+                    direct_rows(verified_driver_path(), guard=True)
                     raise SystemExit(0)
                 if case:
                     implicit_dm_rows(case)

@@ -2578,7 +2578,7 @@ too. Disconnect and cleanup errors followed the first access violation.
 
 0a6641a114b0b35eecb2c207f0d97288ae769b97a4468998f5c6f532636001e6  ard-probe-20261216T214431.009217Z.log
 
-### Alpha.160 managed release and driver comparison (Windows x64, pending)
+### Alpha.160 managed release and driver comparison (Windows x64, reproduced)
 
 Run --ard-check on the same installation. Six managed cases explicitly
 restore all successfully attached statements before release. Two isolated
@@ -2588,3 +2588,17 @@ Expect distinct automatic descriptors, a common descriptor of size 2,
 then the original pair of size 1. Check both via the DM and fetch 30/31.
 The final comparison deliberately retains implicit release. Any failing
 child fails the overall check. Keep --ard-probe for the original matrix.
+
+ad879cf on 4c56eb4 passed seven cases. In compare-implicit the driver
+returned both original ARDs and sizes 1 before the first DM attribute
+read faulted. This isolates the failing path without identifying the
+faulting module. Parent log SHA-256:
+3304223bcdcad6a52f7470a35d3bebdcf83513c9e0e5aeec03fd0df628573db7  ard-check-20261216T215123.354417Z.log
+
+### Experimental ARD guard (pending)
+
+Build with CIS_TEST_ARD_GUARD=1 and a .test.guard. version only.
+Run --ard-guard. Verify HY000 and continued use of both associations,
+then retry after detaching either statement. Also check cleanup after
+interruption and replacement. This intentionally changes free semantics
+for diagnosis. Keep disabled in normal builds.

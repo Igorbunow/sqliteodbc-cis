@@ -9122,12 +9122,23 @@ desc_apply(CISDESC *d, CISDESC *candidate, int header)
     DESCSTAGE *head = NULL, *p;
     STMT *s;
     int role;
+#ifdef CIS_TEST_ARD_GUARD
+    int readers = 0;
+#endif
     SQLRETURN rc = SQL_SUCCESS;
     if (!d->owner) return rc;
     for (s = d->dbc->stmt; s; s = s->next) {
         if (s->active[0] == d && row_transfer_busy(s))
             return desc_error(candidate ? candidate : d, "HY010", "column transfer in progress");
+#ifdef CIS_TEST_ARD_GUARD
+        /* Experimental Windows DM workaround. Never alter live bindings on refusal. */
+        if (!candidate && s->active[0] == d) ++readers;
+#endif
     }
+#ifdef CIS_TEST_ARD_GUARD
+    if (readers > 1)
+        return desc_error(d, "HY000", "detach shared ARD before release");
+#endif
     for (role = 0; role < 2 && rc == SQL_SUCCESS; ++role) {
         for (s = d->dbc->stmt; s; s = s->next) {
             /* A NULL candidate restores each automatic descriptor on free. */
