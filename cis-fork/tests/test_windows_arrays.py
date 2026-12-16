@@ -4143,6 +4143,40 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def comment_checks(api, dbc, dll=None):
+    from test_windows_odbc import DRIVER
+
+    direct = dll is not None
+    native = (dll if direct else C.WinDLL('odbc32.dll')).SQLNativeSqlW
+    native.argtypes, native.restype = [P, P, I, P, I, P], S
+    connect = api.open if direct else api.driverconnect['W']
+    prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
+    for enabled in (0, 1):
+        conn = prefix + f'Database=:memory:;ILike={enabled};'
+        api.ok(connect(dbc, None, textbuf(conn, 'W'), -3, None, 0, None, 0),
+               2, dbc, 'Connect for SQL comments')
+        try:
+            sql = ("-- ILIKE ?\nSELECT 'a' ILIKE 'A' AS [a ILIKE b], "
+                   "1 AS `c ILIKE d`, ' ILIKE '; /* ILIKE ? */ -- ILIKE ?")
+            out, length = C.create_unicode_buffer(512), I()
+            api.ok(native(dbc, textbuf(sql, 'W'), -3, out, len(out), C.byref(length)),
+                   2, dbc, 'Translate commented statement')
+            translated = sql.replace("'a' ILIKE", "'a' LIKE")
+            expected = translated if enabled else sql
+            require(out.value == expected and length.value == len(expected),
+                    f'Unexpected comment translation {out.value!r}')
+            api.value(dbc, sql if enabled else translated, b'1')
+            api.value(dbc, "SELECT 149; /* ? */ ; -- ?\n /* end */", b'149')
+            if direct:
+                for suffix in ('SELECT 2', "'literal'", '[quoted]'):
+                    text = 'SELECT 1; /* ? */ -- ;\n' + suffix
+                    require(native(dbc, textbuf(text, 'W'), -3, out, len(out),
+                                   C.byref(length)) == -1, 'Additional SQL accepted')
+        finally:
+            api.ok(api.disconnect(dbc), 2, dbc, 'Close comment test')
+    print('PASS trailing comments and ILike', 'DLL' if direct else 'DM')
+
+
 def escape_marker_checks(api, dbc, dll=None):
     driver = dll if dll is not None else C.WinDLL('odbc32.dll')
     mode = 'W' if sys.platform == 'win32' else 'A'
@@ -4585,6 +4619,7 @@ def direct_rows(path):
                     api.ok(api.disconnect(dbc135), 2, dbc135, "Info disconnect")
             with api.handle(2, env135) as dbc136:
                 unicode_path_checks(api, dbc136, dll)
+                comment_checks(api, dbc136, dll)
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
         with api.handle(2, env) as dbc:
@@ -5634,13 +5669,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.148 — сохранить второй файл')
+                   True, 'Alpha.149 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.148 — отменить замену')
+                   False, 'Alpha.149 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5653,9 +5688,10 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.148 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.149 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
+    comment_checks(api, dbc)
     unicode_dsn_checks(reg, api, dbc)
     browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
@@ -5780,7 +5816,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.148 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.149 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5788,11 +5824,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.148')
+                print('PASS alpha.149')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.148")
+                print("FAIL release check" if matrix or case else "FAIL alpha.149")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.148')
+    print('PASS alpha.149')

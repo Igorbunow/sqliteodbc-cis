@@ -3197,6 +3197,19 @@ sql_token_end(char *start)
     return p;
 }
 
+/* Skip only whitespace and comments. A quoted token after a statement
+ * terminator must still be treated as additional SQL. */
+static char *
+sql_skip_trivia(char *p)
+{
+    for (;;) {
+        while (*p && ISSPACE(*p)) ++p;
+        if (!((*p == '-' && p[1] == '-') || (*p == '/' && p[1] == '*')))
+            return p;
+        p = sql_token_end(p);
+    }
+}
+
 /**
  * Fixup query string with optional parameter markers.
  * @param sql original query string
@@ -3263,11 +3276,7 @@ errout:
 	        isddl = checkddl(out);
 	    }
 	    if (isddl == 0) {
-	        char *qq = q;
-
-	        do {
-		    ++qq;
-	        } while (*qq && ISSPACE(*qq));
+                char *qq = sql_skip_trivia(q + 1);
 	        if (*qq && *qq != ';') {
 		    freep(&out);
 		    if (errmsg) {
@@ -3487,36 +3496,7 @@ errout:
 	if (isddl > 0) {
 	    *isselect = 2;
 	} else {
-	    int incom = 0;
-
-	    p = out;
-	    while (*p) {
-		switch (*p) {
-		case '-':
-		    if (!incom && p[1] == '-') {
-			incom = -1;
-		    }
-		    break;
-		case '\n':
-		    if (incom < 0) {
-			incom = 0;
-		    }
-		    break;
-		case '/':
-		    if (incom > 0 && p[-1] == '*') {
-			incom = 0;
-			p++;
-			continue;
-		    } else if (!incom && p[1] == '*') {
-			incom = 1;
-		    }
-		    break;
-		}
-		if (!incom && !ISSPACE(*p)) {
-		    break;
-		}
-		p++;
-	    }
+            p = sql_skip_trivia(out);
 	    size = strlen(p);
 	    if (size >= 6 &&
 		(strncasecmp(p, "select", 6) == 0 ||
@@ -3542,55 +3522,26 @@ errout:
 static void
 replilike(char *sql)
 {
-    char *q = sql, *inq = NULL;
+    char *q = sql, *dest = sql;
 
     while (*q) {
-	switch (*q) {
-	case '\'':
-	case '\"':
-	    if (q == inq) {
-		inq = NULL;
-	    } else if (!inq) {
-		inq = q + 1;
-
-		while (*inq) {
-		    if (*inq == *q) {
-			if (inq[1] == *q) {
-			    inq++;
-			} else {
-			    break;
-			}
-		    }
-		    inq++;
-		}
-	    }
-	    break;
-	case '-':
-	    if (!inq && q[1] == '-') {
-		++q;
-		while (*q) {
-		    if (*q == '\n') {
-			break;
-		    }
-		}
-	    }
-	    break;
-	default:
-	    if (!inq && ISSPACE(*q) && q[1]) {
-		if (strncasecmp(q + 1, "ilike", 5) == 0) {
-		    if ((q[2] != '\0') && (q[3] != '\0') &&
-			(q[4] != '\0') && (q[5] != '\0') &&
-			((q[6] == '\0') || ISSPACE(q[6]))) {
-			q++;
-			memmove(q, q + 1, strlen(q));
-			q += 3;
-		    }
-		}
-	    }
-	    break;
-	}
-	++q;
+        char *next = sql_token_end(q);
+        if (next != q) {
+            if (dest != q) memmove(dest, q, next - q);
+            dest += next - q;
+            q = next;
+            continue;
+        }
+        /* Preserve the existing whitespace-delimited compatibility rule. */
+        if (ISSPACE(*q) && !strncasecmp(q + 1, "ilike", 5) &&
+            (!q[6] || ISSPACE(q[6]))) {
+            *dest++ = *q;
+            q += 2;
+        } else {
+            *dest++ = *q++;
+        }
     }
+    *dest = 0;
 }
 
 /**
@@ -6819,7 +6770,7 @@ wide_text_length(SQLWCHAR *data, SQLINTEGER size, int *units)
     size_t count, i;
 
     if (size < 0 && size != SQL_NTS) return 0;
-    count = size == SQL_NTS ? uc_strlen(data) : (size_t)size;
+    count = size == SQL_NTS ? (size_t)uc_strlen(data) : (size_t)size;
     if (count > (INT_MAX - 1) / 6) return 0;
     if (!valid_wide_units(data, count, 0)) {
         for (i = 0; i < count; ++i) {

@@ -19,6 +19,7 @@ def function(source, name):
 
 
 PREAMBLE = r'''
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <ctype.h>
 #include <limits.h>
@@ -31,6 +32,7 @@ PREAMBLE = r'''
 typedef unsigned char SQLCHAR;
 typedef uint16_t SQLWCHAR;
 typedef int32_t SQLINTEGER;
+typedef intptr_t SQLLEN;
 typedef int16_t SQLRETURN;
 typedef void *SQLHDBC, *SQLPOINTER;
 #define SQL_API
@@ -43,6 +45,7 @@ typedef void *SQLHDBC, *SQLPOINTER;
 #define min(a,b) ((a)<(b)?(a):(b))
 #define ISSPACE(c) isspace((unsigned char)(c))
 #define array_size(x) ((int)(sizeof(x)/sizeof((x)[0])))
+#define xstrdup(s) strdup(s)
 #define xmalloc(n) malloc(n)
 #define xfree(p) free(p)
 #define HDBC_LOCK(h) ((void)(h))
@@ -143,6 +146,8 @@ int main(void) {
     translate(&d,"","");
     translate(&d,"SELECT 'a' ILIKE 'A'","SELECT 'a' ILIKE 'A'");
     d.ilike=1;
+    translate(&d,"SELECT [a ILIKE b], `a ILIKE b`, /* ILIKE */ 1", "SELECT [a ILIKE b], `a ILIKE b`, /* ILIKE */ 1");
+    translate(&d,"SELECT 'a' ILIKE 'A' -- ILIKE ?","SELECT 'a' LIKE 'A' -- ILIKE ?");
     translate(&d,"SELECT 'a' ILIKE 'A'","SELECT 'a' LIKE 'A'");
     d.ilike=0;
 
@@ -195,9 +200,9 @@ def main():
     locks = src[src.index('#define HDBC_API_LOCK'):src.index(
         '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','sql_token_end','sql_skip_trivia','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
-                     ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
+                     ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c','valid_wide_units','wide_text_length'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')
     api = src[a:src.index('/**\n * Columns for result set of SQLProcedures()',a)]
     with tempfile.TemporaryDirectory() as tmp:
@@ -209,7 +214,7 @@ def main():
             if w: cmd += ['-DWINTERFACE']
             if args.sanitize: cmd += ['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']
             subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)
-            subprocess.run([str(exe)],check=True)
+            subprocess.run([str(exe)],check=True,timeout=5)
     print('SUMMARY: both native SQLNativeSql configurations PASS')
 
 

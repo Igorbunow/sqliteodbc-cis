@@ -2344,9 +2344,27 @@ contains 312 PASS lines. All three explicit detach cases exited with zero.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T195017.448938Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T195017.746693Z.log
 
-## Alpha.148 Parameter markers in ODBC escapes (Windows x64, pending)
+## Alpha.148 Parameter markers in ODBC escapes (Windows x64, passed)
 
 Run --explicit-detach. Expect two DLL and four DM passes for eight SQL
 statements each. Prepare and execute both original and SQLNativeSqlW
 output with one parameter. Require ABS(-148) = 148 and unchanged source
 text. Implicit release of a shared ARD remains open.
+
+Windows x64 passed on 47db583. Both DLL and four Driver Manager runs
+passed eight cases each. The arrays log contains 318 PASS lines.
+All three explicit detach cases exited with zero.
+
+0f0e9256d48af9d050a06bd299cfad295f372ad087d397ddd5e3f5b06b3d76d0  arrays-20261216T200019.784072Z.log
+b3f96dec809e9cfe3d336d292ca77a64865c808730b6ae3a17db6666055b79e8  check-20261216-230019-331.log
+9e656d012d87255635526c0e19a61043865bf0e697a9fe012ca33982269be6f1  install-20261216-230008-540.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T200020.525677Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200020.819334Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200021.110899Z.log
+
+## Alpha.149 SQL comments and optional ILike translation (Windows x64, pending)
+
+Run --explicit-detach. Check SQLNativeSqlW and execution with ILike off
+and on, including comments after a terminator. Direct negative cases
+reject additional SQL after a commented SELECT. The implicit shared
+ARD release case remains open.

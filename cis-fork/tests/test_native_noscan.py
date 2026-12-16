@@ -68,10 +68,12 @@ int main(void) {
         parser(date,1,date,0,1,explicit_len);
         for (int flag=0; flag<2; ++flag) {
             parser(ordinary,flag,ordinary,1,1,explicit_len);
+            parser("SELECT ?; /* ? */ -- ?",flag,"SELECT ?; /* ? */ -- ?",1,1,explicit_len);
             parser("SELECT 1 -- { ? }",flag,"SELECT 1 -- { ? }",0,1,explicit_len);
             parser("SELECT 1 AS `x?`",flag,"SELECT 1 AS `x?`",0,1,explicit_len);
             parser("INSERT INTO Parts VALUES(?)",flag,"INSERT INTO Parts VALUES(?)",1,0,explicit_len);
             parser("CREATE TABLE T(id INTEGER)",flag,"CREATE TABLE T(id INTEGER)",0,2,explicit_len);
+            assert(!fixupsql("SELECT 1; /* ? */ -- ;\nSELECT 2",SQL_NTS,1,NULL,NULL,&err,flag));
             assert(!fixupsql(multiple,SQL_NTS,1,NULL,NULL,&err,flag));
             assert(err && !strcmp(err,"only one SQL statement allowed"));
         }
@@ -89,7 +91,7 @@ def main():
     src=SOURCE.read_text()
     preamble=PREAMBLE.replace('int *ov3, version, ilike, naterr, diag_consumed;',
                              'int *ov3, version, ilike, naterr, diag_consumed;\n    size_t noscan;')
-    routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','fixupsql',
+    routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','sql_token_end','sql_skip_trivia','fixupsql',
                                                     'drvsetstmtnoscan','drvsetdbcnoscan'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
@@ -97,7 +99,7 @@ def main():
         cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-g']
         if args.sanitize: cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']
         subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)
-        subprocess.run([str(exe)],check=True)
+        subprocess.run([str(exe)],check=True,timeout=5)
 
 if __name__=='__main__':
     main()

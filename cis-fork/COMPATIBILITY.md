@@ -1491,3 +1491,11 @@ It handles doubled quotes and backticks, bracketed identifiers and
 nested function escapes. A question mark in a comment or quoted name
 does not contribute to SQLNumParams. SQL_NTS input remains unchanged
 during nested escape translation.
+
+### Alpha.149 SQL comments and ILike
+
+The optional ILike rewrite skips line and block comments, literals and
+delimited identifiers. It retains the existing whitespace rule and no
+longer stalls at a line comment. SQLNativeSql and statement execution
+accept comments after a terminating semicolon. A second SELECT after
+a comment remains rejected. The existing DDL policy is unchanged.
