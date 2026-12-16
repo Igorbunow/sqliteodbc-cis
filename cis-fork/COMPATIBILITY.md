@@ -1318,3 +1318,25 @@ The source masks describe these portable conversions:
 NULL propagates. Invalid numeric text and out-of-range integers raise a
 SQLite function error. GUID, SQL interval targets and size/scale modifiers
 are not implemented.
+
+### Alpha.134 System functions and reported capabilities
+
+All three SQL_SYSTEM_FUNCTIONS flags are set. ODBC DATABASE() returns
+the connection database name from SQL_DATABASE_NAME, which can include
+the full file path. On bundled SQLite this function is direct-only.
+Catalog compatibility settings remain independent. USER() matches the
+empty SQL_USER_NAME because SQLite has no DBMS user login. IFNULL retains
+SQLite semantics.
+
+SQL_SUBQUERIES now reports comparison, EXISTS, IN and correlated queries.
+Quantified ANY/ALL comparisons are excluded. SQL_ALTER_TABLE reports ADD
+COLUMN and, from SQLite 3.35, DROP COLUMN for the normal bundled build.
+SQLite schema dependencies can still prevent individual changes.
+SQLDataSources and SQLDrivers belong to the Driver Manager. Their direct
+DLL exports remain for binary compatibility and report unsupported in
+all three forms of SQLGetFunctions.
+
+Remaining work includes SQLGetInfoW string length and truncation behavior,
+implicit shared ARD release via the Windows Driver Manager, GUID and interval
+conversion targets, and decimal precision beyond SQLite numeric storage.
+Async execution is not advertised.

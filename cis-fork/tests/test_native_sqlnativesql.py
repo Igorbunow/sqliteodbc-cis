@@ -104,6 +104,9 @@ int main(void) {
     translate(&d,"{fn TIMESTAMPDIFF(SQL_TSI_YEAR,?,?)}"," cis_dif(8,?,?)");
     translate(&d,"{fn TIMESTAMPADD(SQL_TSI_DAYX,?,?)}"," TIMESTAMPADD(SQL_TSI_DAYX,?,?)");
     translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
+    translate(&d,"SELECT {fn DATABASE()}, {fn User ()}","SELECT  cis_db(),  cis_user ()");
+    translate(&d,"{fn IFNULL({fn USER()},?)}"," IFNULL( cis_user(),?)");
+    translate(&d,"SELECT USER(), '{fn DATABASE()}', {fn USERNAME()}","SELECT USER(), '{fn DATABASE()}',  USERNAME()");
     translate(&d,"{fn convert (coalesce(?, 'a,b'), sql_wvarchar )}"," cis_cv(coalesce(?, 'a,b'),'c')");
     translate(&d,"{fn CONVERT({fn CONVERT(?,SQL_INTEGER)},SQL_CHAR)}"," cis_cv( cis_cv(?,'4'),'c')");
     translate(&d,"{fn CONVERT(?,SQL_INTX)}"," CONVERT(?,SQL_INTX)");

@@ -3408,6 +3408,7 @@ errout:
                                 const char *odbc, *native;
                             } names[] = {
                                 { "LOG", "ln" },
+                                { "DATABASE", "cis_db" }, { "USER", "cis_user" },
                                 { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
                                 { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
                                 { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
@@ -5228,6 +5229,38 @@ read_stamp(DBC *d, sqlite3_value *v, TIMESTAMP_STRUCT *t)
            t->year >= 1 && t->year <= 9999;
 }
 
+/* Match SQL_DATABASE_NAME and SQL_USER_NAME. SQLite has no DBMS login.
+ * Keep the database name out of persistent schema expressions. */
+static void
+odbc_database(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    DBC *d = sqlite3_user_data(ctx);
+    (void)argc;
+    (void)args;
+    sqlite3_result_text(ctx, d->dbname ? d->dbname : "", -1, SQLITE_TRANSIENT);
+}
+
+static void
+odbc_user(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    (void)argc;
+    (void)args;
+    sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+}
+
+static int
+register_odbc_system(DBC *d)
+{
+    int flags = SQLITE_UTF8;
+    int rc;
+#ifdef SQLITE_DIRECTONLY
+    flags |= SQLITE_DIRECTONLY;
+#endif
+    rc = sqlite3_create_function(d->sqlite, "cis_db", 0, flags, d, odbc_database, 0, 0);
+    if (rc != SQLITE_OK) return rc;
+    return sqlite3_create_function(d->sqlite, "cis_user", 0, SQLITE_UTF8, d, odbc_user, 0, 0);
+}
+
 /* Preserve the storage class and byte length of the converted value.
  * SQLite CAST silently turns malformed numeric input into zero. */
 static void
@@ -6037,6 +6070,7 @@ connfail:
     }
 #endif
     rc = register_odbc_strings(d->sqlite);
+    if (rc == SQLITE_OK) rc = register_odbc_system(d);
     if (rc == SQLITE_OK) rc = register_odbc_numeric(d->sqlite);
     if (rc == SQLITE_OK) rc = register_odbc_dates(d);
     if (rc == SQLITE_OK) rc = sqlite3_create_function(d->sqlite, "cis_cv", 2, SQLITE_UTF8,
@@ -6688,7 +6722,7 @@ s3stmt_start(STMT *s)
 
 #ifndef WINTERFACE
 /**
- * Function not implemented.
+ * Driver Manager operation. Retain the ABI entry point for compatibility.
  */
 
 SQLRETURN SQL_API
@@ -6705,7 +6739,7 @@ SQLDataSources(SQLHENV env, SQLUSMALLINT dir, SQLCHAR *srvname,
 
 #ifdef WINTERFACE
 /**
- * Function not implemented.
+ * Driver Manager operation. Retain the ABI entry point for compatibility.
  */
 
 SQLRETURN SQL_API
@@ -6722,7 +6756,7 @@ SQLDataSourcesW(SQLHENV env, SQLUSMALLINT dir, SQLWCHAR *srvname,
 
 #ifndef WINTERFACE
 /**
- * Function not implemented.
+ * Driver Manager operation. Retain the ABI entry point for compatibility.
  */
 
 SQLRETURN SQL_API
@@ -6739,7 +6773,7 @@ SQLDrivers(SQLHENV env, SQLUSMALLINT dir, SQLCHAR *drvdesc,
 
 #ifdef WINTERFACE
 /**
- * Function not implemented.
+ * Driver Manager operation. Retain the ABI entry point for compatibility.
  */
 
 SQLRETURN SQL_API
@@ -14990,7 +15024,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
        break;
     case SQL_SYSTEM_FUNCTIONS:
-        *((SQLUINTEGER *) val) = SQL_FN_SYS_IFNULL;
+        *((SQLUINTEGER *) val) = SQL_FN_SYS_IFNULL | SQL_FN_SYS_DBNAME | SQL_FN_SYS_USERNAME;
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_NUMERIC_FUNCTIONS:
@@ -15104,8 +15138,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
             SQL_FN_TSI_QUARTER | SQL_FN_TSI_YEAR;
         *valLen = sizeof(SQLUINTEGER);
         break;
-    case SQL_OWNER_USAGE:
     case SQL_SUBQUERIES:
+        *((SQLUINTEGER *) val) = SQL_SQ_COMPARISON | SQL_SQ_EXISTS | SQL_SQ_IN |
+            SQL_SQ_CORRELATED_SUBQUERIES;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+    case SQL_OWNER_USAGE:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
@@ -15121,7 +15159,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_ALTER_TABLE:
-	*((SQLUINTEGER *) val) = 0;
+        *((SQLUINTEGER *) val) = SQL_AT_ADD_COLUMN;
+#ifndef SQLITE_DYNLOAD
+        if (sqlite3_compileoption_used("OMIT_ALTERTABLE")) *((SQLUINTEGER *) val) = 0;
+        else
+#endif
+        if (d->version >= verinfo(3,35,0)) *((SQLUINTEGER *) val) |= SQL_AT_DROP_COLUMN;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_CORRELATION_NAME:
@@ -15475,7 +15518,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     exists[SQL_API_SQLNUMPARAMS] = SQL_TRUE;
     exists[SQL_API_SQLCOLUMNPRIVILEGES] = SQL_TRUE;
     exists[SQL_API_SQLPARAMOPTIONS] = SQL_TRUE;
-    exists[SQL_API_SQLDATASOURCES] = SQL_TRUE;
+    exists[SQL_API_SQLDATASOURCES] = SQL_FALSE; /* Driver Manager only. */
     exists[SQL_API_SQLPRIMARYKEYS] = SQL_TRUE;
     exists[SQL_API_SQLDESCRIBEPARAM] = SQL_TRUE;
     exists[SQL_API_SQLPROCEDURECOLUMNS] = SQL_TRUE;

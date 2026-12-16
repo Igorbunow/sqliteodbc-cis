@@ -1861,6 +1861,48 @@ def cursor_state(api, dbc, dll, step):
         api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Scalar functions')
         require(width.value == 4 and caps.value & mask == mask, f'Scalar mask {code}: {caps.value:#x}')
     print('PASS scalar escapes, nesting and function masks, StepAPI', step)
+    for code, expected in ((51, 7), (95, 0x17), (86, 3)):
+        api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'System capabilities')
+        require(width.value == 4 and caps.value == expected, f'Info {code}: {caps.value:#x}')
+    for code, expected in ((16, b':memory:'), (47, b'')):
+        raw = C.create_string_buffer(128)
+        api.ok(info(dbc, code, raw, 128, C.byref(width)), 2, dbc, 'Connection identity')
+        # The native ANSI harness and Windows wide driver use the same ASCII fixture.
+        require(raw.raw[:width.value].replace(b'\0', b'') == expected, f'Identity {code}')
+    for sql134 in ('CREATE TEMP TABLE scalar134(k INTEGER)',
+                   'ALTER TABLE scalar134 ADD COLUMN label TEXT',
+                   "INSERT INTO scalar134 VALUES(1,'ok'),(2,'other')",
+                   'ALTER TABLE scalar134 DROP COLUMN label'):
+        with api.handle(3, dbc) as st:
+            api.exec(st, sql134)
+    with api.handle(3, dbc) as st:
+        command = ("SELECT {fn DATABASE()}, {fn USER()}, {fn IFNULL({fn USER()},'fallback')}, "
+                   "{fn IFNULL(NULL,{fn DATABASE()})}, '{fn USER()}', a.k "
+                   "FROM scalar134 a WHERE a.k = (SELECT min(k) FROM scalar134) "
+                   "AND a.k IN (SELECT k FROM scalar134) "
+                   "AND EXISTS (SELECT 1 FROM scalar134 b WHERE b.k > a.k)")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare system functions')
+        api.ok(execute72(st), 3, st, 'Execute system functions')
+        api.ok(api.fetch(st), 3, st, 'Fetch system functions')
+        for idx, expected in enumerate((b':memory:', b'', b'', b':memory:', b'{fn USER()}', b'1'), 1):
+            out, size = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(size)), 3, st, 'Read system function')
+            require(size.value == len(expected) and out.value == expected, f'System scalar {idx}')
+        require(api.fetch(st) == 100, 'Unexpected correlated result')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'DROP TABLE scalar134')
+    print('PASS DATABASE USER IFNULL subqueries and ALTER TABLE, StepAPI', step)
+    funcs134 = fn('SQLGetFunctions', P, U, P)
+    legacy134, modern134 = (U * 100)(), (U * 250)()
+    api.ok(funcs134(dbc, 0, legacy134), 2, dbc, 'ODBC 2 function array')
+    api.ok(funcs134(dbc, 999, modern134), 2, dbc, 'ODBC 3 function bitmap')
+    for number134, expected in ((57, 0), (71, 0), (45, 1)):
+        flag134 = U(99)
+        api.ok(funcs134(dbc, number134, C.byref(flag134)), 2, dbc, 'Direct DLL function')
+        bit134 = (modern134[number134 >> 4] >> (number134 & 15)) & 1
+        require(flag134.value == legacy134[number134] == bit134 == expected,
+                f'Inconsistent DLL capability {number134}')
+    print('PASS direct DLL function lists and DM boundary, StepAPI', step)
     with api.handle(3, dbc) as st:
         command = ("SELECT hex({fn LEFT(char(1046,128512,90),?)}), "
                    "hex({fn RIGHT(char(1046,128512,90),2)}), {fn LENGTH('ab  ')}, "
@@ -5049,7 +5091,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.133 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.134 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5057,11 +5099,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.133')
+                print('PASS alpha.134')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.133")
+                print("FAIL release check" if matrix or case else "FAIL alpha.134")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.133')
+    print('PASS alpha.134')

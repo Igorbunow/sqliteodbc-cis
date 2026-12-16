@@ -2074,7 +2074,23 @@ d135c0dfdbe49bccdb79175f383551fb85ce3bce98ac26ed40e95d140d85f4d2  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T163420.381391Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T163420.658368Z.log
 
-## Alpha.133 CONVERT (Windows x64, pending)
+## Alpha.133 CONVERT (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS ODBC CONVERT
-and 22 source masks for StepAPI 0 and 1 and the previous checks.
+Source 04d7f38b24615b4bb35930e1b4665c506bd4ffc3. Installed DLL
+7ede18834b03b6dacc9d2a86e7f7a88ef1eb9811cd4a82e9f6fd51569fbfe7f1.
+265 PASS lines including CONVERT and all 22 source masks in both StepAPI
+modes. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+a476d0c33d0de109477683c99a721ea0d1b27bb5abfb2f06557847861015cbf7  arrays-20261216T164210.605861Z.log
+66bd1d8485de2f994207030bee40954a7228621ca7b80e7a4dab6a20a7ba1905  check-20261216-194210-148.log
+972efe2ced5b04523b439d56801198c81dd2e7415a539ba8c26cfdec67d7fa8d  install-20261216-194200-232.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T164211.174397Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T164211.448053Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T164211.730020Z.log
+
+## Alpha.134 System functions and capabilities (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS DATABASE USER
+IFNULL subqueries and ALTER TABLE and PASS direct DLL function lists and DM
+boundary for StepAPI 0 and 1 and the previous checks.
