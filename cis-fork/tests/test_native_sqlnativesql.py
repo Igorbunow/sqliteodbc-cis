@@ -104,6 +104,12 @@ int main(void) {
     translate(&d,"{fn TIMESTAMPDIFF(SQL_TSI_YEAR,?,?)}"," cis_dif(8,?,?)");
     translate(&d,"{fn TIMESTAMPADD(SQL_TSI_DAYX,?,?)}"," TIMESTAMPADD(SQL_TSI_DAYX,?,?)");
     translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
+    translate(&d,"{fn POSITION(' IN ' IN ?)}"," cis_loc(' IN ' , ?)");
+    translate(&d,"{fn position(? /* IN */ in 'abc')}"," cis_loc(? /* IN */ , 'abc')");
+    translate(&d,"{fn POSITION([IN] IN ?)}"," cis_loc([IN] , ?)");
+    translate(&d,"{fn POSITION('a'' IN b' IN ?)}"," cis_loc('a'' IN b' , ?)");
+    translate(&d,"{fn POSITIONX(? IN ?)}"," POSITIONX(? IN ?)");
+    translate(&d,"{fn ASCII({fn CHAR(?)})}, char(65)"," cis_asc( cis_chr(?)), char(65)");
     translate(&d,"SELECT {fn HOUR({t '12:34:56'})}","SELECT  cis_h('12:34:56')");
     translate(&d,"SELECT {fn YEAR({ts '2024-02-29 12:34:56'})}","SELECT  cis_y('2024-02-29 12:34:56')");
     translate(&d,"SELECT {fn ROUND({fn RAND(?)},2)}, round(1,2)","SELECT  cis_rnd( cis_ra(?),2), round(1,2)");
@@ -182,7 +188,7 @@ def main():
     locks = src[src.index('#define HDBC_API_LOCK'):src.index(
         '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','temporal_prefix','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')

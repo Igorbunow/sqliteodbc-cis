@@ -1908,6 +1908,33 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x10023 == 0x10023, f'String operations mask {caps.value:#x}')
     print('PASS ODBC locate, insert and concat, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn ASCII('ABC')}, {fn ASCII('')}, {fn ASCII(char(1046))}, "
+                   "{fn ASCII(char(128512))}, {fn ASCII({fn CHAR(0)})}, "
+                   "hex({fn CHAR(255)}), {fn CHAR(-1)}, {fn CHAR(256)}, {fn CHAR(NULL)}, "
+                   "{fn POSITION(? IN char(1046,128512,90))}, {fn POSITION('x' IN 'abc')}, "
+                   "{fn POSITION(' IN ' IN 'a IN b')}, {fn POSITION(NULL IN 'x')}, "
+                   "{fn POSITION({fn CHAR(0)} IN char(65,0,66))}, "
+                   "{fn POSITION((CASE WHEN 1 IN (1,2) THEN 'b' END) IN 'abc')}, "
+                   "{fn SOUNDEX('Ashcraft')}, {fn SOUNDEX('Pfister')}, {fn SOUNDEX('Tymczak')}, "
+                   "{fn SOUNDEX('123')}, {fn SOUNDEX(NULL)}, {fn DIFFERENCE('Robert','rupert')}, "
+                   "{fn DIFFERENCE('Robert','Rubin')}, {fn DIFFERENCE('Robert',NULL)}, "
+                   "{fn ASCII(NULL)}, {fn ASCII({fn CHAR(255)})}, hex(char(1046))")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare string functions')
+        needle, size = C.create_string_buffer(b'Z'), L(1)
+        api.ok(api.param(st, 1, 1, 1, 12, 1, 0, needle, 2, C.byref(size)), 3, st, 'Bind POSITION')
+        api.ok(execute72(st), 3, st, 'Execute string functions')
+        api.ok(api.fetch(st), 3, st, 'Fetch string functions')
+        results = (b'65', None, b'1046', b'128512', b'0', b'C3BF', None, None, None,
+                   b'3', b'0', b'2', None, b'2', b'2', b'A261', b'P236', b'T522',
+                   b'?000', None, b'4', b'2', None, None, b'255', b'D096')
+        for idx, expected in enumerate(results, 1):
+            out, size = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(size)), 3, st, 'Read string scalar')
+            actual = None if size.value == -1 else out.value
+            require(actual == expected, f'String scalar {idx}: {actual} vs {expected}')
+    require(caps.value & 0xffffff == 0xffffff, f'String flags {caps.value:#x}')
+    print('PASS ASCII CHAR POSITION SOUNDEX DIFFERENCE and 24 string flags, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = ("SELECT {fn REPEAT('ab',?)}, hex({fn SPACE(3)}), "
                    "hex({fn REPEAT(char(1046,128512),2)}), hex({fn REPEAT(char(65,0),3)}), "
                    "{fn REPEAT('',4294967296)}, {fn REPEAT('x',0)}, {fn SPACE(0)}, "
@@ -4972,7 +4999,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.131 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.132 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4980,11 +5007,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.131')
+                print('PASS alpha.132')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.131")
+                print("FAIL release check" if matrix or case else "FAIL alpha.132")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.131')
+    print('PASS alpha.132')

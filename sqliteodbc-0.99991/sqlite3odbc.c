@@ -3001,6 +3001,51 @@ checkddl(char *sql)
     return isddl;
 }
 
+/* POSITION uses IN instead of a comma. Only split the outer arguments.
+ * Nested escapes have already been translated by fixupsql. */
+static char *
+position_prefix(char *name, char *end, char **out)
+{
+    char *open, *s;
+    int depth = 0, quote = 0;
+    if (end - name < 9 || strncasecmp(name, "POSITION", 8)) return name;
+    open = name + 8;
+    while (open < end && ISSPACE(*open)) ++open;
+    if (open == end || *open != '(') return name;
+    for (s = open + 1; s < end; ++s) {
+        if (quote) {
+            if (*s == quote) {
+                if (s + 1 < end && s[1] == quote && quote != ']') ++s;
+                else quote = 0;
+            }
+        } else if (*s == 39 || *s == '"' || *s == 96 || *s == '[') {
+            quote = *s == '[' ? ']' : *s;
+        } else if (end - s >= 2 && s[0] == '-' && s[1] == '-') {
+            while (s < end && *s != '\n') ++s;
+            if (s == end) break;
+        } else if (end - s >= 2 && s[0] == '/' && s[1] == '*') {
+            s += 2;
+            while (end - s >= 2 && !(s[0] == '*' && s[1] == '/')) ++s;
+            if (end - s < 2) break;
+            ++s;
+        } else if (*s == '(') ++depth;
+        else if (*s == ')') {
+            if (!depth) break;
+            --depth;
+        } else if (!depth && end - s > 2 && !strncasecmp(s, "IN", 2) &&
+                   (ISSPACE(s[-1]) || strchr(")'\"]`?/", s[-1])) &&
+                   (ISSPACE(s[2]) || strchr("('\"[`?/", s[2]))) {
+            memcpy(*out, "cis_loc", 7);
+            *out += 7;
+            memcpy(*out, open, s - open);
+            *out += s - open;
+            *(*out)++ = ',';
+            return s + 2;
+        }
+    }
+    return name;
+}
+
 /* Translate only the temporal prefix. Leave the source expression and
  * closing parenthesis to the normal escape scanner. */
 static char *
@@ -3314,6 +3359,8 @@ errout:
                                 const char *odbc, *native;
                             } names[] = {
                                 { "LOG", "ln" },
+                                { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
+                                { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
                                 { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
                                 { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
                                 { "OCTET_LENGTH", "cis_octets" },
@@ -3343,6 +3390,7 @@ errout:
 
                             while (name < end && ISSPACE(*name)) *p++ = *name++;
                             start = temporal_prefix(name, end, &p);
+                            if (start == name) start = position_prefix(name, end, &p);
                             for (k = 0; start == name && k < (int) array_size(names); ++k) {
                                 size_t len = strlen(names[k].odbc);
                                 char *paren;
@@ -4525,7 +4573,8 @@ set_catalog_mode(DBC *d, const char *value)
  * keeping embedded zero bytes and avoiding any conversion to the ANSI page. */
 enum string_op {
     STR_LEFT, STR_RIGHT, STR_LENGTH, STR_OCTETS, STR_BITS,
-    STR_LOCATE, STR_INSERT, STR_CONCAT, STR_REPEAT, STR_SPACE
+    STR_LOCATE, STR_INSERT, STR_CONCAT, STR_REPEAT, STR_SPACE,
+    STR_ASCII, STR_CHAR, STR_SOUNDEX, STR_DIFFERENCE
 };
 
 static int
@@ -4638,6 +4687,49 @@ odbc_splice(sqlite3_context *ctx, const unsigned char *text, int bytes,
     sqlite3_result_text(ctx, out, (int)total, sqlite3_free);
 }
 
+/* American Soundex for ASCII letters. H and W do not separate repeated
+ * classes. Vowels and Y do. No locale-dependent folding or transliteration. */
+static void
+odbc_soundex(const unsigned char *text, int bytes, char code[4])
+{
+    static const char classes[] = "01230120022455012623010202";
+    int i, used = 0, last = 0;
+    memcpy(code, "?000", 4);
+    for (i = 0; i < bytes && used < 4; ++i) {
+        int c = text[i], digit;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (c < 'A' || c > 'Z') continue;
+        digit = classes[c - 'A'];
+        if (!used) code[used++] = (char)c;
+        else if (c == 'H' || c == 'W') continue;
+        else if (digit != '0' && digit != last) code[used++] = (char)digit;
+        last = digit;
+    }
+}
+
+/* ASCII is extended to the first Unicode scalar, including U+0000. */
+static void
+odbc_ascii(sqlite3_context *ctx, const unsigned char *s, int bytes)
+{
+    int i, n, value;
+    if (!bytes) return;
+    if (*s < 128) {
+        sqlite3_result_int(ctx, *s);
+        return;
+    }
+    if (*s < 0xc2 || *s > 0xf4) return;
+    n = *s < 0xe0 ? 2 : *s < 0xf0 ? 3 : 4;
+    if (bytes < n) return;
+    value = *s & (0x7f >> n);
+    for (i = 1; i < n; ++i) {
+        if ((s[i] & 0xc0) != 0x80) return;
+        value = value * 64 + (s[i] & 63);
+    }
+    if ((n == 3 && value < 0x800) || (n == 4 && value < 0x10000) ||
+        (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return;
+    sqlite3_result_int(ctx, value);
+}
+
 static void
 odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
 {
@@ -4651,6 +4743,16 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
             sqlite3_result_null(ctx);
             return;
         }
+    }
+    if (op == STR_CHAR) {
+        char encoded[2];
+        if (sqlite3_value_numeric_type(args[0]) != SQLITE_INTEGER) return;
+        count = sqlite3_value_int64(args[0]);
+        if (count < 0 || count > 255) return;
+        encoded[0] = (char)(count < 128 ? count : 0xc0 | (count >> 6));
+        encoded[1] = (char)(0x80 | (count & 63));
+        sqlite3_result_text(ctx, encoded, count < 128 ? 1 : 2, SQLITE_TRANSIENT);
+        return;
     }
     if (op == STR_SPACE) {
         odbc_repeat(ctx, (const unsigned char *)" ", 1, sqlite3_value_int64(args[0]));
@@ -4667,6 +4769,28 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
         return;
     }
     bytes = sqlite3_value_bytes(args[0]);
+    if (op == STR_ASCII) {
+        odbc_ascii(ctx, text, bytes);
+        return;
+    }
+    if (op == STR_SOUNDEX || op == STR_DIFFERENCE) {
+        char left[4], right[4];
+        int score = 0;
+        odbc_soundex(text, bytes, left);
+        if (op == STR_SOUNDEX) {
+            sqlite3_result_text(ctx, left, 4, SQLITE_TRANSIENT);
+            return;
+        }
+        text = sqlite3_value_text(args[1]);
+        if (!text) {
+            sqlite3_result_error(ctx, "out of memory", -1);
+            return;
+        }
+        odbc_soundex(text, sqlite3_value_bytes(args[1]), right);
+        for (i = 0; i < 4; ++i) score += left[i] == right[i];
+        sqlite3_result_int(ctx, score);
+        return;
+    }
     if (op == STR_REPEAT) {
         odbc_repeat(ctx, text, bytes, sqlite3_value_int64(args[1]));
         return;
@@ -5273,6 +5397,8 @@ register_odbc_strings(sqlite3 *db)
         { "cis_loc", 2, STR_LOCATE }, { "cis_loc", 3, STR_LOCATE },
         { "cis_ins", 4, STR_INSERT }, { "cis_cat", 2, STR_CONCAT },
         { "cis_rep", 2, STR_REPEAT }, { "cis_sp", 1, STR_SPACE },
+        { "cis_asc", 1, STR_ASCII }, { "cis_chr", 1, STR_CHAR },
+        { "cis_sx", 1, STR_SOUNDEX }, { "cis_diff", 2, STR_DIFFERENCE },
         { "cis_bits", 1, STR_BITS }
     };
     int i, rc;
@@ -14732,6 +14858,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *((SQLUINTEGER *) val) = SQL_FN_STR_LTRIM | SQL_FN_STR_RTRIM |
             SQL_FN_STR_REPLACE | SQL_FN_STR_SUBSTRING | SQL_FN_STR_UCASE |
             SQL_FN_STR_REPEAT | SQL_FN_STR_SPACE |
+            SQL_FN_STR_ASCII | SQL_FN_STR_CHAR | SQL_FN_STR_SOUNDEX |
+            SQL_FN_STR_DIFFERENCE | SQL_FN_STR_POSITION |
             SQL_FN_STR_LOCATE | SQL_FN_STR_LOCATE_2 | SQL_FN_STR_INSERT | SQL_FN_STR_CONCAT |
             SQL_FN_STR_LEFT | SQL_FN_STR_RIGHT | SQL_FN_STR_LENGTH |
             SQL_FN_STR_BIT_LENGTH | SQL_FN_STR_OCTET_LENGTH |

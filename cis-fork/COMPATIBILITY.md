@@ -1275,3 +1275,21 @@ Counts must be integers. Out-of-range additions (years 0001 to 9999)
 and differences exceeding signed 64-bit nanoseconds report an error.
 SQL_TIMEDATE_FUNCTIONS reports 0x1fffff. SQL_TIMEDATE_ADD_INTERVALS and
 SQL_TIMEDATE_DIFF_INTERVALS each report 0x1ff.
+
+### Alpha.132 ODBC character codes, position and phonetics
+
+SQL_STRING_FUNCTIONS reports 0xffffff (24 flags). In ODBC escapes:
+
+- ASCII returns the first Unicode scalar, including zero. Empty text or
+  an invalid first UTF-8 sequence returns NULL.
+- CHAR accepts integer codes 0 through 255 as U+0000 through U+00FF.
+  Other codes return NULL. Native SQLite char() retains its full range.
+- POSITION(needle IN text) uses LOCATE semantics. Positions count Unicode
+  characters from one. A missing needle returns zero.
+- SOUNDEX uses American Soundex on ASCII letters A-Z without transliteration.
+  Input with no such letters yields ?000. DIFFERENCE counts matching positions
+  in two four-character codes from 0 through 4. Identical fallback codes
+  also score 4, so this comparison is unsuitable for Cyrillic-only names.
+
+NULL arguments propagate. Existing code-page conversion at the ODBC boundary
+is unchanged.
