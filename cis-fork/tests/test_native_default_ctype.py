@@ -22,6 +22,7 @@ typedef int32_t SQLINTEGER;
 typedef uint32_t SQLUINTEGER;
 typedef int64_t SQLBIGINT, sqlite_int64;
 typedef intptr_t SQLLEN;
+typedef uintptr_t SQLULEN;
 typedef void *SQLHSTMT, *SQLPOINTER;
 typedef float SQLFLOAT;
 typedef double SQLDOUBLE;
@@ -93,16 +94,20 @@ typedef TIMESTAMP_STRUCT SQL_TIMESTAMP_STRUCT;
 #define xfree free
 #define max(a,b) ((a)>(b)?(a):(b))
 typedef struct {int type,nosign;} COL;
-typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp; void *valp; int index,offs;} BINDCOL;
+typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs;} BINDCOL;
 typedef struct {
     int type,stype,coldef,scale,max,inc,offs,len,bound,need;
-    SQLLEN *lenp,*lenp0;
+    SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;
 } BINDPARM;
+typedef struct {void *data;} CISREC;
+typedef struct {BINDCOL bookmark; CISREC *rec; int count;} CISDESC;
+static int desc_busy(CISDESC *d) { (void)d; return 0; }
 typedef struct {
     COL *cols;
     int nowchar[2], ncols, nbindcols, nbindparms, bkmrk, *ov3;
-    BINDCOL *bindcols, bkmrkcol;
+    BINDCOL *bindcols;
+    CISDESC *active[2];
     BINDPARM *bindparms;
     char state[6];
 } STMT;
@@ -121,10 +126,16 @@ int main(void) {
     COL cols[]={{SQL_BIGINT,0},{SQL_BIGINT,1},{SQL_VARCHAR,0},{SQL_WVARCHAR,0}};
     BINDCOL bindings[4]={{0}};
     STMT s={0};
+    CISDESC ard={0}, apd={0};
+    s.active[0]=&ard; s.active[1]=&apd;
     s.ov3=&ov3;
     s.bindcols=bindings; s.nbindcols=4;
-    SQLBIGINT v[2]={0}; SQLLEN n[2]={0};
+    SQLBIGINT v[2]={0}; SQLLEN n[2]={7,11};
     assert(drvbindcol(&s,1,SQL_C_DEFAULT,v,0,n)==SQL_SUCCESS);
+    assert(n[0]==7 && n[1]==11);
+    s.bkmrk=SQL_UB_ON;
+    assert(drvbindcol(&s,0,SQL_C_BOOKMARK,v,sizeof(SQLULEN),n)==SQL_SUCCESS);
+    assert(n[0]==7 && n[1]==11);
     assert(bindings[0].type==SQL_C_DEFAULT);
     assert(cis_result_ctype(&s,0,SQL_C_DEFAULT)==SQL_UNKNOWN_TYPE);
     s.cols=cols; s.ncols=4;

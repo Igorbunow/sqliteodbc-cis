@@ -823,4 +823,11 @@ of SQL_NULL_DATA. A failed read leaves the destination and indicator
 unchanged. SQLGetData can retry the same field as text. Bound fetches
 mark the affected rows SQL_ROW_ERROR and continue the batch. Real SQL
 NULL still returns SQL_NULL_DATA. MM/DD/YYYY checks the day against
-the actual month length. SQLBindCol still initializes the first indicator.
+the actual month length. Alpha.78 still initialized the first indicator on binding.
+
+## Alpha.79 Preserved bind indicators
+
+SQLBindCol leaves application buffers untouched when binding columns
+and bookmarks. Preset SQL_NTS, SQL_NULL_DATA and explicit lengths
+survive binding for SQLBulkOperations. Initialize input indicators
+before writing. Fetch writes output at the active row binding offset.

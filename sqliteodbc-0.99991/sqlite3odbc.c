@@ -16639,6 +16639,8 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
+    /* Indicators are deferred inputs as well as outputs. Only the row
+     * operation knows the active binding offset and may write them. */
     s = (STMT *) stmt;
     if (col < 1) {
 	if (col == 0 && s->bkmrk == SQL_UB_ON &&
@@ -16648,9 +16650,6 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	    s->active[0]->bookmark.indp = s->active[0]->bookmark.lenp = val ? lenp : 0;
 	    s->active[0]->bookmark.valp = val;
 	    s->active[0]->bookmark.offs = 0;
-	    if (val && lenp) {
-		*lenp = 0;
-	    }
 	    return SQL_SUCCESS;
 	} else if (col == 0 && s->bkmrk == SQL_UB_VARIABLE &&
 		   type == SQL_C_VARBOOKMARK &&
@@ -16768,9 +16767,6 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	s->bindcols[col].indp = s->bindcols[col].lenp = lenp;
 	s->bindcols[col].valp = val;
 	s->bindcols[col].offs = 0;
-	if (lenp) {
-	    *lenp = 0;
-	}
     }
     return SQL_SUCCESS;
 }

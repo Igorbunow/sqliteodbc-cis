@@ -2104,13 +2104,46 @@ def cursor_state(api, dbc, dll, step):
         value, length = (U * 3)(), L(888)
         api.ok(api.bind(st, 1, 92, value, 6, C.byref(length)), 3, st, 'Bind invalid time')
         api.exec(st, "SELECT '24:00:00'")
-        length.value = 888  # Measure SQLFetch after binding and execution.
         rc = api.fetch(st)
         diag = api.diagnostics(3, st)
         require(rc == -1 and length.value == 888 and any(d[0] == '22018' for d in diag),
                 f'Single invalid time {rc} {length.value} {diag}')
         location(st, 1, 1)
     print('PASS temporal read errors and recovery, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE bind79(t TEXT,b BLOB)')
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static insert cursor')
+        api.ok(put(st, 27, 2, 0), 3, st, 'Two input rows')
+        api.exec(st, 'SELECT t,b FROM bind79')
+        words = C.create_string_buffer(b'first\0xxsecond\0x', 16)
+        blobs = C.create_string_buffer(b'bad!A\0B!', 8)
+        tl, bl = (L * 2)(-3, 3), (L * 2)(-1, 3)
+        api.ok(api.bind(st, 1, 1, words, 8, tl), 3, st, 'Bind preset text')
+        api.ok(api.bind(st, 2, -2, blobs, 4, bl), 3, st, 'Bind preset binary')
+        api.ok(bulk_op(st, 4), 3, st, 'Insert prebound values')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT t||':'||typeof(b)||':'||hex(b) FROM bind79 ORDER BY rowid")
+        for expected in (b'first:null:', b'sec:blob:410042'):
+            api.ok(api.fetch(st), 3, st, 'Read prebound row')
+            out = C.create_string_buffer(64)
+            api.ok(api.get(st, 1, 1, out, 64, C.byref(L())), 3, st, 'Read prebound data')
+            require(out.value == expected, f'Prebound data {out.value}, expected {expected}')
+    for mode, typ in ((1, -27), (2, -2)):
+        with api.handle(3, dbc) as st:
+            api.ok(put(st, 6, 3, 0), 3, st, 'Static input guard')
+            api.ok(put(st, 12, mode, 0), 3, st, 'Bookmark guard')
+            offset = UL(8)
+            api.ok(put(st, 23, C.byref(offset), 0), 3, st, 'Guard offset')
+            keys, keylen, textlen = (UL * 2)(111, 222), (L * 2)(333, 444), (L * 2)(555, 666)
+            data = C.create_string_buffer(b'12345678', 16)
+            api.ok(api.bind(st, 0, typ, keys, 8, keylen), 3, st, 'Bind guarded bookmark')
+            api.ok(api.bind(st, 1, 1, data, 8, textlen), 3, st, 'Bind guarded data')
+            require(list(keylen) == [333, 444] and list(textlen) == [555, 666], 'Bind changed indicators')
+            api.exec(st, "SELECT 'ok'")
+            api.ok(api.fetch(st), 3, st, 'Fetch with guard offset')
+            require(list(keylen) == [333, 8] and list(textlen) == [555, 2] and
+                    keys[0] == 111 and data.raw[:11] == b'12345678ok\0', 'Offset guard changed')
+    print('PASS preserved bind indicators and offsets, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2856,7 +2889,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.78 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.79 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2864,11 +2897,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.78')
+                print('PASS alpha.79')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.78")
+                print("FAIL release check" if matrix or case else "FAIL alpha.79")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.78')
+    print('PASS alpha.79')
