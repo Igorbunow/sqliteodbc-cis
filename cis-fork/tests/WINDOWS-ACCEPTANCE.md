@@ -1969,7 +1969,22 @@ c4d198a4d799e1fcf4209a9fe3052ac76aefa6d97e72554cdb540c8e786bc568  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T154308.796844Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T154309.085801Z.log
 
-## Alpha.126 Additional numeric functions (Windows x64, pending)
+## Alpha.126 Additional numeric functions (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS ODBC MOD, ATAN2
-and COT for StepAPI 0 and 1 and previous checks.
+Source 6de7bb95e2eb716f1a0e95fc2b52440a30f4fb41. Installed DLL
+a005528dffdb8becd45de560d260375a7fafedaf790c24ab06f31c66cbfd0df5.
+249 PASS lines including MOD, ATAN2 and COT in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+9961c59cef4559f6e72d9854a48660694b50f43b558fa647377dd2853b710ccd  arrays-20261216T154926.123257Z.log
+fe0a2c444a60951af5ccfdc51df94c319efc222b1d2e0fc1ef2dd54996150fc1  check-20261216-184925-695.log
+ae97385d889ca0c83389af3fbafe7d876d26c54762f17543478a87e33f320b1b  install-20261216-184917-037.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T154926.654441Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T154926.922687Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T154927.199920Z.log
+
+## Alpha.127 Numeric function coverage (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS ROUND, TRUNCATE,
+RAND and 24 numeric flags for StepAPI 0 and 1 and previous checks.

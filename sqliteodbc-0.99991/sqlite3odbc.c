@@ -116,6 +116,7 @@ static struct dl_sqlite3_funcs {
     int (*limit)(sqlite3 *, int, int);
     void * (*malloc)(int p0);
     char * (*mprintf)(const char *p0, ...);
+    void (*randomness)(int, void *);
     int (*open)(const char *p0, sqlite3 **p1);
     int (*open16)(const void *p0, sqlite3 **p1);
     int (*open_v2)(const char *p0, sqlite3 **p1, int p2, const char *p3);
@@ -195,6 +196,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_limit                 dls_funcs.limit
 #define sqlite3_malloc		      dls_funcs.malloc
 #define sqlite3_mprintf		      dls_funcs.mprintf
+#define sqlite3_randomness            dls_funcs.randomness
 #define sqlite3_open		      dls_funcs.open
 #define sqlite3_open16		      dls_funcs.open16
 #define sqlite3_open_v2		      dls_funcs.open_v2
@@ -3254,6 +3256,8 @@ errout:
                                 { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
                                 { "MOD", "cis_m" }, { "COT", "cis_c" },
                                 { "ATAN2", "cis_at2" },
+                                { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
+                                { "RAND", "cis_ra" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
                                 { "SUBSTRING", "substr" },
                                 { "CHAR_LENGTH", "length" },
@@ -4643,7 +4647,102 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
     }
 }
 
-enum numeric_op { NUM_MOD, NUM_ATAN2, NUM_COT };
+enum numeric_op { NUM_MOD, NUM_ATAN2, NUM_COT, NUM_ROUND, NUM_TRUNCATE, NUM_RAND };
+
+static void
+odbc_round_integer(sqlite3_context *ctx, sqlite_int64 value, sqlite_int64 places, int nearest)
+{
+    sqlite_uint64 magnitude, unit = 1, remainder;
+
+    if (places >= 0) {
+        sqlite3_result_int64(ctx, value);
+        return;
+    }
+    if (places < -19) {
+        sqlite3_result_int(ctx, 0);
+        return;
+    }
+    /* Unsigned arithmetic also handles the magnitude of INT64_MIN. */
+    magnitude = value < 0 ? 0 - (sqlite_uint64)value : (sqlite_uint64)value;
+    while (places++ < 0) unit *= 10;
+    remainder = magnitude % unit;
+    magnitude -= remainder;
+    if (nearest && remainder >= unit / 2) magnitude += unit;
+    if (magnitude > (sqlite_uint64)9223372036854775807LL) {
+        sqlite3_result_double(ctx, value < 0 ? -(double)magnitude : (double)magnitude);
+    } else {
+        sqlite_int64 result = (sqlite_int64)magnitude;
+        sqlite3_result_int64(ctx, value < 0 ? -result : result);
+    }
+}
+
+/* Use decimal digits rather than multiplying a binary fraction by 10^n.
+ * A leading spare digit absorbs a carry across the decimal point. */
+static void
+odbc_round_real(sqlite3_context *ctx, double value, sqlite_int64 places, int nearest)
+{
+    char digits[20] = "0", *repr, *p, *result;
+    int precision, exponent, keep, i, n = 1;
+    double magnitude = fabs(value);
+
+    if (value == 0 || magnitude > DBL_MAX || places > 340) {
+        sqlite3_result_double(ctx, value);
+        return;
+    }
+    if (places < -309) {
+        sqlite3_result_double(ctx, 0);
+        return;
+    }
+    for (precision = 14; ; ++precision) {
+        repr = sqlite3_mprintf("%!.*e", precision, magnitude);
+        if (!repr) goto nomem;
+        if (precision == 16 || ln_strtod(repr, NULL) == magnitude) break;
+        sqlite3_free(repr);
+    }
+    for (p = repr; *p && *p != 'e' && *p != 'E'; ++p) {
+        if (ISDIGIT(*p) && n < 18) digits[n++] = *p;
+    }
+    exponent = *p ? atoi(p + 1) : 0;
+    sqlite3_free(repr);
+    keep = exponent + 1 + (int)places;
+    if (keep >= n - 1) {
+        sqlite3_result_double(ctx, value);
+        return;
+    }
+    if (keep < 0) {
+        sqlite3_result_double(ctx, 0);
+        return;
+    }
+    if (nearest && digits[keep + 1] >= '5') {
+        for (i = keep; digits[i] == '9'; --i) digits[i] = '0';
+        ++digits[i];
+    }
+    digits[keep + 1] = 0;
+    result = sqlite3_mprintf("%s%se%d", value < 0 ? "-" : "", digits, -(int)places);
+    if (!result) goto nomem;
+    sqlite3_result_double(ctx, ln_strtod(result, NULL));
+    sqlite3_free(result);
+    return;
+nomem:
+    sqlite3_result_error(ctx, "out of memory", -1);
+}
+
+static void
+odbc_rand(sqlite3_context *ctx, int argc, sqlite3_value **args)
+{
+    sqlite_uint64 bits = 0;
+
+    if (argc) {
+        /* One SplitMix64 step, independent of other statements and connections. */
+        bits = (sqlite_uint64)sqlite3_value_int64(args[0]) + 0x9e3779b97f4a7c15ULL;
+        bits = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        bits = (bits ^ (bits >> 27)) * 0x94d049bb133111ebULL;
+        bits ^= bits >> 31;
+    } else {
+        sqlite3_randomness(sizeof(bits), &bits);
+    }
+    sqlite3_result_double(ctx, (double)(bits >> 11) / 9007199254740992.0);
+}
 
 static void
 odbc_numeric(sqlite3_context *ctx, int argc, sqlite3_value **args)
@@ -4658,7 +4757,16 @@ odbc_numeric(sqlite3_context *ctx, int argc, sqlite3_value **args)
             return;
         }
     }
-    if (op == NUM_MOD) {
+    if (op == NUM_RAND) {
+        odbc_rand(ctx, argc, args);
+    } else if (op == NUM_ROUND || op == NUM_TRUNCATE) {
+        sqlite_int64 places = sqlite3_value_int64(args[1]);
+        if (sqlite3_value_type(args[0]) == SQLITE_INTEGER) {
+            odbc_round_integer(ctx, sqlite3_value_int64(args[0]), places, op == NUM_ROUND);
+        } else {
+            odbc_round_real(ctx, sqlite3_value_double(args[0]), places, op == NUM_ROUND);
+        }
+    } else if (op == NUM_MOD) {
         sqlite_int64 a = sqlite3_value_int64(args[0]);
         sqlite_int64 b = sqlite3_value_int64(args[1]);
 
@@ -4684,6 +4792,8 @@ register_odbc_numeric(sqlite3 *db)
         int argc;
         enum numeric_op op;
     } funcs[] = {
+        { "cis_ra", 0, NUM_RAND }, { "cis_ra", 1, NUM_RAND },
+        { "cis_rnd", 2, NUM_ROUND }, { "cis_trunc", 2, NUM_TRUNCATE },
         { "cis_m", 2, NUM_MOD }, { "cis_at2", 2, NUM_ATAN2 }, { "cis_c", 1, NUM_COT }
     };
     int i, rc;
@@ -14149,7 +14259,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_NUMERIC_FUNCTIONS:
         *((SQLUINTEGER *) val) = SQL_FN_NUM_ABS | SQL_FN_NUM_MOD |
-            SQL_FN_NUM_ATAN2 | SQL_FN_NUM_COT;
+            SQL_FN_NUM_ATAN2 | SQL_FN_NUM_COT | SQL_FN_NUM_ROUND |
+            SQL_FN_NUM_TRUNCATE | SQL_FN_NUM_RAND;
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
         if (sqlite3_compileoption_used("ENABLE_MATH_FUNCTIONS")) {
             *((SQLUINTEGER *) val) |= SQL_FN_NUM_ACOS | SQL_FN_NUM_ASIN |
@@ -24997,6 +25108,7 @@ static struct {
     DLS_ENT(limit, dls_0),
     DLS_ENT(malloc, malloc),
     DLS_ENT(mprintf, dls_null),
+    DLS_ENT(randomness, dls_void),
     DLS_ENT(open, dls_error),
     DLS_ENT(open16, dls_error),
     DLS_ENT(open_v2, dls_error),

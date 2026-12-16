@@ -1987,6 +1987,30 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x890 == 0x890, f'Additional numeric mask {caps.value:#x}')
     print('PASS ODBC MOD, ATAN2 and COT, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn ROUND(125,?)}, {fn ROUND(-125,-1)}, {fn TRUNCATE(-129,-1)}, "
+                   "{fn ROUND(1.005,2)}, {fn TRUNCATE(-1.239,2)}, {fn TRUNCATE(1.15,2)}, "
+                   "{fn ROUND(9.95,1)}, {fn TRUNCATE(1.23e-6,7)}, {fn ROUND(99,-2147483648)}, "
+                   "{fn ROUND(NULL,1)}, {fn TRUNCATE(3,NULL)}, {fn RAND(NULL)}, "
+                   "{fn RAND(42)}={fn RAND(42)}, {fn RAND(42)}<>{fn RAND(43)}, "
+                   "{fn RAND()} BETWEEN 0 AND 1, {fn RAND()}<>{fn RAND()}, round(125,-1), "
+                   "CAST({fn ROUND(9007199254740993,0)} AS TEXT), "
+                   "CAST({fn TRUNCATE(-9223372036854775808,-1)} AS TEXT)")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare rounding and random')
+        places, size = I(-1), L(4)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(places), 4, C.byref(size)), 3, st, 'Bind scale')
+        api.ok(execute72(st), 3, st, 'Execute rounding and random')
+        api.ok(api.fetch(st), 3, st, 'Fetch rounding and random')
+        results = (130, -130, -120, 1.01, -1.23, 1.15, 10, 1.2e-6, 0, None, None, None,
+                   1, 1, 1, 1, 125, 9007199254740993, -9223372036854775800)
+        for idx, expected in enumerate(results, 1):
+            out, length = C.create_string_buffer(64), L()
+            api.ok(api.get(st, idx, 1, out, 64, C.byref(length)), 3, st, 'Read rounding and random')
+            actual = None if length.value == -1 else (int(out.value) if idx >= 18 else float(out.value))
+            require(actual == expected, f'Numeric {idx}: {actual} vs {expected}')
+    api.ok(info(dbc, 49, C.byref(caps), 4, C.byref(width)), 2, dbc, 'All numeric functions')
+    require(caps.value & 0xffffff == 0xffffff, f'Numeric functions {caps.value:#x}')
+    print('PASS ROUND, TRUNCATE, RAND and 24 numeric flags, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -4814,7 +4838,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.126 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.127 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4822,11 +4846,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.126')
+                print('PASS alpha.127')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.126")
+                print("FAIL release check" if matrix or case else "FAIL alpha.127")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.126')
+    print('PASS alpha.127')

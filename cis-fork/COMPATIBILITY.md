@@ -1222,3 +1222,12 @@ returns radians. COT takes radians. MOD by zero, COT(0), NULL inputs and
 nonnumeric arguments return NULL. Native SQLite function calls are unchanged.
 These three functions use connection-local helpers and are advertised even
 without ENABLE_MATH_FUNCTIONS, bringing the bundled numeric mask to 0x3dffff.
+
+## Alpha.127 Numeric function coverage
+
+ODBC ROUND rounds ties away from zero. TRUNCATE drops digits toward zero.
+Both accept negative decimal places and preserve 64-bit integer inputs
+when the result fits. Larger rounded integers use REAL. Native round is unchanged.
+RAND() uses SQLite randomness. RAND(seed) repeats the same value for the
+same integer without changing connection state. Results are in [0, 1).
+The bundled driver reports all 24 SQL_NUMERIC_FUNCTIONS flags (0xffffff).
