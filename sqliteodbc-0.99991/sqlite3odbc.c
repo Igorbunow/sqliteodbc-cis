@@ -12394,6 +12394,7 @@ badrow:
         return SQL_ERROR;
     }
     if (op == SQL_POSITION) {
+        s->get_column = 0;
         s->rowp = s->rowprs + (int) row - 1;
         for (slot = 0; slot < s->nbindcols; ++slot) {
             s->bindcols[slot].offs = 0;
@@ -16230,7 +16231,7 @@ converr:
             if (s->max_length && (SQLULEN) dlen > s->max_length) {
                 dlen = (int) s->max_length;
             }
-	    if (partial && len && s->bindcols) {
+	    if (partial && col < s->nbindcols && s->bindcols) {
 		if (s->bindcols[col].offs >= dlen) {
 		    *lenp = 0;
 		    if (!dlen && s->bindcols[col].offs == dlen) {
@@ -16256,20 +16257,17 @@ converr:
 		    *lenp = SQL_NO_TOTAL;
 		}
 	    }
-	    if (partial && len && s->bindcols) {
+	    if (partial && len && col < s->nbindcols && s->bindcols) {
 		if (*lenp == SQL_NO_TOTAL) {
 		    *lenp = dlen;
 		    s->bindcols[col].offs += len;
 		    setstat(s, -1, "data right truncated", "01004");
-		    if (s->bindcols[col].lenp) {
-			*s->bindcols[col].lenp = dlen;
-		    }
 		    sret = SQL_SUCCESS_WITH_INFO;
 		    goto done;
 		}
 		s->bindcols[col].offs += *lenp;
 	    }
-	    if (*lenp == SQL_NO_TOTAL) {
+	    if (*lenp == SQL_NO_TOTAL || (partial && !len && dlen)) {
 		*lenp = dlen;
 		setstat(s, -1, "data right truncated", "01004");
 		sret = SQL_SUCCESS_WITH_INFO;
@@ -16364,13 +16362,13 @@ converr:
 #else
 	    doz = (type == SQL_C_CHAR) ? 1 : 0;
 #endif
-	    if (partial && len && s->bindcols) {
+	    if (partial && col < s->nbindcols && s->bindcols) {
 		if (s->bindcols[col].offs >= dlen) {
 #ifdef WCHARSUPPORT
 		    uc_free(ucdata);
 #endif
 		    *lenp = 0;
-		    if (doz && val) {
+		    if (doz && val && len) {
 #ifdef WCHARSUPPORT
 			if (type == SQL_C_WCHAR) {
 			    ((SQLWCHAR *) val)[0] = 0;
@@ -16424,20 +16422,17 @@ converr:
 #ifdef WCHARSUPPORT
 	    uc_free(ucdata);
 #endif
-	    if (partial && len && s->bindcols) {
+	    if (partial && len && col < s->nbindcols && s->bindcols) {
 		if (*lenp == SQL_NO_TOTAL) {
 		    *lenp = dlen;
 		    s->bindcols[col].offs += len - doz;
 		    setstat(s, -1, "data right truncated", "01004");
-		    if (s->bindcols[col].lenp) {
-			*s->bindcols[col].lenp = dlen;
-		    }
 		    sret = SQL_SUCCESS_WITH_INFO;
 		    goto done;
 		}
 		s->bindcols[col].offs += *lenp;
 	    }
-	    if (*lenp == SQL_NO_TOTAL) {
+	    if (*lenp == SQL_NO_TOTAL || (partial && !len && dlen)) {
 		*lenp = dlen;
 		setstat(s, -1, "data right truncated", "01004");
 		sret = SQL_SUCCESS_WITH_INFO;
@@ -18543,6 +18538,16 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
         setstat(s, -1, "deleted cursor row", "HY109");
         goto done;
     }
+    if (!val) {
+        setstat(s, -1, "missing output buffer", *s->ov3 ? "HY009" : "S1009");
+        goto done;
+    }
+    /* Only consecutive calls for the same column share a stream.
+     * Store column + 1 so zero also represents a fresh row. */
+    if (s->get_column == (int)col + 1 && s->get_complete && current_row_number(s)) {
+        ret = SQL_NO_DATA;
+        goto done;
+    }
     if (col == 0 && s->bkmrk != SQL_UB_OFF) {
         if (!current_row_number(s)) {
             setstat(s, -1, "no current row", "24000");
@@ -18570,17 +18575,17 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
                 }
                 key = strtoll(data, NULL, 10);
             }
-            if (lenp) {
-                *lenp = sizeof(key);
-            }
-            if (val && len < (SQLLEN) sizeof(key)) {
-                setstat(s, -1, "bookmark buffer too small", "HY090");
-                goto done;
-            }
-            if (val) {
-                memcpy(val, &key, sizeof(key));
-            }
+            int offset = s->get_column == 1 ? s->get_bookmark_offset : 0;
+            int left = (int)sizeof(key) - offset;
+            int take = len < left ? (int)len : left;
+            if (lenp) *lenp = left;
+            memcpy(val, (char *)&key + offset, take);
+            s->get_bookmark_offset = offset + take;
             ret = SQL_SUCCESS;
+            if (take < left) {
+                setstat(s, -1, "bookmark truncated", "01004");
+                ret = SQL_SUCCESS_WITH_INFO;
+            }
 	    goto done;
 	}
     }
@@ -18598,9 +18603,18 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
         setstat(s, -1, "use bound columns for forward rowsets", *s->ov3 ? "HY109" : "S1109");
         goto done;
     }
-    --col;
-    ret = getrowdata(s, col, type, val, len, lenp, 1);
+    if (!lenp && s->rows && s->rowp >= 0 && s->rowp < s->nrows && !s->rows[((size_t)s->rowp + 1) * s->ncols + col - 1]) {
+        setstat(s, -1, "NULL requires an indicator", "22002");
+        goto done;
+    }
+    if (s->get_column != (int)col + 1 && col <= s->nbindcols && s->bindcols)
+        s->bindcols[col - 1].offs = 0;
+    ret = getrowdata(s, col - 1, type, val, len > INT_MAX ? INT_MAX : (int)len, lenp, 1);
 done:
+    if (SQL_SUCCEEDED(ret)) {
+        s->get_column = (int)col + 1;
+        s->get_complete = ret == SQL_SUCCESS;
+    }
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -18621,6 +18635,7 @@ dofetchbind(STMT *s, int rsi)
         return SQL_SUCCESS;
     }
 
+    s->get_column = 0;
     s->row_status0[rsi] = SQL_ROW_SUCCESS;
     /* StepAPI reuses slot zero and can release it when probing for EOF.
      * Keep the first key even when column zero has no application binding. */

@@ -1084,7 +1084,22 @@ b60f9204aea9042e340112bc0d091f435b1dac0e84ccaa3e1913597c94e66bee  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T001541.037153Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T001541.237775Z.log
 
-## Alpha.67 SQLGetData cursor state (Windows x64, pending)
+## Alpha.67 SQLGetData cursor state (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS GetData cursor
-state and forward batches for StepAPI 0 and 1 and all prior regressions.
+Source b70cf7cab54653545569e3ee0d30de65a09c63b3. Installed and tested DLL
+d9c8e078dd020fdd2b872c1599dc4df6169b25b68d0e58d4bf87858ee30d5957.
+GetData cursor state and forward batches passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+38d6ade3ef51853cedc70d2d8bd9801dac48349c29f1b3deadf6c610d9d43ccf  arrays-20261216T002122.391317Z.log
+320da99f0a7b1d60b644b4a7d38c3254d0240830e79efe4ebe4e2048db230d42  check-20261216-032122-044.log
+c3bf01c89cd8b734475cc0b3d2a35b5111283861279a82f51825b24d41386eaa  install-20261216-032110-734.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T002122.760337Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T002122.963182Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T002123.166090Z.log
+
+## Alpha.68 SQLGetData streams (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS GetData stream
+restart and exhaustion for StepAPI 0 and 1 and all prior regressions.

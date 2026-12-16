@@ -729,3 +729,11 @@ one, even for a partial batch or after resizing. Bookmark column zero
 remains available. Scrollable cursors support SQLSetPos and SQLGetData.
 An unpositioned result returns 24000 and negative buffer lengths return
 HY090 in ODBC 3. An actual NULL still reports SQL_NULL_DATA.
+
+## Alpha.68 SQLGetData streams
+
+Consecutive reads of a completed column return SQL_NO_DATA until another
+column is read successfully or the cursor is repositioned. A zero-byte
+probe with a valid buffer reports the remaining nonempty text or binary
+length and 01004 without advancing. Variable bookmarks support partial
+reads. A NULL value requires an indicator (22002).
