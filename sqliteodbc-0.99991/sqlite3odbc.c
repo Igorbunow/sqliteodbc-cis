@@ -8557,6 +8557,8 @@ done:
     return ret;
 }
 
+static CISREC desc_read(CISDESC *, int);
+
 /**
  * Return information about parameter.
  * @param stmt statement handle
@@ -8574,47 +8576,26 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
 {
     STMT *s;
     SQLRETURN ret = SQL_ERROR;
+    CISREC record;
 
+    if (stmt == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;
     HSTMT_API_LOCK(stmt);
-    if (stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
+    s = (STMT *)stmt;
+    if (!s->query || op_load(s) == OP_NEED_DATA) goto sequence;
+    /* Bindings may outlive a reprepare with fewer markers. */
+    if (!pnum || pnum > s->nparams) {
+        setstat(s, -1, "invalid parameter index", *s->ov3 ? "07009" : "S1093");
+        goto done;
     }
-    s = (STMT *) stmt;
-    --pnum;
-    if (pnum >= s->nparams) {
-	setstat(s, -1, "invalid parameter index",
-		(*s->ov3) ? "HY000" : "S1000");
-	goto done;
-    }
-    if (dtype) {
-#ifdef SQL_LONGVARCHAR
-#ifdef WINTERFACE
-	*dtype = s->nowchar[0] ? SQL_LONGVARCHAR : SQL_WLONGVARCHAR;
-#else
-	*dtype = SQL_LONGVARCHAR;
-#endif
-#else
-#ifdef WINTERFACE
-	*dtype = s->nowchar[0] ? SQL_VARCHAR : SQL_WVARCHAR;
-#else
-	*dtype = SQL_VARCHAR;
-#endif
-#endif
-    }
-    if (size) {
-#ifdef SQL_LONGVARCHAR
-	*size = 65536;
-#else
-	*size = 255;
-#endif
-    }
-    if (decdigits) {
-	*decdigits = 0;
-    }
-    if (nullable) {
-	*nullable = SQL_NULLABLE;
-    }
+    record = desc_read(s->active[3], pnum - 1);
+    if (dtype) *dtype = record.type;
+    if (size) *size = record.size;
+    if (decdigits) *decdigits = record.scale;
+    if (nullable) *nullable = record.nullable;
     ret = SQL_SUCCESS;
+    goto done;
+sequence:
+    setstat(s, -1, "statement not prepared or awaiting data", *s->ov3 ? "HY010" : "S1010");
 done:
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -9018,7 +8999,24 @@ desc_read(CISDESC *d, int i)
             r.ind = p->indp;
             r.octets = p->lenp0;
         }
-    } else if (d->kind == 3) r.type = SQL_VARCHAR;
+    } else if (d->kind == 3) {
+        /* SQLite exposes no declared type for an unbound marker. Keep
+         * the historical SQLDescribeParam text fallback in the IPD. */
+#ifdef SQL_LONGVARCHAR
+        r.type = SQL_LONGVARCHAR;
+        r.size = 65536;
+#ifdef WINTERFACE
+        if (!s->nowchar[0]) r.type = SQL_WLONGVARCHAR;
+#endif
+#else
+        r.type = SQL_VARCHAR;
+        r.size = 255;
+#ifdef WINTERFACE
+        if (!s->nowchar[0]) r.type = SQL_WVARCHAR;
+#endif
+#endif
+        r.bytes = result_octets(r.type, (int)r.size);
+    }
     return r;
 }
 

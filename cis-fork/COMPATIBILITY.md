@@ -1457,3 +1457,16 @@ the complete value after conversion and stores lowercase text. SQL_NTS
 ends at the first NUL. Invalid GUID text, including explicitly counted
 NULs, returns 22018. Binary and numeric sources return 07006. SQL NULL
 remains NULL. Ordinary text targets retain their existing behavior.
+
+### Alpha.146 Parameter descriptions
+
+SQLDescribeParam reads the implementation parameter descriptor (IPD).
+For bound markers this reflects the SQL type, size and scale supplied by
+the application. SQLite does not infer a declaration for arbitrary markers.
+Unbound markers retain the historical long text fallback (65536 characters
+in the bundled build). SQL_RESET_PARAMS restores that fallback. Nullability
+is SQL_NULLABLE_UNKNOWN, consistent with the IPD. The current statement
+limits valid indexes even when bindings survive a shorter reprepare.
+ODBC 3 reports 07009 for an invalid marker and HY010 before preparation
+or during data at execution.
+See [SQLDescribeParam](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribeparam-function?view=sql-server-ver17).

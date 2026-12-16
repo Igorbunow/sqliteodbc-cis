@@ -2290,9 +2290,27 @@ b5944a909e209c4e76a3b1ec40773387b7cd109dea9065edd67bdc351061b7ea  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T192057.694588Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T192057.986694Z.log
 
-## Alpha.145 Text input for SQL_GUID (Windows x64, pending)
+## Alpha.145 Text input for SQL_GUID (Windows x64, passed)
 
 Run --explicit-detach. Expect two DLL and four DM text SQL_GUID passes.
 Check explicit lengths, SQL_NTS, NULL, lowercase storage, rejected input
 without extra inserts, statement reuse and split SQLPutData. The implicit
 shared ARD release case remains open.
+
+Windows x64 passed on 0eb87a5. Both direct and all four Driver Manager
+text SQL_GUID conversions passed. The arrays log contains 300 PASS lines.
+All three explicit detach cases exited successfully.
+
+2940fa3a12eba96185172b7550aedcd73fba3807ce11c0f2822b7205ccf7d0b2  arrays-20261216T192819.757610Z.log
+e9f9df3e3dec4a839b027381123a3bbda447bc1b2a17baa9d466ef1c81770c2a  check-20261216-222819-318.log
+597964de66b32aef86bd65fb30fb83f32c56502406175471350e4855c76ec8d1  install-20261216-222809-144.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T192820.528570Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T192820.817833Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T192821.112157Z.log
+
+## Alpha.146 SQLDescribeParam and IPD (Windows x64, pending)
+
+Run --explicit-detach. Compare parameter descriptions to the IPD for
+unbound, rebound and reset markers via DLL and Driver Manager. Direct
+checks include reprepare, optional outputs, invalid indexes and a
+complete data-at-execution sequence. Implicit shared ARD release remains open.
