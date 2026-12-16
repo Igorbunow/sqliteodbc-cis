@@ -2429,8 +2429,24 @@ a69308d41e5ffc8f296caa93696a1f155a372983ac28f4e6212347b944ee0fc6  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203149.365767Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203149.664473Z.log
 
-## Alpha.153 result metadata sequence (Windows x64, pending)
+## Alpha.153 result metadata sequence (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests cover column counts, descriptions
 and both attribute APIs before preparation, after invalid input, during
 deferred input and upon recovery. Implicit shared ARD release remains open.
+
+Windows x64 d3d7367 passed with 332 PASS lines, both metadata checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+03fc6e173da9e3a58d88cc0d051d9abf942b5d8022642567d75211229337eb90  arrays-20261216T203736.595782Z.log
+5477de5993c1a829a2c2079ad2703e82c538cd4b85bd97d7064293b689d87db2  check-20261216-233736-146.log
+afaea73c9647065631e0c65d078ff115a2a9c06e9234c60a1dfe0a2b238c3d92  install-20261216-233726-605.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T203737.337069Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203737.629032Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203737.923638Z.log
+
+## Alpha.154 statements without result columns (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL tests check zero counts and 07005
+before and after INSERT, then 07009 and successful retrieval from SELECT.
+Implicit shared ARD release remains open.

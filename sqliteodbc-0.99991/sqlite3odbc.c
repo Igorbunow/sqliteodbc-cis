@@ -21746,6 +21746,13 @@ result_metadata_ready(STMT *s)
     return 0;
 }
 
+static SQLRETURN
+no_result_columns(STMT *s)
+{
+    setstat(s, -1, "statement has no result columns", "07005");
+    return SQL_ERROR;
+}
+
 /**
  * Return number of columns of result set given HSTMT.
  * @param stmt statement handle
@@ -21880,10 +21887,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLPOINTER name,
     }
     s = (STMT *) stmt;
     if (!result_metadata_ready(s)) return SQL_ERROR;
-    if (!s->cols) {
-	setstat(s, -1, "no columns", (*s->ov3) ? "07009" : "S1002");
-	return SQL_ERROR;
-    }
+    if (!s->cols) return no_result_columns(s);
     if (col < 1 || col > s->ncols) {
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;
@@ -22023,7 +22027,7 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
     }
-    if (!s->cols) return SQL_ERROR;
+    if (!s->cols) return no_result_columns(s);
     if (id == SQL_COLUMN_TYPE && col == 0) {
 	if (val2) {
 	    *val2 = SQL_INTEGER;
@@ -22279,9 +22283,7 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
         if (valLen) *valLen = 0;
         return SQL_SUCCESS;
     }
-    if (!s->cols) {
-	return SQL_ERROR;
-    }
+    if (!s->cols) return no_result_columns(s);
     if (col < 1 || col > s->ncols) {
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;

@@ -1526,3 +1526,10 @@ SQLNumResultCols, SQLDescribeCol, SQLColAttribute and SQLColAttributes
 return HY010 (S1010 for ODBC 2) before preparation and while waiting for
 data. Catalog result sets remain available without prepared SQL. A valid
 prepared statement with no result columns still reports a count of zero.
+
+### Alpha.154 statements without result columns
+
+SQLDescribeCol, SQLColAttribute and SQLColAttributes report 07005 for
+individual columns when the statement has no result set. Count requests
+still succeed with zero. An invalid index in a result set returns 07009
+in ODBC 3.
