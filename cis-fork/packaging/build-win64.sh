@@ -10,13 +10,6 @@ version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || {
     echo "Invalid CIS build version: $version" >&2; exit 1;
 }
-guard_flag=
-case ${CIS_TEST_ARD_GUARD:-0} in
-    0) ;;
-    1) [[ $version == *.test.guard.* ]] || { echo "Expected a .test.guard. version" >&2; exit 1; }
-       guard_flag=-DCIS_TEST_ARD_GUARD=1 ;;
-    *) echo "Invalid CIS_TEST_ARD_GUARD" >&2; exit 1 ;;
-esac
 installer="sqliteodbc-cis-win64-$version.exe"
 out=${1:-"$root/dist/cis-win64-$version"}
 mkdir -p "$out"; out=$(realpath "$out")
@@ -50,7 +43,7 @@ python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
  sed -i "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
  "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c -o cis_unicode.o
- make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O="sqlite3a10n.o cis_unicode.o" ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1 $guard_flag" sqlite3odbc.dll
+ make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O="sqlite3a10n.o cis_unicode.o" ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1 -DSQLITE_ENABLE_MATH_FUNCTIONS=1" sqlite3odbc.dll
  cp sqlite3odbc.dll sqlite3odbc-cis.dll
  # Same Unicode module, registered by the upstream shell startup hook.
  grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c || { echo "Missing SQLite CLI init hook" >&2; exit 1; }

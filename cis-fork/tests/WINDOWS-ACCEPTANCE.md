@@ -2595,10 +2595,9 @@ read faulted. This isolates the failing path without identifying the
 faulting module. Parent log SHA-256:
 3304223bcdcad6a52f7470a35d3bebdcf83513c9e0e5aeec03fd0df628573db7  ard-check-20261216T215123.354417Z.log
 
-### Experimental ARD guard (pending)
+### Standard release tracing (pending)
 
-Build with CIS_TEST_ARD_GUARD=1 and a .test.guard. version only.
-Run --ard-guard. Verify HY000 and continued use of both associations,
-then retry after detaching either statement. Also check cleanup after
-interruption and replacement. This intentionally changes free semantics
-for diagnosis. Keep disabled in normal builds.
+Run --ard-check on the trace build. Keep standard SQLFreeHandle semantics.
+Compare synthetic connection traces for compare-safe and compare-implicit.
+Count automatic ARD restorations during release and size reads entering
+and leaving the driver after the two direct verification reads.
