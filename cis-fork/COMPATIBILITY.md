@@ -863,3 +863,13 @@ The driver buffers deferred values for one row and applies complete rows
 in order. SQLCancel discards the pending write. Earlier rows remain applied
 under autocommit or can be rolled back by the application in a manual
 transaction. Use a manual transaction for all-or-nothing batches.
+
+## Alpha.83 Integer result conversion
+
+SQLGetData and bound fetches now parse decimal values for signed and
+unsigned 8, 16, 32 and 64 bit integer targets. Leading zeros do not
+select octal. Decimal points and exponents are supported. Invalid text
+returns 22018 and overflow returns 22003 without replacing the output
+with NULL. A nonzero fractional part is truncated toward zero with
+01S07. Mixed rowsets carry individual row statuses. SQL_C_BIT and
+floating point targets retain their previous conversion rules.

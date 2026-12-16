@@ -16278,6 +16278,88 @@ result_wide_text(SQLCHAR *src, int *bytes)
 }
 #endif
 
+/* Accumulate decimal digits only after locating the shifted decimal point.
+ * A double cannot distinguish adjacent integers near the 64-bit limits. */
+static SQLRETURN
+integer_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp)
+{
+    const char *p = src, *digits, *end;
+    int negative, dot = 0, seen = 0, fraction = 0, uns;
+    int width = cis_ctype_size(type);
+    sqlite_int64 places = 0, exponent = 0;
+    sqlite_uint64 limit, magnitude = 0;
+
+    while (*p == ' ') ++p;
+    negative = *p == '-';
+    if (*p == '+' || negative) ++p;
+    digits = p;
+    while (*p >= '0' && *p <= '9') ++p;
+    places = p - digits;
+    if (*p == '.') {
+        dot = 1;
+        ++p;
+        while (*p >= '0' && *p <= '9') ++p;
+    }
+    end = p;
+    if (end - digits == dot) goto invalid;
+    if (*p == 'e' || *p == 'E') {
+        int minus = *++p == '-';
+        if (*p == '+' || minus) ++p;
+        if (*p < '0' || *p > '9') goto invalid;
+        for (; *p >= '0' && *p <= '9'; ++p) {
+            if (exponent <= INT_MAX) exponent = exponent * 10 + (*p - '0');
+        }
+        places += minus ? -exponent : exponent;
+    }
+    while (*p == ' ') ++p;
+    if (*p || (bytes > 0 && p - src != bytes)) goto invalid;
+
+    uns = type == SQL_C_UTINYINT || type == SQL_C_USHORT || type == SQL_C_ULONG;
+#ifdef SQL_BIGINT
+    if (type == SQL_C_UBIGINT) uns = 1;
+#endif
+    limit = ~(sqlite_uint64)0 >> (64 - width * 8);
+    if (!uns) limit = (limit >> 1) + negative;
+    for (p = digits; p < end; ++p) {
+        int digit;
+        if (*p == '.') continue;
+        digit = *p - '0';
+        if (seen++ >= places) {
+            if (digit) fraction = 1;
+        } else {
+            if (magnitude > (limit - digit) / 10) goto overflow;
+            magnitude = magnitude * 10 + digit;
+        }
+    }
+    if (magnitude && negative && uns) goto overflow;
+    while (magnitude && places > seen) {
+        if (magnitude > limit / 10) goto overflow;
+        magnitude *= 10;
+        --places;
+    }
+    if (negative) magnitude = 0 - magnitude;
+    /* Copy the checked bit pattern even for unaligned row-wise bindings. */
+    switch (width) {
+    case 1: { SQLCHAR n = (SQLCHAR)magnitude; memcpy(val, &n, 1); break; }
+    case 2: { SQLUSMALLINT n = (SQLUSMALLINT)magnitude; memcpy(val, &n, 2); break; }
+    case 4: { SQLUINTEGER n = (SQLUINTEGER)magnitude; memcpy(val, &n, 4); break; }
+    case 8: memcpy(val, &magnitude, 8); break;
+    default: return SQL_ERROR;
+    }
+    *lenp = width;
+    if (fraction) {
+        setstat(s, -1, "fractional truncation", "01S07");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
+invalid:
+    setstat(s, -1, "invalid integer conversion", "22018");
+    return SQL_ERROR;
+overflow:
+    setstat(s, -1, "integer out of range", "22003");
+    return SQL_ERROR;
+}
+
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
  * friends and SQLGetData().
@@ -16414,96 +16496,28 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	}
     } else {
 	char *endp = NULL;
-#if defined(_WIN32) || defined(_WIN64)
+        switch (type) {
+        case SQL_C_UTINYINT:
+        case SQL_C_TINYINT:
+        case SQL_C_STINYINT:
+        case SQL_C_USHORT:
+        case SQL_C_SHORT:
+        case SQL_C_SSHORT:
+        case SQL_C_ULONG:
+        case SQL_C_LONG:
+        case SQL_C_SLONG:
 #ifdef SQL_BIGINT
-	char endc;
+        case SQL_C_UBIGINT:
+        case SQL_C_SBIGINT:
 #endif
-#endif
-
-	switch (type) {
-	case SQL_C_UTINYINT:
-	case SQL_C_TINYINT:
-	case SQL_C_STINYINT:
-	    *((SQLCHAR *) val) = strtol(*data, &endp, 0);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLCHAR);
-	    }
-	    break;
+            sret = integer_result(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
+                                  type, val, lenp);
+            if (sret == SQL_ERROR) return sret;
+            goto done;
 #ifdef SQL_BIT
 	case SQL_C_BIT:
 	    *((SQLCHAR *) val) = getbool(*data);
 	    *lenp = sizeof (SQLCHAR);
-	    break;
-#endif
-	case SQL_C_USHORT:
-	case SQL_C_SHORT:
-	case SQL_C_SSHORT:
-	    *((SQLSMALLINT *) val) = strtol(*data, &endp, 0);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLSMALLINT);
-	    }
-	    break;
-	case SQL_C_ULONG:
-	    *((SQLUINTEGER *) val) = strtoul(*data, &endp, 0);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLUINTEGER);
-	    }
-	    break;
-	case SQL_C_LONG:
-	case SQL_C_SLONG:
-	    *((SQLINTEGER *) val) = strtol(*data, &endp, 0);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLINTEGER);
-	    }
-	    break;
-#ifdef SQL_BIGINT
-	case SQL_C_UBIGINT:
-#if defined(_WIN32) || defined(_WIN64)
-	    if (sscanf(*data, "%" ODBC_I64U "%c", (SQLUBIGINT *) val, &endc) != 1) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLUBIGINT);
-	    }
-#else
-#ifdef __osf__
-	    *((SQLUBIGINT *) val) = strtoul(*data, &endp, 0);
-#else
-	    *((SQLUBIGINT *) val) = strtoull(*data, &endp, 0);
-#endif
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLUBIGINT);
-	    }
-#endif
-	    break;
-	case SQL_C_SBIGINT:
-#if defined(_WIN32) || defined(_WIN64)
-	    if (sscanf(*data, "%" ODBC_I64D "%c", (SQLBIGINT *) val, &endc) != 1) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLBIGINT);
-	    }
-#else
-#ifdef __osf__
-	    *((SQLBIGINT *) val) = strtol(*data, &endp, 0);
-#else
-	    *((SQLBIGINT *) val) = strtoll(*data, &endp, 0);
-#endif
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (SQLBIGINT);
-	    }
-#endif
 	    break;
 #endif
 	case SQL_C_FLOAT:
@@ -18968,7 +18982,7 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 done:
     if (SQL_SUCCEEDED(ret)) {
         s->get_column = (int)col + 1;
-        s->get_complete = ret == SQL_SUCCESS;
+        s->get_complete = ret == SQL_SUCCESS || (ret == SQL_SUCCESS_WITH_INFO && !strcmp(s->sqlstate, "01S07"));
     }
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -19097,7 +19111,7 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
             }
             if (!SQL_SUCCEEDED(ret)) {
 		s->row_status0[rsi] = SQL_ROW_ERROR;
-                if (row_errors && !strcmp(s->sqlstate, "22018")) {
+                if (row_errors && (!strcmp(s->sqlstate, "22018") || !strcmp(s->sqlstate, "22003"))) {
                     ++*row_errors;
                     return SQL_SUCCESS_WITH_INFO;
                 }

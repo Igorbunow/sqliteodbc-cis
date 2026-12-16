@@ -2372,6 +2372,56 @@ def cursor_state(api, dbc, dll, step):
         api.ok(api.get(st, 1, 1, out, 64, C.byref(L())), 3, st, 'Read UTF-8 hex')
         require(out.value == 'Язык'.encode().hex().upper().encode(), 'Split UTF-16 changed')
     print('PASS deferred column split UTF-16, StepAPI', step)
+    for typ, scalar, signed in ((-26, C.c_int8, True), (-28, C.c_uint8, False),
+                                (-15, C.c_int16, True), (-17, C.c_uint16, False),
+                                (-16, C.c_int32, True), (-18, C.c_uint32, False),
+                                (-25, C.c_int64, True), (-27, C.c_uint64, False)):
+        width = C.sizeof(scalar)
+        integer_limit = 1 << (8 * width - signed)
+        low = -integer_limit if signed else 0
+        cases = [('010', 10, None), (str(low), low, None), (str(integer_limit - 1), integer_limit - 1, None),
+                 (str(low - 1), None, '22003'), (str(integer_limit), None, '22003'),
+                 ('1e9999', None, '22003'), ('  +1.20e1 ', 12, None),
+                 ('12x', None, '22018'), ('', None, '22018'), ('1e+', None, '22018'),
+                 ('12.99', 12, '01S07'), ('1e-9999', 0, '01S07')]
+        with api.handle(3, dbc) as st:
+            api.exec(st, 'SELECT ' + ','.join("'" + item[0] + "'" for item in cases))
+            api.ok(api.fetch(st), 3, st, 'Fetch integer limits')
+            for col, (src, expected, state) in enumerate(cases, 1):
+                value, size = scalar(77), L(777)
+                rc = api.get(st, col, typ, C.byref(value), width, C.byref(size))
+                want = -1 if expected is None else int(bool(state))
+                require(rc == want and (not state or any(d[0] == state for d in api.diagnostics(3, st))),
+                        f'Integer {typ} {src!r}: expected {state}, got {rc} {value.value}')
+                if expected is None:
+                    require(value.value == 77 and size.value == 777, 'Integer error changed output')
+                    original = C.create_string_buffer(64)
+                    api.ok(api.get(st, col, 1, original, 64, C.byref(size)), 3, st, 'Retry integer')
+                    require(original.value == src.encode(), 'Integer retry lost source')
+                else:
+                    require(value.value == expected and size.value == width,
+                            f'Integer {typ} {src!r}: got {value.value}, expected {expected}')
+                    if state:
+                        require(api.get(st, col, typ, C.byref(value), width, C.byref(size)) == 100,
+                                'Fractional truncation repeated a fixed value')
+    with api.handle(3, dbc) as st:
+        rows83, status83 = UL(), (U * 5)()
+        values83, sizes83 = (S * 5)(*([77] * 5)), (L * 5)(*([777] * 5))
+        for attr, arg in ((27, 5), (25, status83), (26, C.byref(rows83))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Integer batch attribute')
+        api.ok(api.bind(st, 1, 5, values83, 2, sizes83), 3, st, 'Bind integers')
+        api.exec(st, "SELECT '08' UNION ALL SELECT '32768' UNION ALL SELECT NULL "
+                     "UNION ALL SELECT '3x' UNION ALL SELECT '-4.9' UNION ALL SELECT '7'")
+        require(api.fetch(st) == 1 and rows83.value == 5 and list(status83) == [0, 5, 0, 5, 6],
+                f'Mixed integer statuses {list(status83)}')
+        require(list(sizes83) == [2, 777, -1, 777, 2] and
+                values83[:2] == [8, 77] and values83[3:] == [77, -4], 'Integer row outputs')
+        for rec, slot in enumerate((2, 4, 5), 1):
+            row = L()
+            require(field(3, st, rec, -1248, C.byref(row), 0, None) == 0 and row.value == slot,
+                    f'Integer diagnostic {rec} row {row.value}')
+        require(api.fetch(st) == 0 and rows83.value == 1 and values83[0] == 7, 'Integer continuation')
+    print('PASS checked integer limits, fractional warnings and row errors, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3117,7 +3167,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.82 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.83 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3125,11 +3175,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.82')
+                print('PASS alpha.83')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.82")
+                print("FAIL release check" if matrix or case else "FAIL alpha.83")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.82')
+    print('PASS alpha.83')
