@@ -3496,6 +3496,30 @@ def descriptor_checks(api, dbc):
                4, apd, 'APD buffer capacity')
         require(width98.value == capacity, f'APD capacity {width98.value}')
     print('PASS 64-bit parameter size and buffer capacity')
+    with api.handle(3, dbc) as st:
+        # Only inspect metadata while the advertised capacity exceeds storage.
+        buf99, size99 = C.create_string_buffer(16), L()
+        api.ok(api.bind(st, 1, 1, buf99, capacity, C.byref(size99)), 3, st, 'Large SQLBindCol')
+        ard99 = descriptor(st, 10010)
+
+        def check_capacity(expected):
+            actual = L()
+            api.ok(field(ard99, 1, 1013, C.byref(actual), C.sizeof(actual), None),
+                   4, ard99, 'ARD octet length')
+            require(actual.value == expected, f'ARD capacity {actual.value}, expected {expected}')
+
+        check_capacity(capacity)
+        api.ok(bind(ard99, 1, 1, 0, capacity + 1, 0, 0, buf99, C.byref(size99), C.byref(size99)),
+               4, ard99, 'Large SQLSetDescRec')
+        check_capacity(capacity + 1)
+        api.ok(put(ard99, 1, 1013, P(capacity + 2), 0), 4, ard99, 'Large SQLSetDescField')
+        check_capacity(capacity + 2)
+        api.ok(api.bind(st, 1, 1, buf99, C.sizeof(buf99), C.byref(size99)), 3, st, 'Restore capacity')
+        check_capacity(C.sizeof(buf99))
+        api.exec(st, "SELECT 'restored'")
+        api.ok(api.fetch(st), 3, st, 'Fetch after large binding')
+        require(buf99.value == b'restored' and size99.value == 8, 'Restored column binding')
+    print('PASS 64-bit column capacity and descriptor rebind')
 
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT 35 AS answer UNION ALL SELECT 36')
@@ -4010,7 +4034,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.98 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.99 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4018,11 +4042,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.98')
+                print('PASS alpha.99')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.98")
+                print("FAIL release check" if matrix or case else "FAIL alpha.99")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.98')
+    print('PASS alpha.99')

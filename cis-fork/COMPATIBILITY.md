@@ -1004,3 +1004,9 @@ return 22001 before copying. Retry with a valid length on the same binding.
 SQLBindParameter retains SQLULEN ColumnSize and SQLLEN BufferLength through
 binding and descriptor reads. Column-wise arrays use the full binding stride.
 The SQLite value length and conversion limits still apply to actual data.
+
+## Alpha.99 Column widths
+
+Variable-length SQLBindCol buffers and descriptor octet lengths retain
+SQLLEN capacity. Column-wise fetch and positioned writes use the full
+stride. Individual SQLite values remain subject to conversion size limits.

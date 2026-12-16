@@ -201,7 +201,7 @@ typedef struct {
 
 typedef struct {
     SQLSMALLINT type;	/**< ODBC type */
-    SQLINTEGER max;	/**< Max. size of value buffer */
+    SQLLEN max;	/**< Max. size of value buffer */
     SQLLEN *lenp;	/**< Value return, actual size of value buffer */
     SQLLEN *indp;       /**< NULL indicator, may alias lenp */
     SQLPOINTER valp;	/**< Value buffer */

@@ -1549,7 +1549,22 @@ remains open. Log SHA-256 values follow.
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T095240.373817Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T095240.620728Z.log
 
-## Alpha.98 Parameter widths (Windows x64, pending)
+## Alpha.98 Parameter widths (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS 64-bit parameter
-size and buffer capacity and all previous explicit checks.
+Source ae520b4b27a6151184d48944dc38ef04255e6f37. Installed and tested DLL
+5941103f1d6953b74043933eb9175dfc9649273293a4aebd6e3b75171732afc5.
+206 PASS lines including 64-bit parameter size and buffer capacity.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+e161a7e3db9640fa453ea8628bcf847ad624ca924b2c73c9ade26e871649b494  arrays-20261216T095922.100348Z.log
+d22fd6f4890aa6c222d44e3683c4e1280e6d3f010618198a998b22c0132e6ce0  check-20261216-125921-681.log
+9556da045de5587fec78f7489237e6d9a0b59d9fe062981748ac2a7029a81692  install-20261216-125913-978.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T095922.580209Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T095922.825772Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T095923.074025Z.log
+
+## Alpha.99 Column widths (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS 64-bit column
+capacity and descriptor rebind and all previous explicit checks.

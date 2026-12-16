@@ -2895,7 +2895,7 @@ cis_result_ctype(STMT *s, int col, int type)
                       s->nowchar[0] || s->nowchar[1]);
 }
 
-static int
+static SQLLEN
 cis_bound_width(const BINDCOL *b, int type)
 {
     int width;
@@ -7650,7 +7650,7 @@ desc_set_bookmark(CISDESC *d, const CISREC *r)
         return desc_error(d, "HYC00", "bookmark binding unavailable");
     if (r->type != (variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK))
         return desc_error(d, "HY003", "bookmark type does not match cursor");
-    if (r->bytes < width || r->bytes > INT_MAX)
+    if (r->bytes < width)
         return desc_error(d, "HY090", "invalid bookmark buffer length");
     b->type = r->type;
     b->max = variable ? r->bytes : width;
@@ -7747,7 +7747,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         case SQL_DESC_OCTET_LENGTH_PTR: r.octets = v; break;
         case SQL_DESC_INDICATOR_PTR: r.ind = v; break;
         case SQL_DESC_OCTET_LENGTH:
-            if (num < 0 || num > INT_MAX) return desc_error(d,"HY090","invalid length");
+            if (num < 0) return desc_error(d,"HY090","invalid length");
             r.bytes = num; break;
         case SQL_DESC_LENGTH: r.size = num; break;
         case SQL_DESC_PRECISION: r.prec = num; break;
@@ -7965,7 +7965,7 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     d->msg[0] = 0;
     if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (recno < 0 || (!recno && !desc_bookmark(d))) rc = desc_error(d,"07009","invalid record number");
-    else if (len < 0 || len > INT_MAX) rc = desc_error(d,"HY090","invalid length");
+    else if (len < 0) rc = desc_error(d,"HY090","invalid length");
     else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
         rc = desc_error(d,"HY021","invalid datetime subtype");
     else {
@@ -12029,7 +12029,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     BINDCOL *b = &s->bindcols[i];
     COL *c = &s->cols[i];
     int type = cis_result_ctype(s, i, b->type);
-    int width = cis_bound_width(b, type);
+    SQLLEN width = cis_bound_width(b, type);
     int fixed = cis_ctype_size(type);
     FIXED_INPUT aligned;
     char strbuf[128], *cp;
@@ -12042,7 +12042,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	if (s->bind_type != SQL_BIND_BY_COLUMN) {
 	    dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
 	} else {
-	    dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
+	    dp = (SQLPOINTER) ((char *) b->valp + (SQLULEN)width * rsi);
 	}
 	if (s->bind_offs) {
 	    dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
@@ -12114,6 +12114,8 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
         dp = &aligned;
     }
     if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
+    /* The array stride is SQLLEN, but SQLite receives a single int-sized value. */
+    if (width > INT_MAX) width = INT_MAX;
     if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
         ((*lp < 0 && (*lp != SQL_NTS || type == SQL_C_BINARY)) ||
          *lp > width)) {
@@ -19389,7 +19391,7 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
     for (i = 0; s->bindcols && i < s->ncols; i++) {
 	BINDCOL *b = &s->bindcols[i];
         int type = cis_result_ctype(s, i, b->type);
-        int width = cis_bound_width(b, type);
+        SQLLEN width = cis_bound_width(b, type);
 	SQLPOINTER dp = 0;
 	SQLLEN *lp = 0;
 
@@ -19398,7 +19400,7 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
 	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
 		dp = (SQLPOINTER) ((char *) b->valp + s->bind_type * rsi);
 	    } else {
-		dp = (SQLPOINTER) ((char *) b->valp + width * rsi);
+		dp = (SQLPOINTER) ((char *) b->valp + (SQLULEN)width * rsi);
 	    }
 	    if (s->bind_offs) {
 		dp = (SQLPOINTER) ((char *) dp + *s->bind_offs);
@@ -19429,7 +19431,8 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
                 ++*row_errors;
                 return SQL_SUCCESS_WITH_INFO;
             }
-            ret = getrowdata(s, (SQLUSMALLINT) i, type, dp, width, &length, 0);
+            ret = getrowdata(s, (SQLUSMALLINT) i, type, dp,
+                             width > INT_MAX ? INT_MAX : (int)width, &length, 0);
             if (!split && lp && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON)
                 memcpy(lp, &length, sizeof(length));
             if (split && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON) {
