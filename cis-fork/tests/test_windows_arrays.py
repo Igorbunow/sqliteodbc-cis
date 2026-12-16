@@ -4143,6 +4143,66 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def guid_text_inputs(api, dbc, step, dll=None):
+    mode = 'W' if sys.platform == 'win32' else 'A'
+    sql = 'INSERT INTO guid145 VALUES(?)'
+    command = textbuf(sql, mode)
+    canonical = 'f0112233-4455-6677-8899-aabbccddeeff'
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE guid145(v TEXT)')
+    for ctype, encoding in [(1, 'ascii'), (-8, 'utf-16-le')]:
+        raw = canonical.upper().encode(encoding)
+        data = C.create_string_buffer(raw + '\0x\0'.encode(encoding))
+        size = L(len(raw))
+        with api.handle(3, dbc) as st:
+            api.ok(api.param(st, 1, 1, ctype, -11, 36, 0, data, C.sizeof(data), C.byref(size)),
+                   3, st, 'Text SQL_GUID bind')
+            api.exec(st, sql)
+            size.value = -3
+            api.exec(st, sql)
+            size.value = -1
+            api.exec(st, sql)
+            if dll is not None:
+                for count in (0, len(raw) - len(raw) // 36, len(raw) + len('\0x'.encode(encoding))):
+                    size.value = count
+                    rc = api.direct[mode](st, command, -3)
+                    diag = api.diagnostics(3, st)
+                    require(rc == -1 and any(r[0] == '22018' for r in diag),
+                            f'Invalid GUID text {ctype}/{count}: {rc} {diag}')
+                size.value = len(raw)
+                api.exec(st, sql)
+        if dll is not None:
+            request, put = dll.SQLParamData, dll.SQLPutData
+            request.argtypes, request.restype = [P, P], S
+            put.argtypes, put.restype = [P, P, L], S
+            with api.handle(3, dbc) as st:
+                token, size = P(), L(-2)
+                api.ok(api.param(st, 1, 1, ctype, -11, 36, 0, data, 0, C.byref(size)),
+                       3, st, 'Deferred text GUID')
+                require(api.direct[mode](st, command, -3) == 99, 'Text GUID needs data')
+                require(request(st, C.byref(token)) == 99 and token.value == C.addressof(data),
+                        'Text GUID token')
+                api.ok(put(st, data, 7), 3, st, 'GUID first chunk')
+                api.ok(put(st, C.byref(data, 7), len(raw) - 7), 3, st, 'GUID second chunk')
+                api.ok(request(st, C.byref(token)), 3, st, 'Finish text GUID')
+    if dll is not None:
+        for ctype, raw, state in [(1, canonical[:-1].encode() + b'G', '22018'),
+                                  (-2, bytes(16), '07006'), (4, bytes(4), '07006')]:
+            with api.handle(3, dbc) as st:
+                data, size = C.create_string_buffer(raw), L(len(raw))
+                api.ok(api.param(st, 1, 1, ctype, -11, 36, 0, data, len(raw), C.byref(size)),
+                       3, st, 'Negative GUID bind')
+                rc = api.direct[mode](st, command, -3)
+                records = api.diagnostics(3, st)
+                require(rc == -1 and any(r[0] == state for r in records),
+                        f'Expected {state} for GUID source {ctype}, got {rc} {records}')
+    api.value(dbc, 'SELECT count(*) FROM guid145', b'10' if dll is not None else b'6')
+    api.value(dbc, 'SELECT count(*) FROM guid145 WHERE v IS NULL', b'2')
+    api.value(dbc, f"SELECT count(*) FROM guid145 WHERE v='{canonical}'",
+              b'8' if dll is not None else b'4')
+    print('PASS text SQL_GUID conversion', 'DLL' if dll is not None else 'DM', step)
+
+
 def guid_writes(api, dbc, step, dll=None):
     from uuid import UUID
 
@@ -4386,6 +4446,7 @@ def direct_rows(path):
                 shared_rows(api, dbc, dll, False)
                 guid_reads(api, dbc, 0, dll)
                 guid_writes(api, dbc, 0, dll)
+                guid_text_inputs(api, dbc, 0, dll)
                 cursor_state(api, dbc, dll, 0)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
@@ -4397,6 +4458,7 @@ def direct_rows(path):
                     wide_sql_checks(api, dbc, dll, 1)
                 guid_reads(api, dbc, 1, dll)
                 guid_writes(api, dbc, 1, dll)
+                guid_text_inputs(api, dbc, 1, dll)
                 cursor_state(api, dbc, dll, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
@@ -5417,13 +5479,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.144 — сохранить второй файл')
+                   True, 'Alpha.145 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.144 — отменить замену')
+                   False, 'Alpha.145 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5436,7 +5498,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.144 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.145 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     unicode_dsn_checks(reg, api, dbc)
@@ -5448,6 +5510,7 @@ def checks(reg, key, api, dbc, name):
         try:
             guid_reads(api, dbc, step)
             guid_writes(api, dbc, step)
+            guid_text_inputs(api, dbc, step)
             embedded_reads(api, dbc, step, legacy)
             if not legacy:
                 embedded_reads(api, dbc, step, legacy, odd=True)
@@ -5560,7 +5623,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.144 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.145 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5568,11 +5631,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.144')
+                print('PASS alpha.145')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.144")
+                print("FAIL release check" if matrix or case else "FAIL alpha.145")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.144')
+    print('PASS alpha.145')

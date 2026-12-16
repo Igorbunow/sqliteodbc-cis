@@ -1448,3 +1448,12 @@ use the fixed C width. A bound SQL_C_GUID column also writes canonical
 text through positioned or bulk operations. SQLite column discovery
 and the default result type for ordinary text remain unchanged.
 See [ODBC GUID parameter conversion](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-guid?view=sql-server-ver17).
+
+### Alpha.145 Character parameters targeting SQL_GUID
+
+When SQL_GUID is explicitly requested, SQL_C_CHAR and SQL_C_WCHAR accept
+the same 36-character hexadecimal form as GUID reads. The driver validates
+the complete value after conversion and stores lowercase text. SQL_NTS
+ends at the first NUL. Invalid GUID text, including explicitly counted
+NULs, returns 22018. Binary and numeric sources return 07006. SQL NULL
+remains NULL. Ordinary text targets retain their existing behavior.

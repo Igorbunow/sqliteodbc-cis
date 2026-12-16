@@ -7547,6 +7547,40 @@ typedef union {
 } FIXED_INPUT;
 
 #ifdef SQL_C_GUID
+/* Decode text fields into native integers. The last eight bytes retain
+ * display order. Copy only after validation, including for packed rows. */
+static int
+parse_guid(const char *text, size_t bytes, void *out)
+{
+    SQLGUID value;
+    unsigned char octets[16];
+    int i, offset = 0;
+
+    if (bytes != 36) return 0;
+    for (i = 0; i < 16; ++i) {
+        int j, byte = 0;
+        if (i == 4 || i == 6 || i == 8 || i == 10) {
+            if (text[offset++] != '-') return 0;
+        }
+        for (j = 0; j < 2; ++j) {
+            unsigned char c = text[offset++];
+            byte *= 16;
+            if (c >= '0' && c <= '9') byte += c - '0';
+            else if (c >= 'a' && c <= 'f') byte += c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') byte += c - 'A' + 10;
+            else return 0;
+        }
+        octets[i] = (unsigned char)byte;
+    }
+    value.Data1 = ((SQLUINTEGER)octets[0] << 24) | (octets[1] << 16) |
+                  (octets[2] << 8) | octets[3];
+    value.Data2 = (octets[4] << 8) | octets[5];
+    value.Data3 = (octets[6] << 8) | octets[7];
+    memcpy(value.Data4, octets + 8, 8);
+    memcpy(out, &value, sizeof(value));
+    return 1;
+}
+
 /* SQLGUID stores the first three fields in host byte order. SQLite
  * receives canonical ASCII text, independent of the Windows code page. */
 static void
@@ -8149,6 +8183,29 @@ setupparam(STMT *s, char *sql, int pnum)
 		(*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
     }
+#ifdef SQL_C_GUID
+    if (p->stype == SQL_GUID && type != SQL_C_GUID) {
+        size_t bytes;
+
+        if (type != SQL_C_CHAR
+#ifdef WCHARSUPPORT
+            && type != SQL_C_WCHAR
+#endif
+        ) {
+            setstat(s, -1, "unsupported GUID parameter conversion", "07006");
+            return SQL_ERROR;
+        }
+        /* Validate the entire converted value, including deferred chunks. */
+        bytes = p->s3size < 0 ? strlen(p->s3val) : (size_t)p->s3size;
+        if (!parse_guid(p->s3val, bytes, &aligned.guid)) {
+            setstat(s, -1, "invalid GUID text", "22018");
+            return SQL_ERROR;
+        }
+        format_guid(p->strbuf, &aligned.guid);
+        p->s3val = p->strbuf;
+        p->s3size = 36;
+    }
+#endif
 #ifdef SQL_BIT
     if (p->stype == SQL_BIT) return bit_parameter(s, p);
 #endif
@@ -18370,42 +18427,6 @@ overflow:
     return SQL_ERROR;
 }
 
-#ifdef SQL_C_GUID
-/* Decode text fields into native integers. The last eight bytes retain
- * display order. Copy only after validation, including for packed rows. */
-static int
-guid_result(const char *text, int bytes, void *out)
-{
-    SQLGUID value;
-    unsigned char octets[16];
-    int i, offset = 0;
-
-    if ((bytes ? (size_t)bytes : strlen(text)) != 36) return 0;
-    for (i = 0; i < 16; ++i) {
-        int j, byte = 0;
-        if (i == 4 || i == 6 || i == 8 || i == 10) {
-            if (text[offset++] != '-') return 0;
-        }
-        for (j = 0; j < 2; ++j) {
-            unsigned char c = text[offset++];
-            byte *= 16;
-            if (c >= '0' && c <= '9') byte += c - '0';
-            else if (c >= 'a' && c <= 'f') byte += c - 'a' + 10;
-            else if (c >= 'A' && c <= 'F') byte += c - 'A' + 10;
-            else return 0;
-        }
-        octets[i] = (unsigned char)byte;
-    }
-    value.Data1 = ((SQLUINTEGER)octets[0] << 24) | (octets[1] << 16) |
-                  (octets[2] << 8) | octets[3];
-    value.Data2 = (octets[4] << 8) | octets[5];
-    value.Data3 = (octets[6] << 8) | octets[7];
-    memcpy(value.Data4, octets + 8, 8);
-    memcpy(out, &value, sizeof(value));
-    return 1;
-}
-#endif
-
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
  * friends and SQLGetData().
@@ -18542,7 +18563,8 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         switch (type) {
 #ifdef SQL_C_GUID
         case SQL_C_GUID:
-            if (!guid_result(*data, s->cellbytes ? s->cellbytes[data - s->rows] : 0, val)) {
+            if (!parse_guid(*data, s->cellbytes && s->cellbytes[data - s->rows] ?
+                            (size_t)s->cellbytes[data - s->rows] : strlen(*data), val)) {
                 setstat(s, -1, "invalid GUID text", "22018");
                 return SQL_ERROR;
             }
