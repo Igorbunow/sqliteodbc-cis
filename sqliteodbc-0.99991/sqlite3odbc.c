@@ -10121,7 +10121,7 @@ SQLTablePrivileges(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtableprivileges(stmt, catalog, catalogLen, schema, schemaLen,
@@ -10192,7 +10192,7 @@ SQLTablePrivilegesW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, catalog, catalogLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
@@ -10262,7 +10262,7 @@ SQLColumnPrivileges(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
 		      colPrivSpec3, array_size(colPrivSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -10295,7 +10295,7 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, table, tableLen, NULL) != SQL_SUCCESS) goto invalid;
@@ -10613,7 +10613,7 @@ SQLPrimaryKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprimarykeys(stmt, cat, catLen, schema, schemaLen,
@@ -10682,7 +10682,7 @@ SQLPrimaryKeysW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, cat, catLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
@@ -11032,7 +11032,7 @@ SQLSpecialColumns(SQLHSTMT stmt, SQLUSMALLINT id,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvspecialcolumns(stmt, id, cat, catLen, schema, schemaLen,
@@ -11106,7 +11106,7 @@ SQLSpecialColumnsW(SQLHSTMT stmt, SQLUSMALLINT id,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, cat, catLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
@@ -11589,7 +11589,7 @@ SQLForeignKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvforeignkeys(stmt,
@@ -11702,7 +11702,7 @@ SQLForeignKeysW(SQLHSTMT stmt,
     char *fc = NULL, *fs = NULL, *ft = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, PKcatalog, PKcatalogLen, &pc);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, PKschema, PKschemaLen, &ps);
@@ -12149,7 +12149,7 @@ SQLProcedures(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
 		      procSpec3, array_size(procSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -12178,7 +12178,7 @@ SQLProceduresW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
@@ -12264,7 +12264,7 @@ SQLProcedureColumns(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
 		      procColSpec3, array_size(procColSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -12297,7 +12297,7 @@ SQLProcedureColumnsW(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
     if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
@@ -19341,7 +19341,7 @@ SQLTables(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtables(stmt, cat, catLen, schema, schemaLen,
@@ -19421,7 +19421,7 @@ SQLTablesW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL, *y = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, cat, catLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
@@ -19932,7 +19932,7 @@ SQLColumns(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvcolumns(stmt, cat, catLen, schema, schemaLen,
@@ -20012,7 +20012,7 @@ SQLColumnsW(SQLHSTMT stmt,
     char *c = NULL, *s = NULL, *t = NULL, *k = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, cat, catLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
@@ -20458,7 +20458,7 @@ SQLGetTypeInfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -20478,7 +20478,7 @@ SQLGetTypeInfoW(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -20824,7 +20824,7 @@ SQLStatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 #endif
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvstatistics(stmt, cat, catLen, schema, schemaLen,
@@ -20895,7 +20895,7 @@ SQLStatisticsW(SQLHSTMT stmt, SQLWCHAR *cat, SQLSMALLINT catLen,
     char *c = NULL, *s = NULL, *t = NULL;
     SQLRETURN ret;
 
-    HSTMT_API_LOCK(stmt);
+    HSTMT_NO_PENDING_LOCK(stmt);
     ret = wide_name((STMT *)stmt, cat, catLen, &c);
     if (ret != SQL_SUCCESS) goto done;
     ret = wide_name((STMT *)stmt, schema, schemaLen, &s);

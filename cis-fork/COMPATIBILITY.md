@@ -1546,3 +1546,9 @@ While SQL_NEED_DATA is pending, attempts to replace or execute the SQL,
 change parameter or column bindings, set statement options or attributes,
 set parameter array options, or call SQLSetPos or SQLBulkOperations return
 HY010 (S1010 for ODBC 2). The original parameter transfer can continue.
+
+### Alpha.157 catalog calls during deferred input
+
+Catalog calls on a statement waiting for parameter data return HY010
+(S1010 for ODBC 2) and preserve the transfer. Another statement on the
+same connection can still retrieve catalog information.
