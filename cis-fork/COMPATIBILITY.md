@@ -1108,3 +1108,11 @@ excluding the terminator. SQLGetDescRec returns the same byte count.
 
 SQLColAttribute, SQLColAttributes and the IRD report two hexadecimal
 characters per binary byte for display. Octet lengths remain in bytes.
+
+## Alpha.113 Timestamp metadata
+
+TIMESTAMP and DATETIME default to three fractional digits and a column
+width of 23. Precision zero gives width 19. Precision p from 1 to 9 gives
+width 20 + p. Other declared precisions fall back to three digits.
+This changes the former fixed width of 32 in SQLColumns and result metadata.
+It does not impose rounding on stored SQLite values.

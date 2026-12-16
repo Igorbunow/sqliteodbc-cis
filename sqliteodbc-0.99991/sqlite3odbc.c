@@ -2692,7 +2692,7 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
 #ifdef SQL_TYPE_TIMESTAMP
     case SQL_TYPE_TIMESTAMP:
 #endif
-    case SQL_TIMESTAMP:     m = 32; d = 3; break;
+    case SQL_TIMESTAMP:     m = 23; d = 3; break;
 #ifdef SQL_LONGVARCHAR
     case SQL_LONGVARCHAR :  m = 65536; d = 0; break;
 #endif
@@ -2731,6 +2731,15 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
 		m = d = mm;
 	    }
 	}
+    }
+    if (sqltype == SQL_TIMESTAMP
+#ifdef SQL_TYPE_TIMESTAMP
+        || sqltype == SQL_TYPE_TIMESTAMP
+#endif
+    ) {
+        /* YYYY-MM-DD hh:mm:ss plus an optional fractional part. */
+        if (d < 0 || d > 9) d = 3;
+        m = d ? 20 + d : 19;
     }
     if (mp) {
 	*mp = m;
@@ -20478,7 +20487,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLPOINTER name,
               ? decimal : c->size;
     }
     if (digits) {
-	*digits = 0;
+	*digits = catalog_datetime(c->type) == SQL_CODE_TIMESTAMP ? c->prec : 0;
     }
     if (nullable) {
         *nullable = result_nullable(s, c);
@@ -20678,7 +20687,7 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	    case SQL_TYPE_TIMESTAMP:
 #endif
 	    case SQL_TIMESTAMP:
-		*val2 = (c->prec >= 0 && c->prec <= 3) ? c->prec : 3;
+		*val2 = (c->prec >= 0 && c->prec <= 9) ? c->prec : 3;
 		break;
 	    default:
 		*val2 = c->prec;
@@ -20962,7 +20971,7 @@ numeric_attribute:
 	case SQL_TYPE_TIMESTAMP:
 #endif
 	case SQL_TIMESTAMP:
-	    v = (c->prec >= 0 && c->prec <= 3) ? c->prec : 3;
+	    v = (c->prec >= 0 && c->prec <= 9) ? c->prec : 3;
 	    break;
 	default:
 	    v = c->prec;

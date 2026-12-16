@@ -4018,7 +4018,7 @@ def metadata_checks(api, dbc):
             b'f': (8, 53, None, 2, 8, None, None),
             b'd': (91, 10, None, None, 9, 1, None),
             b't': (92, 8, 0, None, 9, 2, None),
-            b'ts': (93, 32, 3, None, 9, 3, None),
+            b'ts': (93, 23, 3, None, 9, 3, None),
             b'b': (-3, 19, None, None, -3, None, 19),
             b'l': (-4, 65536, None, None, -4, None, 65536),
         }
@@ -4263,6 +4263,27 @@ def metadata_checks(api, dbc):
             if idx <= 3:
                 require(number(ird, idx, 1013, L) == expected // 2, f'Binary byte length {idx}')
     print('PASS binary display sizes and byte lengths')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE stamp113(a TIMESTAMP, b TIMESTAMP(0), '
+                     'c TIMESTAMP(1), d TIMESTAMP(6), e TIMESTAMP(9), f DATETIME(2))')
+        api.exec(st, 'SELECT * FROM stamp113')
+        ird = P()
+        api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'Timestamp IRD')
+        for idx, precision in enumerate((3, 0, 1, 6, 9, 2), 1):
+            width = 20 + precision if precision else 19
+            size, digits = UL(), S(-1)
+            api.ok(api.describe['W'](st, idx, buf, len(buf), C.byref(length), None,
+                                     C.byref(size), C.byref(digits), None), 3, st, 'Timestamp size')
+            require((size.value, digits.value) == (width, precision),
+                    f'Timestamp {idx}: {size.value}/{digits.value}, expected {width}/{precision}')
+            for code, wanted, kind in ((6, width, L), (1005, precision, S)):
+                values = [number(ird, idx, code, kind)]
+                for request in (column, legacy110):
+                    value = L(-1)
+                    api.ok(request(st, idx, code, None, 0, None, C.byref(value)), 3, st, 'Timestamp field')
+                    values.append(value.value)
+                require(values == [wanted] * 3, f'Timestamp {idx}/{code}: {values}, expected {wanted}')
+    print('PASS timestamp display widths and fractional precision')
 
 
 def implicit_dm_rows(mode=None):
@@ -4403,7 +4424,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.112 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.113 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4411,11 +4432,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.112')
+                print('PASS alpha.113')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.112")
+                print("FAIL release check" if matrix or case else "FAIL alpha.113")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.112')
+    print('PASS alpha.113')
