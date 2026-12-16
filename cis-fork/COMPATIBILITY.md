@@ -1470,3 +1470,15 @@ limits valid indexes even when bindings survive a shorter reprepare.
 ODBC 3 reports 07009 for an invalid marker and HY010 before preparation
 or during data at execution.
 See [SQLDescribeParam](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribeparam-function?view=sql-server-ver17).
+
+### Alpha.147 Bound parameter descriptor lengths and precision
+
+The IPD reports SQL_DESC_OCTET_LENGTH for character and binary targets
+without a terminator. Wide targets use sizeof(SQLWCHAR) bytes per unit.
+An octet count beyond signed SQLLEN returns SQL_NO_TOTAL. SQL_DESC_LENGTH
+retains the full declared size. The APD still describes the C buffer.
+SQL_TYPE_TIME and SQL_TYPE_TIMESTAMP use DecimalDigits as precision.
+SQL_DECIMAL and SQL_NUMERIC retain precision and scale separately.
+SQLDescribeParam returns fractional digits for both temporal types.
+See [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17)
+and [descriptor fields](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetdescfield-function?view=sql-server-ver17).

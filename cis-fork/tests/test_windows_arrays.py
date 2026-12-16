@@ -4192,6 +4192,36 @@ def parameter_description_checks(api, dbc, dll=None):
             api.ok(api.param(st, 2, 1, 1, target, width, scale, value, 64, C.byref(length)),
                    3, st, 'Rebind marker')
             check(2, (target, width, scale, 2))
+        record = fn('SQLGetDescRecW', P, S, P, S, P, P, P, P, P, P, P)
+        cases = [(kind, 51, 0, 51, 0, 0) for kind in (1, 12, -1, -2, -3, -4)]
+        cases += [(kind, 51, 0, 102, 0, 0) for kind in (-8, -9, -10)]
+        cases += [(93, 26, 6, 0, 6, 0), (92, 12, 3, 0, 3, 0),
+                  (3, 18, 4, 0, 18, 4), (2, 15, 2, 0, 15, 2)]
+        if dll is not None:
+            limit = (1 << (C.sizeof(L) * 8 - 1)) - 1
+            cases += [(-9, limit // 2, 0, limit - 1, 0, 0),
+                      (-9, limit // 2 + 1, 0, -4, 0, 0),
+                      (-3, limit, 0, limit, 0, 0), (12, 0, 0, 0, 0, 0)]
+        for target, width, digits, octets, precision, scale in cases:
+            api.ok(api.param(st, 2, 1, 1, target, width, digits, value, 64, C.byref(length)),
+                   3, st, 'Bind parameter metadata')
+            for code, kind, expected in ((1013, L, octets), (1005, S, precision), (1006, S, scale)):
+                actual = kind(-99)
+                api.ok(field(ipd, 2, code, C.byref(actual), C.sizeof(actual), None),
+                       4, ipd, 'Read IPD length and precision')
+                require(actual.value == expected,
+                        f'IPD {target}/{width} field {code}: {actual.value} vs {expected}')
+            name, size, prec, dec = C.create_string_buffer(64), L(-99), S(-99), S(-99)
+            api.ok(record(ipd, 2, name, 32, None, None, None, C.byref(size), C.byref(prec),
+                          C.byref(dec), None), 4, ipd, 'Read IPD record')
+            require((size.value, prec.value, dec.value) == (octets, precision, scale),
+                    f'IPD record mismatch for {target}/{width}')
+            reported, fraction = UL(), S(-1)
+            api.ok(describe(st, 2, None, C.byref(reported), C.byref(fraction), None),
+                   3, st, 'Describe parameter size and digits')
+            require((reported.value, fraction.value) == (width, digits),
+                    f'Describe {target}/{width}: {reported.value}, {fraction.value}')
+        print('PASS IPD octets, precision and scale', 'DLL' if dll else 'DM', len(cases))
         check(1)
         if dll is not None:
             rejected(0, '07009')
@@ -5560,13 +5590,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.146 — сохранить второй файл')
+                   True, 'Alpha.147 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.146 — отменить замену')
+                   False, 'Alpha.147 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5579,7 +5609,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.146 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.147 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     unicode_dsn_checks(reg, api, dbc)
@@ -5705,7 +5735,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.146 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.147 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5713,11 +5743,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.146')
+                print('PASS alpha.147')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.146")
+                print("FAIL release check" if matrix or case else "FAIL alpha.147")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.146')
+    print('PASS alpha.147')

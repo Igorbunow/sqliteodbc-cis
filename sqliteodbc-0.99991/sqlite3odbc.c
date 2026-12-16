@@ -8590,7 +8590,10 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     record = desc_read(s->active[3], pnum - 1);
     if (dtype) *dtype = record.type;
     if (size) *size = record.size;
-    if (decdigits) *decdigits = record.scale;
+    if (decdigits) {
+        *decdigits = (record.type == SQL_TYPE_TIME || record.type == SQL_TYPE_TIMESTAMP)
+                     ? record.prec : record.scale;
+    }
     if (nullable) *nullable = record.nullable;
     ret = SQL_SUCCESS;
     goto done;
@@ -8937,6 +8940,38 @@ result_octets(SQLSMALLINT type, int size)
     return size;
 }
 
+/* IPD lengths describe the SQL target, not the application's C buffer.
+ * Check the signed SQLLEN limit before scaling a full-width ColumnSize. */
+static void
+parameter_metadata(CISREC *r, const BINDPARM *p)
+{
+    SQLULEN unit = 1, limit = ((SQLULEN)-1) >> 1;
+
+    r->type = p->stype;
+    r->size = p->coldef;
+    r->bytes = r->prec = r->scale = 0;
+    switch (r->type) {
+#ifdef SQL_WCHAR
+    case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+        unit = sizeof(SQLWCHAR);
+        break;
+#endif
+    case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+    case SQL_BINARY: case SQL_VARBINARY: case SQL_LONGVARBINARY:
+        break;
+    case SQL_TYPE_TIME: case SQL_TYPE_TIMESTAMP:
+        r->prec = p->scale;
+        return;
+    default:
+        if (desc_radix(r->type) && r->size <= SHRT_MAX)
+            r->prec = (SQLSMALLINT)r->size;
+        if (r->type == SQL_DECIMAL || r->type == SQL_NUMERIC)
+            r->scale = p->scale;
+        return;
+    }
+    r->bytes = r->size > limit / unit ? SQL_NO_TOTAL : (SQLLEN)(r->size * unit);
+}
+
 static CISREC
 desc_read(CISDESC *d, int i)
 {
@@ -8987,10 +9022,7 @@ desc_read(CISDESC *d, int i)
     } else if ((d->kind & 1) && i < s->nbindparms && s->bindparms[i].bound) {
         BINDPARM *p = s->bindparms + i;
         if (d->kind == 3) {
-            r.type = p->stype;
-            r.size = p->coldef;
-            r.prec = p->coldef <= SHRT_MAX ? (SQLSMALLINT)p->coldef : 0;
-            r.scale = p->scale;
+            parameter_metadata(&r, p);
         } else {
             r.pending_datetime = 0;
             r.type = p->type;

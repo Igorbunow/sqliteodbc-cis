@@ -2308,9 +2308,27 @@ e9f9df3e3dec4a839b027381123a3bbda447bc1b2a17baa9d466ef1c81770c2a  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T192820.817833Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T192821.112157Z.log
 
-## Alpha.146 SQLDescribeParam and IPD (Windows x64, pending)
+## Alpha.146 SQLDescribeParam and IPD (Windows x64, passed)
 
 Run --explicit-detach. Compare parameter descriptions to the IPD for
 unbound, rebound and reset markers via DLL and Driver Manager. Direct
 checks include reprepare, optional outputs, invalid indexes and a
 complete data-at-execution sequence. Implicit shared ARD release remains open.
+
+Windows x64 passed on 2818433. Two DLL and four Driver Manager runs
+passed parameter rebind, reset and fallback checks. The arrays log
+contains 306 PASS lines. All explicit detach cases exited with zero.
+
+a3692ed16cabe8b0e7cc2f36cf7e44debe19c8d24337a786445abada4b79dace  arrays-20261216T193751.614638Z.log
+888017491fc5d30a0579bf73a4845ec42bc04ee47d5000897a32ccf1afd536f6  check-20261216-223751-159.log
+649951722b4c60e38e3110a17df5e509b7f4ca7e22434fc117163742302fe52c  install-20261216-223739-704.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T193752.334983Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T193752.629726Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T193752.920630Z.log
+
+## Alpha.147 IPD lengths and precision (Windows x64, pending)
+
+Run --explicit-detach. Compare SQLGetDescFieldW and SQLGetDescRecW
+with SQLDescribeParam using 13 target declarations via the Driver Manager
+and 17 directly. Direct cases also exercise SQLLEN boundaries without
+allocating a large buffer. Implicit shared ARD release remains open.
