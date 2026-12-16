@@ -111,6 +111,8 @@ static struct dl_sqlite3_funcs {
     const char * (*libversion)(void);
     int (*load_extension)(sqlite3 *p0, const char *p1, const char *p2,
 			  char **p3);
+    sqlite3 *(*context_db_handle)(sqlite3_context *);
+    int (*limit)(sqlite3 *, int, int);
     void * (*malloc)(int p0);
     char * (*mprintf)(const char *p0, ...);
     int (*open)(const char *p0, sqlite3 **p1);
@@ -185,6 +187,8 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_last_insert_rowid     dls_funcs.last_insert_rowid
 #define sqlite3_libversion	      dls_funcs.libversion
 #define sqlite3_load_extension	      dls_funcs.load_extension
+#define sqlite3_context_db_handle     dls_funcs.context_db_handle
+#define sqlite3_limit                 dls_funcs.limit
 #define sqlite3_malloc		      dls_funcs.malloc
 #define sqlite3_mprintf		      dls_funcs.mprintf
 #define sqlite3_open		      dls_funcs.open
@@ -3239,6 +3243,7 @@ errout:
                                 { "OCTET_LENGTH", "cis_octets" },
                                 { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
                                 { "CONCAT", "cis_cat" },
+                                { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
                                 { "SUBSTRING", "substr" },
                                 { "CHAR_LENGTH", "length" },
@@ -4422,7 +4427,7 @@ set_catalog_mode(DBC *d, const char *value)
  * keeping embedded zero bytes and avoiding any conversion to the ANSI page. */
 enum string_op {
     STR_LEFT, STR_RIGHT, STR_LENGTH, STR_OCTETS, STR_BITS,
-    STR_LOCATE, STR_INSERT, STR_CONCAT
+    STR_LOCATE, STR_INSERT, STR_CONCAT, STR_REPEAT, STR_SPACE
 };
 
 static int
@@ -4455,6 +4460,61 @@ odbc_locate(sqlite3_context *ctx, const unsigned char *needle, int length,
     sqlite3_result_int(ctx, 0);
 }
 
+static int
+odbc_string_limit(sqlite3_context *ctx)
+{
+#ifdef SQLITE_LIMIT_LENGTH
+    sqlite3 *db = sqlite3_context_db_handle(ctx);
+    if (db) {
+        int limit = sqlite3_limit(db, SQLITE_LIMIT_LENGTH, -1);
+        if (limit > 0 && limit < INT_MAX) return limit;
+        if (limit == 0) return 0;
+    }
+#endif
+    return INT_MAX - 1;
+}
+
+static void
+odbc_repeat(sqlite3_context *ctx, const unsigned char *text, int bytes,
+            sqlite_int64 count)
+{
+    int total, used;
+    char *out;
+
+    if (count < 0) {
+        sqlite3_result_error(ctx, "negative repeat count", -1);
+        return;
+    }
+    if (!bytes || !count) {
+        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+        return;
+    }
+    /* Check the connection limit before multiplying a 64-bit count. */
+    if (count > odbc_string_limit(ctx) / bytes) {
+        sqlite3_result_error(ctx, "string result too large", -1);
+        return;
+    }
+    total = (int)(count * bytes);
+    out = sqlite3_malloc(total + 1);
+    if (!out) {
+        sqlite3_result_error(ctx, "out of memory", -1);
+        return;
+    }
+    if (bytes == 1) {
+        memset(out, *text, total);
+    } else {
+        memcpy(out, text, bytes);
+        used = bytes;
+        while (used < total) {
+            int chunk = min(used, total - used);
+            memcpy(out + used, out, chunk);
+            used += chunk;
+        }
+    }
+    out[total] = 0;
+    sqlite3_result_text(ctx, out, total, sqlite3_free);
+}
+
 /* CONCAT is an insertion at the end with no characters removed. */
 static void
 odbc_splice(sqlite3_context *ctx, const unsigned char *text, int bytes,
@@ -4464,7 +4524,7 @@ odbc_splice(sqlite3_context *ctx, const unsigned char *text, int bytes,
     sqlite_int64 total = (sqlite_int64)first + length + tail;
     char *out;
 
-    if (total >= INT_MAX) {
+    if (total > odbc_string_limit(ctx)) {
         sqlite3_result_error(ctx, "string result too large", -1);
         return;
     }
@@ -4494,6 +4554,10 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
             return;
         }
     }
+    if (op == STR_SPACE) {
+        odbc_repeat(ctx, (const unsigned char *)" ", 1, sqlite3_value_int64(args[0]));
+        return;
+    }
     if (op == STR_OCTETS || op == STR_BITS) {
         bytes = sqlite3_value_bytes(args[0]);
         sqlite3_result_int64(ctx, (sqlite_int64)bytes * (op == STR_BITS ? 8 : 1));
@@ -4505,6 +4569,10 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
         return;
     }
     bytes = sqlite3_value_bytes(args[0]);
+    if (op == STR_REPEAT) {
+        odbc_repeat(ctx, text, bytes, sqlite3_value_int64(args[1]));
+        return;
+    }
     if (op == STR_LOCATE || op == STR_INSERT || op == STR_CONCAT) {
         sqlite3_value *arg = args[op == STR_INSERT ? 3 : 1];
         const unsigned char *other = sqlite3_value_text(arg);
@@ -4577,6 +4645,7 @@ register_odbc_strings(sqlite3 *db)
         { "cis_len", 1, STR_LENGTH }, { "cis_octets", 1, STR_OCTETS },
         { "cis_loc", 2, STR_LOCATE }, { "cis_loc", 3, STR_LOCATE },
         { "cis_ins", 4, STR_INSERT }, { "cis_cat", 2, STR_CONCAT },
+        { "cis_rep", 2, STR_REPEAT }, { "cis_sp", 1, STR_SPACE },
         { "cis_bits", 1, STR_BITS }
     };
     int i, rc;
@@ -14021,6 +14090,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_STRING_FUNCTIONS:
         *((SQLUINTEGER *) val) = SQL_FN_STR_LTRIM | SQL_FN_STR_RTRIM |
             SQL_FN_STR_REPLACE | SQL_FN_STR_SUBSTRING | SQL_FN_STR_UCASE |
+            SQL_FN_STR_REPEAT | SQL_FN_STR_SPACE |
             SQL_FN_STR_LOCATE | SQL_FN_STR_LOCATE_2 | SQL_FN_STR_INSERT | SQL_FN_STR_CONCAT |
             SQL_FN_STR_LEFT | SQL_FN_STR_RIGHT | SQL_FN_STR_LENGTH |
             SQL_FN_STR_BIT_LENGTH | SQL_FN_STR_OCTET_LENGTH |
@@ -24848,6 +24918,8 @@ static struct {
     DLS_ENT(last_insert_rowid, dls_0LL),
     DLS_ENT(libversion, dls_empty),
     DLS_ENT(load_extension, dls_error),
+    DLS_ENT(context_db_handle, dls_null),
+    DLS_ENT(limit, dls_0),
     DLS_ENT(malloc, malloc),
     DLS_ENT(mprintf, dls_null),
     DLS_ENT(open, dls_error),

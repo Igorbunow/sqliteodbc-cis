@@ -1196,3 +1196,11 @@ INSERT counts code points and appends if the start exceeds the string length.
 Both require a positive start. Negative deletion lengths are errors.
 CONCAT preserves embedded zero bytes. All three propagate NULL and use
 connection-local functions when translated by SQLNativeSql.
+
+## Alpha.124 String repetition
+
+REPEAT and SPACE propagate NULL and return empty text for zero repetitions.
+Negative counts and results exceeding the SQLite connection length limit
+are errors. REPEAT preserves embedded zero bytes. INSERT and CONCAT now
+also check the connection limit before allocating their output.
+SQLNativeSql translations use functions registered by this driver.

@@ -1908,6 +1908,35 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x10023 == 0x10023, f'String operations mask {caps.value:#x}')
     print('PASS ODBC locate, insert and concat, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn REPEAT('ab',?)}, hex({fn SPACE(3)}), "
+                   "hex({fn REPEAT(char(1046,128512),2)}), hex({fn REPEAT(char(65,0),3)}), "
+                   "{fn REPEAT('',4294967296)}, {fn REPEAT('x',0)}, {fn SPACE(0)}, "
+                   "{fn CONCAT('x',{fn SPACE(2)})}, {fn REPEAT(NULL,2)}, "
+                   "{fn REPEAT('abc',NULL)}, {fn SPACE(NULL)}, length({fn REPEAT('abc',1001)})")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare repetition')
+        count, size = I(3), L(4)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(count), 4, C.byref(size)), 3, st, 'Repeat count')
+        api.ok(execute72(st), 3, st, 'Execute repetition')
+        api.ok(api.fetch(st), 3, st, 'Fetch repetition')
+        results = (b'ababab', b'202020', b'D096F09F9880' * 2, b'4100' * 3, b'', b'', b'',
+                   b'x  ', None, None, None, b'3003')
+        for idx, expected in enumerate(results, 1):
+            out, length = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(length)), 3, st, 'Read repetition')
+            actual = None if length.value == -1 else out.value
+            require(actual == expected, f'Repetition {idx}: {actual} vs {expected}')
+    for expr in ("REPEAT('abc',9223372036854775807)", "SPACE(4294967296)", "SPACE(-1)", "REPEAT('a',-1)"):
+        with api.handle(3, dbc) as st:
+            command = 'SELECT {fn ' + expr + '}'
+            api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare invalid repetition')
+            rc = execute72(st)
+            if rc in (0, 1):
+                rc = api.fetch(st)
+            require(rc == -1 and api.diagnostics(3, st), f'Expected rejection of {expr}, got {rc}')
+    api.ok(info(dbc, 50, C.byref(caps), 4, C.byref(width)), 2, dbc, 'Repetition mask')
+    require(caps.value & 0x40080 == 0x40080, f'Repetition mask {caps.value:#x}')
+    print('PASS ODBC repeat, space and size limits, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -4735,7 +4764,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.123 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.124 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4743,11 +4772,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.123')
+                print('PASS alpha.124')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.123")
+                print("FAIL release check" if matrix or case else "FAIL alpha.124")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.123')
+    print('PASS alpha.124')
