@@ -1885,6 +1885,29 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x480214 == 0x480214, f'String mask {caps.value:#x}')
     print('PASS ODBC string slices and lengths, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn LOCATE('Z',char(1046,128512,90))}, {fn LOCATE('ab','ababc',?)}, "
+                   "{fn LOCATE('x','abc')}, {fn LOCATE('a','a',4294967296)}, "
+                   "{fn INSERT('abcdef',2,3,'X')}, hex({fn INSERT(char(1046,128512,90),2,1,'!')}), "
+                   "{fn INSERT('abc',4,0,'d')}, {fn INSERT('abc',2,4294967296,'')}, "
+                   "{fn CONCAT({fn LEFT('abc',2)}, {fn RIGHT('xyz',2)})}, "
+                   "hex({fn CONCAT(char(65,0),char(66))}), {fn CONCAT('', '')}, "
+                   "{fn LOCATE('a','abc',NULL)}, {fn INSERT('abc',1,1,NULL)}, {fn CONCAT(NULL,'x')}")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare string operations')
+        start, size = I(2), L(4)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(start), 4, C.byref(size)), 3, st, 'Bind start')
+        api.ok(execute72(st), 3, st, 'Execute string operations')
+        api.ok(api.fetch(st), 3, st, 'Fetch string operations')
+        results = (b'3', b'3', b'0', b'0', b'aXef', b'D096215A', b'abcd', b'a',
+                   b'abyz', b'410042', b'', None, None, None)
+        for idx, expected in enumerate(results, 1):
+            out, size = C.create_string_buffer(48), L()
+            api.ok(api.get(st, idx, 1, out, 48, C.byref(size)), 3, st, 'Read string operation')
+            actual = None if size.value == -1 else out.value
+            require(actual == expected, f'String operation {idx}: {actual} vs {expected}')
+    api.ok(info(dbc, 50, C.byref(caps), 4, C.byref(width)), 2, dbc, 'String operations mask')
+    require(caps.value & 0x10023 == 0x10023, f'String operations mask {caps.value:#x}')
+    print('PASS ODBC locate, insert and concat, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -4712,7 +4735,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.122 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.123 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4720,11 +4743,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.122')
+                print('PASS alpha.123')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.122")
+                print("FAIL release check" if matrix or case else "FAIL alpha.123")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.122')
+    print('PASS alpha.123')

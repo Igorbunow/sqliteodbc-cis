@@ -1187,3 +1187,12 @@ OCTET_LENGTH and BIT_LENGTH measure UTF-8 text or raw BLOB bytes.
 NULL arguments propagate. SQLGetInfo reports all five functions.
 SQLNativeSql emits connection-local helper names for these escapes.
 Execute the translated SQL on a connection opened by this driver.
+
+## Alpha.123 String operations
+
+ODBC LOCATE accepts two arguments or a third starting position. It matches
+exact text and returns a one-based code point position or zero for no match.
+INSERT counts code points and appends if the start exceeds the string length.
+Both require a positive start. Negative deletion lengths are errors.
+CONCAT preserves embedded zero bytes. All three propagate NULL and use
+connection-local functions when translated by SQLNativeSql.

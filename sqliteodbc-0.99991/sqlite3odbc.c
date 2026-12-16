@@ -3237,6 +3237,8 @@ errout:
                                 { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
                                 { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
                                 { "OCTET_LENGTH", "cis_octets" },
+                                { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
+                                { "CONCAT", "cis_cat" },
                                 { "UCASE", "upper" }, { "LCASE", "lower" },
                                 { "SUBSTRING", "substr" },
                                 { "CHAR_LENGTH", "length" },
@@ -4418,7 +4420,65 @@ set_catalog_mode(DBC *d, const char *value)
 
 /* Connection-local targets for ODBC escapes. Count UTF-8 code points,
  * keeping embedded zero bytes and avoiding any conversion to the ANSI page. */
-enum string_op { STR_LEFT, STR_RIGHT, STR_LENGTH, STR_OCTETS, STR_BITS };
+enum string_op {
+    STR_LEFT, STR_RIGHT, STR_LENGTH, STR_OCTETS, STR_BITS,
+    STR_LOCATE, STR_INSERT, STR_CONCAT
+};
+
+static int
+odbc_advance(const unsigned char *text, int bytes, int pos, sqlite_int64 count)
+{
+    while (pos < bytes && count > 0) {
+        ++pos;
+        while (pos < bytes && (text[pos] & 0xc0) == 0x80) ++pos;
+        --count;
+    }
+    return pos;
+}
+
+static void
+odbc_locate(sqlite3_context *ctx, const unsigned char *needle, int length,
+            const unsigned char *text, int bytes, sqlite_int64 start)
+{
+    int pos = 0;
+    sqlite_int64 index = 1;
+
+    while (pos <= bytes - length) {
+        if (index >= start && !memcmp(text + pos, needle, length)) {
+            sqlite3_result_int64(ctx, index);
+            return;
+        }
+        if (pos == bytes) break;
+        pos = odbc_advance(text, bytes, pos, 1);
+        ++index;
+    }
+    sqlite3_result_int(ctx, 0);
+}
+
+/* CONCAT is an insertion at the end with no characters removed. */
+static void
+odbc_splice(sqlite3_context *ctx, const unsigned char *text, int bytes,
+            const unsigned char *part, int length, int first, int after)
+{
+    int tail = bytes - after;
+    sqlite_int64 total = (sqlite_int64)first + length + tail;
+    char *out;
+
+    if (total >= INT_MAX) {
+        sqlite3_result_error(ctx, "string result too large", -1);
+        return;
+    }
+    out = sqlite3_malloc((int)total + 1);
+    if (!out) {
+        sqlite3_result_error(ctx, "out of memory", -1);
+        return;
+    }
+    memcpy(out, text, first);
+    memcpy(out + first, part, length);
+    memcpy(out + first + length, text + after, tail);
+    out[total] = 0;
+    sqlite3_result_text(ctx, out, (int)total, sqlite3_free);
+}
 
 static void
 odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
@@ -4428,10 +4488,11 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
     sqlite_int64 count;
     int bytes, i, chars = 0;
 
-    if (sqlite3_value_type(args[0]) == SQLITE_NULL ||
-        (argc == 2 && sqlite3_value_type(args[1]) == SQLITE_NULL)) {
-        sqlite3_result_null(ctx);
-        return;
+    for (i = 0; i < argc; ++i) {
+        if (sqlite3_value_type(args[i]) == SQLITE_NULL) {
+            sqlite3_result_null(ctx);
+            return;
+        }
     }
     if (op == STR_OCTETS || op == STR_BITS) {
         bytes = sqlite3_value_bytes(args[0]);
@@ -4444,6 +4505,39 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
         return;
     }
     bytes = sqlite3_value_bytes(args[0]);
+    if (op == STR_LOCATE || op == STR_INSERT || op == STR_CONCAT) {
+        sqlite3_value *arg = args[op == STR_INSERT ? 3 : 1];
+        const unsigned char *other = sqlite3_value_text(arg);
+        int length, first = bytes, after = bytes;
+        sqlite_int64 start = 1;
+
+        if (!other) {
+            sqlite3_result_error(ctx, "out of memory", -1);
+            return;
+        }
+        length = sqlite3_value_bytes(arg);
+        if (op == STR_INSERT) start = sqlite3_value_int64(args[1]);
+        if (op == STR_LOCATE && argc == 3) start = sqlite3_value_int64(args[2]);
+        if (start < 1) {
+            sqlite3_result_error(ctx, "start position must be positive", -1);
+            return;
+        }
+        if (op == STR_LOCATE) {
+            odbc_locate(ctx, text, bytes, other, length, start);
+            return;
+        }
+        if (op == STR_INSERT) {
+            count = sqlite3_value_int64(args[2]);
+            if (count < 0) {
+                sqlite3_result_error(ctx, "negative character count", -1);
+                return;
+            }
+            first = odbc_advance(text, bytes, 0, start - 1);
+            after = odbc_advance(text, bytes, first, count);
+        }
+        odbc_splice(ctx, text, bytes, other, length, first, after);
+        return;
+    }
     if (op == STR_LENGTH) {
         while (bytes && text[bytes - 1] == ' ') --bytes;
         for (i = 0; i < bytes; ++i) {
@@ -4458,12 +4552,7 @@ odbc_string(sqlite3_context *ctx, int argc, sqlite3_value **args)
         return;
     }
     if (op == STR_LEFT) {
-        i = 0;
-        while (i < bytes && chars < count) {
-            ++i;
-            while (i < bytes && (text[i] & 0xc0) == 0x80) ++i;
-            ++chars;
-        }
+        i = odbc_advance(text, bytes, 0, count);
         sqlite3_result_text(ctx, (const char *)text, i, SQLITE_TRANSIENT);
     } else {
         i = bytes;
@@ -4486,6 +4575,8 @@ register_odbc_strings(sqlite3 *db)
     } funcs[] = {
         { "cis_l", 2, STR_LEFT }, { "cis_r", 2, STR_RIGHT },
         { "cis_len", 1, STR_LENGTH }, { "cis_octets", 1, STR_OCTETS },
+        { "cis_loc", 2, STR_LOCATE }, { "cis_loc", 3, STR_LOCATE },
+        { "cis_ins", 4, STR_INSERT }, { "cis_cat", 2, STR_CONCAT },
         { "cis_bits", 1, STR_BITS }
     };
     int i, rc;
@@ -13930,6 +14021,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_STRING_FUNCTIONS:
         *((SQLUINTEGER *) val) = SQL_FN_STR_LTRIM | SQL_FN_STR_RTRIM |
             SQL_FN_STR_REPLACE | SQL_FN_STR_SUBSTRING | SQL_FN_STR_UCASE |
+            SQL_FN_STR_LOCATE | SQL_FN_STR_LOCATE_2 | SQL_FN_STR_INSERT | SQL_FN_STR_CONCAT |
             SQL_FN_STR_LEFT | SQL_FN_STR_RIGHT | SQL_FN_STR_LENGTH |
             SQL_FN_STR_BIT_LENGTH | SQL_FN_STR_OCTET_LENGTH |
             SQL_FN_STR_LCASE | SQL_FN_STR_CHAR_LENGTH | SQL_FN_STR_CHARACTER_LENGTH;
