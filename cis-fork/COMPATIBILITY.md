@@ -873,3 +873,14 @@ returns 22018 and overflow returns 22003 without replacing the output
 with NULL. A nonzero fractional part is truncated toward zero with
 01S07. Mixed rowsets carry individual row statuses. SQL_C_BIT and
 floating point targets retain their previous conversion rules.
+
+## Alpha.84 Floating point results
+
+Column-wise SQL_C_FLOAT bindings now advance by sizeof(float). Applications
+must use contiguous float elements for this binding. SQL_C_DOUBLE continues
+to use double elements.
+
+SQLGetData and bound fetches validate the complete decimal literal, including
+the optional exponent. Malformed text returns 22018. Overflow and nonzero
+values that underflow to zero return 22003. Conversion errors preserve
+the output value and length. SQL NULL still reports SQL_NULL_DATA.

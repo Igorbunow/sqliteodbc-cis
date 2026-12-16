@@ -31,6 +31,8 @@
 
 #include "sqlite3odbc.h"
 #include <limits.h>
+#include <float.h>
+#include <locale.h>
 #include <ctype.h>
 
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
@@ -16278,10 +16280,69 @@ result_wide_text(SQLCHAR *src, int *bytes)
 }
 #endif
 
-/* Accumulate decimal digits only after locating the shifted decimal point.
+/* The shared decimal scanner has already checked the entire source.
+ * Translate the point for strtod without changing the caller's locale
+ * or truncating long input at the legacy date parser's buffer size. */
+static SQLRETURN
+floating_result(STMT *s, const char *src, const char *end, int type,
+                void *val, SQLLEN *lenp)
+{
+    const char *point = strchr(src, '.');
+    const char *input = src, *p;
+    char *copy = NULL, *tail;
+    double number;
+    int nonzero = 0;
+
+    for (p = src; p < end; ++p) {
+        if (*p >= '1' && *p <= '9') {
+            nonzero = 1;
+            break;
+        }
+    }
+    if (point) {
+        const char *sep = localeconv()->decimal_point;
+        if (sep && *sep && strcmp(sep, ".")) {
+            size_t prefix = point - src, n = strlen(src), extra = strlen(sep);
+            if (extra > INT_MAX || n > INT_MAX - extra) return nomem(s);
+            copy = xmalloc(n + extra);
+            if (!copy) return nomem(s);
+            memcpy(copy, src, prefix);
+            memcpy(copy + prefix, sep, extra);
+            memcpy(copy + prefix + extra, point + 1, n - prefix);
+            input = copy;
+        }
+    }
+    number = strtod(input, &tail);
+    while (*tail == ' ') ++tail;
+    if (*tail || tail == input) {
+        freep(&copy);
+        setstat(s, -1, "invalid floating point conversion", "22018");
+        return SQL_ERROR;
+    }
+    freep(&copy);
+    if (!(number >= -DBL_MAX && number <= DBL_MAX) || (nonzero && number == 0))
+        goto overflow;
+    if (type == SQL_C_FLOAT) {
+        float narrow;
+        if (number > FLT_MAX || number < -FLT_MAX) goto overflow;
+        narrow = (float)number;
+        if (nonzero && narrow == 0) goto overflow;
+        memcpy(val, &narrow, sizeof(narrow));
+        *lenp = sizeof(narrow);
+    } else {
+        memcpy(val, &number, sizeof(number));
+        *lenp = sizeof(number);
+    }
+    return SQL_SUCCESS;
+overflow:
+    setstat(s, -1, "floating point value out of range", "22003");
+    return SQL_ERROR;
+}
+
+/* For integer targets, accumulate decimal digits only after locating the shifted decimal point.
  * A double cannot distinguish adjacent integers near the 64-bit limits. */
 static SQLRETURN
-integer_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp)
+numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp)
 {
     const char *p = src, *digits, *end;
     int negative, dot = 0, seen = 0, fraction = 0, uns;
@@ -16313,6 +16374,8 @@ integer_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
     }
     while (*p == ' ') ++p;
     if (*p || (bytes > 0 && p - src != bytes)) goto invalid;
+    if (type == SQL_C_FLOAT || type == SQL_C_DOUBLE)
+        return floating_result(s, src, end, type, val, lenp);
 
     uns = type == SQL_C_UTINYINT || type == SQL_C_USHORT || type == SQL_C_ULONG;
 #ifdef SQL_BIGINT
@@ -16353,7 +16416,7 @@ integer_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
     }
     return SQL_SUCCESS;
 invalid:
-    setstat(s, -1, "invalid integer conversion", "22018");
+    setstat(s, -1, "invalid numeric conversion", "22018");
     return SQL_ERROR;
 overflow:
     setstat(s, -1, "integer out of range", "22003");
@@ -16495,8 +16558,9 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	    return SQL_ERROR;
 	}
     } else {
-	char *endp = NULL;
         switch (type) {
+        case SQL_C_FLOAT:
+        case SQL_C_DOUBLE:
         case SQL_C_UTINYINT:
         case SQL_C_TINYINT:
         case SQL_C_STINYINT:
@@ -16510,7 +16574,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         case SQL_C_UBIGINT:
         case SQL_C_SBIGINT:
 #endif
-            sret = integer_result(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
+            sret = numeric_result(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
                                   type, val, lenp);
             if (sret == SQL_ERROR) return sret;
             goto done;
@@ -16520,22 +16584,6 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	    *lenp = sizeof (SQLCHAR);
 	    break;
 #endif
-	case SQL_C_FLOAT:
-	    *((float *) val) = ln_strtod(*data, &endp);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (float);
-	    }
-	    break;
-	case SQL_C_DOUBLE:
-	    *((double *) val) = ln_strtod(*data, &endp);
-	    if (endp && endp == *data) {
-		*lenp = SQL_NULL_DATA;
-	    } else {
-		*lenp = sizeof (double);
-	    }
-	    break;
 	case SQL_C_BINARY: {
 	    int dlen, offs = 0;
 	    char *bin;
@@ -16940,7 +16988,7 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	sz = sizeof (SQLSMALLINT);
 	break;
     case SQL_C_FLOAT:
-	sz = sizeof (SQLFLOAT);
+	sz = cis_ctype_size(type);
 	break;
     case SQL_C_DOUBLE:
 	sz = sizeof (SQLDOUBLE);

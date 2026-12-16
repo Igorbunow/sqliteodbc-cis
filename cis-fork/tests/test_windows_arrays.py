@@ -2422,6 +2422,50 @@ def cursor_state(api, dbc, dll, step):
                     f'Integer diagnostic {rec} row {row.value}')
         require(api.fetch(st) == 0 and rows83.value == 1 and values83[0] == 7, 'Integer continuation')
     print('PASS checked integer limits, fractional warnings and row errors, StepAPI', step)
+    for typ, scalar in ((7, C.c_float), (8, C.c_double)):
+        cases84 = [('12.5x', None), ('', None), ('NaN', None), ('Inf', None), ('0x10', None),
+                   ('1e-', None), ('1,25', None), ('  +.125e2 ', 12.5), ('-3.', -3.0),
+                   ('0' * 150 + '2.25', 2.25), ('-0e9999', 0.0),
+                   ('1e9999', '22003'), ('-1e-9999', '22003'),
+                   ('1e40', '22003' if typ == 7 else 1e40),
+                   ('1e-50', '22003' if typ == 7 else 1e-50)]
+        with api.handle(3, dbc) as st:
+            api.exec(st, 'SELECT ' + ','.join("'" + item[0] + "'" for item in cases84))
+            api.ok(api.fetch(st), 3, st, 'Fetch floating point values')
+            for col, (src, expected) in enumerate(cases84, 1):
+                value, size = scalar(77), L(777)
+                rc = api.get(st, col, typ, C.byref(value), C.sizeof(value), C.byref(size))
+                if isinstance(expected, float):
+                    require(rc == 0 and value.value == expected and size.value == C.sizeof(value),
+                            f'Floating conversion {typ} {src!r}: {rc}, {value.value}')
+                else:
+                    state = expected or '22018'
+                    require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                            f'Floating conversion {typ} {src!r}: expected {state}, got {rc}, {value.value}')
+                    require(value.value == 77 and size.value == 777, 'Floating error changed output')
+                    original = C.create_string_buffer(64)
+                    api.ok(api.get(st, col, 1, original, 64, C.byref(size)), 3, st, 'Retry floating')
+                    require(original.value == src.encode(), 'Floating retry lost source')
+        with api.handle(3, dbc) as st:
+            got84, status84 = UL(), (U * 5)()
+            vals84, sizes84 = (scalar * 10)(*([77] * 10)), (L * 5)(*([777] * 5))
+            for attr, arg in ((27, 5), (25, status84), (26, C.byref(got84))):
+                api.ok(put(st, attr, arg, 0), 3, st, 'Floating batch attribute')
+            width84 = C.sizeof(scalar)
+            api.ok(api.bind(st, 1, typ, vals84, width84, sizes84), 3, st, 'Bind floating values')
+            api.exec(st, "SELECT '2.5' UNION ALL SELECT '-1e400' UNION ALL SELECT NULL "
+                     "UNION ALL SELECT '3x' UNION ALL SELECT '-4.5' UNION ALL SELECT '7'")
+            require(api.fetch(st) == 1 and got84.value == 5 and list(status84) == [0, 5, 0, 5, 0],
+                    f'Floating statuses {list(status84)}')
+            require(vals84[5:] == [77] * 5, "Floating rowset changed trailing guard")
+            require(list(sizes84) == [width84, 777, -1, 777, width84] and
+                    vals84[:2] == [2.5, 77] and vals84[3:5] == [77, -4.5], 'Floating row outputs')
+            for rec, slot in enumerate((2, 4), 1):
+                row = L()
+                require(field(3, st, rec, -1248, C.byref(row), 0, None) == 0 and row.value == slot,
+                        f'Floating diagnostic {rec} row {row.value}')
+            require(api.fetch(st) == 0 and got84.value == 1 and vals84[0] == 7, 'Floating continuation')
+    print('PASS checked FLOAT and DOUBLE conversions and row errors, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3167,7 +3211,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.83 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.84 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3175,11 +3219,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.83')
+                print('PASS alpha.84')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.83")
+                print("FAIL release check" if matrix or case else "FAIL alpha.84")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.83')
+    print('PASS alpha.84')
