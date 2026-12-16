@@ -1294,7 +1294,17 @@ d463bd54007a81f99bbe0195d478b104c28ce1104ad5d45f83b3f256045492a9  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T020552.491320Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T020552.706660Z.log
 
-## Alpha.81 Fixed writes without indicators (Windows x64, pending)
+## Alpha.81 Fixed writes without indicators (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS fixed writes
-without indicators for StepAPI 0 and 1 and all prior regressions.
+Source e925dfcada16b03f5b2f84bc99f7cc2f2d04e07b. Installed and tested DLL
+e00d6bdfd4517f220681d1d27f9ebc273a5e0700be96b85548bdd58a6894c158.
+Fixed writes without indicators passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+14eae9996c07433cf39ef57bf9ffdf20b623f7a612999bb4c810a593684ddc08  arrays-20261216T021251.013499Z.log
+a53172f0a6ff60505cd918324cbdd076e8d67d3af332442239b7aa161eb4fba5  check-20261216-051250-623.log
+9839f44617ffa6220f9e26fff5710572ab3b81309569ffe17ce02f9fb98a7732  install-20261216-051239-477.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T021251.426496Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T021251.640700Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T021251.859479Z.log
