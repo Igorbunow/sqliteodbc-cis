@@ -764,3 +764,12 @@ sequential SQLError cursor. The next ordinary statement call clears
 the records. History is limited by the signed record index (32767)
 and available memory. On allocation failure intermediate records may
 be lost. Consult row statuses for the complete set of affected rows.
+
+## Alpha.72 Write diagnostic locations
+
+SQLSetPos and SQLBulkOperations report the one-based failing rowset slot.
+Invalid bookmarks identify column zero. Input binding errors identify
+the projected column. Parameter array execution errors report the
+one-based failing set. When SQLite cannot identify a single input,
+the driver reports SQL_COLUMN_NUMBER_UNKNOWN (-2). Writes still stop
+on the first failure. Bookmark reads can report multiple invalid slots.

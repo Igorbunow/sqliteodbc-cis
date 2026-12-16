@@ -5590,6 +5590,11 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
 
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
+        if (s->paramset_size > 1 && index < s->paramset_size && s->logmsg[0]) {
+            s->diag_row = (SQLLEN) index + 1;
+            if (s->diag_column == SQL_NO_COLUMN_NUMBER)
+                s->diag_column = SQL_COLUMN_NUMBER_UNKNOWN;
+        }
         if (s->parm_status) {
             s->parm_status[index] = SQL_PARAM_ERROR;
             while (++index < s->paramset_size) {
@@ -12332,6 +12337,7 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
     if (op != SQL_DELETE) {
         for (i = 0; i < s->ncols; ++i) {
             if (setposbind(s, stmt, i, k++, slot) != SQL_SUCCESS) {
+                s->diag_column = i + 1;
                 return SQL_ERROR;
             }
         }
@@ -12349,6 +12355,7 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
                 rc = bind_snapshot_key(s, stmt, k++, index);
                 if (rc == SQLITE_MISMATCH) {
                     setstat(s, -1, "missing or ambiguous primary key", "HYC00");
+                    s->diag_column = i + 1;
                     return SQL_ERROR;
                 }
                 if (rc != SQLITE_OK) {
@@ -12510,6 +12517,8 @@ badrow:
             if (!row_bookmark(s, slot, &key, 0) ||
                 (reading && (index = bookmark_index(s, key)) < 0)) {
                 setstat(s, -1, "invalid bookmark", "HY111");
+                s->diag_row = (SQLLEN) slot + 1;
+                s->diag_column = 0;
                 row_result(s, slot, SQL_ROW_ERROR);
                 ++errors;
                 if (!reading) {
@@ -12522,6 +12531,8 @@ badrow:
             index = bookmark_index(s, key);
             if (s->dynamic_order && index < 0) {
                 setstat(s, -1, "bookmark outside dynamic result", "HY109");
+                s->diag_row = (SQLLEN) slot + 1;
+                s->diag_column = 0;
                 row_result(s, slot, SQL_ROW_ERROR);
                 ++errors;
                 break;
@@ -12532,6 +12543,8 @@ badrow:
             if (reading) ++ok;
             else if (bulk) {
                 setstat(s, -1, "deleted bookmark row", "HY109");
+                s->diag_row = (SQLLEN) slot + 1;
+                s->diag_column = 0;
                 ++errors;
                 break;
             }
@@ -12554,6 +12567,8 @@ badrow:
                     continue;
                 }
                 if (ret == SQL_ERROR) {
+                    s->diag_row = (SQLLEN) slot + 1;
+                    s->diag_column = SQL_COLUMN_NUMBER_UNKNOWN;
                     row_result(s, slot, SQL_ROW_ERROR);
                     ++errors;
                     continue;
@@ -12565,6 +12580,12 @@ badrow:
             row_result(s, slot, s->row_status0[slot]);
         } else {
             ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL);
+            if (ret == SQL_ERROR) {
+                s->diag_row = (SQLLEN) slot + 1;
+                /* SQLite constraints may span several projected columns. */
+                if (s->diag_column == SQL_NO_COLUMN_NUMBER)
+                    s->diag_column = SQL_COLUMN_NUMBER_UNKNOWN;
+            }
             if (op == SQL_DELETE && SQL_SUCCEEDED(ret)) snapshot_delete(s, index);
             sqlite3_reset(stmt);
             row_result(s, slot, ret == SQL_ERROR ? SQL_ROW_ERROR :

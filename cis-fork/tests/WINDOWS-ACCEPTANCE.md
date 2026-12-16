@@ -1144,7 +1144,23 @@ d9bb2b3de52381e5e3b5dd143139bedada2763860e539ce888ce618dbc918eaf  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T004031.373799Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T004031.618226Z.log
 
-## Alpha.71 Multiple fetch diagnostics (Windows x64, pending)
+## Alpha.71 Multiple fetch diagnostics (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS multiple fetch
-diagnostics for StepAPI 0 and 1 and all prior regressions.
+Source 8e374bb0bdbaa133748378b570da129283949dda. Installed and tested DLL
+dea3b83736da3896e73af0eabf811afcdd701b7f8e63667798692085e7307d34.
+Multiple fetch diagnostics passed with StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+2158656b439665c0659b2172a953c6fa622307e97b723d3b34237f5b70c689ef  arrays-20261216T004714.751044Z.log
+c089d55fda138b025aeaf2ad050546f13c32a7e48d9ce4d67b9b1bae42ad9b7a  check-20261216-034714-373.log
+c2353dcdebeb530740b6495f146ccfcac8861f37ffb42e46cceee14ba23fb30c  install-20261216-034654-101.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T004715.128830Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T004715.330464Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T004715.552183Z.log
+
+## Alpha.72 Write diagnostic locations (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require positioned and bulk
+diagnostic locations and parameter set diagnostic locations for StepAPI
+0 and 1 and all prior regressions.

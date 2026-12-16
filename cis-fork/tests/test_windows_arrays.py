@@ -1808,6 +1808,54 @@ def cursor_state(api, dbc, dll, step):
                     'Lost diagnostic after growth')
         require(api.fetch(st) == 100, 'Large diagnostic batch EOF')
     print('PASS multiple fetch diagnostics, StepAPI', step)
+    bulk_op = fn('SQLBulkOperations', P, S)
+    with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
+        api.exec(writer, 'CREATE TEMP TABLE diag72(id INTEGER PRIMARY KEY)')
+        api.exec(writer, 'INSERT INTO diag72 VALUES(10),(20),(30)')
+        status, keys, lengths = (U * 3)(), (L * 3)(), (L * 3)()
+        ids, sizes = (I * 3)(), (L * 3)()
+        for attr, arg in ((6, 3), (12, 2), (27, 3), (25, status)):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Bulk diagnostic attributes')
+        api.ok(api.bind(st, 0, -2, keys, 8, lengths), 3, st, 'Diagnostic bookmarks')
+        api.ok(api.bind(st, 1, 4, ids, 4, sizes), 3, st, 'Diagnostic IDs')
+        api.exec(st, 'SELECT id FROM diag72 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Diagnostic rows')
+        ids[1] = 10
+        require(position(st, 2, 2, 0) == -1, 'Expected positioned constraint')
+        location(st, 2, -2)
+        keys[:] = [999, 20, 888]
+        require(bulk_op(st, 7) == 1 and list(status) == [5, 0, 5], 'Mixed bookmarks')
+        count = I()
+        require(field(3, st, 0, 2, C.byref(count), 0, None) == 0 and count.value == 2,
+                'Missing bookmark diagnostics')
+        for rec, slot in ((1, 1), (2, 3)):
+            for code, value, expected in ((-1248, L(), slot), (-1247, I(), 0)):
+                require(field(3, st, rec, code, C.byref(value), 0, None) == 0 and
+                        value.value == expected, 'Bookmark diagnostic location')
+        ids[:] = [40, 20, 50]
+        require(bulk_op(st, 4) == 1 and list(status) == [4, 5, 3], 'Partial add status')
+        location(st, 2, -2)
+        lengths[0] = 4
+        require(bulk_op(st, 6) == -1, 'Short delete bookmark')
+        location(st, 1, 0)
+    print('PASS positioned and bulk diagnostic locations, StepAPI', step)
+    prepare72 = fn('SQLPrepareW', P, P, I)
+    execute72 = fn('SQLExecute', P)
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO diag72 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
+        values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
+        processed, statuses = UL(), (U * 3)()
+        for attr, arg in ((SIZE, 3), (STATUS, statuses), (PROCESSED, C.byref(processed))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Diagnostic set attribute')
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, values, 4, lengths), 3, st, 'Diagnostic sets')
+        require(execute72(st) == -1 and processed.value == 2 and list(statuses) == [0, 5, 7],
+                'Failed set and unused tail')
+        location(st, 2, -2)
+        values[:] = [91, 92, 93]
+        require(execute72(st) == 0 and list(statuses) == [0, 0, 0], 'Reuse parameter sets')
+        require(field(3, st, 1, -1248, C.byref(L()), 0, None) == 100, 'Stale set location')
+    print('PASS parameter set diagnostic locations, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2553,7 +2601,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.71 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.72 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2561,11 +2609,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.71')
+                print('PASS alpha.72')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.71")
+                print("FAIL release check" if matrix or case else "FAIL alpha.72")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.71')
+    print('PASS alpha.72')
