@@ -1039,7 +1039,22 @@ a39c3f4309d226d9aced97aa535f773e183120022f19b6e8f7761a203d1d78d2  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T235705.868996Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T235706.070986Z.log
 
-## Alpha.64 bookmark diagnostics (Windows x64, pending)
+## Alpha.64 bookmark diagnostics (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS bookmark diagnostics
-and continuation for StepAPI 0 and 1 and all prior regressions.
+Source 13d9c71fe19027e5e3990a9051987524345e39a8. Installed and tested DLL
+6a15a0380423bc37d33baf35f7da97f35fe57980c3cfca986a2322c64cb44641.
+Bookmark diagnostics and continuation passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+6043d6f4ebfa8cbd921c99093daa5001fc5a0556a277c5bc95af79482fe0fb89  arrays-20261216T000333.003430Z.log
+85624d6bca20d6a6a62d753a1dd1aa44155c6e82bf19b5ced3538625029999f3  check-20261216-030332-636.log
+edafe7ff6179a9b85cf6c75bb69928ef91c59f3c9fe841f72f8605f3993f1bbd  install-20261216-030319-553.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T000333.363148Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T000333.574041Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T000333.773637Z.log
+
+## Alpha.65 fixed bookmarks (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS fixed bookmark
+width and legacy replay for StepAPI 0 and 1 and all prior regressions.

@@ -632,6 +632,7 @@ static const char space_chars[] = " \f\n\r\t\v";
 static void dbtraceapi(DBC *d, char *fn, const char *sql);
 static void freedyncols(STMT *s);
 static void freeresult(STMT *s, int clrcols);
+static int snapshot_deleted(STMT *s, int row);
 static void freerows(char **rowp);
 static void unbindcols(STMT *s);
 static void s3stmt_drop(STMT *s);
@@ -6861,9 +6862,9 @@ desc_read(CISDESC *d, int i)
     /* Record zero describes the bookmark, outside SQL_DESC_COUNT. */
     if (i == -1 && desc_bookmark(d)) {
         int variable = s->bkmrk == SQL_UB_VARIABLE;
-        r.bytes = r.size = variable ? sizeof(sqlite_int64) : sizeof(SQLINTEGER);
+        r.bytes = r.size = variable ? sizeof(sqlite_int64) : sizeof(SQLULEN);
         r.nullable = SQL_NO_NULLS;
-        if (d->kind == 2) r.type = variable ? SQL_BINARY : SQL_INTEGER;
+        if (d->kind == 2) r.type = variable ? SQL_BINARY : (sizeof(SQLULEN) > 4 ? SQL_BIGINT : SQL_INTEGER);
         else {
             r.type = variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK;
             r.data = d->bookmark.valp;
@@ -7240,14 +7241,17 @@ desc_set_bookmark(CISDESC *d, const CISREC *r)
 {
     BINDCOL *b = &d->bookmark;
 
-    if (d->kind || !d->owner || d->owner->bkmrk != SQL_UB_VARIABLE)
-        return desc_error(d, "HYC00", "use SQLBindCol for fixed bookmarks");
-    if (r->type != SQL_C_VARBOOKMARK)
-        return desc_error(d, "HY003", "variable bookmarks require SQL_C_VARBOOKMARK");
-    if (r->bytes < (SQLLEN)sizeof(sqlite_int64) || r->bytes > INT_MAX)
+    int variable = d->owner && d->owner->bkmrk == SQL_UB_VARIABLE;
+    SQLLEN width = variable ? sizeof(sqlite_int64) : sizeof(SQLULEN);
+
+    if (d->kind || !desc_bookmark(d))
+        return desc_error(d, "HYC00", "bookmark binding unavailable");
+    if (r->type != (variable ? SQL_C_VARBOOKMARK : SQL_C_BOOKMARK))
+        return desc_error(d, "HY003", "bookmark type does not match cursor");
+    if (r->bytes < width || r->bytes > INT_MAX)
         return desc_error(d, "HY090", "invalid bookmark buffer length");
     b->type = r->type;
-    b->max = r->bytes;
+    b->max = variable ? r->bytes : width;
     b->valp = r->data;
     b->lenp = r->octets;
     b->indp = r->ind;
@@ -11282,7 +11286,7 @@ invalid_cursor_option:
 	s->bkmrk = (val == (SQLPOINTER) SQL_UB_ON) ? SQL_UB_ON : SQL_UB_OFF;
 	return SQL_SUCCESS;
     case SQL_ATTR_FETCH_BOOKMARK_PTR:
-	s->bkmrkptr = (SQLINTEGER *) val;
+	s->bkmrkptr = val;
 	return SQL_SUCCESS;
     case SQL_ATTR_MAX_ROWS:
 	s->max_rows = uval;
@@ -11355,6 +11359,7 @@ SQLSetStmtAttrW(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
  * @result ODBC error code
  */
 
+
 static SQLRETURN
 drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 {
@@ -11362,6 +11367,24 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
     SQLUINTEGER *ret = (SQLUINTEGER *) param;
 
     switch (opt) {
+    case SQL_GET_BOOKMARK: {
+        SQLULEN bookmark;
+        if (s->bkmrk != SQL_UB_ON) {
+            setstat(s, -1, "fixed bookmarks required", "HY111");
+            return SQL_ERROR;
+        }
+        if (!current_row_number(s)) {
+            setstat(s, -1, "no current row", "24000");
+            return SQL_ERROR;
+        }
+        if (snapshot_deleted(s, s->rowp)) {
+            setstat(s, -1, "deleted cursor row", "HY109");
+            return SQL_ERROR;
+        }
+        bookmark = current_row_number(s) - 1;
+        if (param) memcpy(param, &bookmark, sizeof(bookmark));
+        return SQL_SUCCESS;
+    }
     case SQL_KEYSET_SIZE:
         *(SQLULEN *)param = 0;
         return SQL_SUCCESS;
@@ -11967,14 +11990,15 @@ bookmark_index(STMT *s, sqlite_int64 key)
 
 /* Bookmarks are opaque bytes. A row-wise binding may be unaligned. */
 static int
-row_bookmark(STMT *s, int row, sqlite_int64 *key, int output)
+row_bookmark(STMT *s, int row, void *key, int output)
 {
     BINDCOL *b = &s->active[0]->bookmark;
     SQLULEN offset = s->bind_offs ? *s->bind_offs : 0;
     SQLULEN stride = s->bind_type;
     char *data = (char *) b->valp + offset + row * (stride ? stride : (SQLULEN) b->max);
     char *indicator = NULL;
-    SQLLEN length = sizeof(*key);
+    SQLLEN width = s->bkmrk == SQL_UB_VARIABLE ? sizeof(sqlite_int64) : sizeof(SQLULEN);
+    SQLLEN length = width;
     SQLULEN delta = offset + row * (stride ? stride : sizeof(length));
     SQLLEN flag = 0;
     if (b->indp && b->indp != b->lenp) {
@@ -11990,18 +12014,18 @@ row_bookmark(STMT *s, int row, sqlite_int64 *key, int output)
         indicator = (char *) b->lenp + delta;
     }
     if (output) {
-        memcpy(data, key, sizeof(*key));
+        memcpy(data, key, width);
         if (indicator) {
             memcpy(indicator, &length, sizeof(length));
         }
     } else {
         if (indicator) {
             memcpy(&length, indicator, sizeof(length));
-            if (length != sizeof(*key)) {
+            if (length != width) {
                 return 0;
             }
         }
-        memcpy(key, data, sizeof(*key));
+        memcpy(key, data, width);
     }
     return 1;
 }
@@ -16503,7 +16527,7 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	if (col == 0 && s->bkmrk == SQL_UB_ON &&
 	    type == SQL_C_BOOKMARK) {
 	    s->active[0]->bookmark.type = val ? type : SQL_UNKNOWN_TYPE;
-	    s->active[0]->bookmark.max = val ? sizeof (SQLINTEGER) : 0;
+	    s->active[0]->bookmark.max = val ? sizeof (SQLULEN) : 0;
 	    s->active[0]->bookmark.indp = s->active[0]->bookmark.lenp = val ? lenp : 0;
 	    s->active[0]->bookmark.valp = val;
 	    s->active[0]->bookmark.offs = 0;
@@ -18521,10 +18545,12 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
             goto done;
         }
 	if (s->bkmrk == SQL_UB_ON && type == SQL_C_BOOKMARK) {
-	    *((SQLINTEGER *) val) = s->rowp;
-	    if (lenp) {
-		*lenp = sizeof (SQLINTEGER);
-	    }
+            SQLULEN bookmark = ((DBC *)s->dbc)->cur_s3stmt == s ?
+                (SQLULEN)s->s3stmt_rownum : (SQLULEN)s->rowp;
+            if (s->curtype == SQL_CURSOR_FORWARD_ONLY && s->forward_first)
+                bookmark = s->forward_first - 1;
+            if (val) memcpy(val, &bookmark, sizeof(bookmark));
+            if (lenp) *lenp = sizeof(bookmark);
 	    ret = SQL_SUCCESS;
 	    goto done;
 	} else if (s->bkmrk == SQL_UB_VARIABLE && type == SQL_C_VARBOOKMARK) {
@@ -18580,7 +18606,6 @@ dofetchbind(STMT *s, int rsi)
 
     s->row_status0[rsi] = SQL_ROW_SUCCESS;
     if (s->bkmrk != SQL_UB_OFF && s->active[0]->bookmark.valp) {
-	int bsize = sizeof (SQLINTEGER);
         if ((s->bkmrk == SQL_UB_VARIABLE) !=
             (s->active[0]->bookmark.type == SQL_C_VARBOOKMARK)) {
             setstat(s, -1, "bookmark mode does not match binding", "HY003");
@@ -18601,33 +18626,10 @@ dofetchbind(STMT *s, int rsi)
             }
             row_bookmark(s, rsi, &key, 1);
 	} else {
-	    SQLINTEGER *val;
-
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		val = (SQLINTEGER *)
-		    ((char *) s->active[0]->bookmark.valp + s->bind_type * rsi);
-	    } else {
-		val = (SQLINTEGER *) s->active[0]->bookmark.valp + rsi;
-	    }
-	    if (s->bind_offs) {
-		val = (SQLINTEGER *) ((char *) val + *s->bind_offs);
-	    }
-	    *val = s->rowp;
-	}
-	if (s->active[0]->bookmark.type != SQL_C_VARBOOKMARK && s->active[0]->bookmark.lenp) {
-	    SQLLEN *ival;
-
-	    if (s->bind_type != SQL_BIND_BY_COLUMN) {
-		ival = (SQLLEN *)
-		    ((char *) s->active[0]->bookmark.lenp + s->bind_type * rsi);
-	    } else {
-		ival = &s->active[0]->bookmark.lenp[rsi];
-	    }
-	    if (s->bind_offs) {
-		ival = (SQLLEN *) ((char *) ival + *s->bind_offs);
-	    }
-	    *ival = bsize;
-	}
+            SQLULEN bookmark = ((DBC *)s->dbc)->cur_s3stmt == s ?
+                (SQLULEN)s->s3stmt_rownum : (SQLULEN)s->rowp;
+            row_bookmark(s, rsi, &bookmark, 1);
+        }
     }
     ret = SQL_SUCCESS;
     for (i = 0; s->bindcols && i < s->ncols; i++) {
@@ -18912,9 +18914,9 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
             memcpy(&key, s->bkmrkptr, sizeof(key));
             bookmark = bookmark_index(s, key);
         } else if (s->bkmrkptr) {
-            SQLINTEGER fixed;
+            SQLULEN fixed;
             memcpy(&fixed, s->bkmrkptr, sizeof(fixed));
-            bookmark = fixed;
+            if (fixed < (SQLULEN)s->nrows) bookmark = (int)fixed;
         }
         if (bookmark < 0 || bookmark >= s->nrows) {
             setstat(s, -1, "invalid bookmark", "HY111");
@@ -19208,7 +19210,7 @@ SQLExtendedFetch(SQLHSTMT stmt, SQLUSMALLINT orient, SQLROWOFFSET offset,
     STMT *s;
     SQLRETURN ret;
     SQLUSMALLINT *rst;
-    SQLINTEGER *bkmrkptr;
+    SQLPOINTER bkmrkptr;
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);

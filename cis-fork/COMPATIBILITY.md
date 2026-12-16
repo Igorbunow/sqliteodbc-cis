@@ -700,3 +700,14 @@ A failed dynamic lookup preserves the continuation key for NEXT.
 Disabled bookmarks, invalid orientations and non-NEXT requests on a
 forward-only cursor return HY106 in ODBC 3. Legacy fixed bookmarks in
 SQLExtendedFetch still use the offset argument.
+
+## Alpha.65 fixed bookmarks
+
+Use SQLULEN for fixed bookmark values and arrays (8 bytes on Windows
+x64), including SQL_ATTR_FETCH_BOOKMARK_PTR and SQL_GET_BOOKMARK.
+Update any callers using four-byte buffers on x64 before upgrading.
+SQLBindCol, SQLGetData, ARD record zero and the legacy statement option
+use zero-based positions. SQLExtendedFetch accepts the saved position
+as its bookmark argument on scrollable cursors. Forward-only cursors
+number successive rows across fetches but still require NEXT.
+Variable bookmarks continue to use eight opaque bytes.

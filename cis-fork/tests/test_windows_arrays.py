@@ -1424,11 +1424,11 @@ def cursor_state(api, dbc, dll, step):
         api.ok(put(st, 16, None, 0), 3, st, 'Clear bookmark address')
         api.exec(st, command)
         bad_fetch(8, 'HY111')
-        fixed = I(1)
+        fixed = UL(1)
         api.ok(put(st, 16, C.byref(fixed), 0), 3, st, 'Fixed bookmark address')
         api.ok(scroll(st, 8, 0), 3, st, 'Fixed navigation')
         require(list(values) == [30, 40], 'Fixed row selection')
-        fixed.value = -1
+        fixed.value = (1 << 32) + 1
         bad_fetch(8, 'HY111')
         api.ok(close(st), 3, st, 'Close fixed navigation')
         api.ok(put(st, 12, 0, 0), 3, st, 'Disable bookmarks')
@@ -1552,6 +1552,47 @@ def cursor_state(api, dbc, dll, step):
         _fields_ = [('value', I), ('guard', I), ('length', L)]
 
     extended = fn('SQLExtendedFetch', P, U, L, P, P)
+    with api.handle(3, dbc) as st:
+        for attr, arg in ((6, 3), (12, 1), (9, 2)):
+            api.ok(setopt(st, attr, arg), 3, st, 'Legacy fixed setup')
+        keys, lengths = (UL * 3)(-1, -1, 777), (L * 3)(-1, -1, 888)
+        rows, status = UL(), (U * 2)()
+        api.ok(api.bind(st, 0, -27, keys, 8, lengths), 3, st, 'Bind fixed array')
+        api.exec(st, 'SELECT 10 UNION ALL SELECT 20 UNION ALL SELECT 30')
+        api.ok(extended(st, 1, 0, C.byref(rows), status), 3, st, 'Read fixed array')
+        require(list(keys) == [0, 1, 777] and list(lengths) == [8, 8, 888],
+                f'Fixed bookmark layout {list(keys)} {list(lengths)}')
+        api.ok(position(st, 2, 0, 0), 3, st, 'Select second bookmark')
+        saved, fetched, n = UL(-1), UL(-1), L()
+        api.ok(option(st, 13, C.byref(saved)), 3, st, 'SQL_GET_BOOKMARK')
+        api.ok(api.get(st, 0, -27, C.byref(fetched), 8, C.byref(n)), 3, st, 'Fixed get data')
+        require(saved.value == fetched.value == 1 and n.value == 8, 'Fixed option mismatch')
+        api.ok(extended(st, 8, saved.value, C.byref(rows), status), 3, st, 'Replay fixed key')
+        require(rows.value == 2 and list(keys) == [1, 2, 777], 'Fixed replay')
+        require(extended(st, 1, 0, C.byref(rows), status) == 100, 'Legacy EOF')
+        require(option(st, 13, C.byref(saved)) == -1, 'Bookmark after EOF')
+        require(any(d[0] == '24000' for d in api.diagnostics(3, st)), 'Legacy EOF state')
+        api.ok(close(st), 3, st, 'Close legacy cursor')
+        ard = P()
+        api.ok(get(st, 10010, C.byref(ard), C.sizeof(ard), None), 3, st, 'Fixed ARD')
+        record = fn('SQLSetDescRec', P, S, S, S, L, S, S, P, P, P)
+        flags = (L * 2)(-1, -1)
+        require(record(ard, 0, -27, 0, 4, 0, 0, keys, lengths, flags) == -1, 'Short fixed record')
+        api.ok(record(ard, 0, -27, 0, 8, 0, 0, keys, lengths, flags), 4, ard, 'Fixed record')
+        api.exec(st, 'SELECT 10 UNION ALL SELECT 20')
+        api.ok(extended(st, 1, 0, C.byref(rows), status), 3, st, 'Fixed descriptor array')
+        require(list(flags) == [0, 0] and list(keys) == [0, 1, 777] and
+                list(lengths) == [8, 8, 888], 'Fixed descriptor outputs')
+        api.ok(close(st), 3, st, 'Close descriptor cursor')
+        api.ok(put(st, 6, 0, 0), 3, st, 'Forward fixed cursor')
+        api.exec(st, 'SELECT 10 UNION ALL SELECT 20 UNION ALL SELECT 30')
+        api.ok(extended(st, 1, 0, C.byref(rows), status), 3, st, 'Forward bookmark array')
+        require(list(keys) == [0, 1, 777], 'Repeated forward bookmark')
+        api.ok(extended(st, 1, 0, C.byref(rows), status), 3, st, 'Partial forward array')
+        require(rows.value == 1 and keys[0] == 2, 'Partial forward bookmark')
+        api.ok(option(st, 13, C.byref(saved)), 3, st, 'Forward bookmark option')
+        require(saved.value == 2, 'Forward bookmark position')
+    print('PASS fixed bookmark width and legacy replay, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2297,7 +2338,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.64 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.65 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2305,11 +2346,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.64')
+                print('PASS alpha.65')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.64")
+                print("FAIL release check" if matrix or case else "FAIL alpha.65")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.64')
+    print('PASS alpha.65')
