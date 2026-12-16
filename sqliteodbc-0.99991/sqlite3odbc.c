@@ -6835,6 +6835,26 @@ valid_wide_units(const void *data, SQLLEN units, int allow_nul)
 #endif
 
 #ifdef WINTERFACE
+/* SQL text is passed to the parser as a NUL-terminated UTF-8 string.
+ * Check the conversion bound before reading an explicit input span. */
+static int
+wide_sql_length(SQLWCHAR *data, SQLINTEGER size, int *units)
+{
+    size_t count, i;
+
+    if (size < 0 && size != SQL_NTS) return 0;
+    count = size == SQL_NTS ? uc_strlen(data) : (size_t)size;
+    if (count > (INT_MAX - 1) / 6) return 0;
+    if (!valid_wide_units(data, count, 0)) {
+        for (i = 0; i < count; ++i) {
+            if (!uc_unit(data, i)) return 0;
+        }
+        return -1;
+    }
+    *units = (int)count;
+    return 1;
+}
+
 static int
 valid_connection_text(DBC *d, SQLWCHAR *data, SQLSMALLINT size)
 {
@@ -11917,18 +11937,13 @@ badlen:
     if (wide) {
         SQLWCHAR *input = (SQLWCHAR *) sqlin;
 
-        len = 0;
-        if (sqlinLen == SQL_NTS) {
-            while (input[len]) ++len;
-        } else {
-            len = (size_t) sqlinLen;
+        int units, valid = wide_sql_length(input, sqlinLen, &units);
+        if (!valid) goto badlen;
+        if (valid < 0) {
+            setstatd(d, -1, "invalid Unicode input", "22018");
+            goto done;
         }
-        /* uc_to_utf() allocates at most six bytes per input unit. */
-        if (len > (size_t) (INT_MAX - 1) / 6) goto badlen;
-        for (n = 0; n < len; ++n) {
-            if (!input[n]) goto badlen;
-        }
-        converted = uc_to_utf_c(input, (int) len);
+        converted = uc_to_utf_c(input, units);
         if (!converted) goto nomem;
         text = converted;
         len = strlen(text);
@@ -23367,6 +23382,33 @@ done:
 #endif
 
 #ifdef WINTERFACE
+static SQLRETURN
+prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
+{
+    SQLRETURN ret;
+    char *text;
+    int units, valid;
+
+    if (!query) {
+        setstat(s, -1, "invalid use of null pointer", *s->ov3 ? "HY009" : "S1009");
+        return SQL_ERROR;
+    }
+    valid = wide_sql_length(query, length, &units);
+    if (valid <= 0) {
+        if (!valid) {
+            setstat(s, -1, "invalid SQL text length", *s->ov3 ? "HY090" : "S1090");
+        } else {
+            setstat(s, -1, "invalid Unicode input", "22018");
+        }
+        return SQL_ERROR;
+    }
+    text = uc_to_utf_c(query, units);
+    if (!text) return nomem(s);
+    ret = drvprepare(s, (SQLCHAR *)text, SQL_NTS);
+    uc_free(text);
+    return ret;
+}
+
 /**
  * Prepare HSTMT (UNICODE version).
  * @param stmt statement handle
@@ -23379,17 +23421,10 @@ SQLRETURN SQL_API
 SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
-    char *q = uc_to_utf_c(query, queryLen);
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    if (!q) {
-	ret = nomem((STMT *) stmt);
-	goto done;
-    }
-    ret = drvprepare(stmt, (SQLCHAR *) q, SQL_NTS);
-    uc_free(q);
-done:
+    ret = prepare_wide((STMT *)stmt, query, queryLen);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -23478,20 +23513,13 @@ SQLRETURN SQL_API
 SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
-    char *q = uc_to_utf_c(query, queryLen);
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    if (!q) {
-	ret = nomem((STMT *) stmt);
-	goto done;
-    }
-    ret = drvprepare(stmt, (SQLCHAR *) q, SQL_NTS);
-    uc_free(q);
+    ret = prepare_wide((STMT *)stmt, query, queryLen);
     if (ret == SQL_SUCCESS) {
 	ret = drvexecute(stmt, 1);
     }
-done:
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;

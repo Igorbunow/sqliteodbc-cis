@@ -1401,3 +1401,11 @@ conversion. SQLConnectW checks the DSN and password when supplied.
 Explicit lengths spanning a NUL return HY090. Malformed Unicode returns
 22018. SQL_NTS still ends at the first NUL. Length-delimited bound
 values retain embedded NULs.
+
+### Alpha.140 Wide SQL statements
+
+SQLPrepareW, SQLExecDirectW and SQLNativeSqlW validate SQL text before
+conversion. Explicit lengths spanning NUL or exceeding the conversion
+limit yield HY090, invalid Unicode yields 22018 and null input yields
+HY009 (ODBC 3). SQL_NTS ends at the first NUL. Explicit lengths count
+SQLWCHAR units. This check does not apply to bound parameter values.

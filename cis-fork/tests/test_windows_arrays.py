@@ -4143,6 +4143,42 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def wide_sql_checks(api, dbc, dll, step):
+    prepare = dll.SQLPrepareW
+    prepare.argtypes, prepare.restype = [P, P, I], S
+    execute = dll.SQLExecute
+    execute.argtypes, execute.restype = [P], S
+    native = dll.SQLNativeSqlW
+    native.argtypes, native.restype = [P, P, I, P, I, P], S
+    out = C.create_unicode_buffer(256)
+    prefix = "INSERT INTO text140 VALUES('東😃')"
+    units = len(prefix.encode('utf-16-le')) // 2
+    query = textbuf(prefix + '\0x', 'W')
+    high = (C.c_uint16 * 2)(0xd800, 0)
+    low = (C.c_uint16 * 2)(0xdc00, 0)
+    with api.handle(3, dbc) as setup:
+        api.exec(setup, 'CREATE TEMP TABLE text140(v TEXT)')
+    with api.handle(3, dbc) as st:
+        for data, size, state in [(query, units + 2, 'HY090'), (query, -2, 'HY090'),
+                                  (query, 2147483647, 'HY090'), (None, -3, 'HY009'),
+                                  (high, 1, '22018'), (low, -3, '22018')]:
+            for kind, handle, request in [(3, st, api.direct['W']), (3, st, prepare),
+                                          (2, dbc, native)]:
+                extra = (out, len(out), None) if kind == 2 else ()
+                rc = request(handle, data, size, *extra)
+                records = api.diagnostics(kind, handle)
+                require(rc == -1 and any(r[0] == state for r in records),
+                        f'{request.__name__} expected {state}, got {rc}, {records}')
+        api.value(dbc, 'SELECT count(*) FROM text140', b'0')
+        api.ok(api.direct['W'](st, query, -3), 3, st, 'SQL_NTS after rejection')
+        api.ok(prepare(st, query, units), 3, st, 'Explicit UTF-16 prefix')
+        api.ok(execute(st), 3, st, 'Execute valid prefix')
+        api.ok(native(dbc, query, units, out, len(out), None), 2, dbc, 'Native prefix')
+        require(out.value == prefix, 'Native SQL Unicode prefix')
+        api.value(dbc, "SELECT count(*) FROM text140 WHERE v='東😃'", b'2')
+    print('PASS wide SQL diagnostics, no partial writes and reuse, StepAPI', step)
+
+
 def direct_rows(path):
     from test_windows_odbc import ODBC
 
@@ -4186,6 +4222,8 @@ def direct_rows(path):
             api.ok(api.open(dbc, None, textbuf('Database=:memory:;', 'W'), -3,
                             None, 0, None, 0), 2, dbc, 'Direct connection')
             try:
+                if sys.platform == "win32":
+                    wide_sql_checks(api, dbc, dll, 0)
                 shared_rows(api, dbc, dll, False)
                 cursor_state(api, dbc, dll, 0)
             finally:
@@ -4194,6 +4232,8 @@ def direct_rows(path):
             api.ok(api.open(dbc, None, textbuf("Database=:memory:;StepAPI=1;", "W"), -3,
                             None, 0, None, 0), 2, dbc, "Direct StepAPI connection")
             try:
+                if sys.platform == "win32":
+                    wide_sql_checks(api, dbc, dll, 1)
                 cursor_state(api, dbc, dll, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
@@ -5214,13 +5254,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.139 — сохранить второй файл')
+                   True, 'Alpha.140 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.139 — отменить замену')
+                   False, 'Alpha.140 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5348,7 +5388,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.139 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.140 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5356,11 +5396,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.139')
+                print('PASS alpha.140')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.139")
+                print("FAIL release check" if matrix or case else "FAIL alpha.140")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.139')
+    print('PASS alpha.140')

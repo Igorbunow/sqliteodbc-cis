@@ -2187,9 +2187,26 @@ bf27eb919389ba5f4c3b14e63e4eb410ca89d0f41533295c88ed77eb3f6ef3f6  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T180227.106582Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T180227.390035Z.log
 
-## Alpha.139 Wide connection input (Windows x64, pending)
+## Alpha.139 Wide connection input (Windows x64, passed)
 
 Run --explicit-detach. Direct calls must reject invalid lengths and
 embedded NUL with HY090, and unpaired surrogates with 22018. Reuse the
 same handle with SQL_NTS and a valid prefix length. Repeat the Unicode
 path and DSN checks through the Driver Manager.
+
+Windows x64 passed on 2b36664 with 279 PASS lines, including wide
+connection validation and reuse. All three explicit detach cases exited
+with code zero. Implicit shared ARD release remains open.
+
+6279474d5b082e7af155633d0faf266c5da7cea8b7c279e0f006e9d6974330e1  arrays-20261216T181227.762933Z.log
+1fd694c2dc606511bd4081c065d9fc59100c9960035d90262ff3c0e162668af5  check-20261216-211227-318.log
+cf0a764bf4080892d9434dfbca0b1fc96c726bdaa81a33fe097722fc2b2b5046  install-20261216-211202-626.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T181228.451295Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T181228.731341Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T181229.012912Z.log
+
+## Alpha.140 Wide SQL text (Windows x64, pending)
+
+Run --explicit-detach. Verify SQLPrepareW, SQLExecDirectW and SQLNativeSqlW
+diagnostics, zero inserts after rejection, then exactly two matching rows
+after SQL_NTS and explicit prefix execution under both StepAPI modes.
