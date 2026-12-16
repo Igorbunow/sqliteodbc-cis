@@ -1082,3 +1082,11 @@ buffer triggers SQL_SUCCESS_WITH_INFO and 01004. SQLDescribeColW measures
 UTF-16 units on Windows, excluding the terminator. A truncated prefix
 will not end with an isolated high surrogate. A NULL output pointer can
 be used to measure the name before allocating a buffer.
+
+## Alpha.109 Column attribute strings
+
+SQLColAttribute reports the full byte length of text attributes. A NULL
+output pointer measures the string. Short buffers return 01004. On Windows
+SQLColAttributeW takes an even byte capacity and keeps surrogate pairs intact.
+Local type names and literal delimiters use the same rules as the IRD.
+The legacy SQLColAttributes entry point is unchanged.
