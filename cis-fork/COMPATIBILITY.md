@@ -1436,3 +1436,15 @@ reports SQL_DRIVER_ODBC_VER 03.50 when built with SQL_C_GUID, retaining
 with HYC00 for versions below 03.50. This change leaves SQL_ODBC_VER,
 application environment settings and the alpha.142 conversion scope intact.
 See [SQLGetData diagnostics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdata-function?view=sql-server-ver17).
+
+### Alpha.144 GUID input
+
+SQL_C_GUID parameters targeting SQL_GUID or character SQL types use
+lowercase 8-4-4-4-12 text in SQLite. SQL_C_DEFAULT for a parameter
+explicitly declared SQL_GUID uses the native SQLGUID structure.
+A nonzero character ColumnSize below 36 returns 22001. Unsupported
+targets including binary return 07006. Parameter arrays and SQLPutData
+use the fixed C width. A bound SQL_C_GUID column also writes canonical
+text through positioned or bulk operations. SQLite column discovery
+and the default result type for ordinary text remain unchanged.
+See [ODBC GUID parameter conversion](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-guid?view=sql-server-ver17).

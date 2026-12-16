@@ -2834,6 +2834,11 @@ mapdeftype(int type, int stype, int nosign, int nowchar)
 	    type = nowchar ? SQL_C_CHAR : SQL_C_WCHAR;
 	    break;
 #endif
+#ifdef SQL_C_GUID
+        case SQL_GUID:
+            type = SQL_C_GUID;
+            break;
+#endif
 	case SQL_BINARY:
 	case SQL_VARBINARY:
 	case SQL_LONGVARBINARY:
@@ -2864,6 +2869,10 @@ static int
 cis_ctype_size(int type)
 {
     switch (type) {
+#ifdef SQL_C_GUID
+    case SQL_C_GUID:
+        return sizeof(SQLGUID);
+#endif
     case SQL_C_TINYINT:
     case SQL_C_STINYINT:
     case SQL_C_UTINYINT:
@@ -7532,7 +7541,31 @@ typedef union {
     DATE_STRUCT date;
     TIME_STRUCT time;
     TIMESTAMP_STRUCT stamp;
+#ifdef SQL_C_GUID
+    SQLGUID guid;
+#endif
 } FIXED_INPUT;
+
+#ifdef SQL_C_GUID
+/* SQLGUID stores the first three fields in host byte order. SQLite
+ * receives canonical ASCII text, independent of the Windows code page. */
+static void
+format_guid(char *out, const SQLGUID *value)
+{
+    static const char hex[] = "0123456789abcdef";
+    int i;
+
+    snprintf(out, 20, "%08x-%04x-%04x-", (unsigned)value->Data1,
+             (unsigned)value->Data2, (unsigned)value->Data3);
+    out += 19;
+    for (i = 0; i < 8; ++i) {
+        if (i == 2) *out++ = '-';
+        *out++ = hex[value->Data4[i] >> 4];
+        *out++ = hex[value->Data4[i] & 15];
+    }
+    *out = 0;
+}
+#endif
 
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
@@ -7826,6 +7859,30 @@ setupparam(STMT *s, char *sql, int pnum)
     }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
+#ifdef SQL_C_GUID
+    case SQL_C_GUID:
+        switch (p->stype) {
+        case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+#ifdef SQL_WCHAR
+        case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+#endif
+            if (p->coldef && p->coldef < 36) {
+                setstat(s, -1, "GUID requires 36 characters", "22001");
+                return SQL_ERROR;
+            }
+            break;
+        case SQL_GUID:
+            break;
+        default:
+            setstat(s, -1, "unsupported GUID parameter conversion", "07006");
+            return SQL_ERROR;
+        }
+        format_guid(p->strbuf, &aligned.guid);
+        p->s3type = SQLITE_TEXT;
+        p->s3size = 36;
+        p->s3val = p->strbuf;
+        break;
+#endif
     case SQL_C_BINARY: {
         SQLLEN bytes;
 
@@ -8656,6 +8713,9 @@ desc_parameter_name(int type)
     case SQL_WLONGVARCHAR: return "longwvarchar";
 #endif
     case SQL_BINARY: return "binary";
+#ifdef SQL_C_GUID
+    case SQL_GUID: return "guid";
+#endif
     case SQL_VARBINARY: return "varbinary";
     case SQL_LONGVARBINARY: return "longvarbinary";
     case SQL_BIT: return "bit";
@@ -13684,6 +13744,12 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     }
 #endif
     switch (type) {
+#ifdef SQL_C_GUID
+    case SQL_C_GUID:
+        format_guid(strbuf, &aligned.guid);
+        rc = sqlite3_bind_text(stmt, si, strbuf, 36, SQLITE_TRANSIENT);
+        break;
+#endif
     case SQL_C_UTINYINT:
 	rc = sqlite3_bind_int(stmt, si, *(SQLCHAR *) dp);
 	if (d->trace) {

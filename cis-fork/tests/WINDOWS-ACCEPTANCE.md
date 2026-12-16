@@ -2254,9 +2254,27 @@ e4fd6d6a202c8cffb01dc91facd4de3619412d76ec020e3756f5daece82cff36  arrays-2026121
 b7c621dce1a569e94bd1bd9c5afd93f447981ee65e6d046fd22e48169c9b2684  check-20261216-220010-169.log
 1553909733148d4e7e40fd5f4dbe0fd2a750feac354f5192e023b7d70c0d99dc  install-20261216-215956-808.log
 
-## Alpha.143 GUID through the Windows Driver Manager (Windows x64, pending)
+## Alpha.143 GUID through the Windows Driver Manager (Windows x64, passed)
 
 Reinstall to update both DLL and registration. Check DriverODBCVer and
 SQL_DRIVER_ODBC_VER via DLL and DM, then rerun the unchanged GUID read
 assertions with --explicit-detach. Require all four DM runs and the full
 remaining suite. Implicit shared ARD release remains open.
+
+On 3cfe870 the x64 registration, direct driver and Driver Manager all
+reported 03.50. Two DLL and four DM GUID reads passed. The arrays log
+contains 288 PASS lines. All three explicit detach cases exited with zero.
+
+93835f8590cacb2bc6300da370679109fb5b853f4c26f814055a40d49f93815e  arrays-20261216T191108.891872Z.log
+8673d6c2c860ff1a56f8349ab718104c90ca6666836355f5bc07830bb1c3726e  check-20261216-221108-423.log
+666d39dd63a51765f94d7f2db04ccc950ca38a3ab9987d0599b557ebca8e48ac  install-20261216-221057-308.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T191109.662957Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T191109.948204Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T191110.242795Z.log
+
+## Alpha.144 GUID input (Windows x64, pending)
+
+Run --explicit-detach. Require two direct and four Driver Manager GUID
+parameter array and round-trip passes. Direct tests also cover SQL_C_DEFAULT,
+data at execution, invalid conversions and SQLBulkOperations SQL_ADD.
+The implicit shared ARD release case remains open.
