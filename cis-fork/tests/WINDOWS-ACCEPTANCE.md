@@ -2135,7 +2135,7 @@ ce5641b0f47c450b215fe0b57222ca578228966e5f1cf8a67979747dd8a8b2b7  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T171336.461255Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T171336.738540Z.log
 
-## Alpha.137 Unicode DSN setup (Windows x64, retest pending)
+## Alpha.137 Unicode DSN setup (Windows x64, retest passed)
 
 Source 74dcf7326f6c372deff50daa612e51fad2d7f371. Installed DLL
 1e59bba027765aeee50fa36b14630b08efa194c6e1e7c3f1a6e7528d2e18240d.
@@ -2156,3 +2156,22 @@ Retest with the installed DLL and revised test_windows_arrays.py
 the registry and completed connection string. Save file 2, then select
 file 1 and cancel. Require an unchanged registry string across Cancel,
 markers 1, 2, 2 and the remaining explicit detach regressions.
+
+R2 passed on the same DLL with test revision e1b95d8. The two paths
+differed in spelling but resolved to the same file with the exact Unicode
+leaf. Markers 1, 2, 2 confirmed save and cancel. All three explicit detach
+cases exited successfully (277 PASS lines in the arrays log).
+
+e39a9d7a0c7e3b862a2bf97742a37cc3285343c58123b71efb7cc3f7fed54e1f  arrays-20261216T173727.831608Z.log
+e3bffc08af73e8b70667eb414decd66f1037ad62c541449527d40b3c0a0fdc37  check-20261216-203727-410.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T173845.941662Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T173846.224239Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T173846.502416Z.log
+
+## Alpha.138 Unicode SQLBrowseConnectW (Windows x64, pending)
+
+Run --explicit-detach. Check the two-step path and marker through both
+the DLL and Driver Manager, direct truncation and embedded NUL, and a
+registered temporary DSN pointing to file 2. Set CIS_TEST_DSN_DIALOG=1
+only for the separate interactive save/cancel regression instead of the
+automated DSN switch. Implicit shared ARD release remains excluded.

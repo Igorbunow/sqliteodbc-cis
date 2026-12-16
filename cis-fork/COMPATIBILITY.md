@@ -1384,3 +1384,12 @@ ANSI connection strings retain their code page limitations.
 Paths must fit the existing 1039-byte UTF-8 setup field. Windows filesystem
 limits still apply. The database setting in the setup dialog is independent
 of the application data conversion profile.
+
+### Alpha.138 Windows SQLBrowseConnectW
+
+The Windows Driver Manager build keeps the pending wide browse request
+in UTF-8 and completes it through the SQLDriverConnectW path. Database
+paths in explicit answers and registered DSNs can contain characters
+outside the ANSI code page. DSN keys still use the system code page.
+Output lengths count UTF-16 units. Explicit input spanning a NUL is
+rejected with HY090 and clears the pending request.

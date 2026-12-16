@@ -6813,6 +6813,11 @@ SQLDriversW(SQLHENV env, SQLUSMALLINT dir, SQLWCHAR *drvdesc,
 }
 #endif
 
+#if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+static int read_database_path(const char *, char *, int);
+static SQLRETURN win_driver_connect(SQLHDBC, SQLHWND, SQLCHAR *, SQLSMALLINT,
+                                    SQLCHAR *, SQLSMALLINT, SQLSMALLINT *, SQLUSMALLINT, int);
+#endif
 static SQLRETURN drvdriverconnect(SQLHDBC, SQLHWND, SQLCHAR *, SQLSMALLINT,
                                   SQLCHAR *, SQLSMALLINT, SQLSMALLINT *, SQLUSMALLINT);
 static SQLRETURN diag_copy_text(const char *, SQLPOINTER, SQLSMALLINT,
@@ -6856,6 +6861,17 @@ browse_connect(DBC *d, const char *input, SQLSMALLINT size,
                     continue;
                 }
                 if (!dsn) ready = 1;
+#if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+                else if (wide) {
+                    char path[1040];
+                    char *key = utf_to_wmb((char *)p + prefix, (int)(span - prefix));
+                    int valid = key && strlen(key) <= SQL_MAX_DSN_LENGTH &&
+                                read_database_path(key, path, sizeof(path));
+                    uc_free(key);
+                    if (!valid) goto invalid;
+                    if (path[0]) ready = 1;
+                }
+#endif
 #ifndef WITHOUT_DRIVERMGR
                 else {
                     char key[SQL_MAX_DSN_LENGTH+1], path[SQL_MAX_MESSAGE_LENGTH] = "";
@@ -6880,6 +6896,12 @@ browse_connect(DBC *d, const char *input, SQLSMALLINT size,
         strcpy(d->browse,request);
     } else {
         memset(d->browse,0,sizeof(d->browse));
+#if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+        if (wide) {
+            return win_driver_connect(d, NULL, (SQLCHAR *)request, SQL_NTS,
+                                      (SQLCHAR *)output, cap, length, SQL_DRIVER_NOPROMPT, 1);
+        }
+#endif
         rc = drvdriverconnect(d,NULL,(SQLCHAR *)request,SQL_NTS,
                               (SQLCHAR *)result,sizeof(result),NULL,SQL_DRIVER_NOPROMPT);
         if (!SQL_SUCCEEDED(rc)) return rc;
@@ -6928,12 +6950,15 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
     char *text = NULL;
     HDBC_API_LOCK(dbc);
     if (in && (size == SQL_NTS || size >= 0)) {
-        if (!size) text = xstrdup("");
-#if defined(_WIN32) || defined(_WIN64)
-        else text = uc_to_wmb(in,size == SQL_NTS ? -1 : size);
+        int i;
+        for (i = 0; i < size && uc_unit(in, i); ++i) {}
+        if (size == SQL_NTS || i == size) {
+#if (defined(_WIN32) || defined(_WIN64)) && defined(WITHOUT_DRIVERMGR)
+            text = size ? uc_to_wmb(in, size == SQL_NTS ? -1 : size) : xstrdup("");
 #else
-        else text = uc_to_utf_c(in,size);
+            text = size ? uc_to_utf_c(in, size) : xstrdup("");
 #endif
+        }
     }
     rc = browse_connect(dbc,text,SQL_NTS,out,cap,len,1);
     uc_free(text);

@@ -4085,6 +4085,33 @@ def unicode_path_checks(api, dbc, dll=None):
                     wide_info_checks(dll, dbc, str(db))
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect Unicode path')
+        browse = (dll if direct else C.WinDLL('odbc32.dll')).SQLBrowseConnectW
+        browse.argtypes, browse.restype = [P, P, S, P, S, P], S
+        prompt = prefix + 'Database=?;NoCreat=1;ReadOnly=1;'
+        for capacity in ([4096, 7] if direct else [4096]):
+            require(browse(dbc, textbuf(prompt, 'W'), -3, buf, len(buf), C.byref(length)) == 99,
+                    'Unicode browse prompt ' + route)
+            answer = f'Database={db};'
+            units = len(answer.encode('utf-16-le')) // 2
+            rc = browse(dbc, textbuf(answer, 'W'), units, buf, capacity, C.byref(length))
+            api.ok(rc, 2, dbc, 'Unicode browse ' + route, (1,) if capacity == 7 else (0,))
+            try:
+                if capacity == 7:
+                    require(length.value > capacity and len(buf.value) == 6, 'Short browse result')
+                    require(any(d[0] == '01004' for d in api.diagnostics(2, dbc)), 'Browse 01004')
+                else:
+                    require(answer in buf.value, 'Unicode browse output ' + route)
+                    require(length.value == len(buf.value.encode('utf-16-le')) // 2,
+                            'Browse UTF-16 length ' + route)
+                api.value(dbc, 'SELECT marker FROM path136', b'136')
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect Unicode browse')
+        if direct:
+            bad = 'Database=:memory:;\0x'
+            require(browse(dbc, textbuf(bad, 'W'), len(bad), buf, len(buf), C.byref(length)) == -1,
+                    'Embedded NUL accepted')
+            require(any(d[0] == 'HY090' for d in api.diagnostics(2, dbc)), 'Browse HY090')
+        print('PASS Unicode SQLBrowseConnectW via', route)
         require(list(Path(folder).iterdir()) == [db], 'Unexpected duplicate database')
         print('PASS Unicode database path and marker via', route)
 
@@ -5094,6 +5121,7 @@ def check_dsn_file(expected, stored, source):
 
 
 def unicode_dsn_checks(reg, api, dbc):
+    import os
     import sqlite3
     import tempfile
     from contextlib import closing
@@ -5137,17 +5165,35 @@ def unicode_dsn_checks(reg, api, dbc):
                 return stored
 
             verify(first, b'1')
+            if os.environ.get('CIS_TEST_DSN_DIALOG') != '1':
+                with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name,
+                                 0, reg.KEY_SET_VALUE) as profile:
+                    reg.SetValueEx(profile, 'Database', 0, reg.REG_SZ, str(second))
+                verify(second, b'2')
+                browse = C.WinDLL('odbc32.dll').SQLBrowseConnectW
+                browse.argtypes, browse.restype = [P, P, S, P, S, P], S
+                out, length = C.create_unicode_buffer(4096), S()
+                api.ok(browse(dbc, textbuf(f'DSN={name};', 'W'), -3, out, len(out),
+                              C.byref(length)), 2, dbc, 'Browse Unicode DSN')
+                try:
+                    require(f'Database={second};' in out.value, 'Unicode DSN browse output')
+                    api.value(dbc, 'SELECT marker FROM dsn137', b'2')
+                finally:
+                    api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect DSN browse')
+                require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
+                print('PASS Unicode SQLBrowseConnectW registered DSN marker 2')
+                return
             dialog(name, '1/2. На вкладке General нажмите Browse. В той же папке выберите '
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.137 — сохранить второй файл')
+                   True, 'Alpha.138 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.137 — отменить замену')
+                   False, 'Alpha.138 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5275,7 +5321,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.137 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.138 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5283,11 +5329,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.137')
+                print('PASS alpha.138')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.137")
+                print("FAIL release check" if matrix or case else "FAIL alpha.138")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.137')
+    print('PASS alpha.138')
