@@ -1789,7 +1789,22 @@ f720a2e8437e7d86e9215481ebea9534db3ef1360b265a14a9e0c0bb61cd41e7  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T140911.176425Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T140911.443877Z.log
 
-## Alpha.114 Timestamp writes (Windows x64, pending)
+## Alpha.114 Timestamp writes (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS timestamp parameter,
-deferred, bulk and positioned precision for StepAPI 0 and 1 and previous checks.
+Source d98ca6b7c22bf68fa72b53328f16e8942d9519c6. Installed DLL
+7c256b6b2427b7df6216581c62f9ce507b71680538982e79bfed3e725009c237.
+223 PASS lines including timestamp writes in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+318e05de7a2e1687dc3eec931ede027cddff327373a2578638101a49f039ffa1  arrays-20261216T141937.135428Z.log
+6ec5df7ddd0e0fa2bc1de0a2f79b98bb588a1983e2285e9ef45fcfefb68d2120  check-20261216-171936-718.log
+2681afdfef94bf559d959f03c58fbcc43919ea9498970af4d06c0d50af80dd09  install-20261216-171927-453.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T141937.651903Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T141937.910622Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T141938.193643Z.log
+
+## Alpha.115 Timestamp reads (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS timestamp fractions
+via SQLGetData and SQLBindCol for StepAPI 0 and 1 and previous checks.

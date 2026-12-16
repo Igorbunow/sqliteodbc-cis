@@ -3943,6 +3943,21 @@ done:
     return 0;
 }
 
+/* ODBC stores fractional seconds as nanoseconds. Pad short fractions on
+ * the right and discard digits beyond nanosecond resolution. */
+static SQLUINTEGER
+timestamp_fraction(const char *digits, const char *end)
+{
+    SQLUINTEGER value = 0;
+    int i;
+
+    for (i = 0; i < 9; ++i) {
+        value *= 10;
+        if (digits < end) value += *digits++ - '0';
+    }
+    return value;
+}
+
 /**
  * Convert string to ODBC TIMESTAMP_STRUCT.
  * @param jdconv when true, allow julian day format
@@ -4032,23 +4047,19 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
 	tss->minute = strtol(buf, NULL, 10);
 	strncpy(buf, p + 12, 2); buf[2] = '\0';
 	tss->second = strtol(buf, NULL, 10);
-	if (i > 14) {
-	    m = i - 14;
-	    strncpy(buf, p + 14, m);
-	    while (m < 9) {
-		buf[m] = '0';
-		++m;
-	    }
-	    buf[m] = '\0';
-	    tss->fraction = strtol(buf, NULL, 10);
-	}
+        tss->fraction = timestamp_fraction(p + 14, q);
 	m = 7;
 	goto done;
     }
     m = i = 0;
     while ((m & 7) != 7) {
-	q = NULL;
-	n = strtol(p, &q, 10);
+        if (in == '.') {
+            q = p;
+            while (ISDIGIT(*q)) ++q;
+            n = 0;
+        } else {
+            n = strtol(p, &q, 10);
+        }
 	if (!q || q == p) {
 	    if (*q == '\0') {
 		if (m < 1) {
@@ -4134,20 +4145,10 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
 	    }
 	    break;
 	case '.':
-	    if (++i >= 1) {
-		int ndig = q - p;
-
-		if (p[0] == '+' || p[0] == '-') {
-		    ndig--;
-		}
-		while (ndig < 9) {
-		    n = n * 10;
-		    ++ndig;
-		}
-		tss->fraction = n;
-		m |= 4;
-		i = 0;
-	    }
+            tss->fraction = timestamp_fraction(p, q);
+            m |= 4;
+            i = 0;
+            goto skip;
 	default:
 	skip:
 	    in = '\0';
@@ -4262,10 +4263,6 @@ done:
 	tss->month = tm.tm_mon + 1;
 	tss->day = tm.tm_mday;
 #endif
-    }
-    /* Normalize fraction */
-    if (tss->fraction < 0) {
-	tss->fraction = 0;
     }
     /* Final check for overflow */
     if (err ||
@@ -7189,6 +7186,8 @@ desc_bookmark(CISDESC *d)
 {
     return d->owner && !(d->kind & 1) && d->owner->bkmrk != SQL_UB_OFF;
 }
+
+static int catalog_datetime(int type);
 
 static SQLSMALLINT
 desc_datetime(SQLSMALLINT type)
@@ -17348,19 +17347,22 @@ converr:
         case SQL_C_TIMESTAMP: {
             TIMESTAMP_STRUCT stamp;
             if (str2timestamp(*s->jdconv, *data, &stamp) < 0) goto invalid_temporal;
-	    switch (s->cols[col].prec) {
-	    case 0:
-		stamp.fraction = 0;
-		break;
-	    case 1:
-		stamp.fraction /= 100000000;
-		stamp.fraction *= 100000000;
-		break;
-	    case 2:
-		stamp.fraction /= 10000000;
-		stamp.fraction *= 10000000;
-		break;
-	    }
+            /* Character column precision is unrelated to fractional seconds. */
+            if (catalog_datetime(s->cols[col].type) == SQL_CODE_TIMESTAMP) {
+                switch (s->cols[col].prec) {
+                case 0:
+                    stamp.fraction = 0;
+                    break;
+                case 1:
+                    stamp.fraction /= 100000000;
+                    stamp.fraction *= 100000000;
+                    break;
+                case 2:
+                    stamp.fraction /= 10000000;
+                    stamp.fraction *= 10000000;
+                    break;
+                }
+            }
             memcpy(val, &stamp, sizeof(stamp));
             *lenp = sizeof(stamp);
             break;

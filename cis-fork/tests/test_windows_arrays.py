@@ -2111,6 +2111,29 @@ def cursor_state(api, dbc, dll, step):
         require(api.fetch(st) == 100, 'Extra timestamp row')
     print('PASS timestamp parameter, deferred, bulk and positioned precision, StepAPI', step)
     with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE read115(a TEXT, b VARCHAR(40), c TIMESTAMP(0), '
+                     'd TIMESTAMP(2), e TIMESTAMP(6), f TIMESTAMP(9), g TEXT, h TEXT)')
+        api.exec(st, "INSERT INTO read115 VALUES('2024-02-29 12:34:56.001234567', "
+                 "'20240229123456123', '2024-02-29 12:34:56.789', '2024-02-29 12:34:56.789', "
+                 "'2024-02-29 12:34:56.000001', '2024-02-29 12:34:56.999999999', "
+                 "'20240229123456123456789012', '2024-02-29T12:34:56.0000000019Z')")
+    for bound in (False, True):
+        with api.handle(3, dbc) as st:
+            expected = (1234567, 123000000, 0, 780000000, 1000, 999999999, 123456789, 1)
+            values = [Stamp77() for _ in expected]
+            sizes = [L(-1) for _ in expected]
+            api.exec(st, 'SELECT * FROM read115')
+            if bound:
+                for idx, (value, size) in enumerate(zip(values, sizes), 1):
+                    api.ok(api.bind(st, idx, 93, C.byref(value), 16, C.byref(size)), 3, st, 'Bind timestamp')
+            api.ok(api.fetch(st), 3, st, 'Fetch timestamp fractions')
+            for idx, (value, size, fraction) in enumerate(zip(values, sizes, expected), 1):
+                if not bound:
+                    api.ok(api.get(st, idx, 93, C.byref(value), 16, C.byref(size)), 3, st, 'Get timestamp')
+                require(size.value == 16 and bytes(value) == bytes(Stamp77(2024, 2, 29, 12, 34, 56, fraction)),
+                        f'Timestamp read {bound}/{idx}: {value.fraction}, expected {fraction}')
+    print('PASS timestamp fractions via SQLGetData and SQLBindCol, StepAPI', step)
+    with api.handle(3, dbc) as st:
         api.exec(st, "SELECT '1900-02-29','25:00:00','2025-04-31 12:00:00','02/30/2024',NULL")
         api.ok(api.fetch(st), 3, st, 'Read bad temporal values')
         for col, typ, original in ((1, 91, b'1900-02-29'), (2, 92, b'25:00:00'),
@@ -4475,7 +4498,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.114 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.115 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4483,11 +4506,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.114')
+                print('PASS alpha.115')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.114")
+                print("FAIL release check" if matrix or case else "FAIL alpha.115")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.114')
+    print('PASS alpha.115')

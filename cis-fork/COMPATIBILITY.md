@@ -1124,3 +1124,10 @@ bindings use DecimalDigits and positioned or bulk writes use column precision.
 Precision 0 omits the decimal point. Precisions 1 through 9 preserve leading
 zeros and truncate excess fractional digits. Julian day mode and writes to
 non-timestamp targets retain their previous formatting. Existing rows are unchanged.
+
+## Alpha.115 Timestamp reads
+
+SQLGetData and SQLBindCol preserve fractions from character columns when
+converting to TIMESTAMP_STRUCT. Compact and separated input use the first
+nine fractional digits, padding shorter fractions on the right with zeros.
+Existing precision handling for declared timestamp columns is unchanged.
