@@ -2396,9 +2396,25 @@ bfd36ca287653ffd0c29a61a093284fd634d2f6df8d1812b3d1d45322688d708  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202114.151210Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202114.446833Z.log
 
-## Alpha.151 missing parameters (Windows x64, pending)
+## Alpha.151 missing parameters (Windows x64, passed)
 
 Run --explicit-detach. Direct DLL tests expect 07002 for missing bindings
 in SQLExecDirect and SQLExecute, including a gap and SQL_RESET_PARAMS.
 Binding the missing integer must allow retry without reprepare.
+Implicit shared ARD release remains open.
+
+Windows x64 26a6257 passed with 328 PASS lines, both missing parameter
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+4317d6ac025fc312b99b0aa9e4d2b26565e29771f72fe98c432e4080535ccbdc  arrays-20261216T202601.126968Z.log
+08adee47e657e7b5f90b31c29afd28627f94a6956c552896b9b4aa6d102a7fd7  check-20261216-232600-699.log
+5213f50eaca7b259e315d33a38fcf7136545c56960a5840928b9e710dc043208  install-20261216-232550-977.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T202601.962993Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202602.268348Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202602.569349Z.log
+
+## Alpha.152 SQL input validation (Windows x64, pending)
+
+Run --explicit-detach. Direct DLL checks cover SQLPrepareW and SQLExecDirectW
+with zero and invalid negative lengths, null input and reprepare after errors.
 Implicit shared ARD release remains open.

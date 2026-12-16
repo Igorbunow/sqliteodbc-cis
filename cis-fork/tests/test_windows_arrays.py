@@ -4327,6 +4327,19 @@ def parameter_description_checks(api, dbc, dll=None):
         if dll is not None:
             execute = fn("SQLExecute", P)
             direct = fn('SQLExecDirectW', P, P, I)
+            for call in (prepare, direct):
+                for bad, length_arg, state in ((textbuf('SELECT 1', mode), 0, 'HY090'),
+                                               (textbuf('SELECT 1', mode), -2, 'HY090'),
+                                               (None, -3, 'HY009')):
+                    api.ok(prepare(st, textbuf('SELECT ?', mode), -3), 3, st, 'Prepare before invalid input')
+                    rc = call(st, bad, length_arg)
+                    records = api.diagnostics(3, st)
+                    require(rc == -1 and records and records[0][0] == state,
+                            f'Invalid SQL input {length_arg}: {rc}, {records}')
+                    markers(None)
+                api.ok(prepare(st, textbuf('SELECT ? + ?', mode), 8), 3, st, 'Explicit SQL length')
+                markers(1)
+            print('PASS SQL input length, null pointer and reprepare')
 
             def missing(rc):
                 records = api.diagnostics(3, st)
@@ -5724,13 +5737,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.151 — сохранить второй файл')
+                   True, 'Alpha.152 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.151 — отменить замену')
+                   False, 'Alpha.152 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5743,7 +5756,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.151 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.152 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
@@ -5871,7 +5884,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.151 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.152 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5879,11 +5892,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.151')
+                print('PASS alpha.152')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.151")
+                print("FAIL release check" if matrix or case else "FAIL alpha.152")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.151')
+    print('PASS alpha.152')

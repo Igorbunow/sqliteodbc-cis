@@ -23351,7 +23351,40 @@ cleanup:
     return ret;
 }
 
+static int
+valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
+{
+    if (query && (length > 0 || length == SQL_NTS)) return 1;
+    clear_preparation(s);
+    if (!query) {
+        setstat(s, -1, "invalid use of null pointer", *s->ov3 ? "HY009" : "S1009");
+    } else {
+        setstat(s, -1, "invalid SQL text length", *s->ov3 ? "HY090" : "S1090");
+    }
+    return 0;
+}
+
 #ifndef WINTERFACE
+static SQLRETURN
+prepare_ansi(STMT *s, SQLCHAR *query, SQLINTEGER length)
+{
+    if (!valid_sql_input(s, query, length)) return SQL_ERROR;
+#if defined(_WIN32) || defined(_WIN64)
+    if (s->oemcp[0]) {
+        SQLRETURN ret;
+        char *text = wmb_to_utf_c((char *)query, length);
+        if (!text) {
+            clear_preparation(s);
+            return nomem(s);
+        }
+        ret = drvprepare(s, (SQLCHAR *)text, SQL_NTS);
+        uc_free(text);
+        return ret;
+    }
+#endif
+    return drvprepare(s, query, length);
+}
+
 /**
  * Prepare HSTMT.
  * @param stmt statement handle
@@ -23364,32 +23397,10 @@ SQLRETURN SQL_API
 SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
-#if defined(_WIN32) || defined(_WIN64)
-    char *q;
-#endif
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
-#if defined(_WIN32) || defined(_WIN64)
-    if (!((STMT *) stmt)->oemcp[0]) {
-	ret = drvprepare(stmt, query, queryLen);
-	goto done;
-    }
-    q = wmb_to_utf_c((char *) query, queryLen);
-    if (!q) {
-        clear_preparation((STMT *)stmt);
-	ret = nomem((STMT *) stmt);
-	goto done;
-    }
-    query = (SQLCHAR *) q;
-    queryLen = SQL_NTS;
-#endif
-    ret = drvprepare(stmt, query, queryLen);
-#if defined(_WIN32) || defined(_WIN64)
-    uc_free(q);
-done:
-    ;
-#endif
+    ret = prepare_ansi((STMT *)stmt, query, queryLen);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -23404,11 +23415,7 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
     char *text;
     int units, valid;
 
-    if (!query) {
-        clear_preparation(s);
-        setstat(s, -1, "invalid use of null pointer", *s->ov3 ? "HY009" : "S1009");
-        return SQL_ERROR;
-    }
+    if (!valid_sql_input(s, query, length)) return SQL_ERROR;
     valid = wide_text_length(query, length, &units);
     if (valid <= 0) {
         clear_preparation(s);
@@ -23483,38 +23490,13 @@ SQLRETURN SQL_API
 SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 {
     SQLRETURN ret;
-#if defined(_WIN32) || defined(_WIN64)
-    char *q;
-#endif
 
     HSTMT_API_LOCK(stmt);
     operation_begin((STMT *) stmt);
-#if defined(_WIN32) || defined(_WIN64)
-    if (!((STMT *) stmt)->oemcp[0]) {
-	ret = drvprepare(stmt, query, queryLen);
-	if (ret == SQL_SUCCESS) {
-	    ret = drvexecute(stmt, 1);
-	}
-	goto done;
-    }
-    q = wmb_to_utf_c((char *) query, queryLen);
-    if (!q) {
-        clear_preparation((STMT *)stmt);
-	ret = nomem((STMT *) stmt);
-	goto done;
-    }
-    query = (SQLCHAR *) q;
-    queryLen = SQL_NTS;
-#endif
-    ret = drvprepare(stmt, query, queryLen);
+    ret = prepare_ansi((STMT *)stmt, query, queryLen);
     if (ret == SQL_SUCCESS) {
 	ret = drvexecute(stmt, 1);
     }
-#if defined(_WIN32) || defined(_WIN64)
-    uc_free(q);
-done:
-    ;
-#endif
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;

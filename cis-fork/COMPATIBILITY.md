@@ -1513,3 +1513,9 @@ bindings while keeping the prepared marker count.
 SQLExecute and SQLExecDirect report 07002 when a required parameter
 is unbound. Existing bindings survive the error, so the application can
 supply the missing value and retry SQLExecute.
+
+### Alpha.152 SQL input validation
+
+SQLPrepare and SQLExecDirect validate the input before conversion. A null
+pointer returns HY009, and a nonpositive length other than SQL_NTS returns
+HY090 (S1009 and S1090 for ODBC 2). Direct calls discard prior SQL on error.
