@@ -2239,8 +2239,24 @@ a27f7eae159e47ad32c2b0d7256a4f9ecd4f79b88c784666644b143c923e2cf2  install-202612
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T184400.888693Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T184401.172638Z.log
 
-## Alpha.142 SQL_C_GUID result conversion (Windows x64, pending)
+## Alpha.142 SQL_C_GUID result conversion (Windows x64, failed)
 
 Run --explicit-detach. Verify SQLGetData and SQLBindCol through the DLL
 and Driver Manager, both StepAPI modes, NULL and native GUID layout.
 Direct cases include invalid text, unaligned output and row arrays.
+
+The installed DLL matched the manifest and direct reads passed with
+StepAPI 0 and 1. The first Driver Manager SQLGetData(SQL_C_GUID) returned
+HYC00. Both SQL_DRIVER_ODBC_VER and DriverODBCVer still reported 03.00.
+The remainder of the suite was not reached.
+
+e4fd6d6a202c8cffb01dc91facd4de3619412d76ec020e3756f5daece82cff36  arrays-20261216T190010.633173Z.log
+b7c621dce1a569e94bd1bd9c5afd93f447981ee65e6d046fd22e48169c9b2684  check-20261216-220010-169.log
+1553909733148d4e7e40fd5f4dbe0fd2a750feac354f5192e023b7d70c0d99dc  install-20261216-215956-808.log
+
+## Alpha.143 GUID through the Windows Driver Manager (Windows x64, pending)
+
+Reinstall to update both DLL and registration. Check DriverODBCVer and
+SQL_DRIVER_ODBC_VER via DLL and DM, then rerun the unchanged GUID read
+assertions with --explicit-detach. Require all four DM runs and the full
+remaining suite. Implicit shared ARD release remains open.

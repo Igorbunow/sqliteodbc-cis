@@ -14886,12 +14886,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_USER_NAME:
         return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_DRIVER_ODBC_VER:
-#if 0
-        return info_text(d, dest, valMax, valLen, wide, (*d->ov3) ? "03.00" : "02.50");
+        /* The Windows Driver Manager gates SQL_C_GUID on version 3.50. */
+#ifdef SQL_C_GUID
+        return info_text(d, dest, valMax, valLen, wide, "03.50");
 #else
         return info_text(d, dest, valMax, valLen, wide, "03.00");
 #endif
-	break;
     case SQL_ACTIVE_CONNECTIONS:
     case SQL_ACTIVE_STATEMENTS:
 	*((SQLSMALLINT *) val) = 0;

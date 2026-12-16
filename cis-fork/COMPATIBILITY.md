@@ -1427,3 +1427,12 @@ eight bytes keep display order. NULL uses SQL_NULL_DATA. Invalid text,
 including braces, padding or embedded NUL, yields 22018.
 This driver extension does not change SQL_C_DEFAULT or SQL type metadata.
 It does not define a binary BLOB layout or GUID input parameters.
+
+### Alpha.143 Driver version for GUID results
+
+The Windows x64 installer registers DriverODBCVer 03.50. The driver
+reports SQL_DRIVER_ODBC_VER 03.50 when built with SQL_C_GUID, retaining
+03.00 with older headers. The Windows Driver Manager can reject SQL_C_GUID
+with HYC00 for versions below 03.50. This change leaves SQL_ODBC_VER,
+application environment settings and the alpha.142 conversion scope intact.
+See [SQLGetData diagnostics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdata-function?view=sql-server-ver17).

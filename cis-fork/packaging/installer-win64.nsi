@@ -55,7 +55,7 @@ Section "Driver and SQLite CLI"
   ClearErrors
   WriteRegStr HKLM "${DKEY}" "Driver" "$INSTDIR\sqlite3odbc-cis.dll"
   WriteRegStr HKLM "${DKEY}" "Setup" "$INSTDIR\sqlite3odbc-cis.dll"
-  WriteRegStr HKLM "${DKEY}" "DriverODBCVer" "03.00"
+  WriteRegStr HKLM "${DKEY}" "DriverODBCVer" "03.50"
   WriteRegDWORD HKLM "${DKEY}" "UsageCount" 1
   WriteRegStr HKLM "${ROOT}\ODBC Drivers" "${DRIVER}" "Installed"
   WriteRegStr HKLM "${UKEY}" "DisplayName" "SQLite3 ODBC CIS fork (x64)"
