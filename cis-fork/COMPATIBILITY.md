@@ -1146,3 +1146,11 @@ For a separated date followed by hh:mm:ss and a signed offset, DATE and
 TIME bindings now return the respective UTC parts of TIMESTAMP. This can
 change the calendar day. Invalid offsets return 22018 and allow a text retry.
 Standalone dates and times retain their existing conversion paths.
+
+## Alpha.118 Mixed Julian and calendar values
+
+With JDConv enabled, DATE, TIME and TIMESTAMP require a complete numeric
+value containing a decimal point for Julian conversion. Fractional seconds
+in calendar text no longer trigger conversion of its numeric prefix.
+Julian values outside years 0001 through 9999 after millisecond rounding
+return 22018. JDConv remains opt-in.

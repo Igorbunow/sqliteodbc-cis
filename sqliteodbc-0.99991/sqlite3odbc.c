@@ -3711,6 +3711,24 @@ getmdays(int year, int month)
     return mday;
 }
 
+/* A decimal point in a timestamp does not make its year a Julian day.
+ * Return 0 for calendar text, 1 for a Julian day and -1 for a day outside
+ * the supported calendar years 0001 through 9999 after millisecond rounding. */
+static int
+parse_julian_day(const char *str, double *jd)
+{
+    char *end;
+
+    if (!strchr(str, '.')) return 0;
+    *jd = ln_strtod(str, &end);
+    if (!end || end == str) return 0;
+    while (ISSPACE(*end)) ++end;
+    if (*end) return 0;
+    if (!(*jd >= 1721425.5 && *jd < 5373484.5) ||
+        *jd * 86400000.0 + 0.5 >= 5373484.5 * 86400000.0) return -1;
+    return 1;
+}
+
 /**
  * Convert string to ODBC DATE_STRUCT.
  * @param jdconv when true, allow julian day format
@@ -3735,16 +3753,12 @@ str2date(int jdconv, char *str, DATE_STRUCT *ds)
 
     ds->year = ds->month = ds->day = 0;
     if (jdconv) {
-	p = strchr(str, '.');
-	if (p) {
-	    /* julian day format */
-	    p = 0;
-	    jd = ln_strtod(str, &p);
-	    if (p && p > str) {
-		convJD2YMD(jd, ds);
-		return 0;
-	    }
-	}
+        int rc = parse_julian_day(str, &jd);
+        if (rc < 0) return -1;
+        if (rc) {
+            convJD2YMD(jd, ds);
+            return 0;
+        }
     }
     p = str;
     while (*p && !ISDIGIT(*p)) {
@@ -3850,16 +3864,12 @@ str2time(int jdconv, char *str, TIME_STRUCT *ts)
 
     ts->hour = ts->minute = ts->second = 0;
     if (jdconv) {
-	p = strchr(str, '.');
-	if (p) {
-	    /* julian day format */
-	    p = 0;
-	    jd = ln_strtod(str, &p);
-	    if (p && p > str) {
-		convJD2HMS(jd, ts, 0);
-		return 0;
-	    }
-	}
+        int rc = parse_julian_day(str, &jd);
+        if (rc < 0) return -1;
+        if (rc) {
+            convJD2HMS(jd, ts, 0);
+            return 0;
+        }
     }
     p = str;
     while (*p && !ISDIGIT(*p)) {
@@ -4041,39 +4051,23 @@ str2timestamp(int jdconv, char *str, TIMESTAMP_STRUCT *tss)
     tss->hour = tss->minute = tss->second = 0;
     tss->fraction = 0;
     if (jdconv) {
-	p = strchr(str, '.');
-	if (p) {
-	    q = strchr(str, '-');
-	    if (q == str) {
-		q = 0;
-	    }
-	    if (!q) {
-		q = strchr(str, '/');
-		if (!q) {
-		    q = strchr(str, ':');
-		}
-	    }
-	    if (!q || q > p) {
-		/* julian day format */
-		p = 0;
-		jd = ln_strtod(str, &p);
-		if (p && p > str) {
-		    DATE_STRUCT ds;
-		    TIME_STRUCT ts;
+        int rc = parse_julian_day(str, &jd);
+        if (rc < 0) return -1;
+        if (rc) {
+            DATE_STRUCT ds;
+            TIME_STRUCT ts;
 
-		    convJD2YMD(jd, &ds);
-		    convJD2HMS(jd, &ts, &n);
-		    tss->year = ds.year;
-		    tss->month = ds.month;
-		    tss->day = ds.day;
-		    tss->hour = ts.hour;
-		    tss->minute = ts.minute;
-		    tss->second = ts.second;
-		    tss->fraction = n;
-		    return 0;
-		}
-	    }
-	}
+            convJD2YMD(jd, &ds);
+            convJD2HMS(jd, &ts, &n);
+            tss->year = ds.year;
+            tss->month = ds.month;
+            tss->day = ds.day;
+            tss->hour = ts.hour;
+            tss->minute = ts.minute;
+            tss->second = ts.second;
+            tss->fraction = n;
+            return 0;
+        }
     }
     p = str;
     while (*p && !ISDIGIT(*p)) {

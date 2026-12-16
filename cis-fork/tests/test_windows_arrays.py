@@ -3576,6 +3576,45 @@ def direct_rows(path):
                 cursor_state(api, dbc, dll, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
+        for step in (0, 1):
+            with api.handle(2, env) as dbc:
+                jdtext = f'Database=:memory:;JDConv=1;StepAPI={step};'
+                api.ok(api.open(dbc, None, textbuf(jdtext, 'W'), -3, None, 0, None, 0),
+                       2, dbc, 'Julian connection')
+                try:
+                    julian_reads(api, dbc, step)
+                finally:
+                    api.ok(api.disconnect(dbc), 2, dbc, 'Julian disconnect')
+
+
+def julian_reads(api, dbc, step):
+    cases = (
+        ('2024-02-29 12:34:56.123', (2024, 2, 29, 12, 34, 56), 123000000),
+        ('2451544.5', (2000, 1, 1, 0, 0, 0), 0),
+        ('2451545.0', (2000, 1, 1, 12, 0, 0), 0),
+        ('2024-03-01T00:15:12.001+05:30', (2024, 2, 29, 18, 45, 12), 1000000),
+    )
+    with api.handle(3, dbc) as st:
+        api.exec(st, ' UNION ALL '.join(f"SELECT '{raw}', '{raw}', '{raw}'" for raw, _, _ in cases))
+        for raw, parts, fraction in cases:
+            api.ok(api.fetch(st), 3, st, 'Fetch Julian or text')
+            for idx, expected in enumerate((parts[:3], parts[3:], parts), 1):
+                data, length = (U * 8)(), L()
+                api.ok(api.get(st, idx, 90 + idx, data, 16, C.byref(length)), 3, st, 'Read Julian or text')
+                require(tuple(data[:len(expected)]) == expected and length.value == (16 if idx == 3 else 6),
+                        f'JDConv {raw}/{idx}: {list(data)}')
+                if idx == 3:
+                    require(C.c_uint32.from_buffer(data, 12).value == fraction, f'Fraction {raw}')
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT '5373484.5', '5373484.5', '5373484.5'")
+        api.ok(api.fetch(st), 3, st, 'Fetch invalid Julian day')
+        for idx in (1, 2, 3):
+            out, size = C.create_string_buffer(b'unchanged', 32), L(777)
+            rc = api.get(st, idx, 90 + idx, out, 32, C.byref(size))
+            require(rc == -1 and any(d[0] == '22018' for d in api.diagnostics(3, st)),
+                    f'Invalid Julian day accepted for {idx}')
+            require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
+    print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
 
 
 def descriptor_checks(api, dbc):
@@ -4560,7 +4599,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.117 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.118 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4568,11 +4607,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.117')
+                print('PASS alpha.118')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.117")
+                print("FAIL release check" if matrix or case else "FAIL alpha.118")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.117')
+    print('PASS alpha.118')
