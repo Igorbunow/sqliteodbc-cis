@@ -2558,7 +2558,7 @@ f7017143440981e963b4d792bc274f3bf0bc638f0d15124990dc8ff3863bebb8  arrays-2026121
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T213246.291535Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T213246.586527Z.log
 
-## Alpha.160 focused shared ARD probe (Windows x64, pending)
+## Alpha.160 focused shared ARD probe (Windows x64, reproduced)
 
 Keep the installed 4c56eb4 driver. Run the diagnostic copy of
 test_windows_arrays.py with --ard-probe in the verified candidate folder.
@@ -2568,3 +2568,23 @@ reversed attachment order, reversed read order and a non-null length pointer.
 Each child logs descriptor release and restored sizes. Active queries must
 also return the original remaining rows. Inspect child logs even if the
 parent reports a failure. A failing child alone does not identify a module.
+
+On 4c56eb4 with the 9bf5451 probe all three detach controls passed.
+All six implicit cases returned success from SQLFreeHandle and faulted
+reading SQL_ATTR_ROW_ARRAY_SIZE on the first attached statement. Reversing
+attachment moved the fault to statement 1. Reversing read order restored
+statement 1 and row 31 before statement 0 failed. Idle statements failed
+too. Disconnect and cleanup errors followed the first access violation.
+
+0a6641a114b0b35eecb2c207f0d97288ae769b97a4468998f5c6f532636001e6  ard-probe-20261216T214431.009217Z.log
+
+### Alpha.160 managed release and driver comparison (Windows x64, pending)
+
+Run --ard-check on the same installation. Six managed cases explicitly
+restore all successfully attached statements before release. Two isolated
+comparisons use SQLGetInfo(SQL_DRIVER_HSTMT) before sharing to read the
+driver's own ARD identities and array sizes on those same statements.
+Expect distinct automatic descriptors, a common descriptor of size 2,
+then the original pair of size 1. Check both via the DM and fetch 30/31.
+The final comparison deliberately retains implicit release. Any failing
+child fails the overall check. Keep --ard-probe for the original matrix.

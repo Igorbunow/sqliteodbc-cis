@@ -1,5 +1,5 @@
 """Parameter array selection, failure reporting and reuse through Win64 ODBC."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
 from datetime import datetime, timezone
 import traceback
@@ -876,7 +876,54 @@ def rowset_checks(api, dbc):
         print('PASS rowset', 'rowwise' if rowwise else 'columnwise', 'partial and position')
 
 
-def shared_rows(api, dbc, dm, detach, route=None, indices=(0, 1), probe=None):
+def driver_ard_reader(api, dbc, statements):
+    """Observe the same live statements through the driver before DM reuse."""
+    dll = C.WinDLL(str(verified_driver_path()))
+    get = dll.SQLGetStmtAttrW
+    get.argtypes, get.restype = [P, I, P, I, P], S
+    handles = []
+    for st in statements:
+        handle = P(st.value)
+        api.ok(api.info['W'](dbc, 5, C.byref(handle), C.sizeof(handle), None),
+               2, dbc, 'SQL_DRIVER_HSTMT')
+        require(handle.value and handle.value != st.value, 'Expected a driver statement')
+        handles.append(handle)
+    require(handles[0].value != handles[1].value, 'Duplicate driver statement')
+
+    def read(stage, expected_size):
+        descriptors = []
+        for i, handle in enumerate(handles):
+            desc, size = P(), UL()
+            for key, value in ((10010, desc), (27, size)):
+                rc = get(handle, key, C.byref(value), C.sizeof(value), None)
+                require(rc == 0, f'Driver attribute {key} rc={rc}')
+            print('DLL', stage, i, 'size', size.value, flush=True)
+            require(desc.value and size.value == expected_size, f'Driver state {stage} {i}')
+            descriptors.append(desc.value)
+        return descriptors
+    return read
+
+
+@contextmanager
+def row_descriptor(api, dbc, assign, detach, indices):
+    """Detach every successful association, including on an early exit."""
+    shared, attached = P(), []
+    api.ok(api.alloc(4, dbc, C.byref(shared)), 2, dbc, 'Allocate shared ARD')
+    try:
+        yield shared, attached
+    finally:
+        if detach:
+            # Partial detach is reserved for the two diagnostic controls.
+            for i in (range(len(attached)) if indices is None else indices):
+                if i < len(attached):
+                    api.ok(assign(attached[i], 10010, None, 0), 3, attached[i],
+                           'Restore automatic ARD')
+                    print('Detached ARD', i, flush=True)
+        # A failed detach must never fall through to implicit shared release.
+        api.ok(api.free(4, shared), 4, shared, 'Free shared ARD')
+
+
+def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
     def function(name, *args):
         f = getattr(dm, name)
         f.argtypes, f.restype = args, S
@@ -906,10 +953,16 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=(0, 1), probe=None):
                 api.exec(st, f'SELECT {10+i} UNION ALL SELECT {20+i} UNION ALL SELECT {30+i}')
                 api.ok(api.bind(st, 1, 4, C.byref(original[i]), 4, C.byref(lengths[i])),
                        3, st, 'Automatic column')
-        with api.handle(4, dbc) as shared:
+        compare = probe in ('compare-safe', 'compare-implicit')
+        if compare:
+            read = driver_ard_reader(api, dbc, statements)
+            before = read('automatic', 1)
+            require(before[0] != before[1], 'Expected distinct automatic ARDs')
+        with row_descriptor(api, dbc, assign, detach, indices) as (shared, attached):
             data, sizes = (I * 2)(), (L * 2)()
             for st in (reversed(statements) if probe == 'reverse-bind' else statements):
                 api.ok(assign(st, 10010, shared, 0), 3, st, 'Share ARD')
+                attached.append(st)
             api.ok(assign(second, 27, 2, 0), 3, second, 'Shared row count')
             if probe != 'idle':
                 api.ok(api.bind(second, 1, 4, data, 4, sizes), 3, second, 'Bind through peer')
@@ -923,14 +976,14 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=(0, 1), probe=None):
                 count = S(-1)
                 api.ok(field(shared, 0, 1001, C.byref(count), 2, None), 4, shared, 'Count')
                 require(count.value == 0, 'Shared unbind count')
-            if detach:
-                # Release each Driver Manager association before freeing its handle.
-                for i in indices:
-                    st = (first, second)[i]
-                    api.ok(assign(st, 10010, None, 0), 3, st, 'Restore automatic ARD')
-                    print('Detached ARD', i, flush=True)
+            if compare:
+                current = read('shared', 2)
+                require(current[0] == current[1] and current[0] not in before, 'Expected shared ARD')
             print('Freeing shared ARD', route, flush=True)
         print('Freed shared ARD', route, flush=True)
+        if compare:
+            require(read('restored', 1) == before, 'Wrong automatic ARDs after free')
+            print('PASS DLL restored both original ARDs on DM statements', flush=True)
         for i in ((1, 0) if probe == 'reverse-read' else (0, 1)):
             st = statements[i]
             print('Checking restored ARD', route, i, flush=True)
@@ -5855,6 +5908,23 @@ def metadata_checks(api, dbc):
 
 DETACH_CASES = ('both', 'first', 'second')
 ARD_PROBES = ('implicit', 'idle', 'preload', 'reverse-bind', 'reverse-read', 'length')
+SAFE_CASES = tuple('safe-' + name for name in ARD_PROBES)
+RELEASE_CASES = DETACH_CASES + ARD_PROBES + SAFE_CASES + ('compare-safe', 'compare-implicit')
+
+
+def verified_driver_path():
+    import hashlib
+    import winreg
+    from test_windows_odbc import DRIVER, ODBC_INST
+
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
+        dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
+    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
+    print('DLL SHA256', digest)
+    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    require(dll.is_absolute() and digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(),
+            'Wrong installed DLL')
+    return dll
 
 
 def implicit_dm_rows(mode=None):
@@ -5869,8 +5939,10 @@ def implicit_dm_rows(mode=None):
                    2, dbc, 'Driver Manager connection')
             try:
                 indices = {None: (), "both": (0, 1), "first": (0,), "second": (1,)}.get(mode, ())
-                shared_rows(api, dbc, C.WinDLL("odbc32.dll"), bool(indices),
-                            "DM detach " + (mode or "implicit"), indices, mode)
+                managed = mode in SAFE_CASES or mode == 'compare-safe'
+                variant = mode[5:] if mode in SAFE_CASES else mode
+                shared_rows(api, dbc, C.WinDLL("odbc32.dll"), managed or bool(indices),
+                            "DM detach " + (mode or "implicit"), None if managed else indices, variant)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Driver Manager disconnect')
 
@@ -6044,21 +6116,13 @@ def checks(reg, key, api, dbc, name):
 
 
 
-def release_matrix(probe=False):
+def release_matrix(probe=False, check=False):
     """Compare association order without changing the installed driver."""
-    import hashlib
-    import winreg
-    from test_windows_odbc import DRIVER, ODBC_INST
-
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
-        dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
-    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
-    print('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
-    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(),
-            'Wrong installed DLL')
+    verified_driver_path()
     failures = []
     modes = DETACH_CASES + ARD_PROBES if probe else DETACH_CASES
+    if check:
+        modes = SAFE_CASES + ('compare-safe', 'compare-implicit')
     for mode in modes:
         try:
             result = subprocess.run([sys.executable, '-X', 'utf8', __file__, '--release-case', mode],
@@ -6069,10 +6133,16 @@ def release_matrix(probe=False):
         except subprocess.TimeoutExpired:
             print('Timeout', mode)
             failures.append(mode)
+    if check:
+        require(not set(failures).intersection(SAFE_CASES), 'Managed ARD release failed')
+        print('PASS managed ARD release', flush=True)
+        print('PASS managed ARD release', file=sys.__stdout__)
+        if failures:
+            print('Failed comparisons:', ', '.join(failures), file=sys.__stdout__)
     if probe:
         print('ARD probe failures', failures, flush=True)
     require(not failures, f'Failed release cases {failures}')
-    if not probe:
+    if not (probe or check):
         print('PASS release matrix only. Full implicit DM release remains unresolved.')
 
 
@@ -6082,12 +6152,15 @@ if __name__ == '__main__':
     diagnostic = Path(__file__).name.lower().startswith("release-")
     explicit = sys.argv[1:] == ['--explicit-detach'] and not diagnostic
     probe = sys.argv[1:] == ['--ard-probe']
-    matrix = probe or sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
+    check = sys.argv[1:] == ["--ard-check"]
+    matrix = check or probe or sys.argv[1:] == ["--release-matrix"] or (diagnostic and len(sys.argv) == 1)
     case = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--release-case" else None
     if matrix or case:
-        prefix = "release-" + (case if case in DETACH_CASES + ARD_PROBES else "matrix") + "-"
+        prefix = "release-" + (case if case in RELEASE_CASES else "matrix") + "-"
     if probe:
         prefix = "ard-probe-"
+    if check:
+        prefix = "ard-check-"
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
     log = logs / datetime.now(timezone.utc).strftime(prefix + '%Y%m%dT%H%M%S.%fZ.log')
@@ -6095,12 +6168,14 @@ if __name__ == '__main__':
     with log.open('x', encoding='utf8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
-                if not (matrix or case in DETACH_CASES + ARD_PROBES or
+                if not (matrix or case in RELEASE_CASES or
                         (not diagnostic and (child or explicit or len(sys.argv) == 1))):
                     raise ValueError("Unknown test arguments. Run the script without options.")
                 if matrix:
-                    release_matrix(probe)
-                    print("PASS ARD probe" if probe else "PASS release matrix only", file=sys.__stdout__)
+                    release_matrix(probe, check)
+                    result = "PASS ARD comparison" if check else "PASS ARD probe" if probe else "PASS release matrix only"
+                    print(result)
+                    print(result, file=sys.__stdout__)
                     raise SystemExit(0)
                 if case:
                     implicit_dm_rows(case)

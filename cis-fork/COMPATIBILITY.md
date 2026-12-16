@@ -1575,3 +1575,13 @@ SQLCopyDesc reject writes to busy descriptors with HY010 on the target.
 This covers direct changes to parameter array size, stride, offsets,
 operation and status arrays and the processed count pointer. The APD can
 be edited again after cancellation.
+
+### Alpha.160 Windows shared ARD lifetime
+
+For a shared application row descriptor, track each successful attachment.
+Before freeing it, call SQLSetStmtAttr(stmt, SQL_ATTR_APP_ROW_DESC,
+SQL_NULL_HDESC, 0) on each still-associated statement, including on early
+exit. If detachment fails, resolve the error before freeing the descriptor.
+With two associations left on Windows x64, SQLFreeHandle succeeded but
+the first attached statement faulted on reuse through the Driver Manager.
+The workaround requires client cooperation. Implicit release remains open.
