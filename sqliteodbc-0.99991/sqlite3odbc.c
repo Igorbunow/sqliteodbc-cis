@@ -5003,6 +5003,7 @@ s3stmt_addmeta(sqlite3_stmt *s3stmt, int col, DBC *d, COL *ci)
     tn = sqlite3_column_table_name(s3stmt, col);
     cn = sqlite3_column_origin_name(s3stmt, col);
     ci->direct_column = cn && ci->column && strcmp(cn, ci->column) == 0;
+    if (cn && !ci->direct_column) ci->origin = xstrdup(cn);
     dummy[0] = dummy[1] = 0;
     if (tn && cn) {
 	sqlite3_table_column_metadata(d->sqlite, dn, tn, cn,
@@ -5189,6 +5190,8 @@ s3stmt_step(STMT *s)
 		dyncols[i].ispk = -1;
 		dyncols[i].isrowid = -1;
                 dyncols[i].direct_column = 0;
+                dyncols[i].origin = NULL;
+                dyncols[i].generated = 0;
 #ifdef FULL_METADATA
 		s3stmt_addmeta(s->s3stmt, i, d, &dyncols[i]);
 #endif
@@ -7275,13 +7278,71 @@ desc_type_name(STMT *s, const COL *c)
     return name;
 }
 
+static const char *
+desc_base_column(const COL *c)
+{
+    if (c->origin) return c->origin;
+    if (!c->column) return "";
+    if (!c->direct_column && (strchr(c->column, '(') || strchr(c->column, ')')))
+        return "";
+    return c->column;
+}
+
+/* Resolve each source table once per result, only on metadata requests.
+ * A label can be the name of a different column in the same table. */
+static int
+generated_column(STMT *s, const COL *c)
+{
+#ifdef FULL_METADATA
+    DBC *d = (DBC *)s->dbc;
+    sqlite3_stmt *info = NULL;
+    char *sql;
+    int rc, i;
+
+    if (!s->dyncols || s->cols != s->dyncols || !c->db || !*c->db ||
+        !c->table || !*c->table || d->version < verinfo(3,31,0)) return 0;
+    if (c->generated) return c->generated > 0;
+    sql = sqlite3_mprintf("PRAGMA \"%w\".table_xinfo(%Q)", c->db, c->table);
+    if (!sql) return 0;
+    rc = sqlite3_prepare(d->sqlite, sql, -1, &info, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || !info) return 0;
+    while ((rc = sqlite3_step(info)) == SQLITE_ROW) {
+        int hidden = sqlite3_column_int(info, 6);
+        const char *name;
+        if (hidden != 2 && hidden != 3) continue;
+        name = (const char *)sqlite3_column_text(info, 1);
+        if (!name) continue;
+        for (i = 0; i < s->dcols; ++i) {
+            COL *other = s->dyncols + i;
+            const char *origin = other->direct_column ? other->column : other->origin;
+            if (origin && !strcmp(origin, name) && other->db && other->table &&
+                !strcmp(c->db, other->db) && !strcmp(c->table, other->table))
+                other->generated = 1;
+        }
+    }
+    sqlite3_finalize(info);
+    if (rc == SQLITE_DONE) {
+        for (i = 0; i < s->dcols; ++i) {
+            COL *other = s->dyncols + i;
+            if (!other->generated && other->db && other->table &&
+                !strcmp(c->db, other->db) && !strcmp(c->table, other->table))
+                other->generated = -1;
+        }
+    }
+    return c->generated > 0;
+#else
+    return 0;
+#endif
+}
+
 static int
 desc_updatable(STMT *s, const COL *c)
 {
     if (s->cursor_readonly || !c->table || !*c->table ||
         (((DBC *)s->dbc)->main_ro && c->db && !strcasecmp(c->db, "main")))
         return SQL_ATTR_READONLY;
-    return SQL_ATTR_READWRITE_UNKNOWN;
+    return generated_column(s, c) ? SQL_ATTR_READONLY : SQL_ATTR_READWRITE_UNKNOWN;
 }
 
 
@@ -7878,7 +7939,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             break;
         }
         case SQL_DESC_LABEL: field = SQL_DESC_NAME; break;
-        case SQL_DESC_BASE_COLUMN_NAME: r.name = c->column; field = SQL_DESC_NAME; break;
+        case SQL_DESC_BASE_COLUMN_NAME: r.name = desc_base_column(c); field = SQL_DESC_NAME; break;
         case SQL_DESC_TABLE_NAME: case SQL_DESC_BASE_TABLE_NAME:
             r.name = c->table; field = SQL_DESC_NAME; break;
         case SQL_DESC_CATALOG_NAME: r.name = c->db; field = SQL_DESC_NAME; break;
@@ -16475,6 +16536,7 @@ freedyncols(STMT *s)
 
 	for (i = 0; i < s->dcols; i++) {
 	    freep(&s->dyncols[i].typename);
+            freep(&s->dyncols[i].origin);
 	}
 	if (s->cols == s->dyncols) {
 	    s->cols = NULL;
@@ -20607,18 +20669,15 @@ checkLen:
 	}
 	return SQL_SUCCESS;
 #ifdef SQL_DESC_BASE_COLUMN_NAME
-     case SQL_DESC_BASE_COLUMN_NAME:
-	if (strchr(c->column, '(') || strchr(c->column, ')')) {
-	    if (valc && valMax > 0) {
-		valc[0] = '\0';
-	    }
-	    *valLen = 0;
-	} else if (valc && valMax > 0) {
-	    strncpy(valc, c->column, valMax);
-	    valc[valMax - 1] = '\0';
-	    *valLen = strlen(c->column);
-	}
-	goto checkLen;
+    case SQL_DESC_BASE_COLUMN_NAME: {
+        const char *base = desc_base_column(c);
+        *valLen = strlen(base);
+        if (valc && valMax > 0) {
+            strncpy(valc, base, valMax);
+            valc[valMax - 1] = '\0';
+        }
+        goto checkLen;
+    }
 #endif
     case SQL_COLUMN_TYPE:
     case SQL_DESC_TYPE:
@@ -21091,16 +21150,15 @@ checkLen:
 	goto checkLen;
     }
 #ifdef SQL_DESC_BASE_COLUMN_NAME
-    case SQL_DESC_BASE_COLUMN_NAME:
-	if (strchr(c->column, '(') || strchr(c->column, ')')) {
-	    valc[0] = '\0';
-	    *valLen = 0;
-	} else if (valc && valMax > 0) {
-	    strncpy(valc, c->column, valMax);
-	    valc[valMax - 1] = '\0';
-	    *valLen = strlen(c->column);
-	}
-	goto checkLen;
+    case SQL_DESC_BASE_COLUMN_NAME: {
+        const char *base = desc_base_column(c);
+        *valLen = strlen(base);
+        if (valc && valMax > 0) {
+            strncpy(valc, base, valMax);
+            valc[valMax - 1] = '\0';
+        }
+        goto checkLen;
+    }
 #endif
     case SQL_DESC_TYPE_NAME: {
         char *p = NULL;
@@ -21663,6 +21721,8 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 		dyncols[i].ispk = -1;
 		dyncols[i].isrowid = -1;
                 dyncols[i].direct_column = 0;
+                dyncols[i].origin = NULL;
+                dyncols[i].generated = 0;
 #ifdef FULL_METADATA
 		s3stmt_addmeta(s3stmt, i, d, &dyncols[i]);
 #endif

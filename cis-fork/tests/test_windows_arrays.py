@@ -4090,6 +4090,51 @@ def metadata_checks(api, dbc):
     with api.handle(3, dbc) as st:
         api.exec(st, 'ROLLBACK')
     print('PASS SQLColumns generated columns, filters and ordinals')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'BEGIN')
+        api.exec(st, 'CREATE TABLE meta106(id INTEGER PRIMARY KEY, base INTEGER, '
+                 'v INTEGER AS (base+1) VIRTUAL, stored INTEGER AS (base*2) STORED)')
+        api.exec(st, 'INSERT INTO meta106(id,base) VALUES(1,7)')
+    position106 = fn('SQLSetPos', P, UL, U, U)
+    set106 = fn('SQLSetStmtAttrW', P, I, P, I)
+    for alias106 in (True, False):
+        with api.handle(3, dbc) as st:
+            api.ok(set106(st, 6, 3, 0), 3, st, 'Static generated cursor')
+            sql106 = 'SELECT id, base, v, stored FROM meta106'
+            if alias106:
+                sql106 = 'SELECT id, base AS v, v AS base, stored AS calculated FROM meta106'
+            api.exec(st, sql106)
+            ird106 = P()
+            api.ok(attr(st, 10012, C.byref(ird106), C.sizeof(ird106), None), 3, st, 'Generated IRD')
+            for idx, expected in enumerate((2, 2, 0, 0), 1):
+                reported = L(-1)
+                api.ok(column(st, idx, 10, None, 0, None, C.byref(reported)), 3, st, 'Updatability')
+                pair = (reported.value, number(ird106, idx, 10, S))
+                require(pair == (expected, expected), f'Updatability {alias106}/{idx}: {pair}')
+                base106 = ('id', 'base', 'v', 'stored')[idx - 1]
+                if isinstance(buf.value, bytes):
+                    base106 = base106.encode()
+                api.ok(field(ird106, idx, 22, buf, C.sizeof(buf), None), 4, ird106, 'IRD base name')
+                require(buf.value == base106, f'IRD source {idx}: {buf.value!r}')
+                buf.value = type(buf.value)()
+                api.ok(column(st, idx, 22, buf, C.sizeof(buf), C.byref(length), None),
+                       3, st, 'Column base name')
+                require(buf.value == base106, f'Column source {idx}: {buf.value!r}')
+            if alias106:
+                continue
+            values106, sizes106 = [I() for _ in range(3)], [L() for _ in range(3)]
+            for idx, (value, size) in enumerate(zip(values106, sizes106), 2):
+                api.ok(api.bind(st, idx, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Bind generated')
+            api.ok(api.fetch(st), 3, st, 'Fetch generated')
+            values106[0].value = 12
+            require(position106(st, 1, 2, 0) == -1, 'Explicit generated write accepted')
+            api.value(dbc, 'SELECT base FROM meta106', b'7')
+            sizes106[1].value = sizes106[2].value = -6
+            api.ok(position106(st, 1, 2, 0), 3, st, 'Update source with SQL_COLUMN_IGNORE')
+    api.value(dbc, "SELECT v||':'||stored FROM meta106", b'13:24')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'ROLLBACK')
+    print('PASS generated column updatability, aliases and positioned update')
 
 
 def implicit_dm_rows(mode=None):
@@ -4230,7 +4275,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.105 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.106 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4238,11 +4283,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.105')
+                print('PASS alpha.106')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.105")
+                print("FAIL release check" if matrix or case else "FAIL alpha.106")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.105')
+    print('PASS alpha.106')

@@ -1057,3 +1057,12 @@ columns in declaration order, retaining original ordinals under name filters.
 Hidden virtual-table fields remain excluded. Earlier engines use table_info.
 This change concerns discovery only. Generated columns cannot be assigned
 directly in INSERT or UPDATE.
+
+## Alpha.106 Generated column attributes
+
+With SQLite origin metadata, SQL_DESC_BASE_COLUMN_NAME reports the source
+name behind an alias. SQL_DESC_UPDATABLE reports SQL_ATTR_READONLY for
+generated columns. The driver checks table_xinfo on demand once per source
+table per result. An unavailable lookup leaves writability unknown.
+For positioned updates leave generated columns unbound or use SQL_COLUMN_IGNORE.
+Explicit assignments still fail.

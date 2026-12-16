@@ -189,6 +189,8 @@ typedef struct {
     int ispk;			/**< Flag for primary key (> 0) */
     int isrowid;		/**< Flag for ROWID column (> 0) */
     int direct_column;          /**< Label matches the base column name */
+    char *origin;              /**< Base name when the result uses an alias */
+    int generated;             /**< Unknown (0), generated (1), ordinary (-1) */
     char *typename;		/**< Column type name or NULL */
     char *label;		/**< Column label or NULL */
 } COL;
