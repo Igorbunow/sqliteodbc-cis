@@ -11656,30 +11656,28 @@ SQLSetStmtOptionW(SQLHSTMT stmt, SQLUSMALLINT opt,
 }
 #endif
 
-/**
- * Check for unbound result columns.
- * @param s statement handle
- * @result ODBC error code
- */
-
-static SQLRETURN
-chkunbound(STMT *s)
+/* Ignore unbound columns and SQL_COLUMN_IGNORE per input row. Never use
+ * a fetched snapshot as a replacement for an omitted UPDATE assignment. */
+static int
+write_columns(STMT *s, int slot, unsigned char *columns)
 {
-    int i;
+    int i, changed = 0;
+    SQLULEN offset = (s->bind_offs ? *s->bind_offs : 0) +
+        slot * (s->bind_type ? s->bind_type : sizeof(SQLLEN));
 
-    if (!s->bindcols || s->nbindcols < s->ncols) {
-unbound:
-	setstat(s, -1, "unbound columns", (*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
+    for (i = 0; i < s->ncols; ++i) {
+        BINDCOL *b = s->bindcols && i < s->nbindcols ? s->bindcols + i : NULL;
+        int use = b && b->valp && b->type != SQL_UNKNOWN_TYPE;
+        if (use && (b->indp || b->lenp)) {
+            SQLLEN indicator;
+            memcpy(&indicator, (char *)(b->indp ? b->indp : b->lenp) + offset,
+                   sizeof(indicator));
+            if (indicator == SQL_COLUMN_IGNORE) use = 0;
+        }
+        if (columns[i] != use) changed = 1;
+        columns[i] = use;
     }
-    for (i = 0; i < s->ncols; i++) {
-	BINDCOL *b = &s->bindcols[i];
-
-	if (b->type == SQL_UNKNOWN_TYPE || !b->valp) {
-	    goto unbound;
-	}
-    }
-    return SQL_SUCCESS;
+    return changed;
 }
 
 /**
@@ -12286,11 +12284,11 @@ keyset_source(STMT *s)
 }
 
 static SQLRETURN
-prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
+prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt, const unsigned char *columns)
 {
     DBC *d = (DBC *) s->dbc;
     COL *c = s->dyncols;
-    int i, k, rc;
+    int i, k, rc, used = 0;
     dstr *sql = NULL;
 
 #ifndef FULL_METADATA
@@ -12299,12 +12297,9 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
     if (op == SQL_REFRESH && (s->insensitive || !s->celltypes || !c ||
         !c->table || !pos_source(s, c->table))) return SQL_SUCCESS;
 #endif
-    if (!rowset_target(s, op != SQL_ADD)) {
+    if (!columns && !rowset_target(s, op != SQL_ADD)) {
         if (op == SQL_REFRESH) return SQL_SUCCESS;
         setstat(s, -1, "requires direct columns and a complete key for changes", "HYC00");
-        return SQL_ERROR;
-    }
-    if (op != SQL_REFRESH && op != SQL_DELETE && chkunbound(s) != SQL_SUCCESS) {
         return SQL_ERROR;
     }
     if (op == SQL_REFRESH) {
@@ -12326,19 +12321,29 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
     sql = dsappendq(sql, c->table);
     if (op != SQL_REFRESH && op != SQL_DELETE) {
         for (i = 0; i < s->ncols; ++i) {
-            sql = dsappend(sql, i ? "," : op == SQL_ADD ? "(" : " SET ");
+            if (!columns[i]) continue;
+            sql = dsappend(sql, used++ ? "," : op == SQL_ADD ? "(" : " SET ");
             sql = dsappendq(sql, c[i].column);
             if (op == SQL_UPDATE) {
                 sql = dsappend(sql, "=?");
             }
         }
+        if (!used && op == SQL_UPDATE) {
+            dsfree(sql);
+            setstat(s, -1, "no columns selected for update", "21S02");
+            return SQL_ERROR;
+        }
     }
     if (op == SQL_ADD) {
-        sql = dsappend(sql, ") VALUES (?");
-        for (i = 1; i < s->ncols; ++i) {
-            sql = dsappend(sql, ",?");
+        if (!used) {
+            sql = dsappend(sql, " DEFAULT VALUES");
+        } else {
+            sql = dsappend(sql, ") VALUES (?");
+            for (i = 1; i < used; ++i) {
+                sql = dsappend(sql, ",?");
+            }
+            sql = dsappend(sql, ")");
         }
-        sql = dsappend(sql, ")");
     } else {
         for (i = k = 0; i < s->ncols; ++i) {
             if (c[i].ispk > 0) {
@@ -12367,13 +12372,14 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt)
 }
 
 static SQLRETURN
-change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark)
+change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark, const unsigned char *columns)
 {
     DBC *d = (DBC *) s->dbc;
     int i, k = 1, rc = SQLITE_OK;
 
     if (op != SQL_DELETE) {
         for (i = 0; i < s->ncols; ++i) {
+            if (!columns[i]) continue;
             if (setposbind(s, stmt, i, k++, slot) != SQL_SUCCESS) {
                 s->diag_column = i + 1;
                 return SQL_ERROR;
@@ -12441,6 +12447,7 @@ static SQLRETURN
 row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
 {
     sqlite3_stmt *stmt = NULL;
+    unsigned char *columns = NULL;
     int slot, first, end, ok = 0, errors = 0, warnings = 0;
     int reading = op == SQL_REFRESH;
     int bound = s->bkmrk == SQL_UB_VARIABLE &&
@@ -12524,8 +12531,16 @@ badrow:
         }
 #endif
     }
-    if (!reading || !bulk || s->curtype == SQL_CURSOR_KEYSET_DRIVEN) {
-        if (prepare_row_operation(s, op, &stmt) != SQL_SUCCESS) {
+    if (op == SQL_ADD || op == SQL_UPDATE) {
+        if (!rowset_target(s, op == SQL_UPDATE)) {
+            setstat(s, -1, "requires direct columns and a complete key for changes", "HYC00");
+            return SQL_ERROR;
+        }
+        columns = xmalloc(s->ncols);
+        if (!columns) return nomem(s);
+        memset(columns, 0, s->ncols);
+    } else if (!reading || !bulk || s->curtype == SQL_CURSOR_KEYSET_DRIVEN) {
+        if (prepare_row_operation(s, op, &stmt, NULL) != SQL_SUCCESS) {
             return SQL_ERROR;
         }
         if (reading && s->curtype == SQL_CURSOR_KEYSET_DRIVEN && !stmt) {
@@ -12616,7 +12631,19 @@ badrow:
             s->rowp = bulk || !row ? saved : index;
             row_result(s, slot, s->row_status0[slot]);
         } else {
-            ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL);
+            /* Reuse the prepared statement for consecutive matching rows. */
+            if (columns && (write_columns(s, slot, columns) || !stmt)) {
+                if (stmt) sqlite3_finalize(stmt);
+                stmt = NULL;
+                if (prepare_row_operation(s, op, &stmt, columns) != SQL_SUCCESS ||
+                    starttran(s) != SQL_SUCCESS) {
+                    s->diag_row = (SQLLEN) slot + 1;
+                    row_result(s, slot, SQL_ROW_ERROR);
+                    ++errors;
+                    break;
+                }
+            }
+            ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL, columns);
             if (ret == SQL_ERROR) {
                 s->diag_row = (SQLLEN) slot + 1;
                 /* SQLite constraints may span several projected columns. */
@@ -12640,10 +12667,9 @@ badrow:
             }
         }
     }
-    if (stmt) {
-        sqlite3_finalize(stmt);
-        if (!reading) s->changed_rows = ok;
-    }
+    if (stmt) sqlite3_finalize(stmt);
+    freep(&columns);
+    if (!reading) s->changed_rows = ok;
     if (s->row_count) {
         *s->row_count = ok;
     }
@@ -19268,7 +19294,7 @@ after_end:
 	}
         if (withinfo) setstat(s, -1, "fetch before start returned first rowset", "01S06");
         if (s->isselect == 1 && s->curtype == SQL_CURSOR_KEYSET_DRIVEN && s->rowp + 1 < s->nrows) {
-            if (prepare_row_operation(s, SQL_REFRESH, &reload) != SQL_SUCCESS) return SQL_ERROR;
+            if (prepare_row_operation(s, SQL_REFRESH, &reload, NULL) != SQL_SUCCESS) return SQL_ERROR;
             if (!reload) {
                 setstat(s, -1, "keyset source changed", "HY000");
                 return SQL_ERROR;

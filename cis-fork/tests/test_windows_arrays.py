@@ -2144,6 +2144,60 @@ def cursor_state(api, dbc, dll, step):
             require(list(keylen) == [333, 8] and list(textlen) == [555, 2] and
                     keys[0] == 111 and data.raw[:11] == b'12345678ok\0', 'Offset guard changed')
     print('PASS preserved bind indicators and offsets, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, "CREATE TEMP TABLE ignore80(id INTEGER PRIMARY KEY, a INTEGER DEFAULT 17,"
+                     "b INTEGER DEFAULT 23, note TEXT DEFAULT 'keep')")
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static selective insert')
+        api.ok(put(st, 27, 3, 0), 3, st, 'Three selective inserts')
+        api.exec(st, 'SELECT id,a,b FROM ignore80')
+        ids, a, b = (I * 3)(1,2,3), (I * 3)(101,102,103), (I * 3)(201,202,203)
+        il, al, bl = (L * 3)(4,4,4), (L * 3)(-6,4,-6), (L * 3)(4,-6,-1)
+        for col, data80, lens80 in ((1, ids, il), (2, a, al), (3, b, bl)):
+            api.ok(api.bind(st, col, 4, data80, 4, lens80), 3, st, 'Bind selective insert')
+        api.ok(bulk_op(st, 4), 3, st, 'Selective insert')
+    def check80(expected):
+        with api.handle(3, dbc) as st:
+            api.exec(st, "SELECT printf('%d/%d/%s/%s',id,a,coalesce(b,'NULL'),note) "
+                         "FROM ignore80 ORDER BY id")
+            for text80 in expected:
+                api.ok(api.fetch(st), 3, st, 'Read selective write')
+                out = C.create_string_buffer(64)
+                api.ok(api.get(st, 1, 1, out, 64, C.byref(L())), 3, st, 'Selective value')
+                require(out.value == text80, f'Selective write got {out.value}, expected {text80}')
+            require(api.fetch(st) == 100, 'Unexpected selective row')
+    check80([b'1/17/201/keep', b'2/102/23/keep', b'3/17/NULL/keep'])
+    with api.handle(3, dbc) as st:
+        api.ok(put(st, 6, 3, 0), 3, st, 'Static selective update')
+        api.ok(put(st, 27, 3, 0), 3, st, 'Three selective updates')
+        api.exec(st, 'SELECT id,a,b,note FROM ignore80 ORDER BY id')
+        api.ok(api.fetch(st), 3, st, 'Fetch selective rows')
+        al[:], bl[:] = [4,-6,4], [-6,4,-6]
+        api.ok(api.bind(st, 2, 4, a, 4, al), 3, st, 'Bind a only on odd rows')
+        api.ok(api.bind(st, 3, 4, b, 4, bl), 3, st, 'Bind b only on even rows')
+        api.ok(position(st, 0, 2, 0), 3, st, 'Preserve unbound key and note')
+        al[0] = -6
+        require(position(st, 1, 2, 0) == -1 and any(d[0] == '21S02' for d in api.diagnostics(3, st)),
+                'Empty update accepted')
+    check80([b'1/101/201/keep', b'2/102/202/keep', b'3/103/NULL/keep'])
+    class Row80(C.Structure):
+        _fields_ = [('key', L), ('kl', L), ('value', I), ('vl', L)]
+    with api.handle(3, dbc) as st:
+        records = (Row80 * 3)(Row80(999, 8, 999, 4), Row80(3, 8, 333, 4), Row80(1, 8, 111, 4))
+        offset = UL(C.sizeof(Row80))
+        for attr, arg in ((6, 3), (12, 2), (27, 2), (5, offset.value), (23, C.byref(offset))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'Selective bookmark attribute')
+        api.exec(st, 'SELECT id,a,b FROM ignore80 ORDER BY id')
+        def member80(name):
+            return C.cast(C.byref(records, getattr(Row80, name).offset), C.POINTER(L))
+        api.ok(api.bind(st, 0, -2, member80('key'), 8, member80('kl')), 3, st, 'Selective keys')
+        api.ok(api.bind(st, 2, 4, member80('value'), 4, member80('vl')), 3, st, 'Selective values')
+        api.ok(bulk_op(st, 5), 3, st, 'Update by reordered bookmarks')
+        records[1].vl = records[2].vl = -6
+        api.ok(bulk_op(st, 4), 3, st, 'Insert default rows')
+        require([r.key for r in records] == [999, 4, 5], 'Default row keys or guard changed')
+    check80([b'1/111/201/keep', b'2/102/202/keep', b'3/333/NULL/keep',
+             b'4/17/23/keep', b'5/17/23/keep'])
+    print('PASS selective insert and update, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -2889,7 +2943,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.79 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.80 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -2897,11 +2951,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.79')
+                print('PASS alpha.80')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.79")
+                print("FAIL release check" if matrix or case else "FAIL alpha.80")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.79')
+    print('PASS alpha.80')

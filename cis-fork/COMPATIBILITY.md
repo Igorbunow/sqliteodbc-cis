@@ -831,3 +831,12 @@ SQLBindCol leaves application buffers untouched when binding columns
 and bookmarks. Preset SQL_NTS, SQL_NULL_DATA and explicit lengths
 survive binding for SQLBulkOperations. Initialize input indicators
 before writing. Fetch writes output at the active row binding offset.
+
+## Alpha.80 Selective writes
+
+SQLSetPos and SQLBulkOperations omit unbound and SQL_COLUMN_IGNORE
+columns per row. UPDATE preserves omitted values and rejects an empty
+assignment list with 21S02. INSERT uses SQLite defaults, including
+DEFAULT VALUES when every column is omitted. SQL_NULL_DATA explicitly
+writes NULL. The complete key must still be projected for updates.
+The first failed write stops the batch as before.
