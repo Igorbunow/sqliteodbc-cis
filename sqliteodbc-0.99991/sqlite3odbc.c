@@ -6394,7 +6394,7 @@ hex_parameter(STMT *s, BINDPARM *p)
 static SQLRETURN
 setupparam(STMT *s, char *sql, int pnum)
 {
-    int type, len = 0, needalloc = 0;
+    int type, needalloc = 0;
     BINDPARM *p;
     FIXED_INPUT aligned;
     void *input;
