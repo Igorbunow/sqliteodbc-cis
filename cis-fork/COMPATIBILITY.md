@@ -1482,3 +1482,12 @@ SQL_DECIMAL and SQL_NUMERIC retain precision and scale separately.
 SQLDescribeParam returns fractional digits for both temporal types.
 See [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17)
 and [descriptor fields](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetdescfield-function?view=sql-server-ver17).
+
+### Alpha.148 Marker counting inside ODBC escapes
+
+The escape translator skips SQLite comments, literals and delimited
+identifiers when looking for braces and positional parameter markers.
+It handles doubled quotes and backticks, bracketed identifiers and
+nested function escapes. A question mark in a comment or quoted name
+does not contribute to SQLNumParams. SQL_NTS input remains unchanged
+during nested escape translation.

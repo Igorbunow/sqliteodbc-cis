@@ -4143,6 +4143,48 @@ def unicode_path_checks(api, dbc, dll=None):
         print('PASS Unicode database path and marker via', route)
 
 
+def escape_marker_checks(api, dbc, dll=None):
+    driver = dll if dll is not None else C.WinDLL('odbc32.dll')
+    mode = 'W' if sys.platform == 'win32' else 'A'
+
+    def fn(name, *args):
+        call = getattr(driver, name)
+        call.argtypes, call.restype = args, S
+        return call
+
+    prepare = fn('SQLPrepareW', P, P, I)
+    count = fn('SQLNumParams', P, C.POINTER(S))
+    execute = fn('SQLExecute', P)
+    native = fn('SQLNativeSqlW', P, P, I, P, I, P)
+    cases = [
+        "SELECT {fn ABS(/* ? */ ?)}",
+        "SELECT {fn ABS(/* } ? { */ ?)}",
+        "SELECT {fn ABS(-- } ?\n ?)}",
+        "SELECT {fn ABS([x?}])} FROM (SELECT ? AS [x?}])",
+        "SELECT {fn ABS(`x``?}`)} FROM (SELECT ? AS `x``?}`)",
+        'SELECT {fn ABS("x""?}")} FROM (SELECT ? AS "x""?}")',
+        "SELECT {fn ABS({fn ABS(/*?*/ ?)})}",
+        "SELECT {fn ABS(CASE WHEN 'it''s ?}'='it''s ?}' THEN ? END)}",
+    ]
+    for sql in cases:
+        source = textbuf(sql, mode)
+        translated = C.create_unicode_buffer(512) if mode == 'W' else C.create_string_buffer(512)
+        size = I()
+        api.ok(native(dbc, source, -3, translated, 512, C.byref(size)), 2, dbc, 'Native escape')
+        for query in (source, translated):
+            with api.handle(3, dbc) as st:
+                markers, value, length = S(), I(-148), L(4)
+                api.ok(prepare(st, query, -3), 3, st, f'Prepare {sql}')
+                api.ok(count(st, C.byref(markers)), 3, st, 'Count markers')
+                require(markers.value == 1, f'Expected one marker for {sql}, got {markers.value}')
+                api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length)),
+                       3, st, 'Bind marker')
+                api.ok(execute(st), 3, st, 'Execute escape')
+                api.data(st, 1, 1, b'148')
+        require(bytes(source) == bytes(textbuf(sql, mode)), 'Escape translation modified input')
+    print('PASS escape markers and native SQL', 'DLL' if dll else 'DM', len(cases))
+
+
 def parameter_description_checks(api, dbc, dll=None):
     driver = dll if dll is not None else C.WinDLL('odbc32.dll')
     mode = 'W' if sys.platform == 'win32' else 'A'
@@ -4557,6 +4599,7 @@ def direct_rows(path):
                 guid_writes(api, dbc, 0, dll)
                 guid_text_inputs(api, dbc, 0, dll)
                 parameter_description_checks(api, dbc, dll)
+                escape_marker_checks(api, dbc, dll)
                 cursor_state(api, dbc, dll, 0)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
@@ -4570,6 +4613,7 @@ def direct_rows(path):
                 guid_writes(api, dbc, 1, dll)
                 guid_text_inputs(api, dbc, 1, dll)
                 parameter_description_checks(api, dbc, dll)
+                escape_marker_checks(api, dbc, dll)
                 cursor_state(api, dbc, dll, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
@@ -5590,13 +5634,13 @@ def unicode_dsn_checks(reg, api, dbc):
                    'файл с началом 2-База. Затем '
                    'нажмите OK в настройках. Другие поля не меняйте.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   True, 'Alpha.147 — сохранить второй файл')
+                   True, 'Alpha.148 — сохранить второй файл')
             saved = verify(second, b'2')
             dialog(name, '2/2. На вкладке General в поле Database file должен быть файл '
                    'с началом 2-База. Через Browse выберите файл с началом 1-База. '
                    'Теперь нажмите Cancel в настройках. Не нажимайте OK.'
                    f'\n\nПапка с двумя файлами — {folder}',
-                   False, 'Alpha.147 — отменить замену')
+                   False, 'Alpha.148 — отменить замену')
             verify(second, b'2', saved)
             require(set(Path(folder).iterdir()) == {first, second}, 'Unexpected extra database')
             print('PASS Unicode DSN dialog save, reopen and cancel')
@@ -5609,7 +5653,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.147 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.50', 'Expected alpha.148 x64 registration with DriverODBCVer 03.50')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     unicode_dsn_checks(reg, api, dbc)
@@ -5623,6 +5667,7 @@ def checks(reg, key, api, dbc, name):
             guid_writes(api, dbc, step)
             guid_text_inputs(api, dbc, step)
             parameter_description_checks(api, dbc)
+            escape_marker_checks(api, dbc)
             embedded_reads(api, dbc, step, legacy)
             if not legacy:
                 embedded_reads(api, dbc, step, legacy, odd=True)
@@ -5735,7 +5780,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.147 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.148 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -5743,11 +5788,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.147')
+                print('PASS alpha.148')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.147")
+                print("FAIL release check" if matrix or case else "FAIL alpha.148")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.147')
+    print('PASS alpha.148')

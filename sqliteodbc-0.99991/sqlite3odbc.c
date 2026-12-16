@@ -3169,6 +3169,34 @@ temporal_prefix(char *name, char *end, char **out)
     return name;
 }
 
+/* Comments, literals and delimited identifiers have the same boundaries
+ * inside ODBC escapes as in the surrounding SQLite statement. */
+static char *
+sql_token_end(char *start)
+{
+    char *p = start, close;
+
+    if (*p == '-' && p[1] == '-') {
+        p += 2;
+        while (*p && *p != '\n') ++p;
+        return p;
+    }
+    if (*p == '/' && p[1] == '*') {
+        p += 2;
+        while (*p && !(p[0] == '*' && p[1] == '/')) ++p;
+        return *p ? p + 2 : p;
+    }
+    if (*p != '\'' && *p != '"' && *p != '`' && *p != '[') return start;
+    close = *p == '[' ? ']' : *p;
+    ++p;
+    while (*p) {
+        if (*p++ != close) continue;
+        if (close == ']' || *p != close) break;
+        ++p;
+    }
+    return p;
+}
+
 /**
  * Fixup query string with optional parameter markers.
  * @param sql original query string
@@ -3185,11 +3213,16 @@ static char *
 fixupsql(char *sql, int sqlLen, int cte, int *nparam, int *isselect,
 	 char **errmsg, int noscan)
 {
-    char *q = sql, *qz = NULL, *p, *inq = NULL, *out;
+    char *q = sql, *qz = NULL, *p, *out;
     int np = 0, isddl = -1, size;
 
     if (errmsg) {
 	*errmsg = NULL;
+    }
+    /* Nested escapes are translated in place. Keep caller input intact. */
+    if (sqlLen == SQL_NTS && !noscan && strchr(sql, '{')) {
+        qz = q = xstrdup(sql);
+        if (!q) return NULL;
     }
     if (sqlLen != SQL_NTS) {
 	qz = q = xmalloc(sqlLen + 1);
@@ -3213,104 +3246,35 @@ errout:
     memset(p, 0, size);
     out = p;
     while (*q) {
+        char *next = sql_token_end(q);
+        if (next != q) {
+            memcpy(p, q, next - q);
+            p += next - q;
+            q = next;
+            continue;
+        }
 	switch (*q) {
-	case '\'':
-	case '\"':
-	    if (q == inq) {
-		inq = NULL;
-	    } else if (!inq) {
-		inq = q + 1;
-
-		while (*inq) {
-		    if (*inq == *q) {
-			if (inq[1] == *q) {
-			    inq++;
-			} else {
-			    break;
-			}
-		    }
-		    inq++;
-		}
-	    }
-	    *p++ = *q;
-	    break;
-	case '-':
-	    *p++ = *q;
-	    if (!inq && q[1] == '-') {
-		++q;
-		while (*q) {
-		    *p++ = *q++;
-		    if (*q == '\n') {
-			break;
-		    }
-		}
-		if (!*q) {
-		    continue;
-		}
-	    }
-	    break;
-	case '/':
-	    if (!inq && q[1] == '*') {
-		*p++ = *q++;
-		*p++ = *q++;
-		while (*q && !(q[0] == '*' && q[1] == '/')) {
-		    *p++ = *q++;
-		}
-		if (!*q) {
-		    continue;
-		}
-		*p++ = *q++;
-	    }
-	    *p++ = *q;
-	    break;
-	case '[':
-	case '`':
-	    if (!inq) {
-		char close = (*q == '[') ? ']' : '`';
-
-		*p++ = *q++;
-		while (*q) {
-		    *p++ = *q;
-		    if (*q == close) {
-			if (close != '`' || q[1] != close) {
-			    break;
-			}
-			*p++ = *++q;
-		    }
-		    ++q;
-		}
-		if (!*q) {
-		    continue;
-		}
-	    } else {
-		*p++ = *q;
-	    }
-	    break;
 	case '?':
 	    *p++ = *q;
-	    if (!inq) {
-		np++;
-	    }
+            ++np;
 	    break;
 	case ';':
-	    if (!inq) {
-		if (isddl < 0) {
-		    isddl = checkddl(out);
-		}
-		if (isddl == 0) {
-		    char *qq = q;
+	    if (isddl < 0) {
+	        isddl = checkddl(out);
+	    }
+	    if (isddl == 0) {
+	        char *qq = q;
 
-		    do {
-			++qq;
-		    } while (*qq && ISSPACE(*qq));
-		    if (*qq && *qq != ';') {
-			freep(&out);
-			if (errmsg) {
-			    *errmsg = "only one SQL statement allowed";
-			}
-			goto errout;
+	        do {
+		    ++qq;
+	        } while (*qq && ISSPACE(*qq));
+	        if (*qq && *qq != ';') {
+		    freep(&out);
+		    if (errmsg) {
+		        *errmsg = "only one SQL statement allowed";
 		    }
-		}
+		    goto errout;
+	        }
 	    }
 	    *p++ = *q;
 	    break;
@@ -3320,9 +3284,9 @@ errout:
 	     * {d 'YYYY-MM-DD'}, {t ...}, {ts ...}
 	     * {oj ...}, {fn ...} etc.
 	     */
-	    if (!inq && !noscan) {
+	    if (!noscan) {
 		int ojfn = 0, brc = 0;
-		char *inq2 = NULL, *end = q + 1, *start;
+		char *end = q + 1, *start;
 
 		while (*end && ISSPACE(*end)) {
 		    ++end;
@@ -3381,26 +3345,29 @@ errout:
 		}
 		start = end;
 		while (*end) {
-		    if (inq2 && *end == *inq2) {
-			inq2 = NULL;
-		    } else if (inq2 == NULL && *end == '{') {
+                    char *after_token = sql_token_end(end);
+                    if (after_token != end) {
+                        end = after_token;
+                        continue;
+                    }
+                    if (*end == '{') {
 			char *nerr = 0, *nsql;
 
 			nsql = fixupsql(end, SQL_NTS, cte, 0, 0, &nerr, 0);
-			if (nsql && !nerr) {
-			    strcpy(end, nsql);
-                            if (*end == '\'' || *end == '"') inq2 = end;
-			} else {
-			    brc++;
-			}
-			freep(&nsql);
-		    } else if (inq2 == NULL && *end == '}') {
+                        if (nsql && !nerr && strlen(nsql) <= strlen(end)) {
+                            strcpy(end, nsql);
+                            freep(&nsql);
+                            /* Scan the first translated token as well. */
+                            if (*end != '{') continue;
+                        } else {
+                            freep(&nsql);
+                        }
+                        ++brc;
+		    } else if (*end == '}') {
 			if (brc-- <= 0) {
 			    break;
 			}
-		    } else if (inq2 == NULL && (*end == '\'' || *end == '"')) {
-			inq2 = end;
-		    } else if (inq2 == NULL && *end == '?') {
+                    } else if (*end == '?') {
 			np++;
 		    }
 		    ++end;
