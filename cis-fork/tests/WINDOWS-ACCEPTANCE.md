@@ -1999,8 +1999,23 @@ af5625e0188180cc3ca1c76263511f532e1079d222811eb0af7de7f6473f2bfa  check-20261216
 4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T155554.572118Z.log
 712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T155554.854089Z.log
 
-## Alpha.128 Calendar and clock functions (Windows x64, pending)
+## Alpha.128 Calendar and clock functions (Windows x64, explicit detach passed)
 
-Run test_windows_arrays.py --explicit-detach. Require PASS ODBC calendar
-and clock functions and PASS JDConv calendar and clock functions for
+Source f81672384d20bd4290515f765cbb38ef3653f05b. Installed DLL
+a4f68219ce655d2ab656a765d2eb2864bb7618d835bea965aceb42c1abe68072.
+255 PASS lines including calendar and clock functions with and without
+JDConv in both StepAPI modes. Three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+cf4bc895bdeb9ba3d2a4debaa5a48ea999b29fb0aba22da98d32e5b6c5195b1a  arrays-20261216T160305.975547Z.log
+60666f7c4dd04ca381cca66ebfa1e256c36b809cba0740e17fd9b488a0ede2eb  check-20261216-190305-536.log
+d3072d4a7d520947a2caf1a022d385c867a6808e7960b2540d496d8d76eacfcc  install-20261216-190256-411.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T160306.529908Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T160306.800639Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T160307.072489Z.log
+
+## Alpha.129 EXTRACT (Windows x64, pending)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS EXTRACT fields
+and fractional seconds and PASS JDConv calendar and clock functions for
 StepAPI 0 and 1 and previous checks.

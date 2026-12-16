@@ -2037,6 +2037,25 @@ def cursor_state(api, dbc, dll, step):
     require(caps.value & 0x19dfc == 0x19dfc, f'Date mask {caps.value:#x}')
     print('PASS ODBC calendar and clock functions, StepAPI', step)
     with api.handle(3, dbc) as st:
+        command = ("SELECT {fn EXTRACT(YEAR FROM ?)}, {fn extract(month from {d '2024-02-29'})}, "
+                   "{fn EXTRACT(DAY FROM '2024-12-31T23:30:00-02:00')}, "
+                   "{fn EXTRACT(HOUR FROM {t '12:34:56'})}, {fn EXTRACT(MINUTE FROM '12:34:56')}, "
+                   "{fn EXTRACT(SECOND FROM {ts '2024-02-29 12:34:56.123456789'})}, "
+                   "{fn EXTRACT(SECOND FROM '01:02:03.5')}, {fn EXTRACT(SECOND FROM NULL)}, "
+                   "{fn EXTRACT(SECOND FROM '2024-03-01T00:15:12.25+05:30')}, "
+                   "{fn EXTRACT(DAY FROM {fn CONCAT('2024-02-', '29')})}")
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare EXTRACT')
+        api.ok(api.param(st, 1, 1, 1, 12, 10, 0, arg, 11, C.byref(size)), 3, st, 'Bind EXTRACT')
+        api.ok(execute72(st), 3, st, 'Execute EXTRACT')
+        api.ok(api.fetch(st), 3, st, 'Fetch EXTRACT')
+        for idx, expected in enumerate((2024, 2, 1, 12, 34, 56.123456789, 3.5, None, 12.25, 29), 1):
+            value, length = C.c_double(), L()
+            api.ok(api.get(st, idx, 8, C.byref(value), 8, C.byref(length)), 3, st, 'Read EXTRACT')
+            actual = None if length.value == -1 else value.value
+            require(actual == expected, f'EXTRACT {idx}: {actual} vs {expected}')
+    require(caps.value & 0x100000, f'Missing EXTRACT flag {caps.value:#x}')
+    print('PASS EXTRACT fields and fractional seconds, StepAPI', step)
+    with api.handle(3, dbc) as st:
         command = 'INSERT INTO diag72 VALUES(?)'
         api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare diagnostic sets')
         values, lengths = (I * 3)(70, 20, 80), (L * 3)(4, 4, 4)
@@ -3858,9 +3877,9 @@ def julian_reads(api, dbc, step):
             require(out.value == b'unchanged' and size.value == 777, 'Invalid Julian output changed')
     print('PASS JDConv mixed dates, times and timestamps, StepAPI', step)
     with api.handle(3, dbc) as st:
-        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}')
+        api.exec(st, 'SELECT {fn YEAR(2451545)}, {fn HOUR(2451545)}, {fn DAYOFWEEK(2451544.5)}, {fn EXTRACT(SECOND FROM 2451545.5)}')
         api.ok(api.fetch(st), 3, st, 'Julian scalar results')
-        for idx, expected in enumerate((2000, 12, 7), 1):
+        for idx, expected in enumerate((2000, 12, 7, 0), 1):
             value, size = I(), L()
             api.ok(api.get(st, idx, 4, C.byref(value), 4, C.byref(size)), 3, st, 'Julian scalar')
             require(size.value == 4 and value.value == expected, f'Julian scalar {idx}: {value.value}')
@@ -4872,7 +4891,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.128 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.129 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4880,11 +4899,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.128')
+                print('PASS alpha.129')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.128")
+                print("FAIL release check" if matrix or case else "FAIL alpha.129")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.128')
+    print('PASS alpha.129')

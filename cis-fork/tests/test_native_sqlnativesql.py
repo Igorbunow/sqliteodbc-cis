@@ -93,6 +93,9 @@ int main(void) {
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
+    translate(&d,"SELECT {fn extract (day FROM ?)}","SELECT  cis_dom(?)");
+    translate(&d,"{fn EXTRACT(YEAR FROMAGE)}"," EXTRACT(YEAR FROMAGE)");
+    translate(&d,"{fn EXTRACT(WEEK FROM ?)}"," EXTRACT(WEEK FROM ?)");
     translate(&d,"SELECT {fn MONTH({d '2024-02-29'})}","SELECT  cis_mo('2024-02-29')");
     translate(&d,"SELECT {fn HOUR({t '12:34:56'})}","SELECT  cis_h('12:34:56')");
     translate(&d,"SELECT {fn YEAR({ts '2024-02-29 12:34:56'})}","SELECT  cis_y('2024-02-29 12:34:56')");
@@ -172,7 +175,7 @@ def main():
     locks = src[src.index('#define HDBC_API_LOCK'):src.index(
         '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','extract_prefix','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')

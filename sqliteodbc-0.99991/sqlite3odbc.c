@@ -3001,6 +3001,43 @@ checkddl(char *sql)
     return isddl;
 }
 
+/* Translate only the EXTRACT prefix. Leave the source expression and
+ * closing parenthesis to the normal escape scanner. */
+static char *
+extract_prefix(char *name, char *end, char **out)
+{
+    static const struct {
+        const char *field, *target;
+    } fields[] = {
+        { "YEAR", "cis_y(" }, { "MONTH", "cis_mo(" }, { "DAY", "cis_dom(" },
+        { "HOUR", "cis_h(" }, { "MINUTE", "cis_min(" }, { "SECOND", "cis_sec(" }
+    };
+    char *s;
+    int i;
+
+    if (end - name < 8 || strncasecmp(name, "EXTRACT", 7)) return name;
+    s = name + 7;
+    while (s < end && ISSPACE(*s)) ++s;
+    if (s == end || *s++ != '(') return name;
+    while (s < end && ISSPACE(*s)) ++s;
+    for (i = 0; i < (int)array_size(fields); ++i) {
+        size_t n = strlen(fields[i].field);
+        if ((size_t)(end - s) <= n || strncasecmp(s, fields[i].field, n) ||
+            !ISSPACE(s[n])) continue;
+        s += n;
+        while (s < end && ISSPACE(*s)) ++s;
+        if (end - s <= 4 || strncasecmp(s, "FROM", 4) ||
+            !(ISSPACE(s[4]) || strchr("(?'\"[", s[4]))) return name;
+        s += 4;
+        while (s < end && ISSPACE(*s)) ++s;
+        n = strlen(fields[i].target);
+        memcpy(*out, fields[i].target, n);
+        *out += n;
+        return s;
+    }
+    return name;
+}
+
 /**
  * Fixup query string with optional parameter markers.
  * @param sql original query string
@@ -3274,8 +3311,8 @@ errout:
                             int k;
 
                             while (name < end && ISSPACE(*name)) *p++ = *name++;
-                            start = name;
-                            for (k = 0; k < (int) array_size(names); ++k) {
+                            start = extract_prefix(name, end, &p);
+                            for (k = 0; start == name && k < (int) array_size(names); ++k) {
                                 size_t len = strlen(names[k].odbc);
                                 char *paren;
 
@@ -4829,6 +4866,30 @@ odbc_date_part(sqlite3_context *ctx, sqlite3_value *arg, int part)
     if (sqlite3_value_type(arg) == SQLITE_NULL) return;
     text = (char *)sqlite3_value_text(arg);
     if (!text || !*text) return;
+    if (part == SQL_FN_TD_EXTRACT) {
+        TIMESTAMP_STRUCT stamp;
+        double jd;
+        char *dot;
+        SQLUINTEGER fraction = 0;
+
+        /* EXTRACT SECOND retains fractions, unlike the integer SECOND function. */
+        if (needs_timestamp_projection(text) ||
+            (strchr(text, ':') && text + strcspn(text, "-/") < strchr(text, ':')) ||
+            (d->jdconv && parse_julian_day(text, &jd))) {
+            if (str2timestamp(d->jdconv, text, &stamp) < 0) return;
+            clock.second = stamp.second;
+            fraction = stamp.fraction;
+        } else {
+            if (str2time(d->jdconv, text, &clock) < 0) return;
+            dot = strchr(text, '.');
+            if (dot) {
+                ++dot;
+                fraction = timestamp_fraction(dot, dot + strspn(dot, "0123456789"));
+            }
+        }
+        sqlite3_result_double(ctx, clock.second + fraction / 1.0e9);
+        return;
+    }
     if (needs_timestamp_projection(text)) {
         TIMESTAMP_STRUCT stamp;
         if (str2timestamp(d->jdconv, text, &stamp) < 0) return;
@@ -4893,6 +4954,7 @@ DATE_CALLBACK(MONTHNAME)
 DATE_CALLBACK(HOUR)
 DATE_CALLBACK(MINUTE)
 DATE_CALLBACK(SECOND)
+DATE_CALLBACK(EXTRACT)
 #undef DATE_CALLBACK
 
 static int
@@ -4903,6 +4965,7 @@ register_odbc_dates(DBC *d)
         void (*fn)(sqlite3_context *, int, sqlite3_value **);
     } funcs[] = {
         { "cis_y", date_YEAR }, { "cis_mo", date_MONTH }, { "cis_q", date_QUARTER },
+        { "cis_sec", date_EXTRACT },
         { "cis_dom", date_DAYOFMONTH }, { "cis_doy", date_DAYOFYEAR },
         { "cis_dow", date_DAYOFWEEK }, { "cis_w", date_WEEK },
         { "cis_dn", date_DAYNAME }, { "cis_mn", date_MONTHNAME },
@@ -14419,7 +14482,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof (SQLUINTEGER);
         break;
     case SQL_TIMEDATE_FUNCTIONS:
-        *((SQLUINTEGER *) val) = SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
+        *((SQLUINTEGER *) val) = SQL_FN_TD_EXTRACT | SQL_FN_TD_YEAR | SQL_FN_TD_MONTH | SQL_FN_TD_QUARTER |
             SQL_FN_TD_DAYOFMONTH | SQL_FN_TD_DAYOFYEAR | SQL_FN_TD_DAYOFWEEK | SQL_FN_TD_WEEK |
             SQL_FN_TD_DAYNAME | SQL_FN_TD_MONTHNAME | SQL_FN_TD_HOUR | SQL_FN_TD_MINUTE | SQL_FN_TD_SECOND;
 	*valLen = sizeof (SQLUINTEGER);

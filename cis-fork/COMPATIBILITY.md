@@ -1240,3 +1240,12 @@ including UTC offsets and opt-in JDConv. WEEK follows ISO week numbering.
 DAYOFWEEK starts at 1 on Sunday. Day and month names use full English names.
 NULL and failed conversions yield NULL. SQLNativeSql supports nested ODBC
 date, time and timestamp literals. SQL_TIMEDATE_FUNCTIONS reports 0x19dfc.
+
+### Alpha.129 ODBC EXTRACT
+
+For date/time expressions, {fn EXTRACT(field FROM expression)} supports
+YEAR, MONTH, DAY, HOUR, MINUTE and SECOND. Calendar projection and JDConv
+follow the corresponding scalar functions. EXTRACT SECOND returns a SQLite
+REAL including up to nine fractional digits for text timestamps and times.
+SECOND remains integer. SQL_TIMEDATE_FUNCTIONS now reports 0x119dfc.
+SQLite has no native interval type. Interval sources are outside this subset.
