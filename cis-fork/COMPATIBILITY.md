@@ -1103,3 +1103,8 @@ remain empty. Numeric and bookmark attributes retain their legacy handling.
 SQL_DESC_COUNT ignores the column number. Wide text result descriptors
 report SQL_DESC_LENGTH in characters and SQL_DESC_OCTET_LENGTH in bytes,
 excluding the terminator. SQLGetDescRec returns the same byte count.
+
+## Alpha.112 Binary display sizes
+
+SQLColAttribute, SQLColAttributes and the IRD report two hexadecimal
+characters per binary byte for display. Octet lengths remain in bytes.

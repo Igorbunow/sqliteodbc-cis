@@ -4247,6 +4247,22 @@ def metadata_checks(api, dbc):
             require(actual111.value == octets111, f'Record {idx}: {actual111.value}')
         require(api.fetch(st) == 100, 'Expected empty metadata fixture')
     print('PASS column count and descriptor octet lengths')
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE display112(a VARBINARY(19), b BLOB(7), '
+                     'c LONGVARBINARY, d VARCHAR(17), e INTEGER)')
+        api.exec(st, 'SELECT a,b,c,d,e FROM display112')
+        ird = P()
+        api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'Display IRD')
+        for idx, expected in enumerate((38, 14, 131072, 17, 11), 1):
+            widths = [number(ird, idx, 6, L)]
+            for request in (column, legacy110):
+                width = L(-1)
+                api.ok(request(st, idx, 6, None, 0, None, C.byref(width)), 3, st, 'Display size')
+                widths.append(width.value)
+            require(widths == [expected] * 3, f'Display size {idx}: {widths}, expected {expected}')
+            if idx <= 3:
+                require(number(ird, idx, 1013, L) == expected // 2, f'Binary byte length {idx}')
+    print('PASS binary display sizes and byte lengths')
 
 
 def implicit_dm_rows(mode=None):
@@ -4387,7 +4403,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.111 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.112 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -4395,11 +4411,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.111')
+                print('PASS alpha.112')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.111")
+                print("FAIL release check" if matrix or case else "FAIL alpha.112")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.111')
+    print('PASS alpha.112')

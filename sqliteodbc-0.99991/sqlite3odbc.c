@@ -7395,6 +7395,26 @@ desc_updatable(STMT *s, const COL *c)
 
 
 static SQLLEN
+result_display_size(const COL *c)
+{
+    SQLLEN display;
+
+    if (cis_numeric_result_attribute(c, SQL_COLUMN_DISPLAY_SIZE, &display))
+        return display;
+    switch (c->type) {
+    case SQL_BINARY:
+    case SQL_VARBINARY:
+    case SQL_LONGVARBINARY:
+        /* Two hexadecimal characters per byte. */
+        if (c->size <= 0) return c->size;
+        if (sizeof(SQLLEN) == sizeof(int) && c->size > INT_MAX / 2) return INT_MAX;
+        return (SQLLEN)c->size * 2;
+    default:
+        return c->size;
+    }
+}
+
+static SQLLEN
 result_octets(SQLSMALLINT type, int size)
 {
 #ifdef WINTERFACE
@@ -7968,11 +7988,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
     if (n && d->kind == 2) {
         COL *c = s->cols + n - 1;
         switch (field) {
-        case SQL_DESC_DISPLAY_SIZE: {
-            SQLLEN display;
-            if (!cis_numeric_result_attribute(c,field,&display)) display = c->size;
-            CIS_DESC_OUT(SQLLEN,display);
-        }
+        case SQL_DESC_DISPLAY_SIZE: CIS_DESC_OUT(SQLLEN,result_display_size(c));
         case SQL_DESC_SEARCHABLE: CIS_DESC_OUT(SQLSMALLINT,SQL_SEARCHABLE);
         case SQL_DESC_UPDATABLE: CIS_DESC_OUT(SQLSMALLINT,desc_updatable(s,c));
 #ifdef SQL_DESC_ROWVER
@@ -20620,7 +20636,7 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	return SQL_SUCCESS;
     case SQL_COLUMN_DISPLAY_SIZE:
 	if (val2) {
-	    *val2 = c->size;
+	    *val2 = result_display_size(c);
 	}
 	*valLen = sizeof (int);
 	return SQL_SUCCESS;
@@ -20910,7 +20926,7 @@ numeric_attribute:
         v = desc_updatable(s,c);
 	break;
     case SQL_COLUMN_DISPLAY_SIZE:
-	v = c->size;
+	v = result_display_size(c);
 	break;
     case SQL_COLUMN_UNSIGNED:
 	v = c->nosign ? SQL_TRUE : SQL_FALSE;
