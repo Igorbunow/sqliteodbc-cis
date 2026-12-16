@@ -2570,6 +2570,74 @@ def cursor_state(api, dbc, dll, step):
         require(out86.value == b'integer:1,integer:0,integer:1,integer:1,integer:1,null:-,integer:0,integer:1,integer:1,integer:0',
                 f'BIT storage {out86.value}')
     print('PASS checked BIT parameters, deferred retry and NULL, StepAPI', step)
+    with api.handle(3, dbc) as st:
+        api.exec(st, 'CREATE TEMP TABLE ints87(v)')
+        command = 'INSERT INTO ints87 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare integer targets')
+        stored87 = []
+        for target, bits in ((-6, 8), (5, 16), (4, 32), (-5, 64)):
+            bound87 = 1 << (bits - 1)
+            cases87 = [(-25, L(-bound87), None, -bound87),
+                       (-25, L(bound87 - 1), None, bound87 - 1),
+                       (-27, UL(bound87), '22003', None),
+                       (8, C.c_double(-3.75), None, -3),
+                       (7, C.c_float(1.75), None, 1),
+                       (8, C.c_double(bound87), '22003', None),
+                       (1, str(-bound87).encode(), None, -bound87),
+                       (1, str(bound87 - 1).encode(), None, bound87 - 1),
+                       (1, str(bound87).encode(), '22001', None),
+                       (1, str(-bound87 - 1).encode(), '22001', None),
+                       (1, b'1e-99', '22001', None), (1, b'7x', '22018', None),
+                       (-8, '0120e-1'.encode('utf-16-le'), None, 12)]
+            for typ, value, state, expected in cases87:
+                buf = C.create_string_buffer(value) if isinstance(value, bytes) else value
+                size = L(len(value) if isinstance(value, bytes) else C.sizeof(buf))
+                api.ok(api.param(st, 1, 1, typ, target, len(str(bound87)), 0, C.byref(buf),
+                                 C.sizeof(buf), C.byref(size)), 3, st, 'Bind integer target')
+                rc = execute72(st)
+                if state:
+                    require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                            f'Integer target {target} {value!r} expected {state}, got {rc} {api.diagnostics(3, st)}')
+                    location(st, 1, 1)
+                else:
+                    api.ok(rc, 3, st, 'Write integer target')
+                    stored87.append(expected)
+        marker87, size87 = I(), L(-2)
+        api.ok(api.param(st, 1, 1, 1, -5, 19, 0, C.byref(marker87), 4, C.byref(size87)),
+               3, st, 'Deferred BIGINT')
+        for last87 in (b'8', b'7'):
+            require(execute72(st) == 99 and request74(st, C.byref(token)) == 99, 'BIGINT token')
+            api.ok(send74(st, b'922337203685477580', 18), 3, st, 'BIGINT prefix')
+            api.ok(send74(st, last87, 1), 3, st, 'BIGINT last digit')
+            rc = request74(st, C.byref(token))
+            if last87 == b'8':
+                require(rc == -1 and any(d[0] == '22001' for d in api.diagnostics(3, st)),
+                        'Deferred BIGINT overflow')
+                location(st, 1, 1)
+            else:
+                api.ok(rc, 3, st, 'Retry BIGINT')
+                stored87.append((1 << 63) - 1)
+    with api.handle(3, dbc) as st:
+        command = 'INSERT INTO ints87 VALUES(?)'
+        api.ok(prepare72(st, textbuf(command, 'W'), -3), 3, st, 'Prepare SMALLINT array')
+        values87, lengths87 = (I * 3)(-32768, 32768, 7), (L * 3)(4, 4, 4)
+        processed87, statuses87 = UL(), (U * 3)()
+        for attr, arg in ((SIZE, 3), (STATUS, statuses87), (PROCESSED, C.byref(processed87))):
+            api.ok(put(st, attr, arg, 0), 3, st, 'SMALLINT array attribute')
+        api.ok(api.param(st, 1, 1, 4, 5, 5, 0, values87, 4, lengths87), 3, st, 'SMALLINT sets')
+        require(execute72(st) == -1 and processed87.value == 2 and list(statuses87) == [0, 5, 7]
+                and any(d[0] == '22003' for d in api.diagnostics(3, st)), 'SMALLINT overflow')
+        location(st, 2, 1)
+        stored87.append(-32768)
+    with api.handle(3, dbc) as st:
+        api.exec(st, "SELECT typeof(v)||':'||v FROM ints87 ORDER BY rowid")
+        for expected in stored87:
+            api.ok(api.fetch(st), 3, st, 'Fetch integer target')
+            out87 = C.create_string_buffer(64)
+            api.ok(api.get(st, 1, 1, out87, 64, C.byref(L())), 3, st, 'Read integer target')
+            require(out87.value == f'integer:{expected}'.encode(), f'Integer storage {out87.value}')
+        require(api.fetch(st) == 100, 'Unexpected integer insert')
+    print('PASS signed integer parameter limits and storage, StepAPI', step)
     stride = C.sizeof(Record)
     for key in (5, 18):
         require(setlegacy(dbc, key, limit) == 0, 'Set wide stride')
@@ -3315,7 +3383,7 @@ if __name__ == '__main__':
                 main(checks)
                 if explicit:
                     release_matrix()
-                    summary = 'PASS alpha.86 explicit detach. Known issue open: implicit DM release with two statements.'
+                    summary = 'PASS alpha.87 explicit detach. Known issue open: implicit DM release with two statements.'
                     print(summary)
                     print(summary, file=sys.__stdout__)
                     raise SystemExit(0)
@@ -3323,11 +3391,11 @@ if __name__ == '__main__':
                 result = subprocess.run([sys.executable, "-X", "utf8", __file__, "--implicit-dm"],
                                         stdout=stream, stderr=stream, timeout=60)
                 require(result.returncode == 0, f"Implicit DM release failed ({result.returncode}). See implicit-dm log.")
-                print('PASS alpha.86')
+                print('PASS alpha.87')
             except Exception:
                 traceback.print_exc()
-                print("FAIL release check" if matrix or case else "FAIL alpha.86")
+                print("FAIL release check" if matrix or case else "FAIL alpha.87")
                 if matrix:
                     print("FAIL release matrix. See", log, file=sys.__stdout__)
                 raise SystemExit(1)
-    print('PASS alpha.86')
+    print('PASS alpha.87')

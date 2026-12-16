@@ -6041,9 +6041,50 @@ valid_calendar_day(int year, int month, int day)
            day >= 1 && day <= days[month - 1] + (month == 2 && leap);
 }
 
-#ifdef SQL_BIT
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
+/* SQLite INTEGER is wider than several ODBC parameter types. Check the
+ * declared SQL target before SQLite applies the destination affinity. */
+static SQLRETURN
+integer_parameter(STMT *s, BINDPARM *p, int bits)
+{
+    sqlite_int64 value;
+    sqlite_int64 high = (sqlite_int64)(((sqlite_uint64)1 << (bits - 1)) - 1);
+    int text = p->s3type == SQLITE_TEXT;
+
+    if (text) {
+        SQLLEN length;
+#ifdef SQL_BIGINT
+        if (numeric_result(s, p->s3val, p->s3size, SQL_C_SBIGINT, &value,
+                           &length, 1) != SQL_SUCCESS) return SQL_ERROR;
+#else
+        SQLINTEGER n;
+        if (numeric_result(s, p->s3val, p->s3size, SQL_C_SLONG, &n,
+                           &length, 1) != SQL_SUCCESS) return SQL_ERROR;
+        value = n;
+#endif
+    } else if (p->s3type == SQLITE_INTEGER) {
+        value = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
+    } else if (p->s3type == SQLITE_FLOAT) {
+        double n = p->s3dval;
+        /* Check before casting. The upper endpoint is exclusive. */
+        if (!(n >= -9223372036854775808.0 && n < 9223372036854775808.0))
+            goto range;
+        value = (sqlite_int64)n;
+    } else {
+        return SQL_SUCCESS;
+    }
+    if (value < -high - 1 || value > high) goto range;
+    p->s3type = SQLITE_INTEGER;
+    p->s3size = sizeof(sqlite_int64);
+    p->s3lival = value;
+    return SQL_SUCCESS;
+range:
+    setstat(s, -1, "integer parameter out of range", text ? "22001" : "22003");
+    return SQL_ERROR;
+}
+
+#ifdef SQL_BIT
 /* Validate before SQLite affinity can change the representation. */
 static SQLRETURN
 bit_parameter(STMT *s, BINDPARM *p)
@@ -6453,6 +6494,14 @@ setupparam(STMT *s, char *sql, int pnum)
 #ifdef SQL_BIT
     if (p->stype == SQL_BIT) return bit_parameter(s, p);
 #endif
+    switch (p->stype) {
+    case SQL_TINYINT: return integer_parameter(s, p, 8);
+    case SQL_SMALLINT: return integer_parameter(s, p, 16);
+    case SQL_INTEGER: return integer_parameter(s, p, 32);
+#ifdef SQL_BIGINT
+    case SQL_BIGINT: return integer_parameter(s, p, 64);
+#endif
+    }
     return SQL_SUCCESS;
 }
 
@@ -16449,7 +16498,7 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
         goto overflow;
 #endif
     if (parameter && fraction) {
-        setstat(s, -1, "fractional BIT parameter", "22001");
+        setstat(s, -1, "fractional integer parameter", "22001");
         return SQL_ERROR;
     }
     if (negative) magnitude = 0 - magnitude;
@@ -16471,7 +16520,10 @@ invalid:
     setstat(s, -1, "invalid numeric conversion", "22018");
     return SQL_ERROR;
 overflow:
-    setstat(s, -1, "integer out of range", "22003");
+#ifdef SQL_BIT
+    if (type == SQL_C_BIT) parameter = 0;
+#endif
+    setstat(s, -1, "integer out of range", parameter ? "22001" : "22003");
     return SQL_ERROR;
 }
 

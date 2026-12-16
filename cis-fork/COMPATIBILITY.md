@@ -904,3 +904,14 @@ values below two fail with 22001, negative values and values at or above
 two with 22003, and malformed text with 22018. This includes deferred
 input and parameter arrays. This check does not infer a parameter type
 from the SQLite schema or change positional column writes.
+
+## Alpha.87 Signed integer parameters
+
+Explicit SQL_TINYINT, SQL_SMALLINT, SQL_INTEGER and SQL_BIGINT targets
+use signed 8, 16, 32 and 64 bit ranges. Bind SQL_BIGINT for keys outside
+the signed 32 bit range. Numeric inputs truncate toward zero and return
+22003 on whole digit overflow. Character inputs must represent an exact
+integer in range. Loss of digits returns 22001 and malformed input returns
+22018. Accepted values reach SQLite as integers before column affinity.
+This applies to parameter arrays and deferred inputs. It does not change
+the meaning of INTEGER in SQLite table declarations.
