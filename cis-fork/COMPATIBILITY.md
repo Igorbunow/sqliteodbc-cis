@@ -2418,3 +2418,14 @@ ASCII character count. Multibyte UTF-8 text can reach it sooner.
 SQL_MAX_ROW_SIZE is a four-byte SQLUINTEGER and includes long values.
 SQL_MAX_TABLES_IN_SELECT reports the 64-table join limit. SQL_NC_LOW
 describes default NULL placement in both sort directions.
+
+Windows x64 acceptance 20261217T161547Z (f146908) passed 42 recovery
+scenarios, 17010 metadata rows and 714 limit and ordering checks.
+
+### Alpha.208 — identifier case
+
+SQL_IDENTIFIER_CASE and SQL_QUOTED_IDENTIFIER_CASE report SQL_IC_MIXED.
+SQLite preserves identifier spelling and matches ASCII letters without
+regard to case. ODBC has no separate value for this ASCII-only rule.
+Non-ASCII letters such as Ё and ё can still identify distinct objects.
+This changes reporting only, leaving SQL and catalog matching unchanged.

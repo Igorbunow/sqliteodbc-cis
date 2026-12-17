@@ -1106,6 +1106,55 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE {schema}.ChildNS')
     execute('DROP TABLE main.ParentNS')
 
+    # SQLite folds ASCII letters but keeps distinct Cyrillic spellings.
+    case_probes = (
+        ('CasePlain', 'MixedId', 'CASEPLAIN', 'mixedid', 11, False),
+        ('Case Quoted', 'Part Id', 'case quoted', 'PART ID', 12, True),
+        ('CaseЁ', 'CodeЁ', 'caseЁ', 'codeЁ', 13, True),
+        ('Caseё', 'Codeё', 'caseё', 'codeё', 14, True),
+    )
+    for original, field, _, _, value, quoted in case_probes:
+        q = '"' if quoted else ''
+        execute(f'CREATE TABLE {q}{original}{q}({q}{field}{q} INTEGER)')
+        execute(f'INSERT INTO {q}{original}{q} VALUES({value})')
+    for original, field, lookup, key, value, quoted in case_probes:
+        q = '"' if quoted else ''
+        table_arg, column_arg = q + lookup + q, q + key + q
+        for operation in ('select', 'tables', 'columns'):
+            detail = f'{label} case {operation} {original}'
+            with api.handle(3, writer) as st:
+                if operation == 'select':
+                    sql = f'SELECT {table_arg}.{column_arg} FROM {table_arg}'
+                    rc = api.direct[mode](st, argument(sql), -3)
+                    wanted = [(1, str(value))]
+                else:
+                    api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                    params = (argument('main'), -3, argument(''), 0, argument(table_arg), -3)
+                    wanted = [(3, original)]
+                    if operation == 'columns':
+                        rc = api.columns[mode](st, *params, argument(column_arg), -3)
+                        wanted.append((4, field))
+                    else:
+                        rc = api.tables[mode](st, *params, argument('TABLE'), -3)
+                api.ok(rc, 3, st, detail)
+                api.ok(api.fetch(st), 3, st, detail)
+                for index, expected in wanted:
+                    buf, size = C.create_string_buffer(128), L()
+                    api.ok(api.get(st, index, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                    raw = expected.encode(codec)
+                    require(size.value == len(raw) and buf.raw[:len(raw)] == raw,
+                            f'{detail} expected={expected} got={buf.raw[:32]!r}')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+                note('Case verified', label, original, operation)
+    for probe in case_probes:
+        execute(f'DROP TABLE "{probe[0]}"')
+    for code in (28, 93):
+        result, size = C.c_ushort(), S(-1)
+        api.ok(api.info[mode](writer, code, C.byref(result), 2, C.byref(size)), 2, writer, str(code))
+        require(size.value == 2 and result.value == 4,
+                f'{label} SQLGetInfo({code}) expected SQL_IC_MIXED got={result.value} size={size.value}')
+        note('Case verified', label, 'info', code)
+
     execute('CREATE TABLE TypeProbeTable(id INTEGER)')
     execute('CREATE VIEW TypeProbeView AS SELECT id FROM TypeProbeTable')
     both = ['TABLE', 'VIEW']
@@ -2379,6 +2428,7 @@ if __name__ == '__main__':
                   "SQL features verified": set(),
                   "DDL verified": set(),
                   "Limits verified": set(),
+                  "Case verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2393,10 +2443,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite LIMITS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite IDENTIFIER CASE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Case verified":
+                    target = 588
                 if name == "Limits verified":
                     target = 714
                 if name == "DDL verified":
@@ -2444,7 +2496,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS LIMITS 714')
+            note('PASS IDENTIFIER CASE 588')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

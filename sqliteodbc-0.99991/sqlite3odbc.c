@@ -15933,9 +15933,11 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_IDENTIFIER_CASE:
-	*((SQLSMALLINT *) val) = SQL_IC_SENSITIVE;
-	*valLen = sizeof (SQLSMALLINT);
-	break;
+    case SQL_QUOTED_IDENTIFIER_CASE:
+        /* SQLite preserves spelling and folds ASCII letters in both forms. */
+        *((SQLUSMALLINT *) val) = SQL_IC_MIXED;
+        *valLen = sizeof(SQLUSMALLINT);
+        break;
     case SQL_IDENTIFIER_QUOTE_CHAR:
         return info_text(d, dest, valMax, valLen, wide, "\"");
     case SQL_MAX_TABLE_NAME_LEN:
@@ -16162,10 +16164,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_OWNER_USAGE:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
-	break;
-    case SQL_QUOTED_IDENTIFIER_CASE:
-	*((SQLUSMALLINT *) val) = SQL_IC_SENSITIVE;
-	*valLen = sizeof (SQLUSMALLINT);
 	break;
     case SQL_POS_OPERATIONS:
         *((SQLUINTEGER *) val) = SQL_POS_POSITION | SQL_POS_REFRESH;
