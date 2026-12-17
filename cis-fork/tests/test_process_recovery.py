@@ -35,13 +35,27 @@ def writer(name, journal, mode, phase, path):
                         with api.handle(3, h) as st:
                             api.exec(st, sql, mode)
                     api.value(h, 'SELECT sum(v) FROM Recovery', b'5', mode=mode)
+                    for sql in ("ALTER TABLE Recovery ADD COLUMN stage TEXT DEFAULT 'new'",
+                                "UPDATE Recovery SET stage='saved' WHERE id=2",
+                                "CREATE INDEX SavedStage ON Recovery(stage)"):
+                        with api.handle(3, h) as st:
+                            api.exec(st, sql, mode)
+                    api.value(h, 'SELECT stage FROM Recovery INDEXED BY SavedStage WHERE id=2',
+                              b'saved', mode=mode)
                     if phase != "pending":
                         api.ok(api.endtran(2, h, 0), 2, h, 'Commit')
                     if phase == 'mixed':
                         # Spill dirty pages from a second, uncommitted transaction.
+                        for sql in ('DROP INDEX SavedStage',
+                                    'ALTER TABLE Recovery RENAME COLUMN stage TO draft',
+                                    'CREATE INDEX DraftStage ON Recovery(draft)'):
+                            with api.handle(3, h) as st:
+                                api.exec(st, sql, mode)
+                        api.value(h, 'SELECT draft FROM Recovery INDEXED BY DraftStage WHERE id=2',
+                                  b'saved', mode=mode)
                         for sql in ('DELETE FROM Recovery WHERE id=1',
                                     f'UPDATE Recovery SET v=9,payload=randomblob({SIZE}) WHERE id=2',
-                                    'INSERT INTO Recovery VALUES(4,8,NULL)'):
+                                    'INSERT INTO Recovery(id,v,payload) VALUES(4,8,NULL)'):
                             with api.handle(3, h) as st:
                                 api.exec(st, sql, mode)
                         api.value(h, 'SELECT sum(v) FROM Recovery', b'17', mode=mode)
@@ -104,9 +118,22 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                         api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
                 api.value(h, query, b'5' if phase != "pending" else b'1', mode=mode)
                 api.value(h, 'SELECT payload FROM Recovery WHERE id=1', b'A\0B\xff', ctype=-2, mode=mode)
+                if phase != 'pending':
+                    api.value(h, "SELECT id FROM Recovery INDEXED BY SavedStage WHERE stage='saved'",
+                              b'2', mode=mode)
                 with api.handle(3, h) as st:
-                    api.exec(st, "INSERT INTO Recovery VALUES(3,4,X'00')", mode)
+                    api.exec(st, "INSERT INTO Recovery(id,v,payload) VALUES(3,4,X'00')", mode)
     with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True)) as check:
+        columns = [r[1] for r in check.execute('PRAGMA table_info(Recovery)')]
+        indexes = [r[1] for r in check.execute('PRAGMA index_list(Recovery)')]
+        require(columns == ['id', 'v', 'payload'] + ([] if phase == 'pending' else ['stage']),
+                f'{label}: unexpected columns {columns}')
+        require(indexes == ([] if phase == 'pending' else ['SavedStage']),
+                f'{label}: unexpected indexes {indexes}')
+        if phase != 'pending':
+            stages = check.execute('SELECT stage FROM Recovery ORDER BY id').fetchall()
+            require(stages == [('new',), ('saved',), ('new',)], f'{label}: {stages}')
+        note('Schema verified', label, columns, indexes)
         rows = check.execute('SELECT id,v,length(payload) FROM Recovery ORDER BY id').fetchall()
         expected = [(1, 2, 4), (2, 3, SIZE)] if phase != "pending" else [(1, 1, 4)]
         require(rows == expected + [(3, 4, 1)], f'{label}: {rows}')

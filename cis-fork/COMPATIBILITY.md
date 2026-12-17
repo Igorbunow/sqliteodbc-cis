@@ -1888,3 +1888,9 @@ Windows x64 acceptance 20261217T031450Z (353b3c2, tests fc1ba75)
 passed all 20 writer exit cases. Four active WAL readers retained
 their initial snapshots. Independent checks confirmed integrity and
 expected rows in all 20 databases. The DLL hash matched the manifest.
+
+Windows x64 acceptance 20261217T031649Z (353b3c2, tests a5e8d8d)
+passed all 30 writer exit cases. Independent inspection verified the
+expected rows and integrity of all databases. Each of the ten mixed
+cases retained the full committed 4 MiB BLOB after a second transaction
+was interrupted. The installed DLL hash matched the manifest.
