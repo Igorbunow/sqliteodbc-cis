@@ -1697,3 +1697,16 @@ SQLColAttribute numeric signedness calculation. SQLite REAL, FLOAT,
 DOUBLE and NUMERIC declarations mapped to SQL_DOUBLE report SQL_FALSE
 for SQL_DESC_UNSIGNED. Explicit unsigned integer declarations retain
 their flag. This does not change storage or default C value conversion.
+
+Windows x64 acceptance 20261217T013510Z (7279c80) passed both ANSI and
+wide result sign checks, including negative default double reads. Both
+catalogs returned 23 rows and 20 types. The installed DLL hash matched.
+
+### Alpha.166 Expression origins
+
+With SQLite column metadata enabled, SQLColAttribute and SQLGetDescField
+return an empty SQL_DESC_BASE_COLUMN_NAME for expressions and literals.
+An alias remains available through SQL_DESC_LABEL. A renamed source
+column retains its original column and table names. This applies even
+when an expression alias matches an actual column in the same table.
+See [SQLColAttribute](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolattribute-function?view=sql-server-ver17).

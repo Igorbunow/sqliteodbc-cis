@@ -8857,9 +8857,16 @@ result_nullable(STMT *s, const COL *c)
 }
 
 static const char *
-desc_base_column(const COL *c)
+desc_base_column(const STMT *s, const COL *c)
 {
     if (c->origin) return c->origin;
+#ifdef FULL_METADATA
+    /* SQLite supplies no origin for expressions, even if their label
+     * matches a real column. Keep synthetic catalog labels unchanged. */
+    if (s->cols == s->dyncols && !c->direct_column) return "";
+#else
+    (void)s;
+#endif
     if (!c->column) return "";
     if (!c->direct_column && (strchr(c->column, '(') || strchr(c->column, ')')))
         return "";
@@ -9587,7 +9594,7 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             break;
         }
         case SQL_DESC_LABEL: field = SQL_DESC_NAME; break;
-        case SQL_DESC_BASE_COLUMN_NAME: r.name = desc_base_column(c); field = SQL_DESC_NAME; break;
+        case SQL_DESC_BASE_COLUMN_NAME: r.name = desc_base_column(s, c); field = SQL_DESC_NAME; break;
         case SQL_DESC_TABLE_NAME: case SQL_DESC_BASE_TABLE_NAME:
             r.name = c->table; field = SQL_DESC_NAME; break;
         case SQL_DESC_CATALOG_NAME: r.name = c->db; field = SQL_DESC_NAME; break;
@@ -22365,7 +22372,7 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     case SQL_COLUMN_LABEL: text = c->label ? c->label : c->column; break;
     case SQL_COLUMN_NAME: case SQL_DESC_NAME: text = c->column; break;
     case SQL_DESC_SCHEMA_NAME: text = ""; break;
-    case SQL_DESC_BASE_COLUMN_NAME: text = desc_base_column(c); break;
+    case SQL_DESC_BASE_COLUMN_NAME: text = desc_base_column(s, c); break;
     case SQL_DESC_BASE_TABLE_NAME: case SQL_DESC_TABLE_NAME: text = c->table; break;
     case SQL_DESC_LITERAL_PREFIX: case SQL_DESC_LITERAL_SUFFIX:
         text = result_literal(result_sql_type(s, c, 0), id);

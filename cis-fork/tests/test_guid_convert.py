@@ -207,6 +207,27 @@ def checks(api, h, mode, note):
             api.ok(api.get(st, col, 99, C.byref(value), C.sizeof(value), C.byref(size)), 3, st, 'Default double')
             require(size.value == 8 and value.value == expected, f'Default numeric value {col}')
     note('PASS RESULT SIGN', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'SELECT t AS source, i+1 AS t, upper(t) AS folded, 42 AS answer, '
+                 'b AS "blob.alias", t FROM case_probe', mode)
+        ird = P()
+        api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
+        differences = []
+        for col, (label, origin) in enumerate((('source', 't'), ('t', ''), ('folded', ''),
+                                                ('answer', ''), ('blob.alias', 'b'), ('t', 't')), 1):
+            for key, expected in ((22, origin), (23, 'case_probe' if origin else ''), (18, label)):
+                expected = expected.encode() if mode == 'A' else expected
+                buf = textbuf('?' * 128, mode)
+                length = S(-1)
+                api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(length), None),
+                       3, st, 'Column source')
+                column = buf.value
+                buf = textbuf('?' * 128, mode)
+                api.ok(field(ird, col, key, buf, C.sizeof(buf), None), 4, ird, 'IRD source')
+                if column != expected or buf.value != expected:
+                    differences.append((col, key, expected, column, buf.value))
+        require(not differences, f'Column, field, expected, attribute, IRD: {differences}')
+    note('PASS COLUMN ORIGINS', mode)
 
 
 def run(folder, note):
