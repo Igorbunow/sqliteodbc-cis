@@ -461,6 +461,53 @@ def check_prepared_write(api, h, mode, note, label, stream, execute):
                 api.value(h, query, b','.join(expected), mode=mode)
                 api.value(h, 'SELECT count(*) FROM ChangeLog', b'0', mode=mode)
                 note('Guard verified', label, operation, action + '-retry')
+            for action in ('FAIL', 'ROLLBACK'):
+                execute('SAVEPOINT conflict_write')
+                execute('INSERT INTO ChangeLog VALUES(0)')
+                execute(f'CREATE TEMP TRIGGER stop_change AFTER {operation} ON WriteShape '
+                        'BEGIN INSERT INTO ChangeLog VALUES(old.id); '
+                        f"SELECT RAISE({action},'stop after first change'); END")
+                key.value = 4294967297
+                detail = f'{label} {operation} {action}'
+                rc = api.execute(st)
+                diag = api.diagnostics(3, st)
+                require(rc == -1 and any(d[0] == '23000' for d in diag), f'{detail} rc={rc} {diag}')
+                if action == 'FAIL':
+                    # Match the retained change to the audit key without assuming scan order.
+                    api.value(h, 'SELECT count(*) FROM ChangeLog', b'2', mode=mode)
+                    api.value(h, 'SELECT count(*) FROM ChangeLog WHERE id=0', b'1', mode=mode)
+                    with api.handle(3, h) as audit:
+                        api.exec(audit, 'SELECT id FROM ChangeLog WHERE id<>0', mode)
+                        api.ok(api.fetch(audit), 3, audit, detail)
+                        changed, length = C.c_int64(), L()
+                        api.ok(api.get(audit, 1, -25, C.byref(changed), 8, C.byref(length)), 3, audit, detail)
+                        index = changed.value - 4294967297
+                        require(length.value == 8 and 0 <= index < 3, f'{detail} key={changed.value}')
+                    current = expected.copy()
+                    if operation == 'update':
+                        current[index] = f'{changed.value}:00FF:blob'.encode()
+                    else:
+                        del current[index]
+                    api.value(h, query, b','.join(current), mode=mode)
+                    execute('ROLLBACK TO conflict_write')
+                    execute('RELEASE conflict_write')
+                # ROLLBACK must already have undone the marker, trigger and row change.
+                api.value(h, query, b','.join(expected), mode=mode)
+                api.value(h, 'SELECT count(*) FROM ChangeLog', b'0', mode=mode)
+                note('Conflict verified', label, operation, action.lower())
+                execute('SAVEPOINT retry_write')
+                api.ok(api.execute(st), 3, st, detail)
+                affected = L(-1)
+                api.ok(count(st, C.byref(affected)), 3, st, detail)
+                require(affected.value == 3, f'{detail} retry affected={affected.value}')
+                if operation == 'update':
+                    api.value(h, "SELECT count(*) FROM WriteShape WHERE payload=X'00FF'", b'3', mode=mode)
+                else:
+                    api.value(h, 'SELECT count(*) FROM WriteShape', b'0', mode=mode)
+                execute('ROLLBACK TO retry_write')
+                execute('RELEASE retry_write')
+                api.value(h, query, b','.join(expected), mode=mode)
+                note('Conflict verified', label, operation, action.lower() + '-retry')
     execute('DROP TABLE ChangeLog')
     execute('DROP TABLE WriteShape')
 
@@ -698,18 +745,19 @@ if __name__ == '__main__':
     folder.mkdir(parents=True)
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
-        checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set()}
+        checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
+                  'Conflict verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite TRIGGER GUARDS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite TRIGGER CONFLICTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS TRIGGER GUARDS 336 + 336 + 336')
+            note('PASS TRIGGER CONFLICTS 336 + 336 + 336 + 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

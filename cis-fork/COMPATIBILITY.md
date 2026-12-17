@@ -1966,3 +1966,8 @@ Windows x64 acceptance 20261217T040155Z (1c60a82, tests 80049c6)
 confirmed the previously missing 336 range checks and all 336 trigger
 checks across 42 recovery cases. Both hashes matched. SQLRowCount
 excluded audit inserts and returned zero for missing keys.
+
+Windows x64 acceptance 20261217T040415Z (1c60a82, tests 39a2a2e)
+passed 42 recovery cases and 1008 range, audit and guard checks.
+ABORT preserved earlier work and IGNORE skipped only the guarded key.
+Prepared UPDATE and DELETE succeeded after removing the guard.
