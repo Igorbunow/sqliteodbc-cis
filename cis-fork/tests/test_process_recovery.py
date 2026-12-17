@@ -45,34 +45,56 @@ def writer(name, journal, mode, commit, path):
             raise
 
 
-def scenario(folder, dll, journal, mode, commit, note):
+def run_writer(folder, db, name, label, journal, mode, commit, note):
+    path = folder / (label + '.log')
+    child = mp.get_context('spawn').Process(target=writer, args=(name, journal, mode, commit, path))
+    child.start()
+    child.join(60)
+    if child.is_alive():
+        child.terminate()
+        child.join()
+        raise RuntimeError(f'{label}: test writer timed out')
+    require(child.exitcode == WRITER_EXIT, f'{label}: writer exit {child.exitcode}, see {path}')
+    sidecar = Path(str(db) + ('-wal' if journal == 'WAL' else '-journal'))
+    size = sidecar.stat().st_size if sidecar.exists() else 0
+    note('Writer exit', label, 'journal bytes', size)
+    if journal == 'WAL' or not commit:
+        require(size > 0, f'{label}: missing recovery journal')
+
+
+def scenario(folder, dll, journal, mode, commit, note, reader):
     import winreg as reg
-    label = f"{journal}-{mode}-{'committed' if commit else 'pending'}"
+    label = f"{reader}-{journal}-{mode}-{'committed' if commit else 'pending'}"
     db = folder / (label + '.db')
     with closing(sqlite3.connect(db)) as seed:
         seed.execute('CREATE TABLE Recovery(id INTEGER PRIMARY KEY, v INT, payload BLOB)')
         seed.execute("INSERT INTO Recovery VALUES(1,1,X'410042FF')")
         seed.commit()
     with user_dsn(reg, db, dll, 1, 1, 1) as name:
-        path = folder / (label + '.log')
-        child = mp.get_context('spawn').Process(target=writer, args=(name, journal, mode, commit, path))
-        child.start()
-        child.join(60)
-        if child.is_alive():
-            child.terminate()
-            child.join()
-            raise RuntimeError(f'{label}: test writer timed out')
-        require(child.exitcode == WRITER_EXIT, f'{label}: writer exit {child.exitcode}, see {path}')
-        sidecar = Path(str(db) + ('-wal' if journal == 'WAL' else '-journal'))
-        size = sidecar.stat().st_size if sidecar.exists() else 0
-        note('Writer exit', label, 'journal bytes', size)
-        if journal == 'WAL' or not commit:
-            require(size > 0, f'{label}: missing recovery journal')
+        def launch():
+            run_writer(folder, db, name, label, journal, mode, commit, note)
+
+        if reader == 'reopen':
+            launch()
         api = ODBC()
         with api.handle(1) as env:
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             with connection(api, env, name, journal, mode) as (h, _):
-                api.value(h, 'SELECT sum(v) FROM Recovery', b'5' if commit else b'1', mode=mode)
+                query = 'SELECT sum(v) FROM Recovery'
+                if reader == 'idle':
+                    api.value(h, query, b'1', mode=mode)
+                    launch()
+                elif reader == 'snapshot':
+                    api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Hold WAL snapshot')
+                    try:
+                        api.value(h, query, b'1', mode=mode)
+                        launch()
+                        api.value(h, query, b'1', mode=mode)
+                        note('Snapshot retained', label)
+                    finally:
+                        api.ok(api.endtran(2, h, 1), 2, h, 'Release snapshot')
+                        api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
+                api.value(h, query, b'5' if commit else b'1', mode=mode)
                 api.value(h, 'SELECT payload FROM Recovery WHERE id=1', b'A\0B\xff', ctype=-2, mode=mode)
                 with api.handle(3, h) as st:
                     api.exec(st, "INSERT INTO Recovery VALUES(3,4,X'00')", mode)
@@ -95,7 +117,9 @@ def run(folder, note):
     for journal in ('DELETE', 'WAL'):
         for mode in 'AW':
             for commit in (False, True):
-                scenario(folder, dll, journal, mode, commit, note)
+                readers = ('reopen', 'idle', 'snapshot') if journal == 'WAL' else ('reopen', 'idle')
+                for reader in readers:
+                    scenario(folder, dll, journal, mode, commit, note, reader)
 
 
 if __name__ == '__main__':

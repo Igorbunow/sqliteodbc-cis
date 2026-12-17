@@ -1877,3 +1877,9 @@ passed 2736 checks in DELETE and WAL, including 16 independent SQLite
 reads, integrity checks and ODBC reopens. The installed DLL hash matched.
 The separate process recovery test uses disposable databases and FULL
 synchronization. It checks abrupt application exit, not power failure.
+
+Windows x64 acceptance 20261217T030718Z (353b3c2, tests 4fdc000)
+passed all eight writer exit cases in DELETE and WAL. Independent
+inspection of the eight recovered databases confirmed integrity,
+committed 4 MiB BLOBs, rollback of pending changes and subsequent
+writes. The installed DLL hash matched the manifest.
