@@ -16078,6 +16078,36 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLUINTEGER *) val) = SQL_BP_SCROLL;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
+#ifdef SQL_AGGREGATE_FUNCTIONS
+    case SQL_AGGREGATE_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_AF_AVG | SQL_AF_COUNT | SQL_AF_MAX |
+            SQL_AF_MIN | SQL_AF_SUM | SQL_AF_DISTINCT | SQL_AF_ALL;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_PREDICATES
+    case SQL_SQL92_PREDICATES:
+        *((SQLUINTEGER *) val) = SQL_SP_EXISTS | SQL_SP_ISNOTNULL | SQL_SP_ISNULL |
+            SQL_SP_LIKE | SQL_SP_IN | SQL_SP_BETWEEN | SQL_SP_COMPARISON;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_VALUE_EXPRESSIONS
+    case SQL_SQL92_VALUE_EXPRESSIONS:
+        *((SQLUINTEGER *) val) = SQL_SVE_CASE | SQL_SVE_CAST | SQL_SVE_COALESCE |
+            SQL_SVE_NULLIF;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_RELATIONAL_JOIN_OPERATORS
+    case SQL_SQL92_RELATIONAL_JOIN_OPERATORS:
+        *((SQLUINTEGER *) val) = SQL_SRJO_CROSS_JOIN | SQL_SRJO_INNER_JOIN |
+            SQL_SRJO_LEFT_OUTER_JOIN | SQL_SRJO_NATURAL_JOIN;
+        if (d->version >= verinfo(3,39,0))
+            *((SQLUINTEGER *) val) |= SQL_SRJO_RIGHT_OUTER_JOIN | SQL_SRJO_FULL_OUTER_JOIN;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
     case SQL_UNION:
 	*((SQLUINTEGER *) val) = SQL_U_UNION | SQL_U_UNION_ALL;
 	*valLen = sizeof (SQLUINTEGER);

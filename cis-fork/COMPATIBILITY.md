@@ -2385,3 +2385,13 @@ SQLGetInfo reports expressions in ORDER BY and SQL_GB_NO_RELATION.
 SQL_OJ_CAPABILITIES includes nested joins, reversed operands, inner join
 combinations and all comparison operators. RIGHT and FULL require SQLite
 3.39 or later. Tests use ODBC outer join escapes with the bundled SQLite.
+
+Windows x64 acceptance 20261217T153733Z (225549f) passed 42 recovery
+scenarios, 17010 metadata rows and 756 join and sorting checks.
+
+### Alpha.205 — SQLGetInfo feature masks
+
+SQL_AGGREGATE_FUNCTIONS, SQL_SQL92_PREDICATES, SQL_SQL92_VALUE_EXPRESSIONS
+and SQL_SQL92_RELATIONAL_JOIN_OPERATORS now report supported operations.
+RIGHT and FULL use the same SQLite 3.39 version gate as SQL_OJ_CAPABILITIES.
+Tests compare 24 query results and four SQLUINTEGER masks per scenario.

@@ -2025,7 +2025,7 @@ def check_join_info(api, h, mode, label, note):
         with api.handle(3, h) as st:
             api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
 
-    def query(case, sql, expected):
+    def query(case, sql, expected, group=None):
         with api.handle(3, h) as st:
             api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
             for value in expected:
@@ -2034,7 +2034,10 @@ def check_join_info(api, h, mode, label, note):
                 api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
                 require(size.value == 4 and buf.value == value, f'{sql} expected={value} got={buf.value}')
             api.ok(api.fetch(st), 3, st, sql, (100,))
-            note('Join info verified', label, 'query', case)
+            if group:
+                note("SQL features verified", label, group, case)
+            else:
+                note("Join info verified", label, "query", case)
 
     query('sort', 'SELECT x FROM JoinA ORDER BY tag+1', [2, 1])
     query('group', 'SELECT tag FROM JoinA GROUP BY x ORDER BY x', [20, 10])
@@ -2059,6 +2062,28 @@ def check_join_info(api, h, mode, label, note):
         require(size.value == len(raw) and bytes(buf)[:len(raw)] == raw,
                 f'{label} SQLGetInfo({code}) expected={expected} got={bytes(buf)!r} size={size.value}')
         note('Join info verified', label, 'info', code)
+    samples = '(SELECT 1 AS v UNION ALL SELECT 1 UNION ALL SELECT 4 UNION ALL SELECT NULL) AS s'
+    for expr, value in (('avg(v)', 2), ('count(v)', 3), ('max(v)', 4), ('min(v)', 1),
+                        ('sum(v)', 6), ('sum(DISTINCT v)', 5), ('sum(ALL v)', 6)):
+        query(expr, f'SELECT {expr} FROM {samples}', [value], 'aggregate')
+    for predicate, count in (('EXISTS (SELECT 1 FROM JoinB WHERE y=v+1)', 2),
+                             ('v IS NOT NULL', 3), ('v IS NULL', 1), ("v LIKE '1%'", 2),
+                             ('v IN (1,3)', 2), ('v BETWEEN 2 AND 5', 1), ('v<>4', 2)):
+        query(predicate, f'SELECT count(*) FROM {samples} WHERE {predicate}', [count], 'predicate')
+    for expr, value in (('CASE WHEN 2>1 THEN 7 ELSE 8 END', 7), ("CAST('42' AS INTEGER)", 42),
+                        ('COALESCE(NULL,3)', 3), ('NULLIF(2,2) IS NULL', 1)):
+        query(expr, f'SELECT {expr}', [value], 'expression')
+    for clause, count in (('CROSS JOIN JoinB', 4), ('INNER JOIN JoinB ON x=y', 1),
+                          ('LEFT OUTER JOIN JoinB ON x=y', 2), ('RIGHT OUTER JOIN JoinB ON x=y', 2),
+                          ('FULL OUTER JOIN JoinB ON x=y', 3),
+                          ('NATURAL JOIN (SELECT y AS x FROM JoinB) AS b', 1)):
+        query(clause, f'SELECT count(*) FROM JoinA {clause}', [count], 'join')
+    for code, expected in ((169, 127), (160, 7687), (165, 15), (161, 474)):
+        mask, size = C.c_uint(), S(-1)
+        api.ok(api.info[mode](h, code, C.byref(mask), 4, C.byref(size)), 2, h, str(code))
+        require(size.value == 4 and mask.value == expected,
+                f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
+        note('SQL features verified', label, 'mask', code)
     for table in ('JoinA', 'JoinB', 'JoinC'):
         with api.handle(3, h) as st:
             sql = f'DROP TABLE temp.{table}'
@@ -2293,6 +2318,7 @@ if __name__ == '__main__':
                   "Updatable verified": set(),
                   "Source mode verified": set(),
                   "Join info verified": set(),
+                  "SQL features verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2307,10 +2333,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite JOIN INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite SQL FEATURES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "SQL features verified":
+                    target = 1176
                 if name == "Join info verified":
                     target = 756
                 if name == "Source mode verified":
@@ -2352,7 +2380,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS JOIN INFO 756')
+            note('PASS SQL FEATURES 1176')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
