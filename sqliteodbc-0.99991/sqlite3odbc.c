@@ -19198,7 +19198,11 @@ converr:
 #if (defined(_WIN32) || defined(_WIN64)) && defined(WINTERFACE)
 	    /* MS Access hack part 2 (reserved error -7748) */
 	    if (!valnull &&
-		(s->cols == statSpec2P || s->cols == statSpec3P) &&
+                /* Width-adjusted catalog copies retain the template table pointer. */
+                (s->cols == statSpec2P || s->cols == statSpec3P ||
+                 (s->cols == s->dyncols && s->cols && statSpec2P && statSpec3P &&
+                  (s->cols[0].table == statSpec2P[0].table ||
+                   s->cols[0].table == statSpec3P[0].table))) &&
 		type == SQL_C_WCHAR) {
 		if (len > 0 && len <= sizeof (SQLWCHAR)) {
 		    ((char *) val)[0] = data[0][0];
@@ -20912,51 +20916,14 @@ statistics_order(const void *a, const void *b)
     return cmp;
 }
 
-/**
- * Internal return statistic information on table indices.
- * @param stmt statement handle
- * @param cat catalog name/pattern or NULL
- * @param catLen length of catalog name/pattern or SQL_NTS
- * @param schema schema name/pattern or NULL
- * @param schemaLen length of schema name/pattern or SQL_NTS
- * @param table table name/pattern or NULL
- * @param tableLen length of table name/pattern or SQL_NTS
- * @param itype type of index information
- * @param resv reserved
- * @result ODBC error code
- */
-
 static SQLRETURN
-drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
-	      SQLCHAR *schema, SQLSMALLINT schemaLen,
-	      SQLCHAR *table, SQLSMALLINT tableLen,
-	      SQLUSMALLINT itype, SQLUSMALLINT resv)
+statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype)
 {
+    DBC *d = (DBC *) s->dbc;
     SQLRETURN sret;
-    STMT *s;
-    DBC *d;
-    int i, asize, ret, nrows, ncols, offs, namec, uniquec, addipk = 0;
+    int i, asize = s->ncols, ret, nrows, ncols, offs, namec, uniquec, addipk = 0;
     PTRDIFF_T size;
-    char **rowp, *errp = NULL, *sql, tname[512];
-
-    sret = mkresultset(stmt, statSpec2, array_size(statSpec2),
-		       statSpec3, array_size(statSpec3), &asize);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
-    s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
-    if (!table || table[0] == '\0' || table[0] == '%') {
-	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
-    }
-    if (tableLen == SQL_NTS) {
-	size = sizeof (tname) - 1;
-    } else {
-	size = min(sizeof (tname) - 1, tableLen);
-    }
-    strncpy(tname, (char *) table, size);
-    tname[size] = '\0';
+    char **rowp, *errp = NULL, *sql;
     unescpat(tname);
     sret = starttran(s);
     if (sret != SQL_SUCCESS) {
@@ -20968,7 +20935,8 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     if (itype == SQL_INDEX_UNIQUE || itype == SQL_INDEX_ALL) {
 	rowp = 0;
 	ret = SQLITE_ERROR;
-	sql = sqlite3_mprintf("PRAGMA table_info(%Q)", tname);
+	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
+            "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
@@ -21002,7 +20970,8 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 noipk:
 	sqlite3_free_table(rowp);
     }
-    sql = sqlite3_mprintf("PRAGMA index_list(%Q)", tname);
+    sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
+        "SELECT * FROM pragma_index_list(%Q)" : "PRAGMA index_list(%Q)", tname);
     if (!sql) {
 	return nomem(s);
     }
@@ -21081,7 +21050,8 @@ nodata:
 	char **rowpp = 0;
 	int nrows2, ncols2;
 
-	sql = sqlite3_mprintf("PRAGMA table_info(%Q)", tname);
+	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
+            "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -21193,7 +21163,49 @@ nodata2:
     if (s->nrows > 1) {
         qsort(s->rows + asize, s->nrows, asize * sizeof(char *), statistics_order);
     }
-    return SQL_SUCCESS;
+    return key_name_widths(s);
+}
+
+/**
+ * Internal return statistic information on table indices.
+ * @param stmt statement handle
+ * @param cat catalog name/pattern or NULL
+ * @param catLen length of catalog name/pattern or SQL_NTS
+ * @param schema schema name/pattern or NULL
+ * @param schemaLen length of schema name/pattern or SQL_NTS
+ * @param table table name/pattern or NULL
+ * @param tableLen length of table name/pattern or SQL_NTS
+ * @param itype type of index information
+ * @param resv reserved
+ * @result ODBC error code
+ */
+
+static SQLRETURN
+drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
+	      SQLCHAR *schema, SQLSMALLINT schemaLen,
+	      SQLCHAR *table, SQLSMALLINT tableLen,
+	      SQLUSMALLINT itype, SQLUSMALLINT resv)
+{
+    SQLRETURN sret;
+    STMT *s;
+    int asize;
+    char *tname;
+
+    sret = mkresultset(stmt, statSpec2, array_size(statSpec2),
+		       statSpec3, array_size(statSpec3), &asize);
+    if (sret != SQL_SUCCESS) {
+	return sret;
+    }
+    s = (STMT *) stmt;
+    if (!table || table[0] == '\0' || table[0] == '%') {
+	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
+	return SQL_ERROR;
+    }
+    sret = key_table_name(s, table, tableLen, &tname);
+    if (sret != SQL_SUCCESS) return sret;
+    sret = statistics_rows(s, tname, itype);
+    xfree(tname);
+    return sret;
 }
 
 #ifndef WINTERFACE

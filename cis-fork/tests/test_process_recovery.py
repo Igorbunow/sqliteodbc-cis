@@ -820,18 +820,26 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
 
     ctype, codec, term = (-8, "utf-16le", 2) if mode == "W" else (1, ansi, 1)
 
+    stats = getattr(C.WinDLL('odbc32.dll'), 'SQLStatistics' + mode)
+    stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
+
     def identifiers(parent, child, key, ref, marker):
         quoted = pk.replace('"', '""')
         execute(f'CREATE TABLE "{parent}"("{key}" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
         execute(f'CREATE TABLE "{child}"("{ref}" INTEGER CONSTRAINT [{fk}] REFERENCES "{parent}")')
+        index = child + ' Индекс'
+        execute(f'CREATE UNIQUE INDEX "{index}" ON "{child}"("{ref}" DESC)')
         for source, handle in (('writer', writer), ('peer', peer)):
             for bound in (False, True):
-                for kind in ('primary', 'child', 'parent', 'both'):
+                for kind in ('primary', 'child', 'parent', 'both', 'unique', 'all'):
                     detail = f'{label} {source} {bound} {kind}'
                     with api.handle(3, handle) as st:
                         if kind == 'primary':
                             rc = primary(st, None, 0, None, 0, argument(parent), -3)
                             fields = {3: parent, 4: key, 6: pk}
+                        elif kind in ('unique', 'all'):
+                            rc = stats(st, None, 0, None, 0, argument(child), -3, int(kind == 'all'), 0)
+                            fields = {3: child, 6: index, 9: ref, 10: 'D'}
                         else:
                             p = argument(parent) if kind != 'child' else None
                             c = argument(child) if kind != 'parent' else None
@@ -859,7 +867,11 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                             require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
                                     f'{detail} col={col} size={size.value} data={buf.raw[:40].hex()}')
                         api.ok(api.fetch(st), 3, st, detail, (100,))
-                        note(marker, label, source, kind + ('-bound' if bound else '-get'))
+                        case = kind + ('-bound' if bound else '-get')
+                        if kind in ('unique', 'all'):
+                            note('Index verified', label, source, marker + '-' + case)
+                        else:
+                            note(marker, label, source, case)
         execute(f'DROP TABLE "{child}"')
         execute(f'DROP TABLE "{parent}"')
 
@@ -1514,7 +1526,7 @@ if __name__ == '__main__':
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
-                  'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(),
+                  'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
@@ -1525,7 +1537,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite IDENTIFIERS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite INDEX NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1541,14 +1553,14 @@ if __name__ == '__main__':
                     target = 756
                 if name == 'Key DDL verified':
                     target = 1176
-                if name in ("Key text verified", "Identifier verified"):
+                if name in ("Key text verified", "Identifier verified", "Index verified"):
                     target = 672
                 if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS IDENTIFIERS 672')
+            note('PASS INDEX NAMES 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

@@ -2130,3 +2130,14 @@ SQLPrimaryKeys and SQLForeignKeys now copy complete table arguments and
 expand table and column name widths as needed. The regression covers
 551-character Cyrillic identifiers with a shared prefix, both bound and
 unbound reads, and child-only, parent-only and paired filters.
+
+Windows x64 acceptance 20261217T100945Z (6258ab7) passed 42 recovery
+scenarios, 17010 metadata rows and 672 identifier checks.
+
+### Alpha.182 — SQLStatistics identifiers
+
+SQLStatistics keeps the complete table argument and expands the reported
+table, index and column widths for long identifiers. On SQLite 3.16 or
+newer it uses SELECT for table_info and index_list to check schema changes.
+The test checks a descending unique index with SQL_INDEX_ALL and
+SQL_INDEX_UNIQUE on two connections using bound columns and SQLGetData.
