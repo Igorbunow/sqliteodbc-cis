@@ -2429,3 +2429,13 @@ SQLite preserves identifier spelling and matches ASCII letters without
 regard to case. ODBC has no separate value for this ASCII-only rule.
 Non-ASCII letters such as Ё and ё can still identify distinct objects.
 This changes reporting only, leaving SQL and catalog matching unchanged.
+
+Windows x64 acceptance 20261217T163151Z (377a13e) passed 42 recovery
+scenarios, 17010 metadata rows and 588 identifier case checks.
+
+### Alpha.209 — SQL-92 expression capabilities
+
+SQLGetInfo reports native datetime and string functions, OCTET_LENGTH
+from SQLite 3.43 and row values from 3.15 including NULL and subqueries.
+SQL-92 masks exclude syntax available only via ODBC scalar escapes.
+The existing escape translations are unchanged.

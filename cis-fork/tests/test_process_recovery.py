@@ -2109,7 +2109,9 @@ def check_join_info(api, h, mode, label, note):
                 api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
                 require(size.value == 4 and buf.value == value, f'{sql} expected={value} got={buf.value}')
             api.ok(api.fetch(st), 3, st, sql, (100,))
-            if group:
+            if group == "expression92":
+                note("Expression verified", label, group, case)
+            elif group:
                 note("SQL features verified", label, group, case)
             else:
                 note("Join info verified", label, "query", case)
@@ -2159,6 +2161,28 @@ def check_join_info(api, h, mode, label, note):
         require(size.value == 4 and mask.value == expected,
                 f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
         note('SQL features verified', label, 'mask', code)
+    for expr, value in (
+            ('length(CURRENT_DATE)', 10), ('length(CURRENT_TIME)', 8),
+            ('length(CURRENT_TIMESTAMP)', 19), ("lower('AbC')='abc'", 1),
+            ("upper('aBc')='ABC'", 1), ("octet_length(X'410042')", 3),
+            ('(1,2+1) < (1,4)', 1), ('((1,NULL)=(1,2)) IS NULL', 1),
+            ('(1,20)=(SELECT x,tag FROM JoinA WHERE x=1)', 1),
+            ("{fn CHAR_LENGTH('abc')}", 3), ("{fn BIT_LENGTH('ab')}", 16),
+            ("{fn SUBSTRING('abcd',2,2)}='bc'", 1)):
+        query(expr, 'SELECT ' + expr, [value], 'expression92')
+    # Escape translations do not imply native SQL-92 syntax support.
+    for expr in ("CHAR_LENGTH('abc')", "BIT_LENGTH('ab')",
+                 "SUBSTRING('abcd' FROM 2 FOR 2)", "TRIM(BOTH 'a' FROM 'ab')"):
+        with api.handle(3, h) as st:
+            sql = 'SELECT ' + expr
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
+            note('Expression verified', label, 'unsupported', expr)
+    for code, expected in ((155, 7), (159, 16), (163, 11), (164, 6)):
+        mask, size = C.c_uint(), S(-1)
+        api.ok(api.info[mode](h, code, C.byref(mask), 4, C.byref(size)), 2, h, str(code))
+        require(size.value == 4 and mask.value == expected,
+                f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
+        note('Expression verified', label, 'mask', code)
     for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
         sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
         api.value(h, f'SELECT group_concat(v) FROM ({sql})',
@@ -2429,6 +2453,7 @@ if __name__ == '__main__':
                   "DDL verified": set(),
                   "Limits verified": set(),
                   "Case verified": set(),
+                  "Expression verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2443,10 +2468,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite IDENTIFIER CASE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite SQL EXPRESSIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Expression verified":
+                    target = 840
                 if name == "Case verified":
                     target = 588
                 if name == "Limits verified":
@@ -2496,7 +2523,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS IDENTIFIER CASE 588')
+            note('PASS SQL EXPRESSIONS 840')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

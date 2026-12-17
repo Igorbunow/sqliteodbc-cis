@@ -16122,6 +16122,33 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof(SQLUINTEGER);
         break;
 #endif
+    /* Native SQL-92 syntax only. ODBC scalar escapes have separate masks. */
+#ifdef SQL_SQL92_DATETIME_FUNCTIONS
+    case SQL_SQL92_DATETIME_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_SDF_CURRENT_DATE | SQL_SDF_CURRENT_TIME |
+            SQL_SDF_CURRENT_TIMESTAMP;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_NUMERIC_VALUE_FUNCTIONS
+    case SQL_SQL92_NUMERIC_VALUE_FUNCTIONS:
+        *((SQLUINTEGER *) val) = d->version >= verinfo(3,43,0) ? SQL_SNVF_OCTET_LENGTH : 0;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_ROW_VALUE_CONSTRUCTOR
+    case SQL_SQL92_ROW_VALUE_CONSTRUCTOR:
+        *((SQLUINTEGER *) val) = d->version >= verinfo(3,15,0) ?
+            SQL_SRVC_VALUE_EXPRESSION | SQL_SRVC_NULL | SQL_SRVC_ROW_SUBQUERY : 0;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_STRING_FUNCTIONS
+    case SQL_SQL92_STRING_FUNCTIONS:
+        *((SQLUINTEGER *) val) = SQL_SSF_LOWER | SQL_SSF_UPPER;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
 #ifdef SQL_SQL92_PREDICATES
     case SQL_SQL92_PREDICATES:
         *((SQLUINTEGER *) val) = SQL_SP_EXISTS | SQL_SP_ISNOTNULL | SQL_SP_ISNULL |
