@@ -587,11 +587,11 @@ def check_fk_catalog(api, h, observer, mode, note, label):
             'ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,'
             'CONSTRAINT "REFERENCES" FOREIGN KEY(f,g) REFERENCES MetaParent(id,j) '
             'DEFERRABLE /* REFERENCES */ INITIALLY DEFERRED)')
-    expected = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6'),
+    original_rules = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6'),
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
 
-    def verify(handle, phase, renamed):
+    def verify(handle, phase, renamed, expected=original_rules):
         case = f'{label}/{phase}'
         parent = 'Parent renamed' if renamed else 'MetaParent'
         child = 'Child renamed' if renamed else 'MetaChild'
@@ -643,6 +643,28 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         api.ok(api.setattr(h, 102, P(1), 0), 2, h, phase)
         verify(h, phase + '-writer', completion == 0)
         verify(observer, phase + '-observer', completion == 0)
+
+    # Reuse both names but change the rules and timing on surviving columns.
+    replacement = {'a': ('1', '0', '5'), 'b': ('4', '2', '7')}
+    for completion, phase in ((1, 'replace-rollback'), (0, 'replace-commit')):
+        api.ok(api.setattr(h, 102, P(0), 0), 2, h, phase)
+        try:
+            execute('DROP TABLE "Child renamed"')
+            verify(h, phase + '-absent', True, {})
+            execute('CREATE TABLE "Child renamed"('
+                    'b INTEGER REFERENCES "Parent renamed"(id) ON UPDATE SET DEFAULT ON DELETE SET NULL,'
+                    'a INTEGER REFERENCES "Parent renamed"(id) ON UPDATE RESTRICT ON DELETE CASCADE '
+                    'DEFERRABLE INITIALLY DEFERRED)')
+            verify(h, phase + '-pending', True, replacement)
+            verify(observer, phase + '-isolated', True)
+            api.ok(api.endtran(2, h, completion), 2, h, phase)
+        except Exception:
+            api.endtran(2, h, 1)
+            raise
+        api.ok(api.setattr(h, 102, P(1), 0), 2, h, phase)
+        final = original_rules if completion else replacement
+        verify(h, phase + '-writer', True, final)
+        verify(observer, phase + '-observer', True, final)
     execute('DROP TABLE "Child renamed"')
     execute('DROP TABLE "Parent renamed"')
 
@@ -1190,16 +1212,16 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK RENAME', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK REBUILD', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == 'FK rules verified':
-                    target = 7938
+                    target = 12474
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 7938')
+            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 12474')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK RENAME 7938')
+            note('PASS FK REBUILD 12474')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

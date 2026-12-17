@@ -2050,3 +2050,8 @@ SQLForeignKeys now uses the table-valued foreign_key_list in a SELECT
 on SQLite 3.16 and newer. Older runtimes retain the bare PRAGMA path.
 The regression checks both connections before and after committing
 and rolling back table and composite key column renames.
+
+Windows x64 acceptance 20261217T045347Z (84ae6e0) passed all 42
+recovery cases and 7938 unique foreign key metadata checks. Both
+connections reported the expected names and timing before and after
+rename commit and rollback. Installed DLL and script hashes matched.
