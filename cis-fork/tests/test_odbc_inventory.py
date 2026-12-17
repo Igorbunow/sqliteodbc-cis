@@ -7,7 +7,6 @@ import sys
 import traceback
 
 ROOT = Path(__file__).resolve().parent
-HASH = 'b307edd7c652556b17130b2da1d3239e9bbbb866ad652d2dc2f597d7ebfd5fef'
 P, S, U, I = C.c_void_p, C.c_short, C.c_ushort, C.c_int
 EXPORTS = """
 SQLAllocConnect
@@ -360,7 +359,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def audit(lib, log):
+def audit(lib, log, driver=""):
     def fn(name, *args):
         f = getattr(lib, name)
         f.restype, f.argtypes = S, args
@@ -383,9 +382,31 @@ def audit(lib, log):
     try:
         check(env_attr(env, 200, P(3), 0), 'ODBC 3')
         check(alloc(2, env, C.byref(dbc)), 'allocate dbc')
-        text = C.create_string_buffer('Database=:memory:;\0'.encode('utf-16le'))
+        text = C.create_string_buffer((driver + 'Database=:memory:;\0').encode('utf-16le'))
         check(connect(dbc, None, text, -3, None, 0, None, 0), 'connect')
         connected = True
+        if driver:
+            # The manager owns the CLI year. Record its answer separately.
+            buf, size = C.create_string_buffer(1024), S(-1)
+            rc = info(dbc, 10000, buf, len(buf), C.byref(size))
+            if rc == 0:
+                require(0 <= size.value < len(buf) and size.value % 2 == 0, 'CLI year length')
+                log('Manager CLI year', buf.raw[:size.value].decode('utf-16le'))
+            else:
+                state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
+                check(diag(2, dbc, 1, state, None, msg, 512, None), 'Manager CLI year')
+                log('Manager CLI year', rc, state.raw[:10].decode('utf-16le'))
+            return
+        for code in (116, 10021, 10022, 10023, 10024, 10025):
+            width = 2 if code == 116 else 4
+            out, length = C.c_uint64(0xffffffffffffffff), S(-1)
+            require(info(dbc, code, C.byref(out), width, C.byref(length)) == 0, f'Info {code}')
+            require(length.value == width and bytes(out) == bytes(width) + b'\xff' * (8 - width),
+                    f'{code} size={length.value} data={bytes(out).hex()}')
+            length.value = -1
+            require(info(dbc, code, None, 0, C.byref(length)) == 0 and length.value == width,
+                    f'Length only {code}')
+        log('PASS NUMERIC INFO 6')
         old, new = (U * 100)(), (U * 250)()
         check(functions(dbc, 0, old), 'legacy')
         check(functions(dbc, 999, new), 'bitmap')
@@ -413,10 +434,7 @@ def audit(lib, log):
                 status = 'OK'
             log('Info', key, name, status, size.value)
         log('Info totals', len(INFO), 'unsupported', len(failures), *failures)
-        require(set(failures) == {"SQL_ACTIVE_ENVIRONMENTS", "SQL_XOPEN_CLI_YEAR",
-                                  "SQL_MAX_ASYNC_CONCURRENT_STATEMENTS", "SQL_ASYNC_DBC_FUNCTIONS",
-                                  "SQL_DRIVER_AWARE_POOLING_SUPPORTED", "SQL_ASYNC_NOTIFICATION"},
-                "Info support differs from the alpha.218 baseline")
+        require(failures == ["SQL_XOPEN_CLI_YEAR"], "Unexpected driver information gap")
     finally:
         if connected:
             check(disconnect(dbc), 'disconnect')
@@ -444,7 +462,8 @@ def main():
                     dll = Path(winreg.QueryValueEx(k, 'Driver')[0])
                 digest = sha256(dll.read_bytes()).hexdigest()
                 log('DLL SHA256', digest)
-                require(digest == HASH, 'Expected alpha.218')
+                manifest = ROOT.parents[1] / "packs" / ROOT.name / "SHA256SUMS"
+                require(digest + "  sqlite3odbc-cis.dll" in manifest.read_text().splitlines(), "Wrong DLL")
                 lib = C.WinDLL(str(dll))
                 for symbol in EXPORTS:
                     require(hasattr(lib, symbol), f"Missing export {symbol}")
@@ -453,6 +472,10 @@ def main():
                 log('Local Unicode driver probe')
                 lib = C.CDLL(sys.argv[1])
             audit(lib, log)
+            if sys.platform == "win32":
+                audit(C.WinDLL("odbc32.dll"), log, "DRIVER={SQLite3 ODBC Driver (CIS fork)};")
+            else:
+                audit(C.CDLL("libodbc.so.2"), log, "DRIVER=" + sys.argv[1] + ";")
             log('PASS INVENTORY')
         except Exception:
             traceback.print_exc(file=stream)

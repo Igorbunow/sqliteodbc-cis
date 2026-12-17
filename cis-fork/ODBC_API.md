@@ -29,7 +29,7 @@ This audit adds no binary changes.
 ## Priorities
 
 1. [Legacy handles](tests/test_legacy_handles.py) passed direct and unixODBC
-   tests on alpha.220. Windows verification is pending.
+   tests on alpha.220. Windows x64 passed on 20261217T191254Z.
 2. Verify the SQLGetInfo gaps below against the target ODBC version.
    Check types, value semantics, short buffers and diagnostics before
    changing any capability. Keep manager-provided values separate.
@@ -41,19 +41,21 @@ This audit adds no binary changes.
 
 ## SQLGetInfoW
 
-The local direct probe returned success for 173 of 179 numeric IDs.
+The alpha.218 direct probe returned success for 173 of 179 numeric IDs.
 It records return status and length only. It excludes driver handle
 translations and SQL_DM_VER. Success does not verify the reported value.
-The following six requests were rejected. The baseline probe detects drift.
+Alpha.221 handles five of the six gaps. The direct inventory checks both
+field width and value, including length-only calls. The manager probe
+records its own CLI year separately.
 
 | ID | Name | Follow-up |
 |---:|---|---|
-| 116 | SQL_ACTIVE_ENVIRONMENTS | Verify environment limits |
-| 10000 | SQL_XOPEN_CLI_YEAR | Determine applicable CLI declaration |
-| 10022 | SQL_MAX_ASYNC_CONCURRENT_STATEMENTS | Check against SQL_AM_NONE |
-| 10023 | SQL_ASYNC_DBC_FUNCTIONS | Later API, no async claim |
-| 10024 | SQL_DRIVER_AWARE_POOLING_SUPPORTED | Later pooling capability |
-| 10025 | SQL_ASYNC_NOTIFICATION | Later API, no async claim |
+| 116 | SQL_ACTIVE_ENVIRONMENTS | Zero, no fixed limit (2 bytes) |
+| 10000 | SQL_XOPEN_CLI_YEAR | Manager only |
+| 10022 | SQL_MAX_ASYNC_CONCURRENT_STATEMENTS | Zero alongside SQL_AM_NONE |
+| 10023 | SQL_ASYNC_DBC_FUNCTIONS | Zero, unsupported |
+| 10024 | SQL_DRIVER_AWARE_POOLING_SUPPORTED | Zero, no driver-aware pooling |
+| 10025 | SQL_ASYNC_NOTIFICATION | Zero, unsupported |
 
 ## Functions
 
@@ -89,7 +91,7 @@ The following six requests were rejected. The baseline probe detects drift.
 | 42 | SQLGetConnectOption | [SQLGetConnectOptionW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L17545) | 1 | Implemented | 2 |
 | 43 | SQLGetData | [SQLGetData](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L21803) | 1 | Partial. Verify conversion matrix including interval types. | 8 |
 | 44 | SQLGetFunctions | [SQLGetFunctions](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L16551) | 1 | Implemented | 3 |
-| 45 | SQLGetInfo | [SQLGetInfoW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L16530) | 1 | Partial. See the six probe gaps below. | 7 |
+| 45 | SQLGetInfo | [SQLGetInfoW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L16530) | 1 | See SQLGetInfoW above. | 7 |
 | 46 | SQLGetStmtOption | [SQLGetStmtOption](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L14288), [SQLGetStmtOptionW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L14308) | 1 | Implemented | 2 |
 | 47 | SQLGetTypeInfo | [SQLGetTypeInfoW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L21324) | 1 | Partial. Verify conversion matrix including interval types. | 2 |
 | 48 | SQLParamData | [SQLParamData](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L8590) | 1 | Implemented | 3 |

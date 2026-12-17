@@ -2560,3 +2560,16 @@ to SQL_CP_STRICT_MATCH and rejects unknown modes without changing the
 previous value. Actual connection reuse remains a Driver Manager decision.
 The legacy test covers allocation, environment attributes and transaction
 scope on two independent in-memory databases under ODBC 2 and 3.
+
+Windows x64 run 20261217T191254Z (7776981) passed direct and managed
+ODBC 2 and 3 legacy handle tests and both direct matching-mode tests.
+
+### Alpha.221 — numeric information types
+
+SQL_ACTIVE_ENVIRONMENTS returns a two-byte zero for no fixed limit.
+SQL_MAX_ASYNC_CONCURRENT_STATEMENTS, SQL_ASYNC_DBC_FUNCTIONS,
+SQL_DRIVER_AWARE_POOLING_SUPPORTED and SQL_ASYNC_NOTIFICATION return
+four-byte zeros. SQL_ASYNC_MODE remains SQL_AM_NONE. These responses
+do not enable new capabilities or change the advertised ODBC version.
+SQL_XOPEN_CLI_YEAR describes the Driver Manager. The driver leaves it
+unsupported on direct calls. See the [Microsoft SQLGetInfo reference](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).

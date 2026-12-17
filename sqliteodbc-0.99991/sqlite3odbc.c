@@ -15780,6 +15780,29 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLSMALLINT *) val) = 0;
 	*valLen = sizeof (SQLSMALLINT);
 	break;
+    /* Additional numeric capability reports. */
+    case SQL_ACTIVE_ENVIRONMENTS:
+        *((SQLUSMALLINT *) val) = 0; /* No fixed environment limit. */
+        *valLen = sizeof (SQLUSMALLINT);
+        break;
+    case SQL_MAX_ASYNC_CONCURRENT_STATEMENTS:
+    /* ODBC 3.8 identifiers are absent from older MinGW headers. */
+#ifndef SQL_ASYNC_DBC_FUNCTIONS
+#define SQL_ASYNC_DBC_FUNCTIONS 10023
+#endif
+#ifndef SQL_DRIVER_AWARE_POOLING_SUPPORTED
+#define SQL_DRIVER_AWARE_POOLING_SUPPORTED 10024
+#endif
+#ifndef SQL_ASYNC_NOTIFICATION
+#define SQL_ASYNC_NOTIFICATION 10025
+#endif
+    case SQL_ASYNC_DBC_FUNCTIONS:
+    case SQL_DRIVER_AWARE_POOLING_SUPPORTED:
+    case SQL_ASYNC_NOTIFICATION:
+        /* No async execution, notification or driver-aware pooling. */
+        *((SQLUINTEGER *) val) = 0;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
 #ifdef SQL_ASYNC_MODE
     case SQL_ASYNC_MODE:
 	*((SQLUINTEGER *) val) = SQL_AM_NONE;
