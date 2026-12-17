@@ -50,7 +50,6 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
-    # Batch tests use separate in-memory connections.
     def asynchronous():
         import time
         change = fn('SQLSetStmtAttrW', P, I, P, I)
@@ -73,6 +72,17 @@ def exercise(lib, driver, version, log):
                     raise AssertionError('Async poll timeout')
                 time.sleep(0.002)
 
+        # Optional second native library exercises the Windows polling path directly.
+        poll_results = sys.platform == 'win32' or (not driver and len(sys.argv) == 3)
+
+        def complete(func, *args, expected=0):
+            rc = func(*args)
+            if not poll_results and func.__name__ in ('SQLFetch', 'SQLFetchScroll', 'SQLMoreResults'):
+                require(rc == expected, f'{func.__name__} inline {rc}, expected {expected}')
+                return
+            require(rc == 2, f"{func.__name__} expected SQL_STILL_EXECUTING, got {rc}")
+            poll(func, args, expected)
+
         def start(text):
             args = (st, wide(text), -3)
             rc = execute(*args)
@@ -81,7 +91,7 @@ def exercise(lib, driver, version, log):
 
         ok(alloc_db, env, C.byref(db))
         try:
-            ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            ok(connect, db, None, wide(driver + 'Database=:memory:;MultiStatements=1;'), -3, None, 0, None, 0)
             for code, expected in ((10021, 2), (10022, 1)):
                 out = I(-1)
                 ok(info, db, code, C.byref(out), 4, None)
@@ -91,16 +101,17 @@ def exercise(lib, driver, version, log):
             enabled = C.c_size_t(99)
             ok(get, st, 4, C.byref(enabled), C.sizeof(enabled), None)
             require(enabled.value == 0, 'Default async')
+            ok(change, st, 6, P(3), 0)  # SQL_CURSOR_STATIC
             ok(change, st, 4, P(1), 0)
             poll(execute, start('CREATE TABLE once_only(n INTEGER)'))
             poll(execute, start('INSERT INTO once_only VALUES(1)'))
-            ok(prepare, st, wide('UPDATE once_only SET n=n+1'), -3)
+            complete(prepare, st, wide('UPDATE once_only SET n=n+1'), -3)
             for _ in range(5):
                 require(repeat(st) == 2, 'Async prepared start')
                 poll(repeat, (st,))
             sql(db, 'SELECT sum(n) FROM once_only', 6)
             poll(execute, start('SELECT 42'))
-            ok(fetch, st)
+            complete(fetch, st)
             out, size = I(), L()
             ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
             require(out.value == 42, 'Async result')
@@ -114,13 +125,14 @@ def exercise(lib, driver, version, log):
             other, second = P(), P()
             ok(alloc_db, env, C.byref(other))
             try:
-                ok(connect, other, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+                ok(connect, other, None, wide(driver + 'Database=:memory:;MultiStatements=1;StepAPI=1;'), -3, None, 0, None, 0)
                 ok(attr, other, 4, P(1), 0)
                 ok(alloc_st, other, C.byref(second))
-                second_args = (second, wide('SELECT 12'), -3)
+                second_args = (second, wide('SELECT 12 UNION ALL SELECT abs(-9223372036854775808)'), -3)
                 require(execute(*second_args) == 2, 'Connection default inheritance')
                 poll(execute, second_args)
-                ok(fetch, second)
+                complete(fetch, second)
+                complete(fetch, second, expected=-1)
             finally:
                 if second.value:
                     free_st(second, 1)
@@ -136,8 +148,46 @@ def exercise(lib, driver, version, log):
             poll(execute, args, -1)
             diagnostic(3, st, 'HY008')
             poll(execute, start('INSERT INTO once_only VALUES(2)'))
+            more = fn('SQLMoreResults', P)
+            scroll = fn('SQLFetchScroll', P, S, L)
+            batch = wide('SELECT 10 UNION ALL SELECT 20 UNION ALL SELECT 30; '
+                         'INSERT INTO once_only VALUES(7); SELECT sum(n) FROM once_only')
+            complete(prepare, st, batch, -3)
+            complete(repeat, st)
+            for orient, offset, expected in ((5, 2, 20), (6, -1, 10), (3, 0, 30)):
+                complete(scroll, st, orient, offset)
+                ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+                require(out.value == expected, f'Scroll {orient}: {out.value}')
+            complete(fetch, st, expected=100)
+            if poll_results and not driver:
+                require(more(st) == 2, 'Async batch advance')
+                require(fetch(st) == -1, 'Fetch stole pending SQLMoreResults')
+                diagnostic(3, st, 'HY010')
+                poll(more, (st,))
+            else:
+                complete(more, st)
+            complete(more, st)
+            complete(fetch, st)
+            ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+            require(out.value == 15, f'Batch sum {out.value}')
+            complete(more, st, expected=100)
+            if poll_results:
+                poll(execute, start('SELECT 1; WITH RECURSIVE t(x) AS (VALUES(0) UNION ALL '
+                                    'SELECT x+1 FROM t WHERE x<100000000) SELECT sum(x) FROM t; '
+                                    'INSERT INTO once_only VALUES(99)'))
+                require(more(st) == 2, 'Async long batch advance')
+                time.sleep(0.015)
+                ok(cancel, st)
+                poll(more, (st,), -1)
+                diagnostic(3, st, 'HY008')
+                if not driver:
+                    complete(more, st, expected=100)
+                sql(db, 'SELECT sum(n) FROM once_only', 15)
+            poll(execute, start('SELECT 1; SELECT * FROM absent_table; INSERT INTO once_only VALUES(99)'))
+            complete(more, st, expected=-1)
+            sql(db, 'SELECT sum(n) FROM once_only', 15)
+            log('PASS async prepare fetch scroll more', route, 'poll' if poll_results else 'inline')
             ok(change, st, 4, None, 0)
-            sql(db, 'SELECT sum(n) FROM once_only', 8)
             log('PASS async execution', route)
         finally:
             if st.value:
@@ -972,7 +1022,7 @@ def main():
                 direct, manager = C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')
                 driver = 'DRIVER={' + name + '};'
             else:
-                direct, manager = C.CDLL(sys.argv[1]), C.CDLL('libodbc.so.2')
+                direct, manager = C.CDLL(sys.argv[-1]), C.CDLL('libodbc.so.2')
                 driver = 'DRIVER=' + sys.argv[1] + ';'
             for lib, prefix in ((direct, ''), (manager, driver)):
                 for version in (2, 3):

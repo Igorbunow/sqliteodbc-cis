@@ -2701,7 +2701,7 @@ With polling enabled, SQLExecute and SQLExecDirect start a worker. On
 SQL_STILL_EXECUTING repeat the same function with the same arguments
 until it returns a final code. Keep bindings, indicators and output buffers
 alive and unchanged throughout. SQL_NEED_DATA resumes the usual synchronous
-SQLParamData sequence. Preparation, fetch and SQLMoreResults remain synchronous.
+SQLParamData sequence. In alpha.234, preparation, fetch and SQLMoreResults remained synchronous.
 
 Only one operation may be outstanding per connection. Use separate connections
 for parallel work. After SQLCancel continue polling, even before freeing the
@@ -2709,3 +2709,19 @@ statement or disconnecting. A cancellation observed by SQLite returns HY008.
 A completed write can still return success. The final poll releases the worker.
 Concurrent foreground calls on Unix still require Driver Manager or application
 serialization. Unix builds require pthread support and thread-safe SQLite.
+
+### Alpha.235 — preparation and result polling
+
+SQLPrepare now uses statement polling when SQL_ATTR_ASYNC_ENABLE is ON.
+Windows also polls SQLFetch, SQLFetchScroll and SQLMoreResults. Keep bound
+row buffers and status pointers valid until the final poll. A different
+function cannot collect the pending result. SQLMoreResults can execute
+a write, so always poll the original call to completion after SQLCancel.
+An interrupted batch discards later commands. Synchronous mode stays the
+default. Each outstanding call uses a worker thread, including cached fetches.
+
+On Debian with unixODBC 2.3.12 the manager returned HY010 when polling
+SQLMoreResults and after an asynchronous fetch ended with SQL_NO_DATA.
+Non-Windows builds therefore complete these three result operations inline
+by default. For direct testing build a second copy with -DCIS_ASYNC_RESULTS=1
+and pass its path as the second library argument to test_legacy_handles.py.

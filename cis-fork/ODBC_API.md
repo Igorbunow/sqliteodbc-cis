@@ -274,3 +274,11 @@ and the full attribute script. The next matrix checks SQLExecute and
 SQLExecDirect polling, exactly-once writes, independent connections,
 SQLCancel, HY008, busy handle protection and synchronous defaults.
 See [Microsoft polling semantics](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/asynchronous-execution-polling-method).
+
+## Preparation and results — alpha.235
+
+Windows alpha.234 passed both execution routes, 79 exports and 78 function
+IDs. Alpha.235 exercises prepared batches, absolute and negative relative
+scrolls, result exhaustion, StepAPI overflow, polling conflicts, cancellation
+during SQLMoreResults and exactly-once writes. Windows tests require polling
+through both the driver and manager. See COMPATIBILITY.md for unixODBC.

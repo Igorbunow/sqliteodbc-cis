@@ -587,14 +587,27 @@ static int strcasecmp_(const char *a, const char *b)
 #else
 #include <pthread.h>
 #endif
+typedef enum {
+    CALL_EXECUTE, CALL_DIRECT, CALL_PREPARE, CALL_FETCH, CALL_SCROLL, CALL_MORE
+} STMT_CALL;
+
+typedef struct {
+    STMT_CALL kind;
+    SQLPOINTER text;
+    SQLINTEGER length;
+    SQLSMALLINT orient;
+    SQLLEN offset;
+} STMT_REQUEST;
+
+static SQLRETURN statement_api(SQLHSTMT, STMT_CALL, SQLPOINTER, SQLINTEGER,
+                               SQLSMALLINT, SQLLEN);
+
 
 typedef struct asyncjob {
     STMT *stmt;
     SQLHANDLE rejected;
     int consumed;
-    int direct;
-    SQLINTEGER length;
-    SQLPOINTER text;
+    STMT_REQUEST request;
     SQLRETURN result;
 #if defined(_WIN32) || defined(_WIN64)
     HANDLE thread;
@@ -22818,15 +22831,7 @@ done2:
 SQLRETURN SQL_API
 SQLFetch(SQLHSTMT stmt)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    operation_begin((STMT *) stmt);
-    ((STMT *)stmt)->legacy_fetch = 0;
-    ret = drvfetchscroll(stmt, SQL_FETCH_NEXT, 0);
-    ret = operation_end((STMT *) stmt, ret);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    return statement_api(stmt, CALL_FETCH, NULL, 0, SQL_FETCH_NEXT, 0);
 }
 
 /**
@@ -22840,15 +22845,7 @@ SQLFetch(SQLHSTMT stmt)
 SQLRETURN SQL_API
 SQLFetchScroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    operation_begin((STMT *) stmt);
-    ((STMT *)stmt)->legacy_fetch = 0;
-    ret = drvfetchscroll(stmt, orient, offset);
-    ret = operation_end((STMT *) stmt, ret);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    return statement_api(stmt, CALL_SCROLL, NULL, 0, orient, offset);
 }
 
 /**
@@ -23729,21 +23726,7 @@ SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
 SQLRETURN SQL_API
 SQLMoreResults(SQLHSTMT stmt)
 {
-    STMT *s = (STMT *)stmt;
-    SQLRETURN rc = SQL_NO_DATA;
-    HSTMT_NO_PENDING_LOCK(stmt);
-    if (stmt == SQL_NULL_HSTMT) {
-	return SQL_INVALID_HANDLE;
-    }
-    if (s->batch) {
-        operation_begin(s);
-        rc = operation_end(s, advance_batch(s));
-    } else if (cursor_open(s)) {
-        s3stmt_end_if((STMT *)stmt);
-        freeresult((STMT *)stmt, 0);
-    }
-    HSTMT_UNLOCK(stmt);
-    return rc;
+    return statement_api(stmt, CALL_MORE, NULL, 0, 0, 0);
 }
 
 /**
@@ -24960,14 +24943,7 @@ prepare_ansi(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
 SQLRETURN SQL_API
 SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    operation_begin((STMT *) stmt);
-    ret = prepare_ansi((STMT *)stmt, query, queryLen, 0);
-    ret = operation_end((STMT *) stmt, ret);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    return statement_api(stmt, CALL_PREPARE, query, queryLen, 0, 0);
 }
 #endif
 
@@ -25011,14 +24987,7 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length, int direct)
 SQLRETURN SQL_API
 SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    operation_begin((STMT *) stmt);
-    ret = prepare_wide((STMT *)stmt, query, queryLen, 0);
-    ret = operation_end((STMT *) stmt, ret);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    return statement_api(stmt, CALL_PREPARE, query, queryLen, 0, 0);
 }
 #endif
 
@@ -25026,14 +24995,29 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
  * The worker owns the connection until joined. It never enters an API
  * lock, so polls and SQLCancel cannot wait behind SQLite. */
 static SQLRETURN
-execute_body(STMT *s, int direct, SQLPOINTER query, SQLINTEGER length)
+statement_body(STMT *s, const STMT_REQUEST *request)
 {
-    if (direct) {
+    switch (request->kind) {
+    case CALL_FETCH:
+    case CALL_SCROLL:
+        s->legacy_fetch = 0;
+        return drvfetchscroll(s, request->orient, request->offset);
+    case CALL_MORE:
+        if (s->batch) return advance_batch(s);
+        if (cursor_open(s)) {
+            s3stmt_end_if(s);
+            freeresult(s, 0);
+        }
+        return SQL_NO_DATA;
+    case CALL_DIRECT:
+    case CALL_PREPARE:
 #ifdef WINTERFACE
-        return prepare_wide(s, query, length, 1);
+        return prepare_wide(s, request->text, request->length, request->kind == CALL_DIRECT);
 #else
-        return prepare_ansi(s, query, length, 1);
+        return prepare_ansi(s, request->text, request->length, request->kind == CALL_DIRECT);
 #endif
+    case CALL_EXECUTE:
+        break;
     }
     if (!s->prepared_batch) return drvexecute(s, 1);
     if (s->batch && cursor_open(s)) {
@@ -25054,8 +25038,15 @@ async_worker(void *arg)
     STMT *s = job->stmt;
     SQLRETURN rc;
 
-    if (operation_progress(s)) rc = SQL_ERROR;
-    else rc = execute_body(s, job->direct, job->text, job->length);
+    if (operation_progress(s)) {
+        /* Cancellation before dispatch must also discard queued writes. */
+        if (job->request.kind == CALL_PREPARE || job->request.kind == CALL_DIRECT) {
+            clear_preparation(s);
+            freep(&s->prepared_batch);
+            s->batch_total = s->prepared_ipd_count = 0;
+        } else if (s->batch) clear_preparation(s);
+        rc = SQL_ERROR;
+    } else rc = statement_body(s, &job->request);
     job->result = operation_end(s, rc);
 #if !defined(_WIN32) && !defined(_WIN64)
     __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
@@ -25064,12 +25055,12 @@ async_worker(void *arg)
 }
 
 static SQLRETURN
-async_poll(DBC *d, STMT *s, int direct)
+async_poll(DBC *d, STMT *s, STMT_CALL kind)
 {
     ASYNCJOB *job = d->job;
     SQLRETURN rc;
 
-    if (job->stmt != s || job->direct != direct) {
+    if (job->stmt != s || job->request.kind != kind) {
         return async_conflict(d, s);
     }
     job->rejected = NULL;
@@ -25088,18 +25079,20 @@ async_poll(DBC *d, STMT *s, int direct)
 }
 
 static SQLRETURN
-async_launch(DBC *d, STMT *s, int direct, SQLPOINTER query, SQLINTEGER length)
+async_launch(DBC *d, STMT *s, const STMT_REQUEST *request)
 {
     ASYNCJOB *job;
+    SQLPOINTER query = request->text;
+    SQLINTEGER length = request->length;
     size_t units = 0;
 #ifdef WINTERFACE
     typedef SQLWCHAR UNIT;
 #else
     typedef SQLCHAR UNIT;
 #endif
-    if (direct) {
+    if (request->kind == CALL_PREPARE || request->kind == CALL_DIRECT) {
         if (!query || (length <= 0 && length != SQL_NTS))
-            return execute_body(s, direct, query, length);
+            return statement_body(s, request);
         if (length == SQL_NTS) {
 #ifdef WINTERFACE
             units = uc_strlen(query);
@@ -25113,11 +25106,10 @@ async_launch(DBC *d, STMT *s, int direct, SQLPOINTER query, SQLINTEGER length)
     if (!job) return nomem(s);
     memset(job, 0, sizeof(*job));
     job->stmt = s;
-    job->direct = direct;
-    job->length = length;
-    job->text = job + 1;
-    if (units) memcpy(job->text, query, units * sizeof(UNIT));
-    ((UNIT *)job->text)[units] = 0;
+    job->request = *request;
+    job->request.text = job + 1;
+    if (units) memcpy(job->request.text, query, units * sizeof(UNIT));
+    ((UNIT *)job->request.text)[units] = 0;
     d->job = job;
 #if defined(_WIN32) || defined(_WIN64)
     job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
@@ -25132,8 +25124,11 @@ async_launch(DBC *d, STMT *s, int direct, SQLPOINTER query, SQLINTEGER length)
 }
 
 static SQLRETURN
-execute_api(SQLHSTMT stmt, int direct, SQLPOINTER query, SQLINTEGER length)
+statement_api(SQLHSTMT stmt, STMT_CALL kind, SQLPOINTER query, SQLINTEGER length,
+              SQLSMALLINT orient, SQLLEN offset)
 {
+    STMT_REQUEST request = { kind, query, length, orient, offset };
+    int pollable;
     STMT *s = (STMT *)stmt;
     DBC *d;
     SQLRETURN rc;
@@ -25142,14 +25137,20 @@ execute_api(SQLHSTMT stmt, int direct, SQLPOINTER query, SQLINTEGER length)
     HSTMT_LOCK(stmt);
     d = (DBC *)s->dbc;
     if (d->job) {
-        rc = async_poll(d, s, direct);
+        rc = async_poll(d, s, kind);
         HSTMT_UNLOCK(stmt);
         return rc;
     }
     HSTMT_READY_LOCKED(stmt);
+    pollable = s->async_enable;
+#if !defined(_WIN32) && !defined(_WIN64) && !defined(CIS_ASYNC_RESULTS)
+    /* unixODBC 2.3.12 rejects a repeated SQLMoreResults and retains
+     * pending fetch state after SQL_NO_DATA. Complete these inline. */
+    if (kind == CALL_FETCH || kind == CALL_SCROLL || kind == CALL_MORE)
+        pollable = 0;
+#endif
     operation_begin(s);
-    rc = s->async_enable ? async_launch(d, s, direct, query, length) :
-        execute_body(s, direct, query, length);
+    rc = pollable ? async_launch(d, s, &request) : statement_body(s, &request);
     if (rc != SQL_STILL_EXECUTING) rc = operation_end(s, rc);
     HSTMT_UNLOCK(stmt);
     return rc;
@@ -25158,7 +25159,7 @@ execute_api(SQLHSTMT stmt, int direct, SQLPOINTER query, SQLINTEGER length)
 SQLRETURN SQL_API
 SQLExecute(SQLHSTMT stmt)
 {
-    return execute_api(stmt, 0, NULL, 0);
+    return statement_api(stmt, CALL_EXECUTE, NULL, 0, 0, 0);
 }
 
 SQLRETURN SQL_API
@@ -25168,7 +25169,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #endif
 {
-    return execute_api(stmt, 1, query, queryLen);
+    return statement_api(stmt, CALL_DIRECT, query, queryLen, 0, 0);
 }
 
 
