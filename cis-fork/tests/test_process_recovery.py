@@ -799,6 +799,62 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         execute('DROP TABLE NamedParent')
 
     check_fk_cycle(api, h, observer, mode, label, note, execute, catalog_rows)
+    check_key_text(api, h, observer, mode, label, note, primary, foreign)
+
+
+def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
+    """Read non-ASCII identifiers through bound columns and SQLGetData."""
+    ansi = 'cp1251' if os.name == 'nt' else 'utf-8'
+    parent, child = 'База Ёж', 'Детали №1'
+    pk, fk = 'Ключ "Ёж"', 'Связь №1'
+    if mode == 'W':
+        pk += ' Ω漢'
+        fk += ' Ω漢'
+
+    def argument(name):
+        return textbuf(name, mode) if mode == 'W' else C.create_string_buffer(name.encode(ansi))
+
+    def execute(sql):
+        with api.handle(3, writer) as st:
+            api.ok(api.direct[mode](st, argument(sql), -3), 3, st, 'Key text DDL')
+
+    quoted = pk.replace('"', '""')
+    execute(f'CREATE TABLE "{parent}"("Код" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
+    execute(f'CREATE TABLE "{child}"("Ссылка" INTEGER CONSTRAINT [{fk}] REFERENCES "{parent}")')
+    for source, handle in (('writer', writer), ('peer', peer)):
+        for bound in (False, True):
+            for kind in ('primary', 'child', 'parent', 'both'):
+                detail = f'{label} {source} {bound} {kind}'
+                with api.handle(3, handle) as st:
+                    if kind == 'primary':
+                        rc = primary(st, None, 0, None, 0, argument(parent), -3)
+                        fields = {3: parent, 4: 'Код', 6: pk}
+                    else:
+                        p = argument(parent) if kind != 'child' else None
+                        c = argument(child) if kind != 'parent' else None
+                        rc = foreign(st, None, 0, None, 0, p, -3 if p else 0,
+                                     None, 0, None, 0, c, -3 if c else 0)
+                        fields = {3: parent, 4: 'Код', 7: child, 8: 'Ссылка', 12: fk, 13: pk}
+                    api.ok(rc, 3, st, detail)
+                    ctype, codec, term = (-8, 'utf-16le', 2) if mode == 'W' else (1, ansi, 1)
+                    buffers = {}
+                    for col in fields:
+                        buf, size = C.create_string_buffer(b'?' * 127), L(-99)
+                        buffers[col] = buf, size
+                        if bound:
+                            api.ok(api.bind(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col, text in fields.items():
+                        buf, size = buffers[col]
+                        if not bound:
+                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        raw = text.encode(codec)
+                        require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                f'{detail} col={col} size={size.value} data={buf.raw[:40].hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Key text verified', label, source, kind + ('-bound' if bound else '-get'))
+    execute(f'DROP TABLE "{child}"')
+    execute(f'DROP TABLE "{parent}"')
 
 
 def check_fk_cycle(api, writer, peer, mode, label, note, execute, catalog_rows):
@@ -1392,7 +1448,7 @@ if __name__ == '__main__':
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
-                  'Key DDL verified': set()}
+                  'Key DDL verified': set(), 'Key text verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1402,7 +1458,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite PK DDL', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite KEY TEXT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1418,10 +1474,12 @@ if __name__ == '__main__':
                     target = 756
                 if name == 'Key DDL verified':
                     target = 1176
+                if name == "Key text verified":
+                    target = 672
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS PK DDL 1176')
+            note('PASS KEY TEXT 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

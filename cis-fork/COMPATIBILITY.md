@@ -2100,3 +2100,8 @@ Windows x64 acceptance 20261217T093407Z (0e7ba9d) passed 42 recovery
 scenarios, 17010 metadata rows and 756 primary key checks. Both APIs
 reported declared primary key names and left separate UNIQUE targets
 unnamed. Installer, installed DLL and test hashes matched.
+
+Windows x64 acceptance 20261217T094104Z (0e7ba9d, tests 6eec575)
+passed 1176 primary key DDL checks, 17010 foreign key metadata rows
+and 42 recovery cases. Both connections reported consistent names
+after renames, table replacement, commit and rollback.
