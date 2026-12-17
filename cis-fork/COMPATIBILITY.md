@@ -2530,3 +2530,15 @@ and keeps SQL_DIAG_ROW_COUNT for changes made by completed sets. This
 count is independent of SQL_ATTR_MAX_ROWS and is reset on reexecution.
 SQL_DIAG_ROW_NUMBER identifies the failing set including skipped positions.
 The count does not imply commit. Transaction control stays with the caller.
+
+Windows x64 acceptance 20261217T182101Z (cbb05c1) passed 42 recovery
+scenarios, 17010 metadata rows and 520 partial RETURNING checks.
+
+### Alpha.218 — cancellation of deferred RETURNING parameter arrays
+
+Cancelling a pending transfer discards incomplete output while preserving
+the count of completed writes in the driver. A cancelled or failed array
+leaves no open cursor. The direct driver tests check the affected count
+separately from the cursor row count because a manager may restrict calls
+after cancellation. Completed writes remain subject to application
+transaction control. Roll back before retrying the entire array if needed.

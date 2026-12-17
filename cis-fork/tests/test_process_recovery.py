@@ -2593,8 +2593,69 @@ def check_returning(api, h, mode, label, note, dm, attr):
             api.value(h, 'SELECT count(*) FROM RetRows', b'0', mode=mode)
             note('Returning verified', label, attempt, 'rollback')
     check_partial_returning(api, h, mode, label, note, dm, attr)
+    check_cancel_returning(api, h, mode, label, note, dm, attr)
     with api.handle(3, h) as st:
         api.exec(st, 'DROP TABLE RetRows', mode)
+
+
+def check_cancel_returning(api, h, mode, label, note, dm, attr):
+    request, put, cancel = dm.SQLParamData, dm.SQLPutData, dm.SQLCancel
+    request.argtypes, put.argtypes, cancel.argtypes = [P, C.POINTER(P)], [P, P, L], [P]
+    request.restype = put.restype = cancel.restype = S
+    field = dm.SQLGetDiagFieldW
+    field.argtypes, field.restype = [S, P, S, S, P, S, P], S
+    sql = 'INSERT INTO RetRows VALUES(?) RETURNING x'
+    for stage in ('before-token', 'after-token', 'after-put'):
+        with api.handle(3, h) as st:
+            params, lengths = (C.c_int * 4)(1, 2, 3, 4), (L * 4)(4, 4, -2, 4)
+            processed, token, value = C.c_size_t(), P(), C.c_int(3)
+            for option, arg in ((22, P(4)), (21, C.byref(processed)), (1, P(1))):
+                api.ok(attr(st, option, arg, 0), 3, st, sql)
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            api.ok(api.param(st, 1, 1, 4, 4, 10, 0, params, 4, lengths), 3, st, sql)
+            for retry in (False, True):
+                with api.handle(3, h) as ctl:
+                    api.exec(ctl, 'SAVEPOINT cancel_ret', mode)
+                api.ok(api.execute(st), 3, st, sql, (99,))
+                require(processed.value == 3, f'{stage} position={processed.value}')
+                if retry or stage != 'before-token':
+                    api.ok(request(st, C.byref(token)), 3, st, sql, (99,))
+                    require(token.value == C.addressof(params), stage)
+                if retry or stage == 'after-put':
+                    api.ok(put(st, C.byref(value), 4), 3, st, sql)
+                if not retry:
+                    api.ok(cancel(st), 3, st, 'Cancel RETURNING')
+                    if label == 'direct':
+                        for code, expected in ((3, 2), (-1249, 0)):
+                            result = L(-1)
+                            api.ok(field(3, st, 0, code, C.byref(result), C.sizeof(result), None), 3, st, sql)
+                            require(result.value == expected, f'{stage} diagnostic {code} got {result.value}')
+                            note('Cancel DML verified', label, stage, code)
+                        changed = L(-1)
+                        api.ok(dm.SQLRowCount(st, C.byref(changed)), 3, st, sql)
+                        require(changed.value == 2, f'{stage} completed={changed.value}')
+                        note('Cancel DML verified', label, stage, 'completed')
+                        api.ok(dm.SQLCloseCursor(st), 3, st, "Cancelled cursor closed", (-1,))
+                        require(api.diagnostics(3, st)[0][0] == "24000", stage)
+                        note("Cancel DML verified", label, stage, "closed")
+                    api.ok(api.fetch(st), 3, st, 'No cancelled rows', (-1, 100))
+                else:
+                    api.ok(request(st, C.byref(token)), 3, st, sql)
+                    changed = L(-1)
+                    api.ok(dm.SQLRowCount(st, C.byref(changed)), 3, st, sql)
+                    require(changed.value == 4 and processed.value == 4, f'{stage} retry={changed.value}')
+                    api.ok(api.fetch(st), 3, st, sql)
+                    api.ok(api.fetch(st), 3, st, sql, (100,))
+                    api.ok(dm.SQLCloseCursor(st), 3, st, sql)
+                    note('Cancel DML verified', label, stage, 'retry')
+                api.value(h, 'SELECT group_concat(x) FROM (SELECT x FROM RetRows ORDER BY x)',
+                          b'1,2,3,4' if retry else b'1,2', mode=mode)
+                note('Cancel DML verified', label, stage, ('contents', retry))
+                for command in ('ROLLBACK TO cancel_ret', 'RELEASE cancel_ret'):
+                    with api.handle(3, h) as ctl:
+                        api.exec(ctl, command, mode)
+                api.value(h, 'SELECT count(*) FROM RetRows', b'0', mode=mode)
+                note('Cancel DML verified', label, stage, ('rollback', retry))
 
 
 def check_partial_returning(api, h, mode, label, note, dm, attr):
@@ -2638,6 +2699,9 @@ def check_partial_returning(api, h, mode, label, note, dm, attr):
                             require(result.value == expected, f'{kind} diagnostic {code} got {result.value}')
                             note('Partial verified', label, kind, code)
                         api.ok(api.fetch(st), 3, st, 'Discard partial rows', (-1, 100))
+                        api.ok(dm.SQLCloseCursor(st), 3, st, "Failed cursor closed", (-1,))
+                        require(api.diagnostics(3, st)[0][0] == "24000", kind)
+                        note("Cancel DML verified", label, kind, "closed")
                     params[3] = 3
                 else:
                     require(processed.value == 5 and statuses[:] == [0, 7, 0, 0, 0], str(statuses[:]))
@@ -2794,6 +2858,7 @@ if __name__ == '__main__':
                   "CTE verified": set(),
                   "Returning verified": set(),
                   "Partial verified": set(),
+                  "Cancel DML verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2808,10 +2873,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite PARTIAL RETURNING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CANCEL DML', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Cancel DML verified":
+                    target = 659
                 if name == "Partial verified":
                     target = 520
                 if name == "Returning verified":
@@ -2879,7 +2946,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS PARTIAL RETURNING 520')
+            note('PASS CANCEL DML 659')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

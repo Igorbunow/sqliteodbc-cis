@@ -7156,6 +7156,16 @@ restore_parameter_bindings(STMT *s)
     }
 }
 
+/* Cancellation and failure discard buffered rows, not completed writes. */
+static void
+discard_parameter_result(STMT *s)
+{
+    SQLLEN completed = s->returning_rows ? s->changed_rows : 0;
+    freeresult(s, 0);
+    s->changed_rows = completed;
+    s->paramset_nrows = 0;
+}
+
 /* SQLCancel only marks the operation. Reclaim driver-owned buffers under
  * the connection lock without touching application status pointers. */
 static void
@@ -7163,9 +7173,8 @@ release_cancelled_parameters(STMT *s)
 {
     if (!s->transfer && op_load(s) == OP_ABORTED) {
         restore_parameter_bindings(s);
-        /* A deferred SELECT may already own rows from earlier sets. */
         if (s->isselect == 1 && s->paramset_size > 1 && s->paramset_count) {
-            freeresult(s, 0);
+            discard_parameter_result(s);
         }
         s->paramset_count = s->paramset_nrows = 0;
         op_swap(s, OP_IDLE);
@@ -7180,12 +7189,7 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
         if (s->isselect == 1 && s->paramset_size > 1) {
-            /* Discard incomplete output without losing the number of
-             * changes made by completed RETURNING parameter sets. */
-            SQLLEN completed = s->returning_rows ? s->changed_rows : 0;
-            freeresult(s, 0);
-            s->changed_rows = completed;
-            s->paramset_nrows = 0;
+            discard_parameter_result(s);
         }
         if (s->paramset_size > 1 && index < s->paramset_size && s->logmsg[0]) {
             s->diag_row = (SQLLEN) index + 1;
@@ -7200,7 +7204,9 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
         }
     }
     restore_parameter_bindings(s);
-    s->nrows = s->paramset_nrows;
+    /* freeresult marks a failed array cursor closed with nrows == -1. */
+    if (!(ret == SQL_ERROR && s->isselect == 1 && s->nparams && s->paramset_size > 1))
+        s->nrows = s->paramset_nrows;
     if (s->parm_proc) {
         *s->parm_proc = s->paramset_count;
     }
@@ -13493,7 +13499,14 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         goto done;
     case SQL_DIAG_CURSOR_ROW_COUNT:
         if (s && info) {
-            *((SQLLEN *) info) = (s->isselect == 1 || s->isselect == -1) ? s->nrows : 0;
+            /* SQLCancel can precede cleanup under the statement lock. */
+            SQLLEN rows = (s->isselect == 1 || s->isselect == -1) ? s->nrows : 0;
+            if (rows < 0 && d->cur_s3stmt != s) rows = 0;
+            if (!s->transfer && s->isselect == 1 && s->paramset_count) {
+                long state = op_load(s);
+                if (state == OP_ABORTED || state == OP_NEED_DATA) rows = 0;
+            }
+            *((SQLLEN *) info) = rows;
             ret = SQL_SUCCESS;
         }
         goto done;
