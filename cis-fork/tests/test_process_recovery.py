@@ -1109,6 +1109,7 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f"""ATTACH ':memory:' AS "{alias}" """)
         execute(f'CREATE TABLE "{alias}".ParentNS({tag}ID INTEGER CONSTRAINT {tag}PK PRIMARY KEY)')
         execute(f'CREATE TABLE "{alias}".ChildNS({tag}Ref INTEGER CONSTRAINT {tag}FK REFERENCES ParentNS)')
+        execute(f'CREATE INDEX "{alias}".SameIndex ON ChildNS({tag}Ref DESC)')
     for phase in ('first', 'shadow', 'second'):
         if phase == 'shadow':
             execute('CREATE TABLE main.ParentNS(mainID INTEGER CONSTRAINT mainPK PRIMARY KEY)')
@@ -1117,6 +1118,41 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
             execute("""DETACH "team's data" """)
         first = "team's data"
         second = 'other.db'
+        for alias, tag in ((first, None if phase == 'second' else 'first'),
+                           (second, 'second'), ('absent', None),
+                           ('main', 'main' if phase == 'shadow' else None)):
+            for kind in ('primary', 'special', 'index', 'integer'):
+                detail = f'{label} {phase} {alias} {kind}'
+                with api.handle(3, writer) as st:
+                    api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                    table = 'ChildNS' if kind == 'index' else 'ParentNS'
+                    params = (argument(f'"{alias.upper()}"'), -3, argument(''), 0,
+                              argument(table.lower()), -3)
+                    if kind == 'primary':
+                        rc = primary(st, *params)
+                    elif kind == 'special':
+                        rc = special(st, 1, *params, 2, 1)
+                    else:
+                        rc = stats(st, *params, 1, 0)
+                    api.ok(rc, 3, st, detail)
+                    if tag and not (kind == 'index' and alias == 'main'):
+                        api.ok(api.fetch(st), 3, st, detail)
+                        if kind == 'primary':
+                            fields = {1: alias, 3: table, 4: tag+'ID', 6: tag+'PK'}
+                        elif kind == 'special':
+                            fields = {2: tag+'ID'}
+                        elif kind == 'index':
+                            fields = {1: alias, 3: table, 6: 'SameIndex', 9: tag+'Ref', 10: 'D'}
+                        else:
+                            fields = {1: alias, 3: table, 9: tag+'ID'}
+                        for col, value in fields.items():
+                            buf, size = C.create_string_buffer(128), L()
+                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                            raw = value.encode(codec)
+                            require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                    f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Catalog keys verified', label, phase, alias + '-' + kind)
         for kind, pc, fc, expected in (
             ('pair', second, second, second),
             ('parent', second, None, second),
@@ -1825,6 +1861,7 @@ if __name__ == '__main__':
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
+                  "Catalog keys verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -1839,11 +1876,11 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite EXPLICIT FK', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CATALOG KEYS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
-                if name == "Literal verified":
+                if name in ("Literal verified", "Catalog keys verified"):
                     target = 2016
                 if name in ("Pattern verified", "Schema FK verified", "Attached FK verified", "Explicit FK verified"):
                     target = 1008
@@ -1868,7 +1905,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS EXPLICIT FK 1008')
+            note('PASS CATALOG KEYS 2016')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

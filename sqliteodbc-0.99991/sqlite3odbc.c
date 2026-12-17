@@ -10395,7 +10395,7 @@ catalog_spelling(STMT *s, int foreign, const char *schema)
         "SELECT t.name,p.name,%Q FROM %Q.sqlite_master t LEFT JOIN %Q.sqlite_master p "
         "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
         "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE LIMIT 1",
-        schema, schema, schema, first[2], first[6]) : sqlite3_mprintf(
+        schema, schema, schema, foreign ? first[2] : NULL, first[foreign ? 6 : 2]) : sqlite3_mprintf(
         "SELECT t.name,p.name,'temp' FROM sqlite_temp_master t LEFT JOIN sqlite_temp_master p "
         "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
         "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE "
@@ -10438,8 +10438,64 @@ catalog_spelling(STMT *s, int foreign, const char *schema)
     return SQL_SUCCESS;
 }
 
+/* NULL selects legacy lookup. SQL_NO_DATA denotes a missing explicit
+ * catalog and must never fall back to a different database. */
 static SQLRETURN
-primary_key_rows(STMT *s, char *tname)
+key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, char **name)
+{
+    DBC *d = (DBC *) s->dbc;
+    char *filter, *sql, *error = NULL, **rows = NULL;
+    int rc, nr = 0, nc = 0;
+    SQLRETURN ret;
+
+    *name = NULL;
+#if defined(_WIN32) || defined(_WIN64)
+    if (!d->xcelqrx) return SQL_SUCCESS;
+#endif
+    if (!cat || !length) return SQL_SUCCESS;
+    ret = catalog_argument(s, cat, length, &filter);
+    if (ret != SQL_SUCCESS) return ret;
+    if (!*filter) {
+        xfree(filter);
+        return SQL_SUCCESS;
+    }
+    if (d->version < verinfo(3,16,0)) {
+        xfree(filter);
+        setstat(s, -1, "catalog selection requires SQLite 3.16", "HYC00");
+        return SQL_ERROR;
+    }
+    sql = sqlite3_mprintf("SELECT name FROM pragma_database_list WHERE name=%Q COLLATE NOCASE", filter);
+    xfree(filter);
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &rows, &nr, &nc, &error);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s", "HY000", error ? error : "catalog lookup failed");
+        sqlite3_free(error);
+        ret = SQL_ERROR;
+    } else if (nr != 1 || nc != 1) {
+        ret = SQL_NO_DATA;
+    } else {
+        *name = xstrdup(rows[1]);
+        if (!*name) ret = nomem(s);
+    }
+    sqlite3_free_table(rows);
+    return ret;
+}
+
+/* Only internal PRAGMA names are interpolated as SQL tokens. */
+static char *
+key_pragma(DBC *d, const char *pragma, const char *object, const char *catalog)
+{
+    if (catalog)
+        return sqlite3_mprintf("SELECT * FROM pragma_%s(%Q,%Q)", pragma, object, catalog);
+    if (d->version >= verinfo(3,16,0))
+        return sqlite3_mprintf("SELECT * FROM pragma_%s(%Q)", pragma, object);
+    return sqlite3_mprintf("PRAGMA %s(%Q)", pragma, object);
+}
+
+static SQLRETURN
+primary_key_rows(STMT *s, char *tname, const char *catalog)
 {
     DBC *d = (DBC *) s->dbc;
     SQLRETURN sret;
@@ -10448,8 +10504,7 @@ primary_key_rows(STMT *s, char *tname)
     PTRDIFF_T size;
     char **rowp = NULL, *errp = NULL, *sql;
     if (!s->metadata_id) unescpat(tname);
-    sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
-                          "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
+    sql = key_pragma(d, "table_info", tname, catalog);
     if (!sql) {
 	return nomem(s);
     }
@@ -10506,7 +10561,11 @@ primary_key_rows(STMT *s, char *tname)
     memset(s->rows, 0, sizeof (char *) * size);
     s->rowfree = freerows;
     if (rowp) {
-	char *pkname = declared_pk_name(d, "", tname);
+        char *prefix = catalog ? sqlite3_mprintf("%Q.", catalog) : NULL;
+        char *pkname;
+        if (catalog && !prefix) { sqlite3_free_table(rowp); return nomem(s); }
+        pkname = declared_pk_name(d, prefix ? prefix : "", tname);
+        sqlite3_free(prefix);
 	for (i = 1; i <= nrows; i++) {
 	    if (*rowp[i * ncols + pkc] != '0') {
 		/* SQLite pk is the one-based key ordinal, independent of cid. */
@@ -10515,10 +10574,10 @@ primary_key_rows(STMT *s, char *tname)
 		offs = seq * asize;
 
 #if defined(_WIN32) || defined(_WIN64)
-		s->rows[offs + 0] = xstrdup(d->xcelqrx ? "main" : "");
+		s->rows[offs + 0] = xstrdup(catalog ? catalog : d->xcelqrx ? "main" : "");
 		s->rows[offs + 1] = xstrdup("");
 #else
-		s->rows[offs + 0] = xstrdup("");
+		s->rows[offs + 0] = xstrdup(catalog ? catalog : "");
 		s->rows[offs + 1] = xstrdup("");
 #endif
 		s->rows[offs + 2] = xstrdup(tname);
@@ -10552,7 +10611,7 @@ drvprimarykeys(SQLHSTMT stmt,
 	       SQLCHAR *table, SQLSMALLINT tableLen)
 {
     STMT *s;
-    char *tname;
+    char *tname, *catalog;
     int asize;
     SQLRETURN sret;
 
@@ -10569,8 +10628,12 @@ drvprimarykeys(SQLHSTMT stmt,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = primary_key_rows(s, tname);
-    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, NULL);
+    sret = key_catalog(s, cat, catLen, &catalog);
+    if (sret == SQL_SUCCESS) {
+        sret = primary_key_rows(s, tname, catalog);
+        if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, catalog);
+    } else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
+    xfree(catalog);
     xfree(tname);
     return sret;
 }
@@ -10738,11 +10801,11 @@ catalog_precision(int type, int nosign, int mm, int dd, int *scale)
  * A nullable UNIQUE key cannot identify every row even when the caller
  * permits nullable fields. Rank whole keys before emitting any columns. */
 static SQLRETURN
-best_row_columns(STMT *s, DBC *d, const char *table, int width)
+best_row_columns(STMT *s, DBC *d, const char *table, int width, const char *catalog)
 {
     static const char query[] =
         "WITH target(ns,name,kind,wr) AS (SELECT schema,name,type,wr FROM pragma_table_list"
-        " WHERE name=%Q COLLATE NOCASE AND schema IN ('temp','main')"
+        " WHERE name=%Q COLLATE NOCASE AND ((%Q IS NULL AND schema IN ('temp','main')) OR schema=%Q)"
         " ORDER BY schema='temp' DESC LIMIT 1),"
         " cols(cid,name,type,nn,pk) AS (SELECT c.cid,c.name,c.type,c.[notnull],c.pk FROM target t, pragma_table_xinfo(t.name,t.ns) c"
         " WHERE t.kind='table'),"
@@ -10766,7 +10829,7 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width)
         " WHERE NOT EXISTS(SELECT 1 FROM ipk) UNION ALL"
         " SELECT label,'INTEGER',1,0 FROM pseudo WHERE NOT EXISTS(SELECT 1 FROM ipk)"
         " AND NOT EXISTS(SELECT 1 FROM chosen) ORDER BY 4";
-    char **rows = NULL, *err = NULL, *sql = sqlite3_mprintf(query, table);
+    char **rows = NULL, *err = NULL, *sql = sqlite3_mprintf(query, table, catalog, catalog);
     int rc, count, cols, i;
     PTRDIFF_T size;
 
@@ -10828,7 +10891,7 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width)
     return SQL_SUCCESS;
 }
 
-static SQLRETURN special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable);
+static SQLRETURN special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable, const char *catalog);
 
 /**
  * Internal retrieve information about indexed columns.
@@ -10855,7 +10918,7 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     STMT *s;
     SQLRETURN sret;
     int asize;
-    char *tname;
+    char *tname, *catalog;
 
     sret = mkresultset(stmt, scolSpec2, array_size(scolSpec2),
 		       scolSpec3, array_size(scolSpec3), &asize);
@@ -10870,13 +10933,16 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = special_rows(s, tname, id, nullable);
+    sret = key_catalog(s, cat, catLen, &catalog);
+    if (sret == SQL_SUCCESS) sret = special_rows(s, tname, id, nullable, catalog);
+    else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
+    xfree(catalog);
     xfree(tname);
     return sret == SQL_SUCCESS ? catalog_name_widths(s) : sret;
 }
 
 static SQLRETURN
-special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable)
+special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable, const char *catalog)
 {
     DBC *d = (DBC *) s->dbc;
     SQLRETURN sret;
@@ -10894,7 +10960,11 @@ special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable)
     if (d->version >= verinfo(3,37,0)) {
         sret = starttran(s);
         if (sret != SQL_SUCCESS) return sret;
-        return best_row_columns(s, d, tname, asize);
+        return best_row_columns(s, d, tname, asize, catalog);
+    }
+    if (catalog) {
+        setstat(s, -1, "qualified best row lookup requires SQLite 3.37", "HYC00");
+        return SQL_ERROR;
     }
     sql = sqlite3_mprintf("PRAGMA index_list(%Q)", tname);
     if (!sql) {
@@ -20896,7 +20966,7 @@ statistics_order(const void *a, const void *b)
 }
 
 static SQLRETURN
-statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype)
+statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype, const char *catalog)
 {
     DBC *d = (DBC *) s->dbc;
     SQLRETURN sret;
@@ -20914,8 +20984,7 @@ statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype)
     if (itype == SQL_INDEX_UNIQUE || itype == SQL_INDEX_ALL) {
 	rowp = 0;
 	ret = SQLITE_ERROR;
-	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
-            "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
+        sql = key_pragma(d, "table_info", tname, catalog);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
@@ -20949,8 +21018,7 @@ statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype)
 noipk:
 	sqlite3_free_table(rowp);
     }
-    sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
-        "SELECT * FROM pragma_index_list(%Q)" : "PRAGMA index_list(%Q)", tname);
+    sql = key_pragma(d, "index_list", tname, catalog);
     if (!sql) {
 	return nomem(s);
     }
@@ -20991,8 +21059,7 @@ noipk:
 	isuniq = *rowp[i * ncols + uniquec] != '0';
 	if (isuniq || itype == SQL_INDEX_ALL) {
 	    ret = SQLITE_ERROR;
-	    sql = sqlite3_mprintf("PRAGMA index_info(%Q)",
-				  rowp[i * ncols + namec]);
+            sql = key_pragma(d, "index_info", rowp[i * ncols + namec], catalog);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -21029,8 +21096,7 @@ nodata:
 	char **rowpp = 0;
 	int nrows2, ncols2;
 
-	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
-            "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
+        sql = key_pragma(d, "table_info", tname, catalog);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -21064,10 +21130,10 @@ nodata:
 	    }
 	    roffs = s->ncols;
 #if defined(_WIN32) || defined(_WIN64)
-	    s->rows[roffs + 0] = xstrdup(d->xcelqrx ? "main" : "");
+	    s->rows[roffs + 0] = xstrdup(catalog ? catalog : d->xcelqrx ? "main" : "");
 	    s->rows[roffs + 1] = xstrdup("");
 #else
-	    s->rows[roffs + 0] = xstrdup("");
+	    s->rows[roffs + 0] = xstrdup(catalog ? catalog : "");
 	    s->rows[roffs + 1] = xstrdup("");
 #endif
 	    s->rows[roffs + 2] = xstrdup(tname);
@@ -21088,9 +21154,8 @@ nodata2:
 	if (*rowp[i * ncols + uniquec] != '0' || itype == SQL_INDEX_ALL) {
 
 	    ret = SQLITE_ERROR;
-	    sql = sqlite3_mprintf(d->version >= verinfo(3,9,0) ?
-                "PRAGMA index_xinfo(%Q)" : "PRAGMA index_info(%Q)",
-				  rowp[i * ncols + namec]);
+            sql = key_pragma(d, d->version >= verinfo(3,9,0) ? "index_xinfo" : "index_info",
+                             rowp[i * ncols + namec], catalog);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -21121,7 +21186,7 @@ nodata2:
                     }
                     roffs = (++offs + addipk) * s->ncols;
                     sprintf(buf, "%d", atoi(field[seq]) + 1);
-                    s->rows[roffs + 0] = xstrdup("");
+                    s->rows[roffs + 0] = xstrdup(catalog ? catalog : "");
                     s->rows[roffs + 1] = xstrdup("");
                     s->rows[roffs + 2] = xstrdup(tname);
                     s->rows[roffs + 3] = xstrdup(unique ? "0" : "1");
@@ -21168,7 +21233,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     SQLRETURN sret;
     STMT *s;
     int asize;
-    char *tname;
+    char *tname, *catalog;
 
     sret = mkresultset(stmt, statSpec2, array_size(statSpec2),
 		       statSpec3, array_size(statSpec3), &asize);
@@ -21183,8 +21248,12 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = statistics_rows(s, tname, itype);
-    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, NULL);
+    sret = key_catalog(s, cat, catLen, &catalog);
+    if (sret == SQL_SUCCESS) {
+        sret = statistics_rows(s, tname, itype, catalog);
+        if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, catalog);
+    } else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
+    xfree(catalog);
     xfree(tname);
     return sret;
 }

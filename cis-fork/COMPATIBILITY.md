@@ -2240,3 +2240,15 @@ fields use its actual spelling. Conflicting or unknown aliases yield no
 rows. Empty filters retain unqualified lookup. Windows Standard mode
 continues to ignore catalogs. Native non-Windows builds accept explicit
 aliases directly. Explicit lookup requires SQLite 3.16 or later.
+
+Windows x64 acceptance 20261217T124703Z (bd07c47) passed 42 recovery
+scenarios, 17010 metadata rows and 1008 explicit FK catalog checks.
+
+### Alpha.192 — explicit key and index catalogs
+
+SQLPrimaryKeys, SQLStatistics and SQLSpecialColumns honor explicit
+catalogs when Windows main catalog reporting is enabled. Standard mode
+still ignores catalog arguments. Empty names preserve legacy lookup.
+Unknown and detached catalogs return no rows. Explicit lookup requires
+SQLite 3.16+ for keys and indexes and 3.37+ for best-row identifiers.
+Tests use two attached databases with identical table and index names.
