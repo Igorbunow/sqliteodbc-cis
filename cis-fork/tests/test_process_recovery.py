@@ -575,7 +575,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         with api.handle(3, h) as st:
             api.exec(st, sql, mode)
 
-    execute('CREATE TABLE MetaParent(id INTEGER PRIMARY KEY, j INTEGER, UNIQUE(id,j))')
+    execute('CREATE TABLE MetaParent(id INTEGER CONSTRAINT [pk original] PRIMARY KEY, j INTEGER, UNIQUE(id,j))')
     execute('CREATE TABLE MetaChild('
             'a INTEGER CONSTRAINT [fk a] REFERENCES MetaParent(id) ON UPDATE CASCADE ON DELETE RESTRICT,'
             'b INTEGER CONSTRAINT /* gap */ "fk""b" REFERENCES MetaParent(id) ON UPDATE SET NULL ON DELETE SET DEFAULT '
@@ -616,6 +616,22 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 rows.append(fields)
         return rows
 
+    primary = getattr(C.WinDLL('odbc32.dll'), 'SQLPrimaryKeys' + mode)
+    primary.argtypes, primary.restype = [P] + [P, S]*3, S
+
+    def verify_primary(handle, case, table, key_columns, pk_name):
+        with api.handle(3, handle) as st:
+            api.ok(primary(st, None, 0, None, 0, textbuf(table, mode), -3),
+                   3, st, 'SQLPrimaryKeys')
+            for seq, column in enumerate(key_columns, 1):
+                api.ok(api.fetch(st), 3, st, case)
+                for col, expected in ((4, column), (5, str(seq)), (6, pk_name)):
+                    buf, size = C.create_string_buffer(64), L()
+                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, case)
+                    actual = buf.value.decode('ascii') if size.value >= 0 else None
+                    require(actual == expected, f'{case} PK col {col}: {actual!r} expected {expected!r}')
+            api.ok(api.fetch(st), 3, st, case, (100,))
+
     def verify(handle, phase, renamed, expected=original_rules, targets=None):
         case = f'{label}/{phase}'
         parent = 'Parent renamed' if renamed else 'MetaParent'
@@ -625,10 +641,19 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         if expected is original_rules:
             names = {'a': 'fk a', 'b': 'fk"b', 'c': 'fk`c', 'e': 'plain', 'f': 'REFERENCES',
                      'child part' if renamed else 'g': 'REFERENCES'}
+        if targets is None:
+            pk_name, columns = 'pk original', ['id']
+            # The two-column UNIQUE reference must not inherit the PK name.
+            pk_names = dict.fromkeys('abcde', pk_name)
+        else:
+            pk_name = 'pk before' if targets is before else 'pk after'
+            columns = [targets[key][0] for key in ('x', 'y')]
+            pk_names = dict.fromkeys(expected, pk_name)
+        verify_primary(handle, case, parent, columns, pk_name)
         for side, pk, fk in (('child', None, child), ('parent', parent, None),
                              ('both', parent, child)):
             seen = set()
-            for fields in catalog_rows(handle, pk, fk, names):
+            for fields in catalog_rows(handle, pk, fk, names, pk_names):
                 key = 'g' if renamed and fields[3] == 'child part' else fields[3]
                 require(key in expected and key not in seen, f'{case} {side} {fields}')
                 seen.add(key)
@@ -643,6 +668,8 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 if fields[7] != timing:
                     note('MISMATCH DEFERRABILITY', case, side, key, fields[7], timing)
             require(seen == set(expected), f'{case} {side} missing FK')
+
+        note('Key DDL verified', case, parent, pk_name)
 
     verify(h, 'original', False)
     for completion, phase in ((1, 'rollback'), (0, 'commit')):
@@ -687,7 +714,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
     execute('DROP TABLE "Parent renamed"')
 
     # Only the implicit reference should follow a reordered primary key.
-    execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, PRIMARY KEY(j,id)) WITHOUT ROWID')
+    execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, CONSTRAINT [pk before] PRIMARY KEY(j,id)) WITHOUT ROWID')
     execute('CREATE TABLE MetaChild(x INTEGER, y INTEGER, u INTEGER, v INTEGER, '
             'FOREIGN KEY(x,y) REFERENCES MetaParent ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED, '
             'FOREIGN KEY(u,v) REFERENCES MetaParent(id,j) ON DELETE SET NULL NOT DEFERRABLE)')
@@ -700,7 +727,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         api.ok(api.setattr(h, 102, P(0), 0), 2, h, phase)
         try:
             execute('DROP TABLE MetaParent')
-            execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, PRIMARY KEY(id,j)) WITHOUT ROWID')
+            execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, CONSTRAINT [pk after] PRIMARY KEY(id,j)) WITHOUT ROWID')
             verify(h, phase + '-pending', False, composite, after)
             verify(observer, phase + '-isolated', False, composite, before)
             api.ok(api.endtran(2, h, completion), 2, h, phase)
@@ -747,8 +774,6 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         declarations.reverse()
     execute('DROP TABLE OtherParent')
     execute('DROP TABLE MetaParent')
-    primary = getattr(C.WinDLL('odbc32.dll'), 'SQLPrimaryKeys' + mode)
-    primary.argtypes, primary.restype = [P] + [P, S]*3, S
     for kind, definition, key_columns, pk_name in (
         ('inline', '(a INTEGER CONSTRAINT [pk a] PRIMARY KEY, b TEXT UNIQUE)', ['a'], 'pk a'),
         ('composite', '(a INTEGER, b TEXT UNIQUE, CONSTRAINT "pk""pair" PRIMARY KEY(b,a)) WITHOUT ROWID',
@@ -764,17 +789,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 f'FOREIGN KEY({explicit}) REFERENCES NamedParent({target}))')
         for source, handle in (('writer', h), ('observer', observer)):
             case = f'{label}/{kind}/{source}'
-            with api.handle(3, handle) as st:
-                api.ok(primary(st, None, 0, None, 0, textbuf('NamedParent', mode), -3),
-                       3, st, 'SQLPrimaryKeys')
-                for seq, column in enumerate(key_columns, 1):
-                    api.ok(api.fetch(st), 3, st, case)
-                    for col, expected in ((4, column), (5, str(seq)), (6, pk_name)):
-                        buf, size = C.create_string_buffer(64), L()
-                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, case)
-                        actual = buf.value.decode('ascii') if size.value >= 0 else None
-                        require(actual == expected, f'{case} PK col {col}: {actual!r} expected {expected!r}')
-                api.ok(api.fetch(st), 3, st, case, (100,))
+            verify_primary(handle, case, 'NamedParent', key_columns, pk_name)
             for pk, fk in ((None, 'NamedChild'), ('NamedParent', None), ('NamedParent', 'NamedChild')):
                 fields = explicit.split(',') + columns.split(',')
                 rows = catalog_rows(handle, pk, fk, pk_names=dict.fromkeys(fields, pk_name))
@@ -1376,7 +1391,8 @@ if __name__ == '__main__':
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
-                  'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set()}
+                  'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
+                  'Key DDL verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1386,7 +1402,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite PK NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite PK DDL', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1400,10 +1416,12 @@ if __name__ == '__main__':
                     target = 168
                 if name == "Primary verified":
                     target = 756
+                if name == 'Key DDL verified':
+                    target = 1176
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS PK NAMES 756')
+            note('PASS PK DDL 1176')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

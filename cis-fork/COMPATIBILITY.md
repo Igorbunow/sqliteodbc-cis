@@ -2095,3 +2095,8 @@ checks the full parent key column set, allowing reordered columns.
 A separate UNIQUE target, an unnamed primary key or missing declaration
 returns NULL. SQLPrimaryKeys uses table-valued table_info on SQLite
 3.16 and newer to refresh metadata across connections.
+
+Windows x64 acceptance 20261217T093407Z (0e7ba9d) passed 42 recovery
+scenarios, 17010 metadata rows and 756 primary key checks. Both APIs
+reported declared primary key names and left separate UNIQUE targets
+unnamed. Installer, installed DLL and test hashes matched.
