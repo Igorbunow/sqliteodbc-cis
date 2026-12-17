@@ -2037,3 +2037,16 @@ If DDL is unavailable or group counts disagree, the legacy value 7
 is retained. This is declaration metadata, not a change to enforcement.
 The expanded regression checks 882 rows, including mixed declarations,
 explicit NOT DEFERRABLE and DEFERRABLE without an initial mode.
+
+Windows x64 acceptance 20261217T044556Z (d066430) confirmed zero
+timing mismatches in 882 rows and passed 42 recovery cases. Installer,
+installed DLL and script hashes matched.
+
+### Alpha.177 Foreign key metadata across connections
+
+A child lookup on a second connection could return no keys after
+another connection created or renamed a table until a schema read.
+SQLForeignKeys now uses the table-valued foreign_key_list in a SELECT
+on SQLite 3.16 and newer. Older runtimes retain the bare PRAGMA path.
+The regression checks both connections before and after committing
+and rolling back table and composite key column renames.

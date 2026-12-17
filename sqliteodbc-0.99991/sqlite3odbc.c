@@ -11509,7 +11509,11 @@ drvforeignkeys(SQLHSTMT stmt,
 	int plen;
 
 	ret = SQLITE_ERROR;
-	sql = sqlite3_mprintf("PRAGMA foreign_key_list(%Q)", fname);
+	/* A bare PRAGMA can read a stale schema after DDL on another
+	 * connection. The SELECT checks the schema cookie at execution. */
+	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
+	    "SELECT * FROM pragma_foreign_key_list(%Q)" :
+	    "PRAGMA foreign_key_list(%Q)", fname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,

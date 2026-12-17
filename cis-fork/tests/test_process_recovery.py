@@ -566,7 +566,7 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
-def check_fk_catalog(api, h, mode, note, label):
+def check_fk_catalog(api, h, observer, mode, note, label):
     """Compare declared actions and timing on mixed single and composite keys."""
     foreign = getattr(C.WinDLL('odbc32.dll'), 'SQLForeignKeys' + mode)
     foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
@@ -590,36 +590,61 @@ def check_fk_catalog(api, h, mode, note, label):
     expected = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6'),
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
-    for side, pk, fk in (('child', None, 'MetaChild'), ('parent', 'MetaParent', None),
-                         ('both', 'MetaParent', 'MetaChild')):
-        with api.handle(3, h) as st:
-            api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
-                           -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
-                           -3 if fk else 0), 3, st, 'SQLForeignKeys')
-            seen = set()
-            while True:
-                rc = api.fetch(st)
-                if rc == 100:
-                    break
-                api.ok(rc, 3, st, 'Fetch FK metadata')
-                fields = []
-                for col in (3, 4, 7, 8, 9, 10, 11, 14):
-                    buf, size = C.create_string_buffer(64), L()
-                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
-                    fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
-                key = fields[3]
-                require(key in expected and key not in seen, f'{label} {side} {fields}')
-                seen.add(key)
-                update, delete, timing = expected[key]
-                column, seq = ('j', '2') if key == 'g' else ('id', '1')
-                require(fields[:7] == ['MetaParent', column, 'MetaChild', key, seq, update, delete],
-                        f'{label} {side} {fields}')
-                note('FK rules verified', label, side, key, 'timing', fields[7], 'expected', timing)
-                if fields[7] != timing:
-                    note('MISMATCH DEFERRABILITY', label, side, key, fields[7], timing)
-            require(seen == set(expected), f'{label} {side} missing FK')
-    execute('DROP TABLE MetaChild')
-    execute('DROP TABLE MetaParent')
+
+    def verify(handle, phase, renamed):
+        case = f'{label}/{phase}'
+        parent = 'Parent renamed' if renamed else 'MetaParent'
+        child = 'Child renamed' if renamed else 'MetaChild'
+        part = 'parent part' if renamed else 'j'
+        for side, pk, fk in (('child', None, child), ('parent', parent, None),
+                             ('both', parent, child)):
+            with api.handle(3, handle) as st:
+                api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
+                               -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
+                               -3 if fk else 0), 3, st, 'SQLForeignKeys')
+                seen = set()
+                while True:
+                    rc = api.fetch(st)
+                    if rc == 100:
+                        break
+                    api.ok(rc, 3, st, 'Fetch FK metadata')
+                    fields = []
+                    for col in (3, 4, 7, 8, 9, 10, 11, 14):
+                        buf, size = C.create_string_buffer(64), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
+                        fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
+                    key = 'g' if renamed and fields[3] == 'child part' else fields[3]
+                    require(key in expected and key not in seen, f'{case} {side} {fields}')
+                    seen.add(key)
+                    update, delete, timing = expected[key]
+                    column, seq = (part, '2') if key == 'g' else ('id', '1')
+                    field = 'child part' if renamed and key == 'g' else key
+                    require(fields[:7] == [parent, column, child, field, seq, update, delete],
+                            f'{case} {side} {fields}')
+                    note('FK rules verified', case, side, key, 'timing', fields[7], 'expected', timing)
+                    if fields[7] != timing:
+                        note('MISMATCH DEFERRABILITY', case, side, key, fields[7], timing)
+                require(seen == set(expected), f'{case} {side} missing FK')
+
+    verify(h, 'original', False)
+    for completion, phase in ((1, 'rollback'), (0, 'commit')):
+        api.ok(api.setattr(h, 102, P(0), 0), 2, h, phase)
+        try:
+            execute('ALTER TABLE MetaParent RENAME COLUMN j TO "parent part"')
+            execute('ALTER TABLE MetaChild RENAME COLUMN g TO "child part"')
+            execute('ALTER TABLE MetaParent RENAME TO "Parent renamed"')
+            execute('ALTER TABLE MetaChild RENAME TO "Child renamed"')
+            verify(h, phase + '-pending', True)
+            verify(observer, phase + '-isolated', False)
+            api.ok(api.endtran(2, h, completion), 2, h, phase)
+        except Exception:
+            api.endtran(2, h, 1)
+            raise
+        api.ok(api.setattr(h, 102, P(1), 0), 2, h, phase)
+        verify(h, phase + '-writer', completion == 0)
+        verify(observer, phase + '-observer', completion == 0)
+    execute('DROP TABLE "Child renamed"')
+    execute('DROP TABLE "Parent renamed"')
 
 
 def check_reference_actions(api, writer, peer, mode, note, label):
@@ -1077,7 +1102,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                     check_reader_upgrade(api, peer, h, journal, mode, note, label)
                     check_cascade(api, peer, h, mode, note, label)
                     check_reference_actions(api, peer, h, mode, note, label)
-                    check_fk_catalog(api, peer, mode, note, label)
+                    check_fk_catalog(api, peer, h, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -1165,16 +1190,16 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK CATALOG', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK RENAME', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == 'FK rules verified':
-                    target = 882
+                    target = 7938
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 882')
+            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 7938')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK CATALOG 882')
+            note('PASS FK RENAME 7938')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
