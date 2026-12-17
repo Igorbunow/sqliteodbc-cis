@@ -13708,6 +13708,10 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*uval = s->noscan;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
+    case SQL_ATTR_SIMULATE_CURSOR:
+        *uval = SQL_SC_NON_UNIQUE;
+        *buflen = sizeof(SQLULEN);
+        return SQL_SUCCESS;
     case SQL_ATTR_KEYSET_SIZE:
         *uval = 0;
         *buflen = sizeof(SQLULEN);
@@ -14033,6 +14037,15 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
         break;
     }
     switch (attr) {
+    case SQL_ATTR_ROW_NUMBER:
+    case SQL_ATTR_IMP_ROW_DESC:
+    case SQL_ATTR_IMP_PARAM_DESC:
+        setstat(s, -1, "read-only statement attribute", *s->ov3 ? "HY092" : "S1092");
+        return SQL_ERROR;
+    case SQL_ATTR_SIMULATE_CURSOR:
+        if ((SQLULEN) val > SQL_SC_UNIQUE) goto invalid_cursor_option;
+        if (val) goto e01s02;
+        return SQL_SUCCESS;
     case SQL_ATTR_APP_ROW_DESC:
     case SQL_ATTR_APP_PARAM_DESC:
         return desc_attach(s,attr - SQL_ATTR_APP_ROW_DESC,val);
@@ -14275,6 +14288,9 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
         if (param) memcpy(param, &bookmark, sizeof(bookmark));
         return SQL_SUCCESS;
     }
+    case SQL_SIMULATE_CURSOR:
+        *ret = SQL_SC_NON_UNIQUE;
+        return SQL_SUCCESS;
     case SQL_KEYSET_SIZE:
         *(SQLULEN *)param = 0;
         return SQL_SUCCESS;
@@ -14376,6 +14392,8 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
     switch (opt) {
     case SQL_NOSCAN:
 	return drvsetstmtnoscan(s, value);
+    case SQL_SIMULATE_CURSOR:
+    case SQL_ROW_NUMBER:
     case SQL_KEYSET_SIZE:
     case SQL_CURSOR_TYPE:
     case SQL_ASYNC_ENABLE:
@@ -17340,6 +17358,13 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_SIMULATE_CURSOR:
+        if ((SQLULEN) val > SQL_SC_UNIQUE) goto invalid_default;
+        if (val) goto adjusted_default;
+        return SQL_SUCCESS;
+    case SQL_ATTR_KEYSET_SIZE:
+        if (val) goto adjusted_default;
+        return SQL_SUCCESS;
     case SQL_ATTR_ASYNC_ENABLE:
         if (val == (SQLPOINTER) SQL_ASYNC_ENABLE_OFF) return SQL_SUCCESS;
         if (val == (SQLPOINTER) SQL_ASYNC_ENABLE_ON) goto adjusted_default;
@@ -17446,6 +17471,19 @@ invalid_default:
         break;
 #endif
     default:
+        setstatd(d, -1, "invalid or read-only connection attribute %d",
+                 *d->ov3 ? "HY092" : "S1092", (int) attr);
+        return SQL_ERROR;
+    case SQL_ATTR_LOGIN_TIMEOUT:
+    case SQL_ATTR_ODBC_CURSORS:
+    case SQL_ATTR_PACKET_SIZE:
+    case SQL_ATTR_TXN_ISOLATION:
+    case SQL_ATTR_TRACEFILE:
+    case SQL_ATTR_TRANSLATE_LIB:
+    case SQL_ATTR_CURRENT_CATALOG:
+    case SQL_ATTR_TRACE:
+    case SQL_ATTR_QUIET_MODE:
+    case SQL_ATTR_TRANSLATE_OPTION:
 adjusted_default:
 	setstatd(d, -1, "option value changed", "01S02");
 	return SQL_SUCCESS_WITH_INFO;
@@ -17656,35 +17694,7 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 static SQLRETURN
 drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
 {
-    DBC *d;
-
-    if (dbc == SQL_NULL_HDBC) {
-	return SQL_INVALID_HANDLE;
-    }
-    d = (DBC *) dbc;
-    switch (opt) {
-    case SQL_AUTOCOMMIT:
-    case SQL_ASYNC_ENABLE:
-    case SQL_QUERY_TIMEOUT:
-    case SQL_CURSOR_TYPE:
-    case SQL_CONCURRENCY:
-    case SQL_USE_BOOKMARKS:
-    case SQL_ROWSET_SIZE:
-    case SQL_BIND_TYPE:
-    case SQL_ATTR_PARAM_BIND_TYPE:
-    case SQL_MAX_ROWS:
-    case SQL_MAX_LENGTH:
-    case SQL_RETRIEVE_DATA:
-        return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, 0);
-    case SQL_NOSCAN:
-	return drvsetdbcnoscan(d, value);
-    case SQL_ACCESS_MODE:
-        return drvsetaccess(d, value);
-    default:
-	setstatd(d, -1, "option value changed", "01S02");
-	return SQL_SUCCESS_WITH_INFO;
-    }
-    return SQL_SUCCESS;
+    return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, 0);
 }
 
 #ifndef WINTERFACE

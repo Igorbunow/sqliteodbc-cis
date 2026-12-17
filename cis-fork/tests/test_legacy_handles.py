@@ -75,6 +75,35 @@ def exercise(lib, driver, version, log):
                     out = C.c_size_t()
                     ok(get, handle, code, C.byref(out), C.sizeof(out), None)
                     require(out.value == expected, f'{code} changed to {out.value}')
+            bad_attr = 'HY092' if version == 3 else 'S1092'
+            for h, kind, name in ((db, 2, 'Connect'), (st, 3, 'Stmt')):
+                setter = fn('SQLSet' + name + 'AttrW', P, I, P, I)
+                getter = fn('SQLGet' + name + 'AttrW', P, I, P, I, P)
+                legacy_set = fn('SQLSet' + name + 'OptionW', P, U, C.c_size_t)
+                legacy_get = fn('SQLGet' + name + 'OptionW', P, U, P)
+                for code in ((1209, 9999) if kind == 2 else (14, 10012, 10013)):
+                    require(setter(h, code, None, 0) == -1, f'Unexpected write {code}')
+                    diagnostic(kind, h, bad_attr)
+                if kind == 2:
+                    require(legacy_set(h, 9999, 0) == -1, 'Unknown connection option')
+                    diagnostic(kind, h, bad_attr)
+                for mode, rc, state in ((0, 0, None), (1, 1, '01S02'),
+                                        (2, 1, '01S02'), (9, -1, invalid)):
+                    for old in (False, True):
+                        result = legacy_set(h, 10, mode) if old else setter(h, 10, P(mode), 0)
+                        require(result == rc, f'{name} simulate {mode} legacy={old} rc={result}')
+                        if state:
+                            diagnostic(kind, h, state)
+                        out = C.c_size_t(99)
+                        ok(getter, h, 10, C.byref(out), C.sizeof(out), None)
+                        require(out.value == 0, 'Simulation readback')
+                        out.value = 99
+                        ok(legacy_get, h, 10, C.byref(out))
+                        require(out.value == 0, 'Legacy simulation readback')
+            ok(execute, st, wide('SELECT 1'), -3)
+            require(setter(st, 10, None, 0) == -1, 'Open cursor change')
+            diagnostic(3, st, '24000')
+            log('PASS simulation and read-only attributes', version)
         finally:
             ok(free_st, st, 1)
         log('PASS options', version, 'manual', manual)

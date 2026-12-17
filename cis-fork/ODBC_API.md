@@ -153,3 +153,15 @@ records its own CLI year separately.
   Review this alongside read-only descriptors and SQL_ATTR_ROW_NUMBER.
 * Windows alpha.221 inventory confirmed five additional numeric responses.
   The manager also rejected SQL_XOPEN_CLI_YEAR on this host.
+
+## Attribute review — alpha.223
+
+Windows alpha.222 passed direct and manager handle tests for ODBC 2 and 3.
+The direct test now covers SQL_ATTR_SIMULATE_CURSOR on statements and
+connection defaults through both attribute and option calls. The only
+effective mode remains SQL_SC_NON_UNIQUE. TRY_UNIQUE and UNIQUE receive
+01S02. This does not relax existing key checks for positioned writes.
+An open cursor prevents changes (24000). Unknown connection setters and
+writes to CONNECTION_DEAD, ROW_NUMBER, IRD and IPD return HY092 (S1092
+in ODBC 2). Review fixed connection defaults separately, including login
+timeout and transaction isolation.
