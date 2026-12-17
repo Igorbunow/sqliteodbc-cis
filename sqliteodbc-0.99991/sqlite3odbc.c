@@ -9959,6 +9959,87 @@ missing:
 }
 static SQLRETURN catalog_name_widths(STMT *);
 
+/* Ask SQLite to compile each operation. Never step a write statement. */
+static int
+view_write(sqlite3 *db, const char *schema, const char *view, const char *op)
+{
+    sqlite3_stmt *stmt = NULL;
+    char *sql;
+    int rc;
+
+    if (!strcmp(op, "INSERT")) {
+        sql = sqlite3_mprintf("INSERT INTO %Q.%Q DEFAULT VALUES", schema, view);
+    } else if (!strcmp(op, "DELETE")) {
+        sql = sqlite3_mprintf("DELETE FROM %Q.%Q", schema, view);
+    } else if (!strcmp(op, "UPDATE")) {
+        int first = 1;
+        char *cols = sqlite3_mprintf("PRAGMA %Q.table_info(%Q)", schema, view);
+        if (!cols) return SQLITE_NOMEM;
+        rc = sqlite3_prepare(db, cols, -1, &stmt, NULL);
+        sqlite3_free(cols);
+        if (rc != SQLITE_OK) return rc;
+        /* Include every column so UPDATE OF triggers can match. */
+        sql = sqlite3_mprintf("UPDATE %Q.%Q SET ", schema, view);
+        while (sql && (rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            const char *name = (const char *) sqlite3_column_text(stmt, 1);
+            if (!name) {
+                sqlite3_free(sql);
+                sql = NULL;
+                break;
+            }
+            sql = sqlite3_mprintf("%z%s\"%w\"=NULL", sql,
+                                  first ? "" : ",", name);
+            first = 0;
+        }
+        sqlite3_finalize(stmt);
+        stmt = NULL;
+        if (sql && rc != SQLITE_DONE) {
+            sqlite3_free(sql);
+            return rc;
+        }
+    } else {
+        return SQLITE_ERROR; /* Views cannot be foreign key parents. */
+    }
+    if (!sql) return SQLITE_NOMEM;
+    rc = sqlite3_prepare(db, sql, -1, &stmt, NULL);
+    sqlite3_free(sql);
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
+static SQLRETURN
+filter_view_privileges(STMT *s, sqlite3 *db)
+{
+    int i, kept = 0, j;
+
+    for (i = 1; i <= s->nrows; ++i) {
+        char **row = s->rows + i * s->ncols;
+        int view = !strcmp(row[3], "view");
+
+        /* Restore the empty GRANTOR after consuming the object type. */
+        row[3][0] = 0;
+        if (view && strcmp(row[5], "SELECT")) {
+            int rc = view_write(db, row[0] ? row[0] : "main", row[2], row[5]);
+            if (rc == SQLITE_NOMEM) {
+                freeresult(s, 0);
+                return nomem(s);
+            }
+            if (rc != SQLITE_OK) continue;
+        }
+        /* Keep all allocations reachable by sqlite3_free_table. */
+        if (++kept != i) {
+            char **dst = s->rows + kept * s->ncols;
+            for (j = 0; j < s->ncols; ++j) {
+                char *tmp = dst[j];
+                dst[j] = row[j];
+                row[j] = tmp;
+            }
+        }
+    }
+    s->nrows = kept;
+    return SQL_SUCCESS;
+}
+
 /**
  * Retrieve privileges on tables and/or views.
  * @param stmt statement handle
@@ -10034,7 +10115,7 @@ drvtableprivileges(SQLHSTMT stmt,
     }
     sql = sqlite3_mprintf(
         "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
-        " '' AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
+        " type AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
         " FROM %Q.sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
         " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
         " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
@@ -10061,7 +10142,9 @@ drvtableprivileges(SQLHSTMT stmt,
 	    freeresult(s, 0);
 	    s->nrows = 0;
 	} else {
-	    s->rowfree = sqlite3_free_table;
+            s->rowfree = sqlite3_free_table;
+            ret = filter_view_privileges(s, d->sqlite);
+            if (ret != SQL_SUCCESS) return ret;
 	}
     } else {
 	s->nrows = 0;

@@ -1204,7 +1204,10 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                         suffixes = [(v,) for v in ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')]
                     api.ok(rc, 3, st, detail)
                     for name in names:
-                        for suffix in suffixes:
+                        expected_rows = suffixes
+                        if kind == "rights" and name == "MetaMiddle":
+                            expected_rows = [("SELECT",)]
+                        for suffix in expected_rows:
                             api.ok(api.fetch(st), 3, st, detail)
                             for col, value in zip(fields, (name,) + suffix):
                                 buf, size = C.create_string_buffer(128), L()
@@ -1214,6 +1217,50 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                                         f'{detail} col={col} expected={value} got={buf.raw[:24]!r}')
                     api.ok(api.fetch(st), 3, st, detail, (100,))
                     note('Metadata order verified', label, kind + '-' + case, explicit)
+    execute('CREATE TABLE ViewAudit(op TEXT)')
+    execute("INSERT INTO MetaZulu VALUES(1, 'seed')")
+    for stage, ddl, expected in (
+            ('plain', None, ['SELECT']),
+            ('update', 'CREATE TRIGGER vu INSTEAD OF UPDATE OF a ON MetaMiddle',
+             ['SELECT', 'UPDATE']),
+            ('insert', 'CREATE TRIGGER vi INSTEAD OF INSERT ON MetaMiddle',
+             ['INSERT', 'SELECT', 'UPDATE']),
+            ('delete', 'CREATE TEMP TRIGGER vd INSTEAD OF DELETE ON main.MetaMiddle',
+             ['DELETE', 'INSERT', 'SELECT', 'UPDATE']),
+            ('blocked', 'PRAGMA query_only=ON', ['SELECT']),
+            ('restored', 'PRAGMA query_only=OFF', ['DELETE', 'INSERT', 'SELECT', 'UPDATE']),
+            ('removed', 'DROP TRIGGER vu', ['DELETE', 'INSERT', 'SELECT']),
+            ('last', 'DROP TRIGGER vi', ['DELETE', 'SELECT'])):
+        if ddl:
+            if ddl.startswith('CREATE'):
+                ddl += f" BEGIN INSERT INTO ViewAudit VALUES('{stage}'); END"
+            execute(ddl)
+        for pattern in ('MetaMiddle', 'MetaMid%'):
+            detail = f'{label} view {stage} {pattern}'
+            with api.handle(3, writer) as st:
+                rc = privileges(st, argument('main'), -3, argument(''), 0, argument(pattern), -3)
+                api.ok(rc, 3, st, detail)
+                for right in expected:
+                    api.ok(api.fetch(st), 3, st, detail)
+                    buf, size = C.create_string_buffer(64), L()
+                    api.ok(api.get(st, 6, 1, buf, len(buf), C.byref(size)), 3, st, detail)
+                    require(buf.value == right.encode(), f'{detail} expected={right} got={buf.value}')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+                note('View rights verified', label, stage, pattern)
+    with api.handle(3, writer) as st:
+        api.ok(api.direct[mode](st, argument('SELECT op FROM ViewAudit'), -3), 3, st, 'Audit')
+        api.ok(api.fetch(st), 3, st, 'Metadata executed a trigger', (100,))
+    # INSTEAD OF trigger writes are excluded from the direct change count.
+    with api.handle(3, writer) as st:
+        api.ok(api.direct[mode](st, argument("DELETE FROM MetaMiddle"), -3),
+               3, st, "Run DELETE trigger", (0, 100))
+    with api.handle(3, writer) as st:
+        api.ok(api.direct[mode](st, argument("SELECT op FROM ViewAudit WHERE op='delete'"), -3),
+               3, st, "Audit control")
+        api.ok(api.fetch(st), 3, st, "Missing DELETE trigger effect")
+        api.ok(api.fetch(st), 3, st, "Duplicate DELETE trigger effect", (100,))
+    execute('DROP TRIGGER vd')
+    execute('DROP TABLE ViewAudit')
     execute('DROP VIEW MetaMiddle')
     execute('DROP TABLE MetaAlpha')
     execute('DROP TABLE MetaZulu')
@@ -2101,6 +2148,7 @@ if __name__ == '__main__':
                   "Metadata order verified": set(),
                   "Access privileges verified": set(),
                   "Query only verified": set(),
+                  "View rights verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2115,10 +2163,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite QUERY ONLY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite VIEW RIGHTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "View rights verified":
+                    target = 672
                 if name == "Query only verified":
                     target = 1344
                 if name in ("Table types verified", "Table order verified", "Metadata order verified", "Access privileges verified"):
@@ -2150,7 +2200,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS QUERY ONLY 1344')
+            note('PASS VIEW RIGHTS 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

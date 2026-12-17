@@ -2329,3 +2329,15 @@ that would otherwise report write privileges. ON reports SELECT alone
 for main, TEMP and attached files. OFF restores the previous synthetic
 rights subject to each database's open mode. This does not change access
 enforcement or infer whether individual views support writes.
+
+Windows x64 acceptance 20261217T142518Z (0fc5aaf) passed 42 recovery
+scenarios, 17010 metadata rows and 1344 query_only checks.
+
+### Alpha.200 — view privileges
+
+SQLTablePrivileges reports SELECT for views and tests INSERT, UPDATE and
+DELETE by preparing SQLite statements without executing them. UPDATE
+covers all columns so a column-specific INSTEAD OF trigger can qualify.
+These are synthetic capabilities. Preparation cannot guarantee that a
+particular row or column will be accepted at execution time. Read-only
+and query_only restrictions take precedence. Views omit REFERENCES.
