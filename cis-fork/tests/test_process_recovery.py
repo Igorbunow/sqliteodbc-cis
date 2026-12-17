@@ -566,6 +566,54 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_fk_catalog(api, h, mode, note, label):
+    """Compare declared actions and timing on three keys in one table."""
+    foreign = getattr(C.WinDLL('odbc32.dll'), 'SQLForeignKeys' + mode)
+    foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
+
+    def execute(sql):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    execute('CREATE TABLE MetaParent(id INTEGER PRIMARY KEY)')
+    execute('CREATE TABLE MetaChild('
+            'a INTEGER REFERENCES MetaParent(id) ON UPDATE CASCADE ON DELETE RESTRICT,'
+            'b INTEGER REFERENCES MetaParent(id) ON UPDATE SET NULL ON DELETE SET DEFAULT '
+            'DEFERRABLE INITIALLY DEFERRED,'
+            'c INTEGER, FOREIGN KEY(c) REFERENCES MetaParent(id) ON UPDATE NO ACTION '
+            'ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE)')
+    expected = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6')}
+    for side, pk, fk in (('child', None, 'MetaChild'), ('parent', 'MetaParent', None),
+                         ('both', 'MetaParent', 'MetaChild')):
+        with api.handle(3, h) as st:
+            api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
+                           -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
+                           -3 if fk else 0), 3, st, 'SQLForeignKeys')
+            seen = set()
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch FK metadata')
+                fields = []
+                for col in (3, 4, 7, 8, 9, 10, 11, 14):
+                    buf, size = C.create_string_buffer(64), L()
+                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
+                    fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
+                key = fields[3]
+                require(key in expected and key not in seen, f'{label} {side} {fields}')
+                seen.add(key)
+                update, delete, timing = expected[key]
+                require(fields[:7] == ['MetaParent', 'id', 'MetaChild', key, '1', update, delete],
+                        f'{label} {side} {fields}')
+                note('FK rules verified', label, side, key, 'timing', fields[7], 'expected', timing)
+                if fields[7] != timing:
+                    note('MISMATCH DEFERRABILITY', label, side, key, fields[7], timing)
+            require(seen == set(expected), f'{label} {side} missing FK')
+    execute('DROP TABLE MetaChild')
+    execute('DROP TABLE MetaParent')
+
+
 def check_reference_actions(api, writer, peer, mode, note, label):
     """Distinguish statement-time rejection from deferred commit failure."""
     def execute(sql):
@@ -1021,6 +1069,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                     check_reader_upgrade(api, peer, h, journal, mode, note, label)
                     check_cascade(api, peer, h, mode, note, label)
                     check_reference_actions(api, peer, h, mode, note, label)
+                    check_fk_catalog(api, peer, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -1098,19 +1147,26 @@ if __name__ == '__main__':
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
-                  'Reference verified': set()}
+                  'Reference verified': set(), 'FK rules verified': set()}
+        mismatches = set()
         def note(*args):
+            if args[0] == 'MISMATCH DEFERRABILITY':
+                mismatches.add(args[1:4])
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite REFERENCE ACTIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK CATALOG', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == 'FK rules verified':
+                    target = 378
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('PASS REFERENCE ACTIONS 11 x 336 + 2 x 168')
+            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 378')
+            require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
+            note('PASS FK CATALOG 378')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

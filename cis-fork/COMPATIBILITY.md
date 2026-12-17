@@ -2011,3 +2011,14 @@ Windows x64 acceptance 20261217T042908Z (1c60a82, tests 4b3867f)
 passed 42 recovery cases and 3696 checks. All 336 deferred cascade
 commit failures reported HY000 with native code 19. Repair, rollback
 and recovery at both savepoints preserved the expected rows.
+
+Windows x64 acceptance 20261217T043246Z (1c60a82, tests bb91a32)
+passed 42 recovery cases and 4032 checks. RESTRICT failed at execution,
+deferred NO ACTION at commit. SET NULL and SET DEFAULT were visible
+to the peer only after commit.
+
+Known alpha.175 metadata defect: SQLForeignKeys column 14 always
+reports SQL_NOT_DEFERRABLE (7). Local ODBC tests on three keys per
+table found 252 mismatches in 378 rows across parent, child and combined
+filters. UPDATE_RULE and DELETE_RULE matched. The new regression test
+fails after collecting all rows if the declared timing differs.
