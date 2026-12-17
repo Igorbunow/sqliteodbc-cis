@@ -1776,3 +1776,17 @@ PKCOLUMN_NAME using the parent primary key order for both imported and
 exported keys. An explicit target, including a UNIQUE column, is kept.
 An unavailable parent or missing key ordinal still yields a null name.
 This change does not alter SQLite foreign key enforcement.
+
+Windows x64 acceptance 20261217T021301Z (3bfa028) passed 360 checks,
+including 72 foreign key checks. The installed DLL hash matched.
+
+### Alpha.171 Index metadata
+
+SQLStatistics orders unique indexes first, then sorts by index name and
+numeric key position. SQLite index_xinfo supplies per-column direction
+and distinguishes key fields from auxiliary row locators. Expression
+keys retain a null column name. An existing primary index suppresses
+the synthetic integer rowid entry. On SQLite versions before 3.9.0
+the index_info fallback leaves unavailable direction values null.
+See [SQLStatistics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlstatistics-function?view=sql-server-ver17)
+and [SQLite index_xinfo](https://sqlite.org/pragma.html#pragma_index_xinfo).

@@ -20515,6 +20515,18 @@ static COL statSpec3[] = {
     { "SYSTEM", "STATISTICS", "FILTER_CONDITION", SCOL_VARCHAR, 255 }
 };
 
+/* TYPE and INDEX_QUALIFIER are constant for the index rows we emit. */
+static int
+statistics_order(const void *a, const void *b)
+{
+    char *const *x = a, *const *y = b;
+    int cmp = strcmp(x[3] ? x[3] : "", y[3] ? y[3] : "");
+
+    if (!cmp) cmp = strcmp(x[5] ? x[5] : "", y[5] ? y[5] : "");
+    if (!cmp) cmp = atoi(x[7] ? x[7] : "0") - atoi(y[7] ? y[7] : "0");
+    return cmp;
+}
+
 /**
  * Internal return statistic information on table indices.
  * @param stmt statement handle
@@ -20631,6 +20643,13 @@ noipk:
     if (namec < 0 || uniquec < 0) {
 	goto nodata;
     }
+    if (addipk) {
+        /* A real primary index takes precedence over the rowid alias. */
+        int origin = findcol(rowp, ncols, "origin");
+        for (i = 1; origin >= 0 && i <= nrows; ++i) {
+            if (!strcmp(rowp[i * ncols + origin], "pk")) addipk = 0;
+        }
+    }
     for (i = 1; i <= nrows; i++) {
 	int nnrows, nncols;
 	char **rowpp;
@@ -20733,10 +20752,10 @@ nodata2:
 	char **rowpp = 0;
 
 	if (*rowp[i * ncols + uniquec] != '0' || itype == SQL_INDEX_ALL) {
-	    int k;
 
 	    ret = SQLITE_ERROR;
-	    sql = sqlite3_mprintf("PRAGMA index_info(%Q)",
+	    sql = sqlite3_mprintf(d->version >= verinfo(3,9,0) ?
+                "PRAGMA index_xinfo(%Q)" : "PRAGMA index_info(%Q)",
 				  rowp[i * ncols + namec]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
@@ -20747,48 +20766,48 @@ nodata2:
 	    if (ret != SQLITE_OK) {
 		continue;
 	    }
-	    for (k = 0; nnrows && k < nncols; k++) {
-		if (strcmp(rowpp[k], "name") == 0) {
-		    int m;
+            {
+                int m, key = findcol(rowpp, nncols, "key");
+                int desc = findcol(rowpp, nncols, "desc");
+                int name = findcol(rowpp, nncols, "name");
+                int seq = findcol(rowpp, nncols, "seqno");
+                int unique = *rowp[i * ncols + uniquec] != '0';
 
-		    for (m = 1; m <= nnrows; m++) {
-			int roffs = (offs + addipk + m) * s->ncols;
-			int isuniq;
+                for (m = 1; m <= nnrows; ++m) {
+                    int roffs;
+                    char buf[32], **field = rowpp + m * nncols;
 
-			isuniq = *rowp[i * ncols + uniquec] != '0';
-			s->rows[roffs + 0] = xstrdup("");
-			s->rows[roffs + 1] = xstrdup("");
-			s->rows[roffs + 2] = xstrdup(tname);
-			if (isuniq) {
-			    s->rows[roffs + 3] = xstrdup(stringify(SQL_FALSE));
-			} else {
-			    s->rows[roffs + 3] = xstrdup(stringify(SQL_TRUE));
-			}
-			s->rows[roffs + 5] = xstrdup(rowp[i * ncols + namec]);
-			s->rows[roffs + 6] =
-			    xstrdup(stringify(SQL_INDEX_OTHER));
-			s->rows[roffs + 8] = xstrdup(rowpp[m * nncols + k]);
-			s->rows[roffs + 9] = xstrdup("A");
-		    }
-		} else if (strcmp(rowpp[k], "seqno") == 0) {
-		    int m;
-
-		    for (m = 1; m <= nnrows; m++) {
-			int roffs = (offs + addipk + m) * s->ncols;
-			int pos = m - 1;
-			char buf[32];
-
-			sscanf(rowpp[m * nncols + k], "%d", &pos);
-			sprintf(buf, "%d", pos + 1);
-			s->rows[roffs + 7] = xstrdup(buf);
-		    }
-		}
-	    }
-	    offs += nnrows;
+                    /* index_xinfo also includes auxiliary row locators. */
+                    if (key >= 0 && *field[key] == '0') continue;
+                    if (offs + addipk >= s->nrows || name < 0 || seq < 0) {
+                        sqlite3_free_table(rowpp);
+                        sqlite3_free_table(rowp);
+                        setstat(s, -1, "schema changed during SQLStatistics", "HY000");
+                        return SQL_ERROR;
+                    }
+                    roffs = (++offs + addipk) * s->ncols;
+                    sprintf(buf, "%d", atoi(field[seq]) + 1);
+                    s->rows[roffs + 0] = xstrdup("");
+                    s->rows[roffs + 1] = xstrdup("");
+                    s->rows[roffs + 2] = xstrdup(tname);
+                    s->rows[roffs + 3] = xstrdup(unique ? "0" : "1");
+                    s->rows[roffs + 5] = xstrdup(rowp[i * ncols + namec]);
+                    s->rows[roffs + 6] = xstrdup(stringify(SQL_INDEX_OTHER));
+                    s->rows[roffs + 7] = xstrdup(buf);
+                    if (field[name]) s->rows[roffs + 8] = xstrdup(field[name]);
+                    if (desc >= 0) {
+                        s->rows[roffs + 9] = xstrdup(*field[desc] == '1' ? "D" : "A");
+                    }
+                }
+            }
 	    sqlite3_free_table(rowpp);
 	}
     }
     sqlite3_free_table(rowp);
+    s->nrows = offs + addipk;
+    if (s->nrows > 1) {
+        qsort(s->rows + asize, s->nrows, asize * sizeof(char *), statistics_order);
+    }
     return SQL_SUCCESS;
 }
 

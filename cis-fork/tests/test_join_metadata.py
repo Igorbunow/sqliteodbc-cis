@@ -237,6 +237,46 @@ def checks(api, h, mode, note, longnames=False):
             with api.handle(3, h) as st:
                 api.exec(st, f'DROP TABLE {table}', mode)
 
+    stats = getattr(dm, 'SQLStatistics' + mode)
+    stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
+    for table, definition, index, direction in (
+        ('IxRow', 'id INTEGER PRIMARY KEY, v TEXT', 'sqlite_autoindex_0', 'A'),
+        ('IxPacked', 'id INTEGER PRIMARY KEY, v TEXT', 'sqlite_autoindex_IxPacked_1', 'A'),
+        ('IxDesc', 'id INTEGER PRIMARY KEY DESC, v TEXT', 'sqlite_autoindex_IxDesc_1', 'D'),
+    ):
+        suffix = ' WITHOUT ROWID' if table == 'IxPacked' else ''
+        for sql in (f'CREATE TABLE {table}({definition}){suffix}',
+                    f'CREATE UNIQUE INDEX zUnique ON {table}(v DESC, id ASC)',
+                    f'CREATE INDEX bMixed ON {table}(id ASC, v DESC)',
+                    f'CREATE INDEX cExpr ON {table}(lower(v) DESC)'):
+            with api.handle(3, h) as st:
+                api.exec(st, sql, mode)
+        for all_indexes in (0, 1):
+            with api.handle(3, h) as st:
+                api.ok(stats(st, None, 0, None, 0, textbuf(table, mode), -3, all_indexes, 0),
+                       3, st, 'SQLStatistics')
+                rows = []
+                while True:
+                    rc = api.fetch(st)
+                    if rc == 100:
+                        break
+                    api.ok(rc, 3, st, 'Fetch index')
+                    row = []
+                    for col in (4, 6, 8, 9, 10):
+                        buf, size = C.create_string_buffer(100), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Index field')
+                        row.append(None if size.value == -1 else buf.value.decode('ascii'))
+                    rows.append(tuple(row))
+                wanted = [('0', index, '1', 'id', direction),
+                          ('0', 'zUnique', '1', 'v', 'D'), ('0', 'zUnique', '2', 'id', 'A')]
+                if all_indexes:
+                    wanted += [('1', 'bMixed', '1', 'id', 'A'), ('1', 'bMixed', '2', 'v', 'D'),
+                               ('1', 'cExpr', '1', None, 'D')]
+                require(rows == wanted, f'Index {table}/{all_indexes}: {rows} expected {wanted}')
+                note('PASS index', table, all_indexes, rows, mode)
+        with api.handle(3, h) as st:
+            api.exec(st, f'DROP TABLE {table}', mode)
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
