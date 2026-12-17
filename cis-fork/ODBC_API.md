@@ -140,3 +140,16 @@ records its own CLI year separately.
 | 1020 | SQLSetStmtAttr | [SQLSetStmtAttrW](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L14188) | 1 | Partial. Synchronous driver, check attribute coverage. | 6 |
 | 1021 | SQLFetchScroll | [SQLFetchScroll](https://github.com/Igorbunow/sqliteodbc-cis/blob/6a5ee7521d75e10370a9d07d301083f569599fa4/sqliteodbc-0.99991/sqlite3odbc.c#L22537) | 1 | Partial. Dynamic and keyset eligibility depends on query shape. | 2 |
 | 1022 | SQLCancelHandle | — | 0 | Outside advertised 3.50. No handle-level async API. | 0 |
+
+## Attribute review — alpha.222
+
+* Environment: test all four implemented attributes for invalid values,
+  readback and diagnostic lifetime. The direct tests isolate manager behavior.
+* Connection: verify autocommit in both states, shared legacy option handling
+  and async substitution. Next review the generic 01S02 fallback for unknown
+  connection attributes and the read-only connection defaults.
+* Statement: verify async via both setters. SQL_ATTR_SIMULATE_CURSOR has an
+  open-cursor guard but no matching statement getter or setter implementation.
+  Review this alongside read-only descriptors and SQL_ATTR_ROW_NUMBER.
+* Windows alpha.221 inventory confirmed five additional numeric responses.
+  The manager also rejected SQL_XOPEN_CLI_YEAR on this host.

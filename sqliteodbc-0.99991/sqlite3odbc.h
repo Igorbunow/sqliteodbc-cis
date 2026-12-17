@@ -98,6 +98,8 @@ typedef struct {
     int ov3;			/**< True for SQL_OV_ODBC3 */
     int pool;			/**< True for SQL_CP_ONE_PER_DRIVER */
     SQLINTEGER cp_match;        /**< Driver Manager connection matching preference */
+    const char *attr_state, *attr_message;
+    int diag_consumed;
 #if defined(_WIN32) || defined(_WIN64)
     CRITICAL_SECTION cs;	/**< For serializing most APIs */
 #endif

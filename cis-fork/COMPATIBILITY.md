@@ -2573,3 +2573,18 @@ four-byte zeros. SQL_ASYNC_MODE remains SQL_AM_NONE. These responses
 do not enable new capabilities or change the advertised ODBC version.
 SQL_XOPEN_CLI_YEAR describes the Driver Manager. The driver leaves it
 unsupported on direct calls. See the [Microsoft SQLGetInfo reference](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T192006Z (3d68f4a) passed 79 export checks,
+78 function IDs and six numeric capability checks. SQL_XOPEN_CLI_YEAR
+returned HYC00 both directly and through this Windows Driver Manager.
+The local unixODBC manager returned 1994.
+
+### Alpha.222 — attribute validation
+
+The driver rejects invalid autocommit and asynchronous mode values
+with HY024 (S1009 for ODBC 2), including legacy option setters. The
+transaction mode stays unchanged. Requesting async ON still produces
+01S02 with effective OFF. Selecting OFF succeeds without adjustment.
+Failed environment attribute calls expose HY024 for invalid values
+and HY092 for unknown identifiers via SQLGetDiagRec and SQLGetDiagField.
+A successful attribute call clears the previous diagnostic.

@@ -13140,6 +13140,9 @@ SQLGetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val,
 	ret = SQL_SUCCESS;
 	break;
     }
+    e->diag_consumed = 0;
+    e->attr_state = ret == SQL_ERROR ? "HY092" : "";
+    e->attr_message = ret == SQL_ERROR ? "invalid environment attribute" : "";
 #if defined(_WIN32) || defined(_WIN64)
     LeaveCriticalSection(&e->cs);
 #endif
@@ -13205,6 +13208,18 @@ SQLSetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER len)
 	    ret = SQL_SUCCESS;
 	}
 	break;
+    }
+    e->diag_consumed = 0;
+    e->attr_state = e->attr_message = "";
+    if (ret == SQL_ERROR) {
+        if (attr == SQL_ATTR_ODBC_VERSION || attr == SQL_ATTR_CONNECTION_POOLING ||
+            attr == SQL_ATTR_CP_MATCH || attr == SQL_ATTR_OUTPUT_NTS) {
+            e->attr_state = "HY024";
+            e->attr_message = "invalid environment attribute value";
+        } else {
+            e->attr_state = "HY092";
+            e->attr_message = "invalid environment attribute";
+        }
     }
 #if defined(_WIN32) || defined(_WIN64)
     LeaveCriticalSection(&e->cs);
@@ -13325,8 +13340,18 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         return SQL_ERROR;
     }
     switch (htype) {
-    case SQL_HANDLE_ENV:
-        return ((ENV *) handle)->magic == ENV_MAGIC ? SQL_NO_DATA : SQL_INVALID_HANDLE;
+    case SQL_HANDLE_ENV: {
+        ENV *e = (ENV *)handle;
+        if (e->magic != ENV_MAGIC) return SQL_INVALID_HANDLE;
+#if defined(_WIN32) || defined(_WIN64)
+        EnterCriticalSection(&e->cs);
+#endif
+        logmsg = e->attr_message;
+        sqlst = e->attr_state;
+        naterr = 0;
+        consumed = &e->diag_consumed;
+        break;
+    }
     case SQL_HANDLE_DESC: {
         CISDESC *p = (CISDESC *)handle;
         HDBC_LOCK(p->dbc);
@@ -13397,6 +13422,11 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 done:
     switch (htype) {
+    case SQL_HANDLE_ENV:
+#if defined(_WIN32) || defined(_WIN64)
+        LeaveCriticalSection(&((ENV *)handle)->cs);
+#endif
+        break;
     case SQL_HANDLE_DESC:
         HDBC_UNLOCK(((CISDESC *)handle)->dbc);
         break;
@@ -13455,16 +13485,17 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
     if (stringlen) *stringlen = 0;
     switch (htype) {
-    case SQL_HANDLE_ENV:
-        if (((ENV *) handle)->magic != ENV_MAGIC) {
-            return SQL_INVALID_HANDLE;
-        }
-        /* No ENV status storage exists in this version. */
-        if (id == SQL_DIAG_NUMBER && info) {
-            *((SQLINTEGER *) info) = 0;
-            return SQL_SUCCESS;
-        }
-        return recno <= 0 ? SQL_ERROR : SQL_NO_DATA;
+    case SQL_HANDLE_ENV: {
+        ENV *e = (ENV *)handle;
+        if (e->magic != ENV_MAGIC) return SQL_INVALID_HANDLE;
+#if defined(_WIN32) || defined(_WIN64)
+        EnterCriticalSection(&e->cs);
+#endif
+        logmsg = e->attr_message;
+        sqlst = e->attr_state;
+        naterr = 0;
+        break;
+    }
     case SQL_HANDLE_DESC: {
         CISDESC *p = (CISDESC *)handle;
         d = p->dbc;
@@ -13565,7 +13596,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         break;
     case SQL_DIAG_CONNECTION_NAME:
     case SQL_DIAG_SERVER_NAME:
-        text = d->dsn ? d->dsn : "No DSN";
+        text = d && d->dsn ? d->dsn : "No DSN";
         break;
     case SQL_DIAG_SQLSTATE:
         text = sqlst;
@@ -13587,6 +13618,11 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     }
 done:
     switch (htype) {
+    case SQL_HANDLE_ENV:
+#if defined(_WIN32) || defined(_WIN64)
+        LeaveCriticalSection(&((ENV *)handle)->cs);
+#endif
+        break;
     case SQL_HANDLE_DESC:
         HDBC_UNLOCK(((CISDESC *)handle)->dbc);
         break;
@@ -14023,6 +14059,10 @@ invalid_cursor_option:
 	}
 	return SQL_SUCCESS;
     case SQL_ATTR_ASYNC_ENABLE:
+        if (val != (SQLPOINTER) SQL_ASYNC_ENABLE_OFF && val != (SQLPOINTER) SQL_ASYNC_ENABLE_ON) {
+            setstat(s, -1, "invalid async mode", *s->ov3 ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
 	if (val != (SQLPOINTER) SQL_ASYNC_ENABLE_OFF) {
     e01s02:
 	    setstat(s, -1, "option value changed", "01S02");
@@ -16748,6 +16788,8 @@ drvallocenv(SQLHENV *env)
     e->magic = ENV_MAGIC;
     e->ov3 = 0;
     e->pool = 0;
+    e->attr_state = e->attr_message = "";
+    e->diag_consumed = 0;
     e->cp_match = SQL_CP_STRICT_MATCH;
 #if defined(_WIN32) || defined(_WIN64)
     InitializeCriticalSection(&e->cs);
@@ -16864,6 +16906,8 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
 #endif
     if (e->magic == ENV_MAGIC) {
 	DBC *n, *p;
+        e->attr_state = e->attr_message = "";
+        e->diag_consumed = 0;
 
 	d->env = e;
 	d->ov3 = &e->ov3;
@@ -17296,6 +17340,11 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_ASYNC_ENABLE:
+        if (val == (SQLPOINTER) SQL_ASYNC_ENABLE_OFF) return SQL_SUCCESS;
+        if (val == (SQLPOINTER) SQL_ASYNC_ENABLE_ON) goto adjusted_default;
+        setstatd(d, -1, "invalid async mode", *d->ov3 ? "HY024" : "S1009");
+        return SQL_ERROR;
     case SQL_ATTR_QUERY_TIMEOUT:
         d->query_timeout = (SQLUINTEGER)(SQLULEN) val;
         if (d->query_timeout == (SQLULEN) val) return SQL_SUCCESS;
@@ -17375,6 +17424,10 @@ invalid_default:
     case SQL_ATTR_ACCESS_MODE:
         return drvsetaccess(d, (SQLULEN) val);
     case SQL_AUTOCOMMIT:
+        if (val != (SQLPOINTER) SQL_AUTOCOMMIT_ON && val != (SQLPOINTER) SQL_AUTOCOMMIT_OFF) {
+            setstatd(d, -1, "invalid autocommit mode", *d->ov3 ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
         /* A failed implicit COMMIT must leave manual recovery available. */
         if (val == (SQLPOINTER) SQL_AUTOCOMMIT_ON && d->intrans) {
             SQLRETURN rc = endtran(d, SQL_COMMIT, 1);
@@ -17611,6 +17664,7 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
     d = (DBC *) dbc;
     switch (opt) {
     case SQL_AUTOCOMMIT:
+    case SQL_ASYNC_ENABLE:
     case SQL_QUERY_TIMEOUT:
     case SQL_CURSOR_TYPE:
     case SQL_CONCURRENCY:

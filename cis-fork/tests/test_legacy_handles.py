@@ -43,6 +43,42 @@ def exercise(lib, driver, version, log):
     dbs = []
     route = 'manager' if driver else 'direct'
     log('Start', route, version)
+    def diagnostic(kind, handle, expected):
+        diag = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+        state, msg = C.create_string_buffer(12), C.create_string_buffer(512)
+        ok(diag, kind, handle, 1, state, None, msg, 256, None)
+        actual = state.raw[:10].decode('utf-16le')
+        require(actual == expected, f'{kind} expected {expected}, got {actual}')
+
+    def check_options(db, manual):
+        invalid = 'HY024' if version == 3 else 'S1009'
+        st = P()
+        ok(alloc_st, db, C.byref(st))
+        try:
+            for handle, kind, name, code, expected in (
+                    (db, 2, 'Connect', 102, int(not manual)),
+                    (db, 2, 'Connect', 4, 0), (st, 3, 'Stmt', 4, 0)):
+                get = fn('SQLGet' + name + 'AttrW', P, I, P, I, P)
+                setter = fn('SQLSet' + name + 'AttrW', P, I, P, I)
+                option = fn('SQLSet' + name + 'OptionW', P, U, C.c_size_t)
+                for legacy in (False, True):
+                    def change(v):
+                        return option(handle, code, v) if legacy else setter(handle, code, P(v), 0)
+
+                    rc = change(9)
+                    require(rc == -1, f'{name} attr {code} invalid rc={rc}')
+                    diagnostic(kind, handle, invalid)
+                    if code == 4:
+                        require(change(1) == 1, 'Async substitution')
+                        diagnostic(kind, handle, '01S02')
+                        require(change(0) == 0, 'Async off')
+                    out = C.c_size_t()
+                    ok(get, handle, code, C.byref(out), C.sizeof(out), None)
+                    require(out.value == expected, f'{code} changed to {out.value}')
+        finally:
+            ok(free_st, st, 1)
+        log('PASS options', version, 'manual', manual)
+
     if version == 2:
         ok(alloc_env, C.byref(env))
     else:
@@ -61,6 +97,20 @@ def exercise(lib, driver, version, log):
         if not driver or version == 3:
             check_env(200, version)
         if not driver:
+            if version == 3:
+                number = fn('SQLGetDiagFieldW', S, P, S, S, P, S, P)
+                for code, value, original in ((200, 99, 3), (201, 99, 0), (202, 99, 0), (10001, 9, 1)):
+                    require(set_env(env, code, P(value), 0) == -1, f'Invalid env {code}')
+                    diagnostic(1, env, 'HY024')
+                    n = I()
+                    ok(number, 1, env, 0, 2, C.byref(n), 0, None)
+                    require(n.value == 1, 'Missing environment diagnostic')
+                    check_env(code, original)
+                    ok(number, 1, env, 0, 2, C.byref(n), 0, None)
+                    require(n.value == 0, 'Stale environment diagnostic')
+                require(get_env(env, 9999, None, 0, None) == -1, 'Unknown attribute')
+                diagnostic(1, env, 'HY092')
+                log('PASS environment diagnostics')
             check_env(202, 0)
             ok(set_env, env, 202, P(1), 0)
             check_env(202, 1)
@@ -100,8 +150,12 @@ def exercise(lib, driver, version, log):
                 raise
             dbs.append(db)
             sql(db, 'CREATE TABLE sample(x INTEGER)')
+            if not driver:
+                check_options(db, False)
             ok(attr, db, 102, P(0), 0)
             sql(db, 'INSERT INTO sample VALUES(1)')
+            if not driver:
+                check_options(db, True)
         ok(transact, env, dbs[0], 0)
         ok(transact, env, None, 1)
         for db, expected in zip(dbs, (1, 0)):
@@ -125,7 +179,7 @@ def exercise(lib, driver, version, log):
 def main():
     folder = ROOT / 'logs'
     folder.mkdir(exist_ok=True)
-    path = folder / datetime.now(timezone.utc).strftime('legacy-%Y%m%dT%H%M%S.%fZ.log')
+    path = folder / datetime.now(timezone.utc).strftime('attributes-%Y%m%dT%H%M%S.%fZ.log')
     print('Log', path)
     with path.open('x', encoding='utf-8') as stream:
         def log(*args):
@@ -150,10 +204,10 @@ def main():
             for lib, prefix in ((direct, ''), (manager, driver)):
                 for version in (2, 3):
                     exercise(lib, prefix, version, log)
-            log('PASS LEGACY HANDLES')
+            log('PASS ATTRIBUTES')
         except Exception:
             traceback.print_exc(file=stream)
-            log('FAIL LEGACY HANDLES')
+            log('FAIL ATTRIBUTES')
             raise
 
 
