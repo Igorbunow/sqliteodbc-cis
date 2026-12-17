@@ -361,3 +361,11 @@ per route. Alpha.242 checks 29 stored values per route, including both
 signed limits at four widths, truncation toward zero, negative APD scale
 and exact BIGINT conversion beyond 53 bits. Overflow and rejected text
 inputs must add no rows.
+
+### Alpha.242 Windows acceptance and alpha.243 integer inputs
+
+Windows x64 e36faa5 passed ATTRIBUTES with 29 numeric rows per route.
+Alpha.243 checks 42 rows per route, including all eight signed and
+unsigned input widths, decimal scales, character lengths and rejection
+of whole-digit overflow. Separate expressions check the SQLite type
+and rounding of UINT64_MAX for REAL, FLOAT and DOUBLE parameters.

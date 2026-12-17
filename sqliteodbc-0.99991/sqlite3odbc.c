@@ -7871,6 +7871,46 @@ range:
     return SQL_ERROR;
 }
 
+/* Do not narrow unsigned values to SQLite's signed INTEGER before
+ * applying a decimal or character target's precision and width. */
+static int
+integer_text_target(int type)
+{
+    switch (type) {
+    case SQL_NUMERIC: case SQL_DECIMAL:
+    case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+#ifdef SQL_WCHAR
+    case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+static SQLRETURN
+integer_text_parameter(STMT *s, BINDPARM *p, sqlite_uint64 magnitude, int negative)
+{
+    SQL_NUMERIC_STRUCT value = {0};
+    int i;
+
+    value.sign = !negative;
+    for (i = 0; i < 8; ++i) {
+        value.val[i] = (SQLCHAR)(magnitude & 255);
+        magnitude >>= 8;
+    }
+    if (numeric_input(s, &value, 20, 0, p->stype, p->coldef, p->scale,
+                      p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
+    p->s3type = SQLITE_TEXT;
+    p->s3val = p->strbuf;
+    p->s3size = (int)strlen(p->strbuf);
+    if (p->stype != SQL_NUMERIC && p->stype != SQL_DECIMAL &&
+        p->coldef && (SQLULEN)p->s3size > p->coldef) {
+        setstat(s, -1, "numeric text too long", "22001");
+        return SQL_ERROR;
+    }
+    return SQL_SUCCESS;
+}
+
 #ifdef SQL_C_GUID
 /* Decode text fields into native integers. The last eight bytes retain
  * display order. Copy only after validation, including for packed rows. */
@@ -8434,6 +8474,14 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3lival = *((sqlite_int64 *) input);
 	break;
     case SQL_C_UBIGINT:
+        if (integer_text_target(p->stype))
+            return integer_text_parameter(s, p, *(sqlite_uint64 *)input, 0);
+        if (p->stype == SQL_REAL || p->stype == SQL_FLOAT || p->stype == SQL_DOUBLE) {
+            p->s3type = SQLITE_FLOAT;
+            p->s3size = sizeof(double);
+            p->s3dval = (double)*(sqlite_uint64 *)input;
+            break;
+        }
         if (*((sqlite_uint64 *) input) > (sqlite_uint64) 9223372036854775807LL) {
             setstat(s, -1, "numeric value out of range", "22003");
             return SQL_ERROR;
@@ -8540,6 +8588,12 @@ setupparam(STMT *s, char *sql, int pnum)
 	setstat(s, -1, "unsupported parameter type",
 		(*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
+    }
+    if (p->s3type == SQLITE_INTEGER && integer_text_target(p->stype)) {
+        sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
+        /* Unsigned subtraction also handles the minimum signed BIGINT. */
+        sqlite_uint64 magnitude = n < 0 ? 0 - (sqlite_uint64)n : (sqlite_uint64)n;
+        return integer_text_parameter(s, p, magnitude, n < 0);
     }
 #ifdef SQL_C_GUID
     if (p->stype == SQL_GUID && type != SQL_C_GUID) {

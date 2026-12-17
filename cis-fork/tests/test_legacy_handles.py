@@ -135,6 +135,35 @@ def exercise(lib, driver, version, log):
             pack(9007199254740993)
             ok(repeat, st)
             expected.append('9007199254740993')
+            # Integer C types have no APD scale. SQL target scale applies.
+            def integer(value, code, ctype, target, size, scale, want=None, error=None):
+                source = ctype(value)
+                ok(bind, st, 1, 1, code, target, size, scale,
+                   C.byref(source), C.sizeof(source), lengths)
+                if error:
+                    reject(error)
+                else:
+                    require(repeat(st) == 0, f'Integer source {value} target {target}')
+                    expected.append(want)
+
+            maximum = 2**64 - 1
+            integer(maximum, -27, C.c_uint64, 2, 20, 0, str(maximum))
+            integer(maximum, -27, C.c_uint64, 12, 20, 0, str(maximum))
+            integer(maximum, -27, C.c_uint64, -9, 20, 0, str(maximum))
+            integer(maximum, -27, C.c_uint64, 3, 23, 3, str(maximum) + '.000')
+            integer(maximum, -27, C.c_uint64, 2, 19, 0, error='22003')
+            integer(maximum, -27, C.c_uint64, -5, 19, 0, error='22003')
+            integer(maximum, -27, C.c_uint64, 12, 19, 0, error='22001')
+            for code, ctype in ((-28, C.c_uint8), (-17, C.c_uint16),
+                                (-18, C.c_uint32), (-27, C.c_uint64),
+                                (-26, C.c_int8), (-15, C.c_int16),
+                                (-16, C.c_int32), (-25, C.c_int64)):
+                bits = 8*C.sizeof(ctype)
+                v = 2**bits-1 if ctype(-1).value > 0 else -(2**(bits-1))
+                integer(v, code, ctype, 3, 22, 2, str(v) + '.00')
+            integer(-12345, -16, C.c_int32, 2, 3, -2, '-12300')
+            integer(-1000, -15, C.c_int16, 2, 4, 1, error='22003')
+            integer(-100, -15, C.c_int16, 12, 3, 0, error='22001')
             pack(10**38-1)
             parameter(0, 2, 38)
             ok(repeat, st)
@@ -233,6 +262,21 @@ def exercise(lib, driver, version, log):
                 got = None if n.value == -1 else text.value.decode('ascii')
                 require(got == want, f'Numeric row {i} expected {want}, got {got}')
             require(fetch(st) == 100, 'Unexpected numeric writes')
+            ok(free_st, st, 0)
+            ok(prepare, st, wide('SELECT typeof(x), x = 18446744073709551616.0 '
+                                 'FROM (SELECT ? AS x)'), -3)
+            source = C.c_uint64(maximum)
+            lengths[0] = 8
+            for target in (7, 6, 8):  # REAL, FLOAT, DOUBLE round UINT64_MAX to 2**64.
+                ok(bind, st, 1, 1, -27, target, 0, 0, C.byref(source), 8, lengths)
+                ok(repeat, st)
+                ok(fetch, st)
+                text, n = C.create_string_buffer(16), L()
+                ok(data, st, 1, 1, text, 16, C.byref(n))
+                require(text.value == b'real', 'Expected SQLite REAL')
+                ok(data, st, 2, 1, text, 16, C.byref(n))
+                require(text.value == b'1', f'Unsigned to floating target {target}')
+                ok(free_st, st, 0)
             log('PASS numeric writes', route, len(expected))
         finally:
             if st.value:

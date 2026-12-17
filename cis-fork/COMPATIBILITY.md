@@ -2826,3 +2826,18 @@ truncation and SQL_ERROR with 22003 on whole-digit overflow. For example,
 127.9 fits a signed tiny integer as 127, while 128 fails. Character
 parameter conversion is unchanged. See the
 [ODBC numeric conversion table](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-numeric?view=sql-server-ver17).
+
+### Integer input to decimal and character parameters (alpha.243)
+
+SQLBindParameter now converts signed and unsigned integer input to decimal
+text for SQL_NUMERIC and SQL_DECIMAL, applying the target precision and
+scale before SQLite affinity. Character targets receive decimal text and
+enforce a nonzero ColumnSize, including the minus sign (22001 if too short).
+This changes the SQLite storage class of these parameters to TEXT in
+expressions without affinity.
+
+The entire SQL_C_UBIGINT range fits NUMERIC(20,0) and VARCHAR(20).
+A signed BIGINT target still rejects values above 9223372036854775807
+with 22003. Approximate targets can round large integers. For exact
+storage use a TEXT column, as SQLite NUMERIC affinity can convert text
+to REAL. Positioned writes are unchanged.
