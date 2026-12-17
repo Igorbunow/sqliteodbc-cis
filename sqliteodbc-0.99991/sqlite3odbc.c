@@ -2104,13 +2104,13 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
 
 
 /**
- * Report IM001 (not implemented) SQL error code for HSTMT.
+ * Report an invalid statement attribute, option or operation.
  * @param stmt statement handle
  * @result ODBC error code
  */
 
 static SQLRETURN
-drvunimplstmt(HSTMT stmt)
+invalid_stmt_option(HSTMT stmt)
 {
     STMT *s;
 
@@ -2118,7 +2118,7 @@ drvunimplstmt(HSTMT stmt)
 	return SQL_INVALID_HANDLE;
     }
     s = (STMT *) stmt;
-    setstat(s, -1, "not supported", "IM001");
+    setstat(s, -1, "invalid statement option or operation", *s->ov3 ? "HY092" : "S1092");
     return SQL_ERROR;
 }
 
@@ -8800,7 +8800,7 @@ desc_count(CISDESC *d)
     int n = d->count;
     if (!s) return n;
     if (d->kind == 2) return s->cols ? s->ncols : 0;
-    if (d->kind == 3) n = max(0, s->nparams);
+    if (d->kind == 3) n = s->prepared_ipd_count;
     if (d->kind & 1) {
         int i = s->nbindparms;
         while (i > n && !s->bindparms[i-1].bound) --i;
@@ -13700,6 +13700,10 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	uval = (SQLPOINTER) dummybuf;
     }
     switch (attr) {
+    case SQL_ATTR_ENABLE_AUTO_IPD:
+        *uval = s->auto_ipd;
+        *buflen = sizeof(SQLULEN);
+        return SQL_SUCCESS;
     case SQL_QUERY_TIMEOUT:
 	*uval = s->query_timeout;
 	*buflen = sizeof (SQLULEN);
@@ -13831,7 +13835,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #endif
     }
-    return drvunimplstmt(stmt);
+    return invalid_stmt_option(stmt);
 }
 
 #if (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC)) || !defined(WINTERFACE)
@@ -14037,6 +14041,13 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
         break;
     }
     switch (attr) {
+    case SQL_ATTR_ENABLE_AUTO_IPD:
+        if (val != (SQLPOINTER)SQL_TRUE && val != (SQLPOINTER)SQL_FALSE) {
+            setstat(s, -1, "invalid automatic IPD mode", *s->ov3 ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
+        s->auto_ipd = val != NULL;
+        return SQL_SUCCESS;
     case SQL_ATTR_ROW_NUMBER:
     case SQL_ATTR_IMP_ROW_DESC:
     case SQL_ATTR_IMP_PARAM_DESC:
@@ -14205,7 +14216,7 @@ invalid_cursor_option:
 	return SQL_SUCCESS;
 #endif
     }
-    return drvunimplstmt(stmt);
+    return invalid_stmt_option(stmt);
 }
 
 #if (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC)) || !defined(WINTERFACE)
@@ -14333,7 +14344,7 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	*(SQLULEN *)param = s->max_length;
 	return SQL_SUCCESS;
     }
-    return drvunimplstmt(stmt);
+    return invalid_stmt_option(stmt);
 }
 
 /**
@@ -14416,7 +14427,7 @@ drvsetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLULEN value)
         s->max_length = value;
 	return SQL_SUCCESS;
     }
-    return drvunimplstmt(stmt);
+    return invalid_stmt_option(stmt);
 }
 
 /**
@@ -15624,12 +15635,12 @@ SQLSetPos(SQLHSTMT stmt, SQLSETPOSIROW row, SQLUSMALLINT op, SQLUSMALLINT lock)
     STMT *s = (STMT *) stmt;
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    if (lock != SQL_LOCK_NO_CHANGE) {
-        setstat(s, -1, "unsupported locking mode", "HYC00");
+    if ((op != SQL_POSITION && op != SQL_REFRESH && op != SQL_ADD &&
+         op != SQL_UPDATE && op != SQL_DELETE) || lock > SQL_LOCK_UNLOCK) {
+        ret = invalid_stmt_option(stmt);
+    } else if (lock != SQL_LOCK_NO_CHANGE) {
+        setstat(s, -1, "unsupported locking mode", *s->ov3 ? "HYC00" : "S1C00");
         ret = SQL_ERROR;
-    } else if (op != SQL_POSITION && op != SQL_REFRESH && op != SQL_ADD &&
-               op != SQL_UPDATE && op != SQL_DELETE) {
-        ret = drvunimplstmt(stmt);
     } else {
         if (s->legacy_fetch) swap_rowset(s);
         ret = row_operation(s, op, 0, row);
@@ -15654,8 +15665,7 @@ drvbulkoperations(SQLHSTMT stmt, SQLSMALLINT op)
     case SQL_DELETE_BY_BOOKMARK:
         return row_operation(s, SQL_DELETE, 1, 0);
     default:
-        setstat(s, -1, "unsupported bulk operation", "HY092");
-        return SQL_ERROR;
+        return invalid_stmt_option(stmt);
     }
 }
 
@@ -17130,6 +17140,10 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	buflen = &dummy;
     }
     switch (attr) {
+    case SQL_ATTR_AUTO_IPD:
+        *(SQLUINTEGER *)val = SQL_TRUE;
+        *buflen = sizeof(SQLUINTEGER);
+        break;
     case SQL_ATTR_CONNECTION_DEAD:
 	*((SQLINTEGER *) val) = d->sqlite ? SQL_CD_FALSE : SQL_CD_TRUE;
 	*buflen = sizeof (SQLINTEGER);
@@ -17234,10 +17248,8 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #endif
     default:
-	*((SQLINTEGER *) val) = 0;
-	*buflen = sizeof (SQLINTEGER);
-	setstatd(d, -1, "unsupported connect attribute %d",
-		 (*d->ov3) ? "HYC00" : "S1C00", (int) attr);
+        setstatd(d, -1, "invalid connection attribute %d",
+                 *d->ov3 ? "HY092" : "S1092", (int)attr);
 	return SQL_ERROR;
     }
     return SQL_SUCCESS;
@@ -17664,9 +17676,8 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param, int wide)
 	*((SQLINTEGER *) param) = d->retr_data;
 	break;
     default:
-	*((SQLINTEGER *) param) = 0;
-	setstatd(d, -1, "unsupported connect option %d",
-		 (*d->ov3) ? "HYC00" : "S1C00", opt);
+        setstatd(d, -1, "invalid connection option %d",
+                 *d->ov3 ? "HY092" : "S1092", opt);
 	return SQL_ERROR;
     }
     return SQL_SUCCESS;
@@ -18703,6 +18714,8 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
     s->metadata_id = d->metadata_id;
+    s->auto_ipd = SQL_TRUE; /* Preserve the existing prepared marker metadata. */
+    s->prepared_ipd_count = 0;
     s->legacy_size = d->legacy_size;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
@@ -18809,8 +18822,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
 	ret = freestmt(stmt);
 	break;
     default:
-	setstat(s, -1, "unsupported option", (*s->ov3) ? "HYC00" : "S1C00");
-	ret = SQL_ERROR;
+        ret = invalid_stmt_option(stmt);
 	break;
     }
     HDBC_UNLOCK(dbc);
@@ -23722,6 +23734,7 @@ clear_preparation(STMT *s)
     freeresult(s, -1);
     freep(&s->query);
     s->nparams = 0;
+    s->prepared_ipd_count = 0;
     s->isselect = 0;
     s->returning_rows = 0;
 }
@@ -23840,6 +23853,7 @@ noconn:
     }
     mkbindcols(s, s->ncols);
     s->paramset_count = 0;
+    s->prepared_ipd_count = s->auto_ipd ? max(0, s->nparams) : 0;
     return SQL_SUCCESS;
 }
 #ifdef FULL_METADATA

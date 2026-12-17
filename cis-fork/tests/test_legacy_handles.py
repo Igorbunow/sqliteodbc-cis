@@ -50,6 +50,83 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
+    def check_ipd(db, st):
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        change = fn('SQLSetStmtAttrW', P, I, P, I)
+        conn = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+        num = fn('SQLNumParams', P, P)
+        bad = 'HY092' if version == 3 else 'S1092'
+        out, length = I(), I()
+        ok(conn, db, 10001, C.byref(out), 4, C.byref(length))
+        require((out.value, length.value) == (1, 4), 'Auto IPD support')
+        require(attr(db, 10001, None, 0) == -1, 'Read-only capability')
+        diagnostic(2, db, bad)
+        ipd = P()
+        ok(get, st, 10013, C.byref(ipd), C.sizeof(P), None)
+
+        def count(expected):
+            actual = S(-1)
+            ok(field, ipd, 0, 1001, C.byref(actual), 0, None)
+            require(actual.value == expected, f'IPD count {actual.value}, expected {expected}')
+
+        def enabled(expected):
+            value = C.c_size_t(99)
+            ok(get, st, 15, C.byref(value), C.sizeof(value), C.byref(length))
+            require((value.value, length.value) == (expected, C.sizeof(value)), 'IPD mode')
+
+        enabled(1)
+        ok(prepare, st, wide('SELECT ?, ?'), -3)
+        count(2)
+        require(change(st, 15, P(9), 0) == -1, 'Invalid IPD mode')
+        diagnostic(3, st, 'HY024' if version == 3 else 'S1009')
+        enabled(1)
+        ok(change, st, 15, None, 0)
+        enabled(0)
+        count(2)
+        ok(prepare, st, wide('SELECT ?, ?, ?'), -3)
+        count(0)
+        markers, dtype = S(), S()
+        ok(num, st, C.byref(markers))
+        require(markers.value == 3, 'Marker count')
+        ok(describe, st, 2, C.byref(dtype), None, None, None)
+        require(dtype.value != 0, 'Explicit parameter metadata')
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        value, result, size = I(41), I(), L()
+        ok(prepare, st, wide('SELECT ? + 1'), -3)
+        count(0)
+        ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, None)
+        count(1)
+        ok(fn('SQLExecute', P), st)
+        ok(fetch, st)
+        ok(data, st, 1, 4, C.byref(result), 4, C.byref(size))
+        require(result.value == 42 and size.value == 4, 'Explicit binding with auto IPD off')
+        ok(free_st, st, 0)
+        ok(free_st, st, 3)
+        count(0)
+        ok(change, st, 15, P(1), 0)
+        ok(prepare, st, wide('SELECT ?'), -3)
+        count(1)
+        require(prepare(st, wide('SELECT ? FROM'), -3) == -1, 'Malformed query')
+        count(0)
+        log('PASS automatic IPD', version)
+
+    def check_invalid(st):
+        pos = fn('SQLSetPos', P, C.c_size_t, U, U)
+        bulk = fn('SQLBulkOperations', P, S)
+        bad = 'HY092' if version == 3 else 'S1092'
+        for f, args in ((pos, (1, 99, 0)), (pos, (1, 0, 99)),
+                        (bulk, (99,)), (free_st, (99,))):
+            require(f(st, *args) == -1, f'Invalid {f.__name__}')
+            diagnostic(3, st, bad)
+        for lock in (1, 2):
+            require(pos(st, 1, 0, lock) == -1, 'Unsupported lock')
+            diagnostic(3, st, 'HYC00' if version == 3 else 'S1C00')
+        ok(fetch, st)
+        log('PASS operation diagnostics', version)
+
     def check_strings(db, catalog):
         get = fn('SQLGetConnectAttrW', P, I, P, I, P)
         oldget = fn('SQLGetConnectOptionW', P, U, P)
@@ -153,6 +230,7 @@ def exercise(lib, driver, version, log):
                     out = C.c_size_t()
                     ok(get, handle, code, C.byref(out), C.sizeof(out), None)
                     require(out.value == expected, f'{code} changed to {out.value}')
+            check_ipd(db, st)
             bad_attr = 'HY092' if version == 3 else 'S1092'
             for h, kind, name in ((db, 2, 'Connect'), (st, 3, 'Stmt')):
                 setter = fn('SQLSet' + name + 'AttrW', P, I, P, I)
@@ -162,8 +240,9 @@ def exercise(lib, driver, version, log):
                 for code in ((1209, 9999) if kind == 2 else (14, 10012, 10013)):
                     require(setter(h, code, None, 0) == -1, f'Unexpected write {code}')
                     diagnostic(kind, h, bad_attr)
-                if kind == 2:
-                    require(legacy_set(h, 9999, 0) == -1, 'Unknown connection option')
+                for f, args in ((getter, (P(), 0, None)), (setter, (None, 0)),
+                                (legacy_get, (C.byref(C.c_size_t()),)), (legacy_set, (0,))):
+                    require(f(h, 9999, *args) == -1, f"Unknown option {f.__name__}")
                     diagnostic(kind, h, bad_attr)
                 for mode, rc, state in ((0, 0, None), (1, 1, '01S02'),
                                         (2, 1, '01S02'), (9, -1, invalid)):
@@ -181,6 +260,7 @@ def exercise(lib, driver, version, log):
             ok(execute, st, wide('SELECT 1'), -3)
             require(setter(st, 10, None, 0) == -1, 'Open cursor change')
             diagnostic(3, st, '24000')
+            check_invalid(st)
             log('PASS simulation and read-only attributes', version)
         finally:
             ok(free_st, st, 1)

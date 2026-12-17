@@ -199,3 +199,23 @@ legacy readback and pointer-sized SQL_ATTR_QUIET_MODE round trips.
   to activate unsupported features directly fail with HYC00 (S1C00).
 * SQL_ATTR_QUIET_MODE stores the application window on the connection.
   SQLDriverConnect retains its own explicit window argument.
+
+## Automatic IPD and diagnostic review — alpha.226
+
+Windows alpha.225 passed Standard and Main catalog checks for both ODBC
+versions and both manager transaction tests. Review of the five remaining
+drvunimplstmt call sites found invalid arguments to implemented functions.
+The statement attribute and option APIs, SQLSetPos, SQLBulkOperations,
+SQLFreeStmt and connection option reads now distinguish invalid identifiers
+(HY092/S1092) from optional locking features (HYC00/S1C00).
+
+SQL_ATTR_AUTO_IPD reports support. SQL_ATTR_ENABLE_AUTO_IPD defaults to
+true to preserve existing behavior. Changes apply at the next preparation.
+Turning it off suppresses automatic records for unbound parameter markers.
+SQLNumParams, explicit SQLDescribeParam and binding remain available.
+SQLite does not declare types for these markers. The previous text fallback
+still applies. No schema inference is implied.
+
+Remaining boundaries include shared Windows ARD lifetime, unsupported
+row locking, async execution, multiple results and query restrictions on
+sensitive cursors. The function inventory above remains a historical audit.

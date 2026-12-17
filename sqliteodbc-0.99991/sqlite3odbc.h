@@ -322,6 +322,8 @@ typedef struct stmt {
     int nbindparms;		/**< Number bound parameters */
     BINDPARM *bindparms;	/**< Array of bound parameters */
     int nparams;		/**< Number of parameters in query */
+    int auto_ipd;               /**< Populate unbound IPD records on next prepare */
+    int prepared_ipd_count;     /**< Automatic records from the last successful prepare */
     int pdcount;		/**< SQLParamData() counter */
     ROWTRANSFER *transfer;
     int put_seen;               /**< SQLPutData succeeded for the current token */
