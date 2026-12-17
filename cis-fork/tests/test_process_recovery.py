@@ -2183,6 +2183,21 @@ def check_join_info(api, h, mode, label, note):
         require(size.value == 4 and mask.value == expected,
                 f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
         note('Expression verified', label, 'mask', code)
+    # ALTER DOMAIN, CREATE/DROP object families, GRANT and REVOKE.
+    unsupported = (117, 127, 128, 129, 130, 131, 133, 136, 137, 138, 139, 140, 142, 158, 162)
+    supported = ((134, 1), (141, 1), (143, 1), (148, 3), (170, 3))
+    for code, expected in tuple((n, 0) for n in unsupported) + supported:
+        mask, size = C.c_uint(0xaaaaaaaa), S(-1)
+        api.ok(api.info[mode](h, code, C.byref(mask), 4, C.byref(size)), 2, h, str(code))
+        require(size.value == 4 and mask.value == expected,
+                f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
+        note('DDL masks verified', label, 'mask', code)
+    for sql in ('CREATE SCHEMA Probe', 'CREATE DOMAIN Probe AS INTEGER',
+                'CREATE ASSERTION Probe CHECK (1=1)', 'DROP COLLATION Probe',
+                'GRANT SELECT ON JoinA TO PUBLIC', 'REVOKE SELECT ON JoinA FROM PUBLIC RESTRICT'):
+        with api.handle(3, h) as st:
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
+            note('DDL masks verified', label, 'unsupported', sql)
     for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
         sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
         api.value(h, f'SELECT group_concat(v) FROM ({sql})',
@@ -2454,6 +2469,7 @@ if __name__ == '__main__':
                   "Limits verified": set(),
                   "Case verified": set(),
                   "Expression verified": set(),
+                  "DDL masks verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2468,10 +2484,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite SQL EXPRESSIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite DDL MASKS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "DDL masks verified":
+                    target = 1092
                 if name == "Expression verified":
                     target = 840
                 if name == "Case verified":
@@ -2523,7 +2541,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS SQL EXPRESSIONS 840')
+            note('PASS DDL MASKS 1092')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

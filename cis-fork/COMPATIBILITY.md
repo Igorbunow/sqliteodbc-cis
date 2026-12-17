@@ -2439,3 +2439,14 @@ SQLGetInfo reports native datetime and string functions, OCTET_LENGTH
 from SQLite 3.43 and row values from 3.15 including NULL and subqueries.
 SQL-92 masks exclude syntax available only via ODBC scalar escapes.
 The existing escape translations are unchanged.
+
+Windows x64 acceptance 20261217T164435Z (eb8c751) passed 42 recovery
+scenarios, 17010 metadata rows and 840 SQL expression checks.
+
+### Alpha.210 — SQLGetInfo unsupported DDL capability masks
+
+SQLGetInfo now returns a four-byte zero mask for ALTER DOMAIN,
+CREATE and DROP of assertions, character sets, collations, domains,
+schemas and translations, and SQL-92 GRANT and REVOKE. SQLite does
+not implement these SQL statements. Table, view and index capability
+masks and the handling of unknown information types are unchanged.

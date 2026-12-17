@@ -15734,6 +15734,55 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #endif
+    /* Known ODBC information types with no corresponding SQLite syntax. */
+#ifdef SQL_ALTER_DOMAIN
+    case SQL_ALTER_DOMAIN:
+#endif
+#ifdef SQL_CREATE_ASSERTION
+    case SQL_CREATE_ASSERTION:
+#endif
+#ifdef SQL_CREATE_CHARACTER_SET
+    case SQL_CREATE_CHARACTER_SET:
+#endif
+#ifdef SQL_CREATE_COLLATION
+    case SQL_CREATE_COLLATION:
+#endif
+#ifdef SQL_CREATE_DOMAIN
+    case SQL_CREATE_DOMAIN:
+#endif
+#ifdef SQL_CREATE_SCHEMA
+    case SQL_CREATE_SCHEMA:
+#endif
+#ifdef SQL_CREATE_TRANSLATION
+    case SQL_CREATE_TRANSLATION:
+#endif
+#ifdef SQL_DROP_ASSERTION
+    case SQL_DROP_ASSERTION:
+#endif
+#ifdef SQL_DROP_CHARACTER_SET
+    case SQL_DROP_CHARACTER_SET:
+#endif
+#ifdef SQL_DROP_COLLATION
+    case SQL_DROP_COLLATION:
+#endif
+#ifdef SQL_DROP_DOMAIN
+    case SQL_DROP_DOMAIN:
+#endif
+#ifdef SQL_DROP_SCHEMA
+    case SQL_DROP_SCHEMA:
+#endif
+#ifdef SQL_DROP_TRANSLATION
+    case SQL_DROP_TRANSLATION:
+#endif
+#ifdef SQL_SQL92_GRANT
+    case SQL_SQL92_GRANT:
+#endif
+#ifdef SQL_SQL92_REVOKE
+    case SQL_SQL92_REVOKE:
+#endif
+	*((SQLUINTEGER *) val) = 0;
+	*valLen = sizeof (SQLUINTEGER);
+	break;
 #ifdef SQL_CREATE_TABLE
     case SQL_CREATE_TABLE:
         *((SQLUINTEGER *) val) = SQL_CT_CREATE_TABLE | SQL_CT_COLUMN_DEFAULT |
