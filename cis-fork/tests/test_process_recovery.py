@@ -1102,6 +1102,40 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE {schema}.ChildNS')
     execute('DROP TABLE main.ParentNS')
 
+    # Attached databases are private to the writer and searched in attach order.
+    for alias, tag in (("team's data", 'first'), ('other.db', 'second')):
+        execute(f"""ATTACH ':memory:' AS "{alias}" """)
+        execute(f'CREATE TABLE "{alias}".ParentNS({tag}ID INTEGER CONSTRAINT {tag}PK PRIMARY KEY)')
+        execute(f'CREATE TABLE "{alias}".ChildNS({tag}Ref INTEGER CONSTRAINT {tag}FK REFERENCES ParentNS)')
+    for phase in ('first', 'shadow', 'second'):
+        if phase == 'shadow':
+            execute('CREATE TABLE main.ParentNS(mainID INTEGER CONSTRAINT mainPK PRIMARY KEY)')
+        if phase == 'second':
+            execute('DROP TABLE main.ParentNS')
+            execute("""DETACH "team's data" """)
+        for source, handle in (('writer', writer), ('peer', peer)):
+            for kind in ('child', 'paired', 'literal', 'parent'):
+                detail = f'{label} {source} {phase} {kind}'
+                with api.handle(3, handle) as st:
+                    if kind == 'literal':
+                        api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                    absent = (None, 0, None, 0, None, 0)
+                    p = absent if kind == 'child' else args('ParentNS', False)
+                    c = absent if kind == 'parent' else args('ChildNS', False)
+                    api.ok(foreign(st, *p, *c), 3, st, detail)
+                    if source == 'writer' and not (kind == 'parent' and phase == 'shadow'):
+                        tag = 'second' if phase == 'second' else 'first'
+                        api.ok(api.fetch(st), 3, st, detail)
+                        for col, suffix in ((4, 'ID'), (8, 'Ref'), (12, 'FK'), (13, 'PK')):
+                            buf, size = C.create_string_buffer(128), L()
+                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                            raw = (tag + suffix).encode(codec)
+                            require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                    f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Attached FK verified', label, source, phase + '-' + kind)
+    execute('DETACH "other.db"')
+
     identifiers(parent, child, 'Код', 'Ссылка', 'Key text verified')
     prefix = 'Общий' * 110
     identifiers(prefix + 'П', prefix + 'Д', prefix + 'К', prefix + 'С', 'Identifier verified')
@@ -1755,7 +1789,7 @@ if __name__ == '__main__':
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
-                  "Schema FK verified": set(),
+                  "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
                   "Privileges verified": set(), "Spelling verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
@@ -1768,13 +1802,13 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK SCHEMA', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite ATTACHED FK', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == "Literal verified":
                     target = 2016
-                if name in ("Pattern verified", "Schema FK verified"):
+                if name in ("Pattern verified", "Schema FK verified", "Attached FK verified"):
                     target = 1008
                 if name == 'Catalog name verified':
                     target = 1344
@@ -1797,7 +1831,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK SCHEMA 1008')
+            note('PASS ATTACHED FK 1008')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

@@ -2217,3 +2217,14 @@ the visible parent determines which schema to enumerate. Parent columns
 and constraint names come from the same schema. A missing TEMP parent
 does not inherit an implicit key from main. Tests cover shadowing on one
 of two connections. Attached databases are outside this test scope.
+
+Windows x64 acceptance 20261217T115859Z (b862fb5) passed 42 recovery
+scenarios, 17010 metadata rows and 1008 main/temp checks.
+
+### Alpha.190 — SQLForeignKeys with attached databases
+
+On SQLite 3.37+ unqualified table lookups use temp, main and then
+attached databases in attachment order. The selected schema supplies
+constraint names, implicit parent columns and exported keys. Tests
+cover two in-memory attachments, shadowing by main, DETACH and a peer
+connection. Explicit catalog selection is outside this change.

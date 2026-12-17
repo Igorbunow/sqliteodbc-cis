@@ -10383,7 +10383,7 @@ foreign_column_spelling(STMT *s, const char *schema, const char *child,
 /* A catalog filter and a REFERENCES clause need not use the spelling
  * stored in SQLite. Resolve both names in the child table's schema. */
 static SQLRETURN
-catalog_spelling(STMT *s, int foreign)
+catalog_spelling(STMT *s, int foreign, const char *schema)
 {
     DBC *d = (DBC *) s->dbc;
     char **first, **names = NULL, *sql, *error = NULL;
@@ -10391,7 +10391,11 @@ catalog_spelling(STMT *s, int foreign)
 
     if (!s->metadata_id || s->nrows <= 0) return SQL_SUCCESS;
     first = s->rows + s->ncols;
-    sql = sqlite3_mprintf(
+    sql = schema ? sqlite3_mprintf(
+        "SELECT t.name,p.name,%Q FROM %Q.sqlite_master t LEFT JOIN %Q.sqlite_master p "
+        "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
+        "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE LIMIT 1",
+        schema, schema, schema, first[2], first[6]) : sqlite3_mprintf(
         "SELECT t.name,p.name,'temp' FROM sqlite_temp_master t LEFT JOIN sqlite_temp_master p "
         "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
         "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE "
@@ -10566,7 +10570,7 @@ drvprimarykeys(SQLHSTMT stmt,
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = primary_key_rows(s, tname);
-    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0);
+    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, NULL);
     xfree(tname);
     return sret;
 }
@@ -11487,20 +11491,21 @@ fk_parent_column(DBC *d, const char *prefix, const char *table, const char *targ
 }
 
 /* Recheck the schema cookie on every lookup when table-valued PRAGMAs
- * are available. Prefix is an internal constant, never caller input. */
+ * are available. Prefix is quoted independently of the raw schema name. */
 static char *
-foreign_list_sql(DBC *d, const char *prefix, const char *table)
+foreign_list_sql(DBC *d, const char *schema, const char *prefix, const char *table)
 {
     if (d->version < verinfo(3,16,0))
         return sqlite3_mprintf("PRAGMA %sforeign_key_list(%Q)", prefix, table);
-    if (!*prefix)
+    if (!schema)
         return sqlite3_mprintf("SELECT * FROM pragma_foreign_key_list(%Q)", table);
     return sqlite3_mprintf("SELECT * FROM pragma_foreign_key_list(%Q,%Q)",
-                           table, *prefix == 't' ? "temp" : "main");
+                           table, schema);
 }
 
 static SQLRETURN
-foreign_key_rows(STMT *s, char *pname, char *fname)
+schema_foreign_rows(STMT *s, char *pname, char *fname,
+                    const char *schema, const char *prefix)
 {
     DBC *d = (DBC *) s->dbc;
     int i, asize = s->ncols, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
@@ -11509,33 +11514,11 @@ foreign_key_rows(STMT *s, char *pname, char *fname)
     char *pkname = NULL;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql;
-    /* Resolve the child first. A TEMP parent cannot satisfy a main FK.
-     * For exported keys, enumerate only the resolved parent's schema. */
-    const char *prefix = "";
-    const char *lookup = *fname ? fname : pname;
-    sql = sqlite3_mprintf(
-        "SELECT 'temp' FROM sqlite_temp_master WHERE type IN ('table','view') "
-        "AND name=%Q COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master "
-        "WHERE type IN ('table','view') AND name=%Q COLLATE NOCASE LIMIT 1", lookup, lookup);
-    if (!sql) return nomem(s);
-    rowp = NULL;
-    ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
-    sqlite3_free(sql);
-    if (ret != SQLITE_OK) {
-        setstat(s, ret, "%s", "HY000", errp ? errp : "schema lookup failed");
-        sqlite3_free(errp);
-        sqlite3_free_table(rowp);
-        return SQL_ERROR;
-    }
-    if (nrows == 1 && ncols == 1)
-        prefix = !strcmp(rowp[1], "temp") ? "temp." : "main.";
-    sqlite3_free_table(rowp);
-    rowp = NULL;
     if (fname[0] != '\0') {
 	int plen;
 
 	ret = SQLITE_ERROR;
-        sql = foreign_list_sql(d, prefix, fname);
+        sql = foreign_list_sql(d, schema, prefix, fname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
@@ -11672,10 +11655,12 @@ nodata:
 	int nnrows, nncols, plen = strlen(pname);
 	char **rowpp;
 
-        sql = *prefix == 't' ? "SELECT name FROM sqlite_temp_master WHERE type='table'" :
-                              "SELECT name FROM main.sqlite_master WHERE type='table'";
+        sql = sqlite3_mprintf("SELECT name FROM %ssqlite_master WHERE type='table'",
+                              schema ? prefix : "main.");
+        if (!sql) return nomem(s);
 	dbtraceapi(d, "sqlite3_get_table", sql);
 	ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+        sqlite3_free(sql);
 	if (ret != SQLITE_OK) {
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
 		    errp ? errp : "unknown error", ret);
@@ -11701,7 +11686,7 @@ nodata:
 	    }
 	    rowpp = NULL;
 	    ret = SQLITE_ERROR;
-	    sql = foreign_list_sql(d, *prefix ? prefix : "main.", rowp[i]);
+	    sql = foreign_list_sql(d, schema, prefix, rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -11757,7 +11742,7 @@ nodata:
 	    }
 	    rowpp = NULL;
 	    ret = SQLITE_ERROR;
-	    sql = foreign_list_sql(d, *prefix ? prefix : "main.", rowp[i]);
+	    sql = foreign_list_sql(d, schema, prefix, rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -11865,6 +11850,54 @@ nodata:
     return catalog_name_widths(s);
 }
 
+/* Resolve an unqualified name in SQLite lookup order. The child fixes
+ * the schema for both ends of a foreign key, even if main shadows its
+ * parent. Use the parent for exported-key requests. */
+static SQLRETURN
+foreign_key_rows(STMT *s, char *pname, char *fname)
+{
+    DBC *d = (DBC *) s->dbc;
+    const char *lookup = *fname ? fname : pname;
+    char **names = NULL, *sql, *prefix, *error = NULL;
+    int rc, count = 0, cols = 0;
+    SQLRETURN result;
+
+    if (d->version >= verinfo(3,37,0)) {
+        sql = sqlite3_mprintf(
+            "SELECT t.schema FROM pragma_table_list t JOIN pragma_database_list d "
+            "ON d.name=t.schema WHERE t.name=%Q COLLATE NOCASE "
+            "ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END LIMIT 1", lookup);
+    } else {
+        sql = sqlite3_mprintf(
+            "SELECT 'temp' FROM sqlite_temp_master WHERE type IN ('table','view') "
+            "AND name=%Q COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master "
+            "WHERE type IN ('table','view') AND name=%Q COLLATE NOCASE LIMIT 1", lookup, lookup);
+    }
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s", "HY000", error ? error : "schema lookup failed");
+        sqlite3_free(error);
+        sqlite3_free_table(names);
+        return SQL_ERROR;
+    }
+    /* Preserve the legacy unqualified search for unresolved names. */
+    {
+        const char *schema = count == 1 && cols == 1 ? names[1] : NULL;
+        prefix = schema ? sqlite3_mprintf("%Q.", schema) : sqlite3_mprintf("");
+        if (!prefix) result = nomem(s);
+        else {
+            result = schema_foreign_rows(s, pname, fname, schema, prefix);
+            if (result == SQL_SUCCESS && *fname && *pname)
+                result = catalog_spelling(s, 1, schema);
+            sqlite3_free(prefix);
+        }
+    }
+    sqlite3_free_table(names);
+    return result;
+}
+
 /**
  * Internal retrieve information about primary/foreign keys.
  * @param stmt statement handle
@@ -11919,7 +11952,6 @@ drvforeignkeys(SQLHSTMT stmt,
     sret = catalog_argument(s, FKtable, FKtableLen, &fname);
     if (sret == SQL_SUCCESS) {
         sret = foreign_key_rows(s, pname, fname);
-        if (sret == SQL_SUCCESS && *fname && *pname) sret = catalog_spelling(s, 1);
         xfree(fname);
     }
     xfree(pname);
@@ -21131,7 +21163,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = statistics_rows(s, tname, itype);
-    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0);
+    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, NULL);
     xfree(tname);
     return sret;
 }
