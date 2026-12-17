@@ -2120,3 +2120,13 @@ SQLPrimaryKeys and SQLForeignKeys retain their default PK_NAME and FK_NAME
 widths as minima. Longer names expand the statement's metadata using the
 maximum UTF-8 byte count as a conservative bound. SQLDescribeCol and
 SQLColAttribute(SQL_DESC_LENGTH) are checked before fetching each long name.
+
+Windows x64 acceptance 20261217T100015Z (2c7085c) passed 42 recovery
+scenarios, 17010 metadata rows and 756 width checks.
+
+### Alpha.181 — long table and column names in key metadata
+
+SQLPrimaryKeys and SQLForeignKeys now copy complete table arguments and
+expand table and column name widths as needed. The regression covers
+551-character Cyrillic identifiers with a shared prefix, both bound and
+unbound reads, and child-only, parent-only and paired filters.

@@ -10510,13 +10510,14 @@ static char *declared_pk_name(DBC *d, const char *table);
 /* Keep shared catalog templates immutable. UTF-8 byte counts provide a
  * conservative capacity for both narrow and wide identifier buffers. */
 static SQLRETURN
-key_name_widths(STMT *s, int first, int last)
+key_name_widths(STMT *s)
 {
     int col, row;
     COL *copy = NULL;
 
-    for (col = first; col <= last; ++col) {
+    for (col = 2; col < s->ncols; ++col) {
         size_t width = s->cols[col].size;
+        if (s->cols[col].type != SCOL_VARCHAR) continue;
         for (row = 1; row <= s->nrows; ++row) {
             const char *name = s->rows[(size_t) row * s->ncols + col];
             size_t len = name ? strlen(name) : 0;
@@ -10539,50 +10540,31 @@ key_name_widths(STMT *s, int first, int last)
     return SQL_SUCCESS;
 }
 
-/**
- * Internal retrieve information about indexed columns.
- * @param stmt statement handle
- * @param cat catalog name/pattern or NULL
- * @param catLen length of catalog name/pattern or SQL_NTS
- * @param schema schema name/pattern or NULL
- * @param schemaLen length of schema name/pattern or SQL_NTS
- * @param table table name/pattern or NULL
- * @param tableLen length of table name/pattern or SQL_NTS
- * @result ODBC error code
- */
+static SQLRETURN
+key_table_name(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
+{
+    size_t bytes;
+    if (table && length < 0 && length != SQL_NTS) {
+        setstat(s, -1, "invalid table name length", *s->ov3 ? "HY090" : "S1090");
+        return SQL_ERROR;
+    }
+    bytes = !table ? 0 : length == SQL_NTS ? strlen((char *) table) : (size_t) length;
+    *result = xmalloc(bytes + 1);
+    if (!*result) return nomem(s);
+    if (bytes) memcpy(*result, table, bytes);
+    (*result)[bytes] = 0;
+    return SQL_SUCCESS;
+}
 
 static SQLRETURN
-drvprimarykeys(SQLHSTMT stmt,
-	       SQLCHAR *cat, SQLSMALLINT catLen,
-	       SQLCHAR *schema, SQLSMALLINT schemaLen,
-	       SQLCHAR *table, SQLSMALLINT tableLen)
+primary_key_rows(STMT *s, char *tname)
 {
-    STMT *s;
-    DBC *d;
+    DBC *d = (DBC *) s->dbc;
     SQLRETURN sret;
-    int i, asize, ret, nrows, ncols;
+    int i, asize = s->ncols, ret, nrows, ncols;
     int namec = -1, pkc = -1, offs;
     PTRDIFF_T size;
-    char **rowp = NULL, *errp = NULL, *sql, tname[512];
-
-    sret = mkresultset(stmt, pkeySpec2, array_size(pkeySpec2),
-		       pkeySpec3, array_size(pkeySpec3), &asize);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
-    s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
-    if (!table || table[0] == '\0' || table[0] == '%') {
-	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
-    }
-    if (tableLen == SQL_NTS) {
-	size = sizeof (tname) - 1;
-    } else {
-	size = min(sizeof (tname) - 1, tableLen);
-    }
-    strncpy(tname, (char *) table, size);
-    tname[size] = '\0';
+    char **rowp = NULL, *errp = NULL, *sql;
     unescpat(tname);
     sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
                           "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
@@ -10666,7 +10648,47 @@ drvprimarykeys(SQLHSTMT stmt,
 	xfree(pkname);
     }
     sqlite3_free_table(rowp);
-    return key_name_widths(s, 5, 5);
+    return key_name_widths(s);
+}
+
+/**
+ * Internal retrieve information about indexed columns.
+ * @param stmt statement handle
+ * @param cat catalog name/pattern or NULL
+ * @param catLen length of catalog name/pattern or SQL_NTS
+ * @param schema schema name/pattern or NULL
+ * @param schemaLen length of schema name/pattern or SQL_NTS
+ * @param table table name/pattern or NULL
+ * @param tableLen length of table name/pattern or SQL_NTS
+ * @result ODBC error code
+ */
+
+static SQLRETURN
+drvprimarykeys(SQLHSTMT stmt,
+	       SQLCHAR *cat, SQLSMALLINT catLen,
+	       SQLCHAR *schema, SQLSMALLINT schemaLen,
+	       SQLCHAR *table, SQLSMALLINT tableLen)
+{
+    STMT *s;
+    char *tname;
+    int asize;
+    SQLRETURN sret;
+
+    sret = mkresultset(stmt, pkeySpec2, array_size(pkeySpec2),
+		       pkeySpec3, array_size(pkeySpec3), &asize);
+    if (sret != SQL_SUCCESS) {
+	return sret;
+    }
+    s = (STMT *) stmt;
+    if (!table || table[0] == '\0' || table[0] == '%') {
+	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
+	return SQL_ERROR;
+    }
+    sret = key_table_name(s, table, tableLen, &tname);
+    if (sret != SQL_SUCCESS) return sret;
+    sret = primary_key_rows(s, tname);
+    xfree(tname);
+    return sret;
 }
 
 #ifndef WINTERFACE
@@ -11573,80 +11595,16 @@ fk_parent_column(DBC *d, const char *table, const char *target, int pos)
     return name;
 }
 
-/**
- * Internal retrieve information about primary/foreign keys.
- * @param stmt statement handle
- * @param PKcatalog primary key catalog name/pattern or NULL
- * @param PKcatalogLen length of PKcatalog or SQL_NTS
- * @param PKschema primary key schema name/pattern or NULL
- * @param PKschemaLen length of PKschema or SQL_NTS
- * @param PKtable primary key table name/pattern or NULL
- * @param PKtableLen length of PKtable or SQL_NTS
- * @param FKcatalog foreign key catalog name/pattern or NULL
- * @param FKcatalogLen length of FKcatalog or SQL_NTS
- * @param FKschema foreign key schema name/pattern or NULL
- * @param FKschemaLen length of FKschema or SQL_NTS
- * @param FKtable foreign key table name/pattern or NULL
- * @param FKtableLen length of FKtable or SQL_NTS
- * @result ODBC error code
- */
-
-static SQLRETURN SQL_API
-drvforeignkeys(SQLHSTMT stmt,
-	       SQLCHAR *PKcatalog, SQLSMALLINT PKcatalogLen,
-	       SQLCHAR *PKschema, SQLSMALLINT PKschemaLen,
-	       SQLCHAR *PKtable, SQLSMALLINT PKtableLen,
-	       SQLCHAR *FKcatalog, SQLSMALLINT FKcatalogLen,
-	       SQLCHAR *FKschema, SQLSMALLINT FKschemaLen,
-	       SQLCHAR *FKtable, SQLSMALLINT FKtableLen)
+static SQLRETURN
+foreign_key_rows(STMT *s, char *pname, char *fname)
 {
-    STMT *s;
-    DBC *d;
-    SQLRETURN sret;
-    int i, asize, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
+    DBC *d = (DBC *) s->dbc;
+    int i, asize = s->ncols, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
     int onu, ond;
     FKDecl *decls;
     char *pkname = NULL;
     PTRDIFF_T size;
-    char **rowp, *errp = NULL, *sql, pname[512], fname[512];
-
-    sret = mkresultset(stmt, fkeySpec2, array_size(fkeySpec2),
-		       fkeySpec3, array_size(fkeySpec3), &asize);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
-    s = (STMT *) stmt;
-    sret = starttran(s);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
-    d = (DBC *) s->dbc;
-    if ((!PKtable || PKtable[0] == '\0' || PKtable[0] == '%') &&
-	(!FKtable || FKtable[0] == '\0' || FKtable[0] == '%')) {
-	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
-	return SQL_ERROR;
-    }
-    size = 0;
-    if (PKtable) {
-	if (PKtableLen == SQL_NTS) {
-	    size = sizeof (pname) - 1;
-	} else {
-	    size = min(sizeof (pname) - 1, PKtableLen);
-	}
-	strncpy(pname, (char *) PKtable, size);
-    }
-    pname[size] = '\0';
-    size = 0;
-    if (FKtable) {
-
-	if (FKtableLen == SQL_NTS) {
-	    size = sizeof (fname) - 1;
-	} else {
-	    size = min(sizeof (fname) - 1, FKtableLen);
-	}
-	strncpy(fname, (char *) FKtable, size);
-    }
-    fname[size] = '\0';
+    char **rowp, *errp = NULL, *sql;
     if (fname[0] != '\0') {
 	int plen;
 
@@ -11981,7 +11939,65 @@ nodata:
 	sqlite3_free_table(rowp);
     }
     xfree(pkname);
-    return key_name_widths(s, 11, 12);
+    return key_name_widths(s);
+}
+
+/**
+ * Internal retrieve information about primary/foreign keys.
+ * @param stmt statement handle
+ * @param PKcatalog primary key catalog name/pattern or NULL
+ * @param PKcatalogLen length of PKcatalog or SQL_NTS
+ * @param PKschema primary key schema name/pattern or NULL
+ * @param PKschemaLen length of PKschema or SQL_NTS
+ * @param PKtable primary key table name/pattern or NULL
+ * @param PKtableLen length of PKtable or SQL_NTS
+ * @param FKcatalog foreign key catalog name/pattern or NULL
+ * @param FKcatalogLen length of FKcatalog or SQL_NTS
+ * @param FKschema foreign key schema name/pattern or NULL
+ * @param FKschemaLen length of FKschema or SQL_NTS
+ * @param FKtable foreign key table name/pattern or NULL
+ * @param FKtableLen length of FKtable or SQL_NTS
+ * @result ODBC error code
+ */
+
+static SQLRETURN SQL_API
+drvforeignkeys(SQLHSTMT stmt,
+	       SQLCHAR *PKcatalog, SQLSMALLINT PKcatalogLen,
+	       SQLCHAR *PKschema, SQLSMALLINT PKschemaLen,
+	       SQLCHAR *PKtable, SQLSMALLINT PKtableLen,
+	       SQLCHAR *FKcatalog, SQLSMALLINT FKcatalogLen,
+	       SQLCHAR *FKschema, SQLSMALLINT FKschemaLen,
+	       SQLCHAR *FKtable, SQLSMALLINT FKtableLen)
+{
+    STMT *s;
+    char *pname, *fname;
+    int asize;
+    SQLRETURN sret;
+
+    sret = mkresultset(stmt, fkeySpec2, array_size(fkeySpec2),
+		       fkeySpec3, array_size(fkeySpec3), &asize);
+    if (sret != SQL_SUCCESS) {
+	return sret;
+    }
+    s = (STMT *) stmt;
+    sret = starttran(s);
+    if (sret != SQL_SUCCESS) {
+	return sret;
+    }
+    if ((!PKtable || PKtable[0] == '\0' || PKtable[0] == '%') &&
+	(!FKtable || FKtable[0] == '\0' || FKtable[0] == '%')) {
+	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
+	return SQL_ERROR;
+    }
+    sret = key_table_name(s, PKtable, PKtableLen, &pname);
+    if (sret != SQL_SUCCESS) return sret;
+    sret = key_table_name(s, FKtable, FKtableLen, &fname);
+    if (sret == SQL_SUCCESS) {
+        sret = foreign_key_rows(s, pname, fname);
+        xfree(fname);
+    }
+    xfree(pname);
+    return sret;
 }
 
 #ifndef WINTERFACE

@@ -818,43 +818,54 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         with api.handle(3, writer) as st:
             api.ok(api.direct[mode](st, argument(sql), -3), 3, st, 'Key text DDL')
 
-    quoted = pk.replace('"', '""')
-    execute(f'CREATE TABLE "{parent}"("Код" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
-    execute(f'CREATE TABLE "{child}"("Ссылка" INTEGER CONSTRAINT [{fk}] REFERENCES "{parent}")')
-    for source, handle in (('writer', writer), ('peer', peer)):
-        for bound in (False, True):
-            for kind in ('primary', 'child', 'parent', 'both'):
-                detail = f'{label} {source} {bound} {kind}'
-                with api.handle(3, handle) as st:
-                    if kind == 'primary':
-                        rc = primary(st, None, 0, None, 0, argument(parent), -3)
-                        fields = {3: parent, 4: 'Код', 6: pk}
-                    else:
-                        p = argument(parent) if kind != 'child' else None
-                        c = argument(child) if kind != 'parent' else None
-                        rc = foreign(st, None, 0, None, 0, p, -3 if p else 0,
-                                     None, 0, None, 0, c, -3 if c else 0)
-                        fields = {3: parent, 4: 'Код', 7: child, 8: 'Ссылка', 12: fk, 13: pk}
-                    api.ok(rc, 3, st, detail)
-                    ctype, codec, term = (-8, 'utf-16le', 2) if mode == 'W' else (1, ansi, 1)
-                    buffers = {}
-                    for col in fields:
-                        buf, size = C.create_string_buffer(b'?' * 127), L(-99)
-                        buffers[col] = buf, size
-                        if bound:
-                            api.ok(api.bind(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
-                    api.ok(api.fetch(st), 3, st, detail)
-                    for col, text in fields.items():
-                        buf, size = buffers[col]
-                        if not bound:
-                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
-                        raw = text.encode(codec)
-                        require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
-                                f'{detail} col={col} size={size.value} data={buf.raw[:40].hex()}')
-                    api.ok(api.fetch(st), 3, st, detail, (100,))
-                    note('Key text verified', label, source, kind + ('-bound' if bound else '-get'))
-    execute(f'DROP TABLE "{child}"')
-    execute(f'DROP TABLE "{parent}"')
+    ctype, codec, term = (-8, "utf-16le", 2) if mode == "W" else (1, ansi, 1)
+
+    def identifiers(parent, child, key, ref, marker):
+        quoted = pk.replace('"', '""')
+        execute(f'CREATE TABLE "{parent}"("{key}" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
+        execute(f'CREATE TABLE "{child}"("{ref}" INTEGER CONSTRAINT [{fk}] REFERENCES "{parent}")')
+        for source, handle in (('writer', writer), ('peer', peer)):
+            for bound in (False, True):
+                for kind in ('primary', 'child', 'parent', 'both'):
+                    detail = f'{label} {source} {bound} {kind}'
+                    with api.handle(3, handle) as st:
+                        if kind == 'primary':
+                            rc = primary(st, None, 0, None, 0, argument(parent), -3)
+                            fields = {3: parent, 4: key, 6: pk}
+                        else:
+                            p = argument(parent) if kind != 'child' else None
+                            c = argument(child) if kind != 'parent' else None
+                            rc = foreign(st, None, 0, None, 0, p, -3 if p else 0,
+                                         None, 0, None, 0, c, -3 if c else 0)
+                            fields = {3: parent, 4: key, 7: child, 8: ref, 12: fk, 13: pk}
+                        api.ok(rc, 3, st, detail)
+                        buffers = {}
+                        for col in fields:
+                            width, length = C.c_size_t(), L()
+                            api.ok(api.describe[mode](st, col, None, 0, None, None, C.byref(width), None, None), 3, st, detail)
+                            api.ok(api.colattr[mode](st, col, 1003, None, 0, None, C.byref(length)), 3, st, detail)
+                            require(len(fields[col]) <= width.value == length.value,
+                                    f'{detail} col={col} width={width.value} need={len(fields[col])}')
+                            buf, size = C.create_string_buffer(len(fields[col].encode(codec)) + term), L(-99)
+                            buffers[col] = buf, size
+                            if bound:
+                                api.ok(api.bind(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        api.ok(api.fetch(st), 3, st, detail)
+                        for col, text in fields.items():
+                            buf, size = buffers[col]
+                            if not bound:
+                                api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                            raw = text.encode(codec)
+                            require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                    f'{detail} col={col} size={size.value} data={buf.raw[:40].hex()}')
+                        api.ok(api.fetch(st), 3, st, detail, (100,))
+                        note(marker, label, source, kind + ('-bound' if bound else '-get'))
+        execute(f'DROP TABLE "{child}"')
+        execute(f'DROP TABLE "{parent}"')
+
+    identifiers(parent, child, 'Код', 'Ссылка', 'Key text verified')
+    prefix = 'Общий' * 110
+    identifiers(prefix + 'П', prefix + 'Д', prefix + 'К', prefix + 'С', 'Identifier verified')
 
     # Distinct prefixes and tails expose column carry-over and silent clipping.
     pk = 'PK ' + pk * 36 + ' END-P'
@@ -1503,7 +1514,8 @@ if __name__ == '__main__':
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
-                  'Key DDL verified': set(), 'Key text verified': set(), 'Long key verified': set(), 'Width verified': set()}
+                  'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(),
+                  'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1513,7 +1525,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite KEY WIDTH', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite IDENTIFIERS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1529,14 +1541,14 @@ if __name__ == '__main__':
                     target = 756
                 if name == 'Key DDL verified':
                     target = 1176
-                if name == "Key text verified":
+                if name in ("Key text verified", "Identifier verified"):
                     target = 672
                 if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS KEY WIDTH 756')
+            note('PASS IDENTIFIERS 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
