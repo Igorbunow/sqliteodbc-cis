@@ -313,6 +313,60 @@ def check_bound_shape(api, h, mode, note, label, stream):
             note('Offset verified', label, base, 'stream' if stream else 'buffered')
     check_parameter_shape(api, h, mode, note, label, stream, execute)
     execute('DROP TABLE BoundShape')
+    check_prepared_write(api, h, mode, note, label, stream, execute)
+
+
+def check_prepared_write(api, h, mode, note, label, stream, execute):
+    """Reuse one INSERT across DDL, a duplicate key and savepoint rollback."""
+    count = C.WinDLL('odbc32.dll').SQLRowCount
+    count.argtypes, count.restype = [P, C.POINTER(L)], S
+    execute('CREATE TEMP TABLE WriteShape(id INTEGER PRIMARY KEY, payload BLOB)')
+    with api.handle(3, h) as st:
+        sql = 'INSERT INTO WriteShape(id,payload) VALUES(?,?)'
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'Prepare INSERT')
+        key, key_len = C.c_int64(), L(8)
+        data, size = C.create_string_buffer(16), L()
+        api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(key), 8, C.byref(key_len)),
+               3, st, 'Bind INSERT key')
+        api.ok(api.param(st, 2, 1, -2, -3, 16, 0, data, len(data), C.byref(size)),
+               3, st, 'Bind INSERT payload')
+        query = ("SELECT group_concat(item, ',') FROM (SELECT id || ':' || "
+                 "ifnull(hex(payload),'') || ':' || typeof(payload) AS item FROM WriteShape ORDER BY id)")
+        expected = []
+        for phase, index, payload in (
+            ('initial', 1, b'A\0B'), ('add', 2, None), ('duplicate', 1, b'bad'),
+            ('retry', 3, b''), ('rollback', 2, b'\xff\0'), ('release', 3, b'end'),
+        ):
+            if phase == 'add':
+                execute('SAVEPOINT write_shape')
+                execute('ALTER TABLE WriteShape ADD COLUMN tag INTEGER DEFAULT 7')
+            if phase == 'rollback':
+                execute('ROLLBACK TO write_shape')
+                expected = expected[:1]
+                api.value(h, query, b','.join(expected), mode=mode)
+                api.value(h, "SELECT count(*) FROM pragma_table_info('WriteShape')", b'2', mode=mode)
+            if phase == 'release':
+                execute('RELEASE write_shape')
+            key.value = 4294967296 + index
+            data.raw = (payload or b'').ljust(len(data), b'?')
+            size.value = -1 if payload is None else len(payload)
+            rc = api.execute(st)
+            detail = f'{label} INSERT {phase}'
+            if phase == 'duplicate':
+                diag = api.diagnostics(3, st)
+                require(rc == -1 and any(d[0] == '23000' for d in diag), f'{detail} rc={rc} {diag}')
+            else:
+                api.ok(rc, 3, st, detail)
+                affected = L(-1)
+                api.ok(count(st, C.byref(affected)), 3, st, detail)
+                require(affected.value == 1, f'{detail} affected={affected.value}')
+                value = ':null' if payload is None else payload.hex().upper() + ':blob'
+                expected.append(f'{key.value}:{value}'.encode())
+            api.value(h, query, b','.join(expected), mode=mode)
+            if phase == 'retry':
+                api.value(h, 'SELECT sum(tag) FROM WriteShape', b'21', mode=mode)
+            note('Write verified', label, phase, 'stream' if stream else 'buffered')
+    execute('DROP TABLE WriteShape')
 
 
 def check_parameter_shape(api, h, mode, note, label, stream, execute):

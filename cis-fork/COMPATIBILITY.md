@@ -1946,3 +1946,8 @@ Windows x64 acceptance 20261217T034810Z (1c60a82, tests add1da3)
 passed 42 recovery cases and 756 binding checks. Row-wise fetches
 followed changed byte offsets for BIGINT keys, BLOBs and indicators.
 Inactive rows and guard bytes remained unchanged.
+
+Windows x64 acceptance 20261217T035038Z (1c60a82, tests 9fd5a0b)
+passed 42 recovery cases and 1008 binding checks. Prepared BIGINT
+filters survived schema changes. SQL_RESET_PARAMS allowed a new input
+buffer while preserving the bound result column.
