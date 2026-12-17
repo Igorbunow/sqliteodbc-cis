@@ -2922,3 +2922,12 @@ ExactBinaryDecimal modes preserve every digit of an integral input before
 applying the requested scale and precision. This cannot recover digits lost
 before binding. Fractional inputs retain the selected conversion mode.
 Character targets are unchanged.
+
+### Large whole floating-point parameters as text (alpha.251)
+
+For CHAR, VARCHAR, LONGVARCHAR and their wide variants, whole FLOAT and
+DOUBLE inputs beyond the consecutive integer range use their exact integer
+digits through 38 digits when the field fits. This can change the spelling
+of existing values such as FLOAT 2147483520 (formerly 2147483500).
+Narrower fields retain round-trip formatting and return 22001 if it cannot
+fit. SQLite column affinity may still convert the bound text on storage.

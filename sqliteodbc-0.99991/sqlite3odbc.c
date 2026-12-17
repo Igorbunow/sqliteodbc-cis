@@ -8100,6 +8100,20 @@ floating_text_parameter(STMT *s, BINDPARM *p, int single)
     n = fp_digits(p->s3dval, single, 0, digits, &point);
     sign = p->s3dval < 0;
     if (sign) *q++ = '-';
+    /* Prefer exact integer text through 38 decimal digits.
+     * A shorter spelling can round-trip yet change the displayed units. */
+    if (fabs(p->s3dval) >= ldexp(1.0, single ? FLT_MANT_DIG : DBL_MANT_DIG)
+        && fabs(p->s3dval) <= 1e38) {
+        char whole[38];
+        int count, places;
+        count = fp_digits(p->s3dval, single, 1, whole, &places);
+        if ((SQLULEN)(places + sign) <= limit) {
+            memcpy(q, whole, count);
+            memset(q+count, '0', places-count);
+            q[places] = 0;
+            goto ready;
+        }
+    }
     fixed = point <= 0 ? 2 - point + n : (point >= n ? point : n + 1);
     if (((point >= -3 && point <= 17) || fixed <= n + 3) && (SQLULEN)(fixed + sign) <= limit) {
         if (point <= 0) {
@@ -8135,6 +8149,7 @@ floating_text_parameter(STMT *s, BINDPARM *p, int single)
             }
         }
     }
+ready:
     p->s3type = SQLITE_TEXT;
     p->s3val = p->strbuf;
     p->s3size = (int)strlen(p->strbuf);

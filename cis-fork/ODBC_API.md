@@ -421,3 +421,9 @@ All ten memory measurements showed zero growth.
 Alpha.250 adds whole FLOAT and DOUBLE parameter checks for signed values,
 positive and negative scales, precision overflow and the 38-digit boundary
 in both ExactBinaryDecimal modes.
+
+Windows x64 alpha.250 (bbab7b1) passed whole decimal checks directly and
+through the Driver Manager in both modes. All ten memory deltas were zero.
+
+Alpha.251 checks whole floating-point inputs to six text types, narrow
+fields, the unsigned 64-bit boundary and the 38-digit formatting limit.
