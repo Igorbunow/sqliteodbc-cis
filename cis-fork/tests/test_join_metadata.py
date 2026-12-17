@@ -78,6 +78,43 @@ def checks(api, h, mode, note, longnames=False):
           [('total', '', ''), ('id.sum', '', '')], [(b'2', b'3')])
 
 
+    def nullability(label, sql, expected, values):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+            ird = P()
+            api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
+            described, column, record = S(-1), L(0), S(-1)
+            buf = textbuf('?'*80, mode)
+            api.ok(api.describe[mode](st, 1, buf, len(buf), None, None, None, None,
+                                      C.byref(described)), 3, st, 'Describe nullable')
+            api.ok(api.colattr[mode](st, 1, 1008, None, 0, None, C.byref(column)), 3, st, 'Nullable')
+            api.ok(field(ird, 1, 1008, C.byref(record), C.sizeof(record), None), 4, ird, 'IRD nullable')
+            flags = (described.value, column.value, record.value)
+            actual = []
+            for _ in values:
+                api.ok(api.fetch(st), 3, st, 'Fetch nullable')
+                data, size = C.create_string_buffer(80), L()
+                api.ok(api.get(st, 1, 1, data, len(data), C.byref(size)), 3, st, 'Read nullable')
+                actual.append(None if size.value == -1 else data.value)
+            require(api.fetch(st) == 100 and actual == values, f'{label} rows {actual}')
+            note(label, flags, actual)
+            require(flags == (expected,)*3, f'{label} expected {expected}, got {flags}')
+        note('PASS nullable', label, mode)
+
+    select = 'SELECT s."item.value" FROM parts p '
+    on = ' specs s ON s.id=p.id ORDER BY p.id'
+    nullability('left', select + 'LEFT JOIN' + on, 2, [b'10k', None])
+    nullability('commented', select + 'LeFt /* test */ OUTER JOIN' + on, 2, [b'10k', None])
+    nullability('right', 'SELECT s."item.value" FROM specs s RIGHT JOIN parts p ON s.id=p.id ORDER BY p.id',
+                2, [b'10k', None])
+    nullability('full', select + 'FULL OUTER JOIN' + on, 2, [b'10k', None])
+    nullability('inner', select + 'INNER JOIN' + on, 0, [b'10k'])
+    nullability('empty', select + 'LEFT JOIN' + on + ' LIMIT 0', 2, [])
+    nullability('union', 'SELECT "item.value" FROM specs UNION ALL SELECT NULL', 2, [b'10k', None])
+    nullability('quoted', """SELECT "item.value" AS "LEFT JOIN" FROM specs
+                WHERE 'UNION' <> '' /* FULL JOIN */ -- RIGHT JOIN""", 0, [b'10k'])
+
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:

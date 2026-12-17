@@ -1728,3 +1728,17 @@ ANSI/wide runs in default, ShortNames, LongNames and StepAPI modes.
 Dotted identifiers, aliases and expression origins matched in each run.
 Catalog, numeric signedness, BLOB and GUID regressions passed. Installed
 DLL SHA-256 matched the package manifest.
+
+Windows x64 acceptance 20261217T015130Z (fc96a6c, tests 567bf64) passed
+48 join, empty result, view, self-join and aggregate checks. The DLL hash
+matched. This test verified values and origins, not result nullability.
+
+### Alpha.168 Result nullability
+
+For explicit LEFT, RIGHT or FULL joins and UNION in the statement,
+SQLDescribeCol, SQLColAttribute and the IRD report SQL_NULLABLE_UNKNOWN
+instead of inheriting SQL_NO_NULLS. Existing SQL_NULLABLE fields remain
+nullable. This conservative statement-wide rule includes preserved sides
+and nested queries. It does not expand stored view definitions. Ordinary
+inner joins and SQLColumns schema declarations are unchanged.
+See [SQLDescribeCol](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribecol-function?view=sql-server-ver17).

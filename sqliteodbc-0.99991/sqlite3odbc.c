@@ -3619,6 +3619,40 @@ findcol(char **cols, int ncols, char *name)
     return -1;
 }
 
+/* SQLite origin metadata describes a source column, not its join side
+ * or the other arms of a compound SELECT. Scan once per result. */
+static int
+result_may_extend_nulls(char *p)
+{
+    int outer = 0;
+    if (!p) return 0;
+    while (*(p = sql_skip_trivia(p))) {
+        char *word = p, *end = sql_token_end(p);
+        size_t n;
+        if (end != p) {
+            p = end;
+            outer = 0;
+            continue;
+        }
+        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+               (*p >= '0' && *p <= '9') || *p == '_' || *p == '$' ||
+               (unsigned char)*p >= 128) ++p;
+        n = p - word;
+        if (!n) {
+            ++p;
+            outer = 0;
+            continue;
+        }
+        if (n == 5 && !strncasecmp(word, "union", 5)) return 1;
+        if (outer && n == 4 && !strncasecmp(word, "join", 4)) return 1;
+        if (outer && n == 5 && !strncasecmp(word, "outer", 5)) continue;
+        outer = (n == 4 && (!strncasecmp(word, "left", 4) ||
+                            !strncasecmp(word, "full", 4))) ||
+                (n == 5 && !strncasecmp(word, "right", 5));
+    }
+    return 0;
+}
+
 /**
  * Fixup column information for a running statement.
  * @param s statement to get fresh column information
@@ -3848,6 +3882,12 @@ freet:
     }
     s->has_pk = k;
 #endif
+    if (result_may_extend_nulls((char *)s->query)) {
+        for (i = 0; i < s->dcols; ++i) {
+            if (s->dyncols[i].notnull == SQL_NO_NULLS)
+                s->dyncols[i].notnull = SQL_NULLABLE_UNKNOWN;
+        }
+    }
 }
 
 /**
