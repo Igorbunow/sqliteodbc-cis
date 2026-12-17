@@ -1922,3 +1922,7 @@ Windows x64 acceptance 20261217T033040Z (1c60a82) passed 42 recovery
 cases, including 12 streaming cursors. All 24 prepared SELECT * reuses,
 30 empty projection checks and 72 catalog comparisons passed. The
 installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T033318Z (1c60a82, tests a7ba58c)
+passed 42 recovery cases including 12 streaming runs. All 168 stable
+binding checks passed. The installed DLL hash matched the manifest.

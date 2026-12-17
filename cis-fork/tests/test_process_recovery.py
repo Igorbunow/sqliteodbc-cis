@@ -175,6 +175,38 @@ def check_bound_shape(api, h, mode, note, label, stream):
                 require(buf.value == b'new' and length.value == 3, 'Extra column value')
             api.ok(close(st), 3, st, 'Close bound cursor')
             note('Bindings verified', label, ddl or 'initial', 'stream' if stream else 'buffered')
+    with api.handle(3, h) as st:
+        free_stmt = dm.SQLFreeStmt
+        free_stmt.argtypes, free_stmt.restype = [P, C.c_ushort], S
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'Prepare ordinal SELECT')
+        buf, length = C.create_string_buffer(32), L()
+        api.ok(api.bind(st, 3, -2, buf, len(buf), C.byref(length)), 3, st, 'Bind ordinal 3')
+        sentinel = b'?' * len(buf)
+        for phase, change, expected in (
+            ('original', None, b'C\0D'),
+            ('removed', 'ALTER TABLE BoundShape DROP COLUMN payload', None),
+            ('reused', "ALTER TABLE BoundShape ADD COLUMN replacement BLOB DEFAULT X'ABCD'", b'\xab\xcd'),
+            ('unbound', "UPDATE BoundShape SET replacement=X'010002'", None),
+        ):
+            if phase == 'unbound':
+                api.ok(free_stmt(st, 2), 3, st, 'SQL_UNBIND')
+            if change:
+                execute(change)
+            buf.raw, length.value = sentinel, -99
+            api.ok(api.execute(st), 3, st, 'Execute ordinal SELECT')
+            api.ok(api.fetch(st), 3, st, 'Fetch ordinal SELECT')
+            api.ok(count(st, C.byref(n)), 3, st, 'Ordinal result width')
+            require(n.value == (2 if phase == 'removed' else 3), f'{label} {phase}: width {n.value}')
+            if expected is None:
+                require(buf.raw == sentinel and length.value == -99, f'{label} {phase}: binding touched')
+            else:
+                require(length.value == len(expected) and buf.raw[:len(expected)] == expected,
+                        f'{label} {phase}: ordinal 3 length={length.value} data={buf.raw.hex()}')
+            if phase == 'unbound':
+                api.ok(api.get(st, 3, -2, buf, len(buf), C.byref(length)), 3, st, 'Read after unbind')
+                require(length.value == 3 and buf.raw[:3] == b'\x01\0\x02', 'Unbound replacement')
+            api.ok(close(st), 3, st, 'Close ordinal cursor')
+            note('Ordinal verified', label, phase, 'stream' if stream else 'buffered')
     execute('DROP TABLE BoundShape')
 
 
