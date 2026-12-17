@@ -2546,3 +2546,17 @@ transaction control. Roll back before retrying the entire array if needed.
 Windows x64 acceptance 20261217T183125Z (6a5ee75) passed 42 recovery
 scenarios, 17010 metadata rows and 659 cancellation checks. See the
 [alpha.219 API audit](ODBC_API.md) for the unchanged alpha.218 DLL.
+
+### Alpha.219 — inventory of the alpha.218 binary
+
+Windows x64 run 20261217T190236Z (c6d823c) confirmed 79 exports,
+74 advertised IDs out of 78 and 173 successful SQLGetInfoW calls out
+of 179. The six unsupported requests matched the local inventory.
+
+### Alpha.220 — environment matching and legacy handles
+
+The direct driver now stores SQL_ATTR_CP_MATCH per environment, defaults
+to SQL_CP_STRICT_MATCH and rejects unknown modes without changing the
+previous value. Actual connection reuse remains a Driver Manager decision.
+The legacy test covers allocation, environment attributes and transaction
+scope on two independent in-memory databases under ODBC 2 and 3.

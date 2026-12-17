@@ -1,0 +1,161 @@
+"""Legacy handles, environment options and transaction scope on private databases."""
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import sys
+import traceback
+
+P, S, U, I, L = C.c_void_p, C.c_short, C.c_ushort, C.c_int, C.c_ssize_t
+ROOT = Path(__file__).resolve().parent
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def exercise(lib, driver, version, log):
+    def fn(name, *types):
+        f = getattr(lib, name)
+        f.argtypes, f.restype = types, S
+        return f
+
+    def ok(f, *args):
+        rc = f(*args)
+        require(rc in (0, 1), f'{f.__name__} rc={rc}')
+
+    def wide(text):
+        return C.create_string_buffer((text + '\0').encode('utf-16le'))
+
+    alloc_env, free_env = fn('SQLAllocEnv', P), fn('SQLFreeEnv', P)
+    alloc_db, free_db = fn('SQLAllocConnect', P, P), fn('SQLFreeConnect', P)
+    alloc_st, free_st = fn('SQLAllocStmt', P, P), fn('SQLFreeStmt', P, U)
+    get_env = fn('SQLGetEnvAttr', P, I, P, I, P)
+    set_env = fn('SQLSetEnvAttr', P, I, P, I)
+    transact = fn('SQLTransact', P, P, U)
+    connect = fn('SQLDriverConnectW', P, P, P, S, P, S, P, U)
+    disconnect = fn('SQLDisconnect', P)
+    attr = fn('SQLSetConnectAttrW', P, I, P, I)
+    execute = fn('SQLExecDirectW', P, P, I)
+    fetch, data = fn('SQLFetch', P), fn('SQLGetData', P, U, S, P, L, P)
+    env = P()
+    dbs = []
+    route = 'manager' if driver else 'direct'
+    log('Start', route, version)
+    if version == 2:
+        ok(alloc_env, C.byref(env))
+    else:
+        ok(fn('SQLAllocHandle', S, P, P), 1, None, C.byref(env))
+    try:
+        if version == 3:
+            ok(set_env, env, 200, P(3), 0)
+
+        def check_env(code, expected):
+            out, size = I(-1), I(-1)
+            ok(get_env, env, code, C.byref(out), 4, C.byref(size))
+            require(out.value == expected, f'attribute {code} expected {expected}, got {out.value}')
+            if not driver:
+                require(size.value == 4, f'attribute size {size.value}')
+
+        if not driver or version == 3:
+            check_env(200, version)
+        if not driver:
+            check_env(202, 0)
+            ok(set_env, env, 202, P(1), 0)
+            check_env(202, 1)
+            require(set_env(env, 202, P(9), 0) == -1, 'Invalid match accepted')
+            check_env(202, 1)
+            ok(set_env, env, 202, P(0), 0)
+            check_env(202, 0)
+            other = P()
+            ok(alloc_env, C.byref(other))
+            try:
+                ok(set_env, other, 202, P(1), 0)
+                check_env(202, 0)
+            finally:
+                ok(free_env, other)
+            log('PASS CP_MATCH', version)
+
+        def sql(db, text, expected=None):
+            st = P()
+            ok(alloc_st, db, C.byref(st))
+            try:
+                ok(execute, st, wide(text), -3)
+                if expected is not None:
+                    ok(fetch, st)
+                    out, size = I(), L()
+                    ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+                    require(out.value == expected and size.value == 4, f'{text} got {out.value}')
+            finally:
+                ok(free_st, st, 1)
+
+        for _ in range(2):
+            db = P()
+            ok(alloc_db, env, C.byref(db))
+            try:
+                ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            except Exception:
+                free_db(db)
+                raise
+            dbs.append(db)
+            sql(db, 'CREATE TABLE sample(x INTEGER)')
+            ok(attr, db, 102, P(0), 0)
+            sql(db, 'INSERT INTO sample VALUES(1)')
+        ok(transact, env, dbs[0], 0)
+        ok(transact, env, None, 1)
+        for db, expected in zip(dbs, (1, 0)):
+            sql(db, 'SELECT count(*) FROM sample', expected)
+            sql(db, 'INSERT INTO sample VALUES(2)')
+        ok(transact, env, None, 0)
+        for db, expected in zip(dbs, (3, 2)):
+            sql(db, 'SELECT sum(x) FROM sample', expected)
+            sql(db, 'INSERT INTO sample VALUES(10)')
+            ok(transact, None, db, 1)
+            sql(db, 'SELECT sum(x) FROM sample', expected)
+        ok(transact, env, None, 1)
+    finally:
+        for db in dbs:
+            ok(disconnect, db)
+            ok(free_db, db)
+        ok(free_env, env)
+    log('PASS handles', route, version)
+
+
+def main():
+    folder = ROOT / 'logs'
+    folder.mkdir(exist_ok=True)
+    path = folder / datetime.now(timezone.utc).strftime('legacy-%Y%m%dT%H%M%S.%fZ.log')
+    print('Log', path)
+    with path.open('x', encoding='utf-8') as stream:
+        def log(*args):
+            print(*args, file=stream, flush=True)
+            print(*args)
+        try:
+            if sys.platform == 'win32':
+                import winreg
+                require(C.sizeof(P) == 8, 'Use x64 Python')
+                name = 'SQLite3 ODBC Driver (CIS fork)'
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, 'SOFTWARE\\ODBC\\ODBCINST.INI\\' + name) as key:
+                    dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
+                digest = sha256(dll.read_bytes()).hexdigest()
+                log('DLL SHA256', digest)
+                manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+                require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+                direct, manager = C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')
+                driver = 'DRIVER={' + name + '};'
+            else:
+                direct, manager = C.CDLL(sys.argv[1]), C.CDLL('libodbc.so.2')
+                driver = 'DRIVER=' + sys.argv[1] + ';'
+            for lib, prefix in ((direct, ''), (manager, driver)):
+                for version in (2, 3):
+                    exercise(lib, prefix, version, log)
+            log('PASS LEGACY HANDLES')
+        except Exception:
+            traceback.print_exc(file=stream)
+            log('FAIL LEGACY HANDLES')
+            raise
+
+
+if __name__ == '__main__':
+    main()

@@ -13115,7 +13115,7 @@ SQLGetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val,
 	ret = SQL_SUCCESS;
 	break;
     case SQL_ATTR_CP_MATCH:
-	*((SQLINTEGER *) val) = SQL_CP_RELAXED_MATCH;
+        if (val) *((SQLINTEGER *) val) = e->cp_match;
 	if (lenp) {
 	    *lenp = sizeof (SQLINTEGER);
 	}
@@ -13182,7 +13182,11 @@ SQLSetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER len)
 	}
 	break;
     case SQL_ATTR_CP_MATCH:
-	ret = SQL_SUCCESS;
+        if (val == (SQLPOINTER) SQL_CP_STRICT_MATCH ||
+            val == (SQLPOINTER) SQL_CP_RELAXED_MATCH) {
+            e->cp_match = val ? SQL_CP_RELAXED_MATCH : SQL_CP_STRICT_MATCH;
+            ret = SQL_SUCCESS;
+        }
 	break;
     case SQL_ATTR_OUTPUT_NTS:
 	if (val == (SQLPOINTER) SQL_TRUE) {
@@ -16721,6 +16725,7 @@ drvallocenv(SQLHENV *env)
     e->magic = ENV_MAGIC;
     e->ov3 = 0;
     e->pool = 0;
+    e->cp_match = SQL_CP_STRICT_MATCH;
 #if defined(_WIN32) || defined(_WIN64)
     InitializeCriticalSection(&e->cs);
 #else
