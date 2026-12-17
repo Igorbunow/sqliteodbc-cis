@@ -95,6 +95,81 @@ def policy_matrix(api, env, name, first, second, options, note):
     note('PASS CIS POLICIES', count)
 
 
+def paired_writes(api, env, name, first, second, options, note):
+    """Keep A open while new connections replay its completed string against B."""
+    def snapshot(path):
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+            require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
+            return tuple(db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
+                         for table in ('Component', 'TMPPRTS'))
+
+    def execute(h, sql, *values, duplicate=False):
+        with api.handle(3, h) as st:
+            api.ok(api.prepare['A'](st, sql.encode('ascii'), -3), 3, st, 'Prepare')
+            buffers = []
+            for i, value in enumerate(values, 1):
+                raw = value.encode('utf-16le')
+                buf, size = C.create_string_buffer(raw + b'\0\0'), C.c_ssize_t(len(raw))
+                buffers.append((buf, size))
+                api.ok(api.param(st, i, 1, -8, -9, 128, 0, buf, C.sizeof(buf),
+                                 C.byref(size)), 3, st, 'Bind text')
+            rc = api.execute(st)
+            if duplicate:
+                diag = api.diagnostics(3, st)
+                note('Duplicate key', diag)
+                require(rc == -1 and any(x[0] == '23000' for x in diag), 'Expected 23000')
+            else:
+                api.ok(rc, 3, st, 'Execute')
+
+    def transaction(h, action, rollback=False):
+        api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual commit')
+        try:
+            action()
+        except Exception:
+            api.endtran(2, h, 1)
+            raise
+        api.ok(api.endtran(2, h, int(rollback)), 2, h, 'End transaction')
+
+    options(ForceDSNDatabase=1, AdvisoryAccessMode=1)
+    a, b = snapshot(first), snapshot(second)
+    part = ('TMP-901', 'Resistor', 'R', 'RES_0603', '47k', "Резистор 'Ёж'", 'проверка Ω')
+    link = (part[0], None, 'CIS test', '2026-12-17')
+    insert = 'INSERT INTO Component VALUES (?,?,?,?,?,?,?)'
+    marker = 'SELECT min(PartNumber) FROM Component'
+    with api.connection(env, name, 'SQLDriverConnectW', None, 1, 1) as (old, replay):
+        require(str(first) in replay, 'Expected completed A path')
+        options(Database=second)
+        for phase in ('rollback', 'commit', 'edit', 'delete'):
+            note('Start', phase)
+            with api.connection(env, name, 'SQLDriverConnectW', None, 1, 1, replay) as (h, result):
+                require(str(second) in result, 'Completed path did not follow DSN')
+                api.value(old, marker, b'A-C001')
+                api.value(h, marker, b'B-C001')
+
+                def change():
+                    if phase in ('rollback', 'commit'):
+                        execute(h, insert, *part)
+                        execute(h, 'INSERT INTO TMPPRTS VALUES (?,NULL,?,?)', link[0], *link[2:])
+                        api.value(h, 'SELECT count(*) FROM Component JOIN TMPPRTS ON PartNumber=TMPPRTNO', b'1')
+                        if phase == 'rollback':
+                            execute(h, insert, *part, duplicate=True)
+                    elif phase == 'edit':
+                        execute(h, 'UPDATE Component SET Value=? WHERE PartNumber=?', '68k', part[0])
+                    else:
+                        execute(h, 'DELETE FROM TMPPRTS WHERE TMPPRTNO=?', part[0])
+                        execute(h, 'DELETE FROM Component WHERE PartNumber=?', part[0])
+
+                transaction(h, change, phase == 'rollback')
+            expected = b
+            if phase in ('commit', 'edit'):
+                row = part if phase == 'commit' else part[:4] + ('68k',) + part[5:]
+                expected = (b[0] + [row], [link])
+            require(snapshot(second) == expected, 'Unexpected B contents after ' + phase)
+            require(snapshot(first) == a, 'Unexpected changes in A')
+            note('PASS', phase)
+    note('PASS CIS PAIRS')
+
+
 def run(folder, log):
     import winreg as reg
 
@@ -195,6 +270,9 @@ def run(folder, log):
 
         options(ReadOnly=0, UnicodeSearch=0, CatalogMode='Standard', Tracefile=folder / 'baseline.log')
         profile(first)
+        if sys.argv[1:] == ["--pairs"]:
+            paired_writes(api, env, name, first, second, options, note)
+            return
         if sys.argv[1:] == ["--policies"]:
             policy_matrix(api, env, name, first, second, options, note)
             return

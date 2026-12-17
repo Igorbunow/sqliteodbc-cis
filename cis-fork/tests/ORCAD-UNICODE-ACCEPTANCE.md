@@ -95,3 +95,12 @@ read-only access and replayed A, but opened B writable under the preset.
 ROLLBACK restored B-R001 from 11k to 10k. COMMIT persisted 12k. All
 other values matched the fixtures and both integrity checks passed.
 This covers ODBC UPDATE separately from Capture's temporary part creation.
+
+### DSN policies (8979bda, 20261217T005800Z)
+
+Windows x64 passed 36/36 with the expected installed DLL. Both ANSI and
+wide paths selected the expected database, including the Cyrillic filename.
+Of 32 write attempts, 12 succeeded and 20 returned 25006. The trace shows
+32 rollbacks. Both empty path checks returned 08001 and both missing files
+with NoCreat=1 returned HY000 / SQLite 14. No fallback or file creation.
+Both integrity checks returned ok and both original row sets were intact.
