@@ -1971,3 +1971,8 @@ Windows x64 acceptance 20261217T040415Z (1c60a82, tests 39a2a2e)
 passed 42 recovery cases and 1008 range, audit and guard checks.
 ABORT preserved earlier work and IGNORE skipped only the guarded key.
 Prepared UPDATE and DELETE succeeded after removing the guard.
+
+Windows x64 acceptance 20261217T040630Z (1c60a82, tests a5bb0c9)
+passed 42 recovery cases and 1344 range and trigger checks. FAIL
+retained the first change and its audit entry. ROLLBACK removed the
+earlier marker as well. Both prepared statements remained reusable.

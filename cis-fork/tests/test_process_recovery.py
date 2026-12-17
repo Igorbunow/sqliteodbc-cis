@@ -566,6 +566,52 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_manual_conflicts(api, h, mode, note, label):
+    """Check transaction boundaries after a trigger interrupts a manual write."""
+    def execute(sql):
+        with api.handle(3, h) as ddl:
+            api.exec(ddl, sql, mode)
+
+    execute('CREATE TEMP TABLE ManualWrite(id INTEGER PRIMARY KEY)')
+    query = "SELECT coalesce(group_concat(id),'empty') FROM (SELECT id FROM ManualWrite ORDER BY id)"
+    for action in ('ABORT', 'FAIL', 'IGNORE', 'ROLLBACK'):
+        reason = 'IGNORE' if action == 'IGNORE' else f"{action},'manual conflict'"
+        timing = 'BEFORE' if action == 'IGNORE' else 'AFTER'
+        execute(f'CREATE TEMP TRIGGER manual_guard {timing} INSERT ON ManualWrite '
+                f'WHEN new.id=2 BEGIN SELECT RAISE({reason}); END')
+        for completion, end in enumerate(('commit', 'rollback')):
+            detail = f'{label} manual {action} {end}'
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, detail)
+            with api.handle(3, h) as st:
+                sql = 'INSERT INTO ManualWrite VALUES(?)'
+                api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, detail)
+                key, size = C.c_int64(), L(8)
+                api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(key), 8, C.byref(size)),
+                       3, st, detail)
+                for key.value in (1, 2, 3):
+                    rc = api.execute(st)
+                    if key.value != 2:
+                        api.ok(rc, 3, st, detail)
+                    elif action == 'IGNORE':
+                        api.ok(rc, 3, st, detail, (100,))
+                    else:
+                        diag = api.diagnostics(3, st)
+                        require(rc == -1 and any(d[0] == '23000' for d in diag), f'{detail} {rc} {diag}')
+                    setting = C.c_uint(99)
+                    api.ok(api.getattr(h, 102, C.byref(setting), C.sizeof(setting), None), 2, h, detail)
+                    require(setting.value == 0, f'{detail} autocommit changed')
+            expected = {'FAIL': b'1,2,3', 'ROLLBACK': b'3'}.get(action, b'1,3')
+            api.value(h, query, expected, mode=mode)
+            api.ok(api.endtran(2, h, completion), 2, h, detail)
+            api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
+            api.value(h, query, expected if end == 'commit' else b'empty', mode=mode)
+            if end == 'commit':
+                execute('DELETE FROM ManualWrite')
+            note('Manual verified', label, action.lower(), end)
+        execute('DROP TRIGGER manual_guard')
+    execute('DROP TABLE ManualWrite')
+
+
 def check_empty_shape(api, h, mode, note):
     dm = C.WinDLL('odbc32.dll')
     count = dm.SQLNumResultCols
@@ -672,6 +718,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             stream = reader == "stream"
             with connection(api, env, name, journal, mode, stream) as (h, _):
                 check_bound_shape(api, h, mode, note, label, stream)
+                check_manual_conflicts(api, h, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -746,18 +793,18 @@ if __name__ == '__main__':
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
-                  'Conflict verified': set()}
+                  'Conflict verified': set(), 'Manual verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite TRIGGER CONFLICTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite MANUAL TRANSACTIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS TRIGGER CONFLICTS 336 + 336 + 336 + 336')
+            note('PASS MANUAL TRANSACTIONS 336 + 336 + 336 + 336 + 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
