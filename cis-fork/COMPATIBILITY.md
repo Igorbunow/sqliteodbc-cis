@@ -1981,3 +1981,8 @@ Windows x64 acceptance 20261217T041015Z (1c60a82, tests 3d3a0fd)
 passed 42 recovery cases and 1680 checks in five groups. Manual mode
 survived all four trigger actions. After SQLite rolled back, the next
 insert could be committed or rolled back independently via SQLEndTran.
+
+Windows x64 acceptance 20261217T041238Z (1c60a82, tests 7bfc3d8)
+passed 42 recovery cases and 2016 checks in six groups. Enabling
+autocommit immediately after each trigger action or after retry
+preserved committed rows across the next manual rollback.

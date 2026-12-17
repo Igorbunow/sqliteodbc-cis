@@ -566,13 +566,18 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
-def check_manual_conflicts(api, h, mode, note, label):
+def check_manual_conflicts(api, h, mode, note, label, peer=None):
     """Check transaction boundaries after a trigger interrupts a manual write."""
     def execute(sql):
         with api.handle(3, h) as ddl:
             api.exec(ddl, sql, mode)
 
-    execute('CREATE TEMP TABLE ManualWrite(id INTEGER PRIMARY KEY)')
+    def visible(expected):
+        if peer is not None:
+            api.value(peer, query, expected, mode=mode)
+
+    scope = 'TEMP ' if peer is None else ''
+    execute(f'CREATE {scope}TABLE ManualWrite(id INTEGER PRIMARY KEY)')
     query = "SELECT coalesce(group_concat(id),'empty') FROM (SELECT id FROM ManualWrite ORDER BY id)"
     for action in ('ABORT', 'FAIL', 'IGNORE', 'ROLLBACK'):
         reason = 'IGNORE' if action == 'IGNORE' else f"{action},'manual conflict'"
@@ -600,6 +605,7 @@ def check_manual_conflicts(api, h, mode, note, label):
                     setting = C.c_uint(99)
                     api.ok(api.getattr(h, 102, C.byref(setting), C.sizeof(setting), None), 2, h, detail)
                     require(setting.value == 0, f'{detail} autocommit changed')
+                    visible(b'empty')
                     if (end, key.value) in (('immediate', 2), ('after-retry', 3)):
                         api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
                         setting.value = 99
@@ -611,29 +617,34 @@ def check_manual_conflicts(api, h, mode, note, label):
                     retained = {'ROLLBACK': [], 'FAIL': [1, 2]}.get(action, [1])
                     if end == 'after-retry':
                         retained.append(3)
+                    visible(','.join(map(str, retained)).encode() or b'empty')
                     key.value = 4
                     api.ok(api.execute(st), 3, st, detail)
                     retained.append(4)
                     committed = ','.join(map(str, retained)).encode()
                     api.value(h, query, committed, mode=mode)
+                    visible(committed)
                     api.ok(api.setattr(h, 102, P(0), 0), 2, h, detail)
                     key.value = 5
                     api.ok(api.execute(st), 3, st, detail)
                     api.value(h, query, committed + b',5', mode=mode)
+                    visible(committed)
                     api.ok(api.endtran(2, h, 1), 2, h, detail)
                     api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
                     api.value(h, query, committed, mode=mode)
+                    visible(committed)
                     execute('DELETE FROM ManualWrite')
-                    note('Switch verified', label, action.lower(), end)
+                    note('Switch verified' if peer is None else 'PeerSwitch verified', label, action.lower(), end)
                     continue
             expected = {'FAIL': b'1,2,3', 'ROLLBACK': b'3'}.get(action, b'1,3')
             api.value(h, query, expected, mode=mode)
             api.ok(api.endtran(2, h, 0 if end == 'commit' else 1), 2, h, detail)
+            visible(expected if end == 'commit' else b'empty')
             api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
             api.value(h, query, expected if end == 'commit' else b'empty', mode=mode)
             if end == 'commit':
                 execute('DELETE FROM ManualWrite')
-            note('Manual verified', label, action.lower(), end)
+            note('Manual verified' if peer is None else 'PeerManual verified', label, action.lower(), end)
         execute('DROP TRIGGER manual_guard')
     execute('DROP TABLE ManualWrite')
 
@@ -745,6 +756,8 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             with connection(api, env, name, journal, mode, stream) as (h, _):
                 check_bound_shape(api, h, mode, note, label, stream)
                 check_manual_conflicts(api, h, mode, note, label)
+                with connection(api, env, name, journal, mode) as (peer, _):
+                    check_manual_conflicts(api, h, mode, note, label, peer)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -819,18 +832,19 @@ if __name__ == '__main__':
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
-                  'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set()}
+                  'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
+                  'PeerSwitch verified': set(), 'PeerManual verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite AUTOCOMMIT SWITCH', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite PEER VISIBILITY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS AUTOCOMMIT SWITCH 6 x 336')
+            note('PASS PEER VISIBILITY 8 x 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
