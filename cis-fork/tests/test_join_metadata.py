@@ -12,6 +12,53 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+def check_writer_retry(api, h, peer, mode, note):
+    """Reuse a prepared statement and its binding after a conflicting write."""
+    count_rows = C.WinDLL('odbc32.dll').SQLRowCount
+    count_rows.argtypes, count_rows.restype = [P, C.POINTER(L)], S
+    snapshot = 'SELECT group_concat(v) FROM (SELECT v FROM WriterTest ORDER BY id)'
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TABLE WriterTest(id INTEGER PRIMARY KEY, v INT)', mode)
+    for action, sql, result in (
+        ('update', 'UPDATE WriterTest SET v=v+10', b'11,2'),
+        ('delete', 'DELETE FROM WriterTest', b'2'),
+    ):
+        for end, label in ((1, 'rollback'), (0, 'commit')):
+            with api.handle(3, h) as st:
+                api.exec(st, 'INSERT INTO WriterTest VALUES(1,1),(2,2)', mode)
+            with api.handle(3, h) as st:
+                query = sql + ' WHERE id=1 AND v=?'
+                api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare retry')
+                marker, length = C.c_int64(1), L(8)
+                api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(marker), 8, C.byref(length)),
+                       3, st, 'Bind retry marker')
+                api.ok(api.setattr(peer, 102, P(0), 0), 2, peer, 'Hold writer lock')
+                try:
+                    with api.handle(3, peer) as other:
+                        api.exec(other, 'UPDATE WriterTest SET v=7 WHERE id=1', mode)
+                    rc = api.execute(st)
+                    diag = api.diagnostics(3, st)
+                    note('Blocked writer', action, label, rc, diag)
+                    require(rc == -1 and any(native == 5 for _, native, _ in diag),
+                            f'Expected SQLITE_BUSY, got {rc} {diag}')
+                    api.value(h, snapshot, b'1,2', mode=mode)
+                    api.value(peer, snapshot, b'7,2', mode=mode)
+                    api.ok(api.endtran(2, peer, end), 2, peer, 'Release writer lock')
+                finally:
+                    api.ok(api.endtran(2, peer, 1), 2, peer, 'Clean up writer')
+                    api.ok(api.setattr(peer, 102, P(1), 0), 2, peer, 'Restore autocommit')
+                api.ok(api.execute(st), 3, st, 'Retry statement', (0,) if end else (0, 100))
+                count = L(-1)
+                api.ok(count_rows(st, C.byref(count)), 3, st, 'Retry count')
+                require(count.value == end, f'{action} after {label}: {count.value}')
+                api.value(peer, snapshot, result if end else b'7,2', mode=mode)
+                note('PASS writer', action, label, count.value, mode)
+            with api.handle(3, h) as st:
+                api.exec(st, 'DELETE FROM WriterTest', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'DROP TABLE WriterTest', mode)
+
+
 def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_count):
     """Interleave two connections. The original marker is the optimistic guard."""
     before, changed = b'1,2,3', b'2,3,7'
@@ -57,6 +104,7 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
 
 
 def checks(api, h, mode, note, longnames, peer):
+    check_writer_retry(api, h, peer, mode, note)
     dm = C.WinDLL('odbc32.dll')
     attr = getattr(dm, 'SQLGetStmtAttr' + mode)
     attr.argtypes, attr.restype = [P, I, P, I, P], S
@@ -458,7 +506,7 @@ def run(folder, note):
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
             for option in ("", "ShortNames", "LongNames", "StepAPI"):
-                text = f"DSN={name};" + (f"{option}=1;" if option else "")
+                text = f"DSN={name};Timeout=100;" + (f"{option}=1;" if option else "")
                 note("Testing", mode, option or "default")
                 with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
                     with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):

@@ -1821,3 +1821,8 @@ Windows x64 acceptance 20261217T023215Z (3704277, tests a4e97e3)
 passed 760 checks. The 128 single-connection rollback cases confirmed
 UPDATE counts 1/0/1 and DELETE counts 1/0 with the original marker in
 the predicate. The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T023433Z (3704277, tests c2a370e)
+passed 1080 checks including 320 two-connection cases. Readers saw
+committed values only. Stale marker predicates affected zero rows and
+refreshing the marker allowed one update. The installed DLL hash matched.
