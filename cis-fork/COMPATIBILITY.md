@@ -1685,3 +1685,15 @@ SQLite binary comparisons. An explicit COLLATE NOCASE still overrides
 comparison behavior. AUTO_UNIQUE_VALUE is false for ordinary numeric
 types and NULL where inapplicable. Rowid generation is column-specific.
 This changes catalog reporting only. See [SQLGetTypeInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgettypeinfo-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T012810Z (3b0d55e) passed the catalog
+and both flags on all 23 rows for A and W. GUID and BLOB regression
+checks passed. Installed DLL hash matched.
+
+### Alpha.165 Result descriptor signedness
+
+SQLGetDescField on the implementation row descriptor now uses the
+SQLColAttribute numeric signedness calculation. SQLite REAL, FLOAT,
+DOUBLE and NUMERIC declarations mapped to SQL_DOUBLE report SQL_FALSE
+for SQL_DESC_UNSIGNED. Explicit unsigned integer declarations retain
+their flag. This does not change storage or default C value conversion.

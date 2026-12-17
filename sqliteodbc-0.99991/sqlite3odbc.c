@@ -9593,7 +9593,12 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         case SQL_DESC_CATALOG_NAME: r.name = c->db; field = SQL_DESC_NAME; break;
         case SQL_DESC_SCHEMA_NAME: r.name = ""; field = SQL_DESC_NAME; break;
         case SQL_DESC_AUTO_UNIQUE_VALUE: CIS_DESC_OUT(SQLINTEGER,c->autoinc);
-        case SQL_DESC_UNSIGNED: CIS_DESC_OUT(SQLSMALLINT,c->nosign);
+        case SQL_DESC_UNSIGNED: {
+            SQLLEN flag;
+            if (!cis_numeric_result_attribute(c, SQL_COLUMN_UNSIGNED, &flag))
+                flag = c->nosign ? SQL_TRUE : SQL_FALSE;
+            CIS_DESC_OUT(SQLSMALLINT, (SQLSMALLINT)flag);
+        }
         }
     }
     switch (field) {

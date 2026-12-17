@@ -179,6 +179,34 @@ def checks(api, h, mode, note):
             mismatches.append((row[0], row[7], row[11]))
     require(not mismatches, f'CASE_SENSITIVE / AUTO_UNIQUE_VALUE mismatch {mismatches}')
     note('PASS TYPE FLAGS', mode, len(full))
+    dm = C.WinDLL('odbc32.dll')
+    attr = getattr(dm, 'SQLGetStmtAttr' + mode)
+    attr.argtypes, attr.restype = [P, C.c_int32, P, C.c_int32, P], S
+    field = getattr(dm, 'SQLGetDescField' + mode)
+    field.argtypes, field.restype = [P, S, S, P, C.c_int32, P], S
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TEMP TABLE sign_probe(r REAL, f FLOAT, d DOUBLE, n NUMERIC, '
+                 'i INTEGER, u INTEGER UNSIGNED, b BIGINT, t VARCHAR(8))', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, "INSERT INTO sign_probe VALUES(-1.5,-2.5,-3.5,-4.5,-5,6,-7,'text')", mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'SELECT * FROM sign_probe', mode)
+        ird = P()
+        api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
+        differences = []
+        for col, expected in enumerate((0, 0, 0, 0, 0, 1, 0, 1), 1):
+            column, record = L(0), S(-1)
+            api.ok(api.colattr[mode](st, col, 8, None, 0, None, C.byref(column)), 3, st, 'Unsigned')
+            api.ok(field(ird, col, 8, C.byref(record), C.sizeof(record), None), 4, ird, 'IRD unsigned')
+            if column.value != expected or record.value != expected:
+                differences.append((col, expected, column.value, record.value))
+        require(not differences, f'Column, expected, SQLColAttribute, IRD: {differences}')
+        api.ok(api.fetch(st), 3, st, 'Fetch signed values')
+        for col, expected in enumerate((-1.5, -2.5, -3.5, -4.5), 1):
+            value, size = C.c_double(), L()
+            api.ok(api.get(st, col, 99, C.byref(value), C.sizeof(value), C.byref(size)), 3, st, 'Default double')
+            require(size.value == 8 and value.value == expected, f'Default numeric value {col}')
+    note('PASS RESULT SIGN', mode)
 
 
 def run(folder, note):
