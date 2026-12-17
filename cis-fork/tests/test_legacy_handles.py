@@ -154,6 +154,64 @@ def exercise(lib, driver, version, log):
             check_text(8, 0.03, 12, 4, "0.03")
             check_text(7, 1.401298464324817e-45, 12, 8, '1e-45')
             log('PASS floating text', route, int(exact))
+            ok(prepare, st, wide('SELECT ?'), -3)
+            for number in (1.0000000000000002, 1.2345678901234567, sys.float_info.max, 5e-324):
+                source = C.c_double(number)
+                ok(bind, st, 1, 1, 8, 8, 0, 0, C.byref(source), 8, None)
+                ok(repeat, st)
+                ok(fetch, st)
+                got, n = C.c_double(), L()
+                ok(data, st, 1, 8, C.byref(got), 8, C.byref(n))
+                require(got.value == number, f'REAL {number} got {got.value}')
+                ok(free_st, st, 0)
+            # Halfway between adjacent binary32 values. The last decimal
+            # digit must survive until the one rounding to single precision.
+            midpoint = '1.000000059604644775390625'
+            for literal, want in (
+                    (midpoint, 1.0),
+                    (midpoint + '1', 1.0 + 2**-23),
+                    ('-' + midpoint + '1', -1.0 - 2**-23),
+                    ('1.0000001788139343261718749', 1.0 + 2**-23),
+                    ('1.000000178813934326171875', 1.0 + 2**-22)):
+                src = C.create_string_buffer(literal.encode('ascii'))
+                for target in (12, 7):
+                    ok(bind, st, 1, 1, 1, target, 64 if target == 12 else 7, 0,
+                       src, len(src), None)
+                    ok(repeat, st)
+                    ok(fetch, st)
+                    out, n = C.c_float(), L()
+                    ok(data, st, 1, 7, C.byref(out), 4, C.byref(n))
+                    require(n.value == 4 and out.value == want,
+                            f'SQL type {target} input {literal}: expected {want}, got {out.value}')
+                    ok(free_st, st, 0)
+            # Exercise mixed storage classes and repeated bound fetches.
+            ok(free_st, st, 3)
+            column = fn('SQLBindCol', P, U, S, P, L, P)
+            flag = fn('SQLSetStmtAttrW', P, I, P, I)
+            ok(free_st, st, 1)
+            st = P()
+            ok(alloc_st, db, C.byref(st))
+            ok(flag, st, 6, 0 if 'StepAPI=1' in connection else 3, 0)
+            ok(execute, st, wide('CREATE TABLE read_fp(id INTEGER PRIMARY KEY, v)'), -3)
+            ok(prepare, st, wide('INSERT INTO read_fp(v) VALUES(?)'), -3)
+            source = C.c_double()
+            ok(bind, st, 1, 1, 8, 8, 0, 0, C.byref(source), 8, None)
+            values = [1.0 + 2**-24, 1.0 + 3*2**-24, -1.0 - 2**-24, 1.0000000000000002]
+            for value in values:
+                source.value = value
+                ok(repeat, st)
+            ok(free_st, st, 3)
+            ok(execute, st, wide("INSERT INTO read_fp(v) VALUES('1.0000000596046447753906251'),(NULL)"), -3)
+            out, n = C.c_float(), L()
+            ok(column, st, 2, 7, C.byref(out), 4, C.byref(n))
+            ok(execute, st, wide('SELECT id,v FROM read_fp ORDER BY id'), -3)
+            for want in [C.c_float(v).value for v in values] + [1.0 + 2**-23]:
+                ok(fetch, st)
+                require(n.value == 4 and out.value == want, f'Bound FLOAT {out.value} != {want}')
+            ok(fetch, st)
+            require(n.value == -1 and fetch(st) == 100, 'Bound NULL and end of REAL rows')
+            log('PASS bound REAL', route, 'step' if 'StepAPI=1' in connection else 'static')
+            log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
                 free_st(st, 1)
@@ -1708,7 +1766,7 @@ def exercise(lib, driver, version, log):
 
         if version == 3:
             floating_decimals(driver + "Database=:memory:;", False)
-            floating_decimals(driver + "Database=:memory:;ExactBinaryDecimal=1;", True)
+            floating_decimals(driver + "Database=:memory:;StepAPI=1;ExactBinaryDecimal=1;", True)
             if not driver:
                 floating_decimals("Database=:memory:;eXaCtBiNaRyDeCiMaL=1;", True)
                 floating_decimals("Database=:memory:;ExactBinaryDecimalX=1;", False)

@@ -1601,7 +1601,7 @@ typedef struct tblres {
 /* Record exact text lengths for embedded NULs and text that resembles
  * the driver's internal X'...' BLOB representation. */
 static char *
-copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
+copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index, const double *real)
 {
     const unsigned char *text = sqlite3_column_text(stmt, col);
     int n;
@@ -1622,9 +1622,10 @@ copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
         }
         (*sizes)[index] = n;
     }
-    copy = xmalloc((size_t) n + 1);
+    copy = xmalloc((size_t) n + 1 + (real ? sizeof(*real) : 0));
     if (copy) {
         memcpy(copy, text, (size_t) n + 1);
+        if (real) memcpy(copy + n + 1, real, sizeof(*real));
     }
     return copy;
 }
@@ -1683,6 +1684,7 @@ nomem:
                 t->resarr = resnew;
                 goto nomem;
             }
+            memset(types + t->nalloc, 0, nalloc - t->nalloc);
             t->celltypes = types;
         }
 	t->nalloc = nalloc;
@@ -1721,17 +1723,16 @@ nomem:
     if (rc == SQLITE_ROW) {
 	for (i = 0; i < ncol; i++) {
 	    int coltype = sqlite3_column_type(t->stmt, i);
-            int save_real = coltype == SQLITE_FLOAT && t->s->curtype != SQL_CURSOR_FORWARD_ONLY &&
-                t->s->has_pk > 0 && i < t->s->dcols && t->s->dyncols[i].ispk > 0;
-            double real_key = save_real ? sqlite3_column_double(t->stmt, i) : 0.0;
-            if (t->s->curtype != SQL_CURSOR_FORWARD_ONLY && t->s->has_pk > 0) {
+            int save_real = coltype == SQLITE_FLOAT;
+            double real_value = save_real ? sqlite3_column_double(t->stmt, i) : 0.0;
+            if (save_real || (t->s->curtype != SQL_CURSOR_FORWARD_ONLY && t->s->has_pk > 0)) {
                 if (!t->celltypes) {
                     t->celltypes = xmalloc(t->nalloc);
                     if (!t->celltypes) goto nomem;
+                    memset(t->celltypes, 0, t->nalloc);
                 }
                 /* SQLITE_FLOAT promises an exact double after the display string. */
-                t->celltypes[t->ndata - 1] = coltype == SQLITE_FLOAT && !save_real
-                    ? 0 : (unsigned char)coltype;
+                t->celltypes[t->ndata - 1] = (unsigned char)coltype;
             }
 
 	    p = NULL;
@@ -1774,27 +1775,22 @@ nomem:
 			*p = '.';
 		    }
 		}
-		p = xstrdup(buffer);
+		p = xmalloc(strlen(buffer) + 1 + sizeof(real_value));
+                if (p) {
+                    strcpy(p, buffer);
+                    memcpy(p + strlen(p) + 1, &real_value, sizeof(real_value));
+                }
 		if (!p) {
 		    goto nomem;
 		}
 #endif
 	    } else if (coltype != SQLITE_NULL) {
-                p = copy_result_text(t->stmt, i, &t->cellbytes, t->nalloc, t->ndata - 1);
+                p = copy_result_text(t->stmt, i, &t->cellbytes, t->nalloc, t->ndata - 1,
+                                     save_real ? &real_value : NULL);
 		if (!p) {
 		    goto nomem;
 		}
 	    }
-            if (save_real) {
-                size_t len = strlen(p) + 1;
-                char *extended = xrealloc(p, len + sizeof(real_key));
-                if (!extended) {
-                    xfree(p);
-                    goto nomem;
-                }
-                p = extended;
-                memcpy(p + len, &real_key, sizeof(real_key));
-            }
 	    t->resarr[t->ndata++] = p;
 	}
 	t->nrow++;
@@ -6602,6 +6598,7 @@ s3stmt_step(STMT *s)
     DBC *d = (DBC *) s->dbc;
     char **rowd = NULL;
     int *cellbytes = NULL;
+    unsigned char *celltypes = NULL;
     const char *errp = NULL;
     int i, ncols, rc;
 
@@ -6752,8 +6749,17 @@ s3stmt_step(STMT *s)
 	    ++rowd;
 	    for (i = 0; i < ncols; i++) {
 		int coltype = sqlite3_column_type(s->s3stmt, i);
+                double real_value = coltype == SQLITE_FLOAT ? sqlite3_column_double(s->s3stmt, i) : 0.0;
 
 		rowd[i] = rowd[i + ncols] = NULL;
+                if (coltype == SQLITE_FLOAT) {
+                    if (!celltypes) {
+                        celltypes = xmalloc(2 * ncols);
+                        if (!celltypes) continue;
+                        memset(celltypes, 0, 2 * ncols);
+                    }
+                    celltypes[i + ncols] = SQLITE_FLOAT;
+                }
 		if (coltype == SQLITE_BLOB) {
 		    int k, nbytes = sqlite3_column_bytes(s->s3stmt, i);
 		    char *qp;
@@ -6792,11 +6798,15 @@ s3stmt_step(STMT *s)
 			    *p = '.';
 			}
 		    }
-		    rowd[i + ncols] = xstrdup(buffer);
+                    rowd[i + ncols] = xmalloc(strlen(buffer) + 1 + sizeof(real_value));
+                    if (rowd[i + ncols]) {
+                        strcpy(rowd[i + ncols], buffer);
+                        memcpy(rowd[i + ncols] + strlen(buffer) + 1, &real_value, sizeof(real_value));
+                    }
 #endif
 		} else if (coltype != SQLITE_NULL) {
                     rowd[i + ncols] = copy_result_text(s->s3stmt, i, &cellbytes,
-                                                       2 * ncols, i + ncols);
+                                                       2 * ncols, i + ncols, coltype == SQLITE_FLOAT ? &real_value : NULL);
 		}
 	    }
 	    for (i = 0; i < ncols; i++) {
@@ -6810,6 +6820,7 @@ s3stmt_step(STMT *s)
 		}
 		if (value && !rowd[i + ncols]) {
                     freep(&cellbytes);
+                    freep(&celltypes);
 		    freerows(rowd);
 		    rowd = 0;
 		    break;
@@ -6820,6 +6831,7 @@ s3stmt_step(STMT *s)
 	    freeresult(s, 0);
 	    s->nrows = 1;
             s->cellbytes = cellbytes;
+            s->celltypes = celltypes;
 	    s->rows = rowd;
 	    s->rowfree = freerows;
 	    if (rc == SQLITE_DONE) {
@@ -20047,7 +20059,8 @@ floating_result(STMT *s, const char *src, const char *end, int type,
             input = copy;
         }
     }
-    number = strtod(input, &tail);
+    /* Round decimal text directly to the requested binary precision. */
+    number = type == SQL_C_FLOAT ? (double)strtof(input, &tail) : strtod(input, &tail);
     while (*tail == ' ') ++tail;
     if (*tail || tail == input) {
         freep(&copy);
@@ -20386,6 +20399,14 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         case SQL_C_UBIGINT:
         case SQL_C_SBIGINT:
 #endif
+            if ((type == SQL_C_FLOAT || type == SQL_C_DOUBLE) && s->celltypes &&
+                s->celltypes[data - s->rows] == SQLITE_FLOAT) {
+                double original;
+                memcpy(&original, *data + strlen(*data) + 1, sizeof(original));
+                sret = checked_float(s, original, original != 0, type, val, lenp);
+                if (sret == SQL_ERROR) return sret;
+                goto done;
+            }
             sret = convert_number(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
                                   type, val, lenp, 0, precision, scale);
             if (sret == SQL_ERROR) return sret;

@@ -2891,3 +2891,13 @@ values or narrow fields. Negative zero becomes 0. If no supported
 representation fits a nonzero ColumnSize the driver reports 22001.
 ExactBinaryDecimal remains specific to DECIMAL and NUMERIC. SQLite
 column affinity can still convert the text on storage.
+
+### Single-precision rounding and native REAL reads (alpha.248)
+
+Text converted to SQL_C_FLOAT or bound to SQL_REAL now rounds directly
+to binary32. This avoids rounding twice near a midpoint. Native SQLite
+REAL results retain their binary64 payload for SQL_C_FLOAT and SQL_C_DOUBLE
+in both materialized and stepped rows. Character reads retain the existing
+display text. Keeping this payload costs eight bytes per REAL value that
+was not already an exact key, plus a byte per allocated cell when the
+storage class array was not already needed.

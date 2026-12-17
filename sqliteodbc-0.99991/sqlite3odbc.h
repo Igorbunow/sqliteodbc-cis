@@ -347,7 +347,7 @@ typedef struct stmt {
     int put_seen;               /**< SQLPutData succeeded for the current token */
     int nrows;			/**< Number of result rows */
     int *cellbytes;             /**< Optional byte counts for text with embedded NUL or a BLOB-like prefix */
-    unsigned char *celltypes;   /**< SQLite storage classes for static keyed results */
+    unsigned char *celltypes;   /**< Storage classes for REAL payloads and static keys */
     int rowp;			/**< Current result row */
     int rowprs;			/**< Current start row of rowset */
     char **rows;		/**< 2-dim array, result set */

@@ -398,3 +398,10 @@ Windows x64 6e9dbc1 passed ATTRIBUTES, including decimal GUI off/on,
 DSN override and both 55-row checks. Alpha.247 verifies SQLite storage
 class, byte counts, width errors, extreme exponents and buffer reuse
 through direct and managed connections in both decimal modes.
+
+### Alpha.247 Windows acceptance and alpha.248 floating reads
+
+Windows x64 ea4a08c passed ATTRIBUTES and all floating text checks.
+Alpha.248 checks decimal text on both sides of binary32 midpoints, ties
+to even, binary64 extremes, and mixed REAL, TEXT and NULL bound reads
+through static and forward-only StepAPI cursors.
