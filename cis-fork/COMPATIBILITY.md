@@ -1936,3 +1936,8 @@ Windows x64 acceptance 20261217T033853Z (1c60a82, tests 2e6760a)
 passed 42 recovery cases and 504 binding checks. Binary truncation
 reported the full length and 01004. Exact, short and empty BLOBs
 returned success and the buffer guards stayed intact.
+
+Windows x64 acceptance 20261217T034317Z (1c60a82, tests 2f3a020)
+passed 42 recovery cases and 630 binding checks. Only the truncated
+row reported SQL_ROW_SUCCESS_WITH_INFO. The partial rowset returned
+two rows and the next fetch returned SQL_NO_DATA with zero rows.

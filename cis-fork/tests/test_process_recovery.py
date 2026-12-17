@@ -265,6 +265,52 @@ def check_bound_shape(api, h, mode, note, label, stream):
             if phase == 'partial':
                 require(data.raw[4:7] == b'FGH', detail)
             note('Rowset verified', label, phase, 'stream' if stream else 'buffered')
+
+    class BoundRow(C.Structure):
+        _fields_ = [('key', C.c_int64), ('key_len', L), ('size', L),
+                    ('payload', C.c_ubyte * 3), ('guard', C.c_ubyte * 5)]
+
+    with api.handle(3, h) as st:
+        stride = C.sizeof(BoundRow)
+        block = (BoundRow * 8)()
+        C.memset(block, 0xA5, C.sizeof(block))
+        offset = C.c_size_t()
+        # Row-wise binding, mutable byte offset, array size and result pointers.
+        for attr, value in ((5, stride), (23, C.byref(offset)), (27, 3),
+                            (25, status), (26, C.byref(fetched))):
+            api.ok(set_attr(st, attr, value, 0), 3, st, f'Set offset attribute {attr}')
+        api.exec(st, 'SELECT id+4294967296,replacement FROM BoundShape ORDER BY id', mode)
+        for col, typ, field, width, indicator in (
+            (1, -25, BoundRow.key, 8, BoundRow.key_len),
+            (2, -2, BoundRow.payload, 3, BoundRow.size),
+        ):
+            ptr = C.cast(C.byref(block, indicator.offset), C.POINTER(L))
+            api.ok(api.bind(st, col, typ, C.byref(block, field.offset), width, ptr),
+                   3, st, 'Bind offset row')
+        for base, first, code, states, sizes, values in (
+            (4, 1, 1, [0, 6, 0], [3, 5, -1], [b'A\0B', b'C\0D', None]),
+            (1, 4, 0, [0, 0, 3], [0, 3], [b'', b'FGH']),
+            (0, 6, 100, [3, 3, 3], [], []),
+        ):
+            offset.value = base * stride
+            before = bytes(block)
+            status[:] = [99] * 3
+            fetched.value = 99
+            rc = api.fetch(st)
+            diag = api.diagnostics(3, st)
+            detail = f'{label} base={base} rc={rc} fetched={fetched.value} status={status[:]} diag={diag}'
+            require(rc == code and fetched.value == len(sizes) and status[:] == states, detail)
+            require(any(d[0] == '01004' for d in diag) == (code == 1), detail)
+            end = (base + len(sizes)) * stride
+            require(bytes(block)[:base*stride] == before[:base*stride] and
+                    bytes(block)[end:] == before[end:], f'{detail} inactive rows changed')
+            for i, value in enumerate(values):
+                row = block[base+i]
+                require(row.key == 4294967296 + first + i and row.key_len == 8, f'{detail} key {i}')
+                require(row.size == sizes[i] and bytes(row.guard) == b'\xa5'*5, f'{detail} size/guard {i}')
+                if value:
+                    require(bytes(row.payload) == value, f'{detail} payload {i}')
+            note('Offset verified', label, base, 'stream' if stream else 'buffered')
     execute('DROP TABLE BoundShape')
 
 
