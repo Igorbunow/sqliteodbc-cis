@@ -11324,13 +11324,28 @@ static COL fkeySpec3[] = {
     { "SYSTEM", "FOREIGNKEY", "DEFERRABILITY", SQL_SMALLINT, 5 }
 };
 
-/* foreign_key_list omits timing. Bundled SQLite enumerates constraints
+typedef struct {
+    char *name;
+    int timing;
+} FKDecl;
+
+static int
+fk_word_byte(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 128;
+}
+
+/* foreign_key_list omits names and timing. Bundled SQLite enumerates constraints
  * in reverse declaration order, with consecutive rows for composite keys.
  * Scan the stored DDL once per child and reject inconsistent group counts. */
-static char *
-fk_timings(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
+static FKDecl *
+fk_declarations(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
 {
-    char **ddl = NULL, *sql, *p, *map = NULL;
+    char **ddl = NULL, *sql, *p, *name = NULL;
+    FKDecl *map = NULL;
+    size_t bytes, text;
+    int i;
     int rc, count = 0, cols = 0, depth = 0, row = nr, last = 0, active = 0;
     int negated = 0, initially = 0, id = findcol(rows, nc, "id");
 
@@ -11343,9 +11358,15 @@ fk_timings(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
     rc = sqlite3_get_table(d->sqlite, sql, &ddl, &count, &cols, NULL);
     sqlite3_free(sql);
     if (rc != SQLITE_OK || count != 1 || cols != 1 || !ddl[1]) goto done;
-    map = xmalloc(nr + 1);
+    /* Keep decoded names in the same allocation as the row map. */
+    text = strlen(ddl[1]) + 1;
+    if (text > INT_MAX || (size_t)nr + 1 > (INT_MAX - text) / sizeof(*map)) goto done;
+    bytes = ((size_t)nr + 1) * sizeof(*map);
+    map = xmalloc(bytes + text);
     if (!map) goto done;
-    memset(map, '7', nr + 1);
+    memset(map, 0, bytes);
+    for (i = 1; i <= nr; ++i) map[i].timing = SQL_NOT_DEFERRABLE;
+    sql = (char *)map + bytes;
     p = ddl[1];
     while (*(p = sql_skip_trivia(p))) {
         char *word = p, *end = sql_token_end(p);
@@ -11358,28 +11379,53 @@ fk_timings(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
         if (*p == '(') ++depth;
         else if (*p == ')') --depth;
         if (depth != 1 || *p == ',' || *p == ')') {
-            if (depth == 1 && *p == ',') active = 0;
+            if (depth == 1 && *p == ',') { active = 0; name = NULL; }
             ++p;
             negated = initially = 0;
             continue;
         }
-        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-               (*p >= '0' && *p <= '9') || *p == '_' || *p == '$' ||
-               (unsigned char)*p >= 128) ++p;
+        while (fk_word_byte(*p)) ++p;
         len = p - word;
         if (!len) ++p;
+        if (len == 10 && !strncasecmp(word, "constraint", len)) {
+            char *start = sql_skip_trivia(p), *stop = sql_token_end(start);
+            char quote = 0;
+            active = negated = initially = 0;
+            name = NULL;
+            if (stop == start) {
+                while (fk_word_byte(*stop)) ++stop;
+            } else {
+                quote = *start++;
+            }
+            p = sql_skip_trivia(stop);
+            /* A named CHECK, UNIQUE or NOT NULL on this same column
+             * must not lend its name to a later unnamed REFERENCES. */
+            if ((strncasecmp(p, "foreign", 7) || fk_word_byte(p[7])) &&
+                (strncasecmp(p, "references", 10) || fk_word_byte(p[10]))) continue;
+            if (quote) --stop;
+            name = sql;
+            while (start < stop) {
+                if (quote && *start == quote && start + 1 < stop && start[1] == quote) ++start;
+                *sql++ = *start++;
+            }
+            *sql++ = 0;
+            continue;
+        }
         if (len == 10 && !strncasecmp(word, "references", len)) {
             if (!row) goto invalid;
             last = row;
             while (row > 1 && !strcmp(rows[row*nc+id], rows[(row-1)*nc+id])) --row;
             if (strcmp(rows[row*nc+seq], "0")) goto invalid;
             --row;
+            for (i = row + 1; i <= last; ++i) map[i].name = name;
+            name = NULL;
             active = 1;
         } else if (active && len == 10 && !strncasecmp(word, "deferrable", len)) {
-            memset(map + row + 1, negated ? '7' : '6', last - row);
+            for (i = row + 1; i <= last; ++i)
+                map[i].timing = negated ? SQL_NOT_DEFERRABLE : SQL_INITIALLY_IMMEDIATE;
         } else if (active && initially && len == 8 &&
-                   !strncasecmp(word, "deferred", len) && map[last] == '6') {
-            memset(map + row + 1, '5', last - row);
+                   !strncasecmp(word, "deferred", len) && map[last].timing == SQL_INITIALLY_IMMEDIATE) {
+            for (i = row + 1; i <= last; ++i) map[i].timing = SQL_INITIALLY_DEFERRED;
         }
         negated = len == 3 && !strncasecmp(word, "not", len);
         initially = len == 9 && !strncasecmp(word, "initially", len);
@@ -11394,10 +11440,10 @@ done:
 }
 
 static char *
-fk_timing_value(const char *map, int row)
+fk_timing_value(const FKDecl *map, int row)
 {
-    if (map && map[row] == '5') return xstrdup(stringify(SQL_INITIALLY_DEFERRED));
-    if (map && map[row] == '6') return xstrdup(stringify(SQL_INITIALLY_IMMEDIATE));
+    if (map && map[row].timing == SQL_INITIALLY_DEFERRED) return xstrdup(stringify(SQL_INITIALLY_DEFERRED));
+    if (map && map[row].timing == SQL_INITIALLY_IMMEDIATE) return xstrdup(stringify(SQL_INITIALLY_IMMEDIATE));
     return xstrdup(stringify(SQL_NOT_DEFERRABLE));
 }
 
@@ -11464,7 +11510,7 @@ drvforeignkeys(SQLHSTMT stmt,
     SQLRETURN sret;
     int i, asize, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
     int onu, ond;
-    char *timings;
+    FKDecl *decls;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql, pname[512], fname[512];
 
@@ -11576,7 +11622,7 @@ nodata:
 	memset(s->rows, 0, sizeof (char *) * size);
 	s->rowfree = freerows;
 	offs = 0;
-	timings = fk_timings(d, fname, rowp, nrows, ncols, seqc);
+	decls = fk_declarations(d, fname, rowp, nrows, ncols, seqc);
 	for (i = 1; i <= nrows; i++) {
 	    int pos = 0, roffs = (offs + 1) * s->ncols;
 	    char *ptab = rowp[i * ncols + namec];
@@ -11635,12 +11681,12 @@ nodata:
 		    s->rows[roffs + 10] = xstrdup(stringify(SQL_NO_ACTION));
 		}
 	    }
-	    s->rows[roffs + 11] = NULL;
+	    s->rows[roffs + 11] = decls && decls[i].name ? xstrdup(decls[i].name) : NULL;
 	    s->rows[roffs + 12] = NULL;
-	    s->rows[roffs + 13] = fk_timing_value(timings, i);
+	    s->rows[roffs + 13] = fk_timing_value(decls, i);
 	    offs++;
 	}
-	xfree(timings);
+	xfree(decls);
 	sqlite3_free_table(rowp);
     } else {
 	int nnrows, nncols, plen = strlen(pname);
@@ -11751,7 +11797,7 @@ nodata:
 		sqlite3_free_table(rowpp);
 		continue;
 	    }
-	    timings = fk_timings(d, rowp[i], rowpp, nnrows, nncols, seqc);
+	    decls = fk_declarations(d, rowp[i], rowpp, nnrows, nncols, seqc);
 	    for (k = 1; k <= nnrows; k++) {
 		int pos = 0, roffs = (offs + 1) * s->ncols;
 		char *ptab = unquote(rowpp[k * nncols + namec]);
@@ -11820,12 +11866,12 @@ nodata:
 			    xstrdup(stringify(SQL_NO_ACTION));
 		    }
 		}
-		s->rows[roffs + 11] = NULL;
+		s->rows[roffs + 11] = decls && decls[k].name ? xstrdup(decls[k].name) : NULL;
 		s->rows[roffs + 12] = NULL;
-		s->rows[roffs + 13] = fk_timing_value(timings, k);
+		s->rows[roffs + 13] = fk_timing_value(decls, k);
 		offs++;
 	    }
-	    xfree(timings);
+	    xfree(decls);
 	    sqlite3_free_table(rowpp);
 	}
 	sqlite3_free_table(rowp);

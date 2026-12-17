@@ -2070,3 +2070,15 @@ Windows x64 acceptance 20261217T091109Z (84ae6e0, tests be922c5)
 passed 42 recovery cases, 17010 metadata checks and 840 repeated-key
 result sets containing 4032 rows. Both parent filters preserved the
 expected constraints in either declaration order.
+
+Windows x64 acceptance 20261217T091549Z (84ae6e0, tests 95962da)
+passed 42 recovery scenarios, 17010 metadata rows, 840 repeated-key
+sets, 672 cycle lookups and 168 cycle data checks.
+
+### Alpha.178 Declared foreign key names
+
+SQLForeignKeys now reports FK_NAME for explicitly named column and
+table constraints through parent, child and combined filters. All
+parts of a composite key share the same decoded name. Anonymous keys
+and unavailable declarations retain NULL. PK_NAME remains unchanged.
+The same declaration scan provides DEFERRABILITY and FK_NAME.

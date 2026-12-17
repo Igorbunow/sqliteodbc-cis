@@ -577,13 +577,13 @@ def check_fk_catalog(api, h, observer, mode, note, label):
 
     execute('CREATE TABLE MetaParent(id INTEGER PRIMARY KEY, j INTEGER, UNIQUE(id,j))')
     execute('CREATE TABLE MetaChild('
-            'a INTEGER REFERENCES MetaParent(id) ON UPDATE CASCADE ON DELETE RESTRICT,'
-            'b INTEGER REFERENCES MetaParent(id) ON UPDATE SET NULL ON DELETE SET DEFAULT '
+            'a INTEGER CONSTRAINT [fk a] REFERENCES MetaParent(id) ON UPDATE CASCADE ON DELETE RESTRICT,'
+            'b INTEGER CONSTRAINT /* gap */ "fk""b" REFERENCES MetaParent(id) ON UPDATE SET NULL ON DELETE SET DEFAULT '
             'DEFERRABLE INITIALLY DEFERRED,'
-            'c INTEGER, d INTEGER REFERENCES MetaParent(id) NOT /* gap */ DEFERRABLE,'
-            'e INTEGER REFERENCES MetaParent(id) DEFERRABLE, f INTEGER, g INTEGER,'
+            'c INTEGER, d INTEGER CONSTRAINT other CHECK(d>0) REFERENCES MetaParent(id) NOT /* gap */ DEFERRABLE,'
+            'e INTEGER CONSTRAINT plain REFERENCES MetaParent(id) DEFERRABLE, f INTEGER, g INTEGER,'
             "note TEXT DEFAULT 'REFERENCES t DEFERRABLE', "
-            'FOREIGN KEY(c) REFERENCES MetaParent(id) ON UPDATE NO ACTION '
+            'CONSTRAINT `fk``c` FOREIGN KEY(c) REFERENCES MetaParent(id) ON UPDATE NO ACTION '
             'ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,'
             'CONSTRAINT "REFERENCES" FOREIGN KEY(f,g) REFERENCES MetaParent(id,j) '
             'DEFERRABLE /* REFERENCES */ INITIALLY DEFERRED)')
@@ -591,7 +591,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
 
-    def catalog_rows(handle, pk, fk):
+    def catalog_rows(handle, pk, fk, names=None):
         with api.handle(3, handle) as st:
             api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
                            -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
@@ -603,10 +603,13 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                     break
                 api.ok(rc, 3, st, 'Fetch FK metadata')
                 fields = []
-                for col in (3, 4, 7, 8, 9, 10, 11, 14):
+                for col in (3, 4, 7, 8, 9, 10, 11, 12, 14):
                     buf, size = C.create_string_buffer(64), L()
                     api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
                     fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
+                name = fields.pop(7)
+                wanted_name = names.get(fields[3]) if names else None
+                require(name == wanted_name, f'FK_NAME {pk}/{fk} {fields}: {name!r} expected {wanted_name!r}')
                 rows.append(fields)
         return rows
 
@@ -615,10 +618,14 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         parent = 'Parent renamed' if renamed else 'MetaParent'
         child = 'Child renamed' if renamed else 'MetaChild'
         part = 'parent part' if renamed else 'j'
+        names = None
+        if expected is original_rules:
+            names = {'a': 'fk a', 'b': 'fk"b', 'c': 'fk`c', 'e': 'plain', 'f': 'REFERENCES',
+                     'child part' if renamed else 'g': 'REFERENCES'}
         for side, pk, fk in (('child', None, child), ('parent', parent, None),
                              ('both', parent, child)):
             seen = set()
-            for fields in catalog_rows(handle, pk, fk):
+            for fields in catalog_rows(handle, pk, fk, names):
                 key = 'g' if renamed and fields[3] == 'child part' else fields[3]
                 require(key in expected and key not in seen, f'{case} {side} {fields}')
                 seen.add(key)
@@ -1340,7 +1347,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK CYCLE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1355,7 +1362,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK CYCLE 672 + 168')
+            note('PASS FK NAMES 672 + 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
