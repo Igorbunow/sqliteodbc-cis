@@ -19,6 +19,14 @@ def checks(api, h, mode, note, longnames=False):
     field = getattr(dm, 'SQLGetDescField' + mode)
     field.argtypes, field.restype = [P, S, S, P, I, P], S
     for sql in (
+        'CREATE TEMP TABLE regular(k TEXT PRIMARY KEY, v TEXT)',
+        'INSERT INTO regular VALUES(NULL,NULL)',
+        'CREATE TEMP TABLE composite(a TEXT, b TEXT, PRIMARY KEY(a,b))',
+        "INSERT INTO composite VALUES('X',NULL)",
+        'CREATE TEMP TABLE packed(a TEXT, b TEXT, PRIMARY KEY(a,b)) WITHOUT ROWID',
+        "INSERT INTO packed VALUES('X','Y')",
+        'CREATE TEMP TABLE rigid(k TEXT PRIMARY KEY) STRICT',
+        "INSERT INTO rigid VALUES('Z')",
         'CREATE TEMP TABLE parts(id INTEGER PRIMARY KEY, "item.value" TEXT NOT NULL)',
         'CREATE TEMP TABLE specs(id INTEGER PRIMARY KEY, "item.value" TEXT NOT NULL)',
         """INSERT INTO parts VALUES(1,'R1'),(2,'R2')""",
@@ -113,6 +121,14 @@ def checks(api, h, mode, note, longnames=False):
     nullability('union', 'SELECT "item.value" FROM specs UNION ALL SELECT NULL', 2, [b'10k', None])
     nullability('quoted', """SELECT "item.value" AS "LEFT JOIN" FROM specs
                 WHERE 'UNION' <> '' /* FULL JOIN */ -- RIGHT JOIN""", 0, [b'10k'])
+    nullability('ordinary-pk', 'SELECT k FROM regular', 1, [None])
+    nullability('compound-pk', 'SELECT b FROM composite', 1, [None])
+    nullability('packed-pk', 'SELECT b FROM packed', 0, [b'Y'])
+    nullability('strict-pk', 'SELECT k FROM rigid', 0, [b'Z'])
+    nullability('optional', 'SELECT v FROM regular LEFT JOIN specs ON 0', 1, [None])
+    nullability('derived', 'SELECT * FROM (' + select + 'LEFT JOIN' + on + ')', 2, [b'10k', None])
+    nullability('cte', 'WITH q AS (' + select + 'LEFT JOIN' + on + ') SELECT * FROM q',
+                2, [b'10k', None])
 
 
 def run(folder, note):

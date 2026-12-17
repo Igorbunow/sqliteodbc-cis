@@ -1742,3 +1742,8 @@ nullable. This conservative statement-wide rule includes preserved sides
 and nested queries. It does not expand stored view definitions. Ordinary
 inner joins and SQLColumns schema declarations are unchanged.
 See [SQLDescribeCol](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribecol-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T015741Z (cb8a7a0) passed 112 checks
+across ANSI and wide calls in default, ShortNames, LongNames and StepAPI
+modes. The installed DLL hash matched. All three result metadata paths
+agreed on inner and outer joins, empty results and UNION ALL.
