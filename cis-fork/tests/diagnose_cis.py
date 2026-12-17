@@ -88,6 +88,32 @@ def run(folder, log):
                     note('PASS test update', tag)
                 return result
 
+        def access(route, readonly, extra=''):
+            with api.handle(2, env) as h:
+                api.ok(api.setattr(h, 101, P(1), 0), 2, h, 'SQL_MODE_READ_ONLY')
+                mode = route[-1]
+                if route.startswith('SQLDriver'):
+                    out = C.create_unicode_buffer(4096) if mode == 'W' else C.create_string_buffer(4096)
+                    rc = api.driverconnect[mode](h, None, textbuf(f'DSN={name};{extra}', mode),
+                                                 -3, out, len(out), None, 0)
+                else:
+                    rc = api.connect[mode](h, textbuf(name, mode), -3, None, 0, None, 0)
+                api.ok(rc, 2, h, route, (0, 1))
+                try:
+                    flag = C.create_string_buffer(8)
+                    api.ok(api.info['A'](h, 25, flag, 8, None), 2, h, 'Read-only info')
+                    note(route, extra, 'SQL_MODE_READ_ONLY →', flag.value)
+                    require(flag.value == (b'Y' if readonly else b'N'), 'Wrong access')
+                    if route.startswith('SQLDriver'):
+                        result = out.value if mode == 'W' else out.value.decode('cp1251')
+                        require(f'ReadOnly={int(readonly)};' in result, 'Wrong completed access')
+                    with api.handle(3, h) as st:
+                        sql = """UPDATE Component SET "Value"="Value" WHERE PartNumber='A-R001'"""
+                        rc = api.direct['W'](st, textbuf(sql, 'W'), -3)
+                        api.ok(rc, 3, st, 'Write policy', (-1,) if readonly else (0,))
+                finally:
+                    api.ok(api.disconnect(h), 2, h, 'Disconnect')
+
         def capture(tag):
             trace = folder / ('capture-' + tag + '.log')
             options(Tracefile=trace)
@@ -95,17 +121,34 @@ def run(folder, log):
             ask(f'Этап {tag}. Запустите Capture CIS 25.1, откройте тестовую схему. Options → CIS Configuration → выберите {dbc}. В CIS Explorer → Explore → Resistor введите здесь номер первой детали, например {tag}-R001. Если ошибка, напишите её текст.')
             if tag == 'B':
                 ask('Повторите вашу команду редактирования на тестовой детали. Измените Value на 12k. Введите название команды и результат или код ошибки.')
-                ask('Повторите создание тестовой детали (если доступно, номер TEST-900, Value 33k). Введите результат или ошибку. Сохраните скриншот в папку с Probe.DBC.')
+                ask('Повторите создание тестовой детали (оставьте автоматический номер, Description TEST-900, Value 33k). Введите результат или ошибку. Сохраните скриншот в папку с Probe.DBC.')
                 note('Верните прежний DBC в настройках тестовой схемы.')
             ask('Полностью закройте Capture, затем нажмите Enter. Для остановки после закрытия введите !')
             note('Trace bytes', trace.stat().st_size if trace.exists() else 0)
             for db in (first, second):
                 with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
                     note(db.name, 'rows, edited, added', conn.execute(
-                        """SELECT count(*), sum("Value"='12k'), sum(PartNumber='TEST-900') FROM Component""").fetchone())
+                        """SELECT count(*), sum("Value"='12k'), sum(Description='TEST-900' AND "Value"='33k') FROM Component""").fetchone())
 
         options(ReadOnly=0, UnicodeSearch=0, CatalogMode='Standard', Tracefile=folder / 'baseline.log')
         profile(first)
+        access('SQLDriverConnectW', True)
+        access('SQLDriverConnectW', True, 'AdvisoryAccessMode=1;')
+        dialog(name, 'Compatibility → OrCAD CIS → Да. Проверьте обе нижние галочки и нажмите OK.', True, 'CIS 25.1')
+        def check_policies():
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, key) as handle:
+                for field in ('ForceDSNDatabase', 'AdvisoryAccessMode'):
+                    require(reg.QueryValueEx(handle, field)[0] == '1', field)
+                    note(field, 'enabled')
+        check_policies()
+        for route in ('SQLConnectA', 'SQLConnectW', 'SQLDriverConnectA', 'SQLDriverConnectW'):
+            access(route, False)
+        access('SQLDriverConnectW', True, 'ReadOnly=1;')
+        options(ReadOnly=1)
+        access('SQLDriverConnectW', True, 'ReadOnly=0;')
+        options(ReadOnly=0, UnicodeSearch=1)
+        access('SQLConnectW', True)
+        options(UnicodeSearch=0)
         original = probe('A')
         require('database=' in original.lower(), 'Missing completed path')
         capture('A')
@@ -115,11 +158,11 @@ def run(folder, log):
         dialog(name, message, True, 'CIS 25.1 A → B')
         profile(second)
         probe('B')
-        try:
-            probe('A', original)
-        except (AssertionError, RuntimeError):
-            traceback.print_exc(file=log)
-            note('Replay differed from expectation. Continue Capture B.')
+        check_policies()
+        probe('B', original)
+        options(ForceDSNDatabase=0)
+        probe('A', original)
+        options(ForceDSNDatabase=1)
         capture('B')
         note('DONE CIS 25.1 — результаты требуют проверки')
 
