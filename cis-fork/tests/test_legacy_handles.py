@@ -232,7 +232,7 @@ def exercise(lib, driver, version, log):
                         ok(put, st, C.create_string_buffer(b"AB"), 2)
                         require(request(st, C.byref(token)) == -1, "Short input")
                         diagnostic(3, st, "22026")
-                        indicator.value = 4
+                        indicator.value = -2
                         change = fn('SQLSetStmtAttrW', P, I, P, I)
                         ok(change, st, 22, P(2), 0)
                         require(repeat(st) == -1, 'Parameter array in batch')
@@ -242,6 +242,76 @@ def exercise(lib, driver, version, log):
                         run('SELECT count(*) FROM t')
                         value(0)
                         advance(100)
+                    change = fn('SQLSetStmtAttrW', P, I, P, I)
+                    ops, status, done = (U * 3)(0, 1, 0), (U * 3)(99, 99, 99), C.c_size_t()
+                    a, b = (I * 3)(11, 12, 13), (I * 3)(100, 200, 300)
+                    run('CREATE TABLE arr(x INTEGER UNIQUE)')
+                    ok(prepare, st, wide('INSERT INTO arr VALUES(?); SELECT ? + max(x) FROM arr'), -3)
+                    for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):
+                        ok(change, st, code, ptr, 0)
+                    for index, buf in enumerate((a, b), 1):
+                        ok(bind, st, index, 1, 4, 4, 10, 0, buf, 4, None)
+                    ok(repeat, st)
+                    b[2] = 999
+                    for expected in (111, 313):
+                        count(1)
+                        advance()
+                        value(expected)
+                        advance(100 if expected == 313 else 0)
+                    require(list(status) == [0, 7, 0] and done.value == 3,
+                            f'Array status {list(status)}, processed {done.value}')
+                    if not driver:
+                        ops[:] = (1, 1, 1)
+                        run('SELECT ?; SELECT ?', 100)
+                        require(list(status) == [7, 7, 7] and done.value == 3, 'All ignored')
+                        ops[:] = (1, 0, 1)
+                        run(' /* comment */ SELECT ?; SELECT ?')
+                        value(12)
+                        advance()
+                        value(200)
+                        advance(100)
+                        require(list(status) == [7, 0, 7] and done.value == 3, 'Outer ignored')
+                        ops[:] = (0, 1, 0)
+                        ok(prepare, st, wide("INSERT INTO arr VALUES(?); SELECT ? + max(x) FROM arr"), -3)
+                    class Pair(C.Structure):
+                        _fields_ = [('id', I), ('delta', I)]
+                    rows = (Pair * 4)(Pair(-1, -1), Pair(21, 1), Pair(22, 2), Pair(23, 3))
+                    offset = C.c_size_t(C.sizeof(Pair))
+                    ok(change, st, 18, P(C.sizeof(Pair)), 0)
+                    ok(change, st, 17, C.byref(offset), 0)
+                    for i in range(2):
+                        ok(bind, st, i + 1, 1, 4, 4, 10, 0, C.byref(rows, i * 4), 4, None)
+                    ops[1] = 0
+                    ok(repeat, st)
+                    for expected in (22, 24, 26):
+                        count(1)
+                        advance()
+                        value(expected)
+                        advance(100 if expected == 26 else 0)
+                    require(list(status) == [0, 0, 0] and done.value == 3, 'Row-wise array')
+                    ok(attr, db, 102, None, 0)
+                    rows[1].id, rows[2].id, rows[3].id = 31, 21, 33
+                    ok(repeat, st)
+                    count(1)
+                    advance()
+                    value(32)
+                    advance(-1)
+                    require(list(status) == [0, 5, 7] and done.value == 2,
+                            f'Partial error {list(status)}, processed {done.value}')
+                    ok(free_st, st, 0)
+                    sql(db, "SELECT sum(x) FROM arr", 121)
+                    ok(transact, None, db, 1)
+                    ok(attr, db, 102, P(1), 0)
+                    ok(change, st, 17, None, 0)
+                    ok(change, st, 18, None, 0)
+                    ok(free_st, st, 3)
+                    for code in (19, 20, 21, 22):
+                        ok(change, st, code, P(1) if code == 22 else None, 0)
+                    ok(free_st, st, 0)
+                    run('SELECT sum(x) FROM arr')
+                    value(90)
+                    advance(100)
+                    log('PASS batch arrays', route, setting)
                     raw = C.create_string_buffer(b'A\x00B')
                     text = wide('Ёж')
                     sizes = [L(3), L(4), L(-1)]

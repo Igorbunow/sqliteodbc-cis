@@ -246,3 +246,9 @@ Windows alpha.229 passed batch parameter tests directly and via the manager
 with stepping enabled and disabled. The new tests cover mixed immediate
 and deferred values, chunked wide text and binary input, cancellation,
 short data, NULL and reuse after failure.
+
+## Explicit batch arrays — alpha.231
+
+Windows alpha.230 passed deferred input tests with direct and manager
+connections. The new matrix covers array snapshots, binding offsets,
+ignored sets, partial errors, retained writes and explicit rollback.

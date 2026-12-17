@@ -2647,3 +2647,22 @@ Use SQLMoreResults for later commands. Cancellation or a transfer error
 before completion discards pending work. Retry with SQLExecute for a
 prepared batch. Memory use includes buffered chunks and converted inputs.
 Parameter arrays and named or numbered batch markers remain unsupported.
+
+## Alpha.231 Arrays in explicit SQL batches
+
+With MultiStatements=1, direct and prepared parameterized batches accept
+row-wise and column-wise arrays. The driver copies all active inputs at
+launch, including the operation mask. Memory scales with the number of
+sets times the marker count plus copied values. SQL_PARAM_IGNORE skips
+the entire set. An entirely ignored array returns SQL_NO_DATA.
+
+Each set runs the full sequence before SQLMoreResults advances to the
+next set. Drain all results to complete the array. A set is successful
+when its final command executes. An error stops execution and leaves
+later sets unused. SQL_ATTR_PARAMS_PROCESSED_PTR includes the failing
+set. Earlier writes remain subject to the application's transaction.
+Explicitly close the statement after an error before reusing it.
+
+Deferred input in a multi-set batch returns HYC00 before execution.
+Single statements retain their existing combined-result behavior and
+SQLGetInfo array flags. Single-set batches retain deferred input support.

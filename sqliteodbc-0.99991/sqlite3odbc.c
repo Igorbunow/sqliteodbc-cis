@@ -2470,6 +2470,7 @@ release_batch_inputs(STMT *s)
     if (s->batch_values) {
         for (i = 0; i < s->batch_total; ++i) freep(&s->batch_values[i].s3val);
         freep(&s->batch_values);
+    s->batch_sets = s->batch_index = 0;
     }
     s->batch_offset = 0;
 }
@@ -22280,7 +22281,7 @@ dynamic_inputs(STMT *s)
     if (!s->dynamic_params) return 0;
     memset(s->dynamic_params, 0, bytes);
     for (i = 0; i < s->nparams; ++i) {
-        BINDPARM *src = s->batch_values ? s->batch_values + s->batch_offset : s->bindparms;
+        BINDPARM *src = s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms;
         if (!copy_input(s->dynamic_params + i, src + i)) return 0;
         ++s->dynamic_count;
     }
@@ -24326,36 +24327,58 @@ snapshot_batch(STMT *s)
     int n = s->batch_total;
 
     if (!n) return SQL_SUCCESS;
-    if (s->paramset_size != 1 || (s->parm_oper && *s->parm_oper == SQL_PARAM_IGNORE)) {
-        setstat(s, -1, "batch requires one parameter set", "HYC00");
+    if (!s->paramset_size || s->paramset_size > INT_MAX / sizeof(BINDPARM) / n) {
+        setstat(s, -1, "parameter array too large", "HY024");
         return SQL_ERROR;
     }
-    for (i = 0; i < n; ++i) {
-        if (i >= s->nbindparms || !s->bindparms[i].bound) {
-            setstat(s, -1, "unbound batch parameter", "07002");
-            return parameter_location(s, i);
-        }
+    s->batch_sets = (int)s->paramset_size;
+    s->batch_index = 0;
+    if (s->parm_proc) *s->parm_proc = 0;
+    if (s->parm_status) {
+        for (i = 0; i < s->batch_sets; ++i) s->parm_status[i] = SQL_PARAM_UNUSED;
     }
+    s->batch_values = xmalloc(s->batch_sets * n * sizeof(BINDPARM));
+    if (!s->batch_values) return nomem(s);
+    memset(s->batch_values, 0, s->batch_sets * n * sizeof(BINDPARM));
+    rc = SQL_SUCCESS;
     s->nparams = n;
-    s->paramset_count = 0;
-    rc = resolve_inputs(s);
-    if (rc == SQL_SUCCESS) rc = convert_inputs(s, 1);
-    if (rc == SQL_SUCCESS) {
-        s->batch_values = xmalloc(n * sizeof(BINDPARM));
-        if (!s->batch_values) rc = nomem(s);
-        else {
-            memset(s->batch_values, 0, n * sizeof(BINDPARM));
-            for (i = 0; i < n; ++i) {
-                if (s->bindparms[i].need > 0) {
-                    s->batch_values[i].need = 1;
-                    pending = 1;
-                    continue;
-                }
-                if (!copy_input(s->batch_values + i, s->bindparms + i)) {
-                    rc = nomem(s);
+    for (s->batch_index = 0; s->batch_index < s->batch_sets; ++s->batch_index) {
+        BINDPARM *row = s->batch_values + s->batch_index * n;
+        if (s->parm_oper && s->parm_oper[s->batch_index] == SQL_PARAM_IGNORE) continue;
+        s->paramset_count = s->batch_index;
+        for (i = 0; i < n; ++i) {
+            if (i >= s->nbindparms || !s->bindparms[i].bound) {
+                setstat(s, -1, "unbound batch parameter", "07002");
+                rc = parameter_location(s, i);
+                break;
+            }
+        }
+        if (rc == SQL_SUCCESS) rc = resolve_inputs(s);
+        if (rc == SQL_SUCCESS) rc = convert_inputs(s, 1);
+        if (rc != SQL_SUCCESS) break;
+        row->bound = 1; /* Snapshot the operation mask along with the inputs. */
+        for (i = 0; i < n; ++i) {
+            if (s->bindparms[i].need > 0) {
+                if (s->batch_sets > 1) {
+                    setstat(s, -1, "deferred parameter arrays in batches unsupported", "HYC00");
+                    rc = parameter_location(s, i);
                     break;
                 }
+                row[i].need = pending = 1;
+            } else if (!copy_input(row + i, s->bindparms + i)) {
+                rc = nomem(s);
+                break;
             }
+        }
+        if (rc != SQL_SUCCESS) break;
+    }
+    if (rc == SQL_SUCCESS) {
+        s->batch_index = 0;
+        while (s->batch_index < s->batch_sets &&
+               !s->batch_values[s->batch_index * n].bound) ++s->batch_index;
+        if (s->batch_index == s->batch_sets) {
+            if (s->parm_proc) *s->parm_proc = s->batch_sets;
+            rc = SQL_NO_DATA;
         }
     }
     if (pending && rc == SQL_SUCCESS) {
@@ -24475,7 +24498,7 @@ converted:
     }
 #endif
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
-		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_offset : s->bindparms, source, append);
+		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append);
     if (source && positioned && deleting && rc == SQLITE_OK &&
         sqlite3_changes(d->sqlite)) snapshot_delete(source, source->rowp);
     sqlite3_free(positioned);
@@ -24548,7 +24571,7 @@ done2:
         ret = SQL_SUCCESS_WITH_INFO;
     }
     s->rowp = s->rowprs = -1;
-    if (s->nparams && s->parm_status) {
+    if (s->batch_sets <= 1 && s->nparams && s->parm_status) {
         s->parm_status[s->paramset_count] = SQL_PARAM_SUCCESS;
     }
     ++s->paramset_count;
@@ -24557,7 +24580,7 @@ done2:
         goto next_set;
     }
 cleanup:
-    if (ret != SQL_NEED_DATA) {
+    if (s->batch_sets <= 1 && ret != SQL_NEED_DATA) {
         finish_parameter_sets(s, ret);
     }
     /*
@@ -24620,6 +24643,14 @@ batch_step(STMT *s, char *storage, char *sql, int total)
         rc = drvexecute(s, 1);
         if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
     }
+    if (s->batch_sets > 1 && s->batch_index < s->batch_sets) {
+        int index = s->batch_index;
+        if (rc == SQL_ERROR) s->diag_row = index + 1;
+        if (s->parm_proc) *s->parm_proc = index + 1;
+        if (s->parm_status && (rc == SQL_ERROR || !*next))
+            s->parm_status[index] = rc == SQL_ERROR ? SQL_PARAM_ERROR :
+                rc == SQL_SUCCESS_WITH_INFO ? SQL_PARAM_SUCCESS_WITH_INFO : SQL_PARAM_SUCCESS;
+    }
     if (SQL_SUCCEEDED(rc) || rc == SQL_NEED_DATA) {
         s->batch = storage;
         s->batch_next = *next ? next : NULL;
@@ -24636,11 +24667,27 @@ static SQLRETURN
 advance_batch(STMT *s)
 {
     char *storage = s->batch, *next = s->batch_next;
+    if (s->batch_sets > 1 && s->paramset_size != (SQLULEN)s->batch_sets) {
+        clear_preparation(s);
+        setstat(s, -1, "parameter array size changed during batch", "HY010");
+        return SQL_ERROR;
+    }
+    if (!next && s->batch_sets > 1) {
+        do {
+            ++s->batch_index;
+        } while (s->batch_index < s->batch_sets &&
+                 !s->batch_values[s->batch_index * s->batch_total].bound);
+        if (s->batch_index < s->batch_sets) {
+            next = storage;
+            s->batch_offset = 0;
+        } else if (s->parm_proc) *s->parm_proc = s->batch_sets;
+    } else {
+        s->batch_offset += s->nparams;
+    }
     if (!next) {
         clear_preparation(s);
         return SQL_NO_DATA;
     }
-    s->batch_offset += s->nparams;
     s->batch = s->batch_next = NULL;
     return batch_step(s, storage, sql_skip_trivia(next), -1);
 }
@@ -24711,10 +24758,10 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
         return SQL_ERROR;
     }
     if (multiple) {
-        if (direct) return batch_step(s, storage, first, markers);
         /* Retain all commands but prepare only the first. Later commands
          * can depend on schema changes made by earlier commands. */
         if (first != storage) memmove(storage, first, len + 2 - (first - storage));
+        if (direct) return batch_step(s, storage, storage, markers);
         rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS);
         if (SQL_SUCCEEDED(rc)) {
             s->prepared_batch = storage;

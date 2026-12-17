@@ -309,6 +309,7 @@ typedef struct stmt {
     char *prepared_batch;       /**< Retained SQL, also used during execution */
     BINDPARM *batch_values;     /**< Converted inputs owned by the current run */
     int batch_total, batch_offset;
+    int batch_sets, batch_index; /**< Frozen array size and current parameter set */
     int batch_pending_count;     /**< First command marker count plus one during transfer */
     SQLCHAR *query;		/**< Current query, raw string */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
