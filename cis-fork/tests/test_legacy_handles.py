@@ -82,7 +82,13 @@ def exercise(lib, driver, version, log):
         db, st = P(), P()
         ok(alloc_db, env, C.byref(db))
         try:
-            ok(connect, db, None, wide(connection), -3, None, 0, None, 0)
+            completed = C.create_string_buffer(8192)
+            ok(connect, db, None, wide(connection), -3, completed, 4096, None, 0)
+            if not driver:
+                options = completed.raw.decode("utf-16le").split("\0", 1)[0].split(";")
+                actual = [v for v in options if v.startswith("ExactBinaryDecimal=")]
+                log("Returned decimal mode", actual)
+                require(actual == [f"ExactBinaryDecimal={int(exact)}"], "Wrong decimal option")
             ok(alloc_st, db, C.byref(st))
             ok(prepare, st, wide('SELECT ?'), -3)
 
@@ -1669,6 +1675,9 @@ def exercise(lib, driver, version, log):
         if version == 3:
             floating_decimals(driver + "Database=:memory:;", False)
             floating_decimals(driver + "Database=:memory:;ExactBinaryDecimal=1;", True)
+            if not driver:
+                floating_decimals("Database=:memory:;eXaCtBiNaRyDeCiMaL=1;", True)
+                floating_decimals("Database=:memory:;ExactBinaryDecimalX=1;", False)
             exact_numbers()
             numeric_writes()
             dynamic_headers()

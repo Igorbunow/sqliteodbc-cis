@@ -2871,3 +2871,11 @@ Both enforce target precision (22003 on whole-digit overflow) and emit
 decimal text at the requested scale. SQLite column affinity still applies.
 For example, use TEXT to retain exact digits and trailing zeros. These
 parameters previously reached SQLite as REAL without scale enforcement.
+
+### Windows attribute names (alpha.246)
+
+Windows setup and connection parsing now match the full option name,
+case-insensitively. Alpha.245 silently skipped ExactBinaryDecimal in a
+connection string because its name exceeded 15 characters. Setup also
+skipped AdvisoryAccessMode and ForceDSNDatabase in ConfigDSN attribute
+lists. Stored DSN policy still controls access and database selection.

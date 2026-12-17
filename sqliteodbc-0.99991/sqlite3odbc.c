@@ -25709,7 +25709,6 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #include <winuser.h>
 
 #define MAXPATHLEN      (259+1)		/* Max path length */
-#define MAXKEYLEN       (15+1)		/* Max keyword length */
 #define MAXDSNAME       (255+1)		/* Max data source name length */
 #define MAXTONAME       (32+1)		/* Max timeout length */
 #define MAXDBNAME       MAXPATHLEN
@@ -25813,8 +25812,9 @@ static struct {
 static int
 ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
 {
-    char *str = (char *) attribs, *start, key[MAXKEYLEN];
-    int elem, nkey;
+    char *str = (char *) attribs, *start;
+    int elem, i;
+    size_t nkey;
 
     while (*str) {
 	start = str;
@@ -25822,19 +25822,15 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
             return 1;
 	}
 	elem = -1;
-	nkey = str - start;
-	if (nkey < sizeof (key)) {
-	    int i;
-
-	    memcpy(key, start, nkey);
-	    key[nkey] = '\0';
-	    for (i = 0; attrLookup[i].key; i++) {
-		if (strcasecmp(attrLookup[i].key, key) == 0) {
-		    elem = attrLookup[i].ikey;
-		    break;
-		}
-	    }
-	}
+        /* Match the complete key in place, including long DSN options. */
+        nkey = (size_t)(str - start);
+        for (i = 0; attrLookup[i].key; ++i) {
+            if (strlen(attrLookup[i].key) == nkey &&
+                !strncasecmp(attrLookup[i].key, start, (int)nkey)) {
+                elem = attrLookup[i].ikey;
+                break;
+            }
+        }
 	start = ++str;
 	while (*str && *str != ';') {
 	    ++str;

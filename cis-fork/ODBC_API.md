@@ -384,3 +384,10 @@ Alpha.245 tests both floating conversion modes, including signed zero,
 negative scale, subnormal input and overflow. Windows checks DSN override
 precedence. Add --decimal-gui to test both saved checkbox states on a
 temporary user DSN and reconnect after each edit.
+
+### Alpha.245 Windows failure and alpha.246 regression
+
+Windows x64 6da0152 passed the default conversion but returned 1.15 for
+SQL_C_FLOAT with ExactBinaryDecimal=1 before the GUI steps. Alpha.246
+checks the returned option on direct connections, including a mixed-case
+key and a longer unknown key, before checking numeric values.
