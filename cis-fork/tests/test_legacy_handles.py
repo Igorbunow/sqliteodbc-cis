@@ -151,8 +151,74 @@ def exercise(lib, driver, version, log):
                     run('INSERT INTO t VALUES(8); SELECT ? ', -1)
                     num = fn("SQLNumParams", P, P)
                     markers = S(-1)
-                    repeat = fn('SQLExecute', P)
-                    require(prepare(st, wide('SELECT 1; SELECT ?'), -3) == -1, 'Parameterized batch')
+                    repeat = fn("SQLExecute", P)
+                    bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+                    describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+                    query = "SELECT ? + ?; SELECT '?' /* ? */; SELECT ? + ?"
+                    ok(prepare, st, wide(query), -3)
+                    ok(num, st, C.byref(markers))
+                    require(markers.value == 4, 'Global marker count')
+                    dtype = S()
+                    ok(describe, st, 4, C.byref(dtype), None, None, None)
+                    require(dtype.value != 0, 'Last parameter metadata')
+                    inputs = [I(i) for i in (1, 2, 3, 4)]
+                    for index, item in enumerate(inputs, 1):
+                        ok(bind, st, index, 1, 4, 4, 10, 0, C.byref(item), 4, None)
+                    for delta in (0, 10):
+                        ok(repeat, st)
+                        inputs[3].value = 14
+                        value(3)
+                        advance()
+                        ok(num, st, C.byref(markers))
+                        require(markers.value == 4, 'Marker count during batch')
+                        advance()
+                        value(7 + delta)
+                        advance(100)
+                    ok(attr, db, 102, None, 0)
+                    ok(prepare, st, wide('INSERT INTO t VALUES(?); SELECT x + ? FROM t'), -3)
+                    ok(repeat, st)
+                    count(1)
+                    inputs[1].value = 55
+                    advance()
+                    value(3)
+                    advance(100)
+                    ok(transact, None, db, 1)
+                    ok(attr, db, 102, P(1), 0)
+                    ok(free_st, st, 3)
+                    log('PASS batch parameters', route, setting)
+                    if not driver:
+                        query = 'INSERT INTO t VALUES(81); SELECT ?'
+                        ok(prepare, st, wide(query), -3)
+                        require(repeat(st) == -1, 'Missing trailing input')
+                        diagnostic(3, st, '07002')
+                        indicator = L(-2)
+                        ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(inputs[0]), 4, C.byref(indicator))
+                        require(repeat(st) == -1, 'Deferred batch input')
+                        diagnostic(3, st, 'HYC00')
+                        indicator.value = 4
+                        change = fn('SQLSetStmtAttrW', P, I, P, I)
+                        ok(change, st, 22, P(2), 0)
+                        require(repeat(st) == -1, 'Parameter array in batch')
+                        diagnostic(3, st, 'HYC00')
+                        ok(change, st, 22, P(1), 0)
+                        ok(free_st, st, 3)
+                        run('SELECT count(*) FROM t')
+                        value(0)
+                        advance(100)
+                    raw = C.create_string_buffer(b'A\x00B')
+                    text = wide('Ёж')
+                    sizes = [L(3), L(4), L(-1)]
+                    for i, (ctype, sqltype, item) in enumerate(((-2, -3, raw), (-8, -9, text),
+                                                              (4, 4, inputs[0]))):
+                        ok(bind, st, i + 1, 1, ctype, sqltype, 10, 0, C.byref(item),
+                           C.sizeof(item), C.byref(sizes[i]))
+                    run("SELECT hex(?)='410042'; SELECT length(?); SELECT ? IS NULL")
+                    C.memset(text, 0, C.sizeof(text))
+                    sizes[2].value = 4
+                    for i, expected in enumerate((1, 2, 1)):
+                        value(expected)
+                        advance(100 if i == 2 else 0)
+                    ok(free_st, st, 3)
                     run('CREATE TABLE counter(n INTEGER)')
                     run('INSERT INTO counter VALUES(0)')
                     text = wide('UPDATE counter SET n=n+1; SELECT n FROM counter; SELECT 99')
@@ -179,7 +245,7 @@ def exercise(lib, driver, version, log):
                             ok(repeat, st)
                             value(11)
                             advance(-1)
-                        require(prepare(st, wide('SELECT ?; SELECT 1'), -3) == -1, 'Invalid replacement')
+                        require(prepare(st, wide('SELECT ?1; SELECT 1'), -3) == -1, 'Invalid replacement')
                         require(repeat(st) == -1, 'Replayed obsolete batch')
                     ok(prepare, st, wide(" /* leading */ SELECT 12; SELECT 13;"), -3)
                     for _ in range(2):

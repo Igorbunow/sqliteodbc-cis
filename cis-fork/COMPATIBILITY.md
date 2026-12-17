@@ -2623,3 +2623,15 @@ earlier writes. Closing or exhausting the results discards pending work
 and preserves the batch for reuse. Finish or close an open cursor before
 restarting. Preparing replacement SQL invalidates the old batch even if
 the replacement fails. Parameterized batches remain unsupported.
+
+## Alpha.229 Parameterized batches
+
+MultiStatements=1 accepts anonymous question marks across direct and prepared
+commands. SQLNumParams and SQLDescribeParam use global numbering starting at
+one. Bind all inputs before execution. The driver converts and copies one
+complete parameter set at launch, before any command executes. Later changes
+to input buffers apply on the next SQLExecute. Memory scales with the total
+input size, including text and BLOB values. Missing bindings fail with 07002.
+Arrays, ignored parameter sets, data at execution, numbered and named markers
+are unsupported in batches. Individual statements retain their previous APIs.
+Later SQL errors still require an application rollback for atomic writes.

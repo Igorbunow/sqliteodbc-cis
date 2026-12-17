@@ -233,3 +233,9 @@ for execution timing, the change to DDL scripts and parameter limits.
 Windows alpha.227 passed direct and manager batch tests including the DSN
 override and StepAPI. SQLPrepare and SQLExecute now support repeatable
 parameterless batches with the same opt-in and transaction semantics.
+
+## Batch parameter numbering — alpha.229
+
+Windows alpha.228 passed direct and manager re-execution with StepAPI on
+and off. Alpha.229 adds a converted input snapshot and global marker metadata
+for one parameter set. See COMPATIBILITY.md for limits and transaction scope.

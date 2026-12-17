@@ -2442,6 +2442,37 @@ operation_begin(STMT *s)
     }
 }
 
+static int
+copy_input(BINDPARM *dst, BINDPARM *src)
+{
+    dst->s3type = src->s3type;
+    dst->s3size = src->s3size;
+    dst->s3ival = src->s3ival;
+    dst->s3lival = src->s3lival;
+    dst->s3dval = src->s3dval;
+    if ((src->s3type == SQLITE_TEXT || src->s3type == SQLITE_BLOB) && src->s3val) {
+        size_t n = src->s3size < 0 ? strlen(src->s3val) : (size_t)src->s3size;
+
+        if (n >= INT_MAX) return 0;
+        dst->s3val = xmalloc(n + 1);
+        if (!dst->s3val) return 0;
+        memcpy(dst->s3val, src->s3val, n);
+        ((char *)dst->s3val)[n] = 0;
+    }
+    return 1;
+}
+
+static void
+release_batch_inputs(STMT *s)
+{
+    int i;
+    if (s->batch_values) {
+        for (i = 0; i < s->batch_total; ++i) freep(&s->batch_values[i].s3val);
+        freep(&s->batch_values);
+    }
+    s->batch_offset = 0;
+}
+
 /* SQLite may end a transaction itself (e.g. ON CONFLICT ROLLBACK).
  * Clear stale state without changing the application's ODBC mode or
  * claiming a transaction opened by application SQL. */
@@ -8558,7 +8589,7 @@ SQLNumParams(SQLHSTMT stmt, SQLSMALLINT *nparam)
     if (!nparam) {
 	nparam = &dummy;
     }
-    *nparam = s->nparams;
+    *nparam = s->batch_total ? s->batch_total : s->nparams;
     HSTMT_UNLOCK(stmt);
     return SQL_SUCCESS;
 }
@@ -8722,7 +8753,7 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     s = (STMT *)stmt;
     if ((!s->query && !s->prepared_batch) || op_load(s) == OP_NEED_DATA) goto sequence;
     /* Bindings may outlive a reprepare with fewer markers. */
-    if (!pnum || pnum > s->nparams) {
+    if (!pnum || pnum > (s->batch_total ? s->batch_total : s->nparams)) {
         setstat(s, -1, "invalid parameter index", *s->ov3 ? "07009" : "S1093");
         goto done;
     }
@@ -9975,6 +10006,7 @@ noconn:
     }
     if (s->batch || s->prepared_batch) clear_preparation(s);
     freep(&s->prepared_batch);
+    s->batch_total = 0;
     s3stmt_end_if(s);
     freeresult(s, 0);
     if (colspec3 && *s->ov3) {
@@ -18665,6 +18697,7 @@ freestmt(SQLHSTMT stmt)
     }
     s3stmt_drop(s);
     freeresult(s, 1);
+    release_batch_inputs(s);
     freep(&s->query);
     if (s->batch != s->prepared_batch) freep(&s->batch);
     freep(&s->prepared_batch);
@@ -22245,22 +22278,8 @@ dynamic_inputs(STMT *s)
     if (!s->dynamic_params) return 0;
     memset(s->dynamic_params, 0, bytes);
     for (i = 0; i < s->nparams; ++i) {
-        BINDPARM *src = s->bindparms + i, *dst = s->dynamic_params + i;
-
-        dst->s3type = src->s3type;
-        dst->s3size = src->s3size;
-        dst->s3ival = src->s3ival;
-        dst->s3lival = src->s3lival;
-        dst->s3dval = src->s3dval;
-        if ((src->s3type == SQLITE_TEXT || src->s3type == SQLITE_BLOB) && src->s3val) {
-            size_t n = src->s3size < 0 ? strlen(src->s3val) : (size_t)src->s3size;
-
-            if (n >= INT_MAX) return 0;
-            dst->s3val = xmalloc(n + 1);
-            if (!dst->s3val) return 0;
-            memcpy(dst->s3val, src->s3val, n);
-            ((char *)dst->s3val)[n] = 0;
-        }
+        BINDPARM *src = s->batch_values ? s->batch_values + s->batch_offset : s->bindparms;
+        if (!copy_input(s->dynamic_params + i, src + i)) return 0;
         ++s->dynamic_count;
     }
     return 1;
@@ -23786,11 +23805,15 @@ clear_preparation(STMT *s)
     s3stmt_drop(s);
     freeresult(s, -1);
     freep(&s->query);
+    if (s->batch) {
+        release_batch_inputs(s);
+        if (!s->prepared_batch) s->batch_total = 0;
+    }
     if (s->batch != s->prepared_batch) freep(&s->batch);
     s->batch = NULL;
     s->batch_next = NULL;
     s->nparams = 0;
-    s->prepared_ipd_count = 0;
+    s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
     s->isselect = 0;
     s->returning_rows = 0;
 }
@@ -24204,6 +24227,136 @@ unsupported:
 #endif
 
 
+static SQLRETURN
+resolve_inputs(STMT *s)
+{
+    int i;
+    s->pdcount = -1;
+    for (i = 0; i < s->nparams; i++) {
+        BINDPARM *p = &s->bindparms[i];
+        SQLULEN index = s->paramset_count;
+        SQLULEN offset = s->parm_bind_offs ? *s->parm_bind_offs : 0;
+        SQLULEN stride = s->parm_bind_type;
+
+        freep(&p->parbuf);
+        p->param = p->param0;
+        p->lenp = p->lenp0;
+        p->need = 0;
+        /* The application may change the byte offset between executions.
+         * Always derive both addresses from the original binding. */
+        if (p->lenp0 || p->indp) {
+            SQLULEN delta = offset + index * (stride ? stride : sizeof(SQLLEN));
+            if (p->indp) {
+                memcpy(&p->row_length, (char *)p->indp + delta, sizeof(SQLLEN));
+                if (p->row_length == SQL_NULL_DATA) {
+                    p->lenp = &p->row_length;
+                    continue;
+                }
+            }
+            if (p->lenp0) {
+                memcpy(&p->row_length, (char *)p->lenp0 + delta, sizeof(SQLLEN));
+                p->lenp = &p->row_length;
+            }
+        }
+        if (p->lenp) {
+            if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {
+                p->need = 1;
+                p->offs = p->len = 0;
+                continue;
+            }
+            if (*p->lenp < 0 && *p->lenp != SQL_NTS) {
+                setstat(s, -1, "invalid length reference", "HY009");
+                return parameter_location(s, i);
+            }
+        }
+        if (p->param0) {
+            if (stride == SQL_PARAM_BIND_BY_COLUMN) {
+                stride = p->max > 0 ? p->max : 0;
+            }
+            p->param = (char *) p->param0 + offset + index * stride;
+        }
+    }
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
+convert_inputs(STMT *s)
+{
+    int i;
+    SQLRETURN ret;
+    if (s->nparams) {
+	for (i = 0; i < s->nparams; i++) {
+	    ret = setupparam(s, (char *) s->query, i);
+            if (ret == SQL_ERROR) parameter_location(s, i);
+	    if (ret != SQL_SUCCESS) {
+		return ret;
+	    }
+	}
+        for (i = 0; i < s->nparams; ++i) {
+            BINDPARM *p = &s->bindparms[i];
+            if (p->s3type != SQLITE_TEXT || !binary_target(p)) continue;
+            if (p->type != SQL_C_CHAR
+#ifdef WCHARSUPPORT
+                && p->type != SQL_C_WCHAR
+#endif
+                ) continue;
+            ret = hex_parameter(s, p);
+            if (ret != SQL_SUCCESS) {
+                parameter_location(s, i);
+                return ret;
+            }
+        }
+    }
+    return SQL_SUCCESS;
+}
+
+/* Validate and convert the entire parameter set before executing any SQL. */
+static SQLRETURN
+snapshot_batch(STMT *s)
+{
+    int i, local = s->nparams;
+    SQLRETURN rc;
+    int n = s->batch_total;
+
+    if (!n) return SQL_SUCCESS;
+    if (s->paramset_size != 1 || (s->parm_oper && *s->parm_oper == SQL_PARAM_IGNORE)) {
+        setstat(s, -1, "batch requires one parameter set", "HYC00");
+        return SQL_ERROR;
+    }
+    for (i = 0; i < n; ++i) {
+        if (i >= s->nbindparms || !s->bindparms[i].bound) {
+            setstat(s, -1, "unbound batch parameter", "07002");
+            return parameter_location(s, i);
+        }
+    }
+    s->nparams = n;
+    s->paramset_count = 0;
+    rc = resolve_inputs(s);
+    for (i = 0; rc == SQL_SUCCESS && i < n; ++i) {
+        if (s->bindparms[i].need) {
+            setstat(s, -1, "deferred batch inputs unsupported", "HYC00");
+            rc = parameter_location(s, i);
+        }
+    }
+    if (rc == SQL_SUCCESS) rc = convert_inputs(s);
+    if (rc == SQL_SUCCESS) {
+        s->batch_values = xmalloc(n * sizeof(BINDPARM));
+        if (!s->batch_values) rc = nomem(s);
+        else {
+            memset(s->batch_values, 0, n * sizeof(BINDPARM));
+            for (i = 0; i < n; ++i) {
+                if (!copy_input(s->batch_values + i, s->bindparms + i)) {
+                    rc = nomem(s);
+                    break;
+                }
+            }
+        }
+    }
+    restore_parameter_bindings(s);
+    s->nparams = local;
+    return rc;
+}
+
 /**
  * Internal query execution used by SQLExecute() and SQLExecDirect().
  * @param stmt statement handle
@@ -24239,6 +24392,13 @@ noconn:
     if (!s->query || s->batch) {
 	setstat(s, -1, "no query prepared", (*s->ov3) ? "HY010" : "S1010");
 	return SQL_ERROR;
+    }
+    if (s->batch_values) {
+        s->paramset_count = s->paramset_nrows = 0;
+        ret = starttran(s);
+        if (ret != SQL_SUCCESS) return ret;
+        s3stmt_end(s);
+        goto converted;
     }
     if (s->nbindparms < s->nparams) {
 unbound:
@@ -24276,81 +24436,17 @@ next_set:
         ret = SQL_SUCCESS;
         goto cleanup;
     }
-    s->pdcount = -1;
-    for (i = 0; i < s->nparams; i++) {
-        BINDPARM *p = &s->bindparms[i];
-        SQLULEN index = s->paramset_count;
-        SQLULEN offset = s->parm_bind_offs ? *s->parm_bind_offs : 0;
-        SQLULEN stride = s->parm_bind_type;
-
-        freep(&p->parbuf);
-        p->param = p->param0;
-        p->lenp = p->lenp0;
-        p->need = 0;
-        /* The application may change the byte offset between executions.
-         * Always derive both addresses from the original binding. */
-        if (p->lenp0 || p->indp) {
-            SQLULEN delta = offset + index * (stride ? stride : sizeof(SQLLEN));
-            if (p->indp) {
-                memcpy(&p->row_length, (char *)p->indp + delta, sizeof(SQLLEN));
-                if (p->row_length == SQL_NULL_DATA) {
-                    p->lenp = &p->row_length;
-                    continue;
-                }
-            }
-            if (p->lenp0) {
-                memcpy(&p->row_length, (char *)p->lenp0 + delta, sizeof(SQLLEN));
-                p->lenp = &p->row_length;
-            }
-        }
-        if (p->lenp) {
-            if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET || *p->lenp == SQL_DATA_AT_EXEC) {
-                p->need = 1;
-                p->offs = p->len = 0;
-                continue;
-            }
-            if (*p->lenp < 0 && *p->lenp != SQL_NTS) {
-                setstat(s, -1, "invalid length reference", "HY009");
-                ret = parameter_location(s, i);
-                goto cleanup;
-            }
-        }
-        if (p->param0) {
-            if (stride == SQL_PARAM_BIND_BY_COLUMN) {
-                stride = p->max > 0 ? p->max : 0;
-            }
-            p->param = (char *) p->param0 + offset + index * stride;
-        }
-    }
+    ret = resolve_inputs(s);
+    if (ret != SQL_SUCCESS) goto cleanup;
     ret = starttran(s);
     if (ret != SQL_SUCCESS) {
         goto cleanup;
     }
 execute_set:
     s3stmt_end(s);
-    if (s->nparams) {
-	for (i = 0; i < s->nparams; i++) {
-	    ret = setupparam(s, (char *) s->query, i);
-            if (ret == SQL_ERROR) parameter_location(s, i);
-	    if (ret != SQL_SUCCESS) {
-		goto cleanup;
-	    }
-	}
-        for (i = 0; i < s->nparams; ++i) {
-            BINDPARM *p = &s->bindparms[i];
-            if (p->s3type != SQLITE_TEXT || !binary_target(p)) continue;
-            if (p->type != SQL_C_CHAR
-#ifdef WCHARSUPPORT
-                && p->type != SQL_C_WCHAR
-#endif
-                ) continue;
-            ret = hex_parameter(s, p);
-            if (ret != SQL_SUCCESS) {
-                parameter_location(s, i);
-                goto cleanup;
-            }
-        }
-    }
+    ret = convert_inputs(s);
+    if (ret != SQL_SUCCESS) goto cleanup;
+converted:
     append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
     if (!append) freeresult(s, 0);
     if (!s->returning_rows && s->isselect == 1 && !d->intrans &&
@@ -24369,7 +24465,7 @@ execute_set:
     }
 #endif
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
-		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms, source, append);
+		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_offset : s->bindparms, source, append);
     if (source && positioned && deleting && rc == SQLITE_OK &&
         sqlite3_changes(d->sqlite)) snapshot_delete(source, source->rowp);
     sqlite3_free(positioned);
@@ -24447,7 +24543,7 @@ done2:
     }
     ++s->paramset_count;
     s->paramset_nrows = s->nrows;
-    if (s->nparams && s->paramset_count < s->paramset_size) {
+    if (!s->batch_values && s->nparams && s->paramset_count < s->paramset_size) {
         goto next_set;
     }
 cleanup:
@@ -24468,10 +24564,18 @@ cleanup:
 /* A direct execution owns storage. A prepared execution borrows the
  * immutable command list until a new submission or statement drop. */
 static SQLRETURN
-batch_step(STMT *s, char *storage, char *sql)
+batch_step(STMT *s, char *storage, char *sql, int total)
 {
     char *next = sql + strlen(sql) + 1;
     SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS);
+    if (total >= 0) s->batch_total = total;
+    s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
+    if (rc == SQL_SUCCESS && total >= 0) rc = snapshot_batch(s);
+    if (rc == SQL_SUCCESS && (s->batch_offset + s->nparams > s->batch_total ||
+        (!*next && s->batch_offset + s->nparams != s->batch_total))) {
+        setstat(s, -1, "batch parameter count mismatch", "07002");
+        rc = SQL_ERROR;
+    }
 
     if (rc == SQL_SUCCESS) {
         rc = drvexecute(s, 1);
@@ -24481,6 +24585,8 @@ batch_step(STMT *s, char *storage, char *sql)
         s->batch = storage;
         s->batch_next = *next ? next : NULL;
     } else {
+        release_batch_inputs(s);
+        if (!s->prepared_batch) s->batch_total = 0;
         if (storage != s->prepared_batch) xfree(storage);
         clear_preparation(s);
     }
@@ -24495,8 +24601,9 @@ advance_batch(STMT *s)
         clear_preparation(s);
         return SQL_NO_DATA;
     }
+    s->batch_offset += s->nparams;
     s->batch = s->batch_next = NULL;
-    return batch_step(s, storage, sql_skip_trivia(next));
+    return batch_step(s, storage, sql_skip_trivia(next), -1);
 }
 
 /* Keep the input buffer immutable. Preflight all markers before the first
@@ -24506,7 +24613,7 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
 {
     size_t len = length == SQL_NTS ? strlen((char *)query) : (size_t)length;
     char *storage, *first, *part, *p;
-    int markers = 0, multiple = 0;
+    int markers = 0, unsupported = 0, multiple = 0;
     SQLRETURN rc;
 
     if (!memchr(query, ';', len)) goto single;
@@ -24526,7 +24633,8 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
             p = end;
             continue;
         }
-        if (*p == '?' || *p == ':' || *p == '@' || *p == '$') markers = 1;
+        if (*p == '?' && !isdigit((unsigned char)p[1])) ++markers;
+        else if (*p == '?' || *p == ':' || *p == '@' || *p == '$') unsupported = 1;
         if (*p++ != ';') continue;
 #ifndef SQLITE_DYNLOAD
         {
@@ -24555,21 +24663,25 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
         p = end;
         part = p;
     }
-    if (multiple && (!((DBC *)s->dbc)->multi_sql || markers)) {
+    if (multiple && (!((DBC *)s->dbc)->multi_sql || unsupported || markers > 32767)) {
         xfree(storage);
         clear_preparation(s);
-        setstat(s, -1, markers ? "parameterized batches are not supported" :
+        setstat(s, -1, (unsupported || markers > 32767) ? "use up to 32767 anonymous batch parameters" :
                 "multiple statements require MultiStatements=1",
                 *s->ov3 ? "HYC00" : "S1C00");
         return SQL_ERROR;
     }
     if (multiple) {
-        if (direct) return batch_step(s, storage, first);
+        if (direct) return batch_step(s, storage, first, markers);
         /* Retain all commands but prepare only the first. Later commands
          * can depend on schema changes made by earlier commands. */
         if (first != storage) memmove(storage, first, len + 2 - (first - storage));
         rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS);
-        if (SQL_SUCCEEDED(rc)) s->prepared_batch = storage;
+        if (SQL_SUCCEEDED(rc)) {
+            s->prepared_batch = storage;
+            s->batch_total = markers;
+            s->prepared_ipd_count = s->auto_ipd ? markers : 0;
+        }
         else xfree(storage);
         return rc;
     }
@@ -24586,6 +24698,7 @@ valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
     if (s->prepared_batch) {
         clear_preparation(s);
         freep(&s->prepared_batch);
+        s->batch_total = 0;
     }
     if (query && (length > 0 || length == SQL_NTS)) return 1;
     clear_preparation(s);
@@ -24711,7 +24824,7 @@ SQLExecute(SQLHSTMT stmt)
         setstat(s, -1, "cursor is open", "24000");
         ret = SQL_ERROR;
     } else {
-        ret = batch_step(s, s->prepared_batch, s->prepared_batch);
+        ret = batch_step(s, s->prepared_batch, s->prepared_batch, s->batch_total);
     }
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
@@ -25773,7 +25886,7 @@ static const struct {
     { IDC_SHORTNAM, PAGE_ADVANCED, "Request short column names from SQLite." },
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
-    { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches without parameters. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
+    { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },

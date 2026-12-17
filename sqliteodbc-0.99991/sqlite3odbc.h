@@ -307,6 +307,8 @@ typedef struct stmt {
     SQLCHAR cursorname[255 * 4 + 1];	/**< Cursor name */
     char *batch, *batch_next;   /**< Active batch and next command */
     char *prepared_batch;       /**< Retained SQL, also used during execution */
+    BINDPARM *batch_values;     /**< Converted inputs owned by the current run */
+    int batch_total, batch_offset;
     SQLCHAR *query;		/**< Current query, raw string */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
     int *oemcp;			/**< True for Win32 OEM CP translation */
