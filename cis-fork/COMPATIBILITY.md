@@ -2725,3 +2725,19 @@ SQLMoreResults and after an asynchronous fetch ended with SQL_NO_DATA.
 Non-Windows builds therefore complete these three result operations inline
 by default. For direct testing build a second copy with -DCIS_ASYNC_RESULTS=1
 and pass its path as the second library argument to test_legacy_handles.py.
+
+### Alpha.236 — cancellation and concurrent diagnostics
+
+While execution is outstanding, SQLCancel can still cancel a deferred
+parameter request before the final poll reports SQL_NEED_DATA. The poll
+then reports SQL_ERROR with HY008. Retry by executing the statement again.
+After a completed write, late cancellation preserves the successful result.
+
+The SQLite busy callback checks cancellation and the statement deadline
+both before and after sleeping. SQL_ATTR_QUERY_TIMEOUT is in seconds and
+the connection Timeout setting is in milliseconds. A shorter statement
+deadline can interrupt a longer lock wait with HYT00.
+
+Calls rejected during polling report HY010 separately on each handle.
+Polling the original statement retrieves its worker result without clearing
+the diagnostic on another statement or connection handle.

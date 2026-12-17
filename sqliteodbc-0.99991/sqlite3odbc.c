@@ -605,8 +605,6 @@ static SQLRETURN statement_api(SQLHSTMT, STMT_CALL, SQLPOINTER, SQLINTEGER,
 
 typedef struct asyncjob {
     STMT *stmt;
-    SQLHANDLE rejected;
-    int consumed;
     STMT_REQUEST request;
     SQLRETURN result;
 #if defined(_WIN32) || defined(_WIN64)
@@ -619,20 +617,20 @@ typedef struct asyncjob {
 
 /* Keep foreground sequence errors separate from worker diagnostics. */
 static SQLRETURN
-async_conflict(DBC *connection, SQLHANDLE handle)
+async_conflict(int *rejected)
 {
-    connection->job->rejected = handle;
-    connection->job->consumed = 0;
+    *rejected = 1;
     return SQL_ERROR;
 }
 
 #define CHECK_ASYNC(connection, handle) do {                         \
     DBC *locked_dbc = (DBC *)(connection);                           \
     if (locked_dbc->job) {                                           \
-        async_conflict(locked_dbc, handle);                          \
+        async_conflict(&(handle)->async_rejected);                          \
         HDBC_UNLOCK(locked_dbc);                                     \
         return SQL_ERROR;                                            \
     }                                                                \
+    (handle)->async_rejected = 0;                                    \
 } while (0)
 
 /* A new non-diagnostic operation replaces the previous diagnostic area.
@@ -640,7 +638,7 @@ async_conflict(DBC *connection, SQLHANDLE handle)
 #define HDBC_API_LOCK(hdbc) do {                                    \
     HDBC_LOCK(hdbc);                                                \
     if ((hdbc) == SQL_NULL_HDBC) return SQL_INVALID_HANDLE;          \
-    CHECK_ASYNC(hdbc, hdbc);                                        \
+    CHECK_ASYNC(hdbc, (DBC *)hdbc);                                        \
     ((DBC *) (hdbc))->logmsg[0] = 0;                                \
     ((DBC *) (hdbc))->sqlstate[0] = 0;                              \
     ((DBC *) (hdbc))->naterr = 0;                                    \
@@ -653,7 +651,7 @@ static void release_cancelled_parameters(STMT *s);
 #define HSTMT_NO_PENDING_LOCK(h) do { HSTMT_LOCK(h); HSTMT_READY_LOCKED(h); } while (0)
 #define HSTMT_TRANSFER_LOCKED(hstmt) do {                                  \
     if ((hstmt) == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;        \
-    CHECK_ASYNC(((STMT *)(hstmt))->dbc, hstmt);                     \
+    CHECK_ASYNC(((STMT *)(hstmt))->dbc, (STMT *)hstmt);                     \
     release_cancelled_parameters((STMT *)(hstmt));                   \
     ((STMT *) (hstmt))->logmsg[0] = 0;                              \
     ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
@@ -2551,7 +2549,10 @@ operation_end(STMT *s, SQLRETURN result)
     if (d && d->active_stmt == s) {
         sqlite3_progress_handler(d->sqlite, 0, NULL, NULL);
         d->active_stmt = NULL;
-        op_swap(s, result == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
+        /* Keep deferred async execution cancellable until the caller has
+         * actually received SQL_NEED_DATA from the final poll. */
+        if (result != SQL_NEED_DATA || !d->job)
+            op_swap(s, result == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
         if (result == SQL_ERROR) sync_transaction_state(d);
         /* A late request cannot turn a completed write into a failure. */
         if (s->timed_out && result == SQL_ERROR) {
@@ -2618,7 +2619,9 @@ busy_handler(void *udata, int count)
 #endif
 #endif
 #endif
-    ret = 1;
+    /* A lock released during the sleep must not let a cancelled write
+     * through on the next SQLite retry. */
+    ret = !operation_progress(d->active_stmt);
 done:
     return ret;
 }
@@ -9921,7 +9924,7 @@ desc_record(CISDESC *d, int n, SQLPOINTER name, SQLSMALLINT cap,
 
 #define DESC_ENTER(h) CISDESC *d = (CISDESC *)(h); SQLRETURN rc; \
     if (!d) return SQL_INVALID_HANDLE; \
-    DBC *connection = d->dbc; HDBC_LOCK(connection); CHECK_ASYNC(connection, h)
+    DBC *connection = d->dbc; HDBC_LOCK(connection); CHECK_ASYNC(connection, d)
 #define DESC_LEAVE() HDBC_UNLOCK(connection); return rc
 #ifndef WINTERFACE
 
@@ -12740,8 +12743,9 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 	dbc = ((ENV *) handle)->dbcs;
 	while (dbc) {
             HDBC_LOCK(dbc);
-            if (dbc->job) ret = async_conflict(dbc, dbc);
+            if (dbc->job) ret = async_conflict(&dbc->async_rejected);
             else {
+                dbc->async_rejected = 0;
                 dbc->logmsg[0] = dbc->sqlstate[0] = 0;
                 dbc->naterr = dbc->diag_consumed = 0;
                 ret = endtran(dbc, comptype, 0);
@@ -13435,7 +13439,7 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
               SQLSMALLINT buflen, SQLSMALLINT *msglen, int wide, int legacy)
 {
     const char *logmsg, *sqlst;
-    ASYNCJOB *pending = NULL;
+    int *rejected = NULL;
     int naterr, *consumed;
     SQLRETURN ret;
     char prefixed[sizeof (((STMT *) 0)->logmsg) + 9];
@@ -13484,7 +13488,7 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_DESC: {
         CISDESC *p = (CISDESC *)handle;
         HDBC_LOCK(p->dbc);
-        if ((pending = p->dbc->job) != NULL) break;
+        if (p->dbc->job || p->async_rejected) { rejected = &p->async_rejected; break; }
         logmsg = p->msg;
         sqlst = p->state;
         naterr = 0;
@@ -13494,7 +13498,7 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_DBC: {
         DBC *d = (DBC *) handle;
         HDBC_LOCK((SQLHDBC) handle);
-        if ((pending = d->job) != NULL) break;
+        if (d->job || d->async_rejected) { rejected = &d->async_rejected; break; }
         logmsg = (const char *) d->logmsg;
         sqlst = d->sqlstate;
         naterr = d->naterr;
@@ -13504,7 +13508,7 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_STMT: {
         STMT *s = (STMT *) handle;
         HSTMT_LOCK((SQLHSTMT) handle);
-        if ((pending = ((DBC *)s->dbc)->job) != NULL) break;
+        if (((DBC *)s->dbc)->job || s->async_rejected) { rejected = &s->async_rejected; break; }
         logmsg = (const char *) s->logmsg;
         sqlst = s->sqlstate;
         naterr = s->naterr;
@@ -13524,17 +13528,17 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     default:
         return SQL_INVALID_HANDLE;
     }
-    if (pending) {
-        if (pending->rejected != handle || (legacy && pending->consumed)) {
+    if (rejected) {
+        if (!*rejected || (legacy && *rejected > 1)) {
             ret = SQL_NO_DATA;
             goto done;
         }
         logmsg = "asynchronous execution pending";
         sqlst = "HY010";
         naterr = 0;
-        consumed = &pending->consumed;
+        consumed = rejected;
     }
-    if (recno > 1 || !logmsg[0] || (legacy && htype != SQL_HANDLE_STMT && *consumed)) {
+    if (recno > 1 || !logmsg[0] || (!rejected && legacy && htype != SQL_HANDLE_STMT && *consumed)) {
         ret = SQL_NO_DATA;
         goto done;
     }
@@ -13616,6 +13620,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
                 SQLSMALLINT *stringlen, int wide)
 {
     FETCHDIAG *previous = NULL;
+    int *rejected = NULL;
     DBC *d = NULL;
     STMT *s = NULL;
     const char *logmsg, *sqlst, *text = NULL;
@@ -13642,7 +13647,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         CISDESC *p = (CISDESC *)handle;
         d = p->dbc;
         HDBC_LOCK(p->dbc);
-        if (d->job) break;
+        if (d->job || p->async_rejected) { rejected = &p->async_rejected; break; }
         logmsg = p->msg;
         sqlst = p->state;
         naterr = 0;
@@ -13651,7 +13656,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_DBC:
         HDBC_LOCK((SQLHDBC) handle);
         d = (DBC *) handle;
-        if (d->job) break;
+        if (d->job || d->async_rejected) { rejected = &d->async_rejected; break; }
         logmsg = (const char *) d->logmsg;
         sqlst = d->sqlstate;
         naterr = d->naterr;
@@ -13660,7 +13665,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         HSTMT_LOCK((SQLHSTMT) handle);
         s = (STMT *) handle;
         d = (DBC *) s->dbc;
-        if (d->job) break;
+        if (d->job || s->async_rejected) { rejected = &s->async_rejected; break; }
         logmsg = (const char *) s->logmsg;
         sqlst = s->sqlstate;
         naterr = s->naterr;
@@ -13669,9 +13674,9 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         return SQL_INVALID_HANDLE;
     }
 
-    if (d && d->job) {
+    if (rejected) {
         s = NULL; /* Do not read results or diagnostics until joined. */
-        logmsg = d->job->rejected == handle ? "asynchronous execution pending" : "";
+        logmsg = *rejected ? "asynchronous execution pending" : "";
         sqlst = "HY010";
         naterr = 0;
     }
@@ -17164,10 +17169,11 @@ drvfreeconnect(SQLHDBC dbc)
     }
     HDBC_LOCK(dbc);
     if (d->job) {
-        async_conflict(d, dbc);
+        async_conflict(&d->async_rejected);
         HDBC_UNLOCK(dbc);
         goto done;
     }
+    d->async_rejected = 0;
     d->logmsg[0] = d->sqlstate[0] = 0;
     d->naterr = d->diag_consumed = 0;
     if (d->sqlite) {
@@ -19352,7 +19358,7 @@ SQLFreeHandle(SQLSMALLINT type, SQLHANDLE h)
         if (!p) return SQL_INVALID_HANDLE;
         dbc = p->dbc;
         HDBC_LOCK(dbc);
-        CHECK_ASYNC(dbc, h);
+        CHECK_ASYNC(dbc, p);
         if (!p->user) rc = desc_error(p,"HY017","automatic descriptor");
         else if (desc_busy(p)) rc = desc_error(p, "HY010", "parameter transfer in progress");
         else {
@@ -25061,9 +25067,9 @@ async_poll(DBC *d, STMT *s, STMT_CALL kind)
     SQLRETURN rc;
 
     if (job->stmt != s || job->request.kind != kind) {
-        return async_conflict(d, s);
+        return async_conflict(&s->async_rejected);
     }
-    job->rejected = NULL;
+    s->async_rejected = 0;
 #if defined(_WIN32) || defined(_WIN64)
     if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0)
         return SQL_STILL_EXECUTING;
@@ -25073,6 +25079,12 @@ async_poll(DBC *d, STMT *s, STMT_CALL kind)
     pthread_join(job->thread, NULL);
 #endif
     rc = job->result;
+    if (rc == SQL_NEED_DATA && op_swap(s, OP_NEED_DATA) == OP_CANCEL) {
+        op_swap(s, OP_ABORTED);
+        release_cancelled_parameters(s);
+        setstat(s, SQLITE_INTERRUPT, "operation canceled", *s->ov3 ? "HY008" : "S1008");
+        rc = SQL_ERROR;
+    }
     d->job = NULL;
     xfree(job);
     return rc;

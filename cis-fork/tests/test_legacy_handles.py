@@ -144,8 +144,20 @@ def exercise(lib, driver, version, log):
                                              (disconnect, (db,), db)):
                     require(func(*params) == -1, f'Busy {func.__name__}')
                     diagnostic(2 if handle is db else 3, handle, 'HY010')
+                diagnostic(3, peer, "HY010")
+                diagnostic(3, st, "HY010")
             ok(cancel, st)
             poll(execute, args, -1)
+            if not driver:
+                diagnostic(3, peer, "HY010")
+                diagnostic(2, db, "HY010")
+                number = fn("SQLGetDiagFieldW", S, P, S, S, P, S, P)
+                count = I()
+                ok(number, 3, peer, 0, 2, C.byref(count), 0, None)
+                require(count.value == 1, "Peer diagnostic count")
+                ok(free_st, peer, 0)
+                ok(number, 3, peer, 0, 2, C.byref(count), 0, None)
+                require(count.value == 0, "Peer diagnostics not cleared")
             diagnostic(3, st, 'HY008')
             poll(execute, start('INSERT INTO once_only VALUES(2)'))
             more = fn('SQLMoreResults', P)
@@ -187,6 +199,26 @@ def exercise(lib, driver, version, log):
             complete(more, st, expected=-1)
             sql(db, 'SELECT sum(n) FROM once_only', 15)
             log('PASS async prepare fetch scroll more', route, 'poll' if poll_results else 'inline')
+            bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+            request = fn('SQLParamData', P, P)
+            put = fn('SQLPutData', P, P, L)
+            value, indicator, token = I(17), L(-2), P()
+            complete(prepare, st, wide('INSERT INTO once_only VALUES(?)'), -3)
+            ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(indicator))
+            require(repeat(st) == 2, 'Deferred execution start')
+            time.sleep(0.05)
+            ok(cancel, st)
+            poll(repeat, (st,), -1)
+            diagnostic(3, st, 'HY008')
+            sql(db, 'SELECT sum(n) FROM once_only', 15)
+            complete(repeat, st, expected=99)
+            require(request(st, C.byref(token)) == 99 and token.value == C.addressof(value),
+                    'Deferred retry token')
+            ok(put, st, C.byref(value), 4)
+            ok(request, st, C.byref(token))
+            ok(free_st, st, 3)
+            sql(db, 'SELECT sum(n) FROM once_only', 32)
+            log('PASS async deferred cancellation', route)
             ok(change, st, 4, None, 0)
             log('PASS async execution', route)
         finally:
@@ -197,6 +229,64 @@ def exercise(lib, driver, version, log):
             disconnect(db)
             free_db(db)
 
+
+        # Use an independent ODBC connection to hold a real writer lock.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'async-lock.db'
+            owner = P()
+            ok(alloc_db, env, C.byref(owner))
+            try:
+                ok(connect, owner, None, wide(driver + f'Database={path};Timeout=8000;'),
+                   -3, None, 0, None, 0)
+                sql(owner, 'CREATE TABLE writes(n INTEGER)')
+                db, st = P(), P()
+                ok(alloc_db, env, C.byref(db))
+                try:
+                    ok(connect, db, None, wide(driver + f'Database={path};Timeout=8000;'),
+                       -3, None, 0, None, 0)
+                    ok(alloc_st, db, C.byref(st))
+                    ok(change, st, 4, P(1), 0)
+                    ok(change, st, 0, P(1), 0)
+                    ok(attr, owner, 102, None, 0)
+                    sql(owner, 'INSERT INTO writes VALUES(0)')
+                    before = time.monotonic()
+                    poll(execute, start('INSERT INTO writes VALUES(1)'), -1)
+                    elapsed = time.monotonic() - before
+                    diagnostic(3, st, 'HYT00')
+                    diagnostic(3, st, 'HYT00')
+                    require(0.8 <= elapsed < 6, f'Query timeout took {elapsed:.3f}s')
+                    ok(change, st, 0, None, 0)
+                    args = start('INSERT INTO writes VALUES(2)')
+                    time.sleep(0.05)
+                    require(execute(*args) == 2, 'Writer did not wait')
+                    ok(cancel, st)
+                    ok(cancel, st)
+                    poll(execute, args, -1)
+                    diagnostic(3, st, 'HY008')
+                    ok(transact, None, owner, 1)
+                    ok(attr, owner, 102, P(1), 0)
+                    sql(owner, 'SELECT count(*) FROM writes', 0)
+                    args = start('INSERT INTO writes VALUES(3)')
+                    limit = time.monotonic() + 5
+                    while not sql(owner, 'SELECT count(*) FROM writes', read=True):
+                        require(time.monotonic() < limit, 'Committed write not visible')
+                        time.sleep(0.005)
+                    ok(cancel, st)
+                    poll(execute, args)
+                    sql(owner, 'SELECT count(*) FROM writes', 1)
+                    sql(owner, 'SELECT n FROM writes', 3)
+                    log('PASS async lock timeout and cancellation', route, f'{elapsed:.3f}s')
+                finally:
+                    if st.value:
+                        free_st(st, 1)
+                    disconnect(db)
+                    free_db(db)
+            finally:
+                transact(None, owner, 1)
+                disconnect(owner)
+                free_db(owner)
 
     def batches():
         more = fn('SQLMoreResults', P)
@@ -940,15 +1030,17 @@ def exercise(lib, driver, version, log):
                 ok(free_env, other)
             log('PASS CP_MATCH', version)
 
-        def sql(db, text, expected=None):
+        def sql(db, text, expected=None, read=False):
             st = P()
             ok(alloc_st, db, C.byref(st))
             try:
                 ok(execute, st, wide(text), -3)
-                if expected is not None:
+                if read or expected is not None:
                     ok(fetch, st)
                     out, size = I(), L()
                     ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+                    if read:
+                        return out.value
                     require(out.value == expected and size.value == 4, f'{text} got {out.value}')
             finally:
                 ok(free_st, st, 1)

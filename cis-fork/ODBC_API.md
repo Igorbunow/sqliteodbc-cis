@@ -282,3 +282,11 @@ IDs. Alpha.235 exercises prepared batches, absolute and negative relative
 scrolls, result exhaustion, StepAPI overflow, polling conflicts, cancellation
 during SQLMoreResults and exactly-once writes. Windows tests require polling
 through both the driver and manager. See COMPATIBILITY.md for unixODBC.
+
+## Cancellation and timeouts — alpha.236
+
+Windows alpha.235 passed all four new polling operations through both
+routes. Alpha.236 checks independent HY010 records, deferred cancellation
+and retry, a one-second query timeout against an eight-second busy timeout,
+repeated cancellation under a writer lock and cancellation after a visible
+commit. The lock test uses two ODBC connections to a temporary database.
