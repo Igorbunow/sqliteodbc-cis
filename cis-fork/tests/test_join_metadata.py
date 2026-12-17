@@ -12,6 +12,43 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+def check_conflict_rollback(api, h, peer, mode, note):
+    """Distinguish engine rollback from a statement-only constraint failure."""
+    def execute(sql):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    snapshot = 'SELECT group_concat(id) FROM (SELECT id FROM ConflictTest ORDER BY id)'
+    execute('CREATE TABLE ConflictTest(id INTEGER PRIMARY KEY)')
+    execute('INSERT INTO ConflictTest VALUES(1)')
+    for policy in ('ROLLBACK', 'ABORT'):
+        for finish in ('commit', 'rollback', 'immediate-rollback'):
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Conflict manual mode')
+            try:
+                execute('INSERT INTO ConflictTest VALUES(2)')
+                with api.handle(3, h) as st:
+                    sql = f'INSERT OR {policy} INTO ConflictTest VALUES(1)'
+                    rc = api.direct[mode](st, textbuf(sql, mode), -3)
+                    diag = api.diagnostics(3, st)
+                    note('Expected conflict', policy, finish, rc, diag)
+                    require(rc == -1 and any((n & 255) == 19 for _, n, _ in diag),
+                            f'Expected duplicate key error, got {rc} {diag}')
+                current = b'1,3' if policy == 'ROLLBACK' else b'1,2,3'
+                if finish != 'immediate-rollback':
+                    execute('INSERT INTO ConflictTest VALUES(3)')
+                    api.value(h, snapshot, current, mode=mode)
+                    api.value(peer, snapshot, b'1', mode=mode)
+                api.ok(api.endtran(2, h, int(finish != 'commit')), 2, h, 'Finish after conflict')
+                api.value(peer, snapshot, current if finish == 'commit' else b'1', mode=mode)
+                note('PASS conflict', policy, finish, mode)
+            finally:
+                api.ok(api.endtran(2, h, 1), 2, h, 'Cleanup conflict')
+                api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
+            if finish == 'commit':
+                execute('DELETE FROM ConflictTest WHERE id<>1')
+    execute('DROP TABLE ConflictTest')
+
+
 def check_deferred_key(api, h, peer, mode, note):
     """A failed deferred FK check must leave the writer able to repair or undo."""
     def execute(sql):
@@ -196,6 +233,7 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
 
 
 def checks(api, h, mode, note, longnames, peer):
+    check_conflict_rollback(api, h, peer, mode, note)
     check_deferred_key(api, h, peer, mode, note)
     check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)

@@ -1844,3 +1844,16 @@ Windows x64 acceptance 20261217T024304Z (4b8c43c) passed 1144 checks.
 All 32 blocked commits and 32 blocked writes reported HY000/SQLITE_BUSY.
 Failed autocommit transitions preserved manual mode for retry or rollback.
 The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T024546Z (4b8c43c, tests 94e9d3b)
+passed 1176 checks including 32 deferred foreign key cases. All expected
+rejections reported SQLite code 19. The installed DLL hash matched.
+
+### Alpha.174 SQLite-initiated transaction rollback
+
+When SQLite ends a transaction itself, the driver clears its active
+transaction flag and retains the application's manual commit mode.
+After INSERT OR ROLLBACK the next write starts a fresh transaction.
+INSERT OR ABORT preserves earlier changes in the current transaction.
+The two-connection checks cover visibility before commit, explicit
+rollback after a new write and immediate rollback after the conflict.

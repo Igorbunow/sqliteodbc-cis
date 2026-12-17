@@ -2395,6 +2395,17 @@ operation_begin(STMT *s)
     }
 }
 
+/* SQLite may end a transaction itself (e.g. ON CONFLICT ROLLBACK).
+ * Clear stale state without changing the application's ODBC mode or
+ * claiming a transaction opened by application SQL. */
+static void
+sync_transaction_state(DBC *d)
+{
+    if (d->intrans && d->sqlite && sqlite3_get_autocommit(d->sqlite) == 1) {
+        d->intrans = 0;
+    }
+}
+
 static SQLRETURN
 operation_end(STMT *s, SQLRETURN result)
 {
@@ -2404,11 +2415,7 @@ operation_end(STMT *s, SQLRETURN result)
         sqlite3_progress_handler(d->sqlite, 0, NULL, NULL);
         d->active_stmt = NULL;
         op_swap(s, result == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
-        /* SQLite can roll back the entire transaction on interrupted DML. */
-        if (result == SQL_ERROR && d->intrans &&
-            (s->cancel_seen || s->timed_out) && sqlite3_get_autocommit(d->sqlite) == 1) {
-            d->intrans = 0;
-        }
+        if (result == SQL_ERROR) sync_transaction_state(d);
         /* A late request cannot turn a completed write into a failure. */
         if (s->timed_out && result == SQL_ERROR) {
             setstat(s, SQLITE_INTERRUPT, "query timeout expired",
@@ -11906,6 +11913,7 @@ starttran(STMT *s)
     char *errp = NULL;
     DBC *d = (DBC *) s->dbc;
 
+    sync_transaction_state(d);
     if (!d->autocommit && !d->intrans && !d->trans_disable) {
 	rc = sqlite3_exec(d->sqlite, "BEGIN TRANSACTION", NULL, NULL, &errp);
 	dbtracerc(d, rc, errp);
@@ -11942,6 +11950,7 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
 	setstatd(d, -1, "not connected", (*d->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+    sync_transaction_state(d);
     if ((!force && d->autocommit) || !d->intrans) {
 	return SQL_SUCCESS;
     }
@@ -17316,6 +17325,7 @@ drvdisconnect(SQLHDBC dbc)
 	return SQL_INVALID_HANDLE;
     }
     memset(d->browse,0,sizeof(d->browse));
+    sync_transaction_state(d);
     if (d->intrans) {
 	setstatd(d, -1, "incomplete transaction", "25000");
 	return SQL_ERROR;
