@@ -50,6 +50,53 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
+    def check_strings(db, catalog):
+        get = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        oldget = fn('SQLGetConnectOptionW', P, U, P)
+        oldset = fn('SQLSetConnectOptionW', P, U, C.c_size_t)
+        invalid = 'HY024' if version == 3 else 'S1009'
+        for code, text in ((109, catalog), (105, ''), (106, '')):
+            raw = text.encode('utf-16le')
+            n = I(-1)
+            ok(get, db, code, None, 0, C.byref(n))
+            require(n.value == len(raw), f'Length probe {code}: {n.value}')
+            for size in (0, 1, 2, 6, 8, 10, 16):
+                buf = C.create_string_buffer(b'X' * 16, 16)
+                rc = get(db, code, buf, size, C.byref(n))
+                require(rc == int(size < len(raw) + 2), f'Buffer {code}/{size} rc={rc}')
+                if rc:
+                    diagnostic(2, db, '01004')
+                prefix = raw[:size // 2 * 2 - 2] + bytes(2) if size >= 2 else b''
+                require(n.value == len(raw) and buf.raw == prefix.ljust(16, b'X'),
+                        f'Output {code}/{size}: {buf.raw!r} length {n.value}')
+            require(get(db, code, buf, -1, None) == -1, 'Negative output length')
+            diagnostic(2, db, 'HY090' if version == 3 else 'S1090')
+            out = C.create_string_buffer(512)
+            ok(oldget, db, code, out)
+            require(out.raw.startswith(raw + bytes(2)), 'Legacy catalog')
+        name = wide(catalog.upper())
+        require(attr(db, 109, name, len(catalog) * 2) == 0, 'Current catalog')
+        require(oldset(db, 109, C.addressof(name)) == 0, 'Legacy catalog')
+        require(attr(db, 109, wide('other'), -3) == -1, 'Catalog switch')
+        diagnostic(2, db, '3D000')
+        for code in (105, 106):
+            require(attr(db, code, wide(''), -3) == -1, 'Empty filename')
+            diagnostic(2, db, invalid)
+            require(attr(db, code, wide('unused'), -3) == -1, 'Unsupported filename')
+            diagnostic(2, db, 'HYC00' if version == 3 else 'S1C00')
+        require(attr(db, 104, None, 0) == 0, 'Trace off')
+        require(attr(db, 104, P(9), 0) == -1, 'Invalid trace')
+        diagnostic(2, db, invalid)
+        for code in (104, 107):
+            require(attr(db, code, P(1), 0) == -1, 'Unsupported feature')
+            diagnostic(2, db, 'HYC00' if version == 3 else 'S1C00')
+        for value in (0x123456789, 0):
+            require(attr(db, 111, P(value), 0) == 0, 'Quiet mode')
+            out, n = C.c_size_t(99), I()
+            ok(get, db, 111, C.byref(out), C.sizeof(out), C.byref(n))
+            require(out.value == value and n.value == C.sizeof(P), 'Window handle width')
+        log('PASS string attributes', version, catalog or 'standard')
+
     def check_defaults(db, phase):
         get = fn('SQLGetConnectAttrW', P, I, P, I, P)
         oldget = fn('SQLGetConnectOptionW', P, U, P)
@@ -200,19 +247,20 @@ def exercise(lib, driver, version, log):
             finally:
                 ok(free_st, st, 1)
 
-        for _ in range(2):
+        for mode in ("Standard", "Main"):
             db = P()
             ok(alloc_db, env, C.byref(db))
             try:
                 if not driver:
                     check_defaults(db, "allocated")
-                ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+                ok(connect, db, None, wide(driver + f'Database=:memory:;CatalogMode={mode};'), -3, None, 0, None, 0)
             except Exception:
                 free_db(db)
                 raise
             dbs.append(db)
             sql(db, 'CREATE TABLE sample(x INTEGER)')
             if not driver:
+                check_strings(db, "main" if sys.platform == "win32" and mode == "Main" else "")
                 check_options(db, False)
                 check_defaults(db, "connected")
             ok(attr, db, 102, P(0), 0)

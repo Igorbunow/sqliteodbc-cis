@@ -114,6 +114,7 @@ typedef struct {
 
 typedef struct dbc {
     struct cisdesc *descs;
+    SQLPOINTER quiet_window;    /**< Application window for SQL_ATTR_QUIET_MODE */
     char browse[SQL_MAX_MESSAGE_LENGTH * 8]; /* Pending SQLBrowseConnect input */
     int magic;			/**< Magic cookie */
     ENV *env;			/**< Pointer to environment */

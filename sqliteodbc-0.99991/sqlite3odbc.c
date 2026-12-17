@@ -17060,6 +17060,43 @@ SQLFreeConnect(SQLHDBC dbc)
     return drvfreeconnect(dbc);
 }
 
+static const char *
+connection_catalog(DBC *d)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    if (d->xcelqrx > 0) return "main";
+#else
+    (void)d;
+#endif
+    return "";
+}
+
+/* All current connection string results are ASCII. Lengths are bytes. */
+static SQLRETURN
+connection_text(DBC *d, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER size,
+                SQLINTEGER *length, int wide)
+{
+    const char *text = attr == SQL_ATTR_CURRENT_CATALOG ? connection_catalog(d) : "";
+    SQLINTEGER unit = wide ? sizeof(SQLWCHAR) : 1;
+    SQLINTEGER count = (SQLINTEGER)strlen(text), room, i;
+
+    if (size < 0) {
+        setstatd(d, -1, "invalid buffer length", *d->ov3 ? "HY090" : "S1090");
+        return SQL_ERROR;
+    }
+    if (length) *length = count * unit;
+    if (!val) return SQL_SUCCESS;
+    room = size / unit;
+    for (i = 0; i < room && i <= count; ++i) {
+        unsigned char c = i == room - 1 ? 0 : text[i];
+        if (wide) ((SQLWCHAR *)val)[i] = c;
+        else ((SQLCHAR *)val)[i] = c;
+    }
+    if (room > count) return SQL_SUCCESS;
+    setstatd(d, -1, "string data truncated", "01004");
+    return SQL_SUCCESS_WITH_INFO;
+}
+
 /**
  * Internal get connect attribute of HDBC.
  * @param dbc database connection handle
@@ -17072,7 +17109,7 @@ SQLFreeConnect(SQLHDBC dbc)
 
 static SQLRETURN
 drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
-		  SQLINTEGER bufmax, SQLINTEGER *buflen)
+		  SQLINTEGER bufmax, SQLINTEGER *buflen, int wide)
 {
     DBC *d;
     SQLINTEGER dummy;
@@ -17082,6 +17119,10 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
+    if (attr == SQL_ATTR_CURRENT_CATALOG || attr == SQL_ATTR_TRACEFILE ||
+        attr == SQL_ATTR_TRANSLATE_LIB) {
+        return connection_text(d, attr, val, bufmax, buflen, wide);
+    }
     if (!val) {
 	val = (SQLPOINTER) &unused;
     }
@@ -17120,26 +17161,11 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*((SQLINTEGER *) val) = SQL_TXN_SERIALIZABLE;
 	*buflen = sizeof (SQLINTEGER);
 	break;
-    case SQL_ATTR_TRACEFILE:
-    case SQL_ATTR_TRANSLATE_LIB:
-	*((SQLCHAR *) val) = 0;
-	*buflen = 0;
-	break;
-    case SQL_ATTR_CURRENT_CATALOG:
-#if defined(_WIN32) || defined(_WIN64)
-	if (d->xcelqrx) {
-	    if ((bufmax > 4) && (val != (SQLPOINTER) &dummy)) {
-		strcpy((char *) val, "main");
-		*buflen = 4;
-		break;
-	    }
-	}
-#endif
-	*((SQLCHAR *) val) = 0;
-	*buflen = 0;
-	break;
-    case SQL_ATTR_TRACE:
     case SQL_ATTR_QUIET_MODE:
+        *(SQLPOINTER *)val = d->quiet_window;
+        *buflen = sizeof(SQLPOINTER);
+        break;
+    case SQL_ATTR_TRACE:
     case SQL_ATTR_TRANSLATE_OPTION:
     case SQL_ATTR_KEYSET_SIZE:
 	*((SQLINTEGER *) val) = 0;
@@ -17235,7 +17261,7 @@ SQLGetConnectAttr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetconnectattr(dbc, attr, val, bufmax, buflen);
+    ret = drvgetconnectattr(dbc, attr, val, bufmax, buflen, 0);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17257,51 +17283,9 @@ SQLGetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 		   SQLINTEGER bufmax, SQLINTEGER *buflen)
 {
     SQLRETURN ret;
-    SQLINTEGER len = 0;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetconnectattr(dbc, attr, val, bufmax, &len);
-    if (ret == SQL_SUCCESS) {
-	SQLWCHAR *v = NULL;
-
-	switch (attr) {
-	case SQL_ATTR_TRACEFILE:
-	case SQL_ATTR_CURRENT_CATALOG:
-	case SQL_ATTR_TRANSLATE_LIB:
-	    if (val) {
-		if (len > 0) {
-		    v = uc_from_utf((SQLCHAR *) val, len);
-		    if (v) {
-			int vmax = bufmax / sizeof (SQLWCHAR);
-
-			uc_strncpy(val, v, vmax);
-			if (len < vmax) {
-			    len = min(vmax, uc_strlen(v));
-			    v[len] = 0;
-			} else {
-			    len = vmax;
-			}
-			uc_free(v);
-			len *= sizeof (SQLWCHAR);
-		    } else {
-			len = 0;
-		    }
-		}
-		if (len <= 0) {
-		    len = 0;
-		    if (bufmax >= sizeof (SQLWCHAR)) {
-			*((SQLWCHAR *)val) = 0;
-		    }
-		}
-	    } else {
-		len *= sizeof (SQLWCHAR);
-	    }
-	    break;
-	}
-	if (buflen) {
-	    *buflen = len;
-	}
-    }
+    ret = drvgetconnectattr(dbc, attr, val, bufmax, buflen, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17351,7 +17335,7 @@ drvsetdbcnoscan(DBC *d, SQLULEN value)
 
 static SQLRETURN
 drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
-		  SQLINTEGER len)
+		  SQLINTEGER len, int wide)
 {
     DBC *d;
 
@@ -17499,7 +17483,7 @@ invalid_default:
         /* Keep the effective value in sync with both getters. */
         {
             SQLUINTEGER actual;
-            SQLRETURN rc = drvgetconnectattr(dbc, attr, &actual, sizeof(actual), NULL);
+            SQLRETURN rc = drvgetconnectattr(dbc, attr, &actual, sizeof(actual), NULL, 0);
             if (rc != SQL_SUCCESS) return rc;
             if ((SQLULEN) val == actual) return SQL_SUCCESS;
         }
@@ -17507,12 +17491,48 @@ invalid_default:
     case SQL_ATTR_CONNECTION_TIMEOUT:
         if (val) goto adjusted_default;
         return SQL_SUCCESS;
+    case SQL_ATTR_QUIET_MODE:
+        d->quiet_window = val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_TRACE:
+        if (!val) return SQL_SUCCESS;
+        if (val != (SQLPOINTER) SQL_OPT_TRACE_ON) goto invalid_setting;
+        goto unsupported_setting;
+    case SQL_ATTR_TRANSLATE_OPTION:
+        if (!val) return SQL_SUCCESS;
+        goto unsupported_setting;
     case SQL_ATTR_TRACEFILE:
     case SQL_ATTR_TRANSLATE_LIB:
-    case SQL_ATTR_CURRENT_CATALOG:
-    case SQL_ATTR_TRACE:
-    case SQL_ATTR_QUIET_MODE:
-    case SQL_ATTR_TRANSLATE_OPTION:
+    case SQL_ATTR_CURRENT_CATALOG: {
+        const char *name = connection_catalog(d);
+        SQLINTEGER unit = wide ? sizeof(SQLWCHAR) : 1;
+        SQLINTEGER i;
+        if (!val) goto invalid_setting;
+        if (len != SQL_NTS && (len < 0 || len % unit)) {
+            setstatd(d, -1, "invalid string length", *d->ov3 ? "HY090" : "S1090");
+            return SQL_ERROR;
+        }
+        if (attr != SQL_ATTR_CURRENT_CATALOG) {
+            if (!len || !(wide ? *(SQLWCHAR *)val : *(SQLCHAR *)val)) goto invalid_setting;
+            goto unsupported_setting;
+        }
+        for (i = 0; ; ++i) {
+            unsigned int c = len != SQL_NTS && i == len / unit ? 0 :
+                wide ? ((SQLWCHAR *)val)[i] : ((SQLCHAR *)val)[i];
+            if (!c && !name[i]) return SQL_SUCCESS;
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (c != (unsigned char)name[i]) break;
+        }
+        setstatd(d, -1, "cannot switch SQLite catalog", "3D000");
+        return SQL_ERROR;
+    }
+invalid_setting:
+        setstatd(d, -1, "invalid connection setting", *d->ov3 ? "HY024" : "S1009");
+        return SQL_ERROR;
+unsupported_setting:
+        setstatd(d, -1, "connection setting not supported by driver",
+                 *d->ov3 ? "HYC00" : "S1C00");
+        return SQL_ERROR;
 adjusted_default:
 	setstatd(d, -1, "option value changed", "01S02");
 	return SQL_SUCCESS_WITH_INFO;
@@ -17537,7 +17557,7 @@ SQLSetConnectAttr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvsetconnectattr(dbc, attr, val, len);
+    ret = drvsetconnectattr(dbc, attr, val, len, 0);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17560,7 +17580,7 @@ SQLSetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvsetconnectattr(dbc, attr, val, len);
+    ret = drvsetconnectattr(dbc, attr, val, len, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17575,7 +17595,7 @@ SQLSetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
  */
 
 static SQLRETURN
-drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
+drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param, int wide)
 {
     DBC *d;
     SQLULEN dummy;
@@ -17600,7 +17620,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_ODBC_CURSORS:
     case SQL_PACKET_SIZE:
     case SQL_TXN_ISOLATION:
-        return drvgetconnectattr(dbc, opt, param, sizeof(SQLUINTEGER), NULL);
+        return drvgetconnectattr(dbc, opt, param, sizeof(SQLUINTEGER), NULL, wide);
     case SQL_OPT_TRACE:
     case SQL_OPT_TRACEFILE:
     case SQL_QUIET_MODE:
@@ -17608,8 +17628,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_TRANSLATE_OPTION:
     case SQL_KEYSET_SIZE:
     case SQL_CURRENT_QUALIFIER:
-	*((SQLINTEGER *) param) = 0;
-	break;
+        return drvgetconnectattr(dbc, opt, param, SQL_MAX_OPTION_STRING_LENGTH, NULL, wide);
     case SQL_QUERY_TIMEOUT:
         *((SQLUINTEGER *) param) = d->query_timeout;
         break;
@@ -17634,7 +17653,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     case SQL_ROWSET_SIZE:
     case SQL_BIND_TYPE:
     case SQL_ATTR_PARAM_BIND_TYPE:
-        return drvgetconnectattr(dbc, opt, param, sizeof(SQLULEN), NULL);
+        return drvgetconnectattr(dbc, opt, param, sizeof(SQLULEN), NULL, wide);
     case SQL_MAX_LENGTH:
 	*((SQLULEN *) param) = d->max_length;
 	break;
@@ -17668,7 +17687,7 @@ SQLGetConnectOption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetconnectoption(dbc, opt, param);
+    ret = drvgetconnectoption(dbc, opt, param, 0);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17689,18 +17708,7 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvgetconnectoption(dbc, opt, param);
-    if (SQL_SUCCEEDED(ret)) {
-	switch (opt) {
-	case SQL_OPT_TRACEFILE:
-	case SQL_CURRENT_QUALIFIER:
-	case SQL_TRANSLATE_DLL:
-	    if (param) {
-		*(SQLWCHAR *) param = 0;
-	    }
-	    break;
-	}
-    }
+    ret = drvgetconnectoption(dbc, opt, param, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17715,9 +17723,9 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
  */
 
 static SQLRETURN
-drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
+drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value, int wide)
 {
-    return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, 0);
+    return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, SQL_NTS, wide);
 }
 
 #ifndef WINTERFACE
@@ -17735,7 +17743,7 @@ SQLSetConnectOption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN param)
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvsetconnectoption(dbc, opt, param);
+    ret = drvsetconnectoption(dbc, opt, param, 0);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -17756,7 +17764,7 @@ SQLSetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN param)
     SQLRETURN ret;
 
     HDBC_API_LOCK(dbc);
-    ret = drvsetconnectoption(dbc, opt, param);
+    ret = drvsetconnectoption(dbc, opt, param, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }

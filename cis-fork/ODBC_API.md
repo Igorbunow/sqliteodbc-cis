@@ -182,3 +182,20 @@ APIs before login, after login, inside a transaction and after commit.
   fail with HY024. Active SQLite transactions block setting isolation
   with HY011 even for the current level. No implicit commit is performed.
   ODBC 2 uses S1009 and S1011 for these errors.
+
+## Connection strings and window handles — alpha.225
+
+Windows alpha.224 passed the direct connection defaults checks and both
+manager transaction tests. Direct attribute tests now also cover Standard
+and Main catalog reporting on Windows, UTF-16 byte lengths, short buffers,
+legacy readback and pointer-sized SQL_ATTR_QUIET_MODE round trips.
+
+* SQL_ATTR_CURRENT_CATALOG reports the catalog exposed by the connection
+  (empty or main). Selecting that name again succeeds. Switching catalogs
+  fails with 3D000. Qualify attached databases explicitly in SQL.
+* SQL_ATTR_TRACE and SQL_ATTR_TRACEFILE belong to the Driver Manager.
+  Direct DLL calls cannot enable manager tracing. The driver's Tracefile
+  DSN setting is independent. No translation library is loaded. Requests
+  to activate unsupported features directly fail with HYC00 (S1C00).
+* SQL_ATTR_QUIET_MODE stores the application window on the connection.
+  SQLDriverConnect retains its own explicit window argument.
