@@ -125,6 +125,7 @@ typedef struct dbc {
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
+    int exact_binary_decimal; /**< Use exact binary values for decimal targets */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */

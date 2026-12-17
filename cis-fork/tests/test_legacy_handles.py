@@ -76,6 +76,50 @@ def exercise(lib, driver, version, log):
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
 
+    def floating_decimals(connection, exact):
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        prepare, repeat = fn('SQLPrepareW', P, P, I), fn('SQLExecute', P)
+        db, st = P(), P()
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(connection), -3, None, 0, None, 0)
+            ok(alloc_st, db, C.byref(st))
+            ok(prepare, st, wide('SELECT ?'), -3)
+
+            def check(code, value, precision, scale, want):
+                src = (C.c_float if code == 7 else C.c_double)(value)
+                ok(bind, st, 1, 1, code, 3 if code == 8 else 2, precision, scale,
+                   C.byref(src), C.sizeof(src), None)
+                if want is None:
+                    require(repeat(st) == -1, 'Expected decimal overflow')
+                    diagnostic(3, st, '22003')
+                    return
+                ok(repeat, st)
+                ok(fetch, st)
+                text, n = C.create_string_buffer(200), L()
+                ok(data, st, 1, 1, text, 200, C.byref(n))
+                require(text.value.decode('ascii') == want,
+                        f'Exact={exact} C={code} {value} expected {want} got {text.value}')
+                ok(free_st, st, 0)
+
+            for code in (7, 8):
+                check(code, 1.15, 5, 2, '1.14' if exact else '1.15')
+                check(code, -1.15, 5, 2, '-1.14' if exact else '-1.15')
+                check(code, 0.125, 4, 2, '0.12')
+                check(code, -0.0, 5, 3, '0.000')
+                check(code, 12345, 3, -2, '12300')
+                check(code, 1000, 5, 2, None)
+            check(8, 0.1, 38, 20, '0.10000000000000000555' if exact else '0.10000000000000000000')
+            check(7, 0.1, 38, 12, '0.100000001490' if exact else '0.100000000000')
+            check(8, 5e-324, 38, 8, '0.00000000')
+            check(8, sys.float_info.max, 38, 0, None)
+            log('PASS floating decimal', route, int(exact))
+        finally:
+            if st.value:
+                free_st(st, 1)
+            disconnect(db)
+            free_db(db)
+
     def numeric_writes():
         bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
         prepare, repeat = fn('SQLPrepareW', P, P, I), fn('SQLExecute', P)
@@ -1307,7 +1351,22 @@ def exercise(lib, driver, version, log):
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name,
                                     0, winreg.KEY_WRITE) as key:
                     winreg.SetValueEx(key, 'MultiStatements', 0, winreg.REG_SZ, '1')
+                    winreg.SetValueEx(key, "ExactBinaryDecimal", 0, winreg.REG_SZ, "1")
                     winreg.SetValueEx(key, 'NoCreat', 0, winreg.REG_SZ, '0')
+                floating_decimals(f"DSN={name};", True)
+                floating_decimals(f"DSN={name};ExactBinaryDecimal=0;", False)
+                floating_decimals(f"DSN={name};", True)
+                log("PASS decimal DSN and override")
+                if '--decimal-gui' in sys.argv:
+                    log('Temporary User DSN', name)
+                    for state in (0, 1):
+                        log('Advanced > Use exact binary value:', 'ON' if state else 'OFF')
+                        input('Save with OK, close ODBC Administrator, then press Enter here: ')
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
+                            saved = winreg.QueryValueEx(key, 'ExactBinaryDecimal')[0]
+                        require(saved == str(state), f'Saved ExactBinaryDecimal={saved}')
+                        floating_decimals(f'DSN={name};', bool(state))
+                        log('PASS decimal GUI', state)
                 for override in ('', 'MultiStatements=0;', ''):
                     ok(alloc_db, env, C.byref(db))
                     try:
@@ -1608,6 +1667,8 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 1)
 
         if version == 3:
+            floating_decimals(driver + "Database=:memory:;", False)
+            floating_decimals(driver + "Database=:memory:;ExactBinaryDecimal=1;", True)
             exact_numbers()
             numeric_writes()
             dynamic_headers()

@@ -7967,6 +7967,104 @@ format_guid(char *out, const SQLGUID *value)
 #endif
 
 static SQLRETURN convert_number(STMT *, const char *, int, int, void *, SQLLEN *, int, int, int);
+
+/* Normalized, zero-padded decimal digits with the point after 'point'
+ * positions. Even binary64 half-ULPs need fewer than 800 digits
+ * (at most 55 significand bits times 5^1076). */
+typedef struct {
+    int point;
+    char digits[800];
+} FPDEC;
+
+static void
+fp_expand(FPDEC *out, sqlite_uint64 m, int exponent)
+{
+    int i, n = 0, factor = exponent < 0 ? 5 : 2;
+    char reversed[800];
+
+    while (exponent < 0 && !(m & 1)) {
+        m >>= 1;
+        ++exponent;
+    }
+    do {
+        reversed[n++] = (char)(m % 10);
+        m /= 10;
+    } while (m);
+    out->point = min(exponent, 0);
+    for (i = abs(exponent); i; --i) {
+        int j, carry = 0;
+        for (j = 0; j < n; ++j) {
+            carry += reversed[j] * factor;
+            reversed[j] = (char)(carry % 10);
+            carry /= 10;
+        }
+        if (carry) reversed[n++] = (char)carry;
+    }
+    out->point += n;
+    memset(out->digits, '0', sizeof(out->digits));
+    for (i = 0; i < n; ++i) out->digits[i] += reversed[n-1-i];
+}
+
+static int
+fp_compare(const FPDEC *a, const FPDEC *b)
+{
+    if (a->point != b->point) return a->point - b->point;
+    return memcmp(a->digits, b->digits, sizeof(a->digits));
+}
+
+/* Choose the shortest decimal within the two binary rounding midpoints.
+ * Test both neighbors because a power of two has asymmetric spacing.
+ * No platform printf precision, locale or rounding mode dependency. */
+static void
+fp_literal(double number, int single, int exact, char *text)
+{
+    FPDEC value, low, high, down, up;
+    int e, n, bits = single ? FLT_MANT_DIG : DBL_MANT_DIG;
+    int minimum = single ? FLT_MIN_EXP : DBL_MIN_EXP;
+    sqlite_uint64 m;
+    double f;
+
+    if (!number) { strcpy(text, "0"); return; }
+    if (number < 0) *text++ = '-';
+    f = frexp(fabs(number), &e);
+    if (e < minimum) {
+        f = ldexp(f, e - minimum);
+        e = minimum;
+    }
+    m = (sqlite_uint64)ldexp(f, bits);
+    fp_expand(&value, m, e - bits);
+    if (!exact) {
+        int narrow = e > minimum && m == ((sqlite_uint64)1 << (bits-1));
+        fp_expand(&low, 4*m - (narrow ? 1 : 2), e - bits - 2);
+        fp_expand(&high, 4*m + 2, e - bits - 2);
+        for (n = 1; n <= (single ? 9 : 17); ++n) {
+            int i, lower, upper, round_up;
+            down = value;
+            memset(down.digits+n, '0', sizeof(down.digits)-n);
+            up = down;
+            for (i = n-1; i >= 0 && up.digits[i] == '9'; --i)
+                up.digits[i] = '0';
+            if (i < 0) { up.digits[0] = '1'; ++up.point; }
+            else ++up.digits[i];
+            lower = fp_compare(&down, &low);
+            upper = fp_compare(&up, &high);
+            lower = lower > 0 || (!lower && !(m & 1));
+            upper = upper < 0 || (!upper && !(m & 1));
+            if (!lower && !upper) continue;
+            round_up = value.digits[n] > '5';
+            if (value.digits[n] == '5') {
+                for (i = n+1; i < (int)sizeof(value.digits) && value.digits[i] == '0'; ++i) {}
+                round_up = i < (int)sizeof(value.digits) || (value.digits[n-1] & 1);
+            }
+            value = upper && (!lower || round_up) ? up : down;
+            break;
+        }
+    }
+    n = sizeof(value.digits);
+    while (n > 1 && value.digits[n-1] == '0') --n;
+    memcpy(text, value.digits, n);
+    snprintf(text+n, 16, "e%d", value.point-n);
+}
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
 /* Packed application records can place a float at an unaligned address. */
@@ -8591,13 +8689,15 @@ setupparam(STMT *s, char *sql, int pnum)
 	return SQL_ERROR;
     }
     if ((p->stype == SQL_NUMERIC || p->stype == SQL_DECIMAL) &&
-        (type == SQL_C_CHAR
+        (type == SQL_C_FLOAT || type == SQL_C_DOUBLE || type == SQL_C_CHAR
 #ifdef WCHARSUPPORT
          || type == SQL_C_WCHAR
 #endif
         )) {
         SQL_NUMERIC_STRUCT value;
         SQLLEN bytes;
+        int floating = type == SQL_C_FLOAT || type == SQL_C_DOUBLE;
+        char literal[820];
         int precision;
 
         if (p->coldef > 38) {
@@ -8606,15 +8706,18 @@ setupparam(STMT *s, char *sql, int pnum)
         }
         precision = p->coldef ? (int)p->coldef : 38;
 
-        /* Validate the full literal before SQLite affinity can coerce it.
-         * Character input may discard redundant zeros, never nonzero digits. */
-        if (convert_number(s, p->s3val, p->s3size, SQL_C_NUMERIC, &value,
-                           &bytes, 1, precision, p->scale) != SQL_SUCCESS)
+        if (floating) {
+            fp_literal(p->s3dval, type == SQL_C_FLOAT, ((DBC *)s->dbc)->exact_binary_decimal, literal);
+        }
+        /* Character inputs reject digit loss. Numeric inputs truncate. */
+        if (convert_number(s, floating ? literal : p->s3val, floating ? -1 : p->s3size,
+                           SQL_C_NUMERIC, &value, &bytes, floating ? -1 : 1, precision, p->scale) != SQL_SUCCESS)
             return SQL_ERROR;
         if (numeric_input(s, &value, precision, p->scale, p->stype,
                           p->coldef, p->scale, p->strbuf) != SQL_SUCCESS)
             return SQL_ERROR;
         p->s3val = p->strbuf;
+        p->s3type = SQLITE_TEXT;
         p->s3size = (int)strlen(p->strbuf);
         return SQL_SUCCESS;
     }
@@ -18347,6 +18450,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[1040];
     char seconds[32];
+    char exactdec[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -18412,6 +18516,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "QueryTimeout", seconds, sizeof (seconds));
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
+    getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
     getdsnattr(buf, "syncpragma", spflag, sizeof (spflag));
@@ -18461,6 +18566,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #else
     SQLGetPrivateProfileString(buf, "database", "", dbname, sizeof(dbname), ODBC_INI);
 #endif
+    SQLGetPrivateProfileString(buf, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
 			       sflag, sizeof (sflag), ODBC_INI);
@@ -18535,6 +18641,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 			       tracef, sizeof (tracef), ODBC_INI);
 #endif
     SetTraceFile(d, tracef);
+    d->exact_binary_decimal = multi_enabled(exactdec);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
     d->shortnames = getbool(snflag);
@@ -18744,6 +18851,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
     char seconds[32];
+    char exactdec[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
     char tracef[SQL_MAX_MESSAGE_LENGTH], loadext[SQL_MAX_MESSAGE_LENGTH];
@@ -18820,11 +18928,15 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #endif
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
+    getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
+    if (dsn[0] && !exactdec[0])
+        SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
     if (dsn[0] && !multi[0])
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
 #endif
+    d->exact_binary_decimal = multi_enabled(exactdec);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !sflag[0]) {
@@ -18978,7 +19090,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
-			 "DSN=%s;Database=%s;StepAPI=%s;MultiStatements=%d;Timeout=%s;QueryTimeout=%u;"
+			 "DSN=%s;Database=%s;StepAPI=%s;MultiStatements=%d;ExactBinaryDecimal=%d;Timeout=%s;QueryTimeout=%u;"
 			 "SyncPragma=%s;NoTXN=%s;ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
 			 "JournalMode=%s;LoadExt=%s;BigInt=%s;JDConv=%s;"
@@ -18987,7 +19099,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
                          ";CatalogMode=%s"
 #endif
                          ,
-			 dsn, dbname, sflag, d->multi_sql, busy, (unsigned) d->query_timeout, spflag, ntflag,
+			 dsn, dbname, sflag, d->multi_sql, d->exact_binary_decimal, busy, (unsigned) d->query_timeout, spflag, ntflag,
 			 snflag, lnflag, ncflag, d->main_ro, nwflag, fkflag, tracef,
 			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag
 #if defined(_WIN32) || defined(_WIN64)
@@ -19951,7 +20063,7 @@ convert_number(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
                 carry >>= 8;
             }
         }
-        if (parameter && fraction) {
+        if (parameter > 0 && fraction) {
             setstat(s, -1, "fractional digits would be lost", "22001");
             return SQL_ERROR;
         }
@@ -19960,7 +20072,7 @@ convert_number(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
         out.sign = !(negative && significant);
         memcpy(val, &out, sizeof(out));
         *lenp = sizeof(out);
-        if (fraction) {
+        if (fraction && !parameter) {
             setstat(s, -1, "fractional truncation", "01S07");
             return SQL_SUCCESS_WITH_INFO;
         }
@@ -20020,7 +20132,7 @@ overflow:
 #ifdef SQL_BIT
     if (type == SQL_C_BIT) parameter = 0;
 #endif
-    setstat(s, -1, type == SQL_C_NUMERIC ? "numeric out of range" : "integer out of range", parameter ? "22001" : "22003");
+    setstat(s, -1, type == SQL_C_NUMERIC ? "numeric out of range" : "integer out of range", parameter > 0 ? "22001" : "22003");
     return SQL_ERROR;
 }
 static SQLRETURN
@@ -25633,7 +25745,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_ADVISORY_RO        26
 #define KEY_DSN_DATABASE       27
 #define KEY_MULTI_SQL          28
-#define NUMOFKEYS              29
+#define KEY_EXACT_DECIMAL      29
+#define NUMOFKEYS              30
 
 typedef struct {
     BOOL supplied;
@@ -25665,6 +25778,7 @@ static struct {
     { "QueryTimeout", KEY_QUERY_TIMEOUT },
     { "Driver", KEY_DRIVER },
     { "StepAPI", KEY_STEPAPI },
+    { "ExactBinaryDecimal", KEY_EXACT_DECIMAL },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
     { "NoTXN", KEY_NOTXN },
@@ -25919,6 +26033,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_NOCREAT].attr,
 				     ODBC_INI);
     }
+    if ((parent || setupdlg->attr[KEY_EXACT_DECIMAL].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "ExactBinaryDecimal",
+                             multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_MULTI_SQL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "MultiStatements",
                              multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0")) return FALSE;
@@ -26069,6 +26186,9 @@ GetAttributes(SETUPDLG *setupdlg)
 				   sizeof (setupdlg->attr[KEY_NOCREAT].attr),
 				   ODBC_INI);
     }
+    if (!setupdlg->attr[KEY_EXACT_DECIMAL].supplied)
+        SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", setupdlg->attr[KEY_EXACT_DECIMAL].attr,
+                                   sizeof(setupdlg->attr[KEY_EXACT_DECIMAL].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_MULTI_SQL].supplied)
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", setupdlg->attr[KEY_MULTI_SQL].attr,
                                    sizeof(setupdlg->attr[KEY_MULTI_SQL].attr), ODBC_INI);
@@ -26593,6 +26713,7 @@ static const struct {
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
+    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "FLOAT and DOUBLE to DECIMAL or NUMERIC: off uses the shortest round-trip decimal. On truncates the exact binary value (DOUBLE 1.15 at scale 2 becomes 1.14)." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },
@@ -26767,6 +26888,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
+        CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -26917,6 +27039,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   CB_GETLBTEXT, index,
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
+            strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -27071,6 +27194,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
+        CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -27162,6 +27286,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   CB_GETLBTEXT, index,
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
+            strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -27359,7 +27484,7 @@ retry:
 
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
-			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;MultiStatements=%d;"
+			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;MultiStatements=%d;ExactBinaryDecimal=%d;"
 			 "SyncPragma=%s;NoTXN=%s;Timeout=%s;QueryTimeout=%u;"
 			 "ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;"
@@ -27374,6 +27499,7 @@ retry:
                          legacy_path ? legacy_path : "",
 			 setupdlg->attr[KEY_STEPAPI].attr,
                          multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr),
+                         multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr),
 			 setupdlg->attr[KEY_SYNCP].attr,
 			 setupdlg->attr[KEY_NOTXN].attr,
 			 setupdlg->attr[KEY_BUSY].attr, (unsigned) d->query_timeout,
@@ -27451,6 +27577,7 @@ retry:
             fflush(d->trace);
         }
     }
+    d->exact_binary_decimal = multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);

@@ -2855,3 +2855,19 @@ returns 22001. Redundant trailing zeros are allowed. For example, DECIMAL(5,2)
 accepts 1.2300 as 1.23 and rejects 1.231. Applications storing arbitrary
 strings should bind a character SQL target. See the
 [ODBC character conversion table](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17).
+
+### Floating-point input to exact decimal parameters (alpha.245)
+
+Advanced > Use exact binary value controls ExactBinaryDecimal. The
+connection string overrides the DSN. The option affects SQL_C_FLOAT and
+SQL_C_DOUBLE inputs targeting SQL_DECIMAL or SQL_NUMERIC only.
+
+* 0 (default) chooses the shortest decimal that converts back to the
+  original C value at its original precision, using nearest-even ties.
+* 1 expands the exact binary value before truncating toward zero.
+
+For DOUBLE 1.15 and DECIMAL(5,2) these return 1.15 and 1.14 respectively.
+Both enforce target precision (22003 on whole-digit overflow) and emit
+decimal text at the requested scale. SQLite column affinity still applies.
+For example, use TEXT to retain exact digits and trailing zeros. These
+parameters previously reached SQLite as REAL without scale enforcement.

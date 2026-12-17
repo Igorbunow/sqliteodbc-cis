@@ -65,7 +65,8 @@ BEGIN
     LTEXT "&Journal mode",IDC_JOURNAL_LABEL,9,120,74,10
     COMBOBOX IDC_JOURNAL,86,118,177,105,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 #endif
-    LTEXT "Load only trusted extensions.",IDC_EXT_NOTE,9,132,254,12
+    LTEXT "Load only trusted extensions.",IDC_EXT_NOTE,9,132,126,12
+    AUTOCHECKBOX "Use exact binary value",IDC_EXACT_DECIMAL,137,132,126,11
 
 #ifdef CONFIGURE_DSN
     LTEXT "Trace &file",IDC_TRACETEXT,9,23,254,10

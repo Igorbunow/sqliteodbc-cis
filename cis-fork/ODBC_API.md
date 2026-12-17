@@ -376,3 +376,11 @@ Windows x64 ea60837 passed ATTRIBUTES with 42 numeric rows per route.
 Alpha.244 checks 55 rows per route including ANSI and UTF-16 decimal
 literals, chunked SQLPutData, SQL_C_DEFAULT arrays and NULL. Invalid
 literals and lossy conversions must add no rows.
+
+### Alpha.244 Windows acceptance and alpha.245 binary floating input
+
+Windows x64 a1946e9 passed ATTRIBUTES with 55 numeric rows per route.
+Alpha.245 tests both floating conversion modes, including signed zero,
+negative scale, subnormal input and overflow. Windows checks DSN override
+precedence. Add --decimal-gui to test both saved checkbox states on a
+temporary user DSN and reconnect after each edit.
