@@ -2592,8 +2592,70 @@ def check_returning(api, h, mode, label, note, dm, attr):
                     api.exec(control, command, mode)
             api.value(h, 'SELECT count(*) FROM RetRows', b'0', mode=mode)
             note('Returning verified', label, attempt, 'rollback')
+    check_partial_returning(api, h, mode, label, note, dm, attr)
     with api.handle(3, h) as st:
         api.exec(st, 'DROP TABLE RetRows', mode)
+
+
+def check_partial_returning(api, h, mode, label, note, dm, attr):
+    field = dm.SQLGetDiagFieldW
+    field.argtypes, field.restype = [S, P, S, S, P, S, P], S
+    request, put = dm.SQLParamData, dm.SQLPutData
+    request.argtypes, put.argtypes = [P, C.POINTER(P)], [P, P, L]
+    request.restype = put.restype = S
+    sql = 'INSERT INTO RetRows VALUES(?) RETURNING x'
+    for kind in ('bound', 'deferred'):
+        with api.handle(3, h) as st:
+            params = (C.c_int * 5)(1, 8, 2, 1, 4)
+            lengths = (L * 5)(4, 4, 4, -2 if kind == 'deferred' else 4, 4)
+            ops = (C.c_ushort * 5)(0, 1, 0, 0, 0)
+            statuses, processed = (C.c_ushort * 5)(), C.c_size_t()
+            for option, arg in ((22, P(5)), (19, ops), (20, statuses), (21, C.byref(processed)), (1, P(1))):
+                api.ok(attr(st, option, arg, 0), 3, st, sql)
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            api.ok(api.param(st, 1, 1, 4, 4, 10, 0, params, 4, lengths), 3, st, sql)
+            for retry in (False, True):
+                with api.handle(3, h) as ctl:
+                    api.exec(ctl, 'SAVEPOINT partial_ret', mode)
+                rc = api.execute(st)
+                if kind == 'deferred':
+                    token, value = P(), C.c_int(params[3])
+                    require(rc == 99 and processed.value == 4, 'Deferred set 4')
+                    api.ok(request(st, C.byref(token)), 3, st, sql, (99,))
+                    require(token.value == C.addressof(params), 'Deferred token')
+                    api.ok(put(st, C.byref(value), 4), 3, st, sql)
+                    rc = request(st, C.byref(token))
+                api.ok(rc, 3, st, sql, (0,) if retry else (-1,))
+                if not retry:
+                    diag = api.diagnostics(3, st)
+                    require(diag and diag[0][0] == '23000', str(diag))
+                    require(processed.value == 4 and statuses[:] == [0, 7, 0, 5, 7], str(statuses[:]))
+                    note('Partial verified', label, kind, 'error')
+                    if label == 'direct':
+                        for rec, code, expected in ((1, -1248, 4), (0, 3, 2)):
+                            result = L(-1)
+                            api.ok(field(3, st, rec, code, C.byref(result), C.sizeof(result), None), 3, st, sql)
+                            require(result.value == expected, f'{kind} diagnostic {code} got {result.value}')
+                            note('Partial verified', label, kind, code)
+                        api.ok(api.fetch(st), 3, st, 'Discard partial rows', (-1, 100))
+                    params[3] = 3
+                else:
+                    require(processed.value == 5 and statuses[:] == [0, 7, 0, 0, 0], str(statuses[:]))
+                    count = L(-1)
+                    api.ok(dm.SQLRowCount(st, C.byref(count)), 3, st, sql)
+                    require(count.value == 4, f'{kind} retry count={count.value}')
+                    api.ok(api.fetch(st), 3, st, sql)
+                    api.ok(api.fetch(st), 3, st, sql, (100,))
+                    api.ok(dm.SQLCloseCursor(st), 3, st, sql)
+                    note('Partial verified', label, kind, 'retry')
+                api.value(h, 'SELECT group_concat(x) FROM (SELECT x FROM RetRows ORDER BY x)',
+                          b'1,2,3,4' if retry else b'1,2', mode=mode)
+                note('Partial verified', label, kind, ('contents', retry))
+                for command in ('ROLLBACK TO partial_ret', 'RELEASE partial_ret'):
+                    with api.handle(3, h) as ctl:
+                        api.exec(ctl, command, mode)
+                api.value(h, 'SELECT count(*) FROM RetRows', b'0', mode=mode)
+                note('Partial verified', label, kind, ('rollback', retry))
 
 
 def check_cte(api, h, mode, label, note, dm, attr):
@@ -2731,6 +2793,7 @@ if __name__ == '__main__':
                   "VALUES verified": set(),
                   "CTE verified": set(),
                   "Returning verified": set(),
+                  "Partial verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2745,10 +2808,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite RETURNING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite PARTIAL RETURNING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Partial verified":
+                    target = 520
                 if name == "Returning verified":
                     target = 1376
                 if name == "CTE verified":
@@ -2814,7 +2879,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS RETURNING 1376')
+            note('PASS PARTIAL RETURNING 520')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

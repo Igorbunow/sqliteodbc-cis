@@ -2519,3 +2519,14 @@ across parameter sets. SQL_ATTR_MAX_ROWS limits only the returned rows.
 Closing without fetching leaves the writes subject to normal transaction
 control. Dynamic and keyset cursors fall back to a static result so
 cursor movement cannot replay a write.
+
+Windows x64 acceptance 20261217T181203Z (627c581) passed 42 recovery
+scenarios, 17010 metadata rows and 1376 RETURNING checks.
+
+### Alpha.217 — partial RETURNING array diagnostics
+
+On a parameter set error the driver discards incomplete RETURNING rows
+and keeps SQL_DIAG_ROW_COUNT for changes made by completed sets. This
+count is independent of SQL_ATTR_MAX_ROWS and is reset on reexecution.
+SQL_DIAG_ROW_NUMBER identifies the failing set including skipped positions.
+The count does not imply commit. Transaction control stays with the caller.

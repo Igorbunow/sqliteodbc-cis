@@ -7180,7 +7180,11 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
         if (s->isselect == 1 && s->paramset_size > 1) {
+            /* Discard incomplete output without losing the number of
+             * changes made by completed RETURNING parameter sets. */
+            SQLLEN completed = s->returning_rows ? s->changed_rows : 0;
             freeresult(s, 0);
+            s->changed_rows = completed;
             s->paramset_nrows = 0;
         }
         if (s->paramset_size > 1 && index < s->paramset_size && s->logmsg[0]) {
@@ -24037,6 +24041,7 @@ unbound:
     }
     if (initial) {
         s->paramset_count = s->paramset_nrows = 0;
+        if (s->returning_rows) s->changed_rows = 0;
         if (s->parm_proc) {
             *s->parm_proc = 0;
         }
