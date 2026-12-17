@@ -2110,6 +2110,38 @@ def check_join_info(api, h, mode, label, note):
         require(size.value == 4 and mask.value == expected,
                 f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
         note('SQL features verified', label, 'mask', code)
+    for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
+        sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
+        api.value(h, f'SELECT group_concat(v) FROM ({sql})',
+                  ','.join(map(str, expected)).encode(), mode=mode)
+        note('Limits verified', label, 'null', direction)
+    api.value(h, 'SELECT 1' + ' ' * 17000 + '+2', b'3', mode=mode)
+    note('Limits verified', label, 'statement', 'long')
+    for kind, limit in (('tables', 64), ('columns', 2000)):
+        for count in (limit, limit + 1):
+            if kind == 'tables':
+                sql = 'SELECT count(*) FROM ' + ','.join(f'JoinC AS t{i}' for i in range(count))
+            else:
+                sql = 'SELECT count(*) FROM (SELECT ' + ','.join(f'1 AS c{i}' for i in range(count)) + ')'
+            with api.handle(3, h) as st:
+                detail = f'{label} {count} {kind}'
+                api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, detail,
+                       (0,) if count == limit else (-1,))
+                if count == limit:
+                    api.ok(api.fetch(st), 3, st, detail)
+            note('Limits verified', label, kind, count)
+    # The acceptance package uses SQLite's default build limits.
+    for code, expected in ((104, 1000000000), (105, 1000000000), (106, 64), (85, 1),
+                           (97, 2000), (98, 2000), (99, 2000), (100, 2000), (101, 2000), (103, 'Y')):
+        buf, size = C.c_uint64(0xaaaaaaaaaaaaaaaa), S(-1)
+        if code == 103:
+            raw = expected.encode('utf-16le' if mode == 'W' else 'ascii')
+        else:
+            raw = expected.to_bytes(4 if code in (104, 105) else 2, 'little')
+        api.ok(api.info[mode](h, code, C.byref(buf), 8, C.byref(size)), 2, h, str(code))
+        require(size.value == len(raw) and bytes(buf)[:len(raw)] == raw,
+                f'{label} SQLGetInfo({code}) expected={expected} got={bytes(buf)!r} size={size.value}')
+        note('Limits verified', label, 'info', code)
     for table in ('JoinA', 'JoinB', 'JoinC'):
         with api.handle(3, h) as st:
             sql = f'DROP TABLE temp.{table}'
@@ -2346,6 +2378,7 @@ if __name__ == '__main__':
                   "Join info verified": set(),
                   "SQL features verified": set(),
                   "DDL verified": set(),
+                  "Limits verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2360,10 +2393,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite DDL INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite LIMITS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Limits verified":
+                    target = 714
                 if name == "DDL verified":
                     target = 420
                 if name == "SQL features verified":
@@ -2409,7 +2444,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS DDL INFO 420')
+            note('PASS LIMITS 714')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

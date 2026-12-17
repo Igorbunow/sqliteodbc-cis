@@ -2406,3 +2406,15 @@ constraints and foreign key timing. SQL_INSERT_STATEMENT reports literal
 and searched insertion. SQL_SQL92_FOREIGN_KEY_DELETE_RULE and
 SQL_SQL92_FOREIGN_KEY_UPDATE_RULE report CASCADE, NO ACTION, SET DEFAULT
 and SET NULL. These capabilities do not change PRAGMA foreign_keys.
+
+Windows x64 acceptance 20261217T160443Z (3cb2710) passed 42 recovery
+scenarios, 17010 metadata rows and 420 DDL checks.
+
+### Alpha.207 — SQLite limits and NULL ordering
+
+SQLGetInfo reads column counts, row size and SQL length from sqlite3_limit
+without changing the connection. The SQL byte limit gives the maximum
+ASCII character count. Multibyte UTF-8 text can reach it sooner.
+SQL_MAX_ROW_SIZE is a four-byte SQLUINTEGER and includes long values.
+SQL_MAX_TABLES_IN_SELECT reports the 64-table join limit. SQL_NC_LOW
+describes default NULL placement in both sort directions.

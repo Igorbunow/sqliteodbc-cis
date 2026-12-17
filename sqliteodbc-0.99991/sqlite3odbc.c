@@ -15858,6 +15858,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_OUTER_JOINS:
     case SQL_EXPRESSIONS_IN_ORDERBY:
     case SQL_LIKE_ESCAPE_CLAUSE:
+    case SQL_MAX_ROW_SIZE_INCLUDES_LONG:
         return info_text(d, dest, valMax, valLen, wide, "Y");
     case SQL_ROW_UPDATES:
     case SQL_ACCESSIBLE_PROCEDURES:
@@ -15867,7 +15868,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_ACCESSIBLE_TABLES:
     case SQL_MULT_RESULT_SETS:
     case SQL_MULTIPLE_ACTIVE_TXN:
-    case SQL_MAX_ROW_SIZE_INCLUDES_LONG:
         return info_text(d, dest, valMax, valLen, wide, "N");
 #ifdef SQL_CATALOG_NAME
     case SQL_CATALOG_NAME:
@@ -16192,26 +16192,45 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_NULL_COLLATION:
-	*((SQLSMALLINT *) val) = SQL_NC_START;
+	*((SQLSMALLINT *) val) = SQL_NC_LOW;
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_MAX_COLUMNS_IN_GROUP_BY:
+    case SQL_MAX_COLUMNS_IN_INDEX:
     case SQL_MAX_COLUMNS_IN_ORDER_BY:
     case SQL_MAX_COLUMNS_IN_SELECT:
     case SQL_MAX_COLUMNS_IN_TABLE:
-    case SQL_MAX_ROW_SIZE:
+        *((SQLUSMALLINT *) val) = 0;
+#ifdef SQLITE_LIMIT_COLUMN
+        if (d->sqlite) {
+            int limit = sqlite3_limit(d->sqlite, SQLITE_LIMIT_COLUMN, -1);
+            if (limit > 0 && limit <= USHRT_MAX)
+                *((SQLUSMALLINT *) val) = (SQLUSMALLINT) limit;
+        }
+#endif
+        *valLen = sizeof(SQLUSMALLINT);
+        break;
     case SQL_MAX_TABLES_IN_SELECT:
-	*((SQLSMALLINT *) val) = 0;
-	*valLen = sizeof (SQLSMALLINT);
-	break;
+        /* SQLite uses a 64-bit bitmap for tables in a join. */
+        *((SQLUSMALLINT *) val) = 64;
+        *valLen = sizeof(SQLUSMALLINT);
+        break;
+    case SQL_MAX_ROW_SIZE:
+    case SQL_MAX_STATEMENT_LEN:
+        *((SQLUINTEGER *) val) = 0;
+#if defined(SQLITE_LIMIT_LENGTH) && defined(SQLITE_LIMIT_SQL_LENGTH)
+        if (d->sqlite) {
+            int category = type == SQL_MAX_ROW_SIZE ? SQLITE_LIMIT_LENGTH : SQLITE_LIMIT_SQL_LENGTH;
+            int limit = sqlite3_limit(d->sqlite, category, -1);
+            if (limit > 0) *((SQLUINTEGER *) val) = (SQLUINTEGER) limit;
+        }
+#endif
+        *valLen = sizeof(SQLUINTEGER);
+        break;
     case SQL_MAX_BINARY_LITERAL_LEN:
     case SQL_MAX_CHAR_LITERAL_LEN:
 	*((SQLUINTEGER *) val) = 0;
 	*valLen = sizeof (SQLUINTEGER);
-	break;
-    case SQL_MAX_COLUMNS_IN_INDEX:
-	*((SQLSMALLINT *) val) = 0;
-	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_MAX_INDEX_SIZE:
 	*((SQLUINTEGER *) val) = 0;
@@ -16223,10 +16242,6 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #endif
-    case SQL_MAX_STATEMENT_LEN:
-	*((SQLUINTEGER *) val) = 16384;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
     case SQL_QUALIFIER_LOCATION:
 	*((SQLSMALLINT *) val) = SQL_QL_START;
 	*valLen = sizeof (SQLSMALLINT);
