@@ -12,7 +12,49 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
-def check_conflict_rollback(api, h, peer, mode, note):
+def check_savepoints(api, h, peer, mode, note):
+    """Verify partial rollback and visibility before and after the outer transaction."""
+    def execute(sql):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    snapshot = 'SELECT group_concat(id) FROM (SELECT id FROM SaveTest ORDER BY id)'
+    execute('CREATE TABLE SaveTest(id INTEGER PRIMARY KEY)')
+    execute('INSERT INTO SaveTest VALUES(1)')
+    for action, expected in (('inner', b'1,2,3,5'), ('outer', b'1,2,5'),
+                             ('release', b'1,2,3,4,5'), ('repeat', b'1,2,3,5')):
+        for end, label in ((0, 'commit'), (1, 'rollback')):
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Savepoint manual mode')
+            try:
+                execute('INSERT INTO SaveTest VALUES(2)')
+                execute('SAVEPOINT outer_point')
+                execute('INSERT INTO SaveTest VALUES(3)')
+                execute('SAVEPOINT inner_point')
+                execute('INSERT INTO SaveTest VALUES(4)')
+                if action in ('inner', 'repeat'):
+                    execute('ROLLBACK TO inner_point')
+                    if action == 'repeat':
+                        execute('INSERT INTO SaveTest VALUES(6)')
+                        execute('ROLLBACK TO inner_point')
+                execute('RELEASE inner_point')
+                if action == 'outer':
+                    execute('ROLLBACK TO outer_point')
+                execute('RELEASE outer_point')
+                execute('INSERT INTO SaveTest VALUES(5)')
+                api.value(h, snapshot, expected, mode=mode)
+                api.value(peer, snapshot, b'1', mode=mode)
+                api.ok(api.endtran(2, h, end), 2, h, 'Finish savepoint transaction')
+                api.value(peer, snapshot, b'1' if end else expected, mode=mode)
+                note('PASS savepoint', action, label, mode)
+            finally:
+                api.ok(api.endtran(2, h, 1), 2, h, 'Cleanup savepoints')
+                api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
+            if not end:
+                execute('DELETE FROM SaveTest WHERE id<>1')
+    execute('DROP TABLE SaveTest')
+
+
+def check_conflict_rollback(api, h, peer, mode, note, trigger=False):
     """Distinguish engine rollback from a statement-only constraint failure."""
     def execute(sql):
         with api.handle(3, h) as st:
@@ -22,17 +64,22 @@ def check_conflict_rollback(api, h, peer, mode, note):
     execute('CREATE TABLE ConflictTest(id INTEGER PRIMARY KEY)')
     execute('INSERT INTO ConflictTest VALUES(1)')
     for policy in ('ROLLBACK', 'ABORT'):
+        if trigger:
+            execute(f"CREATE TRIGGER stop_write BEFORE INSERT ON ConflictTest WHEN NEW.id=4 "
+                    f"BEGIN SELECT RAISE({policy}, 'trigger conflict'); END")
         for finish in ('commit', 'rollback', 'immediate-rollback'):
             api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Conflict manual mode')
             try:
                 execute('INSERT INTO ConflictTest VALUES(2)')
                 with api.handle(3, h) as st:
                     sql = f'INSERT OR {policy} INTO ConflictTest VALUES(1)'
+                    if trigger:
+                        sql = "INSERT INTO ConflictTest VALUES(4)"
                     rc = api.direct[mode](st, textbuf(sql, mode), -3)
                     diag = api.diagnostics(3, st)
-                    note('Expected conflict', policy, finish, rc, diag)
+                    note("Expected trigger" if trigger else "Expected conflict", policy, finish, rc, diag)
                     require(rc == -1 and any((n & 255) == 19 for _, n, _ in diag),
-                            f'Expected duplicate key error, got {rc} {diag}')
+                            f'Expected constraint error, got {rc} {diag}')
                 current = b'1,3' if policy == 'ROLLBACK' else b'1,2,3'
                 if finish != 'immediate-rollback':
                     execute('INSERT INTO ConflictTest VALUES(3)')
@@ -40,12 +87,14 @@ def check_conflict_rollback(api, h, peer, mode, note):
                     api.value(peer, snapshot, b'1', mode=mode)
                 api.ok(api.endtran(2, h, int(finish != 'commit')), 2, h, 'Finish after conflict')
                 api.value(peer, snapshot, current if finish == 'commit' else b'1', mode=mode)
-                note('PASS conflict', policy, finish, mode)
+                note("PASS trigger" if trigger else "PASS conflict", policy, finish, mode)
             finally:
                 api.ok(api.endtran(2, h, 1), 2, h, 'Cleanup conflict')
                 api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
             if finish == 'commit':
                 execute('DELETE FROM ConflictTest WHERE id<>1')
+        if trigger:
+            execute("DROP TRIGGER stop_write")
     execute('DROP TABLE ConflictTest')
 
 
@@ -234,6 +283,8 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
 
 def checks(api, h, mode, note, longnames, peer):
     check_conflict_rollback(api, h, peer, mode, note)
+    check_conflict_rollback(api, h, peer, mode, note, trigger=True)
+    check_savepoints(api, h, peer, mode, note)
     check_deferred_key(api, h, peer, mode, note)
     check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)

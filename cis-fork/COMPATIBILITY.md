@@ -1857,3 +1857,8 @@ After INSERT OR ROLLBACK the next write starts a fresh transaction.
 INSERT OR ABORT preserves earlier changes in the current transaction.
 The two-connection checks cover visibility before commit, explicit
 rollback after a new write and immediate rollback after the conflict.
+
+Windows x64 acceptance 20261217T025159Z (353b3c2) passed 1224 checks.
+All 48 conflict cases reported SQLSTATE 23000 and SQLite code 19.
+After engine rollback, the next write stayed private until commit.
+The installed DLL hash matched the package manifest.
