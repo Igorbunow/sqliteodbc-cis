@@ -19775,16 +19775,6 @@ drvtables(SQLHSTMT stmt,
                                   " FROM pragma_database_list ORDER BY name");
             goto query;
         }
-	table = NULL;
-	goto doit;
-    }
-    if (!s->metadata_id && schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
-	schema[0] == '%') {
-	if ((!cat || catLen == 0 || !cat[0]) &&
-	    (!table || tableLen == 0 || !table[0])) {
-	    table = NULL;
-	    goto doit;
-	}
     }
     if (type && (typeLen > 0 || typeLen == SQL_NTS) && type[0] != '\0') {
         switch (tables_type_mask((const char *) type, typeLen)) {
@@ -19793,7 +19783,6 @@ drvtables(SQLHSTMT stmt,
         case 2: where = "type = 'view'"; break;
         }
     }
-doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
@@ -19811,7 +19800,7 @@ doit:
     sql = sqlite3_mprintf(
         "SELECT %Q AS TABLE_CAT, %Q AS TABLE_SCHEM, tbl_name AS TABLE_NAME,"
         " upper(type) AS TABLE_TYPE, NULL AS REMARKS FROM %Q.sqlite_master"
-        " WHERE %s AND %s%Q%s",
+        " WHERE %s AND %s%Q%s ORDER BY 4, 1, 2, 3",
         qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", where,
         npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
         tname, npatt ? " ESCAPE '\\'" : ")");

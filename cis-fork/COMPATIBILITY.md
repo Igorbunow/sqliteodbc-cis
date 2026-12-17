@@ -2286,3 +2286,14 @@ SQL_ALL_TABLE_TYPES with three empty name strings returns TABLE and VIEW
 with SQL NULL in all other columns. Type lists accept whitespace and
 single quotes around individual names. Matching uses complete names
 without the previous 255-byte cutoff. Unknown types do not select rows.
+
+Windows x64 acceptance 20261217T133318Z (ea4668b) passed 42 recovery
+scenarios, 17010 metadata rows and 672 schema and type checks.
+
+### Alpha.196 — SQLTables filters and ordering
+
+Ordinary table listings retain name and type filters when the catalog
+or schema argument is a percent sign. Rows sort by type, catalog, schema
+and table name. A percent catalog still searches main for ordinary
+listings. Use an explicit attached alias to list its objects. The special
+catalog enumeration request with empty schema and table is unchanged.

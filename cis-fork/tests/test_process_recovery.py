@@ -1140,6 +1140,41 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                 api.ok(api.fetch(st), 3, st, detail, (100,))
                 require(sorted(found) == expected, f'{detail} got={found}')
                 note('Table types verified', label, case, explicit)
+    execute('CREATE TABLE TypeProbeZulu(id INTEGER)')
+    execute('CREATE TABLE TypeProbeAlpha(id INTEGER)')
+    tables = [('TypeProbeAlpha', 'TABLE'), ('TypeProbeTable', 'TABLE'), ('TypeProbeZulu', 'TABLE')]
+    views = [('TypeProbeView', 'VIEW')]
+    for case, cat, schema, pattern, types, expected in (
+            ('filtered', '%', '', 'TypeProbe%', 'VIEW', views),
+            ('ordered', '', '', 'TypeProbe%', None, tables + views),
+            ('exact', '%', '', 'TypeProbeAlpha', None, tables[:1]),
+            ('missing', '%', '', 'TypeProbeMissing', None, []),
+            ('mismatch', '%', '', 'TypeProbeView', 'TABLE', []),
+            ('mixed', '%', '%', 'TypeProbe%', 'VIEW, TABLE', tables + views),
+            ('schema', None, '%', None, 'VIEW', views),
+            ('named', 'main', '', 'TypeProbe%', 'TABLE', tables)):
+        for explicit in (False, True):
+            detail = f'{label} SQLTables {case} explicit={explicit}'
+            with api.handle(3, writer) as st:
+                params = []
+                for val in (cat, schema, pattern, types):
+                    if val is None:
+                        params.extend((None, 0))
+                    else:
+                        params.extend((argument(val), len(val) if explicit else -3))
+                api.ok(api.tables[mode](st, *params), 3, st, detail)
+                for row in expected:
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col, value in enumerate(row, 3):
+                        buf, size = C.create_string_buffer(128), L()
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        raw = value.encode(codec)
+                        require(size.value == len(raw) and buf.raw[:len(raw)] == raw,
+                                f'{detail} col={col} expected={value} got={buf.raw[:32]!r}')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+                note('Table order verified', label, case, explicit)
+    execute('DROP TABLE TypeProbeAlpha')
+    execute('DROP TABLE TypeProbeZulu')
     execute('DROP VIEW TypeProbeView')
     execute('DROP TABLE TypeProbeTable')
 
@@ -1967,6 +2002,7 @@ if __name__ == '__main__':
                   "Catalog keys verified": set(), "Catalog listing verified": set(),
                   "Catalog enumeration verified": set(),
                   "Table types verified": set(),
+                  "Table order verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -1981,11 +2017,11 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite TABLE TYPES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite TABLE ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
-                if name == "Table types verified":
+                if name in ("Table types verified", "Table order verified"):
                     target = 672
                 if name == "Catalog enumeration verified":
                     target = 504
@@ -2014,7 +2050,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS TABLE TYPES 672')
+            note('PASS TABLE ORDER 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
