@@ -311,7 +311,62 @@ def check_bound_shape(api, h, mode, note, label, stream):
                 if value:
                     require(bytes(row.payload) == value, f'{detail} payload {i}')
             note('Offset verified', label, base, 'stream' if stream else 'buffered')
+    check_parameter_shape(api, h, mode, note, label, stream, execute)
     execute('DROP TABLE BoundShape')
+
+
+def check_parameter_shape(api, h, mode, note, label, stream, execute):
+    """Retain output bindings across schema changes and SQL_RESET_PARAMS."""
+    dm = C.WinDLL('odbc32.dll')
+    close, reset, count = dm.SQLCloseCursor, dm.SQLFreeStmt, dm.SQLNumResultCols
+    close.argtypes, close.restype = [P], S
+    reset.argtypes, reset.restype = [P, C.c_ushort], S
+    count.argtypes, count.restype = [P, C.POINTER(S)], S
+    execute('UPDATE BoundShape SET id=id+4294967296')
+    with api.handle(3, h) as st:
+        query = 'SELECT * FROM BoundShape WHERE id=?'
+        api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare parameter SELECT')
+        keys = (C.c_int64 * 2)()
+        indicators = (L * 2)(8, 8)
+        result, size, width = C.c_int64(), L(), S()
+        api.ok(api.bind(st, 1, -25, C.byref(result), 8, C.byref(size)), 3, st, 'Bind result key')
+        slot = 0
+        for phase, ddl, key, columns, expected in (
+            ('initial', None, 1, 3, b'A\0B'),
+            ('add', 'ADD COLUMN tag TEXT', 2, 4, b'C\0D\xffE'),
+            ('empty', 'RENAME COLUMN tag TO stage', 9, 4, None),
+            ('null', None, 3, 4, None),
+            ('reset', 'DROP COLUMN stage', 4, 3, b''),
+            ('reuse', None, 5, 3, b'FGH'),
+        ):
+            if ddl:
+                execute('ALTER TABLE BoundShape ' + ddl)
+            if phase == 'reset':
+                api.ok(reset(st, 3), 3, st, 'SQL_RESET_PARAMS')
+                slot = 1
+            keys[slot] = 4294967296 + key
+            if phase in ('initial', 'reset'):
+                ind = C.cast(C.byref(indicators, slot*C.sizeof(L)), C.POINTER(L))
+                api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(keys, slot*8), 8, ind),
+                       3, st, 'Bind input key')
+            result.value, size.value = -1, -99
+            detail = f'{label} parameter {phase}'
+            api.ok(api.execute(st), 3, st, detail)
+            rc = api.fetch(st)
+            api.ok(rc, 3, st, detail, (100,) if phase == 'empty' else (0,))
+            api.ok(count(st, C.byref(width)), 3, st, detail)
+            require(width.value == columns, f'{detail} width={width.value}')
+            if rc == 0:
+                require(result.value == keys[slot] and size.value == 8, f'{detail} key={result.value}')
+                buf, length = C.create_string_buffer(16), L(-99)
+                api.ok(api.get(st, 3, -2, buf, len(buf), C.byref(length)), 3, st, detail)
+                require(length.value == (-1 if expected is None else len(expected)),
+                        f'{detail} length={length.value}')
+                if expected is not None:
+                    require(buf.raw[:length.value] == expected, f'{detail} payload')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+            api.ok(close(st), 3, st, detail)
+            note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
 def check_empty_shape(api, h, mode, note):
