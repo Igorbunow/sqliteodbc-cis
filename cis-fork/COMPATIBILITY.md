@@ -326,8 +326,7 @@ same noninteractive path and Windows code page as SQLDriverConnect.
 SQLSetCursorName checks duplicate names on a connection and supports
 up to 255 characters. SQLGetCursorName reports the full length on
 truncation. Cursor names do not implement WHERE CURRENT OF.
-SQLColumnPrivileges supplies the eight-column result schema with no
-grant rows. SQLite has no per-column SQL grants to enumerate.
+Before alpha.201 SQLColumnPrivileges returned only the eight-column schema.
 
 Implementation row descriptors expose labels, table and column origins,
 catalog, schema, unsigned and auto-increment flags. Read bookmark record
@@ -2341,3 +2340,16 @@ covers all columns so a column-specific INSTEAD OF trigger can qualify.
 These are synthetic capabilities. Preparation cannot guarantee that a
 particular row or column will be accepted at execution time. Read-only
 and query_only restrictions take precedence. Views omit REFERENCES.
+
+Windows x64 acceptance 20261217T143628Z (b297710) passed 42 recovery
+scenarios, 17010 metadata rows and 672 view privilege checks.
+
+### Alpha.201 — SQLColumnPrivileges
+
+ANSI and Unicode calls report synthetic column capabilities consistent
+with SQLTablePrivileges. SQLite has no per-user column grants. The table
+name is literal and the column accepts patterns in search mode. Results
+sort by column and privilege. DELETE is a table operation. Generated
+columns omit INSERT and UPDATE. Views omit REFERENCES and SQLite checks
+UPDATE preparation for the requested column. Read-only and query_only
+restrict the list to SELECT. SQLite before 3.16 retains the empty result.

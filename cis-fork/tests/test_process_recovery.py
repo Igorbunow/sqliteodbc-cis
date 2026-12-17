@@ -1219,6 +1219,39 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                     note('Metadata order verified', label, kind + '-' + case, explicit)
     execute('CREATE TABLE ViewAudit(op TEXT)')
     execute("INSERT INTO MetaZulu VALUES(1, 'seed')")
+    column_rights = getattr(C.WinDLL('odbc32.dll'), 'SQLColumnPrivileges' + mode)
+    column_rights.argtypes, column_rights.restype = [P, P, S, P, S, P, S, P, S], S
+
+    def verify_columns(table, pattern, expected, stage):
+        detail = f'{label} {stage} {table} {pattern}'
+        with api.handle(3, writer) as st:
+            rc = column_rights(st, argument('main'), -3, argument(''), 0, argument(table), -3,
+                               argument(pattern) if pattern is not None else None, -3 if pattern else 0)
+            api.ok(rc, 3, st, detail)
+            for field, operations in expected:
+                for op in operations:
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col, value in ((1, 'main'), (3, table), (4, field), (7, op), (8, None)):
+                        buf, size = C.create_string_buffer(128), L()
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        if value is None:
+                            require(size.value == -1, detail)
+                        else:
+                            raw = value.encode(codec)
+                            require(size.value == len(raw) and buf.raw[:len(raw)] == raw,
+                                    f'{detail} col={col} expected={value} got={buf.raw[:24]!r}')
+            api.ok(api.fetch(st), 3, st, detail, (100,))
+            note('Column rights verified', label, stage, str(pattern))
+
+    execute('CREATE TABLE "Col_Probe"("Я%" TEXT, base INTEGER, calc AS (base+1))')
+    full_ops = ['INSERT', 'REFERENCES', 'SELECT', 'UPDATE']
+    all_fields = [('base', full_ops), ('calc', ['REFERENCES', 'SELECT']), ('Я%', full_ops)]
+    for mask, wanted in ((None, all_fields), ('%', all_fields), ('b_se', all_fields[:1]),
+                         ('calc', all_fields[1:2]), (r'Я\%', all_fields[2:]), ('missing', [])):
+        verify_columns('Col_Probe', mask, wanted, 'table')
+    verify_columns('Col%Probe', '%', [], 'literal')
+    verify_columns('Absent', '%', [], 'absent')
+    execute('DROP TABLE "Col_Probe"')
     for stage, ddl, expected in (
             ('plain', None, ['SELECT']),
             ('update', 'CREATE TRIGGER vu INSTEAD OF UPDATE OF a ON MetaMiddle',
@@ -1235,6 +1268,9 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
             if ddl.startswith('CREATE'):
                 ddl += f" BEGIN INSERT INTO ViewAudit VALUES('{stage}'); END"
             execute(ddl)
+        for field in ('a', 'z'):
+            ops = [op for op in expected if op != 'DELETE' and (op != 'UPDATE' or field == 'a')]
+            verify_columns('MetaMiddle', field, [(field, ops)], stage)
         for pattern in ('MetaMiddle', 'MetaMid%'):
             detail = f'{label} view {stage} {pattern}'
             with api.handle(3, writer) as st:
@@ -1981,6 +2017,8 @@ def repeat_query(api, h, mode, query, launch, phase, note, label):
 def check_access_privileges(api, env, name, journal, mode, label, note, db):
     privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
     privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
+    columns = getattr(C.WinDLL("odbc32.dll"), "SQLColumnPrivileges" + mode)
+    columns.argtypes, columns.restype = [P, P, S, P, S, P, S, P, S], S
     rights = ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')
     scratch = db.with_suffix(".scratch.db")
     with closing(sqlite3.connect(scratch)) as seed:
@@ -2012,6 +2050,20 @@ def check_access_privileges(api, env, name, journal, mode, label, note, db):
                             sql = f'UPDATE {alias}.Recovery SET id=id WHERE id=1'
                             api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql,
                                    (-1,) if blocked else (0,))
+                    with api.handle(3, h) as st:
+                        detail = f'{label} {state} readonly={readonly} {alias} id'
+                        rc = columns(st, textbuf(alias, mode), -3, textbuf('', mode), 0,
+                                     textbuf('Recovery', mode), 8, textbuf('id', mode), 2)
+                        api.ok(rc, 3, st, detail)
+                        for right in expected:
+                            if right == 'DELETE':
+                                continue
+                            api.ok(api.fetch(st), 3, st, detail)
+                            buf, size = C.create_string_buffer(64), L()
+                            api.ok(api.get(st, 7, 1, buf, len(buf), C.byref(size)), 3, st, detail)
+                            require(buf.value == right.encode(), f'{detail} expected={right} got={buf.value}')
+                        api.ok(api.fetch(st), 3, st, detail, (100,))
+                        note('Column rights verified', label, f'access-{state}-{readonly}', alias)
                     for pattern in ('Recovery', 'Recov%'):
                         detail = f'{label} query_only={state} readonly={readonly} {alias} {pattern}'
                         with api.handle(3, h) as st:
@@ -2149,6 +2201,7 @@ if __name__ == '__main__':
                   "Access privileges verified": set(),
                   "Query only verified": set(),
                   "View rights verified": set(),
+                  "Column rights verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2163,10 +2216,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite VIEW RIGHTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite COLUMN RIGHTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Column rights verified":
+                    target = 2016
                 if name == "View rights verified":
                     target = 672
                 if name == "Query only verified":
@@ -2200,7 +2255,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS VIEW RIGHTS 672')
+            note('PASS COLUMN RIGHTS 2016')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

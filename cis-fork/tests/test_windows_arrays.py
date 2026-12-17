@@ -5515,7 +5515,7 @@ def metadata_checks(api, dbc):
         api.ok(columns(other, None, 0, None, 0, textbuf('sample', 'W'), -3, None, 0),
                3, other, 'Column privileges')
         api.ok(count(other, C.byref(length)), 3, other, 'Privilege columns')
-        require(length.value == 8 and api.fetch(other) == 100, 'Unexpected privilege metadata')
+        require(length.value == 8 and api.fetch(other) == 0, 'Unexpected privilege metadata')
     print('PASS cursor names, IRD origins and column privileges')
     column = fn('SQLColAttributeW', P, U, U, P, S, P, P)
 

@@ -9961,7 +9961,8 @@ static SQLRETURN catalog_name_widths(STMT *);
 
 /* Ask SQLite to compile each operation. Never step a write statement. */
 static int
-view_write(sqlite3 *db, const char *schema, const char *view, const char *op)
+view_write(sqlite3 *db, const char *schema, const char *view, const char *op,
+           const char *column)
 {
     sqlite3_stmt *stmt = NULL;
     char *sql;
@@ -9971,6 +9972,8 @@ view_write(sqlite3 *db, const char *schema, const char *view, const char *op)
         sql = sqlite3_mprintf("INSERT INTO %Q.%Q DEFAULT VALUES", schema, view);
     } else if (!strcmp(op, "DELETE")) {
         sql = sqlite3_mprintf("DELETE FROM %Q.%Q", schema, view);
+    } else if (column && !strcmp(op, "UPDATE")) {
+        sql = sqlite3_mprintf("UPDATE %Q.%Q SET \"%w\"=NULL", schema, view, column);
     } else if (!strcmp(op, "UPDATE")) {
         int first = 1;
         char *cols = sqlite3_mprintf("PRAGMA %Q.table_info(%Q)", schema, view);
@@ -10011,15 +10014,17 @@ static SQLRETURN
 filter_view_privileges(STMT *s, sqlite3 *db)
 {
     int i, kept = 0, j;
+    int grantor = s->ncols - 4;
 
     for (i = 1; i <= s->nrows; ++i) {
         char **row = s->rows + i * s->ncols;
-        int view = !strcmp(row[3], "view");
+        int view = !strcmp(row[grantor], "view");
 
         /* Restore the empty GRANTOR after consuming the object type. */
-        row[3][0] = 0;
-        if (view && strcmp(row[5], "SELECT")) {
-            int rc = view_write(db, row[0] ? row[0] : "main", row[2], row[5]);
+        row[grantor][0] = 0;
+        if (view && strcmp(row[grantor + 2], "SELECT")) {
+            int rc = view_write(db, row[0] ? row[0] : "main", row[2], row[grantor + 2],
+                                s->ncols == 8 ? row[3] : NULL);
             if (rc == SQLITE_NOMEM) {
                 freeresult(s, 0);
                 return nomem(s);
@@ -10041,6 +10046,32 @@ filter_view_privileges(STMT *s, sqlite3 *db)
 }
 
 /**
+ * Columns for result set of SQLColumnPrivileges().
+ */
+
+static COL colPrivSpec2[] = {
+    { "SYSTEM", "COLPRIV", "TABLE_QUALIFIER", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "TABLE_OWNER", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "TABLE_NAME", SCOL_VARCHAR, 255 },
+    { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
+    { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
+};
+
+static COL colPrivSpec3[] = {
+    { "SYSTEM", "COLPRIV", "TABLE_CAT", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "TABLE_SCHEM", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "TABLE_NAME", SCOL_VARCHAR, 255 },
+    { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
+    { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
+    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
+};
+
+/**
  * Retrieve privileges on tables and/or views.
  * @param stmt statement handle
  * @param cat catalog name/pattern or NULL
@@ -10053,10 +10084,11 @@ filter_view_privileges(STMT *s, sqlite3 *db)
  */
 
 static SQLRETURN
-drvtableprivileges(SQLHSTMT stmt,
+drvprivileges(SQLHSTMT stmt,
 		   SQLCHAR *cat, SQLSMALLINT catLen,
 		   SQLCHAR *schema, SQLSMALLINT schemaLen,
-		   SQLCHAR *table, SQLSMALLINT tableLen)
+		   SQLCHAR *table, SQLSMALLINT tableLen, int columns,
+                   SQLCHAR *column, SQLSMALLINT columnLen)
 {
     SQLRETURN ret;
     STMT *s;
@@ -10065,18 +10097,29 @@ drvtableprivileges(SQLHSTMT stmt,
     char *errp = NULL, *sql, *tname, *catalog;
     const char *qualifier;
 
-    ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
-		      tablePrivSpec3, array_size(tablePrivSpec3), NULL);
+    if (columns) {
+        ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
+                          colPrivSpec3, array_size(colPrivSpec3), NULL);
+    } else {
+        ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
+                          tablePrivSpec3, array_size(tablePrivSpec3), NULL);
+    }
     if (ret != SQL_SUCCESS) {
 	return ret;
     }
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
     if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (columns && !table) {
+        setstat(s, -1, "missing table name", *s->ov3 ? "HY009" : "S1009");
+        return SQL_ERROR;
+    }
+    if (columns && missing_identifier(s, cat, schema, column)) return SQL_ERROR;
+    if (columns && d->version < verinfo(3,16,0)) return SQL_SUCCESS;
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
-    npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
+    npatt = (columns || s->metadata_id) ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
     ret = listing_catalog(s, cat, catLen, &catalog);
     if (ret != SQL_SUCCESS) {
@@ -10113,17 +10156,47 @@ drvtableprivileges(SQLHSTMT stmt,
         readonly = count == 1 && cols == 1 && rows[1] && atoi(rows[1]) != 0;
         sqlite3_free_table(rows);
     }
-    sql = sqlite3_mprintf(
-        "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
-        " type AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
-        " FROM %Q.sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
-        " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
-        " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
-        " WHERE type IN ('table','view') AND %s%s%Q%s ORDER BY tbl_name, p.privilege",
-        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main",
-        readonly ? "p.privilege = 'SELECT' AND " : "",
-        npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
-        tname, npatt ? " ESCAPE '\\'" : ")");
+    if (columns) {
+        const char *db = catalog ? catalog : "main";
+        int extended = d->version >= verinfo(3,31,0);
+        char *pattern = NULL;
+
+        ret = catalog_argument(s, column ? column : (SQLCHAR *) "%",
+                               column ? columnLen : SQL_NTS, &pattern);
+        if (ret != SQL_SUCCESS) {
+            xfree(catalog);
+            xfree(tname);
+            return ret;
+        }
+        npatt = s->metadata_id ? 0 : catalog_pattern(&pattern);
+        sql = npatt < 0 ? NULL : sqlite3_mprintf(
+            "SELECT %Q, %Q, m.tbl_name, c.name, m.type, '', p.privilege, NULL"
+            " FROM %Q.sqlite_master m CROSS JOIN %s(%Q,%Q) c"
+            " CROSS JOIN (SELECT 'SELECT' AS privilege UNION ALL SELECT 'UPDATE'"
+            " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
+            " WHERE m.type IN ('table','view') AND m.tbl_name=%Q COLLATE NOCASE"
+            " %s"
+            " AND %s%s%Q%s ORDER BY c.name, p.privilege",
+            qualifier, qualifier ? "" : NULL, db,
+            extended ? "pragma_table_xinfo" : "pragma_table_info", tname, db, tname,
+            extended ? "AND c.hidden<>1 AND (c.hidden=0 OR p.privilege IN ('SELECT','REFERENCES'))" : "",
+            readonly ? "p.privilege='SELECT' AND " : "",
+            npatt ? "c.name LIKE " : "c.name=", pattern,
+            npatt ? " ESCAPE '\\'" : " COLLATE NOCASE");
+        xfree(pattern);
+    } else {
+        sql = sqlite3_mprintf(
+            "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
+            " type AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
+            " FROM %Q.sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
+            " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
+            " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
+            " WHERE type IN ('table','view') AND %s%s%Q%s ORDER BY tbl_name, p.privilege",
+            qualifier, qualifier ? "" : NULL, catalog ? catalog : "main",
+            readonly ? "p.privilege = 'SELECT' AND " : "",
+            npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+            tname, npatt ? " ESCAPE '\\'" : ")");
+    }
     xfree(catalog);
     xfree(tname);
     if (!sql) {
@@ -10150,6 +10223,10 @@ drvtableprivileges(SQLHSTMT stmt,
 	s->nrows = 0;
 	s->rows = NULL;
 	s->rowfree = NULL;
+        setstat(s, rc, "%s (%d)", *s->ov3 ? "HY000" : "S1000",
+                errp ? errp : sqlite3_errmsg(d->sqlite), rc);
+        sqlite3_free(errp);
+        return SQL_ERROR;
     }
     if (errp) {
 	sqlite3_free(errp);
@@ -10157,6 +10234,15 @@ drvtableprivileges(SQLHSTMT stmt,
     }
     s->rowp = s->rowprs = -1;
     return catalog_name_widths(s);
+}
+
+static SQLRETURN
+drvtableprivileges(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
+                   SQLCHAR *schema, SQLSMALLINT schemaLen,
+                   SQLCHAR *table, SQLSMALLINT tableLen)
+{
+    return drvprivileges(stmt, cat, catLen, schema, schemaLen,
+                         table, tableLen, 0, NULL, 0);
 }
 
 
@@ -10275,32 +10361,6 @@ done:
 #endif
 #endif
 
-/**
- * Columns for result set of SQLColumnPrivileges().
- */
-
-static COL colPrivSpec2[] = {
-    { "SYSTEM", "COLPRIV", "TABLE_QUALIFIER", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "TABLE_OWNER", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "TABLE_NAME", SCOL_VARCHAR, 255 },
-    { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
-    { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
-};
-
-static COL colPrivSpec3[] = {
-    { "SYSTEM", "COLPRIV", "TABLE_CAT", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "TABLE_SCHEM", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "TABLE_NAME", SCOL_VARCHAR, 255 },
-    { "SYSTEM", "COLPRIV", "COLUMN_NAME", SCOL_VARCHAR, 255 },
-    { "SYSTEM", "COLPRIV", "GRANTOR", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "GRANTEE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "PRIVILEGE", SCOL_VARCHAR, 50 },
-    { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
-};
-
 #if !defined(WINTERFACE) || (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC))
 /**
  * Retrieve privileges on columns.
@@ -10324,10 +10384,37 @@ SQLColumnPrivileges(SQLHSTMT stmt,
 		    SQLCHAR *column, SQLSMALLINT columnLen)
 {
     SQLRETURN ret;
+#if defined(_WIN32) || defined(_WIN64)
+    SQLCHAR *args[] = { catalog, schema, table, column };
+    SQLSMALLINT lengths[] = { catalogLen, schemaLen, tableLen, columnLen };
+    char *utf[4] = { NULL, NULL, NULL, NULL };
+    int i;
+#endif
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
-		      colPrivSpec3, array_size(colPrivSpec3), NULL);
+#if defined(_WIN32) || defined(_WIN64)
+    if (((STMT *) stmt)->oemcp[0]) {
+        for (i = 0; i < 4; ++i) {
+            if (!args[i]) continue;
+            if (lengths[i] < 0 && lengths[i] != SQL_NTS) {
+                setstat((STMT *) stmt, -1, "invalid name length", "HY090");
+                ret = SQL_ERROR;
+                goto done;
+            }
+            utf[i] = wmb_to_utf_c((char *) args[i], lengths[i]);
+            if (!utf[i]) {
+                ret = nomem((STMT *) stmt);
+                goto done;
+            }
+        }
+        ret = drvprivileges(stmt, (SQLCHAR *) utf[0], SQL_NTS, (SQLCHAR *) utf[1], SQL_NTS,
+                            (SQLCHAR *) utf[2], SQL_NTS, 1, (SQLCHAR *) utf[3], SQL_NTS);
+done:
+        for (i = 0; i < 4; ++i) uc_free(utf[i]);
+    } else
+#endif
+    ret = drvprivileges(stmt, catalog, catalogLen, schema, schemaLen,
+                        table, tableLen, 1, column, columnLen);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -10356,20 +10443,27 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
 		     SQLWCHAR *table, SQLSMALLINT tableLen,
 		     SQLWCHAR *column, SQLSMALLINT columnLen)
 {
+    char *c = NULL, *s = NULL, *t = NULL, *k = NULL;
     SQLRETURN ret;
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, table, tableLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, column, columnLen, NULL) != SQL_SUCCESS) goto invalid;
-    ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
-		      colPrivSpec3, array_size(colPrivSpec3), NULL);
+    ret = wide_name((STMT *)stmt, catalog, catalogLen, &c);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, table, tableLen, &t);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = wide_name((STMT *)stmt, column, columnLen, &k);
+    if (ret != SQL_SUCCESS) goto done;
+    ret = drvprivileges(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
+		     (SQLCHAR *) t, SQL_NTS, 1, (SQLCHAR *) k, SQL_NTS);
+done:
+    uc_free(k);
+    uc_free(t);
+    uc_free(s);
+    uc_free(c);
     HSTMT_UNLOCK(stmt);
     return ret;
-invalid:
-    HSTMT_UNLOCK(stmt);
-    return SQL_ERROR;
 }
 #endif
 #endif
