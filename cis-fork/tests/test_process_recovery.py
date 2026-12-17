@@ -366,6 +366,40 @@ def check_prepared_write(api, h, mode, note, label, stream, execute):
             if phase == 'retry':
                 api.value(h, 'SELECT sum(tag) FROM WriteShape', b'21', mode=mode)
             note('Write verified', label, phase, 'stream' if stream else 'buffered')
+    # Reuse each statement before, during and after transactional DDL.
+    for operation, sql in (
+        ('update', "UPDATE WriteShape SET payload=X'00FF' WHERE id>=?"),
+        ('delete', 'DELETE FROM WriteShape WHERE id>=?'),
+    ):
+        with api.handle(3, h) as st:
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, operation)
+            api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(key), 8, C.byref(key_len)),
+                   3, st, 'Bind range key')
+            for phase, index, rows in (
+                ('single', 3, 1), ('missing', 9, 0), ('multiple', 2, 2), ('all', 1, 3),
+            ):
+                execute('SAVEPOINT range_write')
+                if phase in ('missing', 'multiple'):
+                    execute('ALTER TABLE WriteShape ADD COLUMN extra TEXT')
+                key.value = 4294967296 + index
+                rc = api.execute(st)
+                detail = f'{label} {operation} {phase}'
+                api.ok(rc, 3, st, detail, (0,) if rows else (100,))
+                affected = L(-1)
+                api.ok(count(st, C.byref(affected)), 3, st, detail)
+                require(affected.value == rows, f'{detail} rc={rc} affected={affected.value}')
+                current = expected[:3-rows]
+                if operation == 'update':
+                    current.extend(f'{4294967296+i}:00FF:blob'.encode() for i in range(index, 4))
+                if current:
+                    api.value(h, query, b','.join(current), mode=mode)
+                else:
+                    api.value(h, 'SELECT count(*) FROM WriteShape', b'0', mode=mode)
+                execute('ROLLBACK TO range_write')
+                execute('RELEASE range_write')
+                api.value(h, query, b','.join(expected), mode=mode)
+                api.value(h, "SELECT count(*) FROM pragma_table_info('WriteShape')", b'2', mode=mode)
+                note('Range verified', label, operation, phase, 'rc', rc, 'rows', affected.value)
     execute('DROP TABLE WriteShape')
 
 

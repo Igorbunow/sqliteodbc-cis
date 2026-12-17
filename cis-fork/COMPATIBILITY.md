@@ -1951,3 +1951,8 @@ Windows x64 acceptance 20261217T035038Z (1c60a82, tests 9fd5a0b)
 passed 42 recovery cases and 1008 binding checks. Prepared BIGINT
 filters survived schema changes. SQL_RESET_PARAMS allowed a new input
 buffer while preserving the bound result column.
+
+Windows x64 acceptance 20261217T035250Z (1c60a82, tests 6a40192)
+passed 42 recovery cases and 1260 checks. Prepared INSERT returned
+23000 for a duplicate key and succeeded on retry. Savepoint rollback
+restored both the original data and schema.
