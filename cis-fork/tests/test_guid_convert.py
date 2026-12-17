@@ -1,4 +1,4 @@
-"""Check ODBC GUID escapes through ANSI and wide entry points."""
+"""Check type catalog consistency and GUID escapes through ANSI and wide entry points."""
 import ctypes as C
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -125,6 +125,37 @@ def checks(api, h, mode, note):
         api.exec(st, 'SELECT ' + literal, mode)
         api.data(st, 1, 1, GUID.lower().encode())
     note('PASS GUID NOSCAN', mode)
+    def catalog(target):
+        rows = []
+        with api.handle(3, h) as st:
+            api.ok(typeinfo(st, target), 3, st, 'Type catalog')
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch type')
+                row = []
+                for col in range(1, 20):
+                    buf, size = C.create_string_buffer(256), L()
+                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Read type')
+                    row.append(None if size.value == -1 else buf.value)
+                rows.append(tuple(row))
+        return rows
+
+    full = catalog(0)
+    codes = [int(row[1]) for row in full]
+    require(codes == sorted(codes), 'Catalog order')
+    for code in sorted(set(codes) | {-2}):
+        filtered = catalog(code)
+        expected = [row for row in full if int(row[1]) == code]
+        note(mode, code, 'all', [r[0] for r in expected], 'filtered', [r[0] for r in filtered])
+        require(filtered == expected, f'Filtered type mismatch {code}')
+    binary = catalog(-2)
+    require(len(binary) == 1 and binary[0][:6] == (b'blob', b'-2', b'255', b"X'", b"'", None),
+            'SQL_BINARY metadata')
+    api.value(h, 'SELECT ' + binary[0][3].decode() + '410042' + binary[0][4].decode(),
+              bytes((65, 0, 66)), -2, mode=mode)
+    note('PASS TYPE CATALOG', mode, len(full), 'rows', len(set(codes)), 'types')
 
 
 def run(folder, note):
@@ -157,6 +188,6 @@ if __name__ == '__main__':
             run(folder, note)
         except Exception:
             traceback.print_exc(file=log)
-            note('FAIL GUID CONVERT')
+            note('FAIL TYPE CATALOG AND GUID')
             sys.exit(1)
-        note('PASS GUID CONVERT')
+        note('PASS TYPE CATALOG AND GUID')

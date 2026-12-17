@@ -1660,3 +1660,16 @@ including within scalar escapes. SQLNativeSql uses the same translation.
 This is a logical ODBC type backed by SQLite text. Ordinary column
 discovery and SQLite storage rules remain unchanged.
 See [GUID escape sequences](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/guid-escape-sequences?view=sql-server-ver15).
+
+Windows x64 acceptance 20261217T011427Z (e103aef) passed ANSI and wide
+GUID conversion, parameter and recovery checks, filtered and full type
+discovery, literal translation, nested input and NOSCAN. DLL hash matched.
+
+### Alpha.163 Type catalog consistency
+
+SQLGetTypeInfo now reports SQLite blob as SQL_BINARY with the existing
+255-byte default column size and X'...' literal delimiters. This default
+does not limit SQLite storage. Filtered results include the same aliases
+as SQL_ALL_TYPES, including text/longvarchar, wtext/longwvarchar and
+double/numeric. Explicit legacy and modern datetime requests remain
+available. No declared-column mapping or storage behavior changes.

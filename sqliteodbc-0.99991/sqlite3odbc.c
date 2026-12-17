@@ -20335,6 +20335,7 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
 	quote[0] = quote[1] = "'";
 	sign = NULL;
 	break;
+    case SQL_BINARY:
     case SQL_VARBINARY:
 	quote[0] = "X'";
 	quote[1] = "'";
@@ -20379,26 +20380,6 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
 }
 
 /**
- * Helper function to sort type information.
- * Callback for qsort().
- * @param a first item to compare
- * @param b second item to compare
- * @result ==0, <0, >0 according to data type number
- */
-
-static int
-typeinfosort(const void *a, const void *b)
-{
-    char **pa = (char **) a;
-    char **pb = (char **) b;
-    int na, nb;
-
-    na = strtol(pa[1], NULL, 0);
-    nb = strtol(pb[1], NULL, 0);
-    return na - nb;
-}
-
-/**
  * Internal return data type information.
  * @param stmt statement handle
  * @param sqltype which type to retrieve
@@ -20411,6 +20392,57 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
     SQLRETURN ret;
     STMT *s;
     int asize;
+    /* One catalog for both paths. Keep preferred names first within
+     * each code, including when clients explicitly request an alias. */
+    static const struct {
+        SQLSMALLINT code;
+        char *name;
+    } types[] = {
+#ifdef SQL_C_GUID
+        { SQL_GUID, "guid" },
+#endif
+#ifdef WINTERFACE
+#ifdef SQL_WLONGVARCHAR
+        { SQL_WLONGVARCHAR, "wtext" },
+        { SQL_WLONGVARCHAR, "longwvarchar" },
+#endif
+        { SQL_WVARCHAR, "wvarchar" },
+        { SQL_WCHAR, "wchar" },
+#endif
+#ifdef SQL_BIT
+        { SQL_BIT, "bit" },
+#endif
+        { SQL_TINYINT, "tinyint" },
+#ifdef SQL_BIGINT
+        { SQL_BIGINT, "bigint" },
+#endif
+        { SQL_LONGVARBINARY, "longvarbinary" },
+        { SQL_VARBINARY, "varbinary" },
+        { SQL_BINARY, "blob" },
+#ifdef SQL_LONGVARCHAR
+        { SQL_LONGVARCHAR, "text" },
+        { SQL_LONGVARCHAR, "longvarchar" },
+#endif
+        { SQL_CHAR, "char" },
+        { SQL_INTEGER, "integer" },
+        { SQL_SMALLINT, "smallint" },
+        { SQL_FLOAT, "float" },
+        { SQL_DOUBLE, "double" },
+        { SQL_DOUBLE, "numeric" },
+        { SQL_DATE, "date" },
+        { SQL_TIME, "time" },
+        { SQL_TIMESTAMP, "timestamp" },
+        { SQL_VARCHAR, "varchar" },
+#ifndef SQL_LONGVARCHAR
+        { SQL_VARCHAR, "text" },
+#endif
+#ifdef SQL_TYPE_DATE
+        { SQL_TYPE_DATE, "date" },
+        { SQL_TYPE_TIME, "time" },
+        { SQL_TYPE_TIMESTAMP, "timestamp" },
+#endif
+    };
+    int selected[array_size(types)], i, count = 0;
 
     ret = mkresultset(stmt, typeSpec2, array_size(typeSpec2),
 		      typeSpec3, array_size(typeSpec3), &asize);
@@ -20418,31 +20450,22 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 	return ret;
     }
     s = (STMT *) stmt;
-#ifdef SQL_LONGVARCHAR
-    s->nrows = (sqltype == SQL_ALL_TYPES) ? 13 : 1;
-#else
-    s->nrows = (sqltype == SQL_ALL_TYPES) ? 12 : 1;
-#endif
-    if (sqltype == SQL_ALL_TYPES) {
-#ifdef WINTERFACE
-	s->nrows += 2;
-#ifdef SQL_WLONGVARCHAR
-	s->nrows += 2;
-#endif
-#endif
-    }
-    if (sqltype == SQL_ALL_TYPES) {
-	s->nrows += 2;
-#ifdef SQL_BIT
-	s->nrows += 1;
-#endif
-#ifdef SQL_BIGINT
-	s->nrows += 1;
-#endif
+    for (i = 0; i < (int)array_size(types); ++i) {
+        SQLSMALLINT code = types[i].code;
+        if (sqltype != SQL_ALL_TYPES && sqltype != code) continue;
 #ifdef SQL_C_GUID
-        if (*s->ov3) ++s->nrows;
+        if (code == SQL_GUID && !*s->ov3) continue;
 #endif
+#ifdef SQL_TYPE_DATE
+        /* Keep explicit legacy and modern datetime requests available. */
+        if (sqltype == SQL_ALL_TYPES) {
+            if (*s->ov3 && code >= SQL_DATE && code <= SQL_TIMESTAMP) continue;
+            if (!*s->ov3 && code >= SQL_TYPE_DATE && code <= SQL_TYPE_TIMESTAMP) continue;
+        }
+#endif
+        selected[count++] = i;
     }
+    s->nrows = count;
     s->rows = (char **) xmalloc((sizeof (char *) * asize + TYPE_CODE_BYTES) * (s->nrows + 1));
     if (!s->rows) {
 	s->nrows = 0;
@@ -20454,156 +20477,9 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
     s->rowfree = sqlite3_free;
 #endif
     memset(s->rows, 0, sizeof (char *) * (s->nrows + 1) * asize);
-    if (sqltype == SQL_ALL_TYPES) {
-	int cc = 1;
-
-	mktypeinfo(s, cc++, asize, "varchar", SQL_VARCHAR);
-	mktypeinfo(s, cc++, asize, "tinyint", SQL_TINYINT);
-	mktypeinfo(s, cc++, asize, "smallint", SQL_SMALLINT);
-	mktypeinfo(s, cc++, asize, "integer", SQL_INTEGER);
-	mktypeinfo(s, cc++, asize, "float", SQL_FLOAT);
-	mktypeinfo(s, cc++, asize, "double", SQL_DOUBLE);
-#ifdef SQL_TYPE_DATE
-	mktypeinfo(s, cc++, asize, "date",
-		   (*s->ov3) ? SQL_TYPE_DATE : SQL_DATE);
-#else
-	mktypeinfo(s, cc++, asize, "date", SQL_DATE);
-#endif
-#ifdef SQL_TYPE_TIME
-	mktypeinfo(s, cc++, asize, "time",
-		   (*s->ov3) ? SQL_TYPE_TIME : SQL_TIME);
-#else
-	mktypeinfo(s, cc++, asize, "time", SQL_TIME);
-#endif
-#ifdef SQL_TYPE_TIMESTAMP
-	mktypeinfo(s, cc++, asize, "timestamp",
-		   (*s->ov3) ? SQL_TYPE_TIMESTAMP : SQL_TIMESTAMP);
-#else
-	mktypeinfo(s, cc++, asize, "timestamp", SQL_TIMESTAMP);
-#endif
-	mktypeinfo(s, cc++, asize, "char", SQL_CHAR);
-	mktypeinfo(s, cc++, asize, "numeric", SQL_DOUBLE);
-#ifdef SQL_LONGVARCHAR
-	mktypeinfo(s, cc++, asize, "text", SQL_LONGVARCHAR);
-	mktypeinfo(s, cc++, asize, "longvarchar", SQL_LONGVARCHAR);
-#else
-	mktypeinfo(s, cc++, asize, "text", SQL_VARCHAR);
-#endif
-	mktypeinfo(s, cc++, asize, "varbinary", SQL_VARBINARY);
-	mktypeinfo(s, cc++, asize, "longvarbinary", SQL_LONGVARBINARY);
-#ifdef SQL_BIT
-	mktypeinfo(s, cc++, asize, "bit", SQL_BIT);
-#endif
-#ifdef SQL_BIGINT
-	mktypeinfo(s, cc++, asize, "bigint", SQL_BIGINT);
-#endif
-#ifdef WINTERFACE
-	mktypeinfo(s, cc++, asize, "wvarchar", SQL_WVARCHAR);
-	mktypeinfo(s, cc++, asize, "wchar", SQL_WCHAR);
-#ifdef SQL_WLONGVARCHAR
-	mktypeinfo(s, cc++, asize, "wtext", SQL_WLONGVARCHAR);
-	mktypeinfo(s, cc++, asize, "longwvarchar", SQL_WLONGVARCHAR);
-#endif
-#endif
-#ifdef SQL_C_GUID
-        if (*s->ov3) mktypeinfo(s, cc++, asize, "guid", SQL_GUID);
-#endif
-	qsort(s->rows + asize, s->nrows, sizeof (char *) * asize,
-	      typeinfosort);
-    } else {
-	switch (sqltype) {
-#ifdef SQL_C_GUID
-        case SQL_GUID:
-            if (*s->ov3) mktypeinfo(s, 1, asize, "guid", SQL_GUID);
-            else s->nrows = 0;
-            break;
-#endif
-	case SQL_CHAR:
-	    mktypeinfo(s, 1, asize, "char", SQL_CHAR);
-	    break;
-	case SQL_VARCHAR:
-	    mktypeinfo(s, 1, asize, "varchar", SQL_VARCHAR);
-	    break;
-	case SQL_TINYINT:
-	    mktypeinfo(s, 1, asize, "tinyint", SQL_TINYINT);
-	    break;
-	case SQL_SMALLINT:
-	    mktypeinfo(s, 1, asize, "smallint", SQL_SMALLINT);
-	    break;
-	case SQL_INTEGER:
-	    mktypeinfo(s, 1, asize, "integer", SQL_INTEGER);
-	    break;
-	case SQL_FLOAT:
-	    mktypeinfo(s, 1, asize, "float", SQL_FLOAT);
-	    break;
-	case SQL_DOUBLE:
-	    mktypeinfo(s, 1, asize, "double", SQL_DOUBLE);
-	    break;
-#ifdef SQL_TYPE_DATE
-	case SQL_TYPE_DATE:
-	    mktypeinfo(s, 1, asize, "date", SQL_TYPE_DATE);
-	    break;
-#endif
-	case SQL_DATE:
-	    mktypeinfo(s, 1, asize, "date", SQL_DATE);
-	    break;
-#ifdef SQL_TYPE_TIME
-	case SQL_TYPE_TIME:
-	    mktypeinfo(s, 1, asize, "time", SQL_TYPE_TIME);
-	    break;
-#endif
-	case SQL_TIME:
-	    mktypeinfo(s, 1, asize, "time", SQL_TIME);
-	    break;
-#ifdef SQL_TYPE_TIMESTAMP
-	case SQL_TYPE_TIMESTAMP:
-	    mktypeinfo(s, 1, asize, "timestamp", SQL_TYPE_TIMESTAMP);
-	    break;
-#endif
-	case SQL_TIMESTAMP:
-	    mktypeinfo(s, 1, asize, "timestamp", SQL_TIMESTAMP);
-	    break;
-#ifdef SQL_LONGVARCHAR
-	case SQL_LONGVARCHAR:
-	    mktypeinfo(s, 1, asize, "longvarchar", SQL_LONGVARCHAR);
-	    break;
-#endif
-	case SQL_VARBINARY:
-	    mktypeinfo(s, 1, asize, "varbinary", SQL_VARBINARY);
-	    break;
-	case SQL_LONGVARBINARY:
-	    mktypeinfo(s, 1, asize, "longvarbinary", SQL_LONGVARBINARY);
-	    break;
-#ifdef SQL_BIT
-	case SQL_BIT:
-	    mktypeinfo(s, 1, asize, "bit", SQL_BIT);
-	    break;
-#endif
-#ifdef SQL_BIGINT
-	case SQL_BIGINT:
-	    mktypeinfo(s, 1, asize, "bigint", SQL_BIGINT);
-	    break;
-#endif
-#ifdef WINTERFACE
-#ifdef SQL_WCHAR
-	case SQL_WCHAR:
-	    mktypeinfo(s, 1, asize, "wchar", SQL_WCHAR);
-	    break;
-#endif
-#ifdef SQL_WVARCHAR
-	case SQL_WVARCHAR:
-	    mktypeinfo(s, 1, asize, "wvarchar", SQL_WVARCHAR);
-	    break;
-#endif
-#ifdef SQL_WLONGVARCHAR
-	case SQL_WLONGVARCHAR:
-	    mktypeinfo(s, 1, asize, "longwvarchar", SQL_WLONGVARCHAR);
-	    break;
-#endif
-#endif
-	default:
-	    s->nrows = 0;
-	}
+    for (i = 0; i < count; ++i) {
+        int index = selected[i];
+        mktypeinfo(s, i + 1, asize, types[index].name, types[index].code);
     }
     return SQL_SUCCESS;
 }
