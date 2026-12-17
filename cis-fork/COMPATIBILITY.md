@@ -2473,3 +2473,14 @@ limits the combined result. Memory use scales with the combined rows.
 An execution error discards the partial SELECT result. Applications
 can correct the input and execute the prepared statement again.
 DML row counts and transaction management are unchanged.
+
+Windows x64 acceptance 20261217T173313Z (eaa04e2) passed 42 recovery
+scenarios, 17010 metadata rows and 378 SELECT array checks.
+
+### Alpha.213 — cancelled deferred SELECT arrays
+
+Cancelling a parameter request discards the partial SELECT result from
+earlier sets when the driver next acquires the statement lock. A fetch
+cannot expose those rows. The prepared statement and bindings remain
+available for execution with corrected inputs. Cancellation does not
+roll back DML or change application transaction control.

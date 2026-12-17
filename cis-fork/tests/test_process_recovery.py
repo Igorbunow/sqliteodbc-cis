@@ -2258,6 +2258,7 @@ def check_join_info(api, h, mode, label, note):
             api.ok(api.fetch(st), 3, st, sql)
         api.ok(api.fetch(st), 3, st, sql, (100,))
         note('Array verified', label, 'retry', 'middle error')
+    deferred_select(api, h, mode, label, note, dm, attr)
     for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
         sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
         api.value(h, f'SELECT group_concat(v) FROM ({sql})',
@@ -2483,6 +2484,76 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
     note('PASS recovery', label)
 
 
+def direct_cancel(dll, note):
+    """Exercise the Unicode driver without the manager filtering SQLFetch."""
+    lib = C.WinDLL(str(dll))
+
+    class UnicodeAPI:
+        def __getattr__(self, name):
+            if name.endswith('A'):
+                name = name[:-1] + 'W'
+            elif name in ('SQLSetConnectAttr', 'SQLGetConnectAttr'):
+                name += 'W'
+            return getattr(lib, name)
+
+    api = ODBC(UnicodeAPI())
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
+        with api.handle(2, env) as h:
+            text = textbuf('Database=:memory:;', 'W')
+            api.ok(api.driverconnect['W'](h, None, text, -3, None, 0, None, 0), 2, h, 'Direct', (0, 1))
+            try:
+                for sql in ('CREATE TEMP TABLE JoinA(x INTEGER)', 'INSERT INTO JoinA VALUES(1),(2)'):
+                    with api.handle(3, h) as st:
+                        api.ok(api.direct['W'](st, textbuf(sql, 'W'), -3), 3, st, sql)
+                deferred_select(api, h, 'W', 'direct', note, lib, lib.SQLSetStmtAttrW)
+            finally:
+                api.disconnect(h)
+
+
+def deferred_select(api, h, mode, label, note, dm, attr):
+    attr.argtypes, attr.restype = [P, C.c_int, P, C.c_int], S
+    request, put, cancel = dm.SQLParamData, dm.SQLPutData, dm.SQLCancel
+    request.argtypes, put.argtypes, cancel.argtypes = [P, C.POINTER(P)], [P, P, L], [P]
+    request.restype = put.restype = cancel.restype = S
+    sql = 'SELECT x FROM JoinA WHERE x <= ? ORDER BY x'
+    for stage in ('before-token', 'after-token', 'after-put'):
+        with api.handle(3, h) as st:
+            params = (C.c_int * 4)(2, 0, 0, 1)
+            lengths = (L * 4)(4, -2, -2, 4)
+            ops = (C.c_ushort * 4)(0, 1, 0, 0)
+            statuses = (C.c_ushort * 4)()
+            processed, token, value = C.c_size_t(), P(), C.c_int(2)
+            for option, arg in ((22, P(4)), (19, ops), (20, statuses), (21, C.byref(processed))):
+                api.ok(attr(st, option, arg, 0), 3, st, 'Deferred array attribute')
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            api.ok(api.param(st, 1, 1, 4, 4, 10, 0, params, 4, lengths), 3, st, sql)
+            for retry in (False, True):
+                api.ok(api.execute(st), 3, st, sql, (99,))
+                require(processed.value == 3, f'{stage} deferred position {processed.value}')
+                if retry or stage != 'before-token':
+                    api.ok(request(st, C.byref(token)), 3, st, sql, (99,))
+                    require(token.value == C.addressof(params) and processed.value == 3, stage)
+                if retry or stage == 'after-put':
+                    api.ok(put(st, C.byref(value), 4), 3, st, sql)
+                if not retry:
+                    api.ok(cancel(st), 3, st, 'Cancel SELECT array')
+                    api.ok(api.fetch(st), 3, st, 'No partial result after cancel', (-1, 100))
+                    note('Deferred SELECT verified', label, stage, 'cancel')
+                    params[0] = 1
+                    continue
+                api.ok(request(st, C.byref(token)), 3, st, sql)
+                require(processed.value == 4 and statuses[:] == [0, 7, 0, 0], str(statuses[:]))
+                note('Deferred SELECT verified', label, stage, 'status')
+                for expected in (1, 1, 2, 1):
+                    api.ok(api.fetch(st), 3, st, sql)
+                    buf, size = C.c_int(), L()
+                    api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
+                    require(size.value == 4 and buf.value == expected, f'{stage} got {buf.value}')
+                api.ok(api.fetch(st), 3, st, sql, (100,))
+                note('Deferred SELECT verified', label, stage, 'retry')
+
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
@@ -2491,6 +2562,7 @@ def run(folder, note):
     note('DLL SHA256', digest)
     manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
     require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    direct_cancel(dll, note)
     for journal in ('DELETE', 'WAL'):
         for mode in 'AW':
             for phase in ("pending", "committed", "mixed"):
@@ -2532,6 +2604,7 @@ if __name__ == '__main__':
                   "DDL masks verified": set(),
                   "Info verified": set(),
                   "Array verified": set(),
+                  "Deferred SELECT verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2546,10 +2619,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite ARRAY SELECT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite DEFERRED SELECT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Deferred SELECT verified":
+                    target = 387
                 if name == "Array verified":
                     target = 378
                 if name == "Info verified":
@@ -2607,7 +2682,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS ARRAY SELECT 378')
+            note('PASS DEFERRED SELECT 387')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

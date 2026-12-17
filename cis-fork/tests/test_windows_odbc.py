@@ -32,8 +32,8 @@ def require(condition, message):
 
 
 class ODBC:
-    def __init__(self):
-        dm = C.WinDLL('odbc32.dll')
+    def __init__(self, dm=None):
+        dm = dm if dm is not None else C.WinDLL('odbc32.dll')
         def api(name, *types):
             f = getattr(dm, name)
             f.restype, f.argtypes = S, types

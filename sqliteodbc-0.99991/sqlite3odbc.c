@@ -7159,6 +7159,10 @@ release_cancelled_parameters(STMT *s)
 {
     if (!s->transfer && op_load(s) == OP_ABORTED) {
         restore_parameter_bindings(s);
+        /* A deferred SELECT may already own rows from earlier sets. */
+        if (s->isselect == 1 && s->paramset_size > 1 && s->paramset_count) {
+            freeresult(s, 0);
+        }
         s->paramset_count = s->paramset_nrows = 0;
         op_swap(s, OP_IDLE);
     }
