@@ -15666,6 +15666,17 @@ overflow:
     return SQL_SUCCESS;
 }
 
+/* SQLGetInfo describes engine capabilities regardless of PRAGMA foreign_keys. */
+static int
+foreign_key_capable(DBC *d)
+{
+#ifndef SQLITE_DYNLOAD
+    if (sqlite3_compileoption_used("OMIT_FOREIGN_KEY") ||
+        sqlite3_compileoption_used("OMIT_TRIGGER")) return 0;
+#endif
+    return d->version >= verinfo(3,6,19);
+}
+
 /**
  * Internal return information about what this ODBC driver supports.
  * @param dbc database connection handle
@@ -15725,12 +15736,36 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
 #ifdef SQL_CREATE_TABLE
     case SQL_CREATE_TABLE:
-	*((SQLUINTEGER *) val) = SQL_CT_CREATE_TABLE |
-				 SQL_CT_COLUMN_DEFAULT |
-				 SQL_CT_COLUMN_CONSTRAINT |
-				 SQL_CT_CONSTRAINT_NON_DEFERRABLE;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
+        *((SQLUINTEGER *) val) = SQL_CT_CREATE_TABLE | SQL_CT_COLUMN_DEFAULT |
+            SQL_CT_COLUMN_CONSTRAINT | SQL_CT_COLUMN_COLLATION |
+            SQL_CT_TABLE_CONSTRAINT | SQL_CT_CONSTRAINT_NAME_DEFINITION |
+            SQL_CT_CONSTRAINT_NON_DEFERRABLE;
+        if (foreign_key_capable(d)) {
+            *((SQLUINTEGER *) val) |= SQL_CT_CONSTRAINT_DEFERRABLE |
+                SQL_CT_CONSTRAINT_INITIALLY_IMMEDIATE | SQL_CT_CONSTRAINT_INITIALLY_DEFERRED;
+        }
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_INSERT_STATEMENT
+    case SQL_INSERT_STATEMENT:
+        *((SQLUINTEGER *) val) = SQL_IS_INSERT_LITERALS | SQL_IS_INSERT_SEARCHED;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_FOREIGN_KEY_DELETE_RULE
+    case SQL_SQL92_FOREIGN_KEY_DELETE_RULE:
+        *((SQLUINTEGER *) val) = foreign_key_capable(d) ?
+            SQL_SFKD_CASCADE | SQL_SFKD_NO_ACTION | SQL_SFKD_SET_DEFAULT | SQL_SFKD_SET_NULL : 0;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
+#ifdef SQL_SQL92_FOREIGN_KEY_UPDATE_RULE
+    case SQL_SQL92_FOREIGN_KEY_UPDATE_RULE:
+        *((SQLUINTEGER *) val) = foreign_key_capable(d) ?
+            SQL_SFKU_CASCADE | SQL_SFKU_NO_ACTION | SQL_SFKU_SET_DEFAULT | SQL_SFKU_SET_NULL : 0;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
 #endif
 #ifdef SQL_CREATE_VIEW
     case SQL_CREATE_VIEW:

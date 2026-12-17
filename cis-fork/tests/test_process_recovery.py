@@ -1596,6 +1596,32 @@ def check_reference_actions(api, writer, peer, mode, note, label):
     api.value(writer, 'PRAGMA foreign_keys', b'1', mode=mode)
     execute('CREATE TABLE ParentAction(id INTEGER PRIMARY KEY)')
     execute('INSERT INTO ParentAction VALUES(0),(1)')
+    execute("CREATE TABLE DdlProbe(id INTEGER PRIMARY KEY, tag TEXT COLLATE NOCASE "
+            "CONSTRAINT required NOT NULL DEFAULT 'Seed', p INTEGER, "
+            "CONSTRAINT unique_tag UNIQUE(tag), CONSTRAINT parent_ref FOREIGN KEY(p) "
+            "REFERENCES ParentAction(id) DEFERRABLE INITIALLY DEFERRED)")
+    execute('INSERT INTO DdlProbe(id,p) VALUES(10,0)')
+    execute("INSERT INTO DdlProbe(id,tag,p) SELECT 11,'Other',id FROM ParentAction WHERE id=1")
+    for case, sql, expected in (
+            ('default', 'SELECT tag FROM DdlProbe WHERE id=10', b'Seed'),
+            ('collation', "SELECT id FROM DdlProbe WHERE tag='sEEd'", b'10'),
+            ('searched', 'SELECT p FROM DdlProbe WHERE id=11', b'1')):
+        api.value(writer, sql, expected, mode=mode)
+        note('DDL verified', label, 'value', case)
+    for case, values in (('unique', "12,'seed',0"), ('required', '13,NULL,1'),
+                         ('foreign', "14,'Missing',999")):
+        with api.handle(3, writer) as st:
+            sql = f'INSERT INTO DdlProbe VALUES({values})'
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
+        api.value(writer, 'SELECT count(*) FROM DdlProbe', b'2', mode=mode)
+        note('DDL verified', label, 'constraint', case)
+    execute('DROP TABLE DdlProbe')
+    for code, expected in ((132, 0x3fe1), (172, 3), (156, 15), (157, 15)):
+        mask, size = C.c_uint(), S(-1)
+        api.ok(api.info[mode](writer, code, C.byref(mask), 4, C.byref(size)), 2, writer, str(code))
+        require(size.value == 4 and mask.value == expected,
+                f'{label} SQLGetInfo({code}) expected={expected} got={mask.value} size={size.value}')
+        note('DDL verified', label, 'mask', code)
     query = ("SELECT (SELECT group_concat(id) FROM (SELECT id FROM ParentAction ORDER BY id)) "
              "|| '/' || group_concat(coalesce(p,'N')) FROM ChildAction")
     original = b'0,1/1,1'
@@ -2319,6 +2345,7 @@ if __name__ == '__main__':
                   "Source mode verified": set(),
                   "Join info verified": set(),
                   "SQL features verified": set(),
+                  "DDL verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2333,10 +2360,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite SQL FEATURES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite DDL INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "DDL verified":
+                    target = 420
                 if name == "SQL features verified":
                     target = 1176
                 if name == "Join info verified":
@@ -2380,7 +2409,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS SQL FEATURES 1176')
+            note('PASS DDL INFO 420')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

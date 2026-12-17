@@ -2395,3 +2395,14 @@ SQL_AGGREGATE_FUNCTIONS, SQL_SQL92_PREDICATES, SQL_SQL92_VALUE_EXPRESSIONS
 and SQL_SQL92_RELATIONAL_JOIN_OPERATORS now report supported operations.
 RIGHT and FULL use the same SQLite 3.39 version gate as SQL_OJ_CAPABILITIES.
 Tests compare 24 query results and four SQLUINTEGER masks per scenario.
+
+Windows x64 acceptance 20261217T155442Z (4d71e92) passed 42 recovery
+scenarios, 17010 metadata rows and 1176 SQL feature checks.
+
+### Alpha.206 — creation, insertion and referential actions
+
+SQL_CREATE_TABLE now includes column collation, named and table
+constraints and foreign key timing. SQL_INSERT_STATEMENT reports literal
+and searched insertion. SQL_SQL92_FOREIGN_KEY_DELETE_RULE and
+SQL_SQL92_FOREIGN_KEY_UPDATE_RULE report CASCADE, NO ACTION, SET DEFAULT
+and SET NULL. These capabilities do not change PRAGMA foreign_keys.
