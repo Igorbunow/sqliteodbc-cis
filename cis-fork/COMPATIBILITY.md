@@ -1646,3 +1646,17 @@ SQLite TEXT using the same parser as SQL_C_GUID reads. NULL stays NULL.
 Malformed text, numeric input and BLOBs are rejected. This does not change
 SQLite column types. SQLGetInfo includes SQL_CVT_GUID for character
 sources and reports character and GUID targets for SQL_CONVERT_GUID.
+
+Windows x64 acceptance 20261217T010701Z (bded395) passed both A and W
+conversion masks, native translation, bound input, results, six invalid
+inputs per interface and subsequent recovery. Installed DLL hash matched.
+
+### Alpha.162 GUID literals and discovery
+
+ODBC 3 SQLGetTypeInfo lists guid (-11) with display size 36 and single
+quote delimiters. With escape scanning enabled, {guid '...'} validates
+the complete 8-4-4-4-12 form and emits a quoted lowercase text literal,
+including within scalar escapes. SQLNativeSql uses the same translation.
+This is a logical ODBC type backed by SQLite text. Ordinary column
+discovery and SQLite storage rules remain unchanged.
+See [GUID escape sequences](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/guid-escape-sequences?view=sql-server-ver15).

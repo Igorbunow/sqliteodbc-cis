@@ -3024,6 +3024,11 @@ checkddl(char *sql)
     return isddl;
 }
 
+#ifdef SQL_C_GUID
+static int parse_guid(const char *, size_t, void *);
+static void format_guid(char *, const SQLGUID *);
+#endif
+
 /* Match the final type token from the right. The expression may contain
  * quoted commas, nested function calls or already translated escapes. */
 static char *
@@ -3317,6 +3322,31 @@ errout:
 		while (*end && ISSPACE(*end)) {
 		    ++end;
 		}
+#ifdef SQL_C_GUID
+                if (!strncasecmp(end, "guid", 4) &&
+                    (ISSPACE(end[4]) || end[4] == '\'' || end[4] == '}' || !end[4])) {
+                    SQLGUID value;
+                    char *literal = end + 4, *close;
+
+                    while (ISSPACE(*literal)) ++literal;
+                    if (*literal != '\'') goto guid_error;
+                    close = strchr(++literal, '\'');
+                    if (!close || !parse_guid(literal, close - literal, &value)) goto guid_error;
+                    ++close;
+                    while (ISSPACE(*close)) ++close;
+                    if (*close != '}') goto guid_error;
+                    *p++ = '\'';
+                    format_guid(p, &value);
+                    p += 36;
+                    *p++ = '\'';
+                    q = close;
+                    break;
+guid_error:
+                    freep(&out);
+                    if (errmsg) *errmsg = "invalid ODBC GUID literal";
+                    goto errout;
+                }
+#endif
 		/* Unlike {fn ...}, LIKE's escape keyword is SQL syntax. */
 		if (strncasecmp(end, "escape", 6) == 0 &&
 		    (ISSPACE(end[6]) || end[6] == '\'' ||
@@ -3387,6 +3417,11 @@ errout:
                             if (*end != '{') continue;
                         } else {
                             freep(&nsql);
+                            if (nerr && !strcmp(nerr, "invalid ODBC GUID literal")) {
+                                freep(&out);
+                                if (errmsg) *errmsg = nerr;
+                                goto errout;
+                            }
                         }
                         ++brc;
 		    } else if (*end == '}') {
@@ -5204,11 +5239,6 @@ register_odbc_system(DBC *d)
     if (rc != SQLITE_OK) return rc;
     return sqlite3_create_function(d->sqlite, "cis_user", 0, SQLITE_UTF8, d, odbc_user, 0, 0);
 }
-
-#ifdef SQL_C_GUID
-static int parse_guid(const char *, size_t, void *);
-static void format_guid(char *, const SQLGUID *);
-#endif
 
 /* Preserve the storage class and byte length of the converted value.
  * SQLite CAST silently turns malformed numeric input into zero. */
@@ -20225,6 +20255,13 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
         s->rows[offs + 17] = radix == 10 ? "10" : radix == 2 ? "2" : NULL;
     }
     switch (type) {
+#ifdef SQL_C_GUID
+    case SQL_GUID:
+        s->rows[offs + 2] = "36";
+        quote[0] = quote[1] = "'";
+        sign = NULL;
+        break;
+#endif
     default:
 #ifdef SQL_LONGVARCHAR
     case SQL_LONGVARCHAR:
@@ -20402,6 +20439,9 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 #ifdef SQL_BIGINT
 	s->nrows += 1;
 #endif
+#ifdef SQL_C_GUID
+        if (*s->ov3) ++s->nrows;
+#endif
     }
     s->rows = (char **) xmalloc((sizeof (char *) * asize + TYPE_CODE_BYTES) * (s->nrows + 1));
     if (!s->rows) {
@@ -20465,10 +20505,19 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 	mktypeinfo(s, cc++, asize, "longwvarchar", SQL_WLONGVARCHAR);
 #endif
 #endif
+#ifdef SQL_C_GUID
+        if (*s->ov3) mktypeinfo(s, cc++, asize, "guid", SQL_GUID);
+#endif
 	qsort(s->rows + asize, s->nrows, sizeof (char *) * asize,
 	      typeinfosort);
     } else {
 	switch (sqltype) {
+#ifdef SQL_C_GUID
+        case SQL_GUID:
+            if (*s->ov3) mktypeinfo(s, 1, asize, "guid", SQL_GUID);
+            else s->nrows = 0;
+            break;
+#endif
 	case SQL_CHAR:
 	    mktypeinfo(s, 1, asize, "char", SQL_CHAR);
 	    break;
