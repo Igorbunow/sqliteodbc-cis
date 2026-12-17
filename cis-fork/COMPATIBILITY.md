@@ -2001,3 +2001,8 @@ Windows x64 acceptance 20261217T042211Z (1c60a82, tests 2f1a87c)
 passed 42 recovery cases and 3192 checks. Active DELETE readers
 blocked 72 initial commits while all 96 WAL commits succeeded.
 Readers kept their snapshots until the read transaction ended.
+
+Windows x64 acceptance 20261217T042535Z (1c60a82, tests 30fd090)
+passed 42 recovery cases and 3360 checks. All 168 blocked upgrades
+reported HY000 with native code 5. After rollback, UPDATE and UPSERT
+used the latest committed value and both connections agreed.

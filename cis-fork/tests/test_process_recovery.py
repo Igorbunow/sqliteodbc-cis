@@ -566,6 +566,64 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_cascade(api, writer, peer, mode, note, label):
+    """Recover a rejected commit without losing an earlier cascade."""
+    def execute(sql):
+        with api.handle(3, writer) as st:
+            api.exec(st, sql, mode)
+
+    execute('PRAGMA foreign_keys=ON')
+    api.value(writer, 'PRAGMA foreign_keys', b'1', mode=mode)
+    execute('CREATE TABLE ParentProbe(id INTEGER PRIMARY KEY)')
+    execute('CREATE TABLE ChildProbe(id INTEGER PRIMARY KEY, p INTEGER REFERENCES ParentProbe '
+            'ON UPDATE CASCADE ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED)')
+    query = ("SELECT coalesce((SELECT group_concat(id) FROM (SELECT id FROM ParentProbe ORDER BY id)), '-')"
+             " || '/' || coalesce((SELECT group_concat(p) FROM (SELECT p FROM ChildProbe ORDER BY id)), '-')")
+    original = b'1/1,1'
+    for action, sql, changed, broken, repaired in (
+        ('update', 'UPDATE ParentProbe SET id=2', b'2/2,2', b'2/2,2,9', b'2,9/2,2,9'),
+        ('delete', 'DELETE FROM ParentProbe', b'-/-', b'-/9', b'9/9'),
+    ):
+        for strategy in ('repair', 'rewind', 'rollback', 'restore'):
+            detail = f'{label} {action} {strategy}'
+            execute('INSERT INTO ParentProbe VALUES(1)')
+            execute('INSERT INTO ChildProbe VALUES(1,1),(2,1)')
+            api.ok(api.setattr(writer, 102, P(0), 0), 2, writer, detail)
+            execute('SAVEPOINT before_cascade')
+            execute(sql)
+            api.value(writer, query, changed, mode=mode)
+            execute('SAVEPOINT after_cascade')
+            execute('SAVEPOINT invalid_child')
+            execute('INSERT INTO ChildProbe VALUES(3,9)')
+            execute('RELEASE invalid_child')
+            rc = api.endtran(2, writer, 0)
+            diag = api.diagnostics(2, writer)
+            require(rc == -1 and any(d[1] in (19, 787) for d in diag), f'{detail} rc={rc} {diag}')
+            api.value(writer, query, broken, mode=mode)
+            api.value(peer, query, original, mode=mode)
+            if strategy == 'repair':
+                execute('INSERT INTO ParentProbe VALUES(9)')
+                expected = repaired
+            elif strategy == 'rewind':
+                execute('ROLLBACK TO after_cascade')
+                expected = changed
+            elif strategy == 'restore':
+                execute('ROLLBACK TO before_cascade')
+                expected = original
+            else:
+                expected = original
+            api.ok(api.endtran(2, writer, int(strategy == 'rollback')), 2, writer, detail)
+            api.ok(api.setattr(writer, 102, P(1), 0), 2, writer, detail)
+            for handle in (writer, peer):
+                api.value(handle, query, expected, mode=mode)
+            if expected != b'-/-':
+                execute('DELETE FROM ParentProbe')
+            api.value(peer, query, b'-/-', mode=mode)
+            note('Cascade verified', label, action, strategy, diag[0][:2])
+    execute('DROP TABLE ChildProbe')
+    execute('DROP TABLE ParentProbe')
+
+
 def check_reader_upgrade(api, reader, writer, journal, mode, note, label):
     """Retry a blocked read-to-write upgrade in a fresh transaction."""
     def execute(sql):
@@ -903,6 +961,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                     check_writer_retry(api, h, peer, mode, note, label)
                     check_commit_reader(api, h, peer, journal, mode, note, label)
                     check_reader_upgrade(api, peer, h, journal, mode, note, label)
+                    check_cascade(api, peer, h, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -979,19 +1038,19 @@ if __name__ == '__main__':
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
-                  'Commit verified': set(), 'Upgrade verified': set()}
+                  'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite READER UPGRADE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CASCADE RECOVERY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('PASS READER UPGRADE 9 x 336 + 2 x 168')
+            note('PASS CASCADE RECOVERY 10 x 336 + 2 x 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
