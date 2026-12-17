@@ -1805,3 +1805,9 @@ alias is a BIGINT pseudo-column. Views, missing tables and tables without
 a usable identifier yield an empty result. Virtual and attached tables
 are outside this lookup. Older SQLite builds retain the legacy path.
 See [SQLSpecialColumns](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlspecialcolumns-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T022722Z (3704277) passed 568 checks,
+including 160 best identifier checks. The installed DLL hash matched.
+This run checked metadata only. The follow-up test builds explicit SQL
+predicates from the returned fields and checks UPDATE and DELETE against
+synthetic rows with overlapping keys, NULLs and 64-bit rowids.

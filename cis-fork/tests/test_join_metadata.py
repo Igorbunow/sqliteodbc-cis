@@ -320,6 +320,40 @@ def checks(api, h, mode, note, longnames=False):
                 wanted = [(name, '2' if name in ('ROWID', '_ROWID_') else '1') for name in expected]
                 require(rows == wanted, f'Best {table}/{nullable}: {rows} expected {wanted}')
                 note('PASS best', table, nullable, rows, mode)
+            # Use only names validated against this fixture's expected metadata.
+            fixtures = {
+                'BestPacked': ('a,b', '(1,2,1),(1,3,2),(4,2,3)'),
+                'BestUnique': ('a,b', '(1,2,1),(1,3,2),(4,2,3)'),
+                'BestMixed': ('rowid,a,b', '(4294967297,1,NULL,1),(1,1,NULL,2),(2,1,NULL,3)'),
+                'BestShadow': ('rowid,_rowid_,v', '(4294967297,7,1,1),(1,7,1,2),(2,7,1,3)'),
+            }
+            if table in fixtures:
+                cols, records = fixtures[table]
+                if not nullable:
+                    with api.handle(3, h) as st:
+                        api.exec(st, f'ALTER TABLE {table} ADD COLUMN marker INTEGER', mode)
+                with api.handle(3, h) as st:
+                    api.exec(st, f'INSERT INTO {table}({cols},marker) VALUES {records}', mode)
+                names = [name for name, _ in rows]
+                predicates = []
+                with api.handle(3, h) as st:
+                    api.exec(st, f"SELECT {','.join(names)} FROM {table} WHERE marker=1", mode)
+                    api.ok(api.fetch(st), 3, st, 'Fetch target row')
+                    for col, name in enumerate(names, 1):
+                        buf, size = C.create_string_buffer(64), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Read key')
+                        require(size.value > 0, f'Missing key {name}')
+                        predicates.append(f'{name}={int(buf.value)}')
+                where = ' AND '.join(predicates)
+                for statement, markers in ((f'UPDATE {table} SET marker=9', b'2,3,9'),
+                                           (f'DELETE FROM {table}', b'2,3')):
+                    with api.handle(3, h) as st:
+                        api.exec(st, f'{statement} WHERE {where}', mode)
+                    api.value(h, f'SELECT group_concat(marker) FROM '
+                              f'(SELECT marker FROM {table} ORDER BY marker)', markers, mode=mode)
+                note('PASS edit', table, nullable, where, mode)
+                with api.handle(3, h) as st:
+                    api.exec(st, f'DELETE FROM {table}', mode)
         if sqls:
             with api.handle(3, h) as st:
                 api.exec(st, 'DROP VIEW BestView' if not definition else f'DROP TABLE {table}', mode)
