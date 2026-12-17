@@ -1883,3 +1883,8 @@ passed all eight writer exit cases in DELETE and WAL. Independent
 inspection of the eight recovered databases confirmed integrity,
 committed 4 MiB BLOBs, rollback of pending changes and subsequent
 writes. The installed DLL hash matched the manifest.
+
+Windows x64 acceptance 20261217T031450Z (353b3c2, tests fc1ba75)
+passed all 20 writer exit cases. Four active WAL readers retained
+their initial snapshots. Independent checks confirmed integrity and
+expected rows in all 20 databases. The DLL hash matched the manifest.

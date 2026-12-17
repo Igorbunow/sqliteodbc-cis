@@ -20,7 +20,7 @@ def connection(api, env, name, journal, mode):
     return api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text)
 
 
-def writer(name, journal, mode, commit, path):
+def writer(name, journal, mode, phase, path):
     with path.open('x', encoding='utf8', buffering=1) as log:
         try:
             api = ODBC()
@@ -35,9 +35,17 @@ def writer(name, journal, mode, commit, path):
                         with api.handle(3, h) as st:
                             api.exec(st, sql, mode)
                     api.value(h, 'SELECT sum(v) FROM Recovery', b'5', mode=mode)
-                    if commit:
+                    if phase != "pending":
                         api.ok(api.endtran(2, h, 0), 2, h, 'Commit')
-                    print('EXIT', journal, mode, 'committed' if commit else 'pending', file=log, flush=True)
+                    if phase == 'mixed':
+                        # Spill dirty pages from a second, uncommitted transaction.
+                        for sql in ('DELETE FROM Recovery WHERE id=1',
+                                    f'UPDATE Recovery SET v=9,payload=randomblob({SIZE}) WHERE id=2',
+                                    'INSERT INTO Recovery VALUES(4,8,NULL)'):
+                            with api.handle(3, h) as st:
+                                api.exec(st, sql, mode)
+                        api.value(h, 'SELECT sum(v) FROM Recovery', b'17', mode=mode)
+                    print('EXIT', journal, mode, phase, file=log, flush=True)
                     # Only this spawned test writer skips ODBC and Python cleanup.
                     os._exit(WRITER_EXIT)
         except Exception:
@@ -45,9 +53,9 @@ def writer(name, journal, mode, commit, path):
             raise
 
 
-def run_writer(folder, db, name, label, journal, mode, commit, note):
+def run_writer(folder, db, name, label, journal, mode, phase, note):
     path = folder / (label + '.log')
-    child = mp.get_context('spawn').Process(target=writer, args=(name, journal, mode, commit, path))
+    child = mp.get_context('spawn').Process(target=writer, args=(name, journal, mode, phase, path))
     child.start()
     child.join(60)
     if child.is_alive():
@@ -58,13 +66,13 @@ def run_writer(folder, db, name, label, journal, mode, commit, note):
     sidecar = Path(str(db) + ('-wal' if journal == 'WAL' else '-journal'))
     size = sidecar.stat().st_size if sidecar.exists() else 0
     note('Writer exit', label, 'journal bytes', size)
-    if journal == 'WAL' or not commit:
+    if journal == 'WAL' or phase != "committed":
         require(size > 0, f'{label}: missing recovery journal')
 
 
-def scenario(folder, dll, journal, mode, commit, note, reader):
+def scenario(folder, dll, journal, mode, phase, note, reader):
     import winreg as reg
-    label = f"{reader}-{journal}-{mode}-{'committed' if commit else 'pending'}"
+    label = f"{reader}-{journal}-{mode}-{phase}"
     db = folder / (label + '.db')
     with closing(sqlite3.connect(db)) as seed:
         seed.execute('CREATE TABLE Recovery(id INTEGER PRIMARY KEY, v INT, payload BLOB)')
@@ -72,7 +80,7 @@ def scenario(folder, dll, journal, mode, commit, note, reader):
         seed.commit()
     with user_dsn(reg, db, dll, 1, 1, 1) as name:
         def launch():
-            run_writer(folder, db, name, label, journal, mode, commit, note)
+            run_writer(folder, db, name, label, journal, mode, phase, note)
 
         if reader == 'reopen':
             launch()
@@ -94,14 +102,17 @@ def scenario(folder, dll, journal, mode, commit, note, reader):
                     finally:
                         api.ok(api.endtran(2, h, 1), 2, h, 'Release snapshot')
                         api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
-                api.value(h, query, b'5' if commit else b'1', mode=mode)
+                api.value(h, query, b'5' if phase != "pending" else b'1', mode=mode)
                 api.value(h, 'SELECT payload FROM Recovery WHERE id=1', b'A\0B\xff', ctype=-2, mode=mode)
                 with api.handle(3, h) as st:
                     api.exec(st, "INSERT INTO Recovery VALUES(3,4,X'00')", mode)
     with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True)) as check:
         rows = check.execute('SELECT id,v,length(payload) FROM Recovery ORDER BY id').fetchall()
-        expected = [(1, 2, 4), (2, 3, SIZE)] if commit else [(1, 1, 4)]
+        expected = [(1, 2, 4), (2, 3, SIZE)] if phase != "pending" else [(1, 1, 4)]
         require(rows == expected + [(3, 4, 1)], f'{label}: {rows}')
+        if phase != 'pending':
+            blob = check.execute('SELECT payload FROM Recovery WHERE id=2').fetchone()[0]
+            require(blob == bytes(SIZE), f'{label}: committed BLOB changed')
         require(check.execute('PRAGMA integrity_check').fetchall() == [('ok',)], label)
     note('PASS recovery', label)
 
@@ -116,10 +127,10 @@ def run(folder, note):
     require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
     for journal in ('DELETE', 'WAL'):
         for mode in 'AW':
-            for commit in (False, True):
+            for phase in ("pending", "committed", "mixed"):
                 readers = ('reopen', 'idle', 'snapshot') if journal == 'WAL' else ('reopen', 'idle')
                 for reader in readers:
-                    scenario(folder, dll, journal, mode, commit, note, reader)
+                    scenario(folder, dll, journal, mode, phase, note, reader)
 
 
 if __name__ == '__main__':
