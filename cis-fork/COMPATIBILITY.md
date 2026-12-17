@@ -1765,3 +1765,14 @@ only UNIQUE constraints now return an empty key result. Applications
 that relied on inferred keys should declare a PRIMARY KEY or inspect
 unique indexes with SQLStatistics.
 See [SQLPrimaryKeys](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlprimarykeys-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T020754Z (1394374) passed 288 checks,
+including all 40 primary key cases. The installed DLL hash matched.
+
+### Alpha.170 Foreign key catalog
+
+For REFERENCES parent without a column list, SQLForeignKeys now resolves
+PKCOLUMN_NAME using the parent primary key order for both imported and
+exported keys. An explicit target, including a UNIQUE column, is kept.
+An unavailable parent or missing key ordinal still yields a null name.
+This change does not alter SQLite foreign key enforcement.

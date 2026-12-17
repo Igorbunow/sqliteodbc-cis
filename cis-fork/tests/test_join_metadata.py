@@ -198,6 +198,45 @@ def checks(api, h, mode, note, longnames=False):
         with api.handle(3, h) as st:
             api.exec(st, f'DROP TABLE {table}', mode)
 
+    foreign = getattr(dm, 'SQLForeignKeys' + mode)
+    foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
+    for parent, child, definition, columns, target, keys in (
+        ('ParentOne', 'ChildOne', 'id INTEGER PRIMARY KEY', 'x', '', ['id']),
+        ('ParentTwo', 'ChildTwo', 'a TEXT, b TEXT, PRIMARY KEY(b,a)', 'x,y', '', ['b', 'a']),
+        ('ParentNamed', 'ChildNamed', 'id INTEGER PRIMARY KEY, code TEXT UNIQUE',
+         'x', '(code)', ['code']),
+    ):
+        suffix = ' WITHOUT ROWID' if parent == 'ParentTwo' else ''
+        for sql in (f'CREATE TABLE {parent}({definition}){suffix}',
+                    f'CREATE TABLE {child}(x TEXT, y TEXT, FOREIGN KEY({columns}) '
+                    f'REFERENCES {parent}{target} ON UPDATE CASCADE ON DELETE SET NULL)'):
+            with api.handle(3, h) as st:
+                api.exec(st, sql, mode)
+        for pk, fk in ((None, child), (parent, None), (parent, child)):
+            with api.handle(3, h) as st:
+                api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
+                               -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
+                               -3 if fk else 0), 3, st, 'SQLForeignKeys')
+                rows = []
+                while True:
+                    rc = api.fetch(st)
+                    if rc == 100:
+                        break
+                    api.ok(rc, 3, st, 'Fetch foreign key')
+                    row = []
+                    for col in (3, 4, 7, 8, 9, 10, 11):
+                        buf, size = C.create_string_buffer(80), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK field')
+                        row.append(None if size.value == -1 else buf.value.decode('ascii'))
+                    rows.append(tuple(row))
+                wanted = [(parent, key, child, fieldname, str(i), '0', '2')
+                          for i, (key, fieldname) in enumerate(zip(keys, columns.split(',')), 1)]
+                require(rows == wanted, f'FK {pk}/{fk}: {rows} expected {wanted}')
+                note('PASS foreign', pk, fk, rows, mode)
+        for table in (child, parent):
+            with api.handle(3, h) as st:
+                api.exec(st, f'DROP TABLE {table}', mode)
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:

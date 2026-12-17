@@ -11175,6 +11175,37 @@ static COL fkeySpec3[] = {
     { "SYSTEM", "FOREIGNKEY", "DEFERRABILITY", SQL_SMALLINT, 5 }
 };
 
+/* A bare REFERENCES parent leaves "to" NULL. Match the zero-based
+ * foreign_key_list sequence to the one-based parent key ordinal.
+ * Missing parents have no column name to report. */
+static char *
+fk_parent_column(DBC *d, const char *table, const char *target, int pos)
+{
+    char **info = NULL, *sql, *name = NULL;
+    int nr = 0, nc = 0, i, pk, col;
+
+    if (target) return xstrdup(target);
+    if (!table) return NULL;
+    sql = sqlite3_mprintf("PRAGMA table_info(%Q)", table);
+    if (!sql) return NULL;
+    if (sqlite3_get_table(d->sqlite, sql, &info, &nr, &nc, NULL) == SQLITE_OK &&
+        nr > 0) {
+        pk = findcol(info, nc, "pk");
+        col = findcol(info, nc, "name");
+        if (pk >= 0 && col >= 0) {
+            for (i = 1; i <= nr; ++i) {
+                if (atoi(info[i * nc + pk]) == pos + 1) {
+                    name = xstrdup(info[i * nc + col]);
+                    break;
+                }
+            }
+        }
+    }
+    sqlite3_free(sql);
+    sqlite3_free_table(info);
+    return name;
+}
+
 /**
  * Internal retrieve information about primary/foreign keys.
  * @param stmt statement handle
@@ -11334,12 +11365,12 @@ nodata:
 	    s->rows[roffs + 1] = xstrdup("");
 #endif
 	    s->rows[roffs + 2] = xstrdup(ptab);
-	    s->rows[roffs + 3] = xstrdup(rowp[i * ncols + toc]);
 	    s->rows[roffs + 4] = xstrdup("");
 	    s->rows[roffs + 5] = xstrdup("");
 	    s->rows[roffs + 6] = xstrdup(fname);
 	    s->rows[roffs + 7] = xstrdup(rowp[i * ncols + fromc]);
 	    sscanf(rowp[i * ncols + seqc], "%d", &pos);
+	    s->rows[roffs + 3] = fk_parent_column(d, ptab, rowp[i * ncols + toc], pos);
 	    sprintf(buf, "%d", pos + 1);
 	    s->rows[roffs + 8] = xstrdup(buf);
 	    if (onu < 0) {
@@ -11507,12 +11538,12 @@ nodata:
 		s->rows[roffs + 1] = xstrdup("");
 #endif
 		s->rows[roffs + 2] = xstrdup(ptab);
-		s->rows[roffs + 3] = xstrdup(rowpp[k * nncols + toc]);
 		s->rows[roffs + 4] = xstrdup("");
 		s->rows[roffs + 5] = xstrdup("");
 		s->rows[roffs + 6] = xstrdup(rowp[i]);
 		s->rows[roffs + 7] = xstrdup(rowpp[k * nncols + fromc]);
 		sscanf(rowpp[k * nncols + seqc], "%d", &pos);
+		s->rows[roffs + 3] = fk_parent_column(d, ptab, rowpp[k * nncols + toc], pos);
 		sprintf(buf, "%d", pos + 1);
 		s->rows[roffs + 8] = xstrdup(buf);
 		if (onu < 0) {
