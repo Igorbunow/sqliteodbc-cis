@@ -1899,3 +1899,17 @@ Windows x64 acceptance 20261217T031844Z (353b3c2, tests 87aea36)
 passed 30 schema recovery cases. Independent checks confirmed integrity,
 expected columns, indexes and row contents. The ten mixed cases retained
 stage and SavedStage without draft changes. The DLL hash matched.
+
+Windows x64 acceptance 20261217T032104Z (353b3c2, tests 0396cf6)
+passed 30 recovery cases, 48 catalog comparisons and 12 prepared
+aggregate reuses. The DLL hash matched the manifest.
+
+### Alpha.175 Prepared result metadata after schema changes
+
+The driver reads the actual result width after SQLite steps the statement.
+With bundled SQLite, automatic recompilation refreshes metadata even for
+same-width renames and empty results. Buffered execution exposes the new
+shape at execute time. Streaming StepAPI can still expose the old shape
+until the first fetch. Legacy dynamic SQLite builds without the reprepare
+counter detect width changes only. Applications must adapt their own
+column bindings when the projection changes.

@@ -1549,6 +1549,18 @@ copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index)
     }
     return copy;
 }
+/* sqlite3_step may recompile a prepared query after a schema change.
+ * Consume the counter once per execution, including empty results. */
+static int
+result_reprepared(sqlite3_stmt *stmt)
+{
+#if defined(SQLITE_STMTSTATUS_REPREPARE) && !defined(SQLITE_DYNLOAD)
+    return sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 1) != 0;
+#else
+    return 0;
+#endif
+}
+
 
 static int
 drvgettable_row(TBLRES *t, int ncol, int rc)
@@ -1611,10 +1623,10 @@ nomem:
 	    }
 	    t->resarr[t->ndata++] = p;
 	}
-	if (t->s && t->s->guessed_types) {
+	if (t->s && (t->s->guessed_types || (t->s->isselect == 1 && t->s->ncols != ncol))) {
 	    int ncol2 = ncol;
 
-	    setupdyncols(t->s, t->stmt, &ncol2);
+            if (setupdyncols(t->s, t->stmt, &ncol2) != SQL_SUCCESS) goto nomem;
 	    t->s->guessed_types = 0;
 	    t->s->ncols = ncol;
 	}
@@ -1856,6 +1868,12 @@ retrieve:
 	    }
 	    rc = sqlite3_step(tres.stmt);
 	    if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
+                if (tres.nrow == 0) {
+                    ncol = sqlite3_column_count(tres.stmt);
+                    if (result_reprepared(tres.stmt) && s->isselect == 1) {
+                        s->guessed_types = 1;
+                    }
+                }
 		if (drvgettable_row(&tres, ncol, rc)) {
 		    rc = SQLITE_ABORT;
 		    goto tbldone;
@@ -6435,6 +6453,10 @@ s3stmt_step(STMT *s)
     if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
 	++s->s3stmt_rownum;
 	ncols = sqlite3_column_count(s->s3stmt);
+        if (s->s3stmt_rownum == 0 &&
+            (result_reprepared(s->s3stmt) || s->ncols != ncols)) {
+            d->s3stmt_needmeta = 1;
+        }
 	if (d->s3stmt_needmeta && s->s3stmt_rownum == 0 && ncols > 0) {
 	    PTRDIFF_T size;
 	    char *p;

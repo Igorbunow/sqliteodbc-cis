@@ -111,6 +111,72 @@ def check_catalog(api, h, mode, saved, note, label):
             require(names == expected, f'{label} {kind}: {names} expected {expected}')
     note('Catalog verified', label, 'saved' if saved else 'initial')
 
+def check_empty_shape(api, h, mode, note):
+    dm = C.WinDLL('odbc32.dll')
+    count = dm.SQLNumResultCols
+    count.argtypes, count.restype = [P, C.POINTER(S)], S
+    close = dm.SQLCloseCursor
+    close.argtypes, close.restype = [P], S
+
+    def execute(sql):
+        with api.handle(3, h) as ddl:
+            api.exec(ddl, sql, mode)
+
+    execute('CREATE TEMP TABLE ShapeTest(a INTEGER)')
+    with api.handle(3, h) as st:
+        query = 'SELECT * FROM ShapeTest WHERE 0'
+        api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare empty result')
+        for ddl, names in ((None, ['a']),
+                           ('ADD COLUMN b TEXT', ['a', 'b']),
+                           ('RENAME COLUMN b TO c', ['a', 'c']),
+                           ('DROP COLUMN c', ['a'])):
+            if ddl:
+                execute('ALTER TABLE ShapeTest ' + ddl)
+            api.ok(api.execute(st), 3, st, 'Execute empty result')
+            n = S()
+            api.ok(count(st, C.byref(n)), 3, st, 'Empty width')
+            require(n.value == len(names), f'{ddl}: got {n.value} columns, expected {names}')
+            for col, name in enumerate(names, 1):
+                buf = textbuf('?' * 64, mode)
+                api.ok(api.describe[mode](st, col, buf, len(buf), None, None, None, None, None),
+                       3, st, 'Describe empty result')
+                actual = buf.value if mode == 'W' else buf.value.decode('ascii')
+                require(actual == name, f'{ddl}: expected {name}, got {actual}')
+            require(api.fetch(st) == 100, 'Expected empty result')
+            api.ok(close(st), 3, st, 'Close empty cursor')
+    execute('DROP TABLE ShapeTest')
+    note('Empty shape verified', mode)
+
+
+def check_star(api, st, mode, saved, label):
+    dm = C.WinDLL('odbc32.dll')
+    count = dm.SQLNumResultCols
+    count.argtypes, count.restype = [P, C.POINTER(S)], S
+    close = dm.SQLCloseCursor
+    close.argtypes, close.restype = [P], S
+    api.ok(api.execute(st), 3, st, 'Execute SELECT *')
+    expected = [('id', b'1'), ('v', b'2' if saved else b'1'), ('payload', b'A\0B\xff')]
+    if saved:
+        expected.append(('stage', b'new'))
+    n = S()
+    api.ok(count(st, C.byref(n)), 3, st, 'Result width')
+    require(n.value == len(expected), f'{label}: got {n.value} columns, expected {len(expected)}')
+    for col, (name, _) in enumerate(expected, 1):
+        buf = textbuf('?' * 64, mode)
+        api.ok(api.describe[mode](st, col, buf, len(buf), None, None, None, None, None),
+               3, st, 'Describe SELECT *')
+        actual = buf.value if mode == 'W' else buf.value.decode('ascii')
+        require(actual == name, f'{label}: column {col} named {actual}, expected {name}')
+    api.ok(api.fetch(st), 3, st, 'Fetch SELECT *')
+    for col, (name, expected_bytes) in enumerate(expected, 1):
+        data, length = C.create_string_buffer(64), L()
+        ctype = -2 if name == 'payload' else 1
+        api.ok(api.get(st, col, ctype, data, len(data), C.byref(length)), 3, st, 'Read ' + name)
+        require(length.value == len(expected_bytes) and data.raw[:length.value] == expected_bytes,
+                f'{label}: unexpected {name} data')
+    api.ok(close(st), 3, st, 'Close SELECT *')
+
+
 
 def repeat_query(api, h, mode, query, launch, phase, note, label):
     close = C.WinDLL('odbc32.dll').SQLCloseCursor
@@ -145,10 +211,17 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
         with api.handle(1) as env:
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             with connection(api, env, name, journal, mode) as (h, _):
+                check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
                 if reader == "idle":
                     check_catalog(api, h, mode, False, note, label)
-                    repeat_query(api, h, mode, query, launch, phase, note, label)
+                    with api.handle(3, h) as star:
+                        sql = "SELECT * FROM Recovery WHERE id=1"
+                        api.ok(api.prepare[mode](star, textbuf(sql, mode), -3), 3, star, "Prepare SELECT *")
+                        check_star(api, star, mode, False, label)
+                        repeat_query(api, h, mode, query, launch, phase, note, label)
+                        check_star(api, star, mode, phase != "pending", label)
+                        note("Star verified", label)
                 elif reader == 'snapshot':
                     api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Hold WAL snapshot')
                     try:
