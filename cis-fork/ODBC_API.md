@@ -345,3 +345,11 @@ Windows x64 52215af passed ATTRIBUTES directly and through the manager.
 SQL_DIAG_RETURNCODE agreed with the API after recovery from a constraint
 error. Alpha.240 checks 38-digit magnitudes, negative scales, exponent
 limits, ARD overrides, rebinding, two-row arrays and buffer guards.
+
+### Alpha.240 Windows acceptance and alpha.241 numeric writes
+
+Windows x64 b570dd6 passed ATTRIBUTES and exact numeric reads through both
+interfaces. Alpha.241 verifies 14 TEXT rows per route, including packed
+column and row arrays, NULL, deferred input, batch snapshots and SQL_ADD.
+Readback uses SQL_C_CHAR to check the stored digits independently. Invalid
+sign, overflow and short target cases must leave no additional rows.

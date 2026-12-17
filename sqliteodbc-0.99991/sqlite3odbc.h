@@ -227,10 +227,13 @@ typedef struct {
  * Internal structure for bound parameter (SQLBindParameter).
  */
 
+#define CIS_SCALAR_BYTES (1 + 38 + 128 + 1) /* sign, digits, negative scale, NUL */
+
 typedef struct {
     int type, stype;	/**< ODBC and SQL types */
     SQLULEN coldef;
     int scale;	/**< from SQLBindParameter() */
+    SQLSMALLINT app_precision, app_scale; /**< APD SQL_C_NUMERIC fields */
     SQLLEN max;		/**< Max. size size of parameter buffer */
     SQLLEN *lenp;	/**< Actual size of parameter buffer */
     SQLLEN *lenp0;	/**< Actual size of parameter buffer, initial value */
@@ -242,7 +245,7 @@ typedef struct {
     int bound;		/**< True when SQLBindParameter() called */
     int offs, len;	/**< Offset/length for SQLParamData()/SQLPutData() */
     void *parbuf;	/**< Buffer for SQL_LEN_DATA_AT_EXEC etc. */
-    char strbuf[64];	/**< String buffer for scalar data */
+    char strbuf[CIS_SCALAR_BYTES];	/**< String buffer for scalar data */
     int s3type;		/**< SQLite3 type */
     int s3size;		/**< SQLite3 size */
     void *s3val;	/**< SQLite3 value buffer */

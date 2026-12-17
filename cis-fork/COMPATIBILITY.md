@@ -2794,3 +2794,25 @@ on magnitude overflow and 22018 for malformed text. The conversion cannot
 restore digits already lost to SQLite REAL storage. Use TEXT for exact
 decimal strings beyond SQLite integer precision. SQL_C_DEFAULT is unchanged.
 This release covers reading results only, including bound arrays.
+
+### Exact numeric writes (alpha.241)
+
+SQLBindParameter accepts SQL_C_NUMERIC input. The 19-byte value contains
+a sign (1 positive, 0 negative) and a 16-byte little-endian magnitude.
+Set SQL_DESC_PRECISION and SQL_DESC_SCALE on the APD after binding
+(defaults 38 and 0). These fields define the input representation even
+for SQLPutData. The two corresponding bytes of the structure do not
+override them. Positioned writes use the ARD instead.
+
+SQL_NUMERIC and SQL_DECIMAL targets use ColumnSize and DecimalDigits
+for output precision and scale. Conversion truncates fractional digits
+toward zero and reports 22003 for overflow. For example, magnitude 12345
+at APD scale 3 becomes 12.34 at SQL scale 2. A character target retains
+12.345 and reports 22001 if the output exceeds its declared length.
+An invalid sign reports 22018. Zero is emitted without a minus sign.
+
+The driver binds these decimal strings as SQLite text. Use TEXT affinity
+for exact storage. SQLite may convert a numeric-looking string in a NUMERIC
+or DECIMAL column to INTEGER or REAL, losing trailing zeros or precision.
+See [ODBC numeric descriptors](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/overriding-default-precision-and-scale-for-numeric-data-types?view=sql-server-ver17)
+and [numeric conversions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-numeric?view=sql-server-ver17).

@@ -3051,6 +3051,7 @@ static int
 cis_ctype_size(int type)
 {
     switch (type) {
+    case SQL_C_NUMERIC: return sizeof(SQL_NUMERIC_STRUCT);
 #ifdef SQL_C_GUID
     case SQL_C_GUID:
         return sizeof(SQLGUID);
@@ -7791,10 +7792,73 @@ typedef union {
     DATE_STRUCT date;
     TIME_STRUCT time;
     TIMESTAMP_STRUCT stamp;
+    SQL_NUMERIC_STRUCT numeric;
 #ifdef SQL_C_GUID
     SQLGUID guid;
 #endif
 } FIXED_INPUT;
+
+/* Convert the APD/ARD magnitude without passing through a floating type.
+ * Fractional digits beyond the SQL target scale are discarded toward zero.
+ * A character target retains the application scale, including trailing zeros. */
+static SQLRETURN
+numeric_input(STMT *s, SQL_NUMERIC_STRUCT *value, int precision, int scale,
+              int target, SQLULEN size, int sqlscale, char *out)
+{
+    char reversed[38], *q = out;
+    int i, n = 0, shift = 0, nonzero = 0;
+    int exact = target == SQL_DECIMAL || target == SQL_NUMERIC;
+    SQLCHAR bytes[SQL_MAX_NUMERIC_LEN];
+
+    if (precision < 1 || precision > 38 || scale < -128 || scale > 127 ||
+        (exact && (size > 38 || sqlscale < -128 || sqlscale > 127))) {
+        setstat(s, -1, "invalid numeric precision or scale", "HY104");
+        return SQL_ERROR;
+    }
+    if (value->sign > 1) {
+        setstat(s, -1, "invalid numeric sign", "22018");
+        return SQL_ERROR;
+    }
+    memcpy(bytes, value->val, sizeof(bytes));
+    for (;;) {
+        int carry = 0, more = 0;
+        for (i = SQL_MAX_NUMERIC_LEN - 1; i >= 0; --i) {
+            carry = carry * 256 + bytes[i];
+            bytes[i] = (SQLCHAR)(carry / 10);
+            more |= bytes[i];
+            carry %= 10;
+        }
+        if (n == precision) goto range;
+        reversed[n++] = (char)('0' + carry);
+        nonzero |= carry;
+        if (!more) break;
+    }
+    if (exact) {
+        shift = sqlscale - scale;
+        scale = sqlscale;
+        if (nonzero && n + shift > (size ? (int)size : 38)) goto range;
+        if (n + shift <= 0) nonzero = 0;
+    }
+    if (!nonzero) {
+        n = 1;
+        reversed[0] = '0';
+        shift = 0;
+        if (scale < 0) scale = 0;
+    } else if (!value->sign) {
+        *q++ = '-';
+    }
+    /* i is the power of ten in the target unscaled integer. */
+    for (i = max(n + shift - 1, scale); i >= min(0, scale); --i) {
+        int index = i - shift;
+        if (i == scale - 1) *q++ = '.';
+        *q++ = index < 0 || index >= n ? '0' : reversed[index];
+    }
+    *q = 0;
+    return SQL_SUCCESS;
+range:
+    setstat(s, -1, "numeric parameter out of range", "22003");
+    return SQL_ERROR;
+}
 
 #ifdef SQL_C_GUID
 /* Decode text fields into native integers. The last eight bytes retain
@@ -8143,6 +8207,38 @@ setupparam(STMT *s, char *sql, int pnum)
     }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
+    case SQL_C_NUMERIC:
+        if (numeric_input(s, &aligned.numeric, p->app_precision, p->app_scale,
+                          p->stype, p->coldef, p->scale, p->strbuf) != SQL_SUCCESS)
+            return SQL_ERROR;
+        p->s3type = SQLITE_TEXT;
+        p->s3val = p->strbuf;
+        p->s3size = (int)strlen(p->strbuf);
+        switch (p->stype) {
+        case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
+#ifdef SQL_WCHAR
+        case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
+#endif
+            if (p->coldef && (SQLULEN)p->s3size > p->coldef) {
+                setstat(s, -1, "numeric text too long", "22001");
+                return SQL_ERROR;
+            }
+            break;
+        case SQL_NUMERIC: case SQL_DECIMAL:
+        case SQL_TINYINT: case SQL_SMALLINT: case SQL_INTEGER:
+#ifdef SQL_BIGINT
+        case SQL_BIGINT:
+#endif
+#ifdef SQL_BIT
+        case SQL_BIT:
+#endif
+        case SQL_FLOAT: case SQL_REAL: case SQL_DOUBLE:
+            break;
+        default:
+            setstat(s, -1, "unsupported numeric parameter conversion", "07006");
+            return SQL_ERROR;
+        }
+        break;
 #ifdef SQL_C_GUID
     case SQL_C_GUID:
         switch (p->stype) {
@@ -8595,6 +8691,8 @@ outofmem:
     p->stype = ptype;
     p->coldef = coldef;
     p->scale = scale;
+    p->app_precision = buftype == SQL_C_NUMERIC ? 38 : 0;
+    p->app_scale = 0;
     p->max = buflen;
     p->lenp = p->lenp0 = len;
     p->indp = len;
@@ -9356,6 +9454,10 @@ desc_read(CISDESC *d, int i)
         } else {
             r.pending_datetime = 0;
             r.type = p->type;
+            if (p->type == SQL_C_NUMERIC) {
+                r.prec = p->app_precision;
+                r.scale = p->app_scale;
+            }
             r.data = p->param0;
             r.bytes = p->max;
             r.ind = p->indp;
@@ -9442,7 +9544,11 @@ desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
             rc = drvbindparam(&tmp, i+1, SQL_PARAM_INPUT, r->type,
                 p && p->stype ? p->stype : SQL_VARCHAR, p ? p->coldef : 0,
                 p ? p->scale : 0, r->data, r->bytes, r->octets);
-            if (rc == SQL_SUCCESS) tmp.bindparms[i].indp = r->ind;
+            if (rc == SQL_SUCCESS) {
+                tmp.bindparms[i].indp = r->ind;
+                tmp.bindparms[i].app_precision = r->prec;
+                tmp.bindparms[i].app_scale = r->scale;
+            }
         } else {
             rc = drvbindcol(&tmp, i+1, r->type, r->data, r->bytes, NULL);
             if (rc == SQL_SUCCESS) {
@@ -14721,7 +14827,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     SQLLEN width = cis_bound_width(b, type);
     int fixed = cis_ctype_size(type);
     FIXED_INPUT aligned;
-    char strbuf[128], *cp;
+    char strbuf[CIS_SCALAR_BYTES], *cp;
     int rc;
 #if defined(WCHARSUPPORT) || defined(_WIN32) || defined(_WIN64)
     int bytes;
@@ -14819,6 +14925,11 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     }
 #endif
     switch (type) {
+    case SQL_C_NUMERIC:
+        if (numeric_input(s, &aligned.numeric, b->precision, b->scale,
+                          SQL_VARCHAR, 0, 0, strbuf) != SQL_SUCCESS) return SQL_ERROR;
+        rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
+        break;
 #ifdef SQL_C_GUID
     case SQL_C_GUID:
         format_guid(strbuf, &aligned.guid);

@@ -102,6 +102,7 @@ typedef struct {int type,nosign;} COL;
 typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale;} BINDCOL;
 typedef struct {
     int type,stype,coldef,scale,max,offs,len,bound,need;
+    SQLSMALLINT app_precision,app_scale;
     SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;
 } BINDPARM;
@@ -168,6 +169,9 @@ int main(void) {
     assert(cis_bound_width(&bindings[0],cis_result_ctype(&s,0,bindings[0].type))==4);
     assert(drvbindcol(&s,1,SQL_C_DEFAULT,NULL,0,NULL)==SQL_SUCCESS);
     assert(bindings[0].type==SQL_UNKNOWN_TYPE);
+    assert(drvbindparam(&s,1,1,SQL_C_NUMERIC,SQL_DECIMAL,18,3,&exact,0,n)==SQL_SUCCESS);
+    assert(s.bindparms[0].max==19 && s.bindparms[0].app_precision==38);
+    assert(s.bindparms[0].app_scale==0 && s.bindparms[0].scale==3);
     assert(drvbindparam(&s,1,1,SQL_C_DEFAULT,SQL_BIGINT,19,0,v,0,n)==SQL_SUCCESS);
     assert(s.bindparms[0].type==SQL_C_SBIGINT && s.bindparms[0].max==8);
     assert(drvbindparam(&s,2,1,SQL_C_DEFAULT,SQL_FLOAT,15,0,v,0,n)==SQL_SUCCESS);
