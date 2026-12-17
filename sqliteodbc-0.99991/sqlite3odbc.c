@@ -20353,11 +20353,12 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
     s->rows[offs + 4] = quote[1];
     s->rows[offs + 5] = crpar;
     s->rows[offs + 6] = stringify(SQL_NULLABLE);
-    s->rows[offs + 7] = stringify(SQL_FALSE);
+    s->rows[offs + 7] = desc_character(type) ? stringify(SQL_TRUE) : stringify(SQL_FALSE);
     s->rows[offs + 8] = stringify(SQL_SEARCHABLE);
     s->rows[offs + 9] = sign;
     s->rows[offs + 10] = stringify(SQL_FALSE);
-    s->rows[offs + 11] = stringify(SQL_FALSE);
+    /* Rowid generation depends on the column declaration, not the type. */
+    s->rows[offs + 11] = desc_radix(type) ? stringify(SQL_FALSE) : NULL;
     s->rows[offs + 12] = typename;
     switch (type) {
     case SQL_DATE:

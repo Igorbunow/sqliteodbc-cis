@@ -1673,3 +1673,15 @@ does not limit SQLite storage. Filtered results include the same aliases
 as SQL_ALL_TYPES, including text/longvarchar, wtext/longwvarchar and
 double/numeric. Explicit legacy and modern datetime requests remain
 available. No declared-column mapping or storage behavior changes.
+
+Windows x64 acceptance 20261217T012202Z (ceb88fc) passed both A and W.
+Each catalog had 23 rows and 20 distinct types. All filtered rows matched,
+including blob (-2). Binary literal and GUID regression checks passed.
+
+### Alpha.164 Type attributes
+
+SQLGetTypeInfo CASE_SENSITIVE follows character descriptors and default
+SQLite binary comparisons. An explicit COLLATE NOCASE still overrides
+comparison behavior. AUTO_UNIQUE_VALUE is false for ordinary numeric
+types and NULL where inapplicable. Rowid generation is column-specific.
+This changes catalog reporting only. See [SQLGetTypeInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgettypeinfo-function?view=sql-server-ver17).

@@ -156,6 +156,29 @@ def checks(api, h, mode, note):
     api.value(h, 'SELECT ' + binary[0][3].decode() + '410042' + binary[0][4].decode(),
               bytes((65, 0, 66)), -2, mode=mode)
     note('PASS TYPE CATALOG', mode, len(full), 'rows', len(set(codes)), 'types')
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TEMP TABLE case_probe(t VARCHAR(12), i INTEGER, b BLOB)', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, "INSERT INTO case_probe VALUES('Alpha',1,X'410042')", mode)
+    api.value(h, "SELECT count(*) FROM case_probe WHERE t='alpha'", b'0', mode=mode)
+    api.value(h, "SELECT count(*) FROM case_probe WHERE t='alpha' COLLATE NOCASE", b'1', mode=mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'SELECT t,i,b FROM case_probe', mode)
+        for col, expected_flag in enumerate((1, 0, 0), 1):
+            flag, size = L(0), S()
+            api.ok(api.colattr[mode](st, col, 12, None, 0, C.byref(size), C.byref(flag)),
+                   3, st, 'Column case sensitivity')
+            require(flag.value == expected_flag, f'Column {col} sensitivity {flag.value}')
+    mismatches = []
+    for row in full:
+        code = int(row[1])
+        character = code in (1, 12, -1, -8, -9, -10)
+        numeric = code in (-6, -5, 4, 5, 6, 8)
+        expected_flags = (b'1' if character else b'0', b'0' if numeric else None)
+        if (row[7], row[11]) != expected_flags:
+            mismatches.append((row[0], row[7], row[11]))
+    require(not mismatches, f'CASE_SENSITIVE / AUTO_UNIQUE_VALUE mismatch {mismatches}')
+    note('PASS TYPE FLAGS', mode, len(full))
 
 
 def run(folder, note):
