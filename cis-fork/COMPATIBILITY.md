@@ -2841,3 +2841,17 @@ A signed BIGINT target still rejects values above 9223372036854775807
 with 22003. Approximate targets can round large integers. For exact
 storage use a TEXT column, as SQLite NUMERIC affinity can convert text
 to REAL. Positioned writes are unchanged.
+
+### Character input to exact decimal parameters (alpha.244)
+
+SQL_C_CHAR and SQL_C_WCHAR parameters targeting SQL_DECIMAL or SQL_NUMERIC
+must represent a complete decimal literal, optionally signed and with an
+exponent. The driver applies the requested scale and precision (38 when
+ColumnSize is zero) without a floating-point intermediate. It binds
+normalized decimal text. SQLite column affinity still applies.
+
+Malformed literals return 22018. Loss of whole or nonzero fractional digits
+returns 22001. Redundant trailing zeros are allowed. For example, DECIMAL(5,2)
+accepts 1.2300 as 1.23 and rejects 1.231. Applications storing arbitrary
+strings should bind a character SQL target. See the
+[ODBC character conversion table](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17).

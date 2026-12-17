@@ -7966,6 +7966,7 @@ format_guid(char *out, const SQLGUID *value)
 }
 #endif
 
+static SQLRETURN convert_number(STMT *, const char *, int, int, void *, SQLLEN *, int, int, int);
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
 /* Packed application records can place a float at an unaligned address. */
@@ -8588,6 +8589,34 @@ setupparam(STMT *s, char *sql, int pnum)
 	setstat(s, -1, "unsupported parameter type",
 		(*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
+    }
+    if ((p->stype == SQL_NUMERIC || p->stype == SQL_DECIMAL) &&
+        (type == SQL_C_CHAR
+#ifdef WCHARSUPPORT
+         || type == SQL_C_WCHAR
+#endif
+        )) {
+        SQL_NUMERIC_STRUCT value;
+        SQLLEN bytes;
+        int precision;
+
+        if (p->coldef > 38) {
+            setstat(s, -1, "invalid numeric precision", "HY104");
+            return SQL_ERROR;
+        }
+        precision = p->coldef ? (int)p->coldef : 38;
+
+        /* Validate the full literal before SQLite affinity can coerce it.
+         * Character input may discard redundant zeros, never nonzero digits. */
+        if (convert_number(s, p->s3val, p->s3size, SQL_C_NUMERIC, &value,
+                           &bytes, 1, precision, p->scale) != SQL_SUCCESS)
+            return SQL_ERROR;
+        if (numeric_input(s, &value, precision, p->scale, p->stype,
+                          p->coldef, p->scale, p->strbuf) != SQL_SUCCESS)
+            return SQL_ERROR;
+        p->s3val = p->strbuf;
+        p->s3size = (int)strlen(p->strbuf);
+        return SQL_SUCCESS;
     }
     if (p->s3type == SQLITE_INTEGER && integer_text_target(p->stype)) {
         sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
@@ -19921,6 +19950,10 @@ convert_number(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
                 out.val[i] = (SQLCHAR)(carry & 255);
                 carry >>= 8;
             }
+        }
+        if (parameter && fraction) {
+            setstat(s, -1, "fractional digits would be lost", "22001");
+            return SQL_ERROR;
         }
         out.precision = (SQLCHAR)precision;
         out.scale = (SQLSCHAR)scale;

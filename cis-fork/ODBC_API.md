@@ -369,3 +369,10 @@ Alpha.243 checks 42 rows per route, including all eight signed and
 unsigned input widths, decimal scales, character lengths and rejection
 of whole-digit overflow. Separate expressions check the SQLite type
 and rounding of UINT64_MAX for REAL, FLOAT and DOUBLE parameters.
+
+### Alpha.243 Windows acceptance and alpha.244 decimal literals
+
+Windows x64 ea60837 passed ATTRIBUTES with 42 numeric rows per route.
+Alpha.244 checks 55 rows per route including ANSI and UTF-16 decimal
+literals, chunked SQLPutData, SQL_C_DEFAULT arrays and NULL. Invalid
+literals and lossy conversions must add no rows.

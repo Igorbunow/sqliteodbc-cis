@@ -114,6 +114,45 @@ def exercise(lib, driver, version, log):
             ok(bind, st, 1, 1, 1, -6, 3, 0, text_input, 6, lengths)
             reject("22001")
             lengths[0] = 0
+            # Bind decimal literals as ANSI and UTF-16, using byte lengths.
+            for ctype, encoding, target in ((1, 'ascii', 3), (-8, 'utf-16le', 2)):
+                for literal, precision, scale, result in (
+                        ('12x', 5, 2, '22018'), ('12\0x', 5, 2, '22018'),
+                        ('', 5, 2, '22018'), ('1e+', 5, 2, '22018'),
+                        ('1234', 5, 2, '22001'), ('1.201', 5, 2, '22001'),
+                        ('12345', 3, -2, '22001'), ('1e999999', 38, 0, '22001'),
+                        ('  +001.2300e1 ', 5, 2, '12.30'), ('-.0', 3, 2, '0.00'),
+                        ('-12300', 3, -2, '-12300'), ('9'*38, 38, 0, '9'*38)):
+                    payload = literal.encode(encoding)
+                    text_input = C.create_string_buffer(payload + bytes(2))
+                    lengths[0] = len(payload)
+                    ok(bind, st, 1, 1, ctype, target, precision, scale,
+                       text_input, len(text_input), lengths)
+                    if result in ('22018', '22001'):
+                        reject(result)
+                    else:
+                        ok(repeat, st)
+                        expected.append(result)
+                lengths[0] = -2
+                token = P()
+                ok(bind, st, 1, 1, ctype, target, 8, 3, text_input, len(text_input), lengths)
+                require(repeat(st) == 99, 'Deferred decimal text')
+                require(request(st, C.byref(token)) == 99, 'Deferred decimal token')
+                for part in ('-12.', '34e', '-1'):
+                    chunk = part.encode(encoding)
+                    ok(put, st, C.create_string_buffer(chunk), len(chunk))
+                ok(request, st, C.byref(token))
+                expected.append('-1.234')
+            lengths[0] = 0
+            # SQL_C_DEFAULT maps to character input for SQL_DECIMAL.
+            literals = C.create_string_buffer(b'1.2\0xxxx-34e-1\0xignored\0')
+            lengths[:3] = [-3, -3, -1]
+            ok(setting, st, 22, 3, 0)
+            ok(bind, st, 1, 1, 99, 3, 5, 2, literals, 8, lengths)
+            ok(repeat, st)
+            expected.extend(['1.20', '-3.40', None])
+            ok(setting, st, 22, 1, 0)
+            lengths[0] = 0
             # Check both ends after truncation, including BIGINT beyond 2**53.
             for target, bits, size in ((-6, 8, 3), (5, 16, 5), (4, 32, 10), (-5, 64, 19)):
                 limit = 1 << (bits - 1)
