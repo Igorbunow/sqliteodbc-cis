@@ -7851,7 +7851,7 @@ numeric_input(STMT *s, SQL_NUMERIC_STRUCT *value, int precision, int scale,
     for (i = max(n + shift - 1, scale); i >= min(0, scale); --i) {
         int index = i - shift;
         if (i == scale - 1) *q++ = '.';
-        *q++ = index < 0 || index >= n ? '0' : reversed[index];
+        *q++ = i < 0 || index < 0 || index >= n ? '0' : reversed[index];
     }
     *q = 0;
     return SQL_SUCCESS;
