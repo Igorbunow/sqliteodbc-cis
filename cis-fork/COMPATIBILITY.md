@@ -2110,3 +2110,13 @@ Windows x64 acceptance 20261217T094535Z (0e7ba9d, tests d3dc6e1)
 passed 42 recovery scenarios, 17010 metadata rows and 672 key text
 checks. ANSI CP1251 and Unicode each passed 168 bound and 168
 SQLGetData checks including byte lengths and terminators.
+
+Windows x64 acceptance 20261217T095018Z (0e7ba9d, tests 48e1628) passed
+42 recovery scenarios, 17010 metadata rows and 756 long key checks.
+
+### Alpha.180 — key name column sizes
+
+SQLPrimaryKeys and SQLForeignKeys retain their default PK_NAME and FK_NAME
+widths as minima. Longer names expand the statement's metadata using the
+maximum UTF-8 byte count as a conservative bound. SQLDescribeCol and
+SQLColAttribute(SQL_DESC_LENGTH) are checked before fetching each long name.

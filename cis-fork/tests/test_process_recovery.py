@@ -877,6 +877,12 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                         rc = foreign(st, None, 0, None, 0, argument(parent), -3,
                                      None, 0, None, 0, argument(child), -3)
                     api.ok(rc, 3, st, detail)
+                    width, length = C.c_size_t(), L()
+                    api.ok(api.describe[mode](st, col, None, 0, None, None, C.byref(width), None, None), 3, st, detail)
+                    api.ok(api.colattr[mode](st, col, 1003, None, 0, None, C.byref(length)), 3, st, detail)
+                    require(width.value >= len(name) and length.value == width.value,
+                            f"{detail} width={width.value} length={length.value} need={len(name)}")
+                    note("Width verified", label, source, kind + "-" + method)
                     if method != 'chunks':
                         api.ok(api.bind(st, col, ctype, buf, capacity, C.byref(size)), 3, st, detail)
                     else:
@@ -1497,7 +1503,7 @@ if __name__ == '__main__':
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
-                  'Key DDL verified': set(), 'Key text verified': set(), 'Long key verified': set()}
+                  'Key DDL verified': set(), 'Key text verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1507,7 +1513,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite LONG KEYS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite KEY WIDTH', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1525,12 +1531,12 @@ if __name__ == '__main__':
                     target = 1176
                 if name == "Key text verified":
                     target = 672
-                if name == "Long key verified":
+                if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS LONG KEYS 756')
+            note('PASS KEY WIDTH 756')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

@@ -10507,6 +10507,38 @@ static COL pkeySpec3[] = {
 
 static char *declared_pk_name(DBC *d, const char *table);
 
+/* Keep shared catalog templates immutable. UTF-8 byte counts provide a
+ * conservative capacity for both narrow and wide identifier buffers. */
+static SQLRETURN
+key_name_widths(STMT *s, int first, int last)
+{
+    int col, row;
+    COL *copy = NULL;
+
+    for (col = first; col <= last; ++col) {
+        size_t width = s->cols[col].size;
+        for (row = 1; row <= s->nrows; ++row) {
+            const char *name = s->rows[(size_t) row * s->ncols + col];
+            size_t len = name ? strlen(name) : 0;
+            if (len > width) width = len;
+        }
+        if (width == (size_t) s->cols[col].size) continue;
+        if (!copy) {
+            copy = xmalloc(s->ncols * sizeof(*copy));
+            if (!copy) {
+                freeresult(s, 0);
+                return nomem(s);
+            }
+            memcpy(copy, s->cols, s->ncols * sizeof(*copy));
+            freedyncols(s);
+            s->dyncols = s->cols = copy;
+            s->dcols = s->ncols;
+        }
+        copy[col].size = (int) width;
+    }
+    return SQL_SUCCESS;
+}
+
 /**
  * Internal retrieve information about indexed columns.
  * @param stmt statement handle
@@ -10634,7 +10666,7 @@ drvprimarykeys(SQLHSTMT stmt,
 	xfree(pkname);
     }
     sqlite3_free_table(rowp);
-    return SQL_SUCCESS;
+    return key_name_widths(s, 5, 5);
 }
 
 #ifndef WINTERFACE
@@ -11949,7 +11981,7 @@ nodata:
 	sqlite3_free_table(rowp);
     }
     xfree(pkname);
-    return SQL_SUCCESS;
+    return key_name_widths(s, 11, 12);
 }
 
 #ifndef WINTERFACE
