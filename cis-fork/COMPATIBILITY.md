@@ -1871,3 +1871,9 @@ Windows x64 acceptance 20261217T025836Z (353b3c2, tests 070428b)
 passed 2672 checks, 1336 each in DELETE and WAL. All 32 stale WAL
 snapshot writes reported HY000/SQLITE_BUSY and recovered after a fresh
 transaction. The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T030337Z (353b3c2, tests 6dcd39b)
+passed 2736 checks in DELETE and WAL, including 16 independent SQLite
+reads, integrity checks and ODBC reopens. The installed DLL hash matched.
+The separate process recovery test uses disposable databases and FULL
+synchronization. It checks abrupt application exit, not power failure.

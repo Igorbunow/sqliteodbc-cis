@@ -1,0 +1,115 @@
+"""Check recovery after abrupt writer exit on disposable Windows databases."""
+from contextlib import closing
+from datetime import datetime, timezone
+from hashlib import sha256
+import multiprocessing as mp
+import os
+from pathlib import Path
+import sqlite3
+import traceback
+
+from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, require, user_dsn
+
+ROOT = Path(__file__).resolve().parent
+WRITER_EXIT = 73
+SIZE = 4194304
+
+
+def connection(api, env, name, journal, mode):
+    text = f'DSN={name};JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
+    return api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text)
+
+
+def writer(name, journal, mode, commit, path):
+    with path.open('x', encoding='utf8', buffering=1) as log:
+        try:
+            api = ODBC()
+            with api.handle(1) as env:
+                api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
+                with connection(api, env, name, journal, mode) as (h, _):
+                    api.value(h, 'PRAGMA journal_mode', journal.lower().encode(), mode=mode)
+                    api.value(h, 'PRAGMA synchronous', b'2', mode=mode)
+                    api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual mode')
+                    for sql in ('UPDATE Recovery SET v=2 WHERE id=1',
+                                f'INSERT INTO Recovery VALUES(2,3,zeroblob({SIZE}))'):
+                        with api.handle(3, h) as st:
+                            api.exec(st, sql, mode)
+                    api.value(h, 'SELECT sum(v) FROM Recovery', b'5', mode=mode)
+                    if commit:
+                        api.ok(api.endtran(2, h, 0), 2, h, 'Commit')
+                    print('EXIT', journal, mode, 'committed' if commit else 'pending', file=log, flush=True)
+                    # Only this spawned test writer skips ODBC and Python cleanup.
+                    os._exit(WRITER_EXIT)
+        except Exception:
+            traceback.print_exc(file=log)
+            raise
+
+
+def scenario(folder, dll, journal, mode, commit, note):
+    import winreg as reg
+    label = f"{journal}-{mode}-{'committed' if commit else 'pending'}"
+    db = folder / (label + '.db')
+    with closing(sqlite3.connect(db)) as seed:
+        seed.execute('CREATE TABLE Recovery(id INTEGER PRIMARY KEY, v INT, payload BLOB)')
+        seed.execute("INSERT INTO Recovery VALUES(1,1,X'410042FF')")
+        seed.commit()
+    with user_dsn(reg, db, dll, 1, 1, 1) as name:
+        path = folder / (label + '.log')
+        child = mp.get_context('spawn').Process(target=writer, args=(name, journal, mode, commit, path))
+        child.start()
+        child.join(60)
+        if child.is_alive():
+            child.terminate()
+            child.join()
+            raise RuntimeError(f'{label}: test writer timed out')
+        require(child.exitcode == WRITER_EXIT, f'{label}: writer exit {child.exitcode}, see {path}')
+        sidecar = Path(str(db) + ('-wal' if journal == 'WAL' else '-journal'))
+        size = sidecar.stat().st_size if sidecar.exists() else 0
+        note('Writer exit', label, 'journal bytes', size)
+        if journal == 'WAL' or not commit:
+            require(size > 0, f'{label}: missing recovery journal')
+        api = ODBC()
+        with api.handle(1) as env:
+            api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
+            with connection(api, env, name, journal, mode) as (h, _):
+                api.value(h, 'SELECT sum(v) FROM Recovery', b'5' if commit else b'1', mode=mode)
+                api.value(h, 'SELECT payload FROM Recovery WHERE id=1', b'A\0B\xff', ctype=-2, mode=mode)
+                with api.handle(3, h) as st:
+                    api.exec(st, "INSERT INTO Recovery VALUES(3,4,X'00')", mode)
+    with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True)) as check:
+        rows = check.execute('SELECT id,v,length(payload) FROM Recovery ORDER BY id').fetchall()
+        expected = [(1, 2, 4), (2, 3, SIZE)] if commit else [(1, 1, 4)]
+        require(rows == expected + [(3, 4, 1)], f'{label}: {rows}')
+        require(check.execute('PRAGMA integrity_check').fetchall() == [('ok',)], label)
+    note('PASS recovery', label)
+
+
+def run(folder, note):
+    import winreg as reg
+    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
+        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
+    digest = sha256(dll.read_bytes()).hexdigest()
+    note('DLL SHA256', digest)
+    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    for journal in ('DELETE', 'WAL'):
+        for mode in 'AW':
+            for commit in (False, True):
+                scenario(folder, dll, journal, mode, commit, note)
+
+
+if __name__ == '__main__':
+    folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    print('Log', folder / 'session.log')
+    with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
+        def note(*args):
+            print(*args, flush=True)
+            print(*args, file=log)
+        try:
+            run(folder, note)
+        except Exception:
+            traceback.print_exc(file=log)
+            note('FAIL PROCESS RECOVERY')
+            raise
+        note('PASS PROCESS RECOVERY')
