@@ -925,6 +925,43 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE "{child}"')
         execute(f'DROP TABLE "{parent}"')
 
+    dm = C.WinDLL('odbc32.dll')
+    set_stmt, get_stmt = dm.SQLSetStmtAttr, dm.SQLGetStmtAttr
+    set_stmt.argtypes, set_stmt.restype = [P, C.c_int, P, C.c_int], S
+    get_stmt.argtypes, get_stmt.restype = [P, C.c_int, P, C.c_int, P], S
+
+    def metadata(st, expected):
+        value = C.c_size_t()
+        api.ok(get_stmt(st, 10014, C.byref(value), C.sizeof(value), None), 3, st, 'Get metadata ID')
+        require(value.value == expected, f'{label} metadata ID {value.value} expected {expected}')
+
+    def check_pattern(handle, source, kind, mask, target, literal):
+        detail = f'{label} {source} {kind} {mask} literal={literal}'
+        with api.handle(3, handle) as st:
+            metadata(st, 0)
+            if literal:
+                api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                metadata(st, 1)
+            empty = argument('') if literal else None
+            args = (st, empty, 0, empty, 0, argument(mask), -3)
+            if kind == 'tables':
+                rc = api.tables[mode](*args, None, 0)
+            elif kind == 'columns':
+                rc = api.columns[mode](*args, argument(mask), -3)
+            else:
+                rc = privileges(*args)
+            api.ok(rc, 3, st, detail)
+            for _ in range(5 if kind == 'privileges' else 1):
+                api.ok(api.fetch(st), 3, st, detail)
+                for col in ((3, 4) if kind == 'columns' else (3,)):
+                    buf, size = C.create_string_buffer(128), L()
+                    api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                    raw = target.encode(codec)
+                    require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                            f'{detail} col={col} got={buf.raw[:16].hex()}')
+            api.ok(api.fetch(st), 3, st, detail, (100,))
+            note('Literal verified' if literal else 'Pattern verified', label, source, kind + '-' + mask)
+
     # Similar names must not leak through mixed literal/wildcard filters.
     cases = (('A_Ё', 'AxЁ', r'A\_%'), ('B%Ё', 'BxЁ', r'B\%_'),
              ('C\\Ё', 'CxЁ', r'C\\_'), ('DЁ', 'DЁЁ', 'D_'))
@@ -933,28 +970,26 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
             execute(f'CREATE TABLE "{name}"("{target}" INTEGER, "{other}" TEXT)')
         for source, handle in (('writer', writer), ('peer', peer)):
             for kind in ('tables', 'columns', 'privileges'):
-                detail = f'{label} {source} {kind} {mask}'
-                with api.handle(3, handle) as st:
-                    args = (st, None, 0, None, 0, argument(mask), -3)
-                    if kind == 'tables':
-                        rc = api.tables[mode](*args, None, 0)
-                    elif kind == 'columns':
-                        rc = api.columns[mode](*args, argument(mask), -3)
-                    else:
-                        rc = privileges(*args)
-                    api.ok(rc, 3, st, detail)
-                    for _ in range(5 if kind == 'privileges' else 1):
-                        api.ok(api.fetch(st), 3, st, detail)
-                        for col in ((3, 4) if kind == 'columns' else (3,)):
-                            buf, size = C.create_string_buffer(128), L()
-                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
-                            raw = target.encode(codec)
-                            require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
-                                    f'{detail} col={col} got={buf.raw[:16].hex()}')
-                    api.ok(api.fetch(st), 3, st, detail, (100,))
-                    note('Pattern verified', label, source, kind + '-' + mask)
+                check_pattern(handle, source, kind, mask, target, False)
+                check_pattern(handle, source, kind, target + '  ', target, True)
+                check_pattern(handle, source, kind, f'  "{target}"  ', target, True)
         for name in (target, other):
             execute(f'DROP TABLE "{name}"')
+    api.ok(api.setattr(writer, 10014, P(1), 0), 2, writer, 'Set connection metadata ID')
+    try:
+        value = C.c_uint()
+        api.ok(api.getattr(writer, 10014, C.byref(value), 4, None), 2, writer, 'Get connection metadata ID')
+        require(value.value == 1, label)
+        with api.handle(3, writer) as st:
+            metadata(st, 1)
+            api.ok(set_stmt(st, 10014, P(0), 0), 3, st, 'Override metadata ID')
+            metadata(st, 0)
+        with api.handle(3, writer) as st:
+            metadata(st, 1)
+    finally:
+        api.ok(api.setattr(writer, 10014, P(0), 0), 2, writer, 'Restore metadata ID')
+    with api.handle(3, writer) as st:
+        metadata(st, 0)
 
     identifiers(parent, child, 'Код', 'Ссылка', 'Key text verified')
     prefix = 'Общий' * 110
@@ -1608,7 +1643,7 @@ if __name__ == '__main__':
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
-                  "Pattern verified": set(),
+                  "Pattern verified": set(), "Literal verified": set(),
                   "Privileges verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
@@ -1620,10 +1655,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CATALOG PATTERNS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite METADATA ID', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Literal verified":
+                    target = 2016
                 if name == "Pattern verified":
                     target = 1008
                 if name == 'Catalog name verified':
@@ -1647,7 +1684,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CATALOG PATTERNS 1008')
+            note('PASS METADATA ID 2016')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

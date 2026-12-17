@@ -9922,6 +9922,21 @@ static COL tablePrivSpec3[] = {
 };
 
 static SQLRETURN catalog_argument(STMT *, SQLCHAR *, SQLSMALLINT, char **);
+
+static int
+missing_identifier(STMT *s, const void *cat, const void *schema, const void *name)
+{
+    if (!s->metadata_id) return 0;
+#if defined(_WIN32) || defined(_WIN64)
+    if (!cat && ((DBC *) s->dbc)->xcelqrx) goto missing;
+#endif
+    if (schema && name) return 0;
+#if defined(_WIN32) || defined(_WIN64)
+missing:
+#endif
+    setstat(s, -1, "null metadata identifier", "HY009");
+    return 1;
+}
 static SQLRETURN catalog_name_widths(STMT *);
 
 /**
@@ -9956,11 +9971,12 @@ drvtableprivileges(SQLHSTMT stmt,
     }
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
-    if (cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (!s->metadata_id && cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
 	table = NULL;
 	goto doit;
     }
-    if (schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
+    if (!s->metadata_id && schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
 	schema[0] == '%') {
 	if ((!cat || catLen == 0 || !cat[0]) &&
 	    (!table || tableLen == 0 || !table[0])) {
@@ -9972,7 +9988,7 @@ doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
-    npatt = catalog_pattern(&tname);
+    npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx) {
@@ -10307,6 +10323,21 @@ catalog_argument(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
     if (!*result) return nomem(s);
     if (bytes) memcpy(*result, table, bytes);
     (*result)[bytes] = 0;
+    if (s->metadata_id) {
+        char *p = *result, *end = p + bytes, *out = p;
+        while (end > p && end[-1] == ' ') --end;
+        *end = 0;
+        while (*p == ' ') ++p;
+        if (end - p >= 2 && *p == '"' && end[-1] == '"') {
+            ++p;
+            --end;
+            while (p < end) {
+                if (*p == '"' && p + 1 < end && p[1] == '"') ++p;
+                *out++ = *p++;
+            }
+            *out = 0;
+        }
+    }
     return SQL_SUCCESS;
 }
 
@@ -10319,7 +10350,7 @@ primary_key_rows(STMT *s, char *tname)
     int namec = -1, pkc = -1, offs;
     PTRDIFF_T size;
     char **rowp = NULL, *errp = NULL, *sql;
-    unescpat(tname);
+    if (!s->metadata_id) unescpat(tname);
     sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
                           "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
     if (!sql) {
@@ -10434,7 +10465,8 @@ drvprimarykeys(SQLHSTMT stmt,
 	return sret;
     }
     s = (STMT *) stmt;
-    if (!table || table[0] == '\0' || table[0] == '%') {
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (!table || table[0] == '\0' || (!s->metadata_id && table[0] == '%')) {
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
@@ -10733,7 +10765,8 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
 	return sret;
     }
     s = (STMT *) stmt;
-    if (!table || table[0] == '\0' || table[0] == '%') {
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (!table || table[0] == '\0' || (!s->metadata_id && table[0] == '%')) {
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
@@ -10756,7 +10789,7 @@ special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable)
     char *errp = NULL, *sql;
     char **rowp = NULL, **rowppp = NULL;
 
-    unescpat(tname);
+    if (!s->metadata_id) unescpat(tname);
     if (id != SQL_BEST_ROWID) {
 	return SQL_SUCCESS;
     }
@@ -11746,8 +11779,10 @@ drvforeignkeys(SQLHSTMT stmt,
     if (sret != SQL_SUCCESS) {
 	return sret;
     }
-    if ((!PKtable || PKtable[0] == '\0' || PKtable[0] == '%') &&
-	(!FKtable || FKtable[0] == '\0' || FKtable[0] == '%')) {
+    if (missing_identifier(s, PKcatalog, PKschema, PKtable) ||
+        missing_identifier(s, FKcatalog, FKschema, FKtable)) return SQL_ERROR;
+    if ((!PKtable || PKtable[0] == '\0' || (!s->metadata_id && PKtable[0] == '%')) &&
+	(!FKtable || FKtable[0] == '\0' || (!s->metadata_id && FKtable[0] == '%'))) {
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
@@ -13221,7 +13256,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
-	*((SQLULEN *) uval) = SQL_FALSE;
+        *uval = s->metadata_id;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
 #endif
@@ -13579,9 +13614,11 @@ invalid_cursor_option:
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
-	if (val != (SQLPOINTER) SQL_FALSE) {
-	    goto e01s02;
-	}
+        if (val != (SQLPOINTER) SQL_FALSE && val != (SQLPOINTER) SQL_TRUE) {
+            setstat(s, -1, "invalid metadata ID", "HY024");
+            return SQL_ERROR;
+        }
+        s->metadata_id = val != NULL;
 	return SQL_SUCCESS;
 #endif
     }
@@ -16364,7 +16401,8 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	break;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
-	*((SQLULEN *) val) = SQL_FALSE;
+        *((SQLUINTEGER *) val) = d->metadata_id;
+        *buflen = sizeof(SQLUINTEGER);
 	return SQL_SUCCESS;
 #endif
     default:
@@ -16609,10 +16647,12 @@ invalid_default:
 	break;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
-	if (val == (SQLPOINTER) SQL_FALSE) {
-	    break;
-	}
-	/* fall through */
+        if (val != (SQLPOINTER) SQL_FALSE && val != (SQLPOINTER) SQL_TRUE) {
+            setstatd(d, -1, "invalid metadata ID", "HY024");
+            return SQL_ERROR;
+        }
+        d->metadata_id = val != NULL;
+        break;
 #endif
     default:
 adjusted_default:
@@ -17829,6 +17869,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->forward_first = 0;
     s->query_timeout = d->query_timeout;
     s->noscan = d->noscan;
+    s->metadata_id = d->metadata_id;
     s->legacy_size = d->legacy_size;
     s->row_status0 = &s->row_status1;
     s->rowset_size = 1;
@@ -19403,6 +19444,7 @@ drvtables(SQLHSTMT stmt,
     }
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
     if (type && (typeLen > 0 || typeLen == SQL_NTS) && type[0] == '%') {
 	int size = 3 * asize;
 
@@ -19430,11 +19472,11 @@ drvtables(SQLHSTMT stmt,
 	s->rowp = s->rowprs = -1;
 	return SQL_SUCCESS;
     }
-    if (cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
+    if (!s->metadata_id && cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
 	table = NULL;
 	goto doit;
     }
-    if (schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
+    if (!s->metadata_id && schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
 	schema[0] == '%') {
 	if ((!cat || catLen == 0 || !cat[0]) &&
 	    (!table || tableLen == 0 || !table[0])) {
@@ -19490,7 +19532,7 @@ doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
-    npatt = catalog_pattern(&tname);
+    npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
 #if defined(_WIN32) || defined(_WIN64)
     if (npatt) {
@@ -19808,7 +19850,7 @@ catalog_datetime(int type)
  * (hidden 1). Filter identically in the sizing and materialization passes.
  * Swap complete rows so sqlite3_free_table still owns every cell once. */
 static int
-catalog_columns(char **rows, int count, int width, char *pattern, int *name)
+catalog_columns(char **rows, int count, int width, char *pattern, int *name, int literal)
 {
     int i, k, hidden = -1, kept = 0;
 
@@ -19822,7 +19864,7 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name)
     for (i = 1; i <= count; ++i) {
         char **row = rows + i * width;
         if (hidden >= 0 && row[hidden] && !strcmp(row[hidden], "1")) continue;
-        if (*pattern && !namematch(row[*name], pattern)) continue;
+        if (literal ? strcasecmp(row[*name], pattern) != 0 : (*pattern && !namematch(row[*name], pattern))) continue;
         if (++kept != i) {
             char **dest = rows + kept * width;
             for (k = 0; k < width; ++k) {
@@ -19869,12 +19911,14 @@ drvcolumns(SQLHSTMT stmt,
 	return sret;
     }
     s = (STMT *) stmt;
+    if (missing_identifier(s, cat, schema, table) ||
+        missing_identifier(s, cat, schema, col)) return SQL_ERROR;
     sret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                             table ? tableLen : SQL_NTS, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = catalog_argument(s, col, colLen, &cname);
     if (sret == SQL_SUCCESS) {
-        int npatt = catalog_pattern(&tname);
+        int npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
         sret = npatt < 0 ? nomem(s) : column_rows(s, tname, cname, npatt);
         xfree(cname);
     }
@@ -19894,7 +19938,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
     char *errp = NULL, *sql, **rowp, **trows;
 
     pragma = d->version >= verinfo(3,31,0) ? "PRAGMA table_xinfo(%Q)" : "PRAGMA table_info(%Q)";
-    if (!strcmp(cname, "%")) {
+    if (!s->metadata_id && !strcmp(cname, "%")) {
 	cname[0] = '\0';
     }
     if (npatt) {
@@ -19959,7 +20003,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-        size += catalog_columns(rowp, nrows, ncols, cname, &namec);
+        size += catalog_columns(rowp, nrows, ncols, cname, &namec, s->metadata_id);
 	sqlite3_free_table(rowp);
     }
     /* pass 2: fill result set */
@@ -20003,7 +20047,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-        nrows = catalog_columns(rowp, nrows, ncols, cname, &namec);
+        nrows = catalog_columns(rowp, nrows, ncols, cname, &namec, s->metadata_id);
         if (nrows > 0) {
             int m, mr, nr = nrows;
             if (nr > s->nrows - roffs + 1) {
@@ -20677,7 +20721,7 @@ statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype)
     int i, asize = s->ncols, ret, nrows, ncols, offs, namec, uniquec, addipk = 0;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql;
-    unescpat(tname);
+    if (!s->metadata_id) unescpat(tname);
     sret = starttran(s);
     if (sret != SQL_SUCCESS) {
 	return sret;
@@ -20950,7 +20994,8 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 	return sret;
     }
     s = (STMT *) stmt;
-    if (!table || table[0] == '\0' || table[0] == '%') {
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (!table || table[0] == '\0' || (!s->metadata_id && table[0] == '%')) {
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }

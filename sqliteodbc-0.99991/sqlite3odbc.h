@@ -145,6 +145,7 @@ typedef struct dbc {
     int fksupport;		/**< Foreign keys on or off */
     int curtype;		/**< Default cursor type */
     SQLULEN noscan;		/**< Default SQL_NOSCAN for new statements */
+    SQLUINTEGER metadata_id;    /**< Literal catalog identifiers when SQL_TRUE */
     SQLULEN max_rows, max_length, retr_data; /**< Defaults for new statements */
     int step_enable;		/**< True for sqlite_compile/step/finalize */
     int trans_disable;		/**< True for no transaction support */
@@ -379,6 +380,7 @@ typedef struct stmt {
     sqlite_int64 dynamic_key;    /**< Last key returned, including after EOF */
     int fallback_type;        /**< Restore requested type on result release */
     SQLULEN noscan;		/**< SQL_NOSCAN statement option */
+    SQLUINTEGER metadata_id;    /**< Literal catalog identifiers when SQL_TRUE */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */
     int s3stmt_rownum;		/**< Current row number */

@@ -2171,3 +2171,16 @@ SQLTables, SQLColumns and SQLTablePrivileges preserve escaped literals
 alongside wildcards. SQLColumns matches one UTF-8 character per underscore
 in column filters. Tests distinguish similar names containing underscores,
 percent signs, backslashes and Cyrillic letters on two connections.
+
+Windows x64 acceptance 20261217T104738Z (bf2ec12) passed 42 recovery
+scenarios, 17010 metadata rows and 1008 catalog pattern checks.
+
+### Alpha.186 — SQL_ATTR_METADATA_ID
+
+The default remains SQL_FALSE. New statements inherit the connection
+setting and can override it independently. SQL_TRUE treats table and
+column arguments as identifiers, preserving literal percent, underscore
+and backslash characters. Use empty schema strings and supply the column
+identifier for SQLColumns. SQLite name comparison rules still apply.
+The test covers SQLTables, SQLColumns and SQLTablePrivileges with quoted
+and unquoted names, statement overrides and connection defaults.
