@@ -87,3 +87,11 @@ rows. TMP-4 contained TEST-900 and 33k. Capture supplied only four fields
 for TMP-2, consistent with its three NULLs. Both integrity checks passed.
 No Capture UPDATE was issued. The old edited counter counted a new 12k
 part. Use --update-only for separate ODBC rollback and commit evidence.
+
+### ODBC UPDATE on replay (8979bda, 20261217T005452Z)
+
+The installed DLL matched the manifest. Both new connections requested
+read-only access and replayed A, but opened B writable under the preset.
+ROLLBACK restored B-R001 from 11k to 10k. COMMIT persisted 12k. All
+other values matched the fixtures and both integrity checks passed.
+This covers ODBC UPDATE separately from Capture's temporary part creation.

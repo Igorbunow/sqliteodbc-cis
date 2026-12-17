@@ -32,6 +32,69 @@ def prepare(folder, name):
                 conn.execute("UPDATE Component SET PartNumber=replace(PartNumber,'U7-',?)", (tag+'-',))
 
 
+def policy_matrix(api, env, name, first, second, options, note):
+    """Replay a stale path with independent access and path settings."""
+    target = second.with_name('База B.db')
+    second.rename(target)
+
+    def rows(path):
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as conn:
+            return conn.execute('SELECT * FROM Component ORDER BY PartNumber').fetchall()
+
+    before = rows(first), rows(target)
+    count = 0
+    for mode in 'AW':
+        for force in (0, 1):
+            for advisory in (0, 1):
+                for stored, explicit, hint in ((0, 0, 0), (0, 0, 1), (1, 0, 0), (0, 1, 0)):
+                    options(Database=target, ForceDSNDatabase=force,
+                            AdvisoryAccessMode=advisory, ReadOnly=stored)
+                    # Deliberately contradict both DSN-only switches.
+                    text = (f'DSN={name};Database={first};ReadOnly={explicit};'
+                            f'ForceDSNDatabase={1-force};AdvisoryAccessMode={1-advisory};')
+                    tag = 'B' if force else 'A'
+                    ro = stored or explicit or (hint and not advisory)
+                    note(mode, 'force/advisory/stored/explicit/hint', force, advisory,
+                         stored, explicit, hint, 'expect', tag, 'RO' if ro else 'RW')
+                    with api.handle(2, env) as h:
+                        api.ok(api.setattr(h, 101, P(hint), 0), 2, h, 'Access hint')
+                        rc = api.driverconnect[mode](h, None, textbuf(text, mode), -3, None, 0, None, 0)
+                        api.ok(rc, 2, h, 'Replay', (0, 1))
+                        try:
+                            flag = C.create_string_buffer(8)
+                            api.ok(api.info['A'](h, 25, flag, 8, None), 2, h, 'Read-only info')
+                            require(flag.value == (b'Y' if ro else b'N'), 'Wrong reported access')
+                            api.value(h, 'SELECT min(PartNumber) FROM Component', (tag+'-C001').encode())
+                            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual commit')
+                            try:
+                                key = f"WHERE PartNumber='{tag}-R001'"
+                                sql = "UPDATE Component SET Value='47k' " + key
+                                with api.handle(3, h) as st:
+                                    rc = api.direct[mode](st, textbuf(sql, mode), -3)
+                                    api.ok(rc, 3, st, 'Write', (-1,) if ro else (0,))
+                                    if ro:
+                                        note('Denied', api.diagnostics(3, st))
+                                api.value(h, 'SELECT Value FROM Component ' + key, b'10k' if ro else b'47k')
+                            finally:
+                                api.ok(api.endtran(2, h, 1), 2, h, 'Rollback')
+                        finally:
+                            api.ok(api.disconnect(h), 2, h, 'Disconnect')
+                    count += 1
+        missing = first.with_name('missing.db')
+        for path in ('', str(missing)):
+            options(Database=path, NoCreat=1, ForceDSNDatabase=1, ReadOnly=0)
+            with api.handle(2, env) as h:
+                text = f'DSN={name};Database={first};'
+                rc = api.driverconnect[mode](h, None, textbuf(text, mode), -3, None, 0, None, 0)
+                if rc in (0, 1):
+                    api.disconnect(h)
+                require(rc == -1 and not missing.exists(), 'Unexpected fallback or creation')
+                note(mode, 'Missing path rejected', api.diagnostics(2, h))
+                count += 1
+    require((rows(first), rows(target)) == before, 'Unexpected persistent changes')
+    note('PASS CIS POLICIES', count)
+
+
 def run(folder, log):
     import winreg as reg
 
@@ -132,6 +195,9 @@ def run(folder, log):
 
         options(ReadOnly=0, UnicodeSearch=0, CatalogMode='Standard', Tracefile=folder / 'baseline.log')
         profile(first)
+        if sys.argv[1:] == ["--policies"]:
+            policy_matrix(api, env, name, first, second, options, note)
+            return
         if sys.argv[1:] == ['--update-only']:
             options(ForceDSNDatabase=1, AdvisoryAccessMode=1)
 
