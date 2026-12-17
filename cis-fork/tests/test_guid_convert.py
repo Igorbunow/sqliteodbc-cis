@@ -67,6 +67,64 @@ def checks(api, h, mode, note):
                     'Expected conversion error')
     api.value(h, query, GUID.lower().encode(), mode=mode)
     note('PASS rejection and recovery', mode)
+    typeinfo = getattr(C.WinDLL('odbc32.dll'), 'SQLGetTypeInfo' + mode)
+    typeinfo.argtypes, typeinfo.restype = [P, S], S
+    for target in (-11, 0):
+        with api.handle(3, h) as st:
+            api.ok(typeinfo(st, target), 3, st, 'SQLGetTypeInfo')
+
+            def field(col):
+                buf, size = C.create_string_buffer(64), L()
+                api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Type field')
+                return None if size.value == -1 else buf.value
+
+            codes = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Type row')
+                name, code = field(1), int(field(2))
+                codes.append(code)
+                if code == -11:
+                    meta = tuple(field(i) for i in (3, 4, 5, 6, 16, 17, 18))
+                    require(name == b'guid' and meta == (b'36', b"'", b"'", None, b'-11', None, None),
+                            f'Unexpected GUID metadata {name} {meta}')
+            note(mode, 'Type codes', codes)
+            require(codes.count(-11) == 1 and (codes == [-11] if target else 12 in codes),
+                    'Missing, duplicate or unfiltered GUID')
+    note('PASS type info', mode)
+
+    literal = "{GuId '" + GUID + "'}"
+    sql = "SELECT " + literal
+    api.ok(native(h, textbuf(sql, mode), -3, out, len(out), C.byref(length)), 2, h, 'GUID SQL')
+    result = out.value if mode == 'W' else out.value.decode('ascii')
+    require(result == "SELECT '" + GUID.lower() + "'", result)
+    api.value(h, sql, UUID(GUID).bytes_le, -11, mode=mode)
+    api.value(h, 'SELECT ' + cv(literal), GUID.lower().encode(), mode=mode)
+    api.value(h, "SELECT '{guid ''bad''}' /* {guid 'bad'} */", b"{guid 'bad'}", mode=mode)
+    for bad in ("{guid 'bad'}", "{guid '" + GUID + "' extra}", "{guid ?}",
+                "{guid '" + GUID + "'", cv("{guid 'bad'}"), "{guid '" + GUID[:-1] + "X'}"):
+        sql = 'SELECT ' + bad
+        rc = native(h, textbuf(sql, mode), -3, out, len(out), C.byref(length))
+        require(rc == -1, f'Native SQL accepted {bad}')
+        with api.handle(3, h) as st:
+            rc = api.direct[mode](st, textbuf(sql, mode), -3)
+            diag = api.diagnostics(3, st)
+            require(rc == -1 and any('invalid ODBC GUID literal' in x[2] for x in diag),
+                    f'Expected literal error {bad} {diag}')
+    api.value(h, 'SELECT ' + literal, GUID.lower().encode(), mode=mode)
+    note('PASS GUID literals and recovery', mode)
+    set_attr = getattr(C.WinDLL('odbc32.dll'), 'SQLSetStmtAttr' + mode)
+    set_attr.argtypes, set_attr.restype = [P, C.c_int32, P, C.c_int32], S
+    with api.handle(3, h) as st:
+        api.ok(set_attr(st, 2, P(1), 0), 3, st, 'NOSCAN on')
+        rc = api.direct[mode](st, textbuf('SELECT ' + literal, mode), -3)
+        require(rc == -1, 'NOSCAN translated GUID')
+        api.ok(set_attr(st, 2, P(0), 0), 3, st, 'NOSCAN off')
+        api.exec(st, 'SELECT ' + literal, mode)
+        api.data(st, 1, 1, GUID.lower().encode())
+    note('PASS GUID NOSCAN', mode)
 
 
 def run(folder, note):
