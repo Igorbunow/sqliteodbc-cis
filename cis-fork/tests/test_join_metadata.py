@@ -12,6 +12,56 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+
+def write_fixture(api, h, mode, note):
+    def execute(sql):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    execute('CREATE TABLE Persist(id INTEGER PRIMARY KEY, data BLOB, tag TEXT)')
+    api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual fixture transaction')
+    try:
+        execute("INSERT INTO Persist VALUES(4294967297,X'410042FF',NULL),(2,X'','')")
+        api.ok(api.endtran(2, h, 0), 2, h, 'Commit fixture')
+        execute("UPDATE Persist SET data=X'FF' WHERE id=4294967297")
+        execute('DELETE FROM Persist WHERE id=2')
+        execute('INSERT INTO Persist VALUES(3,NULL,NULL)')
+        api.value(h, 'SELECT sum(id) FROM Persist', b'4294967300', mode=mode)
+        api.ok(api.endtran(2, h, 1), 2, h, 'Rollback fixture')
+        note('PASS fixture transaction', mode)
+    finally:
+        api.ok(api.endtran(2, h, 1), 2, h, 'Cleanup fixture transaction')
+        api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore fixture autocommit')
+
+
+def verify_disk(db, journal, note):
+    # Open without changing journal settings or creating a missing database.
+    conn = sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True)
+    try:
+        actual = conn.execute('PRAGMA journal_mode').fetchone()[0]
+        require(actual == journal.lower(), f'Unexpected journal after close: {actual}')
+        rows = conn.execute('SELECT id,data,tag FROM Persist ORDER BY id').fetchall()
+        require(rows == [(2, b'', ''), (4294967297, b'A\0B\xff', None)], f'Disk rows: {rows}')
+        note('PASS independent SQLite read', journal)
+        integrity = conn.execute('PRAGMA integrity_check').fetchall()
+        require(integrity == [('ok',)], f'Integrity check: {integrity}')
+        require(not conn.execute('PRAGMA foreign_key_check').fetchall(), 'Foreign key violation')
+        note('PASS SQLite integrity', journal)
+    finally:
+        conn.close()
+
+
+def verify_reopen(api, h, mode, note):
+    api.value(h, 'SELECT count(*) FROM Persist', b'2', mode=mode)
+    api.value(h, 'SELECT data FROM Persist WHERE id=4294967297', b'A\0B\xff', ctype=-2, mode=mode)
+    api.value(h, 'SELECT tag FROM Persist WHERE id=4294967297', None, mode=mode)
+    api.value(h, 'SELECT data FROM Persist WHERE id=2', b'', ctype=-2, mode=mode)
+    api.value(h, 'SELECT tag FROM Persist WHERE id=2', b'', mode=mode)
+    note('PASS ODBC reopen', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'DROP TABLE Persist', mode)
+
+
 def check_wal_snapshot(api, h, peer, mode, note):
     """A reader retains its snapshot across a concurrent WAL commit."""
     def execute(dbc, sql):
@@ -749,6 +799,10 @@ def run_journal(folder, note, reg, dll, journal):
                 with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
                     with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):
                         checks(api, h, mode, note, option == "LongNames", peer, journal)
+                        write_fixture(api, h, mode, note)
+                verify_disk(db, journal, note)
+                with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (fresh, _):
+                    verify_reopen(api, fresh, mode, note)
 
 
 if __name__ == '__main__':

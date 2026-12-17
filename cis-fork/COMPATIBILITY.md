@@ -1866,3 +1866,8 @@ The installed DLL hash matched the package manifest.
 Windows x64 acceptance 20261217T025535Z (353b3c2, tests e861b5c)
 passed 1336 checks including 64 nested savepoint cases and 48 trigger
 conflicts. The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T025836Z (353b3c2, tests 070428b)
+passed 2672 checks, 1336 each in DELETE and WAL. All 32 stale WAL
+snapshot writes reported HY000/SQLITE_BUSY and recovered after a fresh
+transaction. The installed DLL hash matched the package manifest.
