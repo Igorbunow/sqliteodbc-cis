@@ -1,4 +1,5 @@
 """Check recovery after abrupt writer exit on disposable Windows databases."""
+import ctypes as C
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -8,7 +9,7 @@ from pathlib import Path
 import sqlite3
 import traceback
 
-from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, require, user_dsn
+from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, textbuf, require, user_dsn
 
 ROOT = Path(__file__).resolve().parent
 WRITER_EXIT = 73
@@ -84,6 +85,48 @@ def run_writer(folder, db, name, label, journal, mode, phase, note):
         require(size > 0, f'{label}: missing recovery journal')
 
 
+def check_catalog(api, h, mode, saved, note, label):
+    dm = C.WinDLL('odbc32.dll')
+    stats = getattr(dm, 'SQLStatistics' + mode)
+    stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
+    args = (None, 0, None, 0, textbuf('Recovery', mode), -3)
+    for kind, column in (('columns', 4), ('indexes', 6)):
+        with api.handle(3, h) as st:
+            if kind == 'columns':
+                rc = api.columns[mode](st, *args, None, 0)
+                expected = ['id', 'v', 'payload'] + (['stage'] if saved else [])
+            else:
+                rc = stats(st, *args, 1, 0)
+                expected = ['sqlite_autoindex_0'] + (['SavedStage'] if saved else [])
+            api.ok(rc, 3, st, kind)
+            names = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch catalog')
+                buf, size = C.create_string_buffer(128), L()
+                api.ok(api.get(st, column, 1, buf, len(buf), C.byref(size)), 3, st, kind)
+                names.append(buf.value.decode('ascii'))
+            require(names == expected, f'{label} {kind}: {names} expected {expected}')
+    note('Catalog verified', label, 'saved' if saved else 'initial')
+
+
+def repeat_query(api, h, mode, query, launch, phase, note, label):
+    close = C.WinDLL('odbc32.dll').SQLCloseCursor
+    close.argtypes, close.restype = [P], S
+    with api.handle(3, h) as st:
+        api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare once')
+        for attempt in range(2):
+            if attempt:
+                launch()
+            api.ok(api.execute(st), 3, st, 'Execute prepared query')
+            expected = b'5' if attempt and phase != 'pending' else b'1'
+            api.data(st, 1, 1, expected)
+            api.ok(close(st), 3, st, 'Close prepared cursor')
+    note('Prepared query reused', label)
+
+
 def scenario(folder, dll, journal, mode, phase, note, reader):
     import winreg as reg
     label = f"{reader}-{journal}-{mode}-{phase}"
@@ -103,19 +146,21 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             with connection(api, env, name, journal, mode) as (h, _):
                 query = 'SELECT sum(v) FROM Recovery'
-                if reader == 'idle':
-                    api.value(h, query, b'1', mode=mode)
-                    launch()
+                if reader == "idle":
+                    check_catalog(api, h, mode, False, note, label)
+                    repeat_query(api, h, mode, query, launch, phase, note, label)
                 elif reader == 'snapshot':
                     api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Hold WAL snapshot')
                     try:
                         api.value(h, query, b'1', mode=mode)
                         launch()
                         api.value(h, query, b'1', mode=mode)
+                        check_catalog(api, h, mode, False, note, label)
                         note('Snapshot retained', label)
                     finally:
                         api.ok(api.endtran(2, h, 1), 2, h, 'Release snapshot')
                         api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
+                check_catalog(api, h, mode, phase != "pending", note, label)
                 api.value(h, query, b'5' if phase != "pending" else b'1', mode=mode)
                 api.value(h, 'SELECT payload FROM Recovery WHERE id=1', b'A\0B\xff', ctype=-2, mode=mode)
                 if phase != 'pending':

@@ -1894,3 +1894,8 @@ passed all 30 writer exit cases. Independent inspection verified the
 expected rows and integrity of all databases. Each of the ten mixed
 cases retained the full committed 4 MiB BLOB after a second transaction
 was interrupted. The installed DLL hash matched the manifest.
+
+Windows x64 acceptance 20261217T031844Z (353b3c2, tests 87aea36)
+passed 30 schema recovery cases. Independent checks confirmed integrity,
+expected columns, indexes and row contents. The ten mixed cases retained
+stage and SavedStage without draft changes. The DLL hash matched.
