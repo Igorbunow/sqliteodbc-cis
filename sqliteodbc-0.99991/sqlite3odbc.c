@@ -15821,12 +15821,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_COLUMN_ALIAS:
     case SQL_NEED_LONG_DATA_LEN:
     case SQL_OUTER_JOINS:
+    case SQL_EXPRESSIONS_IN_ORDERBY:
     case SQL_LIKE_ESCAPE_CLAUSE:
         return info_text(d, dest, valMax, valLen, wide, "Y");
     case SQL_ROW_UPDATES:
     case SQL_ACCESSIBLE_PROCEDURES:
     case SQL_PROCEDURES:
-    case SQL_EXPRESSIONS_IN_ORDERBY:
     case SQL_ODBC_SQL_OPT_IEF:
     case SQL_ORDER_BY_COLUMNS_IN_SELECT:
     case SQL_ACCESSIBLE_TABLES:
@@ -15857,7 +15857,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     }
 #ifdef SQL_OJ_CAPABILITIES
     case SQL_OJ_CAPABILITIES:
-	*((SQLUINTEGER *) val) = SQL_OJ_LEFT;
+        *((SQLUINTEGER *) val) = SQL_OJ_LEFT | SQL_OJ_NESTED | SQL_OJ_NOT_ORDERED |
+            SQL_OJ_INNER | SQL_OJ_ALL_COMPARISON_OPS;
+        if (d->version >= verinfo(3,39,0))
+            *((SQLUINTEGER *) val) |= SQL_OJ_RIGHT | SQL_OJ_FULL;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #endif
@@ -16182,7 +16185,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_GROUP_BY:
-	*((SQLSMALLINT *) val) = SQL_GB_GROUP_BY_EQUALS_SELECT;
+	*((SQLSMALLINT *) val) = SQL_GB_NO_RELATION;
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_KEYWORDS:

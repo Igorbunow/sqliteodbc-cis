@@ -2375,3 +2375,13 @@ SQLGetInfo(SQL_DATA_SOURCE_READ_ONLY) reports Y when main is open
 read-only or PRAGMA query_only is enabled on the connection. Turning
 query_only off restores the main database status. SQL_ATTR_ACCESS_MODE
 continues to describe the open mode. Neither call changes enforcement.
+
+Windows x64 acceptance 20261217T152629Z (142a969) passed 42 recovery
+scenarios, 17010 metadata rows and 756 source mode checks.
+
+### Alpha.204 — SQLGetInfo join, sorting and grouping capabilities
+
+SQLGetInfo reports expressions in ORDER BY and SQL_GB_NO_RELATION.
+SQL_OJ_CAPABILITIES includes nested joins, reversed operands, inner join
+combinations and all comparison operators. RIGHT and FULL require SQLite
+3.39 or later. Tests use ODBC outer join escapes with the bundled SQLite.

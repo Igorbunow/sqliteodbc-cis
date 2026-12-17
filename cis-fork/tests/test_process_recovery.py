@@ -2014,6 +2014,57 @@ def repeat_query(api, h, mode, query, launch, phase, note, label):
     note('Prepared query reused', label)
 
 
+def check_join_info(api, h, mode, label, note):
+    """Exercise reported capabilities through the ODBC escape parser."""
+    for sql in ('CREATE TEMP TABLE JoinA(x INTEGER, tag INTEGER)',
+                'CREATE TEMP TABLE JoinB(y INTEGER)',
+                'CREATE TEMP TABLE JoinC(z INTEGER)',
+                'INSERT INTO JoinA VALUES(1,20),(2,10)',
+                'INSERT INTO JoinB VALUES(2),(3)',
+                'INSERT INTO JoinC VALUES(2)'):
+        with api.handle(3, h) as st:
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+
+    def query(case, sql, expected):
+        with api.handle(3, h) as st:
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            for value in expected:
+                api.ok(api.fetch(st), 3, st, sql)
+                buf, size = C.c_int(), L()
+                api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
+                require(size.value == 4 and buf.value == value, f'{sql} expected={value} got={buf.value}')
+            api.ok(api.fetch(st), 3, st, sql, (100,))
+            note('Join info verified', label, 'query', case)
+
+    query('sort', 'SELECT x FROM JoinA ORDER BY tag+1', [2, 1])
+    query('group', 'SELECT tag FROM JoinA GROUP BY x ORDER BY x', [20, 10])
+    for kind, expected in (('LEFT', [10, 22]), ('RIGHT', [3, 22]), ('FULL', [3, 10, 22])):
+        query(kind, 'SELECT coalesce(x,0)*10+coalesce(y,0) FROM '
+              f'{{oj JoinA {kind} OUTER JOIN JoinB ON y=x}} ORDER BY 1', expected)
+    query('nested', 'SELECT count(z) FROM {oj JoinA LEFT OUTER JOIN '
+          '(JoinB LEFT OUTER JOIN JoinC ON y=z) ON x=y}', [1])
+    query('inner', 'SELECT count(*) FROM {oj JoinA LEFT OUTER JOIN JoinB ON x=y} '
+          'INNER JOIN JoinC ON y=z', [1])
+    for op, count in (('=', 1), ('<>', 3), ('<', 3), ('<=', 4), ('>', 0), ('>=', 1)):
+        query(op, f'SELECT count(y) FROM {{oj JoinA LEFT OUTER JOIN JoinB ON x{op}y}}', [count])
+    for code, expected in ((27, 'Y'), (90, 'N'), (38, 'Y'), (88, 3), (115, 127)):
+        size = S(-1)
+        if isinstance(expected, str):
+            buf = C.create_string_buffer(8)
+            raw = expected.encode('utf-16le' if mode == 'W' else 'ascii')
+        else:
+            buf = C.c_ushort() if code == 88 else C.c_uint()
+            raw = expected.to_bytes(C.sizeof(buf), 'little')
+        api.ok(api.info[mode](h, code, C.byref(buf), C.sizeof(buf), C.byref(size)), 2, h, str(code))
+        require(size.value == len(raw) and bytes(buf)[:len(raw)] == raw,
+                f'{label} SQLGetInfo({code}) expected={expected} got={bytes(buf)!r} size={size.value}')
+        note('Join info verified', label, 'info', code)
+    for table in ('JoinA', 'JoinB', 'JoinC'):
+        with api.handle(3, h) as st:
+            sql = f'DROP TABLE temp.{table}'
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+
+
 def check_access_privileges(api, env, name, journal, mode, label, note, db):
     dm = C.WinDLL("odbc32.dll")
     get_stmt = dm.SQLGetStmtAttr
@@ -2138,6 +2189,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             stream = reader == "stream"
             with connection(api, env, name, journal, mode, stream) as (h, _):
                 check_access_privileges(api, env, name, journal, mode, label, note, db)
+                check_join_info(api, h, mode, label, note)
                 check_bound_shape(api, h, mode, note, label, stream)
                 check_manual_conflicts(api, h, mode, note, label)
                 with connection(api, env, name, journal, mode, catalog=True) as (peer, _):
@@ -2240,6 +2292,7 @@ if __name__ == '__main__':
                   "Column rights verified": set(),
                   "Updatable verified": set(),
                   "Source mode verified": set(),
+                  "Join info verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2254,10 +2307,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite SOURCE MODE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite JOIN INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Join info verified":
+                    target = 756
                 if name == "Source mode verified":
                     target = 756
                 if name == "Updatable verified":
@@ -2297,7 +2352,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS SOURCE MODE 756')
+            note('PASS JOIN INFO 756')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
