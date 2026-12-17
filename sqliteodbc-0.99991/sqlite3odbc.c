@@ -10012,6 +10012,26 @@ drvtableprivileges(SQLHSTMT stmt,
 #else
     readonly = d->main_ro && (!catalog || !strcasecmp(catalog, "main"));
 #endif
+    /* query_only can change between calls and also applies to TEMP. */
+    if (!readonly) {
+        char **rows = NULL;
+        int count = 0, cols = 0;
+
+        rc = sqlite3_get_table(d->sqlite, "PRAGMA query_only", &rows,
+                               &count, &cols, &errp);
+        if (rc != SQLITE_OK) {
+            setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
+                    errp ? errp : "cannot read query_only", rc);
+            sqlite3_free(errp);
+            sqlite3_free_table(rows);
+            xfree(catalog);
+            xfree(tname);
+            return SQL_ERROR;
+        }
+        /* Older SQLite versions ignore an unknown pragma. */
+        readonly = count == 1 && cols == 1 && rows[1] && atoi(rows[1]) != 0;
+        sqlite3_free_table(rows);
+    }
     sql = sqlite3_mprintf(
         "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
         " '' AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"

@@ -2318,3 +2318,14 @@ the selected database as read-only. Writable databases including TEMP
 retain the previous synthetic list. Builds without this SQLite API only
 check main. This describes database open mode, not per-user grants,
 view updatability or PRAGMA query_only. Enforcement is unchanged.
+
+Windows x64 acceptance 20261217T141706Z (1e57dee) passed 42 recovery
+scenarios, 17010 metadata rows and 672 access privilege checks.
+
+### Alpha.199 — live query_only status in SQLTablePrivileges
+
+SQLTablePrivileges checks PRAGMA query_only on each call for databases
+that would otherwise report write privileges. ON reports SELECT alone
+for main, TEMP and attached files. OFF restores the previous synthetic
+rights subject to each database's open mode. This does not change access
+enforcement or infer whether individual views support writes.
