@@ -566,6 +566,51 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_reader_upgrade(api, reader, writer, journal, mode, note, label):
+    """Retry a blocked read-to-write upgrade in a fresh transaction."""
+    def execute(sql):
+        with api.handle(3, writer) as ddl:
+            api.exec(ddl, sql, mode)
+
+    execute('CREATE TABLE UpgradeProbe(id INTEGER PRIMARY KEY, v INTEGER)')
+    query = 'SELECT v FROM UpgradeProbe WHERE id=1'
+    for operation, sql in (
+        ('update', 'UPDATE UpgradeProbe SET v=v+7 WHERE id=1'),
+        ('upsert', 'INSERT INTO UpgradeProbe VALUES(1,7) ON CONFLICT(id) DO UPDATE SET v=v+excluded.v'),
+    ):
+        for completion, finish in enumerate(('commit', 'rollback')):
+            detail = f'{label} upgrade {operation} {finish}'
+            execute('INSERT INTO UpgradeProbe VALUES(1,10)')
+            api.ok(api.setattr(reader, 102, P(0), 0), 2, reader, detail)
+            with api.handle(3, reader) as st:
+                api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, detail)
+                api.value(reader, query, b'10', mode=mode)
+                # DELETE holds a competing writer. WAL commits over the old snapshot.
+                if journal == 'DELETE':
+                    api.ok(api.setattr(writer, 102, P(0), 0), 2, writer, detail)
+                execute('UPDATE UpgradeProbe SET v=100 WHERE id=1')
+                api.value(writer, query, b'100', mode=mode)
+                rc = api.execute(st)
+                diag = api.diagnostics(3, st)
+                require(rc == -1 and any(d[1] in (5, 517) for d in diag), f'{detail} rc={rc} {diag}')
+                api.value(reader, query, b'10', mode=mode)
+                api.ok(api.endtran(2, reader, 1), 2, reader, detail)
+                if journal == 'DELETE':
+                    api.ok(api.endtran(2, writer, 0), 2, writer, detail)
+                    api.ok(api.setattr(writer, 102, P(1), 0), 2, writer, detail)
+                api.ok(api.execute(st), 3, st, detail)
+                require(not api.diagnostics(3, st), f'{detail} stale diagnostics')
+                api.value(reader, query, b'107', mode=mode)
+                api.value(writer, query, b'100', mode=mode)
+                api.ok(api.endtran(2, reader, completion), 2, reader, detail)
+            api.ok(api.setattr(reader, 102, P(1), 0), 2, reader, detail)
+            for handle in (reader, writer):
+                api.value(handle, query, b'107' if finish == 'commit' else b'100', mode=mode)
+            execute('DELETE FROM UpgradeProbe')
+            note('Upgrade verified', label, operation, finish, diag[0][:2])
+    execute('DROP TABLE UpgradeProbe')
+
+
 def check_commit_reader(api, reader, writer, journal, mode, note, label):
     """Hold a read snapshot across explicit and implicit writer commits."""
     def execute(sql):
@@ -857,6 +902,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                     check_manual_conflicts(api, h, mode, note, label, peer)
                     check_writer_retry(api, h, peer, mode, note, label)
                     check_commit_reader(api, h, peer, journal, mode, note, label)
+                    check_reader_upgrade(api, peer, h, journal, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -933,19 +979,19 @@ if __name__ == '__main__':
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
-                  'Commit verified': set()}
+                  'Commit verified': set(), 'Upgrade verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite COMMIT READER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite READER UPGRADE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
-                target = 168 if name == "Commit verified" else 336
+                target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('PASS COMMIT READER 9 x 336 + 168')
+            note('PASS READER UPGRADE 9 x 336 + 2 x 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
