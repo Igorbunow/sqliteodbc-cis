@@ -566,6 +566,57 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_commit_reader(api, reader, writer, journal, mode, note, label):
+    """Hold a read snapshot across explicit and implicit writer commits."""
+    def execute(sql):
+        with api.handle(3, writer) as st:
+            api.exec(st, sql, mode)
+
+    def autocommit(handle, enabled):
+        api.ok(api.setattr(handle, 102, P(enabled), 0), 2, handle, 'Set autocommit')
+
+    execute('CREATE TABLE CommitProbe(v INTEGER)')
+    execute('INSERT INTO CommitProbe VALUES(10)')
+    query = 'SELECT v FROM CommitProbe'
+    for method in ('explicit', 'implicit'):
+        for finish in ('commit', 'rollback'):
+            detail = f'{label} {method} {finish}'
+            autocommit(reader, 0)
+            api.value(reader, query, b'10', mode=mode)
+            autocommit(writer, 0)
+            execute('UPDATE CommitProbe SET v=v+1')
+            rc = api.endtran(2, writer, 0) if method == 'explicit' else api.setattr(writer, 102, P(1), 0)
+            if journal == 'DELETE':
+                diag = api.diagnostics(2, writer)
+                require(rc == -1 and any(d[1] == 5 for d in diag), f'{detail} rc={rc} {diag}')
+                setting = C.c_uint(99)
+                api.ok(api.getattr(writer, 102, C.byref(setting), C.sizeof(setting), None), 2, writer, detail)
+                require(setting.value == 0, f'{detail} manual mode lost')
+                api.value(writer, query, b'11', mode=mode)
+            else:
+                api.ok(rc, 2, writer, detail)
+            api.value(reader, query, b'10', mode=mode)
+            api.ok(api.endtran(2, reader, 1), 2, reader, detail)
+            autocommit(reader, 1)
+            if journal == 'WAL':
+                # The first commit succeeded. Test a separate follow-up transaction.
+                api.value(reader, query, b'11', mode=mode)
+                autocommit(writer, 0)
+                execute('UPDATE CommitProbe SET v=v+1')
+                api.value(reader, query, b'11', mode=mode)
+            if finish == 'commit' and method == 'implicit':
+                autocommit(writer, 1)
+            else:
+                api.ok(api.endtran(2, writer, int(finish == 'rollback')), 2, writer, detail)
+                autocommit(writer, 1)
+            expected = str(10 + (journal == 'WAL') + (finish == 'commit')).encode()
+            for handle in (reader, writer):
+                api.value(handle, query, expected, mode=mode)
+            execute('UPDATE CommitProbe SET v=10')
+            note('Commit verified', label, method, finish, 'initial rc', rc)
+    execute('DROP TABLE CommitProbe')
+
+
 def check_writer_retry(api, h, peer, mode, note, label):
     """Keep the first writer active until the peer reports SQLITE_BUSY."""
     def execute(sql):
@@ -805,6 +856,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                 with connection(api, env, name, journal, mode) as (peer, _):
                     check_manual_conflicts(api, h, mode, note, label, peer)
                     check_writer_retry(api, h, peer, mode, note, label)
+                    check_commit_reader(api, h, peer, journal, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -880,18 +932,20 @@ if __name__ == '__main__':
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
-                  'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set()}
+                  'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
+                  'Commit verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite WRITER RETRY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite COMMIT READER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
-                require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS WRITER RETRY 9 x 336')
+                target = 168 if name == "Commit verified" else 336
+                require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
+            note('PASS COMMIT READER 9 x 336 + 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

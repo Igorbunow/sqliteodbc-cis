@@ -1991,3 +1991,8 @@ Windows x64 acceptance 20261217T041626Z (1c60a82, tests 69ae17b)
 passed 42 recovery cases and 2688 checks in eight groups. A second
 ODBC connection saw committed changes but no uncommitted or rolled
 back rows in DELETE and WAL modes.
+
+Windows x64 acceptance 20261217T041857Z (1c60a82, tests 1b704a9)
+passed 42 recovery cases and 3024 checks. All 336 competing writes
+reported HY000 with native code 5. Prepared retries succeeded after
+commit or rollback and both connections saw the expected rows.
