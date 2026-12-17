@@ -124,6 +124,7 @@ typedef struct dbc {
     char *dbname;		/**< SQLITE database name */
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
+    int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */
@@ -304,6 +305,7 @@ typedef struct stmt {
     struct stmt *next;		/**< Linkage for STMT list in DBC */
     HDBC dbc;			/**< Pointer to DBC */
     SQLCHAR cursorname[255 * 4 + 1];	/**< Cursor name */
+    char *batch, *batch_next;   /**< Owned direct SQL buffer and next command */
     SQLCHAR *query;		/**< Current query, raw string */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
     int *oemcp;			/**< True for Win32 OEM CP translation */

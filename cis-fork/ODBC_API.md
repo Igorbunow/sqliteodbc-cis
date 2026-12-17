@@ -219,3 +219,11 @@ still applies. No schema inference is implied.
 Remaining boundaries include shared Windows ARD lifetime, unsupported
 row locking, async execution, multiple results and query restrictions on
 sensitive cursors. The function inventory above remains a historical audit.
+
+## Direct batches — alpha.227
+
+Windows alpha.226 passed automatic IPD and operation diagnostics in ODBC 2
+and 3. SQLMoreResults now advances explicit SQLExecDirect batches on
+connections with MultiStatements=1. SQL_MULT_RESULT_SETS, SQL_BATCH_SUPPORT
+and SQL_BATCH_ROW_COUNT reflect the connection setting. See COMPATIBILITY.md
+for execution timing, the change to DDL scripts and parameter limits.

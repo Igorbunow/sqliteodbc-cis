@@ -50,6 +50,165 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
+    # Batch tests use separate in-memory connections.
+    def batches():
+        more = fn('SQLMoreResults', P)
+        rowcount = fn('SQLRowCount', P, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        close = fn('SQLCloseCursor', P)
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        db, st = P(), P()
+
+        def run(text, expected=0):
+            rc = execute(st, wide(text), -3)
+            require(rc == expected, f'{text} expected {expected}, got {rc}')
+
+        def value(expected):
+            out, size = I(), L()
+            require(fetch(st) == 0, f'Fetch {expected}')
+            ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+            require(out.value == expected, f'Expected {expected}, got {out.value}')
+
+        def advance(expected=0):
+            rc = more(st)
+            require(rc == expected, f'More expected {expected}, got {rc}')
+
+        def count(expected):
+            n = L(-1)
+            ok(rowcount, st, C.byref(n))
+            require(n.value == expected, f'Expected row count {expected}, got {n.value}')
+
+        for setting in ('', 'MultiStatements=1;', 'MultiStatements=1;StepAPI=1;'):
+            ok(alloc_db, env, C.byref(db))
+            try:
+                ok(connect, db, None, wide(driver + 'Database=:memory:;' + setting),
+                   -3, None, 0, None, 0)
+                ok(alloc_st, db, C.byref(st))
+                try:
+                    supported = C.create_string_buffer(8)
+                    ok(info, db, 36, supported, 8, None)
+                    require(supported.raw[:2] == ("Y" if setting else "N").encode("utf-16le"),
+                            "SQL_MULT_RESULT_SETS")
+                    for code, flags in ((120, 2), (121, 3)):
+                        mask = C.c_uint32(99)
+                        ok(info, db, code, C.byref(mask), 4, None)
+                        require(mask.value == (flags if setting else 0), f'Info {code}: {mask.value}')
+                    run('CREATE TABLE t(x INTEGER UNIQUE)')
+                    run('CREATE TABLE audit(x INTEGER)')
+                    run('CREATE TRIGGER tr AFTER INSERT ON t BEGIN '
+                        'INSERT INTO audit VALUES(new.x); INSERT INTO audit VALUES(0); END;')
+                    if not setting:
+                        run('SELECT 1; SELECT 2', -1)
+                        run('CREATE TABLE unwanted(i); INSERT INTO t VALUES(42)', -1)
+                        run("SELECT count(*) FROM sqlite_master WHERE name='unwanted'")
+                        value(0)
+                        advance(100)
+                        log('PASS single statement policy', route)
+                        continue
+                    # DDL, close, error and replacement must isolate pending writes.
+                    run('CREATE TABLE u(x); INSERT INTO u VALUES(5); SELECT x FROM u')
+                    advance()
+                    count(1)
+                    advance()
+                    value(5)
+                    advance(100)
+                    run("SELECT 1; INSERT INTO u VALUES(8)")
+                    ok(free_st, st, 0)
+                    run("SELECT count(*) FROM u")
+                    value(1)
+                    advance(100)
+                    run('SELECT 1; SELECT ? FROM missing', -1)
+                    run("SELECT 1; SELECT * FROM missing; INSERT INTO u VALUES(9)")
+                    advance(-1)
+                    run('SELECT count(*) FROM u')
+                    value(1)
+                    advance(100)
+                    if not driver:
+                        run('SELECT 1; INSERT INTO u VALUES(10)')
+                        run('SELECT count(*) FROM u')
+                        value(1)
+                        advance(100)
+                    run("SELECT length('a;?') AS [x;y]; /* ?; */ ; -- ;\n SELECT 42, 13;")
+                    columns = fn("SQLNumResultCols", P, P)
+                    width = S()
+                    ok(columns, st, C.byref(width))
+                    require(width.value == 1, "First result columns")
+                    value(3)
+                    advance()
+                    ok(columns, st, C.byref(width))
+                    require(width.value == 2, "Second result columns")
+                    value(42)
+                    advance(100)
+                    if not driver:
+                        advance(100)
+                    run('SELECT 1 UNION ALL SELECT 2; INSERT INTO t VALUES(7)')
+                    value(1)
+                    ok(close, st)
+                    run('SELECT count(*) FROM t')
+                    value(0)
+                    advance(100)
+                    run('INSERT INTO t VALUES(8); SELECT ? ', -1)
+                    require(prepare(st, wide('SELECT 1; SELECT 2'), -3) == -1, 'Prepared batch')
+                    run('INSERT INTO t VALUES(7); UPDATE t SET x=8 WHERE x=9; SELECT count(*) FROM audit')
+                    count(1)
+                    advance()
+                    count(0)
+                    advance()
+                    value(2)
+                    advance(100)
+                    run('SELECT 1; INSERT INTO t VALUES(7); INSERT INTO t VALUES(99)')
+                    advance(-1)
+                    if not driver:
+                        advance(100)
+                    run('SELECT count(*) FROM t')
+                    value(1)
+                    advance(100)
+                    ok(attr, db, 102, None, 0)
+                    run('INSERT INTO t VALUES(9); SELECT sum(x) FROM t')
+                    advance()
+                    value(16)
+                    advance(100)
+                    ok(transact, None, db, 1)
+                    run('SELECT sum(x) FROM t')
+                    value(7)
+                    advance(100)
+                    ok(transact, None, db, 1)
+                    log('PASS batches', route, setting)
+                finally:
+                    free_st(st, 1)
+                    disconnect(db)
+            finally:
+                free_db(db)
+
+        if sys.platform == 'win32' and driver:
+            import winreg
+            from test_windows_odbc import ODBC_INI, user_dsn
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)') as k:
+                dll = winreg.QueryValueEx(k, 'Driver')[0]
+            with user_dsn(winreg, ':memory:', dll, 0, 0, 0) as name:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name,
+                                    0, winreg.KEY_WRITE) as key:
+                    winreg.SetValueEx(key, 'MultiStatements', 0, winreg.REG_SZ, '1')
+                    winreg.SetValueEx(key, 'NoCreat', 0, winreg.REG_SZ, '0')
+                for override in ('', 'MultiStatements=0;', ''):
+                    ok(alloc_db, env, C.byref(db))
+                    try:
+                        ok(connect, db, None, wide(f'DSN={name};' + override), -3, None, 0, None, 0)
+                        ok(alloc_st, db, C.byref(st))
+                        try:
+                            run('SELECT 1; SELECT 2', -1 if override else 0)
+                            if not override:
+                                advance()
+                                value(2)
+                                advance(100)
+                        finally:
+                            free_st(st, 1)
+                            disconnect(db)
+                    finally:
+                        free_db(db)
+            log('PASS batch DSN and override')
+
     def check_ipd(db, st):
         get = fn('SQLGetStmtAttrW', P, I, P, I, P)
         change = fn('SQLSetStmtAttrW', P, I, P, I)
@@ -327,6 +486,8 @@ def exercise(lib, driver, version, log):
             finally:
                 ok(free_st, st, 1)
 
+        if version == 3:
+            batches()
         for mode in ("Standard", "Main"):
             db = P()
             ok(alloc_db, env, C.byref(db))

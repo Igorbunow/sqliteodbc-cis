@@ -2588,3 +2588,27 @@ transaction mode stays unchanged. Requesting async ON still produces
 Failed environment attribute calls expose HY024 for invalid values
 and HY092 for unknown identifiers via SQLGetDiagRec and SQLGetDiagField.
 A successful attribute call clears the previous diagnostic.
+
+## Alpha.227 Direct SQL batches
+
+MultiStatements defaults to 0. Enable Multiple SQL statements on Advanced
+or specify MultiStatements=1 in the DSN or connection string. An explicit
+connection value overrides the DSN. Use trusted SQL only. Parameterize
+application input in individual statements.
+
+Previously a DDL or transaction keyword could allow trailing commands to
+run immediately, without separate results. Such scripts are now rejected
+before execution by default. Migrate by submitting one command at a time
+or by enabling batches and consuming every result. With bundled SQLite,
+semicolons in trigger bodies, strings and comments do not split commands.
+
+SQLExecDirect executes the first command. Each SQLMoreResults discards
+unread rows and executes the next command. Check SQLNumResultCols and
+SQLRowCount per result, including zero-row changes. SQL_NO_DATA marks the
+end. Closing the cursor, SQLFreeStmt(SQL_CLOSE), replacement or an execution
+error discards pending commands. Auto-commit can leave earlier changes in
+place. Use a manual transaction and roll back on error for atomic updates.
+
+Multi-command SQLPrepare and parameterized batches are rejected. Single
+statements retain their existing parameter handling. No procedure results
+or parameter-array batches are advertised.

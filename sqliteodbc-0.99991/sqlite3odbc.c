@@ -688,6 +688,9 @@ static void unbindcols(STMT *s);
 static void s3stmt_drop(STMT *s);
 
 static SQLRETURN drvexecute(SQLHSTMT stmt, int initial);
+static void clear_preparation(STMT *s);
+static SQLRETURN advance_batch(STMT *s);
+static int extra_sql(const char *tail);
 static SQLRETURN freestmt(HSTMT stmt);
 static SQLRETURN mkbindcols(STMT *s, int ncols);
 static SQLRETURN setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp);
@@ -1855,6 +1858,13 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 	    sql = sqlleft;
 	    continue;
 	}
+        /* Never step a second command inside one result, even after rewriting. */
+        if (extra_sql(sqlleft)) {
+            if (errp) *errp = sqlite3_mprintf("unexpected trailing SQL");
+            haveerr = 1;
+            rc = SQLITE_ERROR;
+            goto tbldone;
+        }
 retrieve:
 	if (sqlite3_bind_parameter_count(tres.stmt) != nparam + (source ? source->has_pk : 0)) {
 	    if (errp) {
@@ -3276,6 +3286,15 @@ sql_skip_trivia(char *p)
     }
 }
 
+static int
+extra_sql(const char *tail)
+{
+    char *p = (char *)tail;
+    if (!p) return 0;
+    while (*(p = sql_skip_trivia(p)) == ';') ++p;
+    return *p != 0;
+}
+
 /**
  * Fixup query string with optional parameter markers.
  * @param sql original query string
@@ -4648,6 +4667,12 @@ getbool(char *string)
     }
     return 0;
 }
+static int
+multi_enabled(const char *value)
+{
+    return !strcmp(value, "1") || !strcasecmp(value, "yes") || !strcasecmp(value, "true");
+}
+
 
 #if defined(_WIN32) || defined(_WIN64)
 /* CatalogMode controls the existing catalog-compatibility behavior.
@@ -9948,6 +9973,7 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
+    if (s->batch) clear_preparation(s);
     s3stmt_end_if(s);
     freeresult(s, 0);
     if (colspec3 && *s->ov3) {
@@ -16070,9 +16096,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_ODBC_SQL_OPT_IEF:
     case SQL_ORDER_BY_COLUMNS_IN_SELECT:
     case SQL_ACCESSIBLE_TABLES:
-    case SQL_MULT_RESULT_SETS:
     case SQL_MULTIPLE_ACTIVE_TXN:
         return info_text(d, dest, valMax, valLen, wide, "N");
+    case SQL_MULT_RESULT_SETS:
+        return info_text(d, dest, valMax, valLen, wide, d->multi_sql ? "Y" : "N");
 #ifdef SQL_CATALOG_NAME
     case SQL_CATALOG_NAME:
 #if defined(_WIN32) || defined(_WIN64)
@@ -16515,7 +16542,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_BATCH_SUPPORT:
     case SQL_BATCH_ROW_COUNT:
-	*((SQLUINTEGER *) val) = 0;
+        *(SQLUINTEGER *)val = !d->multi_sql ? 0 : type == SQL_BATCH_SUPPORT ?
+            SQL_BS_SELECT_EXPLICIT | SQL_BS_ROW_COUNT_EXPLICIT : SQL_BRC_EXPLICIT;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES1:
@@ -17925,6 +17953,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[1040];
     char seconds[32];
+    char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
     char sflag[32], spflag[32], ntflag[32], nwflag[32], biflag[32];
@@ -17989,6 +18018,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "QueryTimeout", seconds, sizeof (seconds));
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
+    getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
     getdsnattr(buf, "syncpragma", spflag, sizeof (spflag));
     ntflag[0] = '\0';
@@ -18037,6 +18067,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #else
     SQLGetPrivateProfileString(buf, "database", "", dbname, sizeof(dbname), ODBC_INI);
 #endif
+    SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
 			       sflag, sizeof (sflag), ODBC_INI);
     SQLGetPrivateProfileString(buf, "syncpragma", "NORMAL",
@@ -18110,6 +18141,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 			       tracef, sizeof (tracef), ODBC_INI);
 #endif
     SetTraceFile(d, tracef);
+    d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
     d->shortnames = getbool(snflag);
     d->longnames = getbool(lnflag);
@@ -18318,6 +18350,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     SQLRETURN ret;
     char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
     char seconds[32];
+    char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
     char tracef[SQL_MAX_MESSAGE_LENGTH], loadext[SQL_MAX_MESSAGE_LENGTH];
     char pwd[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -18393,6 +18426,12 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 #endif
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
+    getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
+#ifndef WITHOUT_DRIVERMGR
+    if (dsn[0] && !multi[0])
+        SQLGetPrivateProfileString(dsn, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
+#endif
+    d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !sflag[0]) {
 	SQLGetPrivateProfileString(dsn, "stepapi", "",
@@ -18545,7 +18584,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
-			 "DSN=%s;Database=%s;StepAPI=%s;Timeout=%s;QueryTimeout=%u;"
+			 "DSN=%s;Database=%s;StepAPI=%s;MultiStatements=%d;Timeout=%s;QueryTimeout=%u;"
 			 "SyncPragma=%s;NoTXN=%s;ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;FKSupport=%s;Tracefile=%s;"
 			 "JournalMode=%s;LoadExt=%s;BigInt=%s;JDConv=%s;"
@@ -18554,7 +18593,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
                          ";CatalogMode=%s"
 #endif
                          ,
-			 dsn, dbname, sflag, busy, (unsigned) d->query_timeout, spflag, ntflag,
+			 dsn, dbname, sflag, d->multi_sql, busy, (unsigned) d->query_timeout, spflag, ntflag,
 			 snflag, lnflag, ncflag, d->main_ro, nwflag, fkflag, tracef,
 			 jmode, loadext, biflag, jdflag, pwd, attas, ilflag
 #if defined(_WIN32) || defined(_WIN64)
@@ -18626,6 +18665,7 @@ freestmt(SQLHSTMT stmt)
     s3stmt_drop(s);
     freeresult(s, 1);
     freep(&s->query);
+    freep(&s->batch);
     d = (DBC *) s->dbc;
     if (d && d->magic == DBC_MAGIC) {
 	STMT *p, *n;
@@ -18814,6 +18854,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
             memset(&s->active[0]->bookmark, 0, sizeof(s->active[0]->bookmark));
 	break;
     case SQL_CLOSE:
+        if (s->batch) { clear_preparation(s); break; }
 	s3stmt_end_if(s);
 	freeresult(s, 0);
 	break;
@@ -19079,10 +19120,15 @@ SQLCloseCursor(SQLHSTMT stmt)
 
     if (!s) return SQL_INVALID_HANDLE;
     HSTMT_NO_PENDING_LOCK(stmt);
-    if (!cursor_open(s)) {
+    if (!cursor_open(s) && !s->batch) {
         setstat(s, -1, "no open cursor", "24000");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
+    }
+    if (s->batch) {
+        clear_preparation(s);
+        HSTMT_UNLOCK(stmt);
+        return SQL_SUCCESS;
     }
     s3stmt_end_if(s);
     freeresult(s, 0);
@@ -23560,16 +23606,21 @@ SQLErrorW(SQLHENV env, SQLHDBC dbc, SQLHSTMT stmt,
 SQLRETURN SQL_API
 SQLMoreResults(SQLHSTMT stmt)
 {
+    STMT *s = (STMT *)stmt;
+    SQLRETURN rc = SQL_NO_DATA;
     HSTMT_NO_PENDING_LOCK(stmt);
     if (stmt == SQL_NULL_HSTMT) {
 	return SQL_INVALID_HANDLE;
     }
-    if (cursor_open((STMT *)stmt)) {
+    if (s->batch) {
+        operation_begin(s);
+        rc = operation_end(s, advance_batch(s));
+    } else if (cursor_open(s)) {
         s3stmt_end_if((STMT *)stmt);
         freeresult((STMT *)stmt, 0);
     }
     HSTMT_UNLOCK(stmt);
-    return SQL_NO_DATA;
+    return rc;
 }
 
 /**
@@ -23733,6 +23784,8 @@ clear_preparation(STMT *s)
     s3stmt_drop(s);
     freeresult(s, -1);
     freep(&s->query);
+    freep(&s->batch);
+    s->batch_next = NULL;
     s->nparams = 0;
     s->prepared_ipd_count = 0;
     s->isselect = 0;
@@ -23826,6 +23879,12 @@ noconn:
             clear_preparation(s);
 	    return SQL_ERROR;
 	}
+        if (extra_sql(rest)) {
+            sqlite3_finalize(s3stmt);
+            setstat(s, -1, "unexpected trailing SQL", *s->ov3 ? "HY000" : "S1000");
+            clear_preparation(s);
+            return SQL_ERROR;
+        }
 	if (sqlite3_bind_parameter_count(s3stmt) != s->nparams) {
 	    dbtraceapi(d, "sqlite3_finalize", 0);
 	    sqlite3_finalize(s3stmt);
@@ -24174,7 +24233,7 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
-    if (!s->query) {
+    if (!s->query || s->batch) {
 	setstat(s, -1, "no query prepared", (*s->ov3) ? "HY010" : "S1010");
 	return SQL_ERROR;
     }
@@ -24403,6 +24462,113 @@ cleanup:
     return ret;
 }
 
+/* Only this call owns the SQL text while preparing or executing. A
+ * successful result hands ownership to the statement until close/advance. */
+static SQLRETURN
+batch_step(STMT *s, char *storage, char *sql)
+{
+    char *next = sql + strlen(sql) + 1;
+    SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS);
+
+    if (rc == SQL_SUCCESS) {
+        rc = drvexecute(s, 1);
+        if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
+    }
+    if (SQL_SUCCEEDED(rc)) {
+        s->batch = storage;
+        s->batch_next = *next ? next : NULL;
+    } else {
+        xfree(storage);
+        clear_preparation(s);
+    }
+    return rc;
+}
+
+static SQLRETURN
+advance_batch(STMT *s)
+{
+    char *storage = s->batch, *next = s->batch_next;
+    if (!next) {
+        clear_preparation(s);
+        return SQL_NO_DATA;
+    }
+    s->batch = s->batch_next = NULL;
+    return batch_step(s, storage, sql_skip_trivia(next));
+}
+
+/* Keep the input buffer immutable. Preflight all markers before the first
+ * write, but leave SQLite preparation until each result is requested. */
+static SQLRETURN
+submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
+{
+    size_t len = length == SQL_NTS ? strlen((char *)query) : (size_t)length;
+    char *storage, *first, *part, *p;
+    int markers = 0, multiple = 0;
+    SQLRETURN rc;
+
+    if (!memchr(query, ';', len)) goto single;
+    storage = xmalloc(len + 2);
+    if (!storage) {
+        clear_preparation(s);
+        return nomem(s);
+    }
+    memcpy(storage, query, len);
+    storage[len] = storage[len + 1] = 0;
+    first = storage;
+    while (*(first = sql_skip_trivia(first)) == ';') ++first;
+    part = p = first;
+    while (*p) {
+        char *end = sql_token_end(p);
+        if (end != p) {
+            p = end;
+            continue;
+        }
+        if (*p == '?' || *p == ':' || *p == '@' || *p == '$') markers = 1;
+        if (*p++ != ';') continue;
+#ifndef SQLITE_DYNLOAD
+        {
+            char saved = *p;
+            int complete;
+            *p = 0;
+            complete = sqlite3_complete(part);
+            *p = saved;
+            if (complete == SQLITE_NOMEM) {
+                xfree(storage);
+                clear_preparation(s);
+                return nomem(s);
+            }
+            if (!complete) continue; /* Inside CREATE TRIGGER. */
+        }
+#endif
+        end = p;
+        while (*(end = sql_skip_trivia(end)) == ';') ++end;
+        if (!*end) {
+            p[-1] = *p = 0;
+            break;
+        }
+        multiple = 1;
+        p[-1] = 0;
+        memset(p, ' ', end - p);
+        p = end;
+        part = p;
+    }
+    if (multiple && (!direct || !((DBC *)s->dbc)->multi_sql || markers)) {
+        xfree(storage);
+        clear_preparation(s);
+        setstat(s, -1, markers ? "parameterized batches are not supported" :
+                !direct ? "prepared batches are not supported" :
+                "multiple statements require MultiStatements=1",
+                *s->ov3 ? "HYC00" : "S1C00");
+        return SQL_ERROR;
+    }
+    if (multiple) return batch_step(s, storage, first);
+    xfree(storage);
+single:
+    rc = drvprepare(s, query, length);
+    if (direct && rc == SQL_SUCCESS) rc = drvexecute(s, 1);
+    return rc;
+}
+
 static int
 valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
 {
@@ -24418,7 +24584,7 @@ valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
 
 #ifndef WINTERFACE
 static SQLRETURN
-prepare_ansi(STMT *s, SQLCHAR *query, SQLINTEGER length)
+prepare_ansi(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
 {
     if (!valid_sql_input(s, query, length)) return SQL_ERROR;
 #if defined(_WIN32) || defined(_WIN64)
@@ -24429,12 +24595,12 @@ prepare_ansi(STMT *s, SQLCHAR *query, SQLINTEGER length)
             clear_preparation(s);
             return nomem(s);
         }
-        ret = drvprepare(s, (SQLCHAR *)text, SQL_NTS);
+        ret = submit_sql(s, (SQLCHAR *)text, SQL_NTS, direct);
         uc_free(text);
         return ret;
     }
 #endif
-    return drvprepare(s, query, length);
+    return submit_sql(s, query, length, direct);
 }
 
 /**
@@ -24452,7 +24618,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 
     HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    ret = prepare_ansi((STMT *)stmt, query, queryLen);
+    ret = prepare_ansi((STMT *)stmt, query, queryLen, 0);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -24461,7 +24627,7 @@ SQLPrepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 
 #ifdef WINTERFACE
 static SQLRETURN
-prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
+prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length, int direct)
 {
     SQLRETURN ret;
     char *text;
@@ -24483,7 +24649,7 @@ prepare_wide(STMT *s, SQLWCHAR *query, SQLINTEGER length)
         clear_preparation(s);
         return nomem(s);
     }
-    ret = drvprepare(s, (SQLCHAR *)text, SQL_NTS);
+    ret = submit_sql(s, (SQLCHAR *)text, SQL_NTS, direct);
     uc_free(text);
     return ret;
 }
@@ -24503,7 +24669,7 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 
     HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    ret = prepare_wide((STMT *)stmt, query, queryLen);
+    ret = prepare_wide((STMT *)stmt, query, queryLen, 0);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -24545,10 +24711,7 @@ SQLExecDirect(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
 
     HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    ret = prepare_ansi((STMT *)stmt, query, queryLen);
-    if (ret == SQL_SUCCESS) {
-	ret = drvexecute(stmt, 1);
-    }
+    ret = prepare_ansi((STMT *)stmt, query, queryLen, 1);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -24571,10 +24734,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 
     HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    ret = prepare_wide((STMT *)stmt, query, queryLen);
-    if (ret == SQL_SUCCESS) {
-	ret = drvexecute(stmt, 1);
-    }
+    ret = prepare_wide((STMT *)stmt, query, queryLen, 1);
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -24630,7 +24790,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_QUERY_TIMEOUT      25
 #define KEY_ADVISORY_RO        26
 #define KEY_DSN_DATABASE       27
-#define NUMOFKEYS              28
+#define KEY_MULTI_SQL          28
+#define NUMOFKEYS              29
 
 typedef struct {
     BOOL supplied;
@@ -24662,6 +24823,7 @@ static struct {
     { "QueryTimeout", KEY_QUERY_TIMEOUT },
     { "Driver", KEY_DRIVER },
     { "StepAPI", KEY_STEPAPI },
+    { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
     { "NoTXN", KEY_NOTXN },
     { "ShortNames", KEY_SHORTNAM },
@@ -24915,6 +25077,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_NOCREAT].attr,
 				     ODBC_INI);
     }
+    if ((parent || setupdlg->attr[KEY_MULTI_SQL].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "MultiStatements",
+                             multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_DSN_DATABASE].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ForceDSNDatabase",
                              getbool(setupdlg->attr[KEY_DSN_DATABASE].attr) ? "1" : "0")) return FALSE;
@@ -25062,6 +25227,9 @@ GetAttributes(SETUPDLG *setupdlg)
 				   sizeof (setupdlg->attr[KEY_NOCREAT].attr),
 				   ODBC_INI);
     }
+    if (!setupdlg->attr[KEY_MULTI_SQL].supplied)
+        SQLGetPrivateProfileString(dsn, "MultiStatements", "0", setupdlg->attr[KEY_MULTI_SQL].attr,
+                                   sizeof(setupdlg->attr[KEY_MULTI_SQL].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_DSN_DATABASE].supplied)
         strcpy(setupdlg->attr[KEY_DSN_DATABASE].attr, dsn_policy(dsn, "ForceDSNDatabase") ? "1" : "0");
     if (!setupdlg->attr[KEY_ADVISORY_RO].supplied)
@@ -25582,6 +25750,7 @@ static const struct {
     { IDC_SHORTNAM, PAGE_ADVANCED, "Request short column names from SQLite." },
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
+    { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow SQLExecDirect batches without parameters. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },
@@ -25756,6 +25925,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
+        CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -25905,6 +26075,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   CB_GETLBTEXT, index,
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
+            strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
 		   "1" : "0");
@@ -26058,6 +26229,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   (WPARAM) (MAXTONAME - 1), (LPARAM) 0);
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
+        CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -26148,6 +26320,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   CB_GETLBTEXT, index,
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
+            strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
 		   "1" : "0");
@@ -26344,7 +26517,7 @@ retry:
 
 	buf[0] = '\0';
 	count = snprintf(buf, sizeof (buf),
-			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;"
+			 "%s%s%s%s%s%sDatabase=%s;StepAPI=%s;MultiStatements=%d;"
 			 "SyncPragma=%s;NoTXN=%s;Timeout=%s;QueryTimeout=%u;"
 			 "ShortNames=%s;LongNames=%s;"
 			 "NoCreat=%s;ReadOnly=%d;NoWCHAR=%s;"
@@ -26358,6 +26531,7 @@ retry:
 			 drv_0 ? ";" : "",
                          legacy_path ? legacy_path : "",
 			 setupdlg->attr[KEY_STEPAPI].attr,
+                         multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr),
 			 setupdlg->attr[KEY_SYNCP].attr,
 			 setupdlg->attr[KEY_NOTXN].attr,
 			 setupdlg->attr[KEY_BUSY].attr, (unsigned) d->query_timeout,
@@ -26435,6 +26609,7 @@ retry:
             fflush(d->trace);
         }
     }
+    d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);
     d->longnames = getbool(setupdlg->attr[KEY_LONGNAM].attr);
