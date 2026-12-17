@@ -856,6 +856,55 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
     execute(f'DROP TABLE "{child}"')
     execute(f'DROP TABLE "{parent}"')
 
+    # Distinct prefixes and tails expose column carry-over and silent clipping.
+    pk = 'PK ' + pk * 36 + ' END-P'
+    fk = 'FK ' + fk * 40 + ' END-F'
+    quoted = pk.replace('"', '""')
+    execute(f'CREATE TABLE "{parent}"(id INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
+    execute(f'CREATE TABLE "{child}"(ref INTEGER CONSTRAINT [{fk}] REFERENCES "{parent}")')
+    for source, handle in (('writer', writer), ('peer', peer)):
+        for kind, col, name in (('primary', 6, pk), ('foreign', 12, fk), ('parent', 13, pk)):
+            raw = name.encode(codec)
+            for method in ('chunks', 'short', 'exact'):
+                detail = f'{label} {source} {kind} {method}'
+                capacity = (len(raw) if method == 'exact' else 32) + term
+                buf, size = C.create_string_buffer(capacity + 8), L()
+                guard = b'?' * 8
+                with api.handle(3, handle) as st:
+                    if kind == 'primary':
+                        rc = primary(st, None, 0, None, 0, argument(parent), -3)
+                    else:
+                        rc = foreign(st, None, 0, None, 0, argument(parent), -3,
+                                     None, 0, None, 0, argument(child), -3)
+                    api.ok(rc, 3, st, detail)
+                    if method != 'chunks':
+                        api.ok(api.bind(st, col, ctype, buf, capacity, C.byref(size)), 3, st, detail)
+                    else:
+                        api.ok(api.fetch(st), 3, st, detail)
+                    for offset in range(0, len(raw), capacity - term):
+                        buf.raw = b'?' * len(buf)
+                        size.value = -99
+                        rc = (api.get(st, col, ctype, buf, capacity, C.byref(size))
+                              if method == 'chunks' else api.fetch(st))
+                        diag = api.diagnostics(3, st)
+                        remaining = len(raw) - offset
+                        chunk = raw[offset:offset+capacity-term]
+                        truncated = len(chunk) < remaining
+                        info = f'{detail} offset={offset} rc={rc} length={size.value}/{remaining} {diag}'
+                        require(rc == int(truncated) and size.value == remaining, info)
+                        require(any(d[0] == '01004' for d in diag) == truncated, info)
+                        require(buf.raw[:len(chunk)+term] == chunk + bytes(term), info)
+                        require(buf.raw[capacity:] == guard, info)
+                        if method != 'chunks':
+                            break
+                    if method == 'chunks':
+                        api.ok(api.get(st, col, ctype, buf, capacity, C.byref(size)), 3, st, detail, (100,))
+                        require(buf.raw[capacity:] == guard, detail)
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Long key verified', label, source, kind + '-' + method)
+    execute(f'DROP TABLE "{child}"')
+    execute(f'DROP TABLE "{parent}"')
+
 
 def check_fk_cycle(api, writer, peer, mode, label, note, execute, catalog_rows):
     """Check both directions, a self-reference and an unrelated filter pair."""
@@ -1448,7 +1497,7 @@ if __name__ == '__main__':
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
-                  'Key DDL verified': set(), 'Key text verified': set()}
+                  'Key DDL verified': set(), 'Key text verified': set(), 'Long key verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1458,7 +1507,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite KEY TEXT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite LONG KEYS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1476,10 +1525,12 @@ if __name__ == '__main__':
                     target = 1176
                 if name == "Key text verified":
                     target = 672
+                if name == "Long key verified":
+                    target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS KEY TEXT 672')
+            note('PASS LONG KEYS 756')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

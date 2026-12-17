@@ -2105,3 +2105,8 @@ Windows x64 acceptance 20261217T094104Z (0e7ba9d, tests 6eec575)
 passed 1176 primary key DDL checks, 17010 foreign key metadata rows
 and 42 recovery cases. Both connections reported consistent names
 after renames, table replacement, commit and rollback.
+
+Windows x64 acceptance 20261217T094535Z (0e7ba9d, tests d3dc6e1)
+passed 42 recovery scenarios, 17010 metadata rows and 672 key text
+checks. ANSI CP1251 and Unicode each passed 168 bound and 168
+SQLGetData checks including byte lengths and terminators.
