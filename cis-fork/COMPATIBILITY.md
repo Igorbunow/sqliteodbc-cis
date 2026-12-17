@@ -1839,3 +1839,8 @@ the pending transaction commits successfully. If a reader blocks that
 commit in rollback journal mode, the writer remains in manual mode.
 After releasing the reader the application can retry enabling autocommit
 or roll back through SQLEndTran without repeating its original write.
+
+Windows x64 acceptance 20261217T024304Z (4b8c43c) passed 1144 checks.
+All 32 blocked commits and 32 blocked writes reported HY000/SQLITE_BUSY.
+Failed autocommit transitions preserved manual mode for retry or rollback.
+The installed DLL hash matched the package manifest.

@@ -12,6 +12,54 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+def check_deferred_key(api, h, peer, mode, note):
+    """A failed deferred FK check must leave the writer able to repair or undo."""
+    def execute(sql):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    snapshot = ("SELECT (SELECT count(*) FROM DeferredParent) || ',' || "
+                "(SELECT count(*) FROM DeferredChild)")
+    api.value(h, 'PRAGMA foreign_keys', b'1', mode=mode)
+    execute('CREATE TABLE DeferredParent(id INTEGER PRIMARY KEY)')
+    execute('CREATE TABLE DeferredChild(pid INTEGER REFERENCES DeferredParent(id) '
+            'DEFERRABLE INITIALLY DEFERRED)')
+    for turn_on in (False, True):
+        for repair in (False, True):
+            label = ('autocommit' if turn_on else 'explicit', 'repair' if repair else 'rollback')
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual mode')
+            try:
+                execute('INSERT INTO DeferredChild VALUES(42)')
+                rc = api.setattr(h, 102, P(1), 0) if turn_on else api.endtran(2, h, 0)
+                diag = api.diagnostics(2, h)
+                note('Deferred rejection', *label, rc, diag)
+                require(rc == -1 and any((native & 255) == 19 for _, native, _ in diag),
+                        f'Expected SQLITE_CONSTRAINT, got {rc} {diag}')
+                state = I(-1)
+                api.ok(api.getattr(h, 102, C.byref(state), C.sizeof(state), None),
+                       2, h, 'Check manual mode')
+                require(state.value == 0, f'{label} lost manual mode')
+                api.value(h, snapshot, b'0,1', mode=mode)
+                api.value(peer, snapshot, b'0,0', mode=mode)
+                if repair:
+                    execute('INSERT INTO DeferredParent VALUES(42)')
+                    api.value(peer, snapshot, b'0,0', mode=mode)
+                    rc = api.setattr(h, 102, P(1), 0) if turn_on else api.endtran(2, h, 0)
+                    api.ok(rc, 2, h, 'Commit repaired transaction')
+                else:
+                    api.ok(api.endtran(2, h, 1), 2, h, 'Undo invalid child')
+                api.value(peer, snapshot, b'1,1' if repair else b'0,0', mode=mode)
+                note('PASS deferred', *label, mode)
+            finally:
+                api.ok(api.endtran(2, h, 1), 2, h, 'Cleanup transaction')
+                api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Restore autocommit')
+            if repair:
+                execute('DELETE FROM DeferredChild')
+                execute('DELETE FROM DeferredParent')
+    execute('DROP TABLE DeferredChild')
+    execute('DROP TABLE DeferredParent')
+
+
 def check_commit_retry(api, h, peer, mode, note):
     """Keep a reader active while a writer attempts to commit in DELETE mode."""
     query = 'SELECT v FROM CommitTest'
@@ -148,6 +196,7 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
 
 
 def checks(api, h, mode, note, longnames, peer):
+    check_deferred_key(api, h, peer, mode, note)
     check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)
     dm = C.WinDLL('odbc32.dll')
@@ -551,7 +600,7 @@ def run(folder, note):
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
             for option in ("", "ShortNames", "LongNames", "StepAPI"):
-                text = f"DSN={name};Timeout=100;" + (f"{option}=1;" if option else "")
+                text = f"DSN={name};Timeout=100;FKSupport=1;" + (f"{option}=1;" if option else "")
                 note("Testing", mode, option or "default")
                 with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
                     with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):
