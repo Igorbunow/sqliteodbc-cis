@@ -23651,6 +23651,11 @@ noconn:
 	    return SQL_ERROR;
 	}
 	ncols = sqlite3_column_count(s3stmt);
+        /* WITH may prefix DML. Let SQLite distinguish it from a query
+         * or a statement with RETURNING before choosing the cursor path. */
+        if (!ncols && !strncasecmp(sql_skip_trivia((char *)s->query), "with", 4)) {
+            s->isselect = 0;
+        }
 	s->guessed_types = 0;
 	setupdyncols(s, s3stmt, &ncols);
 	s->ncols = ncols;

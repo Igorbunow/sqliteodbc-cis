@@ -2528,6 +2528,46 @@ def deferred_select(api, h, mode, label, note, dm, attr):
             api.ok(columns(st, C.byref(count)), 3, st, sql)
             require(count.value == width, f'{label} {sql} columns={count.value}')
             note('VALUES verified', label, 'width', width)
+    check_cte(api, h, mode, label, note, dm, attr)
+
+
+def check_cte(api, h, mode, label, note, dm, attr):
+    deferred_query(api, h, mode, label, note, dm, attr,
+                   'WITH q(x) AS (VALUES(?)) SELECT x FROM q',
+                   'CTE verified', (1, 2, 1))
+    row_count = dm.SQLRowCount
+    row_count.argtypes, row_count.restype = [P, C.POINTER(L)], S
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TEMP TABLE CteRows(x INTEGER PRIMARY KEY)', mode)
+    for case, sql, expected, total in (
+            ('insert', '/* test */ WiTh q(x) AS (VALUES(1),(2)) INSERT INTO CteRows SELECT x FROM q', 2, 3),
+            ('update', 'WITH q AS (SELECT 10 AS n) UPDATE CteRows SET x=x+(SELECT n FROM q)', 2, 23),
+            ('miss', 'WITH q(n) AS (VALUES(0)) DELETE FROM CteRows WHERE x IN q', 0, 23),
+            ('delete', 'WITH RECURSIVE q(n) AS (VALUES(11)) DELETE FROM CteRows WHERE x IN q', 1, 12),
+            ('replace', 'WITH q(n) AS (VALUES(12)) REPLACE INTO CteRows SELECT n FROM q', 1, 12)):
+        with api.handle(3, h) as st:
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (0,) if expected else (100,))
+            count = L(-1)
+            api.ok(row_count(st, C.byref(count)), 3, st, sql)
+            require(count.value == expected, f'{label} {case} count={count.value} expected={expected}')
+            note('CTE verified', label, case, 'count')
+        api.value(h, 'SELECT sum(x) FROM CteRows', str(total).encode(), mode=mode)
+        note('CTE verified', label, case, 'contents')
+    sql = 'WITH q(x) AS (VALUES(?)) INSERT INTO CteRows SELECT x FROM q'
+    with api.handle(3, h) as st:
+        params, lengths = (C.c_int * 3)(3, 4, 5), (L * 3)(4, 4, 4)
+        api.ok(attr(st, 22, P(3), 0), 3, st, sql)
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, params, 4, lengths), 3, st, sql)
+        api.ok(api.execute(st), 3, st, sql)
+        count = L(-1)
+        api.ok(row_count(st, C.byref(count)), 3, st, sql)
+        require(count.value == 3, f'{label} CTE array count={count.value}')
+        note('CTE verified', label, 'array', 'count')
+    api.value(h, 'SELECT sum(x) FROM CteRows', b'24', mode=mode)
+    note('CTE verified', label, 'array', 'contents')
+    with api.handle(3, h) as st:
+        api.exec(st, 'DROP TABLE CteRows', mode)
 
 
 def deferred_query(api, h, mode, label, note, dm, attr, sql, group, expected_rows):
@@ -2624,6 +2664,7 @@ if __name__ == '__main__':
                   "Array verified": set(),
                   "Deferred SELECT verified": set(),
                   "VALUES verified": set(),
+                  "CTE verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2638,10 +2679,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite VALUES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CTE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "CTE verified":
+                    target = 903
                 if name == "VALUES verified":
                     target = 516
                 if name == "Deferred SELECT verified":
@@ -2703,7 +2746,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS VALUES 516')
+            note('PASS CTE 903')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

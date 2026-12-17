@@ -2495,3 +2495,14 @@ reports the prepared width. Parameter arrays preserve rows across sets,
 and cancellation discards partial results before a retry. Leading comments
 and comments between VALUES and the opening parenthesis are allowed.
 INSERT INTO ... VALUES keeps its DML behavior.
+
+Windows x64 acceptance 20261217T175232Z (e6ec38e) passed 42 recovery
+scenarios, 17010 metadata rows and 516 VALUES checks.
+
+### Alpha.215 — affected rows for DML with common table expressions
+
+For statements starting with WITH, the driver uses the prepared SQLite
+column count to distinguish DML without output columns from queries.
+SQLRowCount reports affected rows including cumulative parameter array
+counts. A DELETE matching no rows returns SQL_NO_DATA in ODBC 3.
+Statements with output columns retain their existing result path.
