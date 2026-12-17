@@ -1153,6 +1153,40 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                                     f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
                     api.ok(api.fetch(st), 3, st, detail, (100,))
                     note('Catalog keys verified', label, phase, alias + '-' + kind)
+            for kind in ('tables', 'columns', 'mask', 'privileges'):
+                detail = f'{label} {phase} {alias} {kind}'
+                with api.handle(3, writer) as st:
+                    literal = kind in ('tables', 'columns')
+                    if literal:
+                        api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                    cat = f'"{alias.upper()}"' if literal else alias
+                    params = (argument(cat), -3, argument(''), 0,
+                              argument('parentns' if literal else 'Par%NS'), -3)
+                    if kind == 'tables':
+                        rc = api.tables[mode](st, *params, argument('TABLE'), -3)
+                    elif kind == 'privileges':
+                        rc = privileges(st, *params)
+                    else:
+                        column = (tag or 'missing') + 'ID' if literal else '%ID'
+                        rc = api.columns[mode](st, *params, argument(column), -3)
+                    api.ok(rc, 3, st, detail)
+                    if tag:
+                        rights = ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')
+                        for right in (rights if kind == 'privileges' else (None,)):
+                            api.ok(api.fetch(st), 3, st, detail)
+                            fields = {1: alias, 3: 'ParentNS'}
+                            if right:
+                                fields[6] = right
+                            else:
+                                fields[4] = 'TABLE' if kind == 'tables' else tag + 'ID'
+                            for col, value in fields.items():
+                                buf, size = C.create_string_buffer(128), L()
+                                api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                                raw = value.encode(codec)
+                                require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                        f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Catalog listing verified', label, phase, alias + '-' + kind)
         for kind, pc, fc, expected in (
             ('pair', second, second, second),
             ('parent', second, None, second),
@@ -1861,7 +1895,7 @@ if __name__ == '__main__':
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
-                  "Catalog keys verified": set(),
+                  "Catalog keys verified": set(), "Catalog listing verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -1876,11 +1910,11 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CATALOG KEYS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CATALOG LISTING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
-                if name in ("Literal verified", "Catalog keys verified"):
+                if name in ("Literal verified", "Catalog keys verified", "Catalog listing verified"):
                     target = 2016
                 if name in ("Pattern verified", "Schema FK verified", "Attached FK verified", "Explicit FK verified"):
                     target = 1008
@@ -1905,7 +1939,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CATALOG KEYS 2016')
+            note('PASS CATALOG LISTING 2016')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

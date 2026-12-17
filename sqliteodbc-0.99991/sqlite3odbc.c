@@ -9921,6 +9921,26 @@ static COL tablePrivSpec3[] = {
     { "SYSTEM", "TABLEPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 50 }
 };
 
+static SQLRETURN key_catalog(STMT *, SQLCHAR *, SQLSMALLINT, char **);
+
+static int
+all_catalog_request(STMT *s, SQLCHAR *cat, SQLSMALLINT length)
+{
+    return !s->metadata_id && cat && (length == 1 || length == SQL_NTS) &&
+           cat[0] == '%' && (length == 1 || !cat[1]);
+}
+
+/* Keep the legacy all-catalog request separate from literal aliases. */
+static SQLRETURN
+listing_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, char **name)
+{
+    if (all_catalog_request(s, cat, length)) {
+        *name = NULL;
+        return SQL_SUCCESS;
+    }
+    return key_catalog(s, cat, length, name);
+}
+
 static SQLRETURN catalog_argument(STMT *, SQLCHAR *, SQLSMALLINT, char **);
 
 static int
@@ -9961,8 +9981,8 @@ drvtableprivileges(SQLHSTMT stmt,
     STMT *s;
     DBC *d;
     int ncols, rc, npatt;
-    char *errp = NULL, *sql, *tname;
-    const char *qualifier = "NULL", *owner = "NULL";
+    char *errp = NULL, *sql, *tname, *catalog;
+    const char *qualifier;
 
     ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
 		      tablePrivSpec3, array_size(tablePrivSpec3), NULL);
@@ -9972,7 +9992,7 @@ drvtableprivileges(SQLHSTMT stmt,
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
     if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
-    if (!s->metadata_id && cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
+    if (all_catalog_request(s, cat, catLen)) {
 	table = NULL;
 	goto doit;
     }
@@ -9990,22 +10010,26 @@ doit:
     if (ret != SQL_SUCCESS) return ret;
     npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
-#if defined(_WIN32) || defined(_WIN64)
-    if (d->xcelqrx) {
-        qualifier = "'main'";
-        owner = "''";
+    ret = listing_catalog(s, cat, catLen, &catalog);
+    if (ret != SQL_SUCCESS) {
+        xfree(tname);
+        return ret == SQL_NO_DATA ? SQL_SUCCESS : ret;
     }
+    qualifier = catalog;
+#if defined(_WIN32) || defined(_WIN64)
+    if (d->xcelqrx && !qualifier) qualifier = "main";
 #endif
     /* Preserve the legacy synthetic privileges with one table-name filter. */
     sql = sqlite3_mprintf(
-        "SELECT %s AS TABLE_QUALIFIER, %s AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
+        "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
         " '' AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
-        " FROM sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
+        " FROM %Q.sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
         " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
         " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
         " WHERE type IN ('table','view') AND %s%Q%s ORDER BY tbl_name, p.privilege",
-        qualifier, owner, npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
         tname, npatt ? " ESCAPE '\\'" : ")");
+    xfree(catalog);
     xfree(tname);
     if (!sql) {
 	return nomem(s);
@@ -19687,6 +19711,8 @@ drvtables(SQLHSTMT stmt,
     DBC *d;
     int ncols, asize, rc, npatt;
     char *errp = NULL, *sql, *tname;
+    char *catalog;
+    const char *qualifier;
     char *where = "(type = 'table' or type = 'view')";
 
     ret = mkresultset(stmt, tableSpec2, array_size(tableSpec2),
@@ -19724,7 +19750,7 @@ drvtables(SQLHSTMT stmt,
 	s->rowp = s->rowprs = -1;
 	return SQL_SUCCESS;
     }
-    if (!s->metadata_id && cat && (catLen > 0 || catLen == SQL_NTS) && cat[0] == '%') {
+    if (all_catalog_request(s, cat, catLen)) {
 	table = NULL;
 	goto doit;
     }
@@ -19786,51 +19812,23 @@ doit:
     if (ret != SQL_SUCCESS) return ret;
     npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
+    ret = listing_catalog(s, cat, catLen, &catalog);
+    if (ret != SQL_SUCCESS) {
+        xfree(tname);
+        return ret == SQL_NO_DATA ? SQL_SUCCESS : ret;
+    }
+    qualifier = catalog;
 #if defined(_WIN32) || defined(_WIN64)
-    if (npatt) {
-	sql = sqlite3_mprintf("select %s as 'TABLE_CAT', "
-			      "%s as 'TABLE_SCHEM', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "upper(type) as 'TABLE_TYPE', "
-			      "NULL as 'REMARKS' "
-			      "from sqlite_master where %s "
-			      "and tbl_name like %Q ESCAPE '\\'",
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      where, tname);
-    } else {
-	sql = sqlite3_mprintf("select %s as 'TABLE_CAT', "
-			      "%s as 'TABLE_SCHEM', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "upper(type) as 'TABLE_TYPE', "
-			      "NULL as 'REMARKS' "
-			      "from sqlite_master where %s "
-			      "and lower(tbl_name) = lower(%Q)",
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      where, tname);
-    }
-#else
-    if (npatt) {
-	sql = sqlite3_mprintf("select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "upper(type) as 'TABLE_TYPE', "
-			      "NULL as 'REMARKS' "
-			      "from sqlite_master where %s "
-			      "and tbl_name like %Q ESCAPE '\\'",
-			      where, tname);
-    } else {
-	sql = sqlite3_mprintf("select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "upper(type) as 'TABLE_TYPE', "
-			      "NULL as 'REMARKS' "
-			      "from sqlite_master where %s "
-			      "and lower(tbl_name) = lower(%Q)",
-			      where, tname);
-    }
+    if (d->xcelqrx && !qualifier) qualifier = "main";
 #endif
+    sql = sqlite3_mprintf(
+        "SELECT %Q AS TABLE_CAT, %Q AS TABLE_SCHEM, tbl_name AS TABLE_NAME,"
+        " upper(type) AS TABLE_TYPE, NULL AS REMARKS FROM %Q.sqlite_master"
+        " WHERE %s AND %s%Q%s",
+        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", where,
+        npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+        tname, npatt ? " ESCAPE '\\'" : ")");
+    xfree(catalog);
     xfree(tname);
     if (!sql) {
 	return nomem(s);
@@ -20129,7 +20127,7 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name, int
     return kept;
 }
 
-static SQLRETURN column_rows(STMT *s, char *tname, char *cname, int npatt);
+static SQLRETURN column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog);
 
 /**
  * Internal retrieve column information on table.
@@ -20171,7 +20169,11 @@ drvcolumns(SQLHSTMT stmt,
     sret = catalog_argument(s, col, colLen, &cname);
     if (sret == SQL_SUCCESS) {
         int npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
-        sret = npatt < 0 ? nomem(s) : column_rows(s, tname, cname, npatt);
+        char *catalog = NULL;
+        sret = npatt < 0 ? nomem(s) : listing_catalog(s, cat, catLen, &catalog);
+        if (sret == SQL_SUCCESS) sret = column_rows(s, tname, cname, npatt, catalog);
+        else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
+        xfree(catalog);
         xfree(cname);
     }
     xfree(tname);
@@ -20179,7 +20181,7 @@ drvcolumns(SQLHSTMT stmt,
 }
 
 static SQLRETURN
-column_rows(STMT *s, char *tname, char *cname, int npatt)
+column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 {
     SQLRETURN sret;
     DBC *d = (DBC *) s->dbc;
@@ -20189,18 +20191,18 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
     PTRDIFF_T size;
     char *errp = NULL, *sql, **rowp, **trows;
 
-    pragma = d->version >= verinfo(3,31,0) ? "PRAGMA table_xinfo(%Q)" : "PRAGMA table_info(%Q)";
+    pragma = d->version >= verinfo(3,31,0) ? "table_xinfo" : "table_info";
     if (!s->metadata_id && !strcmp(cname, "%")) {
 	cname[0] = '\0';
     }
     if (npatt) {
-	sql = sqlite3_mprintf("select tbl_name from sqlite_master where "
+	sql = sqlite3_mprintf("select tbl_name from %Q.sqlite_master where "
 			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q ESCAPE '\\'", tname);
+			      "and tbl_name like %Q ESCAPE '\\'", catalog ? catalog : "main", tname);
     } else {
-	sql = sqlite3_mprintf("select tbl_name from sqlite_master where "
+	sql = sqlite3_mprintf("select tbl_name from %Q.sqlite_master where "
 			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q)", tname);
+			      "and lower(tbl_name) = lower(%Q)", catalog ? catalog : "main", tname);
     }
     if (!sql) {
 	return nomem(s);
@@ -20233,7 +20235,8 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
     }
     size = 0;
     for (i = 1; i <= tnrows; i++) {
-	sql = sqlite3_mprintf(pragma, trows[i]);
+	sql = catalog ? key_pragma(d, pragma, trows[i], catalog) :
+                        sqlite3_mprintf("PRAGMA main.%s(%Q)", pragma, trows[i]);
 	if (!sql) {
 	    sqlite3_free_table(trows);
 	    return nomem(s);
@@ -20277,7 +20280,8 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
     s->rowfree = freerows;
     roffs = 1;
     for (i = 1; i <= tnrows; i++) {
-	sql = sqlite3_mprintf(pragma, trows[i]);
+	sql = catalog ? key_pragma(d, pragma, trows[i], catalog) :
+                        sqlite3_mprintf("PRAGMA main.%s(%Q)", pragma, trows[i]);
 	if (!sql) {
 	    sqlite3_free_table(trows);
 	    return nomem(s);
@@ -20311,10 +20315,10 @@ column_rows(STMT *s, char *tname, char *cname, int npatt)
 	    for (k = 0; k < nr; k++) {
 		m = asize * (roffs + k);
 #if defined(_WIN32) || defined(_WIN64)
-		s->rows[m + 0] = xstrdup(d->xcelqrx ? "main" : "");
+		s->rows[m + 0] = xstrdup(catalog ? catalog : d->xcelqrx ? "main" : "");
 		s->rows[m + 1] = xstrdup("");
 #else
-		s->rows[m + 0] = xstrdup("");
+		s->rows[m + 0] = xstrdup(catalog ? catalog : "");
 		s->rows[m + 1] = xstrdup("");
 #endif
 		s->rows[m + 2] = xstrdup(trows[i]);
