@@ -8,6 +8,10 @@ confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fai
 [[ $# -le 1 ]] || fail 'Usage: publ.sh [existing-release-tag]'
 cd "$(git rev-parse --show-toplevel)"
 git diff --quiet && git diff --cached --quiet || fail 'Uncommitted tracked changes'
+help_text=$(gh attestation verify --help) || fail 'Update GitHub CLI'
+for flag in --source-ref --source-digest --signer-workflow --deny-self-hosted-runners; do
+    [[ $help_text == *"$flag"* ]] || fail "Update GitHub CLI for $flag"
+done
 gh auth status
 git fetch origin --prune --tags
 if [[ $# == 1 ]]; then
@@ -76,6 +80,12 @@ fi
 mkdir -p dist
 out=$(mktemp -d "$PWD/dist/release-${version}.XXXXXX")
 gh release download "$tag" -R "$repo" --dir "$out"
+for asset in SHA256SUMS sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe"; do
+    gh attestation verify "$out/$asset" --repo "$repo" \
+        --signer-workflow "$repo/.github/workflows/$workflow" \
+        --source-ref "refs/tags/$tag" --source-digest "$target" \
+        --deny-self-hosted-runners || fail "Invalid or missing attestation for $asset"
+done
 (cd "$out" && sha256sum -c SHA256SUMS)
 for name in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe" build-info.txt; do
     [[ -f "$out/$name" ]] || fail "Missing $name"

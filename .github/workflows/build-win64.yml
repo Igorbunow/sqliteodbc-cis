@@ -96,6 +96,16 @@ jobs:
           ./build-win64.sh dist/ci-win64
           cd dist/ci-win64
           sha256sum -c SHA256SUMS
+      - name: Install optional signing tools
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        run: apt-get install -y --no-install-recommends openssl osslsigncode || echo '::warning::Signing tools unavailable'
+      - name: Optionally sign trusted test builds
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          CIS_TEST_PEM_B64: ${{ secrets.CIS_TEST_PEM_B64 }}
+          CIS_SIGN_MODE: ${{ vars.CIS_SIGN_MODE || 'optional' }}
+        run: |
+          bash cis-fork/packaging/test-sign.sh dist/ci-win64 "$CIS_BUILD_VERSION"
       - name: Record provenance
         env:
           BUILD_COMMIT: ${{ steps.version.outputs.commit }}
@@ -104,6 +114,12 @@ jobs:
             printf 'package=%s\nmode=%s\ncommit=%s\nsqlite_source=%s\nrun=%s/%s/actions/runs/%s\n' \
               "$CIS_BUILD_VERSION" "$BUILD_TYPE" "$BUILD_COMMIT" "$SQLITE_SOURCE" \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            status=unsigned
+            if [[ -f dist/ci-win64/authenticode.txt ]]; then
+              status=$(cat dist/ci-win64/authenticode.txt)
+              rm dist/ci-win64/authenticode.txt
+            fi
+            echo "authenticode=$status"
             cat /etc/os-release
             dpkg-query -W gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
             python3 -c 'import json; print("sqlite_version=" + json.load(open("cis-fork/packaging/sqlite-source.json"))["version"])'
@@ -196,9 +212,14 @@ jobs:
             echo "A release for $tag already exists; refusing to replace its assets." >&2
             exit 1
           fi
+          case "$(grep '^authenticode=' build-info.txt)" in
+            authenticode=test-signed) signing="self-signed TEST certificate, not publicly trusted" ;;
+            authenticode=unsigned) signing="not signed" ;;
+            *) exit 1 ;;
+          esac
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: not signed. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
+            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: $signing. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
             sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
             SHA256SUMS build-info.txt build.log pe-info.txt license.terms UNICODE-LICENSE.txt README-upstream.txt README.md
