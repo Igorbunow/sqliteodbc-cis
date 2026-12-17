@@ -2246,78 +2246,76 @@ unescpat(char *str)
     return count;
 }
 
-/**
- * SQL LIKE string match with optional backslash escape handling.
- * @param str string
- * @param pat pattern
- * @param esc when true, treat literally "\\" as "\", "\%" as "%", "\_" as "_"
- * @result true when pattern matched
- */
-
+/* Preserve escaped literals in LIKE patterns. A backslash before an
+ * ordinary character is itself literal, as in the exact lookup path. */
 static int
-namematch(char *str, char *pat, int esc)
+catalog_pattern(char **name)
 {
-    int cp, ch;
+    char *p, *q, *copy;
+    size_t extra = 0;
+    int wildcard = 0;
 
-    while (1) {
-	cp = TOLOWER(*pat);
-	if (cp == '\0') {
-	    if (*str != '\0') {
-		goto nomatch;
-	    }
-	    break;
-	}
-	if (*str == '\0' && cp != '%') {
-	    goto nomatch;
-	}
-	if (cp == '%') {
-	    while (*pat == '%') {
-		++pat;
-	    }
-	    cp = TOLOWER(*pat);
-	    if (cp == '\0') {
-		break;
-	    }
-	    while (1) {
-		if (cp != '_' && cp != '\\') {
-		    while (*str) {
-			ch = TOLOWER(*str);
-			if (ch == cp) {
-			    break;
-			}
-			++str;
-		    }
-		}
-		if (namematch(str, pat, esc)) {
-		    goto match;
-		}
-		if (*str == '\0') {
-		    goto nomatch;
-		}
-		ch = TOLOWER(*str);
-		++str;
-	    }
-	}
-	if (cp == '_') {
-	    pat++;
-	    str++;
-	    continue;
-	}
-	if (esc && cp == '\\' &&
-	    (pat[1] == '\\' || pat[1] == '%' || pat[1] == '_')) {
-	    ++pat;
-	    cp = TOLOWER(*pat);
-	}
-	ch = TOLOWER(*str++);
-	++pat;
-	if (ch != cp) {
-	    goto nomatch;
-	}
+    for (p = *name; *p; ++p) {
+        if (*p == '\\') {
+            if (p[1] && strchr("\\%_", p[1])) ++p;
+            else ++extra;
+        } else if (*p == '%' || *p == '_') wildcard = 1;
     }
-match:
+    if (!wildcard) {
+        unescpat(*name);
+        return 0;
+    }
+    if (!extra) return 1;
+    copy = xmalloc(strlen(*name) + extra + 1);
+    if (!copy) return -1;
+    for (p = *name, q = copy; *p; ++p) {
+        if (*p == '\\') {
+            *q++ = '\\';
+            if (p[1] && strchr("\\%_", p[1])) ++p;
+        }
+        *q++ = *p;
+    }
+    *q = 0;
+    xfree(*name);
+    *name = copy;
     return 1;
-nomatch:
-    return 0;
+}
+
+static const char *
+catalog_next_char(const char *p)
+{
+    if ((unsigned char) *p++ >= 0xc0) {
+        while (((unsigned char) *p & 0xc0) == 0x80) ++p;
+    }
+    return p;
+}
+
+/* Match one UTF-8 character per underscore. Retry only the last percent. */
+static int
+namematch(const char *str, const char *pat)
+{
+    const char *retry = NULL, *start = NULL;
+    while (*str) {
+        if (*pat == '%') {
+            retry = ++pat;
+            start = str;
+        } else if (*pat == '_') {
+            str = catalog_next_char(str);
+            ++pat;
+        } else {
+            if (*pat == '\\' && pat[1] && strchr("\\%_", pat[1])) ++pat;
+            if (*pat == *str || ((unsigned char) *pat < 128 &&
+                (unsigned char) *str < 128 && TOLOWER(*pat) == TOLOWER(*str))) {
+                ++str;
+                ++pat;
+            } else if (retry) {
+                str = start = catalog_next_char(start);
+                pat = retry;
+            } else return 0;
+        }
+    }
+    while (*pat == '%') ++pat;
+    return !*pat;
 }
 
 /* SQLCancel must not wait for the connection lock held by the worker.
@@ -9974,7 +9972,8 @@ doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
-    npatt = unescpat(tname);
+    npatt = catalog_pattern(&tname);
+    if (npatt < 0) { xfree(tname); return nomem(s); }
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx) {
         qualifier = "'main'";
@@ -9990,7 +9989,7 @@ doit:
         " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
         " WHERE type IN ('table','view') AND %s%Q%s ORDER BY tbl_name, p.privilege",
         qualifier, owner, npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
-        tname, npatt ? "" : ")");
+        tname, npatt ? " ESCAPE '\\'" : ")");
     xfree(tname);
     if (!sql) {
 	return nomem(s);
@@ -19491,7 +19490,8 @@ doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
-    npatt = unescpat(tname);
+    npatt = catalog_pattern(&tname);
+    if (npatt < 0) { xfree(tname); return nomem(s); }
 #if defined(_WIN32) || defined(_WIN64)
     if (npatt) {
 	sql = sqlite3_mprintf("select %s as 'TABLE_CAT', "
@@ -19500,7 +19500,7 @@ doit:
 			      "upper(type) as 'TABLE_TYPE', "
 			      "NULL as 'REMARKS' "
 			      "from sqlite_master where %s "
-			      "and tbl_name like %Q",
+			      "and tbl_name like %Q ESCAPE '\\'",
 			      d->xcelqrx ? "'main'" : "NULL",
 			      d->xcelqrx ? "''" : "NULL",
 			      where, tname);
@@ -19524,7 +19524,7 @@ doit:
 			      "upper(type) as 'TABLE_TYPE', "
 			      "NULL as 'REMARKS' "
 			      "from sqlite_master where %s "
-			      "and tbl_name like %Q",
+			      "and tbl_name like %Q ESCAPE '\\'",
 			      where, tname);
     } else {
 	sql = sqlite3_mprintf("select NULL as 'TABLE_QUALIFIER', "
@@ -19822,7 +19822,7 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name)
     for (i = 1; i <= count; ++i) {
         char **row = rows + i * width;
         if (hidden >= 0 && row[hidden] && !strcmp(row[hidden], "1")) continue;
-        if (*pattern && !namematch(row[*name], pattern, 1)) continue;
+        if (*pattern && !namematch(row[*name], pattern)) continue;
         if (++kept != i) {
             char **dest = rows + kept * width;
             for (k = 0; k < width; ++k) {
@@ -19835,7 +19835,7 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name)
     return kept;
 }
 
-static SQLRETURN column_rows(STMT *s, char *tname, char *cname);
+static SQLRETURN column_rows(STMT *s, char *tname, char *cname, int npatt);
 
 /**
  * Internal retrieve column information on table.
@@ -19874,7 +19874,8 @@ drvcolumns(SQLHSTMT stmt,
     if (sret != SQL_SUCCESS) return sret;
     sret = catalog_argument(s, col, colLen, &cname);
     if (sret == SQL_SUCCESS) {
-        sret = column_rows(s, tname, cname);
+        int npatt = catalog_pattern(&tname);
+        sret = npatt < 0 ? nomem(s) : column_rows(s, tname, cname, npatt);
         xfree(cname);
     }
     xfree(tname);
@@ -19882,25 +19883,24 @@ drvcolumns(SQLHSTMT stmt,
 }
 
 static SQLRETURN
-column_rows(STMT *s, char *tname, char *cname)
+column_rows(STMT *s, char *tname, char *cname, int npatt)
 {
     SQLRETURN sret;
     DBC *d = (DBC *) s->dbc;
     const char *pragma;
     int ret, nrows, ncols, asize = s->ncols, i, k, roffs, namec;
-    int tnrows, tncols, npatt;
+    int tnrows, tncols;
     PTRDIFF_T size;
     char *errp = NULL, *sql, **rowp, **trows;
 
     pragma = d->version >= verinfo(3,31,0) ? "PRAGMA table_xinfo(%Q)" : "PRAGMA table_info(%Q)";
-    npatt = unescpat(tname);
     if (!strcmp(cname, "%")) {
 	cname[0] = '\0';
     }
     if (npatt) {
 	sql = sqlite3_mprintf("select tbl_name from sqlite_master where "
 			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q", tname);
+			      "and tbl_name like %Q ESCAPE '\\'", tname);
     } else {
 	sql = sqlite3_mprintf("select tbl_name from sqlite_master where "
 			      "(type = 'table' or type = 'view') "

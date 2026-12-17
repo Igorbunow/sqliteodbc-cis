@@ -2161,3 +2161,13 @@ SQLTablePrivileges now retains the full table pattern and expands the
 reported TABLE_NAME width when needed. Exact and wildcard lookups share
 one query. The five synthetic privileges remain compatibility metadata
 and do not establish whether a connection can write to a file.
+
+Windows x64 acceptance 20261217T103748Z (72748b9) passed 42 recovery
+scenarios, 17010 metadata rows and 672 table privilege checks.
+
+### Alpha.185 — escaped catalog patterns
+
+SQLTables, SQLColumns and SQLTablePrivileges preserve escaped literals
+alongside wildcards. SQLColumns matches one UTF-8 character per underscore
+in column filters. Tests distinguish similar names containing underscores,
+percent signs, backslashes and Cyrillic letters on two connections.

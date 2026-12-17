@@ -925,6 +925,37 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE "{child}"')
         execute(f'DROP TABLE "{parent}"')
 
+    # Similar names must not leak through mixed literal/wildcard filters.
+    cases = (('A_Ё', 'AxЁ', r'A\_%'), ('B%Ё', 'BxЁ', r'B\%_'),
+             ('C\\Ё', 'CxЁ', r'C\\_'), ('DЁ', 'DЁЁ', 'D_'))
+    for target, other, mask in cases:
+        for name in (target, other):
+            execute(f'CREATE TABLE "{name}"("{target}" INTEGER, "{other}" TEXT)')
+        for source, handle in (('writer', writer), ('peer', peer)):
+            for kind in ('tables', 'columns', 'privileges'):
+                detail = f'{label} {source} {kind} {mask}'
+                with api.handle(3, handle) as st:
+                    args = (st, None, 0, None, 0, argument(mask), -3)
+                    if kind == 'tables':
+                        rc = api.tables[mode](*args, None, 0)
+                    elif kind == 'columns':
+                        rc = api.columns[mode](*args, argument(mask), -3)
+                    else:
+                        rc = privileges(*args)
+                    api.ok(rc, 3, st, detail)
+                    for _ in range(5 if kind == 'privileges' else 1):
+                        api.ok(api.fetch(st), 3, st, detail)
+                        for col in ((3, 4) if kind == 'columns' else (3,)):
+                            buf, size = C.create_string_buffer(128), L()
+                            api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                            raw = target.encode(codec)
+                            require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                    f'{detail} col={col} got={buf.raw[:16].hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Pattern verified', label, source, kind + '-' + mask)
+        for name in (target, other):
+            execute(f'DROP TABLE "{name}"')
+
     identifiers(parent, child, 'Код', 'Ссылка', 'Key text verified')
     prefix = 'Общий' * 110
     identifiers(prefix + 'П', prefix + 'Д', prefix + 'К', prefix + 'С', 'Identifier verified')
@@ -1577,6 +1608,7 @@ if __name__ == '__main__':
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
+                  "Pattern verified": set(),
                   "Privileges verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
@@ -1588,10 +1620,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite TABLE PRIVILEGES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CATALOG PATTERNS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Pattern verified":
+                    target = 1008
                 if name == 'Catalog name verified':
                     target = 1344
                 if name == 'FK rules verified':
@@ -1613,7 +1647,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS TABLE PRIVILEGES 672')
+            note('PASS CATALOG PATTERNS 1008')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
