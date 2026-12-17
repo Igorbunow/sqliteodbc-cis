@@ -1826,3 +1826,16 @@ Windows x64 acceptance 20261217T023433Z (3704277, tests c2a370e)
 passed 1080 checks including 320 two-connection cases. Readers saw
 committed values only. Stale marker predicates affected zero rows and
 refreshing the marker allowed one update. The installed DLL hash matched.
+
+Windows x64 acceptance 20261217T023702Z (3704277, tests 2484b05)
+passed 1112 checks. All 32 blocked writes reported HY000/SQLITE_BUSY.
+Retry affected one row after rollback and zero after a competing commit
+with a stale marker. The installed DLL hash matched the manifest.
+
+### Alpha.173 Recovering from a blocked commit
+
+SQLSetConnectAttr and SQLSetConnectOption enable autocommit only after
+the pending transaction commits successfully. If a reader blocks that
+commit in rollback journal mode, the writer remains in manual mode.
+After releasing the reader the application can retry enabling autocommit
+or roll back through SQLEndTran without repeating its original write.

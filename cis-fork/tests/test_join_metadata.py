@@ -12,6 +12,50 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+def check_commit_retry(api, h, peer, mode, note):
+    """Keep a reader active while a writer attempts to commit in DELETE mode."""
+    query = 'SELECT v FROM CommitTest'
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TABLE CommitTest(v INT)', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'INSERT INTO CommitTest VALUES(1)', mode)
+    for turn_on in (False, True):
+        for rollback in (False, True):
+            label = ('autocommit' if turn_on else 'explicit', 'rollback' if rollback else 'retry')
+            api.ok(api.setattr(peer, 102, P(0), 0), 2, peer, 'Reader manual mode')
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Writer manual mode')
+            try:
+                api.value(peer, query, b'1', mode=mode)
+                with api.handle(3, h) as st:
+                    api.exec(st, 'UPDATE CommitTest SET v=v+1', mode)
+                rc = api.setattr(h, 102, P(1), 0) if turn_on else api.endtran(2, h, 0)
+                diag = api.diagnostics(2, h)
+                note('Blocked commit', *label, rc, diag)
+                require(rc == -1 and any(native == 5 for _, native, _ in diag),
+                        f'Expected blocked commit, got {rc} {diag}')
+                state = I(-1)
+                api.ok(api.getattr(h, 102, C.byref(state), C.sizeof(state), None),
+                       2, h, 'Check manual mode')
+                require(state.value == 0, f'{label} autocommit after failed commit: {state.value}')
+                api.value(h, query, b'2', mode=mode)
+                api.ok(api.endtran(2, peer, 1), 2, peer, 'Release reader')
+                api.ok(api.setattr(peer, 102, P(1), 0), 2, peer, 'Reader autocommit')
+                if turn_on and not rollback:
+                    api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Retry autocommit')
+                else:
+                    api.ok(api.endtran(2, h, int(rollback)), 2, h, 'Finish retained transaction')
+                api.value(peer, query, b'1' if rollback else b'2', mode=mode)
+                note('PASS commit', *label, mode)
+            finally:
+                for dbc in (peer, h):
+                    api.ok(api.endtran(2, dbc, 1), 2, dbc, 'Cleanup transaction')
+                    api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, 'Restore autocommit')
+            with api.handle(3, h) as st:
+                api.exec(st, 'UPDATE CommitTest SET v=1', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'DROP TABLE CommitTest', mode)
+
+
 def check_writer_retry(api, h, peer, mode, note):
     """Reuse a prepared statement and its binding after a conflicting write."""
     count_rows = C.WinDLL('odbc32.dll').SQLRowCount
@@ -104,6 +148,7 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
 
 
 def checks(api, h, mode, note, longnames, peer):
+    check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)
     dm = C.WinDLL('odbc32.dll')
     attr = getattr(dm, 'SQLGetStmtAttr' + mode)

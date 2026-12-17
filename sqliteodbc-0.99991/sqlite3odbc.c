@@ -16552,12 +16552,13 @@ invalid_default:
     case SQL_ATTR_ACCESS_MODE:
         return drvsetaccess(d, (SQLULEN) val);
     case SQL_AUTOCOMMIT:
-	d->autocommit = val == (SQLPOINTER) SQL_AUTOCOMMIT_ON;
-	if (d->autocommit && d->intrans) {
-	    return endtran(d, SQL_COMMIT, 1);
-	} else if (!d->autocommit) {
-	    s3stmt_end(d->cur_s3stmt);
-	}
+        /* A failed implicit COMMIT must leave manual recovery available. */
+        if (val == (SQLPOINTER) SQL_AUTOCOMMIT_ON && d->intrans) {
+            SQLRETURN rc = endtran(d, SQL_COMMIT, 1);
+            if (rc != SQL_SUCCESS) return rc;
+        }
+        d->autocommit = val == (SQLPOINTER) SQL_AUTOCOMMIT_ON;
+        if (!d->autocommit) s3stmt_end(d->cur_s3stmt);
 	break;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
@@ -16778,13 +16779,13 @@ static SQLRETURN
 drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
 {
     DBC *d;
-    SQLUINTEGER param = (SQLUINTEGER) value;
 
     if (dbc == SQL_NULL_HDBC) {
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
     switch (opt) {
+    case SQL_AUTOCOMMIT:
     case SQL_QUERY_TIMEOUT:
     case SQL_CURSOR_TYPE:
     case SQL_CONCURRENCY:
@@ -16800,14 +16801,6 @@ drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value)
 	return drvsetdbcnoscan(d, value);
     case SQL_ACCESS_MODE:
         return drvsetaccess(d, value);
-    case SQL_AUTOCOMMIT:
-	d->autocommit = param == SQL_AUTOCOMMIT_ON;
-	if (d->autocommit && d->intrans) {
-	    return endtran(d, SQL_COMMIT, 1);
-	} else if (!d->autocommit) {
-	    s3stmt_end(d->cur_s3stmt);
-	}
-	break;
     default:
 	setstatd(d, -1, "option value changed", "01S02");
 	return SQL_SUCCESS_WITH_INFO;
