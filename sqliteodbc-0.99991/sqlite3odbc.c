@@ -22543,6 +22543,16 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	    ret = s3stmt_step(s);
 	    if (ret != SQL_SUCCESS) {
 		s->row_status0[i] = SQL_ROW_ERROR;
+                /* A failed SQLite step must not leave later writes executable. */
+                if (s->batch) {
+                    int index = s->batch_index;
+                    if (s->batch_sets > 1 && index < s->batch_sets) {
+                        s->diag_row = index + 1;
+                        if (s->parm_status && s->paramset_size == (SQLULEN)s->batch_sets)
+                            s->parm_status[index] = SQL_PARAM_ERROR;
+                    }
+                    clear_preparation(s);
+                }
 		break;
 	    }
 	    if (s->nrows < 1) {

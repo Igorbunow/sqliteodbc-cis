@@ -258,3 +258,10 @@ ignored sets, partial errors, retained writes and explicit rollback.
 Windows alpha.231 passed batch array tests through direct and manager
 connections. New checks cover deferred arrays with ignored sets, row
 offsets, mixed immediate and deferred inputs, NULL, short data and retry.
+
+## Streaming batch errors — alpha.233
+
+Windows alpha.232 passed deferred arrays through both routes with StepAPI
+on and off, including the DSN override test. Alpha.233 checks that integer
+overflow on the second fetched row prevents a queued INSERT and later
+array sets, preserves prior writes and allows a prepared restart.

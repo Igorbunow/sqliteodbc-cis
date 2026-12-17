@@ -106,6 +106,14 @@ def exercise(lib, driver, version, log):
                         advance(100)
                         log('PASS single statement policy', route)
                         continue
+                    if "StepAPI" in setting:
+                        run("SELECT 1 UNION ALL SELECT abs(-9223372036854775808); INSERT INTO t VALUES(11)")
+                        value(1)
+                        require(fetch(st) == -1, "Expected SQLite overflow")
+                        advance(100)
+                        run("SELECT count(*) FROM t")
+                        value(0)
+                        advance(100)
                     # DDL, close, error and replacement must isolate pending writes.
                     run('CREATE TABLE u(x); INSERT INTO u VALUES(5); SELECT x FROM u')
                     advance()
@@ -318,6 +326,26 @@ def exercise(lib, driver, version, log):
                         ok(change, st, code, P(1) if code == 22 else None, 0)
                     sql(db, "SELECT count(*) FROM chunks WHERE hex(payload)='410042' OR payload IS NULL", 2)
                     log('PASS deferred arrays', route, setting)
+                    if "StepAPI" in setting:
+                        run("CREATE TABLE streamed(x INTEGER)")
+                        for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):
+                            ok(change, st, code, ptr, 0)
+                        ok(bind, st, 1, 1, 4, 4, 10, 0, a, 4, None)
+                        ok(prepare, st, wide("INSERT INTO streamed VALUES(?); SELECT 1 UNION ALL "
+                                             "SELECT abs(-9223372036854775808)"), -3)
+                        for attempt in (1, 2):
+                            ok(repeat, st)
+                            advance()
+                            value(1)
+                            require(fetch(st) == -1, "Expected array fetch error")
+                            require(list(status) == [5, 7, 7] and done.value == 1,
+                                    f"Fetch status {list(status)}, processed {done.value}")
+                            advance(100)
+                            sql(db, "SELECT count(*) FROM streamed", attempt)
+                        ok(free_st, st, 3)
+                        for code in (19, 20, 21, 22):
+                            ok(change, st, code, P(1) if code == 22 else None, 0)
+                        log("PASS streaming batch errors", route, setting)
                     run('CREATE TABLE arr(x INTEGER UNIQUE)')
                     ok(prepare, st, wide('INSERT INTO arr VALUES(?); SELECT ? + max(x) FROM arr'), -3)
                     for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):

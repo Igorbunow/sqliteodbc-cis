@@ -2680,3 +2680,12 @@ collected across all active sets before the first command executes. Memory
 usage includes the converted values of the entire array. Cancellation or
 a transfer failure before completion leaves the batch unexecuted. After
 the final SQLParamData succeeds, drain results with SQLMoreResults.
+
+### Streaming errors in batches (alpha.233)
+
+With MultiStatements and StepAPI enabled, a SQLite execution error during
+fetch discards the remaining statements and parameter sets. SQLMoreResults
+returns SQL_NO_DATA. The current array element reports SQL_PARAM_ERROR,
+even if the last SELECT initially opened successfully. Earlier writes
+remain subject to the application's transaction. SQLExecute can restart
+the prepared batch from the beginning, including any earlier writes.
