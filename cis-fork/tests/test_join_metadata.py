@@ -336,6 +336,7 @@ def checks(api, h, mode, note, longnames=False):
                     api.exec(st, f'INSERT INTO {table}({cols},marker) VALUES {records}', mode)
                 names = [name for name, _ in rows]
                 predicates = []
+                key_values = []
                 with api.handle(3, h) as st:
                     api.exec(st, f"SELECT {','.join(names)} FROM {table} WHERE marker=1", mode)
                     api.ok(api.fetch(st), 3, st, 'Fetch target row')
@@ -344,7 +345,46 @@ def checks(api, h, mode, note, longnames=False):
                         api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Read key')
                         require(size.value > 0, f'Missing key {name}')
                         predicates.append(f'{name}={int(buf.value)}')
+                        key_values.append(int(buf.value))
                 where = ' AND '.join(predicates)
+                # Repeat an optimistic write with the original marker, then
+                # change its live buffer. Roll back before literal edits.
+                row_count = dm.SQLRowCount
+                row_count.argtypes, row_count.restype = [P, C.POINTER(L)], S
+                match = ' AND '.join(f'{name}=?' for name in names)
+                snapshot = (f'SELECT group_concat(marker) FROM '
+                            f'(SELECT marker FROM {table} ORDER BY marker)')
+                api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Autocommit off')
+                try:
+                    for action, sql, after_edit in (
+                        ('update', f'UPDATE {table} SET marker=marker+1', b'2,3,3'),
+                        ('delete', f'DELETE FROM {table}', b'2,3'),
+                    ):
+                        with api.handle(3, h) as st:
+                            query = f'{sql} WHERE {match} AND marker=?'
+                            api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare edit')
+                            params = [C.c_int64(value) for value in key_values + [1]]
+                            length = L(8)
+                            for i, param in enumerate(params, 1):
+                                api.ok(api.param(st, i, 1, -25, -5, 19, 0, C.byref(param), 8,
+                                                 C.byref(length)), 3, st, 'Bind key or marker')
+                            counts = []
+                            for marker in ([1, 1, 2] if action == 'update' else [1, 1]):
+                                params[-1].value = marker
+                                rc = api.execute(st)
+                                api.ok(rc, 3, st, 'Execute edit', (0, 100) if len(counts) == 1 else (0,))
+                                count = L(-1)
+                                api.ok(row_count(st, C.byref(count)), 3, st, 'Edit row count')
+                                counts.append(count.value)
+                            wanted = [1, 0, 1] if action == 'update' else [1, 0]
+                            require(counts == wanted, f'{table} {action} counts {counts}')
+                        api.value(h, snapshot, after_edit, mode=mode)
+                        api.ok(api.endtran(2, h, 1), 2, h, 'Rollback edit')
+                        api.value(h, snapshot, b'1,2,3', mode=mode)
+                        note('PASS rollback', table, nullable, action, counts, mode)
+                finally:
+                    api.ok(api.endtran(2, h, 1), 2, h, 'End read transaction')
+                    api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Autocommit on')
                 for statement, markers in ((f'UPDATE {table} SET marker=9', b'2,3,9'),
                                            (f'DELETE FROM {table}', b'2,3')):
                     with api.handle(3, h) as st:

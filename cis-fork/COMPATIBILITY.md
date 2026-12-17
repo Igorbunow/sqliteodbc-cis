@@ -1811,3 +1811,8 @@ including 160 best identifier checks. The installed DLL hash matched.
 This run checked metadata only. The follow-up test builds explicit SQL
 predicates from the returned fields and checks UPDATE and DELETE against
 synthetic rows with overlapping keys, NULLs and 64-bit rowids.
+
+Windows x64 acceptance 20261217T022947Z (3704277, tests 5c1135d)
+passed 632 checks including 64 explicit single-row UPDATE/DELETE scenarios.
+Both composite predicates and 64-bit rowid aliases preserved neighboring
+rows. The installed DLL hash matched the package manifest.
