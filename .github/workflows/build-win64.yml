@@ -104,6 +104,8 @@ jobs:
         env:
           CIS_TEST_PEM_B64: ${{ secrets.CIS_TEST_PEM_B64 }}
           CIS_SIGN_MODE: ${{ vars.CIS_SIGN_MODE || 'optional' }}
+          CIS_TSA_MODE: ${{ vars.CIS_TSA_MODE || 'optional' }}
+          CIS_TSA_URL: ${{ vars.CIS_TSA_URL || 'http://timestamp.digicert.com' }}
         run: |
           bash cis-fork/packaging/test-sign.sh dist/ci-win64 "$CIS_BUILD_VERSION"
       - name: Record provenance
@@ -120,6 +122,12 @@ jobs:
               rm dist/ci-win64/authenticode.txt
             fi
             echo "authenticode=$status"
+            timestamp=not-applicable
+            if [[ -f dist/ci-win64/timestamp.txt ]]; then
+              timestamp=$(cat dist/ci-win64/timestamp.txt)
+              rm dist/ci-win64/timestamp.txt
+            fi
+            echo "authenticode_timestamp=$timestamp"
             cat /etc/os-release
             dpkg-query -W gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
             python3 -c 'import json; print("sqlite_version=" + json.load(open("cis-fork/packaging/sqlite-source.json"))["version"])'
@@ -212,14 +220,21 @@ jobs:
             echo "A release for $tag already exists; refusing to replace its assets." >&2
             exit 1
           fi
-          case "$(grep '^authenticode=' build-info.txt)" in
+          auth_status=$(grep '^authenticode=' build-info.txt)
+          case "$auth_status" in
             authenticode=test-signed) signing="self-signed TEST certificate, not publicly trusted" ;;
             authenticode=unsigned) signing="not signed" ;;
+            *) exit 1 ;;
+          esac
+          case "$auth_status:$(grep '^authenticode_timestamp=' build-info.txt)" in
+            authenticode=test-signed:authenticode_timestamp=rfc3161-verified) timestamp="RFC 3161 verified" ;;
+            authenticode=test-signed:authenticode_timestamp=none) timestamp="not available" ;;
+            authenticode=unsigned:authenticode_timestamp=not-applicable) timestamp="not applicable" ;;
             *) exit 1 ;;
           esac
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: $signing. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
+            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: $signing. Timestamp: $timestamp. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
             sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
             SHA256SUMS build-info.txt build.log pe-info.txt license.terms UNICODE-LICENSE.txt README-upstream.txt README.md

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run on a fresh, unsigned build before recording provenance.
 set -euo pipefail
+export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath "$1")
 version=$2
@@ -8,26 +9,53 @@ version=$2
 installer=sqliteodbc-cis-win64-$version.exe
 cd "$out"
 sha256sum -c SHA256SUMS
-[[ ! -e build-info.txt && ! -e authenticode.txt ]]
+[[ ! -e build-info.txt && ! -e authenticode.txt && ! -e timestamp.txt ]]
 status=unsigned
 mode=${CIS_SIGN_MODE:-optional}
+tsa_mode=${CIS_TSA_MODE:-optional}
+tsa_url=${CIS_TSA_URL:-http://timestamp.digicert.com}
+tsa_ca=/etc/ssl/certs/ca-certificates.crt
+timestamp=not-applicable
+case "$tsa_mode" in
+    off|optional|required) ;;
+    *) echo 'Invalid CIS_TSA_MODE' >&2; exit 1 ;;
+esac
 material=${CIS_TEST_PEM_B64:-}
 unset CIS_TEST_PEM_B64
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 sign_one(){
-    osslsigncode sign -certs "$work/cert" -key "$work/key" -h sha256 -in "$1" -out "$2" </dev/null &&
-    osslsigncode verify -CAfile "$work/cert" -in "$2" </dev/null
+    local log="$work/verify.log"
+    local -a sign_args=() verify_args=()
+    if [[ $with_timestamp == yes ]]; then
+        [[ $tsa_url == http://* || $tsa_url == https://* ]] || return 1
+        sign_args=(-ts "$tsa_url" -HTTPS-CAfile "$tsa_ca")
+        verify_args=(-TSA-CAfile "$tsa_ca")
+    fi
+    timeout --kill-after=5s 45s osslsigncode sign -certs "$work/cert" -key "$work/key" \
+        -h sha256 "${sign_args[@]}" -in "$1" -out "$2" </dev/null &&
+    timeout --kill-after=5s 45s osslsigncode verify -CAfile "$work/cert" \
+        "${verify_args[@]}" -in "$2" </dev/null >"$log" 2>&1 &&
+    if [[ $with_timestamp == yes ]]; then
+        # osslsigncode 2.9 can succeed after rejecting the timestamp.
+        grep -Fxq 'Timestamp Server Signature verification: ok' "$log" &&
+        ! grep -Eq 'Timestamp Server Signature verification: failed|Timestamp is not available|Timestamp Server Signature verification is disabled' "$log"
+    else
+        grep -Fxq 'Timestamp is not available' "$log"
+    fi
 }
-prepare_signed(){
-    mkdir "$work/stage" &&
-    cd "$work/stage" &&
+prepare_certificate(){
     printf '%s' "$material" | base64 -d > "$work/pem" &&
     openssl x509 -in "$work/pem" -out "$work/cert" &&
     openssl pkey -in "$work/pem" -passin pass: -out "$work/key" &&
     openssl verify -CAfile "$work/cert" -check_ss_sig "$work/cert" &&
     openssl x509 -in "$work/cert" -noout -ext extendedKeyUsage | grep -Fq 'Code Signing' &&
-    openssl x509 -in "$work/cert" -noout -ext basicConstraints | grep -Fq 'CA:FALSE' &&
+    openssl x509 -in "$work/cert" -noout -ext basicConstraints | grep -Fq 'CA:FALSE'
+}
+prepare_signed(){
+    local stage=$1 with_timestamp=$2
+    mkdir "$stage" &&
+    cd "$stage" &&
     sign_one "$out/sqlite3odbc-cis.dll" sqlite3odbc-cis.dll &&
     sign_one "$out/sqlite3.exe" sqlite3.exe &&
     cp "$out"/{license.terms,UNICODE-LICENSE.txt,README-upstream.txt,README.md} . &&
@@ -40,9 +68,28 @@ prepare_signed(){
 case "$mode" in
     off) ;;
     optional|required)
-        if [[ -n $material ]] && (umask 077; prepare_signed) >"$work/sign.log" 2>&1; then
+        stage=
+        if [[ -n $material ]] && (umask 077; prepare_certificate) >"$work/sign.log" 2>&1; then
+            if [[ $tsa_mode != off ]]; then
+                if (umask 077; prepare_signed "$work/timestamped" yes) >>"$work/sign.log" 2>&1; then
+                    stage="$work/timestamped"
+                    timestamp=rfc3161-verified
+                elif [[ $tsa_mode == optional ]]; then
+                    echo '::warning::RFC 3161 signing or verification failed. Trying a fresh complete signed build without timestamps.' >&2
+                else
+                    echo '::warning::Required RFC 3161 timestamping failed.' >&2
+                fi
+            fi
+            if [[ -z $stage && $tsa_mode != required ]]; then
+                if (umask 077; prepare_signed "$work/untimestamped" no) >>"$work/sign.log" 2>&1; then
+                    stage="$work/untimestamped"
+                    timestamp=none
+                fi
+            fi
+        fi
+        if [[ -n $stage ]]; then
             # Output I/O failures must stop the build, never publish a partial copy.
-            cp "$work/stage"/{sqlite3odbc-cis.dll,sqlite3.exe,"$installer",SHA256SUMS} .
+            cp "$stage"/{sqlite3odbc-cis.dll,sqlite3.exe,"$installer",SHA256SUMS} .
             sha256sum -c SHA256SUMS
             status=test-signed
         elif [[ $mode == required ]]; then
@@ -54,4 +101,5 @@ case "$mode" in
     *) echo 'Invalid CIS_SIGN_MODE' >&2; exit 1 ;;
 esac
 printf '%s\n' "$status" > authenticode.txt
-echo "Authenticode: $status"
+printf '%s\n' "$timestamp" > timestamp.txt
+echo "Authenticode: $status; timestamp: $timestamp"
