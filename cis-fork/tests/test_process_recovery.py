@@ -2512,11 +2512,29 @@ def direct_cancel(dll, note):
 
 
 def deferred_select(api, h, mode, label, note, dm, attr):
+    deferred_query(api, h, mode, label, note, dm, attr,
+                   'SELECT x FROM JoinA WHERE x <= ? ORDER BY x',
+                   'Deferred SELECT verified', (1, 1, 2, 1))
+    deferred_query(api, h, mode, label, note, dm, attr,
+                   '/* leading */ VaLuEs(?), (77)',
+                   'VALUES verified', (1, 77, 2, 77, 1, 77))
+    columns = dm.SQLNumResultCols
+    columns.argtypes, columns.restype = [P, C.POINTER(S)], S
+    for sql, width in (('VALUES(42)', 1), ('-- comment\nvalues /* pair */ (1,2),(3,4)', 2),
+                       ('INSERT INTO JoinA(x) VALUES (?)', 0)):
+        with api.handle(3, h) as st:
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            count = S(-1)
+            api.ok(columns(st, C.byref(count)), 3, st, sql)
+            require(count.value == width, f'{label} {sql} columns={count.value}')
+            note('VALUES verified', label, 'width', width)
+
+
+def deferred_query(api, h, mode, label, note, dm, attr, sql, group, expected_rows):
     attr.argtypes, attr.restype = [P, C.c_int, P, C.c_int], S
     request, put, cancel = dm.SQLParamData, dm.SQLPutData, dm.SQLCancel
     request.argtypes, put.argtypes, cancel.argtypes = [P, C.POINTER(P)], [P, P, L], [P]
     request.restype = put.restype = cancel.restype = S
-    sql = 'SELECT x FROM JoinA WHERE x <= ? ORDER BY x'
     for stage in ('before-token', 'after-token', 'after-put'):
         with api.handle(3, h) as st:
             params = (C.c_int * 4)(2, 0, 0, 1)
@@ -2539,19 +2557,19 @@ def deferred_select(api, h, mode, label, note, dm, attr):
                 if not retry:
                     api.ok(cancel(st), 3, st, 'Cancel SELECT array')
                     api.ok(api.fetch(st), 3, st, 'No partial result after cancel', (-1, 100))
-                    note('Deferred SELECT verified', label, stage, 'cancel')
+                    note(group, label, stage, 'cancel')
                     params[0] = 1
                     continue
                 api.ok(request(st, C.byref(token)), 3, st, sql)
                 require(processed.value == 4 and statuses[:] == [0, 7, 0, 0], str(statuses[:]))
-                note('Deferred SELECT verified', label, stage, 'status')
-                for expected in (1, 1, 2, 1):
+                note(group, label, stage, 'status')
+                for expected in expected_rows:
                     api.ok(api.fetch(st), 3, st, sql)
                     buf, size = C.c_int(), L()
                     api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
                     require(size.value == 4 and buf.value == expected, f'{stage} got {buf.value}')
                 api.ok(api.fetch(st), 3, st, sql, (100,))
-                note('Deferred SELECT verified', label, stage, 'retry')
+                note(group, label, stage, 'retry')
 
 
 def run(folder, note):
@@ -2605,6 +2623,7 @@ if __name__ == '__main__':
                   "Info verified": set(),
                   "Array verified": set(),
                   "Deferred SELECT verified": set(),
+                  "VALUES verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2619,10 +2638,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite DEFERRED SELECT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite VALUES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "VALUES verified":
+                    target = 516
                 if name == "Deferred SELECT verified":
                     target = 387
                 if name == "Array verified":
@@ -2682,7 +2703,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS DEFERRED SELECT 387')
+            note('PASS VALUES 516')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

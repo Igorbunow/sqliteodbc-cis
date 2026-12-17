@@ -3593,6 +3593,7 @@ guid_error:
 	    size = strlen(p);
 	    if (size >= 6 &&
 		(strncasecmp(p, "select", 6) == 0 ||
+                 (strncasecmp(p, "values", 6) == 0 && *sql_skip_trivia(p + 6) == '(') ||
 		 strncasecmp(p, "pragma", 6) == 0)) {
 		*isselect = 1;
 	    } else if (cte && size >= 4 && strncasecmp(p, "with", 4) == 0) {

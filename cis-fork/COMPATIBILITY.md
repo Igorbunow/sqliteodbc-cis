@@ -2484,3 +2484,14 @@ earlier sets when the driver next acquires the statement lock. A fetch
 cannot expose those rows. The prepared statement and bindings remain
 available for execution with corrected inputs. Cancellation does not
 roll back DML or change application transaction control.
+
+Windows x64 acceptance 20261217T174321Z (1d4deb3) passed 42 recovery
+scenarios, 17010 metadata rows and 387 deferred SELECT checks.
+
+### Alpha.214 — standalone VALUES queries
+
+Standalone VALUES now uses the SELECT result path. SQLNumResultCols
+reports the prepared width. Parameter arrays preserve rows across sets,
+and cancellation discards partial results before a retry. Leading comments
+and comments between VALUES and the opening parenthesis are allowed.
+INSERT INTO ... VALUES keeps its DML behavior.
