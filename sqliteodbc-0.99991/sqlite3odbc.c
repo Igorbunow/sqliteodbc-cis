@@ -2540,13 +2540,14 @@ copy_input(BINDPARM *dst, BINDPARM *src)
 static void
 release_batch_inputs(STMT *s)
 {
-    int i;
     if (s->batch_values) {
-        for (i = 0; i < s->batch_total; ++i) freep(&s->batch_values[i].s3val);
+        /* snapshot_batch allocates one slot per marker in every set.
+         * The application may have changed PARAMSET_SIZE since then. */
+        size_t i, count = (size_t)s->batch_sets * s->batch_total;
+        for (i = 0; i < count; ++i) freep(&s->batch_values[i].s3val);
         freep(&s->batch_values);
-    s->batch_sets = s->batch_index = 0;
     }
-    s->batch_offset = 0;
+    s->batch_sets = s->batch_index = s->batch_offset = 0;
 }
 
 /* SQLite may end a transaction itself (e.g. ON CONFLICT ROLLBACK).
@@ -8525,6 +8526,27 @@ drvbindparam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
     if (pnum == 0) {
 	setstat(s, -1, "invalid parameter", (*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
+    }
+    /* SQLSetParam can arrive as INPUT_OUTPUT through a legacy manager.
+     * Never read an output-only buffer as a SQLite input. */
+#ifndef SQL_PARAM_INPUT_OUTPUT_STREAM
+#define SQL_PARAM_INPUT_OUTPUT_STREAM 8
+#endif
+#ifndef SQL_PARAM_OUTPUT_STREAM
+#define SQL_PARAM_OUTPUT_STREAM 16
+#endif
+    switch (iotype) {
+    case SQL_PARAM_INPUT:
+    case SQL_PARAM_INPUT_OUTPUT:
+        break;
+    case SQL_PARAM_OUTPUT:
+    case SQL_PARAM_INPUT_OUTPUT_STREAM:
+    case SQL_PARAM_OUTPUT_STREAM:
+        setstat(s, -1, "output parameters not supported", *s->ov3 ? "HYC00" : "S1C00");
+        return SQL_ERROR;
+    default:
+        setstat(s, -1, "invalid parameter direction", *s->ov3 ? "HY105" : "S1105");
+        return SQL_ERROR;
     }
     if (!data && !len) {
 	setstat(s, -1, "invalid buffer", "HY003");

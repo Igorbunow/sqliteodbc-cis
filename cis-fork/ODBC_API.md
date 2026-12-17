@@ -300,3 +300,31 @@ and values for SQLTables, SQLColumns, SQLPrimaryKeys, SQLForeignKeys,
 SQLStatistics, SQLSpecialColumns, SQLTablePrivileges, SQLColumnPrivileges,
 SQLGetTypeInfo, SQLProcedures and SQLProcedureColumns. An exclusive lock
 exercises SQLTables timeout, cancellation and retry on the same statement.
+
+## Follow-up audit — alpha.238
+
+Windows alpha.237 passed the 11 Unicode catalog comparisons and the locked
+catalog cancellation test on both routes. The historical inventory above
+predates statement polling and explicit multi-statement support.
+
+The local alpha.237 build retained 399504 bytes over six repeated batch
+executions after warm-up for each of drain, early close and SQL error.
+The snapshot held four parameter sets and cleanup visited only the first.
+The alpha.238 regression reads sqlite3_memory_used from the loaded driver
+and also exercises cancellation and invalid UTF-16 byte lengths. Rejected
+parameter directions are checked before replacing any prior binding.
+
+Outstanding work, in recommended order:
+
+1. SQLGetDiagField lacks SQL_DIAG_RETURNCODE and SQL_DIAG_DYNAMIC_FUNCTION_CODE.
+   SQL_DIAG_DYNAMIC_FUNCTION currently returns an empty string. Check header
+   lifetime across asynchronous polling, errors and SQLMoreResults.
+2. Explicit SQL_C_NUMERIC and SQL_NUMERIC_STRUCT conversion is missing.
+   Design precision, scale, overflow and round-trip checks before adding it.
+   SQL_C_INTERVAL types also lack conversion paths.
+3. Revisit SQLDescribeParam inference and SQLNativeSql translation coverage.
+   Keep unknown marker types distinct from declared column metadata.
+4. Keep Windows shared ARD lifetime and Unix manager polling restrictions
+   in platform testing. SQLDrivers and SQLDataSources are manager operations.
+   SQLCancelHandle and event notification would require a separate review
+   of the advertised ODBC 3.50 interface.

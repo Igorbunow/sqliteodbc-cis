@@ -490,6 +490,25 @@ def exercise(lib, driver, version, log):
                     repeat = fn("SQLExecute", P)
                     bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
                     describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+                    if not driver:
+                        # A rejected replacement must leave the previous input intact.
+                        original, replacement = I(73), I(91)
+                        ok(prepare, st, wide('SELECT ?'), -3)
+                        ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(original), 4, None)
+                        for direction, state in ((4, 'HYC00'), (8, 'HYC00'), (16, 'HYC00'),
+                                                 (0, 'HY105'), (99, 'HY105')):
+                            rc = bind(st, 1, direction, 4, 4, 10, 0, C.byref(replacement), 4, None)
+                            require(rc == -1, f'Accepted parameter direction {direction}: {rc}')
+                            diagnostic(3, st, state)
+                        ok(repeat, st)
+                        value(73)
+                        advance(100)
+                        ok(bind, st, 1, 2, 4, 4, 10, 0, C.byref(replacement), 4, None)
+                        ok(repeat, st)
+                        value(91)
+                        advance(100)
+                        ok(free_st, st, 3)
+                        log('PASS parameter directions', setting)
                     query = "SELECT ? + ?; SELECT '?' /* ? */; SELECT ? + ?"
                     ok(prepare, st, wide(query), -3)
                     ok(num, st, C.byref(markers))
@@ -654,6 +673,59 @@ def exercise(lib, driver, version, log):
                         ok(change, st, code, P(1) if code == 22 else None, 0)
                     sql(db, "SELECT count(*) FROM chunks WHERE hex(payload)='410042' OR payload IS NULL", 2)
                     log('PASS deferred arrays', route, setting)
+                    if not driver:
+                        # Measure live allocations in the exact SQLite linked to this driver.
+                        used = lib.sqlite3_memory_used
+                        used.argtypes, used.restype = [], C.c_int64
+                        size = 65536
+                        payload = C.create_string_buffer(size * 4)
+                        text = C.create_string_buffer(('ж' * 256).encode('utf-16le') * 4, 2048)
+                        sizes = (L * 4)(size, size, -1, size)
+                        units = (L * 4)(512, 512, 512, 512)
+                        mask = (U * 4)(0, 1, 0, 0)
+                        ok(change, st, 22, P(4), 0)
+                        ok(change, st, 19, mask, 0)
+                        ok(bind, st, 1, 1, -2, -4, size, 0, payload, size, sizes)
+                        ok(bind, st, 2, 1, -8, -9, 256, 0, text, 512, units)
+
+                        def check_memory(mode):
+                            units[3] = {'cancel': -2, 'invalid': 511}.get(mode, 512)
+                            query = 'SELECT coalesce(length(?), -1); SELECT length(?)'
+                            if mode == 'error':
+                                query += ' FROM missing_table'
+                            ok(prepare, st, wide(query), -3)
+                            for cycle in range(7):
+                                rc = repeat(st)
+                                expected = {'cancel': 99, 'invalid': -1}.get(mode, 0)
+                                require(rc == expected, f'{mode} execution returned {rc}')
+                                if mode == 'invalid':
+                                    diagnostic(3, st, 'HY090')
+                                elif mode == 'cancel':
+                                    ok(cancel, st)
+                                    ok(free_st, st, 0)
+                                elif mode == 'close':
+                                    ok(free_st, st, 0)
+                                elif mode == 'error':
+                                    advance(-1)
+                                else:
+                                    for index_row, length in enumerate((size, -1, size)):
+                                        value(length)
+                                        advance()
+                                        value(256)
+                                        advance(100 if index_row == 2 else 0)
+                                if cycle == 0:
+                                    baseline = used()
+                                    require(baseline > 0, 'SQLite memory accounting disabled')
+                            growth = used() - baseline
+                            log('Batch memory bytes', setting, mode, growth)
+                            require(growth < 4096, f'{mode} retained {growth} bytes')
+
+                        for mode in ('drain', 'close', 'error', 'cancel', 'invalid'):
+                            check_memory(mode)
+                        ok(free_st, st, 3)
+                        ok(change, st, 19, None, 0)
+                        ok(change, st, 22, P(1), 0)
+                        log('PASS batch memory', setting)
                     if "StepAPI" in setting:
                         run("CREATE TABLE streamed(x INTEGER)")
                         for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):

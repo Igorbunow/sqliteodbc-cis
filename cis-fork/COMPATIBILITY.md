@@ -2754,3 +2754,17 @@ The separate ANSI-only build retains synchronous catalog calls.
 SQLTables now reports SQLite failures instead of returning an empty
 catalog. Cancellation and statement timeouts discard incomplete metadata.
 After HY008 or HYT00 the statement can be reused once the lock is released.
+
+### Alpha.238 — parameter arrays and parameter direction
+
+Batch cleanup releases text and BLOB copies across the frozen array size,
+including partial snapshots and ignored slots. Peak memory still depends
+on the total size of the active parameter sets.
+
+SQLBindParameter rejects output-only and streamed output directions with
+HYC00 and invalid directions with HY105 in ODBC 3. A rejected replacement
+leaves the old binding intact. SQL_PARAM_INPUT_OUTPUT remains an input
+alias for legacy SQLSetParam mappings. SQLite does not supply procedure
+output values. Use SQL_PARAM_INPUT for ordinary markers and fetch a result
+set for values produced by SQLite. See the [Microsoft parameter direction
+reference](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function).
