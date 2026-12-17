@@ -17103,7 +17103,9 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_LOGIN_TIMEOUT:
-	*((SQLINTEGER *) val) = 100;
+    case SQL_ATTR_CONNECTION_TIMEOUT:
+        /* No login or network timer. SQLite lock waits use the DSN Timeout. */
+	*((SQLINTEGER *) val) = 0;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_ODBC_CURSORS:
@@ -17474,10 +17476,37 @@ invalid_default:
         setstatd(d, -1, "invalid or read-only connection attribute %d",
                  *d->ov3 ? "HY092" : "S1092", (int) attr);
         return SQL_ERROR;
+    case SQL_ATTR_TXN_ISOLATION:
+        if (d->sqlite && !sqlite3_get_autocommit(d->sqlite)) {
+            setstatd(d, -1, "transaction is active", *d->ov3 ? "HY011" : "S1011");
+            return SQL_ERROR;
+        }
+        if ((SQLULEN) val == SQL_TXN_SERIALIZABLE) return SQL_SUCCESS;
+        setstatd(d, -1, "only serializable isolation is supported",
+                 *d->ov3 ? "HY024" : "S1009");
+        return SQL_ERROR;
     case SQL_ATTR_LOGIN_TIMEOUT:
     case SQL_ATTR_ODBC_CURSORS:
     case SQL_ATTR_PACKET_SIZE:
-    case SQL_ATTR_TXN_ISOLATION:
+        if (d->sqlite) {
+            setstatd(d, -1, "set before connecting", *d->ov3 ? "HY011" : "S1011");
+            return SQL_ERROR;
+        }
+        if (attr == SQL_ATTR_ODBC_CURSORS && (SQLULEN) val > SQL_CUR_USE_DRIVER) {
+            setstatd(d, -1, "invalid cursor library", *d->ov3 ? "HY024" : "S1009");
+            return SQL_ERROR;
+        }
+        /* Keep the effective value in sync with both getters. */
+        {
+            SQLUINTEGER actual;
+            SQLRETURN rc = drvgetconnectattr(dbc, attr, &actual, sizeof(actual), NULL);
+            if (rc != SQL_SUCCESS) return rc;
+            if ((SQLULEN) val == actual) return SQL_SUCCESS;
+        }
+        goto adjusted_default;
+    case SQL_ATTR_CONNECTION_TIMEOUT:
+        if (val) goto adjusted_default;
+        return SQL_SUCCESS;
     case SQL_ATTR_TRACEFILE:
     case SQL_ATTR_TRANSLATE_LIB:
     case SQL_ATTR_CURRENT_CATALOG:
@@ -17567,17 +17596,11 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 	    d->autocommit ? SQL_AUTOCOMMIT_ON : SQL_AUTOCOMMIT_OFF;
 	break;
     case SQL_LOGIN_TIMEOUT:
-	*((SQLINTEGER *) param) = 100;
-	break;
+    case SQL_ATTR_CONNECTION_TIMEOUT:
     case SQL_ODBC_CURSORS:
-	*((SQLINTEGER *) param) = SQL_CUR_USE_DRIVER;
-	break;
     case SQL_PACKET_SIZE:
-	*((SQLINTEGER *) param) = 16384;
-	break;
     case SQL_TXN_ISOLATION:
-	*((SQLINTEGER *) param) = SQL_TXN_SERIALIZABLE;
-	break;
+        return drvgetconnectattr(dbc, opt, param, sizeof(SQLUINTEGER), NULL);
     case SQL_OPT_TRACE:
     case SQL_OPT_TRACEFILE:
     case SQL_QUIET_MODE:

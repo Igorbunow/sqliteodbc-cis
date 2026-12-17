@@ -50,6 +50,37 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
+    def check_defaults(db, phase):
+        get = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        oldget = fn('SQLGetConnectOptionW', P, U, P)
+        oldset = fn('SQLSetConnectOptionW', P, U, C.c_size_t)
+        timing = 'HY011' if version == 3 else 'S1011'
+        invalid = 'HY024' if version == 3 else 'S1009'
+        cases = [(108, 8, 8, timing if phase == 'active' else None)]
+        if phase != 'active':
+            cases += [(108, 8, v, invalid) for v in (0, 1, 2, 4, 12)]
+            for code, actual, other in ((103, 0, 30), (110, 2, 1), (112, 16384, 1024)):
+                cases.append((code, actual, actual, timing if phase == 'connected' else None))
+                cases.append((code, actual, other, timing if phase == 'connected' else '01S02'))
+            cases += [(113, 0, 0, None), (113, 0, 30, '01S02')]
+            if phase == 'allocated':
+                cases.append((110, 2, 9, invalid))
+        for code, actual, value, state in cases:
+            for legacy in (False, True):
+                rc = oldset(db, code, value) if legacy else attr(db, code, P(value), 0)
+                expected = 0 if not state else (1 if state == '01S02' else -1)
+                require(rc == expected, f'{phase} {code}={value} legacy={legacy} rc={rc}')
+                if state:
+                    diagnostic(2, db, state)
+                out, length = C.c_uint32(99), I()
+                if legacy:
+                    ok(oldget, db, code, C.byref(out))
+                else:
+                    ok(get, db, code, C.byref(out), 4, C.byref(length))
+                    require(length.value == 4, f'Length {code}: {length.value}')
+                require(out.value == actual, f'{phase} {code} read {out.value}')
+        log('PASS connection defaults', version, phase)
+
     def check_options(db, manual):
         invalid = 'HY024' if version == 3 else 'S1009'
         st = P()
@@ -173,6 +204,8 @@ def exercise(lib, driver, version, log):
             db = P()
             ok(alloc_db, env, C.byref(db))
             try:
+                if not driver:
+                    check_defaults(db, "allocated")
                 ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
             except Exception:
                 free_db(db)
@@ -181,11 +214,15 @@ def exercise(lib, driver, version, log):
             sql(db, 'CREATE TABLE sample(x INTEGER)')
             if not driver:
                 check_options(db, False)
+                check_defaults(db, "connected")
             ok(attr, db, 102, P(0), 0)
             sql(db, 'INSERT INTO sample VALUES(1)')
             if not driver:
                 check_options(db, True)
+                check_defaults(db, "active")
         ok(transact, env, dbs[0], 0)
+        if not driver:
+            check_defaults(dbs[0], "connected")
         ok(transact, env, None, 1)
         for db, expected in zip(dbs, (1, 0)):
             sql(db, 'SELECT count(*) FROM sample', expected)

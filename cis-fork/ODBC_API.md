@@ -165,3 +165,20 @@ An open cursor prevents changes (24000). Unknown connection setters and
 writes to CONNECTION_DEAD, ROW_NUMBER, IRD and IPD return HY092 (S1092
 in ODBC 2). Review fixed connection defaults separately, including login
 timeout and transaction isolation.
+
+## Connection defaults — alpha.224
+
+Windows alpha.223 passed the direct cursor simulation checks and both
+manager transaction tests. The new direct tests cover both connection
+APIs before login, after login, inside a transaction and after commit.
+
+* Login and connection timeouts read zero. No deadline interrupts a local
+  file open or network filesystem call. Nonzero requests receive 01S02.
+  The SQLite busy timeout and statement timeout are separate.
+* Set login timeout, packet size and cursor library before connecting.
+  Later attempts fail with HY011. Packet size remains a compatibility
+  value of 16384 and the driver uses its own cursors.
+* Only SQL_TXN_SERIALIZABLE is advertised and accepted. Other values
+  fail with HY024. Active SQLite transactions block setting isolation
+  with HY011 even for the current level. No implicit commit is performed.
+  ODBC 2 uses S1009 and S1011 for these errors.
