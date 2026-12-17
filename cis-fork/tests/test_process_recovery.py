@@ -737,6 +737,63 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         declarations.reverse()
     execute('DROP TABLE OtherParent')
     execute('DROP TABLE MetaParent')
+    check_fk_cycle(api, h, observer, mode, label, note, execute, catalog_rows)
+
+
+def check_fk_cycle(api, writer, peer, mode, label, note, execute, catalog_rows):
+    """Check both directions, a self-reference and an unrelated filter pair."""
+    api.value(writer, 'PRAGMA foreign_keys', b'1', mode=mode)
+    execute('CREATE TABLE NodeA(id INTEGER PRIMARY KEY, '
+            'self_id INTEGER REFERENCES NodeA ON UPDATE CASCADE ON DELETE SET NULL, '
+            'b INTEGER REFERENCES NodeB(id) ON UPDATE CASCADE ON DELETE SET NULL '
+            'DEFERRABLE INITIALLY DEFERRED)')
+    execute('CREATE TABLE NodeB(id INTEGER PRIMARY KEY, '
+            'a INTEGER REFERENCES NodeA(id) ON UPDATE CASCADE ON DELETE CASCADE '
+            'DEFERRABLE INITIALLY DEFERRED)')
+    wanted = [
+        ['NodeA', 'id', 'NodeA', 'self_id', '1', '0', '2', '7'],
+        ['NodeB', 'id', 'NodeA', 'b', '1', '0', '2', '5'],
+        ['NodeA', 'id', 'NodeB', 'a', '1', '0', '0', '5'],
+    ]
+    for source, handle in (('writer', writer), ('peer', peer)):
+        for pk in (None, 'NodeA', 'NodeB'):
+            for fk in (None, 'NodeA', 'NodeB'):
+                if pk is None and fk is None:
+                    continue
+                rows = catalog_rows(handle, pk, fk)
+                expected = [r for r in wanted if pk in (None, r[0]) and fk in (None, r[2])]
+                require(all(None not in r for r in rows) and sorted(rows) == sorted(expected),
+                        f'{label} {source} {pk}/{fk}: {rows} expected {expected}')
+                note('Cycle verified', label, source, (pk or '*') + '/' + (fk or '*'))
+
+    query = ("SELECT coalesce((SELECT id||':'||self_id||':'||coalesce(b,'N') FROM NodeA),'-')"
+             " || '/' || coalesce((SELECT id||':'||a FROM NodeB),'-')")
+    original = b'1:1:2/2:1'
+    api.ok(api.setattr(writer, 102, P(0), 0), 2, writer, label)
+    try:
+        execute('INSERT INTO NodeA VALUES(1,1,2)')
+        execute('INSERT INTO NodeB VALUES(2,1)')
+        api.value(peer, query, b'-/-', mode=mode)
+        api.ok(api.endtran(2, writer, 0), 2, writer, label)
+        api.value(peer, query, original, mode=mode)
+        for phase, sql, result in (
+            ('self', 'UPDATE NodeA SET id=3', b'3:3:2/2:3'),
+            ('reverse', 'UPDATE NodeB SET id=4', b'1:1:4/4:1'),
+            ('null', 'DELETE FROM NodeB', b'1:1:N/-'),
+            ('cascade', 'DELETE FROM NodeA', b'-/-'),
+        ):
+            execute(sql)
+            api.value(writer, query, result, mode=mode)
+            api.value(peer, query, original, mode=mode)
+            commit = phase == 'cascade'
+            api.ok(api.endtran(2, writer, int(not commit)), 2, writer, phase)
+            api.value(peer, query, result if commit else original, mode=mode)
+            note('Cycle data verified', label, phase)
+    finally:
+        api.endtran(2, writer, 1)
+    api.ok(api.setattr(writer, 102, P(1), 0), 2, writer, label)
+    execute('DROP TABLE NodeB')
+    execute('DROP TABLE NodeA')
 
 
 def check_reference_actions(api, writer, peer, mode, note, label):
@@ -1272,7 +1329,8 @@ if __name__ == '__main__':
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
-                  'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set()}
+                  'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
+                  'Cycle verified': set(), 'Cycle data verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1282,7 +1340,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK REPEATED', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK CYCLE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1290,10 +1348,14 @@ if __name__ == '__main__':
                     target = 17010
                 if name == 'Repeated verified':
                     target = 840
+                if name == "Cycle verified":
+                    target = 672
+                if name == "Cycle data verified":
+                    target = 168
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK REPEATED 840')
+            note('PASS FK CYCLE 672 + 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

@@ -2065,3 +2065,8 @@ Windows x64 acceptance 20261217T090630Z (84ae6e0, tests e18900e)
 passed 42 recovery cases and 17010 unique metadata checks. Implicit
 references followed the reordered composite primary key while explicit
 references retained their declared column order on both connections.
+
+Windows x64 acceptance 20261217T091109Z (84ae6e0, tests be922c5)
+passed 42 recovery cases, 17010 metadata checks and 840 repeated-key
+result sets containing 4032 rows. Both parent filters preserved the
+expected constraints in either declaration order.
