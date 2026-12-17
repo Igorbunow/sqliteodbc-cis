@@ -1917,3 +1917,8 @@ column bindings when the projection changes.
 StepAPI marks a stepped SQLite statement for reset on cursor close.
 Closing after the first row releases its read lock without requiring a
 second fetch. The recovery suite exercises this with an external writer.
+
+Windows x64 acceptance 20261217T033040Z (1c60a82) passed 42 recovery
+cases, including 12 streaming cursors. All 24 prepared SELECT * reuses,
+30 empty projection checks and 72 catalog comparisons passed. The
+installed DLL hash matched the package manifest.

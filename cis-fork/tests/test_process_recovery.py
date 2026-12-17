@@ -113,6 +113,71 @@ def check_catalog(api, h, mode, saved, note, label):
             require(names == expected, f'{label} {kind}: {names} expected {expected}')
     note('Catalog verified', label, 'saved' if saved else 'initial')
 
+def check_bound_shape(api, h, mode, note, label, stream):
+    """Bind once, change the projection, then reuse the original buffers."""
+    dm = C.WinDLL('odbc32.dll')
+    close = dm.SQLCloseCursor
+    close.argtypes, close.restype = [P], S
+    count = dm.SQLNumResultCols
+    count.argtypes, count.restype = [P, C.POINTER(S)], S
+
+    def execute(sql):
+        with api.handle(3, h) as ddl:
+            api.exec(ddl, sql, mode)
+
+    execute('CREATE TEMP TABLE BoundShape(id INTEGER PRIMARY KEY, v TEXT, payload BLOB)')
+    execute("INSERT INTO BoundShape VALUES(4294967297,'first',X'410042FF')")
+    with api.handle(3, h) as st:
+        sql = 'SELECT * FROM BoundShape'
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'Prepare bound SELECT')
+        key = C.c_int64()
+        text = C.create_string_buffer(32)
+        blob = C.create_string_buffer(32)
+        lengths = (L * 3)()
+        for col, (ctype, buf) in enumerate(((-25, key), (1, text), (-2, blob)), 1):
+            indicator = C.cast(C.byref(lengths, (col-1)*C.sizeof(L)), C.POINTER(L))
+            api.ok(api.bind(st, col, ctype, C.byref(buf), C.sizeof(buf), indicator),
+                   3, st, 'Bind stable columns')
+        for ddl, value, payload, extra in (
+            (None, 'first', b'A\0B\xff', None),
+            ('ADD COLUMN tag TEXT DEFAULT \'new\'', None, b'', 'tag'),
+            ('RENAME COLUMN tag TO stage', '', None, 'stage'),
+            ('DROP COLUMN stage', 'last', b'C\0D', None),
+        ):
+            if ddl:
+                execute('ALTER TABLE BoundShape ' + ddl)
+                literal = 'NULL' if value is None else f"'{value}'"
+                binary = 'NULL' if payload is None else f"X'{payload.hex()}'"
+                execute(f'UPDATE BoundShape SET v={literal},payload={binary}')
+            key.value = -1
+            lengths[:] = [-99]*3
+            text.value = blob.value = b'unchanged'
+            api.ok(api.execute(st), 3, st, 'Execute bound SELECT')
+            api.ok(api.fetch(st), 3, st, 'Fetch bound SELECT')
+            n = S()
+            api.ok(count(st, C.byref(n)), 3, st, 'Bound result width')
+            require(n.value == (4 if extra else 3), f'{label} {ddl}: width {n.value}')
+            require(key.value == 4294967297 and lengths[0] == 8, f'{label} {ddl}: BIGINT')
+            for col, buf, expected in ((1, text, None if value is None else value.encode()),
+                                       (2, blob, payload)):
+                size = lengths[col]
+                require(size == (-1 if expected is None else len(expected)),
+                        f'{label} {ddl}: indicator {col+1}={size}')
+                if expected is not None:
+                    require(buf.raw[:size] == expected, f'{label} {ddl}: data {col+1}')
+            if extra:
+                name = textbuf('?' * 64, mode)
+                api.ok(api.describe[mode](st, 4, name, len(name), None, None, None, None, None),
+                       3, st, 'Describe unbound column')
+                require(name.value == (extra if mode == 'W' else extra.encode()), 'Extra column name')
+                buf, length = C.create_string_buffer(16), L()
+                api.ok(api.get(st, 4, 1, buf, len(buf), C.byref(length)), 3, st, 'Unbound data')
+                require(buf.value == b'new' and length.value == 3, 'Extra column value')
+            api.ok(close(st), 3, st, 'Close bound cursor')
+            note('Bindings verified', label, ddl or 'initial', 'stream' if stream else 'buffered')
+    execute('DROP TABLE BoundShape')
+
+
 def check_empty_shape(api, h, mode, note):
     dm = C.WinDLL('odbc32.dll')
     count = dm.SQLNumResultCols
@@ -218,6 +283,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             stream = reader == "stream"
             with connection(api, env, name, journal, mode, stream) as (h, _):
+                check_bound_shape(api, h, mode, note, label, stream)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
