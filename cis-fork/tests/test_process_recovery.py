@@ -414,6 +414,53 @@ def check_prepared_write(api, h, mode, note, label, stream, execute):
                     api.value(h, 'SELECT count(*) FROM ChangeLog', b'0', mode=mode)
                     marker = 'Trigger verified' if triggers else 'Range verified'
                     note(marker, label, operation, phase, 'rc', rc, 'rows', affected.value)
+            for action in ('ABORT', 'IGNORE'):
+                execute('SAVEPOINT guarded_write')
+                execute('INSERT INTO ChangeLog VALUES(0)')
+                reason = "ABORT,'blocked key'" if action == 'ABORT' else 'IGNORE'
+                execute(f'CREATE TEMP TRIGGER guard_change BEFORE {operation} ON WriteShape '
+                        f'WHEN old.id=4294967298 BEGIN SELECT RAISE({reason}); END')
+                execute(f'CREATE TEMP TRIGGER audit_change AFTER {operation} ON WriteShape '
+                        'BEGIN INSERT INTO ChangeLog VALUES(old.id); END')
+                audit_sql = 'SELECT group_concat(id) FROM (SELECT id FROM ChangeLog ORDER BY id)'
+                key.value = 4294967297
+                detail = f'{label} {operation} {action}'
+                rc = api.execute(st)
+                if action == 'ABORT':
+                    diag = api.diagnostics(3, st)
+                    require(rc == -1 and any(d[0] == '23000' for d in diag), f'{detail} rc={rc} {diag}')
+                    api.value(h, query, b','.join(expected), mode=mode)
+                    api.value(h, audit_sql, b'0', mode=mode)
+                else:
+                    api.ok(rc, 3, st, detail)
+                    affected = L(-1)
+                    api.ok(count(st, C.byref(affected)), 3, st, detail)
+                    require(affected.value == 2, f'{detail} affected={affected.value}')
+                    current = [expected[1]]
+                    if operation == 'update':
+                        current = [b'4294967297:00FF:blob', expected[1], b'4294967299:00FF:blob']
+                    api.value(h, query, b','.join(current), mode=mode)
+                    api.value(h, audit_sql, b'0,4294967297,4294967299', mode=mode)
+                note('Guard verified', label, operation, action)
+                execute('DROP TRIGGER guard_change')
+                key.value = 4294967298
+                # Retry on the same statement, including the formerly blocked key.
+                api.ok(api.execute(st), 3, st, detail)
+                affected = L(-1)
+                api.ok(count(st, C.byref(affected)), 3, st, detail)
+                rows = 1 if action == 'IGNORE' and operation == 'delete' else 2
+                require(affected.value == rows, f'{detail} retry affected={affected.value}')
+                audit = b'0,4294967298,4294967299'
+                if action == 'IGNORE':
+                    audit = b'0,4294967297,4294967298,4294967299'
+                    if operation == 'update':
+                        audit += b',4294967299'
+                api.value(h, audit_sql, audit, mode=mode)
+                execute('ROLLBACK TO guarded_write')
+                execute('RELEASE guarded_write')
+                api.value(h, query, b','.join(expected), mode=mode)
+                api.value(h, 'SELECT count(*) FROM ChangeLog', b'0', mode=mode)
+                note('Guard verified', label, operation, action + '-retry')
     execute('DROP TABLE ChangeLog')
     execute('DROP TABLE WriteShape')
 
@@ -651,18 +698,18 @@ if __name__ == '__main__':
     folder.mkdir(parents=True)
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
-        checks = {'Range verified': set(), 'Trigger verified': set()}
+        checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite RANGE + TRIGGERS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite TRIGGER GUARDS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS RANGE + TRIGGERS 336 + 336')
+            note('PASS TRIGGER GUARDS 336 + 336 + 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

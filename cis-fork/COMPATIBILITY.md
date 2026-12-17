@@ -1961,3 +1961,8 @@ Windows x64 session 20261217T035733Z (1c60a82) passed 42 recovery
 cases but logged no Range verified records. UPDATE and DELETE coverage
 remains unconfirmed. The combined test records its script hash and
 requires 336 distinct cases each with and without audit triggers.
+
+Windows x64 acceptance 20261217T040155Z (1c60a82, tests 80049c6)
+confirmed the previously missing 336 range checks and all 336 trigger
+checks across 42 recovery cases. Both hashes matched. SQLRowCount
+excluded audit inserts and returned zero for missing keys.
