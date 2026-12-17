@@ -127,13 +127,44 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  draft-release:
-    if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref_type == 'tag'
+  attest:
+    # Do not attest untrusted pull request builds.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - name: Download completed build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: attestation-assets
+      - name: Verify final checksums
+        working-directory: attestation-assets
+        run: sha256sum -c SHA256SUMS
+      # Any future Authenticode signing must precede final checksums and attestation.
+      - name: Generate build provenance attestation
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            attestation-assets/sqlite3odbc-cis.dll
+            attestation-assets/sqlite3.exe
+            attestation-assets/sqliteodbc-cis-win64-${{ needs.build.outputs.version }}.exe
+            attestation-assets/SHA256SUMS
+
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref_type == 'tag'
+    needs: [build, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
       contents: write
+      attestations: read
     steps:
       - name: Download verified build
         uses: actions/download-artifact@v8
@@ -154,6 +185,13 @@ jobs:
           [[ $(gh api "repos/$GH_REPO/commits/$tag" --jq .sha) == "$BUILD_COMMIT" ]]
           cd release-assets
           sha256sum -c SHA256SUMS
+          # Verify the exact release assets against this workflow, tag and commit.
+          for asset in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" SHA256SUMS; do
+            gh attestation verify "$asset" --repo "$GH_REPO" \
+              --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
+              --source-ref "$GITHUB_REF" --source-digest "$BUILD_COMMIT" \
+              --deny-self-hosted-runners
+          done
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "A release for $tag already exists; refusing to replace its assets." >&2
             exit 1
@@ -161,6 +199,6 @@ jobs:
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "CI build from $BUILD_COMMIT. Unsigned binaries. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
+            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: not signed. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
             sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
             SHA256SUMS build-info.txt build.log pe-info.txt license.terms UNICODE-LICENSE.txt README-upstream.txt README.md
