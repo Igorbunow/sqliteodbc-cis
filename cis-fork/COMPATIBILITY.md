@@ -2879,3 +2879,15 @@ case-insensitively. Alpha.245 silently skipped ExactBinaryDecimal in a
 connection string because its name exceeded 15 characters. Setup also
 skipped AdvisoryAccessMode and ForceDSNDatabase in ConfigDSN attribute
 lists. Stored DSN policy still controls access and database selection.
+
+### Floating-point input to character targets (alpha.247)
+
+SQL_C_FLOAT and SQL_C_DOUBLE parameters targeting CHAR, VARCHAR,
+LONGVARCHAR or their wide counterparts now bind SQLite TEXT. Expressions
+without column affinity previously received REAL. The driver chooses
+decimal digits that round-trip to the original C precision and uses a
+period regardless of locale. It uses exponent notation for extreme
+values or narrow fields. Negative zero becomes 0. If no supported
+representation fits a nonzero ColumnSize the driver reports 22001.
+ExactBinaryDecimal remains specific to DECIMAL and NUMERIC. SQLite
+column affinity can still convert the text on storage.

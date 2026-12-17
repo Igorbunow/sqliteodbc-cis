@@ -120,6 +120,40 @@ def exercise(lib, driver, version, log):
             check(8, 5e-324, 38, 8, '0.00000000')
             check(8, sys.float_info.max, 38, 0, None)
             log('PASS floating decimal', route, int(exact))
+            ok(prepare, st, wide('SELECT typeof(x), x FROM (SELECT ? AS x)'), -3)
+
+            def check_text(code, value, target, width, want):
+                src = (C.c_float if code == 7 else C.c_double)(value)
+                ok(bind, st, 1, 1, code, target, width, 0, C.byref(src), C.sizeof(src), None)
+                if want is None:
+                    require(repeat(st) == -1, f'Accepted {value} at width {width}')
+                    diagnostic(3, st, '22001')
+                    return
+                ok(repeat, st)
+                ok(fetch, st)
+                for i, expected in enumerate(('text', want), 1):
+                    text, n = C.create_string_buffer(100), L()
+                    ok(data, st, i, 1, text, 100, C.byref(n))
+                    require(text.value.decode('ascii') == expected and n.value == len(expected),
+                            f'C={code} target={target} {value}: expected {expected}, got {text.value}')
+                ok(free_st, st, 0)
+
+            for target in (1, 12, -1, -8, -9, -10):
+                check_text(7, 1.15, target, 4, '1.15')
+                check_text(8, -1.15, target, 4, None)
+                check_text(8, -1.15, target, 5, '-1.15')
+                check_text(8, 1.0000000000000002, target, 18, '1.0000000000000002')
+            check_text(8, -0.0, 12, 1, '0')
+            check_text(8, 1000000, 12, 3, '1e6')
+            check_text(8, 1000000, 12, 7, '1000000')
+            check_text(8, 1.23e-10, 12, 7, "123e-12")
+            check_text(8, 1.23e-10, 12, 6, None)
+            check_text(8, 123456789012345680.0, 12, 18, "123456789012345680")
+            check_text(8, 5e-324, 12, 6, '5e-324')
+            check_text(8, sys.float_info.max, 12, 32, '1.7976931348623157e308')
+            check_text(8, 0.03, 12, 4, "0.03")
+            check_text(7, 1.401298464324817e-45, 12, 8, '1e-45')
+            log('PASS floating text', route, int(exact))
         finally:
             if st.value:
                 free_st(st, 1)

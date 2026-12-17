@@ -391,3 +391,10 @@ Windows x64 6da0152 passed the default conversion but returned 1.15 for
 SQL_C_FLOAT with ExactBinaryDecimal=1 before the GUI steps. Alpha.246
 checks the returned option on direct connections, including a mixed-case
 key and a longer unknown key, before checking numeric values.
+
+### Alpha.246 Windows acceptance and alpha.247 floating text
+
+Windows x64 6e9dbc1 passed ATTRIBUTES, including decimal GUI off/on,
+DSN override and both 55-row checks. Alpha.247 verifies SQLite storage
+class, byte counts, width errors, extreme exponents and buffer reuse
+through direct and managed connections in both decimal modes.

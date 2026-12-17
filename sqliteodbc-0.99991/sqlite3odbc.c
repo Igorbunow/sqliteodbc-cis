@@ -8015,8 +8015,8 @@ fp_compare(const FPDEC *a, const FPDEC *b)
 /* Choose the shortest decimal within the two binary rounding midpoints.
  * Test both neighbors because a power of two has asymmetric spacing.
  * No platform printf precision, locale or rounding mode dependency. */
-static void
-fp_literal(double number, int single, int exact, char *text)
+static int
+fp_digits(double number, int single, int exact, char *text, int *point)
 {
     FPDEC value, low, high, down, up;
     int e, n, bits = single ? FLT_MANT_DIG : DBL_MANT_DIG;
@@ -8024,8 +8024,7 @@ fp_literal(double number, int single, int exact, char *text)
     sqlite_uint64 m;
     double f;
 
-    if (!number) { strcpy(text, "0"); return; }
-    if (number < 0) *text++ = '-';
+    if (!number) { *point = 1; *text = '0'; return 1; }
     f = frexp(fabs(number), &e);
     if (e < minimum) {
         f = ldexp(f, e - minimum);
@@ -8063,7 +8062,70 @@ fp_literal(double number, int single, int exact, char *text)
     n = sizeof(value.digits);
     while (n > 1 && value.digits[n-1] == '0') --n;
     memcpy(text, value.digits, n);
-    snprintf(text+n, 16, "e%d", value.point-n);
+    *point = value.point;
+    return n;
+}
+
+static void
+fp_literal(double number, int single, int exact, char *text)
+{
+    int n, point;
+    if (number < 0) *text++ = '-';
+    n = fp_digits(number, single, exact, text, &point);
+    snprintf(text+n, 16, "e%d", point-n);
+}
+
+/* Keep the source C precision. Use fixed notation for ordinary values,
+ * falling back to an exponent before rejecting a narrow text target. */
+static SQLRETURN
+floating_text_parameter(STMT *s, BINDPARM *p, int single)
+{
+    char digits[17], *q = p->strbuf;
+    int n, point, fixed, sign;
+    SQLULEN limit = p->coldef ? p->coldef : sizeof(p->strbuf)-1;
+
+    n = fp_digits(p->s3dval, single, 0, digits, &point);
+    sign = p->s3dval < 0;
+    if (sign) *q++ = '-';
+    fixed = point <= 0 ? 2 - point + n : (point >= n ? point : n + 1);
+    if (((point >= -3 && point <= 17) || fixed <= n + 3) && (SQLULEN)(fixed + sign) <= limit) {
+        if (point <= 0) {
+            *q++ = '0';
+            *q++ = '.';
+            memset(q, '0', -point);
+            memcpy(q-point, digits, n);
+        } else if (point >= n) {
+            memcpy(q, digits, n);
+            memset(q+n, '0', point-n);
+        } else {
+            memcpy(q, digits, point);
+            q[point] = '.';
+            memcpy(q+point+1, digits+point, n-point);
+        }
+        p->strbuf[sign + fixed] = 0;
+    } else {
+        *q++ = digits[0];
+        if (n > 1) {
+            *q++ = '.';
+            memcpy(q, digits+1, n-1);
+            q += n-1;
+        }
+        snprintf(q, 16, "e%d", point-1);
+        if (strlen(p->strbuf) > limit) {
+            /* An integer coefficient may save a decimal point. */
+            q = p->strbuf + sign;
+            memcpy(q, digits, n);
+            snprintf(q+n, 16, "e%d", point-n);
+            if (strlen(p->strbuf) > limit) {
+                setstat(s, -1, "floating text too long", "22001");
+                return SQL_ERROR;
+            }
+        }
+    }
+    p->s3type = SQLITE_TEXT;
+    p->s3val = p->strbuf;
+    p->s3size = (int)strlen(p->strbuf);
+    return SQL_SUCCESS;
 }
 static SQLRETURN numeric_result(STMT *, const char *, int, int, void *, SQLLEN *, int);
 
@@ -8593,6 +8655,8 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_FLOAT:
     case SQL_C_DOUBLE:
         if (floating_input(s, type, input, &p->s3dval) != SQL_SUCCESS) return SQL_ERROR;
+        if (integer_text_target(p->stype) && p->stype != SQL_DECIMAL && p->stype != SQL_NUMERIC)
+            return floating_text_parameter(s, p, type == SQL_C_FLOAT);
         p->s3type = SQLITE_FLOAT;
         p->s3size = sizeof(double);
         break;
