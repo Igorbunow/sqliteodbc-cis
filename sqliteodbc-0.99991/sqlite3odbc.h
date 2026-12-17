@@ -361,6 +361,7 @@ typedef struct stmt {
     SQLULEN paramset_size;	/**< SQL_ATTR_PARAMSET_SIZE */
     SQLULEN paramset_count;	/**< Internal for paramset */
     SQLUINTEGER paramset_nrows;	/**< Row count for paramset handling */
+    int paramset_capacity;       /**< Allocated pointer slots in cumulative SELECT results */
     SQLULEN max_rows;		/**< SQL_ATTR_MAX_ROWS */
     SQLULEN max_length;         /**< SQL_ATTR_MAX_LENGTH, zero means unlimited */
     SQLULEN bind_type;		/**< SQL_ATTR_ROW_BIND_TYPE */

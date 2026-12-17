@@ -2460,3 +2460,16 @@ SQLGetInfo returns four-byte zero masks for SQL_DATETIME_LITERALS,
 SQL_CONVERT_INTERVAL_DAY_TIME, SQL_CONVERT_INTERVAL_YEAR_MONTH and
 SQL_INFO_SCHEMA_VIEWS. SQL-92 datetime syntax is distinct from the
 supported ODBC date, time and timestamp escapes.
+
+Windows x64 acceptance 20261217T172014Z (a854aa2) passed 42 recovery
+scenarios, 17010 metadata rows and 546 datetime and schema checks.
+
+### Alpha.212 — cumulative SELECT results for parameter arrays
+
+SQL_PARAM_ARRAY_SELECTS reports SQL_PAS_NO_BATCH. Parameterized SELECT
+returns one materialized result in parameter set order, preserving
+duplicates. Empty and ignored sets contribute no rows. SQL_ATTR_MAX_ROWS
+limits the combined result. Memory use scales with the combined rows.
+An execution error discards the partial SELECT result. Applications
+can correct the input and execute the prepared statement again.
+DML row counts and transaction management are unchanged.

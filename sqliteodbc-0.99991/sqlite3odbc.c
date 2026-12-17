@@ -1574,13 +1574,15 @@ drvgettable_row(TBLRES *t, int ncol, int rc)
     } else {
 	need = ncol;
     }
-    if (t->ndata + need >= t->nalloc) {
+    if (t->ndata >= t->nalloc - need) {
 	char **resnew;
-	int nalloc = t->nalloc * 2 + need + 1;
+	int nalloc;
 
-	if (nalloc < t->nalloc) {
+	if (t->nalloc > (INT_MAX - need - 1) / 2) {
 	    goto nomem;
 	}
+        nalloc = t->nalloc * 2 + need + 1;
+        if ((size_t)nalloc > (size_t)-1 / sizeof(char *)) goto nomem;
 	resnew = xrealloc(t->resarr, sizeof (char *) * nalloc);
 	if (!resnew) {
 nomem:
@@ -1773,17 +1775,19 @@ bind_snapshot_key(STMT *s, sqlite3_stmt *stmt, int param, size_t index)
 
 static int
 drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
-	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source)
+	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source, int append)
 {
     DBC *d = (DBC *) s->dbc;
     int rc = SQLITE_OK, keep = sql == NULL;
     TBLRES tres;
     const char *sqlleft = 0;
     int nretry = 0, haveerr = 0;
+    char **previous;
 
     if (!resp) {
 	return SQLITE_ERROR;
     }
+    previous = append ? *resp : NULL;
     *resp = NULL;
     if (nrowp) {
 	*nrowp = 0;
@@ -1799,7 +1803,20 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
     tres.ndata = 1;
     tres.nalloc = 20;
     tres.rc = SQLITE_OK;
-    tres.resarr = xmalloc(sizeof (char *) * tres.nalloc);
+    /* Transfer ownership back to the accumulator, including length and key metadata. */
+    if (previous) {
+        tres.resarr = previous - 1;
+        tres.ndata = (PTRDIFF_T)tres.resarr[0] + 1;
+        tres.nalloc = s->paramset_capacity;
+        tres.nrow = s->paramset_nrows;
+        tres.ncol = s->ncols;
+        tres.cellbytes = s->cellbytes;
+        tres.celltypes = s->celltypes;
+        s->cellbytes = NULL;
+        s->celltypes = NULL;
+    } else {
+        tres.resarr = xmalloc(sizeof (char *) * tres.nalloc);
+    }
     tres.stmt = NULL;
     tres.s = s;
     if (!tres.resarr) {
@@ -1949,6 +1966,7 @@ tbldone:
 	freerows(&tres.resarr[1]);
 	return rc;
     }
+    s->paramset_capacity = tres.nalloc;
     s->cellbytes = tres.cellbytes;
     s->celltypes = tres.celltypes;
     *resp = &tres.resarr[1];
@@ -7153,6 +7171,10 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
 
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
+        if (s->isselect == 1 && s->paramset_size > 1) {
+            freeresult(s, 0);
+            s->paramset_nrows = 0;
+        }
         if (s->paramset_size > 1 && index < s->paramset_size && s->logmsg[0]) {
             s->diag_row = (SQLLEN) index + 1;
             if (s->diag_column == SQL_NO_COLUMN_NUMBER)
@@ -16362,6 +16384,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_COLLATION_SEQ:
 #endif
         return info_text(d, dest, valMax, valLen, wide, "");
+    case SQL_PARAM_ARRAY_SELECTS:
+        *((SQLUINTEGER *) val) = SQL_PAS_NO_BATCH;
+        *valLen = sizeof (SQLUINTEGER);
+        break;
     case SQL_PARAM_ARRAY_ROW_COUNTS:
         *((SQLUINTEGER *) val) = SQL_PARC_NO_BATCH;
         *valLen = sizeof (SQLUINTEGER);
@@ -22067,7 +22093,7 @@ dynamic_stage(STMT *s, STMT *tmp)
     tmp->cellbytes = NULL;
     tmp->celltypes = NULL;
     rc = drvgettable(tmp, NULL, &tmp->rows, &tmp->nrows, &cols, NULL,
-                     s->dynamic_count, s->dynamic_params, NULL);
+                     s->dynamic_count, s->dynamic_params, NULL, 0);
     sqlite3_finalize(q);
     q = NULL;
     if (rc != SQLITE_OK) {
@@ -23933,6 +23959,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     int rc, i, ncols = 0, nrows = 0;
     STMT *source = NULL;
     int deleting = 0;
+    int append;
     char *positioned = NULL;
     SQLRETURN ret;
 
@@ -24062,7 +24089,8 @@ execute_set:
             }
         }
     }
-    freeresult(s, 0);
+    append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
+    if (!append) freeresult(s, 0);
     if (s->isselect == 1 && !d->intrans &&
 	s->curtype == SQL_CURSOR_FORWARD_ONLY &&
 	d->step_enable && !s->insensitive && s->nparams == 0 && d->cur_s3stmt == NULL) {
@@ -24079,7 +24107,7 @@ execute_set:
     }
 #endif
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
-		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms, source);
+		     &s->nrows, &ncols, &errp, s->nparams, s->bindparms, source, append);
     if (source && positioned && deleting && rc == SQLITE_OK &&
         sqlite3_changes(d->sqlite)) snapshot_delete(source, source->rowp);
     sqlite3_free(positioned);

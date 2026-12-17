@@ -2214,6 +2214,50 @@ def check_join_info(api, h, mode, label, note):
     for kind, value in (('d', '2024-02-29'), ('t', '12:34:56'), ('ts', '2024-02-29 12:34:56')):
         api.value(h, f"SELECT {{{kind} '{value}'}}", value.encode(), mode=mode)
         note('Info verified', label, 'escape', kind)
+    dm = C.WinDLL('odbc32.dll')
+    attr = dm.SQLSetStmtAttr
+    attr.argtypes, attr.restype = [P, C.c_int, P, C.c_int], S
+    sql = 'SELECT x FROM JoinA WHERE x <= ? ORDER BY x'
+    for values, skipped, limit, expected in (
+            ([2, 1], (), 0, [1, 2, 1]), ([0, 1, 0], (), 0, [1]),
+            ([2, 2, 1], (1,), 0, [1, 2, 1]), ([2, 2], (), 3, [1, 2, 1]),
+            ([0, 0], (), 0, []), ([2] * 16, (), 0, [1, 2] * 16)):
+        with api.handle(3, h) as st:
+            n = len(values)
+            params = (C.c_int * n)(*values)
+            lengths = (L * n)(*([4] * n))
+            ops = (C.c_ushort * n)(*(int(i in skipped) for i in range(n)))
+            for option, arg in ((22, P(n)), (19, ops), (1, P(limit))):
+                api.ok(attr(st, option, arg, 0), 3, st, 'Array statement attribute')
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            api.ok(api.param(st, 1, 1, 4, 4, 0, 0, params, 4, lengths), 3, st, sql)
+            api.ok(api.execute(st), 3, st, sql)
+            for value in expected:
+                api.ok(api.fetch(st), 3, st, sql)
+                buf, size = C.c_int(), L()
+                api.ok(api.get(st, 1, 4, C.byref(buf), 4, C.byref(size)), 3, st, sql)
+                require(size.value == 4 and buf.value == value, f'{values} expected={value} got={buf.value}')
+            api.ok(api.fetch(st), 3, st, sql, (100,))
+            note('Array verified', label, 'rows', tuple(values))
+    for code in (153, 154):
+        mask, size = C.c_uint(), S(-1)
+        api.ok(api.info[mode](h, code, C.byref(mask), 4, C.byref(size)), 2, h, str(code))
+        require(size.value == 4 and mask.value == 2, f'{label} SQLGetInfo({code}) got={mask.value}')
+        note('Array verified', label, 'mode', code)
+    with api.handle(3, h) as st:
+        sql = 'SELECT CASE WHEN ? < 0 THEN abs(-9223372036854775808) ELSE 42 END'
+        params = (C.c_int * 3)(1, -1, 3)
+        lengths = (L * 3)(4, 4, 4)
+        api.ok(attr(st, 22, P(3), 0), 3, st, sql)
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+        api.ok(api.param(st, 1, 1, 4, 4, 0, 0, params, 4, lengths), 3, st, sql)
+        api.ok(api.execute(st), 3, st, sql, (-1,))
+        params[1] = 2
+        api.ok(api.execute(st), 3, st, sql)
+        for _ in range(3):
+            api.ok(api.fetch(st), 3, st, sql)
+        api.ok(api.fetch(st), 3, st, sql, (100,))
+        note('Array verified', label, 'retry', 'middle error')
     for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
         sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
         api.value(h, f'SELECT group_concat(v) FROM ({sql})',
@@ -2487,6 +2531,7 @@ if __name__ == '__main__':
                   "Expression verified": set(),
                   "DDL masks verified": set(),
                   "Info verified": set(),
+                  "Array verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2501,10 +2546,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite ARRAY SELECT', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Array verified":
+                    target = 378
                 if name == "Info verified":
                     target = 546
                 if name == "DDL masks verified":
@@ -2560,7 +2607,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS INFO 546')
+            note('PASS ARRAY SELECT 378')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
