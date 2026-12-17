@@ -19685,6 +19685,36 @@ static COL tableSpec3[] = {
     { "SYSTEM", "COLUMN", "REMARKS", SCOL_VARCHAR, 50 }
 };
 
+static int
+tables_empty(SQLCHAR *arg, SQLSMALLINT len)
+{
+    return arg && (len == 0 || (len == SQL_NTS && !*arg));
+}
+
+/* TableType is a comma-separated list, not a search pattern. */
+static int
+tables_type_mask(const char *p, SQLSMALLINT len)
+{
+    const char *end = p + (len == SQL_NTS ? strlen(p) : (size_t) len);
+    int mask = 0;
+
+    while (p < end) {
+        const char *a = p, *b;
+        while (p < end && *p != ',') ++p;
+        b = p;
+        if (p < end) ++p;
+        while (a < b && ISSPACE(*a)) ++a;
+        while (a < b && ISSPACE(b[-1])) --b;
+        if (b - a >= 2 && *a == '\'' && b[-1] == '\'') {
+            ++a;
+            --b;
+        }
+        if (b - a == 5 && !strncasecmp(a, "table", 5)) mask |= 1;
+        if (b - a == 4 && !strncasecmp(a, "view", 4)) mask |= 2;
+    }
+    return mask;
+}
+
 /**
  * Retrieve information on tables and/or views.
  * @param stmt statement handle
@@ -19723,37 +19753,20 @@ drvtables(SQLHSTMT stmt,
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
     if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
-    if (type && (typeLen > 0 || typeLen == SQL_NTS) && type[0] == '%') {
-	int size = 3 * asize;
-
-	s->rows = xmalloc(size * sizeof (char *));
-	if (!s->rows) {
-	    s->nrows = 0;
-	    return nomem(s);
-	}
-	memset(s->rows, 0, sizeof (char *) * size);
-	s->ncols = asize;
-	s->rows[s->ncols + 0] = "";
-	s->rows[s->ncols + 1] = "";
-	s->rows[s->ncols + 2] = "";
-	s->rows[s->ncols + 3] = "TABLE";
-	s->rows[s->ncols + 5] = "";
-	s->rows[s->ncols + 6] = "";
-	s->rows[s->ncols + 7] = "";
-	s->rows[s->ncols + 8] = "VIEW";
-#ifdef MEMORY_DEBUG
-	s->rowfree = xfree__;
-#else
-	s->rowfree = sqlite3_free;
-#endif
-	s->nrows = 2;
-	s->rowp = s->rowprs = -1;
-	return SQL_SUCCESS;
+    if (tables_empty(cat, catLen) && tables_empty(table, tableLen)) {
+        /* SQLite exposes attached databases as catalogs and has no schemas. */
+        if (all_catalog_request(s, schema, schemaLen)) return SQL_SUCCESS;
+        if (tables_empty(schema, schemaLen) && type &&
+            (typeLen == 1 || typeLen == SQL_NTS) && *type == '%' &&
+            (typeLen == 1 || !type[1])) {
+            sql = sqlite3_mprintf("SELECT NULL, NULL, NULL, 'TABLE', NULL"
+                                  " UNION ALL SELECT NULL, NULL, NULL, 'VIEW', NULL");
+            goto query;
+        }
     }
     if (all_catalog_request(s, cat, catLen)) {
         /* SQL_ALL_CATALOGS requires two empty strings, not NULL pointers. */
-        if (schema && (schemaLen == 0 || (schemaLen == SQL_NTS && !*schema)) &&
-            table && (tableLen == 0 || (tableLen == SQL_NTS && !*table))
+        if (tables_empty(schema, schemaLen) && tables_empty(table, tableLen)
 #if defined(_WIN32) || defined(_WIN64)
             && d->xcelqrx
 #endif
@@ -19774,48 +19787,11 @@ drvtables(SQLHSTMT stmt,
 	}
     }
     if (type && (typeLen > 0 || typeLen == SQL_NTS) && type[0] != '\0') {
-	char tmp[256], *t;
-	int with_view = 0, with_table = 0;
-
-	if (typeLen == SQL_NTS) {
-	    strncpy(tmp, (char *) type, sizeof (tmp));
-	    tmp[sizeof (tmp) - 1] = '\0';
-	} else {
-	    int len = min(sizeof (tmp) - 1, typeLen);
-
-	    strncpy(tmp, (char *) type, len);
-	    tmp[len] = '\0';
-	}
-	t = tmp;
-	while (*t) {
-	    *t = TOLOWER(*t);
-	    t++;
-	}
-	t = tmp;
-	unescpat(t);
-	while (t) {
-	    if (t[0] == '\'') {
-		++t;
-	    }
-	    if (strncmp(t, "table", 5) == 0) {
-		with_table++;
-	    } else if (strncmp(t, "view", 4) == 0) {
-		with_view++;
-	    }
-	    t = strchr(t, ',');
-	    if (t) {
-		++t;
-	    }
-	}
-	if (with_view && with_table) {
-	    /* where is already preset */
-	} else if (with_view && !with_table) {
-	    where = "type = 'view'";
-	} else if (!with_view && with_table) {
-	    where = "type = 'table'";
-	} else {
-	    return SQL_SUCCESS;
-	}
+        switch (tables_type_mask((const char *) type, typeLen)) {
+        case 0: return SQL_SUCCESS;
+        case 1: where = "type = 'table'"; break;
+        case 2: where = "type = 'view'"; break;
+        }
     }
 doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",

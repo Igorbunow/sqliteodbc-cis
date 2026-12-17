@@ -1104,6 +1104,45 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE {schema}.ChildNS')
     execute('DROP TABLE main.ParentNS')
 
+    execute('CREATE TABLE TypeProbeTable(id INTEGER)')
+    execute('CREATE VIEW TypeProbeView AS SELECT id FROM TypeProbeTable')
+    both = ['TABLE', 'VIEW']
+    for case, schema, pattern, types, expected in (
+            ('schemas', '%', '', None, []),
+            ('types', '', '', '%', both),
+            ('quoted', '', 'TypeProbe%', "'TABLE', 'VIEW'", both),
+            ('plain', '', 'TypeProbe%', 'view, table', both),
+            ('only', '', 'TypeProbe%', "  'VIEW'  ", ['VIEW']),
+            ('prefix', '', 'TypeProbe%', 'TABLES, VIEWER', []),
+            ('long', '', 'TypeProbe%', 'UNKNOWN,' * 40 + 'TABLE', ['TABLE']),
+            ('percent', '', 'TypeProbe%', '%OTHER', [])):
+        for explicit in (False, True):
+            detail = f'{label} SQLTables {case} explicit={explicit}'
+            with api.handle(3, writer) as st:
+                params = []
+                for val in ('', schema, pattern, types):
+                    if val is None:
+                        params.extend((None, 0))
+                    else:
+                        params.extend((argument(val), len(val) if explicit else -3))
+                api.ok(api.tables[mode](st, *params), 3, st, detail)
+                found = []
+                for _ in expected:
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col in (range(1, 6) if case == 'types' else (4,)):
+                        buf, size = C.create_string_buffer(128), L()
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        if col == 4:
+                            require(0 < size.value < len(buf), detail)
+                            found.append(buf.raw[:size.value].decode(codec))
+                        else:
+                            require(size.value == -1, f'{detail} col={col} expected NULL got={size.value}')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+                require(sorted(found) == expected, f'{detail} got={found}')
+                note('Table types verified', label, case, explicit)
+    execute('DROP VIEW TypeProbeView')
+    execute('DROP TABLE TypeProbeTable')
+
     # Attached databases are private to the writer and searched in attach order.
     for alias, tag in (("team's data", 'first'), ('other.db', 'second')):
         execute(f"""ATTACH ':memory:' AS "{alias}" """)
@@ -1927,6 +1966,7 @@ if __name__ == '__main__':
                   "Pattern verified": set(), "Literal verified": set(),
                   "Catalog keys verified": set(), "Catalog listing verified": set(),
                   "Catalog enumeration verified": set(),
+                  "Table types verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -1941,10 +1981,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CATALOG ENUMERATION', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite TABLE TYPES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Table types verified":
+                    target = 672
                 if name == "Catalog enumeration verified":
                     target = 504
                 if name in ("Literal verified", "Catalog keys verified", "Catalog listing verified"):
@@ -1972,7 +2014,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CATALOG ENUMERATION 504')
+            note('PASS TABLE TYPES 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

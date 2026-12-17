@@ -2275,3 +2275,14 @@ On Windows this applies when main catalog reporting is active. Standard
 mode retains its previous behavior. The list reflects ATTACH and DETACH
 on the calling connection. Tests cover bound columns and SQLGetData,
 explicit lengths and SQL_NTS for both ANSI and Unicode calls.
+
+Windows x64 acceptance 20261217T131727Z (5b0f185) passed 42 recovery
+scenarios, 17010 metadata rows and 504 catalog enumeration checks.
+
+### Alpha.195 — SQLTables schemas and table types
+
+SQL_ALL_SCHEMAS with empty catalog and table strings returns no rows.
+SQL_ALL_TABLE_TYPES with three empty name strings returns TABLE and VIEW
+with SQL NULL in all other columns. Type lists accept whitespace and
+single quotes around individual names. Matching uses complete names
+without the previous 255-byte cutoff. Unknown types do not select rows.
