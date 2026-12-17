@@ -2198,6 +2198,22 @@ def check_join_info(api, h, mode, label, note):
         with api.handle(3, h) as st:
             api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
             note('DDL masks verified', label, 'unsupported', sql)
+    # Native SQL datetime literals, interval conversions and INFORMATION_SCHEMA.
+    for code in (119, 123, 124, 149):
+        mask, size = C.c_uint(0xaaaaaaaa), S(-1)
+        api.ok(api.info[mode](h, code, C.byref(mask), 4, C.byref(size)), 2, h, str(code))
+        require(size.value == 4 and mask.value == 0,
+                f'{label} SQLGetInfo({code}) got={mask.value} size={size.value}')
+        note('Info verified', label, 'mask', code)
+    for sql in ("SELECT DATE '2024-02-29'", "SELECT TIME '12:34:56'",
+                "SELECT TIMESTAMP '2024-02-29 12:34:56'", "SELECT INTERVAL '1' DAY",
+                "SELECT INTERVAL '1' YEAR", "SELECT * FROM INFORMATION_SCHEMA.TABLES"):
+        with api.handle(3, h) as st:
+            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
+            note('Info verified', label, 'unsupported', sql)
+    for kind, value in (('d', '2024-02-29'), ('t', '12:34:56'), ('ts', '2024-02-29 12:34:56')):
+        api.value(h, f"SELECT {{{kind} '{value}'}}", value.encode(), mode=mode)
+        note('Info verified', label, 'escape', kind)
     for direction, expected in (('ASC', [0, 1]), ('DESC', [1, 0])):
         sql = f'SELECT coalesce(n,0) AS v FROM (SELECT NULL AS n UNION ALL SELECT 1) ORDER BY n {direction}'
         api.value(h, f'SELECT group_concat(v) FROM ({sql})',
@@ -2470,6 +2486,7 @@ if __name__ == '__main__':
                   "Case verified": set(),
                   "Expression verified": set(),
                   "DDL masks verified": set(),
+                  "Info verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2484,10 +2501,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite DDL MASKS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite INFO', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Info verified":
+                    target = 546
                 if name == "DDL masks verified":
                     target = 1092
                 if name == "Expression verified":
@@ -2541,7 +2560,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS DDL MASKS 1092')
+            note('PASS INFO 546')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

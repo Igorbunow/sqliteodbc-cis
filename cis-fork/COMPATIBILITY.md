@@ -2450,3 +2450,13 @@ CREATE and DROP of assertions, character sets, collations, domains,
 schemas and translations, and SQL-92 GRANT and REVOKE. SQLite does
 not implement these SQL statements. Table, view and index capability
 masks and the handling of unknown information types are unchanged.
+
+Windows x64 acceptance 20261217T170648Z (d43fbfc) passed 42 recovery
+scenarios, 17010 metadata rows and 1092 DDL capability checks.
+
+### Alpha.211 — datetime, interval and information schema capabilities
+
+SQLGetInfo returns four-byte zero masks for SQL_DATETIME_LITERALS,
+SQL_CONVERT_INTERVAL_DAY_TIME, SQL_CONVERT_INTERVAL_YEAR_MONTH and
+SQL_INFO_SCHEMA_VIEWS. SQL-92 datetime syntax is distinct from the
+supported ODBC date, time and timestamp escapes.

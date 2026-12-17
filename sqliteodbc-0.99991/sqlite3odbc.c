@@ -15735,6 +15735,18 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #endif
     /* Known ODBC information types with no corresponding SQLite syntax. */
+#ifdef SQL_DATETIME_LITERALS
+    case SQL_DATETIME_LITERALS:
+#endif
+#ifdef SQL_CONVERT_INTERVAL_DAY_TIME
+    case SQL_CONVERT_INTERVAL_DAY_TIME:
+#endif
+#ifdef SQL_CONVERT_INTERVAL_YEAR_MONTH
+    case SQL_CONVERT_INTERVAL_YEAR_MONTH:
+#endif
+#ifdef SQL_INFO_SCHEMA_VIEWS
+    case SQL_INFO_SCHEMA_VIEWS:
+#endif
 #ifdef SQL_ALTER_DOMAIN
     case SQL_ALTER_DOMAIN:
 #endif
