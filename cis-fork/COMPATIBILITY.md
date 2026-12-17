@@ -2612,3 +2612,14 @@ place. Use a manual transaction and roll back on error for atomic updates.
 Multi-command SQLPrepare and parameterized batches are rejected. Single
 statements retain their existing parameter handling. No procedure results
 or parameter-array batches are advertised.
+
+## Alpha.228 Prepared batches
+
+With MultiStatements=1, SQLPrepare accepts a batch without parameters.
+The driver copies the text and prepares the first command. SQLExecute
+starts at command one on each run. SQLMoreResults prepares and executes
+each following command on demand. Later errors can therefore occur after
+earlier writes. Closing or exhausting the results discards pending work
+and preserves the batch for reuse. Finish or close an open cursor before
+restarting. Preparing replacement SQL invalidates the old batch even if
+the replacement fails. Parameterized batches remain unsupported.

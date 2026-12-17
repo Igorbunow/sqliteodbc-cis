@@ -8550,7 +8550,7 @@ SQLNumParams(SQLHSTMT stmt, SQLSMALLINT *nparam)
     if (stmt == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;
     HSTMT_API_LOCK(stmt);
     s = (STMT *) stmt;
-    if (!s->query || op_load(s) == OP_NEED_DATA) {
+    if ((!s->query && !s->prepared_batch) || op_load(s) == OP_NEED_DATA) {
         setstat(s, -1, "function sequence error", *s->ov3 ? "HY010" : "S1010");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
@@ -8720,7 +8720,7 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     if (stmt == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;
     HSTMT_API_LOCK(stmt);
     s = (STMT *)stmt;
-    if (!s->query || op_load(s) == OP_NEED_DATA) goto sequence;
+    if ((!s->query && !s->prepared_batch) || op_load(s) == OP_NEED_DATA) goto sequence;
     /* Bindings may outlive a reprepare with fewer markers. */
     if (!pnum || pnum > s->nparams) {
         setstat(s, -1, "invalid parameter index", *s->ov3 ? "07009" : "S1093");
@@ -9973,7 +9973,8 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
-    if (s->batch) clear_preparation(s);
+    if (s->batch || s->prepared_batch) clear_preparation(s);
+    freep(&s->prepared_batch);
     s3stmt_end_if(s);
     freeresult(s, 0);
     if (colspec3 && *s->ov3) {
@@ -18665,7 +18666,8 @@ freestmt(SQLHSTMT stmt)
     s3stmt_drop(s);
     freeresult(s, 1);
     freep(&s->query);
-    freep(&s->batch);
+    if (s->batch != s->prepared_batch) freep(&s->batch);
+    freep(&s->prepared_batch);
     d = (DBC *) s->dbc;
     if (d && d->magic == DBC_MAGIC) {
 	STMT *p, *n;
@@ -23784,7 +23786,8 @@ clear_preparation(STMT *s)
     s3stmt_drop(s);
     freeresult(s, -1);
     freep(&s->query);
-    freep(&s->batch);
+    if (s->batch != s->prepared_batch) freep(&s->batch);
+    s->batch = NULL;
     s->batch_next = NULL;
     s->nparams = 0;
     s->prepared_ipd_count = 0;
@@ -24462,8 +24465,8 @@ cleanup:
     return ret;
 }
 
-/* Only this call owns the SQL text while preparing or executing. A
- * successful result hands ownership to the statement until close/advance. */
+/* A direct execution owns storage. A prepared execution borrows the
+ * immutable command list until a new submission or statement drop. */
 static SQLRETURN
 batch_step(STMT *s, char *storage, char *sql)
 {
@@ -24478,7 +24481,7 @@ batch_step(STMT *s, char *storage, char *sql)
         s->batch = storage;
         s->batch_next = *next ? next : NULL;
     } else {
-        xfree(storage);
+        if (storage != s->prepared_batch) xfree(storage);
         clear_preparation(s);
     }
     return rc;
@@ -24552,16 +24555,24 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
         p = end;
         part = p;
     }
-    if (multiple && (!direct || !((DBC *)s->dbc)->multi_sql || markers)) {
+    if (multiple && (!((DBC *)s->dbc)->multi_sql || markers)) {
         xfree(storage);
         clear_preparation(s);
         setstat(s, -1, markers ? "parameterized batches are not supported" :
-                !direct ? "prepared batches are not supported" :
                 "multiple statements require MultiStatements=1",
                 *s->ov3 ? "HYC00" : "S1C00");
         return SQL_ERROR;
     }
-    if (multiple) return batch_step(s, storage, first);
+    if (multiple) {
+        if (direct) return batch_step(s, storage, first);
+        /* Retain all commands but prepare only the first. Later commands
+         * can depend on schema changes made by earlier commands. */
+        if (first != storage) memmove(storage, first, len + 2 - (first - storage));
+        rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS);
+        if (SQL_SUCCEEDED(rc)) s->prepared_batch = storage;
+        else xfree(storage);
+        return rc;
+    }
     xfree(storage);
 single:
     rc = drvprepare(s, query, length);
@@ -24572,6 +24583,10 @@ single:
 static int
 valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
 {
+    if (s->prepared_batch) {
+        clear_preparation(s);
+        freep(&s->prepared_batch);
+    }
     if (query && (length > 0 || length == SQL_NTS)) return 1;
     clear_preparation(s);
     if (!query) {
@@ -24686,10 +24701,18 @@ SQLRETURN SQL_API
 SQLExecute(SQLHSTMT stmt)
 {
     SQLRETURN ret;
+    STMT *s = (STMT *)stmt;
 
     HSTMT_NO_PENDING_LOCK(stmt);
     operation_begin((STMT *) stmt);
-    ret = drvexecute(stmt, 1);
+    if (!s->prepared_batch) {
+        ret = drvexecute(stmt, 1);
+    } else if (s->batch && cursor_open(s)) {
+        setstat(s, -1, "cursor is open", "24000");
+        ret = SQL_ERROR;
+    } else {
+        ret = batch_step(s, s->prepared_batch, s->prepared_batch);
+    }
     ret = operation_end((STMT *) stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
@@ -25750,7 +25773,7 @@ static const struct {
     { IDC_SHORTNAM, PAGE_ADVANCED, "Request short column names from SQLite." },
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
-    { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow SQLExecDirect batches without parameters. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
+    { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches without parameters. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },

@@ -227,3 +227,9 @@ and 3. SQLMoreResults now advances explicit SQLExecDirect batches on
 connections with MultiStatements=1. SQL_MULT_RESULT_SETS, SQL_BATCH_SUPPORT
 and SQL_BATCH_ROW_COUNT reflect the connection setting. See COMPATIBILITY.md
 for execution timing, the change to DDL scripts and parameter limits.
+
+## Prepared batches — alpha.228
+
+Windows alpha.227 passed direct and manager batch tests including the DSN
+override and StepAPI. SQLPrepare and SQLExecute now support repeatable
+parameterless batches with the same opt-in and transaction semantics.
