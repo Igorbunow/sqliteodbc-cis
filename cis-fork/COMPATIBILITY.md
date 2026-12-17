@@ -2184,3 +2184,14 @@ and backslash characters. Use empty schema strings and supply the column
 identifier for SQLColumns. SQLite name comparison rules still apply.
 The test covers SQLTables, SQLColumns and SQLTablePrivileges with quoted
 and unquoted names, statement overrides and connection defaults.
+
+Windows x64 acceptance 20261217T105724Z (ce8bb41) passed 42 recovery
+scenarios, 17010 metadata rows and 2016 literal identifier checks.
+
+### Alpha.187 — table spelling in key and index metadata
+
+With SQL_ATTR_METADATA_ID enabled, SQLPrimaryKeys, SQLStatistics and
+paired SQLForeignKeys lookups return the spelling stored in temp or main
+even when the filter or REFERENCES uses different ASCII case. Nonempty
+results require one additional schema query. Default pattern mode is
+unchanged. Tests also check the best-row column through SQLSpecialColumns.

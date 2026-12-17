@@ -991,6 +991,47 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
     with api.handle(3, writer) as st:
         metadata(st, 0)
 
+    # The caller's spelling and the REFERENCES clause can both differ from DDL.
+    master, detail_table = '%Part_Ё', 'Link%_Ё'
+    execute(f'CREATE TABLE "{master}"("Key_Id" INTEGER PRIMARY KEY)')
+    execute(f'CREATE TABLE "{detail_table}"("PartRef" INTEGER REFERENCES "%part_Ё")')
+    execute(f'CREATE INDEX "ByPart" ON "{detail_table}"("PartRef")')
+    for source, handle in (('writer', writer), ('peer', peer)):
+        for quoted in (False, True):
+            def args(name):
+                text = f'"{name}"' if quoted else name
+                return (argument(''), 0, argument(''), 0, argument(text), -3)
+
+            p, c = args('%PART_Ё'), args('link%_Ё')
+            for kind in ('primary', 'foreign', 'index', 'special'):
+                detail = f'{label} {source} {kind} quoted={quoted}'
+                with api.handle(3, handle) as st:
+                    api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                    if kind == 'primary':
+                        rc = primary(st, *p)
+                        fields = {3: master, 4: 'Key_Id'}
+                    elif kind == 'foreign':
+                        rc = foreign(st, *p, *c)
+                        fields = {3: master, 4: 'Key_Id', 7: detail_table, 8: 'PartRef'}
+                    elif kind == 'index':
+                        rc = stats(st, *c, 1, 0)
+                        fields = {3: detail_table, 6: 'ByPart', 9: 'PartRef'}
+                    else:
+                        rc = special(st, 1, *p, 2, 1)
+                        fields = {2: 'Key_Id'}
+                    api.ok(rc, 3, st, detail)
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col, expected in fields.items():
+                        buf, size = C.create_string_buffer(128), L()
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        raw = expected.encode(codec)
+                        require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Spelling verified', label, source, f'{kind}-{quoted}')
+    execute(f'DROP TABLE "{detail_table}"')
+    execute(f'DROP TABLE "{master}"')
+
     identifiers(parent, child, 'Код', 'Ссылка', 'Key text verified')
     prefix = 'Общий' * 110
     identifiers(prefix + 'П', prefix + 'Д', prefix + 'К', prefix + 'С', 'Identifier verified')
@@ -1644,7 +1685,7 @@ if __name__ == '__main__':
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
-                  "Privileges verified": set(),
+                  "Privileges verified": set(), "Spelling verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
@@ -1655,7 +1696,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite METADATA ID', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite KEY SPELLING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1677,14 +1718,14 @@ if __name__ == '__main__':
                     target = 756
                 if name == 'Key DDL verified':
                     target = 1176
-                if name in ("Key text verified", "Identifier verified", "Index verified", "Privileges verified"):
+                if name in ("Key text verified", "Identifier verified", "Index verified", "Privileges verified", "Spelling verified"):
                     target = 672
                 if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS METADATA ID 2016')
+            note('PASS KEY SPELLING 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

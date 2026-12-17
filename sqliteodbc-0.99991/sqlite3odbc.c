@@ -10341,6 +10341,52 @@ catalog_argument(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
     return SQL_SUCCESS;
 }
 
+/* A catalog filter and a REFERENCES clause need not use the spelling
+ * stored in SQLite. Resolve both names in the child table's schema. */
+static SQLRETURN
+catalog_spelling(STMT *s, int foreign)
+{
+    DBC *d = (DBC *) s->dbc;
+    char **first, **names = NULL, *sql, *error = NULL;
+    int rc, count = 0, cols = 0, row, i;
+
+    if (!s->metadata_id || s->nrows <= 0) return SQL_SUCCESS;
+    first = s->rows + s->ncols;
+    sql = sqlite3_mprintf(
+        "SELECT t.name,p.name FROM sqlite_temp_master t LEFT JOIN sqlite_temp_master p "
+        "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
+        "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE "
+        "UNION ALL SELECT t.name,p.name FROM main.sqlite_master t LEFT JOIN main.sqlite_master p "
+        "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
+        "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE LIMIT 1",
+        foreign ? first[2] : NULL, first[foreign ? 6 : 2],
+        foreign ? first[2] : NULL, first[foreign ? 6 : 2]);
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s", "HY000", error ? error : "catalog lookup failed");
+        sqlite3_free(error);
+        sqlite3_free_table(names);
+        freeresult(s, 0);
+        return SQL_ERROR;
+    }
+    if (count == 1 && cols == 2) {
+        for (i = 0; i < (foreign ? 2 : 1); ++i) {
+            const char *name = names[cols + i];
+            int col = foreign && i == 0 ? 6 : 2;
+            if (!name) continue;
+            for (row = 1; row <= s->nrows; ++row) {
+                char *value = s->rows[(size_t) row * s->ncols + col];
+                if (value && strlen(value) == strlen(name) && !strcasecmp(value, name))
+                    memcpy(value, name, strlen(name));
+            }
+        }
+    }
+    sqlite3_free_table(names);
+    return SQL_SUCCESS;
+}
+
 static SQLRETURN
 primary_key_rows(STMT *s, char *tname)
 {
@@ -10473,6 +10519,7 @@ drvprimarykeys(SQLHSTMT stmt,
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = primary_key_rows(s, tname);
+    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0);
     xfree(tname);
     return sret;
 }
@@ -11791,6 +11838,7 @@ drvforeignkeys(SQLHSTMT stmt,
     sret = catalog_argument(s, FKtable, FKtableLen, &fname);
     if (sret == SQL_SUCCESS) {
         sret = foreign_key_rows(s, pname, fname);
+        if (sret == SQL_SUCCESS && *fname && *pname) sret = catalog_spelling(s, 1);
         xfree(fname);
     }
     xfree(pname);
@@ -21002,6 +21050,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = statistics_rows(s, tname, itype);
+    if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0);
     xfree(tname);
     return sret;
 }
