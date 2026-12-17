@@ -1637,3 +1637,12 @@ DSNs default to both off. Incoming connection strings cannot enable them.
 Use a fresh DSN name and matching DBC if Capture cached ReadOnly=1
 from an earlier driver. A literal ReadOnly=1 cannot be distinguished
 from an intentional restriction. Reconnect after saving settings.
+
+### Alpha.161 GUID conversion escape
+
+With SQL_C_GUID support, {fn CONVERT(expression, SQL_GUID)} accepts
+36-character hexadecimal text in 8-4-4-4-12 form and returns lowercase
+SQLite TEXT using the same parser as SQL_C_GUID reads. NULL stays NULL.
+Malformed text, numeric input and BLOBs are rejected. This does not change
+SQLite column types. SQLGetInfo includes SQL_CVT_GUID for character
+sources and reports character and GUID targets for SQL_CONVERT_GUID.

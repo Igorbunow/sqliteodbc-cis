@@ -104,3 +104,12 @@ Of 32 write attempts, 12 succeeded and 20 returned 25006. The trace shows
 32 rollbacks. Both empty path checks returned 08001 and both missing files
 with NoCreat=1 returned HY000 / SQLite 14. No fallback or file creation.
 Both integrity checks returned ok and both original row sets were intact.
+
+### Paired writes during live DSN switch (8979bda, 20261217T010132Z)
+
+Windows x64 passed rollback, commit, edit and delete. The original open
+connection continued to read A. All four replays opened B. A duplicate
+Component key produced 23000 / SQLite 19 and the transaction rolled back.
+The next three transactions committed. Full table comparisons included
+Cyrillic, an apostrophe and Greek omega. Both final integrity checks were
+ok, with six original components and zero TMPPRTS rows per file.

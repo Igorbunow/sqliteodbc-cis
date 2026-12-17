@@ -3033,6 +3033,9 @@ convert_prefix(char *name, char *end, char **out)
         const char *type;
         char code;
     } types[] = {
+#ifdef SQL_C_GUID
+        { "GUID", 'g' },
+#endif
         { "CHAR", 'c' }, { "VARCHAR", 'c' }, { "LONGVARCHAR", 'c' },
         { "WCHAR", 'c' }, { "WVARCHAR", 'c' }, { "WLONGVARCHAR", 'c' },
         { "BINARY", 'b' }, { "VARBINARY", 'b' }, { "LONGVARBINARY", 'b' },
@@ -5202,6 +5205,11 @@ register_odbc_system(DBC *d)
     return sqlite3_create_function(d->sqlite, "cis_user", 0, SQLITE_UTF8, d, odbc_user, 0, 0);
 }
 
+#ifdef SQL_C_GUID
+static int parse_guid(const char *, size_t, void *);
+static void format_guid(char *, const SQLGUID *);
+#endif
+
 /* Preserve the storage class and byte length of the converted value.
  * SQLite CAST silently turns malformed numeric input into zero. */
 static void
@@ -5217,6 +5225,17 @@ odbc_convert(sqlite3_context *ctx, int argc, sqlite3_value **args)
     (void)argc;
     if (type == SQLITE_NULL || !target) return;
     code = target[0];
+#ifdef SQL_C_GUID
+    if (code == 'g') {
+        SQLGUID guid;
+        if (type != SQLITE_TEXT) goto invalid;
+        s = (char *)sqlite3_value_text(v);
+        if (!s || !parse_guid(s, sqlite3_value_bytes(v), &guid)) goto invalid;
+        format_guid(buf, &guid);
+        sqlite3_result_text(ctx, buf, 36, SQLITE_TRANSIENT);
+        return;
+    }
+#endif
     if (code == 'b') {
         const void *blob = sqlite3_value_blob(v);
         bytes = sqlite3_value_bytes(v);
@@ -15308,6 +15327,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
             SQL_FN_TD_DAYNAME | SQL_FN_TD_MONTHNAME | SQL_FN_TD_HOUR | SQL_FN_TD_MINUTE | SQL_FN_TD_SECOND;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
+#if defined(SQL_C_GUID) && defined(SQL_CONVERT_GUID) && defined(SQL_CVT_GUID)
+    case SQL_CONVERT_GUID:
+#endif
     case SQL_CONVERT_WCHAR:
     case SQL_CONVERT_WVARCHAR:
     case SQL_CONVERT_WLONGVARCHAR:
@@ -15346,6 +15368,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         case SQL_CONVERT_CHAR: case SQL_CONVERT_VARCHAR: case SQL_CONVERT_LONGVARCHAR:
         case SQL_CONVERT_WCHAR: case SQL_CONVERT_WVARCHAR: case SQL_CONVERT_WLONGVARCHAR:
             mask = chars | blobs | numbers | dates;
+#if defined(SQL_C_GUID) && defined(SQL_CONVERT_GUID) && defined(SQL_CVT_GUID)
+            mask |= SQL_CVT_GUID;
+            break;
+        case SQL_CONVERT_GUID:
+            mask = chars | SQL_CVT_GUID;
+#endif
             break;
         case SQL_CONVERT_DATE: mask = chars | SQL_CVT_DATE | SQL_CVT_TIMESTAMP; break;
         case SQL_CONVERT_TIME: mask = chars | SQL_CVT_TIME | SQL_CVT_TIMESTAMP; break;
