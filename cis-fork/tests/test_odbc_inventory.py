@@ -401,7 +401,8 @@ def audit(lib, log, driver=""):
             width = 2 if code == 116 else 4
             out, length = C.c_uint64(0xffffffffffffffff), S(-1)
             require(info(dbc, code, C.byref(out), width, C.byref(length)) == 0, f'Info {code}')
-            require(length.value == width and bytes(out) == bytes(width) + b'\xff' * (8 - width),
+            expected = {10021: 2, 10022: 1}.get(code, 0).to_bytes(width, "little")
+            require(length.value == width and bytes(out) == expected + b'\xff' * (8 - width),
                     f'{code} size={length.value} data={bytes(out).hex()}')
             length.value = -1
             require(info(dbc, code, None, 0, C.byref(length)) == 0 and length.value == width,

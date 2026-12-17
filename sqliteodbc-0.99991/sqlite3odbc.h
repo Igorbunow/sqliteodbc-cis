@@ -130,6 +130,8 @@ typedef struct dbc {
     int insensitive;            /**< Snapshot default for new statements */
     SQLULEN legacy_size, bind_type, parm_bind_type; /**< New statement array defaults */
     sqlite3_int64 t0;			/**< Start time for SQLITE busy handler */
+    struct asyncjob *job;       /**< Outstanding statement until final poll */
+    int async_enable;           /**< Default for new statements */
     struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */
     int *ov3;			/**< True for SQL_OV_ODBC3 */
     int ov3val;			/**< True for SQL_OV_ODBC3 */
@@ -297,6 +299,7 @@ typedef struct {
 
 typedef struct stmt {
     CISDESC automatic[4], *active[4];
+    int async_enable;           /**< Execute using statement polling */
     volatile long operation;    /**< Atomic synchronous operation state */
     int cancel_seen;            /**< Worker observed a cancellation request */
     SQLUINTEGER query_timeout;  /**< Seconds per operation, zero disables */

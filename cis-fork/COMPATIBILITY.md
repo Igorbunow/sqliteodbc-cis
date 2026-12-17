@@ -2569,7 +2569,7 @@ ODBC 2 and 3 legacy handle tests and both direct matching-mode tests.
 SQL_ACTIVE_ENVIRONMENTS returns a two-byte zero for no fixed limit.
 SQL_MAX_ASYNC_CONCURRENT_STATEMENTS, SQL_ASYNC_DBC_FUNCTIONS,
 SQL_DRIVER_AWARE_POOLING_SUPPORTED and SQL_ASYNC_NOTIFICATION return
-four-byte zeros. SQL_ASYNC_MODE remains SQL_AM_NONE. These responses
+four-byte zeros. SQL_ASYNC_MODE was SQL_AM_NONE before alpha.234. These responses
 do not enable new capabilities or change the advertised ODBC version.
 SQL_XOPEN_CLI_YEAR describes the Driver Manager. The driver leaves it
 unsupported on direct calls. See the [Microsoft SQLGetInfo reference](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).
@@ -2583,7 +2583,7 @@ The local unixODBC manager returned 1994.
 
 The driver rejects invalid autocommit and asynchronous mode values
 with HY024 (S1009 for ODBC 2), including legacy option setters. The
-transaction mode stays unchanged. Requesting async ON still produces
+transaction mode stays unchanged. Before alpha.234, requesting async ON produced
 01S02 with effective OFF. Selecting OFF succeeds without adjustment.
 Failed environment attribute calls expose HY024 for invalid values
 and HY092 for unknown identifiers via SQLGetDiagRec and SQLGetDiagField.
@@ -2689,3 +2689,23 @@ returns SQL_NO_DATA. The current array element reports SQL_PARAM_ERROR,
 even if the last SELECT initially opened successfully. Earlier writes
 remain subject to the application's transaction. SQLExecute can restart
 the prepared batch from the beginning, including any earlier writes.
+
+### Alpha.234 — asynchronous statement execution
+
+SQL_ASYNC_MODE reports SQL_AM_STATEMENT and SQL_MAX_ASYNC_CONCURRENT_STATEMENTS
+reports 1. SQL_ATTR_ASYNC_ENABLE defaults to OFF. Set it on a statement
+to enable polling, or on the connection as the default for new statements.
+The legacy setters use the same modes. There is no persistent DSN change.
+
+With polling enabled, SQLExecute and SQLExecDirect start a worker. On
+SQL_STILL_EXECUTING repeat the same function with the same arguments
+until it returns a final code. Keep bindings, indicators and output buffers
+alive and unchanged throughout. SQL_NEED_DATA resumes the usual synchronous
+SQLParamData sequence. Preparation, fetch and SQLMoreResults remain synchronous.
+
+Only one operation may be outstanding per connection. Use separate connections
+for parallel work. After SQLCancel continue polling, even before freeing the
+statement or disconnecting. A cancellation observed by SQLite returns HY008.
+A completed write can still return success. The final poll releases the worker.
+Concurrent foreground calls on Unix still require Driver Manager or application
+serialization. Unix builds require pthread support and thread-safe SQLite.

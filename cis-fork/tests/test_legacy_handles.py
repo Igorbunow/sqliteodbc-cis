@@ -51,6 +51,103 @@ def exercise(lib, driver, version, log):
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
     # Batch tests use separate in-memory connections.
+    def asynchronous():
+        import time
+        change = fn('SQLSetStmtAttrW', P, I, P, I)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        repeat = fn('SQLExecute', P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        cancel = fn('SQLCancel', P)
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        db, st, peer = P(), P(), P()
+
+        def poll(func, args, expected=0):
+            limit = time.monotonic() + 10
+            while True:
+                rc = func(*args)
+                if rc != 2:
+                    require(rc == expected, f'{func.__name__} final {rc}, expected {expected}')
+                    return
+                if time.monotonic() >= limit:
+                    cancel(args[0])
+                    raise AssertionError('Async poll timeout')
+                time.sleep(0.002)
+
+        def start(text):
+            args = (st, wide(text), -3)
+            rc = execute(*args)
+            require(rc == 2, f'Expected SQL_STILL_EXECUTING, got {rc}')
+            return args
+
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            for code, expected in ((10021, 2), (10022, 1)):
+                out = I(-1)
+                ok(info, db, code, C.byref(out), 4, None)
+                require(out.value == expected, f'Async info {code} got {out.value}')
+            ok(alloc_st, db, C.byref(peer))
+            ok(alloc_st, db, C.byref(st))
+            enabled = C.c_size_t(99)
+            ok(get, st, 4, C.byref(enabled), C.sizeof(enabled), None)
+            require(enabled.value == 0, 'Default async')
+            ok(change, st, 4, P(1), 0)
+            poll(execute, start('CREATE TABLE once_only(n INTEGER)'))
+            poll(execute, start('INSERT INTO once_only VALUES(1)'))
+            ok(prepare, st, wide('UPDATE once_only SET n=n+1'), -3)
+            for _ in range(5):
+                require(repeat(st) == 2, 'Async prepared start')
+                poll(repeat, (st,))
+            sql(db, 'SELECT sum(n) FROM once_only', 6)
+            poll(execute, start('SELECT 42'))
+            ok(fetch, st)
+            out, size = I(), L()
+            ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
+            require(out.value == 42, 'Async result')
+            ok(free_st, st, 0)
+            poll(execute, start('SELECT * FROM absent_table'), -1)
+            args = start('WITH RECURSIVE t(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM t '
+                         'WHERE x<100000000) SELECT sum(x) FROM t')
+            time.sleep(0.015)
+            require(execute(*args) == 2, 'Long query should still be running')
+            # Another DBC can finish while the first is still executing.
+            other, second = P(), P()
+            ok(alloc_db, env, C.byref(other))
+            try:
+                ok(connect, other, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+                ok(attr, other, 4, P(1), 0)
+                ok(alloc_st, other, C.byref(second))
+                second_args = (second, wide('SELECT 12'), -3)
+                require(execute(*second_args) == 2, 'Connection default inheritance')
+                poll(execute, second_args)
+                ok(fetch, second)
+            finally:
+                if second.value:
+                    free_st(second, 1)
+                disconnect(other)
+                free_db(other)
+            if not driver:
+                for func, params, handle in ((free_st, (st, 1), st), (repeat, (st,), st),
+                                             (execute, (peer, wide('SELECT 1'), -3), peer),
+                                             (disconnect, (db,), db)):
+                    require(func(*params) == -1, f'Busy {func.__name__}')
+                    diagnostic(2 if handle is db else 3, handle, 'HY010')
+            ok(cancel, st)
+            poll(execute, args, -1)
+            diagnostic(3, st, 'HY008')
+            poll(execute, start('INSERT INTO once_only VALUES(2)'))
+            ok(change, st, 4, None, 0)
+            sql(db, 'SELECT sum(n) FROM once_only', 8)
+            log('PASS async execution', route)
+        finally:
+            if st.value:
+                free_st(st, 1)
+            if peer.value:
+                free_st(peer, 1)
+            disconnect(db)
+            free_db(db)
+
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
@@ -701,8 +798,10 @@ def exercise(lib, driver, version, log):
                     require(rc == -1, f'{name} attr {code} invalid rc={rc}')
                     diagnostic(kind, handle, invalid)
                     if code == 4:
-                        require(change(1) == 1, 'Async substitution')
-                        diagnostic(kind, handle, '01S02')
+                        require(change(1) == 0, 'Async on')
+                        enabled = C.c_size_t()
+                        ok(get, handle, code, C.byref(enabled), C.sizeof(enabled), None)
+                        require(enabled.value == 1, 'Async readback')
                         require(change(0) == 0, 'Async off')
                     out = C.c_size_t()
                     ok(get, handle, code, C.byref(out), C.sizeof(out), None)
@@ -806,6 +905,7 @@ def exercise(lib, driver, version, log):
 
         if version == 3:
             batches()
+            asynchronous()
         for mode in ("Standard", "Main"):
             db = P()
             ok(alloc_db, env, C.byref(db))

@@ -52,7 +52,8 @@ records its own CLI year separately.
 |---:|---|---|
 | 116 | SQL_ACTIVE_ENVIRONMENTS | Zero, no fixed limit (2 bytes) |
 | 10000 | SQL_XOPEN_CLI_YEAR | Manager only |
-| 10022 | SQL_MAX_ASYNC_CONCURRENT_STATEMENTS | Zero alongside SQL_AM_NONE |
+| 10021 | SQL_ASYNC_MODE | SQL_AM_STATEMENT (alpha.234) |
+| 10022 | SQL_MAX_ASYNC_CONCURRENT_STATEMENTS | One per connection (alpha.234) |
 | 10023 | SQL_ASYNC_DBC_FUNCTIONS | Zero, unsupported |
 | 10024 | SQL_DRIVER_AWARE_POOLING_SUPPORTED | Zero, no driver-aware pooling |
 | 10025 | SQL_ASYNC_NOTIFICATION | Zero, unsupported |
@@ -265,3 +266,11 @@ Windows alpha.232 passed deferred arrays through both routes with StepAPI
 on and off, including the DSN override test. Alpha.233 checks that integer
 overflow on the second fetched row prevents a queued INSERT and later
 array sets, preserves prior writes and allows a prepared restart.
+
+## Statement polling — alpha.234
+
+Windows alpha.233 passed both streaming error routes, batch DSN overrides
+and the full attribute script. The next matrix checks SQLExecute and
+SQLExecDirect polling, exactly-once writes, independent connections,
+SQLCancel, HY008, busy handle protection and synchronous defaults.
+See [Microsoft polling semantics](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/asynchronous-execution-polling-method).
