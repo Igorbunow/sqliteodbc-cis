@@ -567,7 +567,7 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
 
 
 def check_fk_catalog(api, h, mode, note, label):
-    """Compare declared actions and timing on three keys in one table."""
+    """Compare declared actions and timing on mixed single and composite keys."""
     foreign = getattr(C.WinDLL('odbc32.dll'), 'SQLForeignKeys' + mode)
     foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
 
@@ -575,14 +575,21 @@ def check_fk_catalog(api, h, mode, note, label):
         with api.handle(3, h) as st:
             api.exec(st, sql, mode)
 
-    execute('CREATE TABLE MetaParent(id INTEGER PRIMARY KEY)')
+    execute('CREATE TABLE MetaParent(id INTEGER PRIMARY KEY, j INTEGER, UNIQUE(id,j))')
     execute('CREATE TABLE MetaChild('
             'a INTEGER REFERENCES MetaParent(id) ON UPDATE CASCADE ON DELETE RESTRICT,'
             'b INTEGER REFERENCES MetaParent(id) ON UPDATE SET NULL ON DELETE SET DEFAULT '
             'DEFERRABLE INITIALLY DEFERRED,'
-            'c INTEGER, FOREIGN KEY(c) REFERENCES MetaParent(id) ON UPDATE NO ACTION '
-            'ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE)')
-    expected = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6')}
+            'c INTEGER, d INTEGER REFERENCES MetaParent(id) NOT /* gap */ DEFERRABLE,'
+            'e INTEGER REFERENCES MetaParent(id) DEFERRABLE, f INTEGER, g INTEGER,'
+            "note TEXT DEFAULT 'REFERENCES t DEFERRABLE', "
+            'FOREIGN KEY(c) REFERENCES MetaParent(id) ON UPDATE NO ACTION '
+            'ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,'
+            'CONSTRAINT "REFERENCES" FOREIGN KEY(f,g) REFERENCES MetaParent(id,j) '
+            'DEFERRABLE /* REFERENCES */ INITIALLY DEFERRED)')
+    expected = {'a': ('0', '1', '7'), 'b': ('2', '4', '5'), 'c': ('3', '0', '6'),
+                'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
+                'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
     for side, pk, fk in (('child', None, 'MetaChild'), ('parent', 'MetaParent', None),
                          ('both', 'MetaParent', 'MetaChild')):
         with api.handle(3, h) as st:
@@ -604,7 +611,8 @@ def check_fk_catalog(api, h, mode, note, label):
                 require(key in expected and key not in seen, f'{label} {side} {fields}')
                 seen.add(key)
                 update, delete, timing = expected[key]
-                require(fields[:7] == ['MetaParent', 'id', 'MetaChild', key, '1', update, delete],
+                column, seq = ('j', '2') if key == 'g' else ('id', '1')
+                require(fields[:7] == ['MetaParent', column, 'MetaChild', key, seq, update, delete],
                         f'{label} {side} {fields}')
                 note('FK rules verified', label, side, key, 'timing', fields[7], 'expected', timing)
                 if fields[7] != timing:
@@ -1162,11 +1170,11 @@ if __name__ == '__main__':
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == 'FK rules verified':
-                    target = 378
+                    target = 882
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 378')
+            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 882')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK CATALOG 378')
+            note('PASS FK CATALOG 882')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

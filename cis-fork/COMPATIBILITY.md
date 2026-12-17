@@ -2022,3 +2022,18 @@ reports SQL_NOT_DEFERRABLE (7). Local ODBC tests on three keys per
 table found 252 mismatches in 378 rows across parent, child and combined
 filters. UPDATE_RULE and DELETE_RULE matched. The new regression test
 fails after collecting all rows if the declared timing differs.
+
+Windows x64 session 20261217T043735Z (1c60a82, tests 1866ebb) confirmed
+252 timing mismatches out of 378 rows on alpha.175.
+
+### Alpha.176 Foreign key timing
+
+SQLForeignKeys now reports declared timing for both parent and child
+lookups, including every component of a composite key. The driver reads
+stored CREATE TABLE text once per child and matches REFERENCES clauses
+to the bundled SQLite foreign_key_list groups in reverse declaration
+order. Quoted tokens, comments and nested expressions are skipped.
+If DDL is unavailable or group counts disagree, the legacy value 7
+is retained. This is declaration metadata, not a change to enforcement.
+The expanded regression checks 882 rows, including mixed declarations,
+explicit NOT DEFERRABLE and DEFERRABLE without an initial mode.
