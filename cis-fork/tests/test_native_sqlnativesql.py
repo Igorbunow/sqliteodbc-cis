@@ -95,6 +95,11 @@ int main(void) {
     SQLINTEGER n=-1;
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
+    translate(&d,"SELECT {guid 'FEDCBA98-7654-ABCD-9876-0123456789AB'}",
+                 "SELECT 'fedcba98-7654-abcd-9876-0123456789ab'");
+    ascii(in,"SELECT {fn CONVERT({guid 'bad'},SQL_GUID)}");
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR);
+    assert(strstr((char *)d.logmsg,"invalid ODBC GUID literal"));
     translate(&d,"SELECT {fn abs(-1)}","SELECT  abs(-1)");
     translate(&d,"SELECT {fn extract (day FROM ?)}","SELECT  cis_dom(?)");
     translate(&d,"{fn EXTRACT(YEAR FROMAGE)}"," EXTRACT(YEAR FROMAGE)");
@@ -197,8 +202,13 @@ def main():
     ap.add_argument('--sanitize', action='store_true')
     args = ap.parse_args()
     src = SOURCE.read_text()
-    locks = src[src.index('#define HDBC_API_LOCK'):src.index(
-        '#define HSTMT_API_LOCK', src.index('#define HDBC_API_LOCK'))]
+    # Extract only the connection macro, excluding statement declarations.
+    locks = src[src.index("#define HDBC_API_LOCK"):].split("\n\n", 1)[0] + "\n"
+    guid = """
+#define SQL_C_GUID (-11)
+typedef uint32_t SQLUINTEGER;
+typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLGUID;
+""" + function(src, "parse_guid") + function(src, "format_guid")
     routines = '\n'.join(function(src,n) for n in
                          ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','sql_token_end','sql_skip_trivia','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
@@ -209,7 +219,7 @@ def main():
         for w in (False,True):
             c = Path(tmp)/'harness.c'
             exe = Path(tmp)/'harness'
-            c.write_text(PREAMBLE+locks+routines+'\n'+(wide if w else '')+'\n'+api+TEST)
+            c.write_text(PREAMBLE+locks+guid+routines+'\n'+(wide if w else '')+'\n'+api+TEST)
             cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-g']
             if w: cmd += ['-DWINTERFACE']
             if args.sanitize: cmd += ['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']
