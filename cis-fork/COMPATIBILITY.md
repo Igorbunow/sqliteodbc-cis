@@ -2542,3 +2542,7 @@ leaves no open cursor. The direct driver tests check the affected count
 separately from the cursor row count because a manager may restrict calls
 after cancellation. Completed writes remain subject to application
 transaction control. Roll back before retrying the entire array if needed.
+
+Windows x64 acceptance 20261217T183125Z (6a5ee75) passed 42 recovery
+scenarios, 17010 metadata rows and 659 cancellation checks. See the
+[alpha.219 API audit](ODBC_API.md) for the unchanged alpha.218 DLL.

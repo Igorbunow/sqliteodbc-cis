@@ -1,0 +1,464 @@
+"""Audit the accepted Windows DLL directly. No DSN or persistent database."""
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import sys
+import traceback
+
+ROOT = Path(__file__).resolve().parent
+HASH = 'b307edd7c652556b17130b2da1d3239e9bbbb866ad652d2dc2f597d7ebfd5fef'
+P, S, U, I = C.c_void_p, C.c_short, C.c_ushort, C.c_int
+EXPORTS = """
+SQLAllocConnect
+SQLAllocEnv
+SQLAllocHandle
+SQLAllocStmt
+SQLBindCol
+SQLBindParam
+SQLBindParameter
+SQLBrowseConnectW
+SQLBulkOperations
+SQLCancel
+SQLCloseCursor
+SQLColAttributeW
+SQLColAttributesW
+SQLColumnPrivilegesW
+SQLColumnsW
+SQLConnectW
+SQLCopyDesc
+SQLDataSourcesW
+SQLDescribeColW
+SQLDescribeParam
+SQLDisconnect
+SQLDriverConnectW
+SQLDriversW
+SQLEndTran
+SQLErrorW
+SQLExecDirectW
+SQLExecute
+SQLExtendedFetch
+SQLFetch
+SQLFetchScroll
+SQLForeignKeysW
+SQLFreeConnect
+SQLFreeEnv
+SQLFreeHandle
+SQLFreeStmt
+SQLGetConnectAttrW
+SQLGetConnectOptionW
+SQLGetCursorNameW
+SQLGetData
+SQLGetDescFieldW
+SQLGetDescRecW
+SQLGetDiagFieldW
+SQLGetDiagRecW
+SQLGetEnvAttr
+SQLGetFunctions
+SQLGetInfoW
+SQLGetStmtAttrW
+SQLGetStmtOption
+SQLGetStmtOptionW
+SQLGetTypeInfoW
+SQLMoreResults
+SQLNativeSqlW
+SQLNumParams
+SQLNumResultCols
+SQLParamData
+SQLParamOptions
+SQLPrepareW
+SQLPrimaryKeysW
+SQLProcedureColumnsW
+SQLProceduresW
+SQLPutData
+SQLRowCount
+SQLSetConnectAttrW
+SQLSetConnectOptionW
+SQLSetCursorNameW
+SQLSetDescFieldW
+SQLSetDescRec
+SQLSetEnvAttr
+SQLSetParam
+SQLSetPos
+SQLSetScrollOptions
+SQLSetStmtAttrW
+SQLSetStmtOption
+SQLSetStmtOptionW
+SQLSpecialColumnsW
+SQLStatisticsW
+SQLTablePrivilegesW
+SQLTablesW
+SQLTransact
+""".split()
+# Numeric IDs shared by the Windows and unixODBC headers, plus SQLCancelHandle.
+FUNCTIONS = dict(pair.split() for pair in """
+1 SQLALLOCCONNECT
+2 SQLALLOCENV
+3 SQLALLOCSTMT
+4 SQLBINDCOL
+5 SQLCANCEL
+6 SQLCOLATTRIBUTE
+7 SQLCONNECT
+8 SQLDESCRIBECOL
+9 SQLDISCONNECT
+10 SQLERROR
+11 SQLEXECDIRECT
+12 SQLEXECUTE
+13 SQLFETCH
+14 SQLFREECONNECT
+15 SQLFREEENV
+16 SQLFREESTMT
+17 SQLGETCURSORNAME
+18 SQLNUMRESULTCOLS
+19 SQLPREPARE
+20 SQLROWCOUNT
+21 SQLSETCURSORNAME
+22 SQLSETPARAM
+23 SQLTRANSACT
+24 SQLBULKOPERATIONS
+40 SQLCOLUMNS
+41 SQLDRIVERCONNECT
+42 SQLGETCONNECTOPTION
+43 SQLGETDATA
+44 SQLGETFUNCTIONS
+45 SQLGETINFO
+46 SQLGETSTMTOPTION
+47 SQLGETTYPEINFO
+48 SQLPARAMDATA
+49 SQLPUTDATA
+50 SQLSETCONNECTOPTION
+51 SQLSETSTMTOPTION
+52 SQLSPECIALCOLUMNS
+53 SQLSTATISTICS
+54 SQLTABLES
+55 SQLBROWSECONNECT
+56 SQLCOLUMNPRIVILEGES
+57 SQLDATASOURCES
+58 SQLDESCRIBEPARAM
+59 SQLEXTENDEDFETCH
+60 SQLFOREIGNKEYS
+61 SQLMORERESULTS
+62 SQLNATIVESQL
+63 SQLNUMPARAMS
+64 SQLPARAMOPTIONS
+65 SQLPRIMARYKEYS
+66 SQLPROCEDURECOLUMNS
+67 SQLPROCEDURES
+68 SQLSETPOS
+69 SQLSETSCROLLOPTIONS
+70 SQLTABLEPRIVILEGES
+71 SQLDRIVERS
+72 SQLBINDPARAMETER
+73 SQLALLOCHANDLESTD
+1001 SQLALLOCHANDLE
+1002 SQLBINDPARAM
+1003 SQLCLOSECURSOR
+1004 SQLCOPYDESC
+1005 SQLENDTRAN
+1006 SQLFREEHANDLE
+1007 SQLGETCONNECTATTR
+1008 SQLGETDESCFIELD
+1009 SQLGETDESCREC
+1010 SQLGETDIAGFIELD
+1011 SQLGETDIAGREC
+1012 SQLGETENVATTR
+1014 SQLGETSTMTATTR
+1016 SQLSETCONNECTATTR
+1017 SQLSETDESCFIELD
+1018 SQLSETDESCREC
+1019 SQLSETENVATTR
+1020 SQLSETSTMTATTR
+1021 SQLFETCHSCROLL
+1022 SQLCANCELHANDLE
+""".splitlines() if pair)
+# SQLColAttributes shares ID 6 with SQLColAttribute.
+INFO = dict(pair.split() for pair in """
+0 SQL_MAX_DRIVER_CONNECTIONS
+1 SQL_MAX_CONCURRENT_ACTIVITIES
+2 SQL_DATA_SOURCE_NAME
+6 SQL_DRIVER_NAME
+7 SQL_DRIVER_VER
+8 SQL_FETCH_DIRECTION
+9 SQL_ODBC_API_CONFORMANCE
+10 SQL_ODBC_VER
+11 SQL_ROW_UPDATES
+12 SQL_ODBC_SAG_CLI_CONFORMANCE
+13 SQL_SERVER_NAME
+14 SQL_SEARCH_PATTERN_ESCAPE
+15 SQL_ODBC_SQL_CONFORMANCE
+16 SQL_DATABASE_NAME
+17 SQL_DBMS_NAME
+18 SQL_DBMS_VER
+19 SQL_ACCESSIBLE_TABLES
+20 SQL_ACCESSIBLE_PROCEDURES
+21 SQL_PROCEDURES
+22 SQL_CONCAT_NULL_BEHAVIOR
+23 SQL_CURSOR_COMMIT_BEHAVIOR
+24 SQL_CURSOR_ROLLBACK_BEHAVIOR
+25 SQL_DATA_SOURCE_READ_ONLY
+26 SQL_DEFAULT_TXN_ISOLATION
+27 SQL_EXPRESSIONS_IN_ORDERBY
+28 SQL_IDENTIFIER_CASE
+29 SQL_IDENTIFIER_QUOTE_CHAR
+30 SQL_MAX_COLUMN_NAME_LEN
+31 SQL_MAX_CURSOR_NAME_LEN
+32 SQL_MAX_SCHEMA_NAME_LEN
+33 SQL_MAX_PROCEDURE_NAME_LEN
+34 SQL_MAX_CATALOG_NAME_LEN
+35 SQL_MAX_TABLE_NAME_LEN
+36 SQL_MULT_RESULT_SETS
+37 SQL_MULTIPLE_ACTIVE_TXN
+38 SQL_OUTER_JOINS
+39 SQL_OWNER_TERM
+40 SQL_PROCEDURE_TERM
+41 SQL_QUALIFIER_NAME_SEPARATOR
+42 SQL_QUALIFIER_TERM
+43 SQL_SCROLL_CONCURRENCY
+44 SQL_SCROLL_OPTIONS
+45 SQL_TABLE_TERM
+46 SQL_TXN_CAPABLE
+47 SQL_USER_NAME
+48 SQL_CONVERT_FUNCTIONS
+49 SQL_NUMERIC_FUNCTIONS
+50 SQL_STRING_FUNCTIONS
+51 SQL_SYSTEM_FUNCTIONS
+52 SQL_TIMEDATE_FUNCTIONS
+53 SQL_CONVERT_BIGINT
+54 SQL_CONVERT_BINARY
+55 SQL_CONVERT_BIT
+56 SQL_CONVERT_CHAR
+57 SQL_CONVERT_DATE
+58 SQL_CONVERT_DECIMAL
+59 SQL_CONVERT_DOUBLE
+60 SQL_CONVERT_FLOAT
+61 SQL_CONVERT_INTEGER
+62 SQL_CONVERT_LONGVARCHAR
+63 SQL_CONVERT_NUMERIC
+64 SQL_CONVERT_REAL
+65 SQL_CONVERT_SMALLINT
+66 SQL_CONVERT_TIME
+67 SQL_CONVERT_TIMESTAMP
+68 SQL_CONVERT_TINYINT
+69 SQL_CONVERT_VARBINARY
+70 SQL_CONVERT_VARCHAR
+71 SQL_CONVERT_LONGVARBINARY
+72 SQL_TXN_ISOLATION_OPTION
+73 SQL_INTEGRITY
+74 SQL_CORRELATION_NAME
+75 SQL_NON_NULLABLE_COLUMNS
+77 SQL_DRIVER_ODBC_VER
+78 SQL_LOCK_TYPES
+79 SQL_POS_OPERATIONS
+80 SQL_POSITIONED_STATEMENTS
+81 SQL_GETDATA_EXTENSIONS
+82 SQL_BOOKMARK_PERSISTENCE
+83 SQL_STATIC_SENSITIVITY
+84 SQL_FILE_USAGE
+85 SQL_NULL_COLLATION
+86 SQL_ALTER_TABLE
+87 SQL_COLUMN_ALIAS
+88 SQL_GROUP_BY
+89 SQL_KEYWORDS
+90 SQL_ORDER_BY_COLUMNS_IN_SELECT
+91 SQL_OWNER_USAGE
+92 SQL_QUALIFIER_USAGE
+93 SQL_QUOTED_IDENTIFIER_CASE
+94 SQL_SPECIAL_CHARACTERS
+95 SQL_SUBQUERIES
+96 SQL_UNION
+97 SQL_MAX_COLUMNS_IN_GROUP_BY
+98 SQL_MAX_COLUMNS_IN_INDEX
+99 SQL_MAX_COLUMNS_IN_ORDER_BY
+100 SQL_MAX_COLUMNS_IN_SELECT
+101 SQL_MAX_COLUMNS_IN_TABLE
+102 SQL_MAX_INDEX_SIZE
+103 SQL_MAX_ROW_SIZE_INCLUDES_LONG
+104 SQL_MAX_ROW_SIZE
+105 SQL_MAX_STATEMENT_LEN
+106 SQL_MAX_TABLES_IN_SELECT
+107 SQL_MAX_USER_NAME_LEN
+108 SQL_MAX_CHAR_LITERAL_LEN
+109 SQL_TIMEDATE_ADD_INTERVALS
+110 SQL_TIMEDATE_DIFF_INTERVALS
+111 SQL_NEED_LONG_DATA_LEN
+112 SQL_MAX_BINARY_LITERAL_LEN
+113 SQL_LIKE_ESCAPE_CLAUSE
+114 SQL_QUALIFIER_LOCATION
+115 SQL_OJ_CAPABILITIES
+116 SQL_ACTIVE_ENVIRONMENTS
+117 SQL_ALTER_DOMAIN
+118 SQL_SQL_CONFORMANCE
+119 SQL_DATETIME_LITERALS
+120 SQL_BATCH_ROW_COUNT
+121 SQL_BATCH_SUPPORT
+122 SQL_CONVERT_WCHAR
+123 SQL_CONVERT_INTERVAL_DAY_TIME
+124 SQL_CONVERT_INTERVAL_YEAR_MONTH
+125 SQL_CONVERT_WLONGVARCHAR
+126 SQL_CONVERT_WVARCHAR
+127 SQL_CREATE_ASSERTION
+128 SQL_CREATE_CHARACTER_SET
+129 SQL_CREATE_COLLATION
+130 SQL_CREATE_DOMAIN
+131 SQL_CREATE_SCHEMA
+132 SQL_CREATE_TABLE
+133 SQL_CREATE_TRANSLATION
+134 SQL_CREATE_VIEW
+136 SQL_DROP_ASSERTION
+137 SQL_DROP_CHARACTER_SET
+138 SQL_DROP_COLLATION
+139 SQL_DROP_DOMAIN
+140 SQL_DROP_SCHEMA
+141 SQL_DROP_TABLE
+142 SQL_DROP_TRANSLATION
+143 SQL_DROP_VIEW
+144 SQL_DYNAMIC_CURSOR_ATTRIBUTES1
+145 SQL_DYNAMIC_CURSOR_ATTRIBUTES2
+146 SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES1
+147 SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES2
+148 SQL_INDEX_KEYWORDS
+149 SQL_INFO_SCHEMA_VIEWS
+150 SQL_KEYSET_CURSOR_ATTRIBUTES1
+151 SQL_KEYSET_CURSOR_ATTRIBUTES2
+152 SQL_ODBC_INTERFACE_CONFORMANCE
+153 SQL_PARAM_ARRAY_ROW_COUNTS
+154 SQL_PARAM_ARRAY_SELECTS
+155 SQL_SQL92_DATETIME_FUNCTIONS
+156 SQL_SQL92_FOREIGN_KEY_DELETE_RULE
+157 SQL_SQL92_FOREIGN_KEY_UPDATE_RULE
+158 SQL_SQL92_GRANT
+159 SQL_SQL92_NUMERIC_VALUE_FUNCTIONS
+160 SQL_SQL92_PREDICATES
+161 SQL_SQL92_RELATIONAL_JOIN_OPERATORS
+162 SQL_SQL92_REVOKE
+163 SQL_SQL92_ROW_VALUE_CONSTRUCTOR
+164 SQL_SQL92_STRING_FUNCTIONS
+165 SQL_SQL92_VALUE_EXPRESSIONS
+166 SQL_STANDARD_CLI_CONFORMANCE
+167 SQL_STATIC_CURSOR_ATTRIBUTES1
+168 SQL_STATIC_CURSOR_ATTRIBUTES2
+169 SQL_AGGREGATE_FUNCTIONS
+170 SQL_DDL_INDEX
+172 SQL_INSERT_STATEMENT
+173 SQL_CONVERT_GUID
+10000 SQL_XOPEN_CLI_YEAR
+10001 SQL_CURSOR_SENSITIVITY
+10002 SQL_DESCRIBE_PARAMETER
+10003 SQL_CATALOG_NAME
+10004 SQL_COLLATION_SEQ
+10005 SQL_MAX_IDENTIFIER_LEN
+10021 SQL_ASYNC_MODE
+10022 SQL_MAX_ASYNC_CONCURRENT_STATEMENTS
+10023 SQL_ASYNC_DBC_FUNCTIONS
+10024 SQL_DRIVER_AWARE_POOLING_SUPPORTED
+10025 SQL_ASYNC_NOTIFICATION
+""".splitlines() if pair)
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def audit(lib, log):
+    def fn(name, *args):
+        f = getattr(lib, name)
+        f.restype, f.argtypes = S, args
+        return f
+
+    def check(rc, label):
+        require(rc in (0, 1), f'{label} rc={rc}')
+
+    alloc = fn('SQLAllocHandle', S, P, P)
+    free = fn('SQLFreeHandle', S, P)
+    env_attr = fn('SQLSetEnvAttr', P, I, P, I)
+    connect = fn('SQLDriverConnectW', P, P, P, S, P, S, P, U)
+    disconnect = fn('SQLDisconnect', P)
+    functions = fn('SQLGetFunctions', P, U, P)
+    info = fn('SQLGetInfoW', P, U, P, S, P)
+    diag = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+    env, dbc = P(), P()
+    check(alloc(1, None, C.byref(env)), 'allocate env')
+    connected = False
+    try:
+        check(env_attr(env, 200, P(3), 0), 'ODBC 3')
+        check(alloc(2, env, C.byref(dbc)), 'allocate dbc')
+        text = C.create_string_buffer('Database=:memory:;\0'.encode('utf-16le'))
+        check(connect(dbc, None, text, -3, None, 0, None, 0), 'connect')
+        connected = True
+        old, new = (U * 100)(), (U * 250)()
+        check(functions(dbc, 0, old), 'legacy')
+        check(functions(dbc, 999, new), 'bitmap')
+        expected = {int(i) for i in FUNCTIONS} - {57, 71, 73, 1022}
+        for key, name in FUNCTIONS.items():
+            i, flag = int(key), U(99)
+            check(functions(dbc, i, C.byref(flag)), name)
+            log('Function', i, name, flag.value)
+            require(flag.value == int(i in expected), name)
+        require(list(old) == [int(i in expected) for i in range(100)], 'legacy flags')
+        require({i for i in range(4000) if new[i >> 4] & (1 << (i & 15))} == expected, 'bitmap')
+        log('PASS FUNCTIONS', len(FUNCTIONS), 'supported', len(expected))
+        failures = []
+        for key, name in INFO.items():
+            buf, size = C.create_string_buffer(8192), S(-1)
+            rc = info(dbc, int(key), buf, len(buf), C.byref(size))
+            if rc == -1:
+                state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
+                check(diag(2, dbc, 1, state, None, msg, 512, None), name)
+                status = state.raw[:10].decode('utf-16le')
+                require(status in ('HYC00', 'HY096'), f'{name} {status}')
+                failures.append(name)
+            else:
+                require(rc == 0 and 0 <= size.value < len(buf), f'{name} {rc} {size.value}')
+                status = 'OK'
+            log('Info', key, name, status, size.value)
+        log('Info totals', len(INFO), 'unsupported', len(failures), *failures)
+        require(set(failures) == {"SQL_ACTIVE_ENVIRONMENTS", "SQL_XOPEN_CLI_YEAR",
+                                  "SQL_MAX_ASYNC_CONCURRENT_STATEMENTS", "SQL_ASYNC_DBC_FUNCTIONS",
+                                  "SQL_DRIVER_AWARE_POOLING_SUPPORTED", "SQL_ASYNC_NOTIFICATION"},
+                "Info support differs from the alpha.218 baseline")
+    finally:
+        if connected:
+            check(disconnect(dbc), 'disconnect')
+        if dbc:
+            check(free(2, dbc), 'free dbc')
+        check(free(1, env), 'free env')
+
+
+def main():
+    folder = ROOT / 'logs'
+    folder.mkdir(exist_ok=True)
+    path = folder / datetime.now(timezone.utc).strftime('inventory-%Y%m%dT%H%M%S.%fZ.log')
+    print('Log', path)
+    with path.open('x', encoding='utf-8') as stream:
+        def log(*args):
+            print(*args, file=stream, flush=True)
+            if args[0] not in ('Info', 'Function'):
+                print(*args)
+        try:
+            if sys.platform == 'win32':
+                import winreg
+                require(C.sizeof(P) == 8, 'Use x64 Python')
+                key = r'SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)'
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                    dll = Path(winreg.QueryValueEx(k, 'Driver')[0])
+                digest = sha256(dll.read_bytes()).hexdigest()
+                log('DLL SHA256', digest)
+                require(digest == HASH, 'Expected alpha.218')
+                lib = C.WinDLL(str(dll))
+                for symbol in EXPORTS:
+                    require(hasattr(lib, symbol), f"Missing export {symbol}")
+                log("PASS EXPORTS", len(EXPORTS))
+            else:
+                log('Local Unicode driver probe')
+                lib = C.CDLL(sys.argv[1])
+            audit(lib, log)
+            log('PASS INVENTORY')
+        except Exception:
+            traceback.print_exc(file=stream)
+            log('FAIL INVENTORY')
+            raise
+
+
+if __name__ == '__main__':
+    main()

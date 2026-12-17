@@ -184,3 +184,7 @@ Known limitations: the upstream GUI persistence root cause was not established; 
 ## Licensing and attribution
 
 The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-werner.de/sqliteodbc/>). Keep all copyright notices, `license.terms`, upstream version and source history. Fork-specific version: see `cis-fork/VERSION`; upstream driver version remains `0.99991` for compatibility. The name is descriptive, not an official Cadence product. New code and documentation are distributed under the upstream terms; SQLite is public domain. No proprietary Devart or Cadence code is included.
+
+## ODBC API coverage
+
+See the [function inventory and verification backlog](ODBC_API.md).
