@@ -9923,6 +9923,9 @@ static COL tablePrivSpec3[] = {
     { "SYSTEM", "TABLEPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 50 }
 };
 
+static SQLRETURN catalog_argument(STMT *, SQLCHAR *, SQLSMALLINT, char **);
+static SQLRETURN catalog_name_widths(STMT *);
+
 /**
  * Retrieve privileges on tables and/or views.
  * @param stmt statement handle
@@ -9944,8 +9947,9 @@ drvtableprivileges(SQLHSTMT stmt,
     SQLRETURN ret;
     STMT *s;
     DBC *d;
-    int ncols, rc, size, npatt;
-    char *errp = NULL, *sql, tname[512];
+    int ncols, rc, npatt;
+    char *errp = NULL, *sql, *tname;
+    const char *qualifier = "NULL", *owner = "NULL";
 
     ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
 		      tablePrivSpec3, array_size(tablePrivSpec3), NULL);
@@ -9967,276 +9971,27 @@ drvtableprivileges(SQLHSTMT stmt,
 	}
     }
 doit:
-    if (!table) {
-	size = 1;
-	tname[0] = '%';
-    } else {
-	if (tableLen == SQL_NTS) {
-	    size = sizeof (tname) - 1;
-	} else {
-	    size = min(sizeof (tname) - 1, tableLen);
-	}
-	strncpy(tname, (char *) table, size);
-    }
-    tname[size] = '\0';
+    ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
+                           table ? tableLen : SQL_NTS, &tname);
+    if (ret != SQL_SUCCESS) return ret;
     npatt = unescpat(tname);
 #if defined(_WIN32) || defined(_WIN64)
-    if (npatt) {
-	sql = sqlite3_mprintf("select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'SELECT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'UPDATE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'DELETE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'INSERT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'REFERENCES' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q",
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname);
-    } else {
-	sql = sqlite3_mprintf("select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'SELECT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'UPDATE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'DELETE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'INSERT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select %s as 'TABLE_QUALIFIER', "
-			      "%s as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'REFERENCES' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q)",
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname,
-			      d->xcelqrx ? "'main'" : "NULL",
-			      d->xcelqrx ? "''" : "NULL",
-			      tname);
-    }
-#else
-    if (npatt) {
-	sql = sqlite3_mprintf("select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'SELECT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'UPDATE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'DELETE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'INSERT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'REFERENCES' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q",
-			      tname, tname, tname, tname, tname);
-    } else {
-	sql = sqlite3_mprintf("select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'SELECT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'UPDATE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'DELETE' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'INSERT' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q) "
-			      "UNION "
-			      "select NULL as 'TABLE_QUALIFIER', "
-			      "NULL as 'TABLE_OWNER', "
-			      "tbl_name as 'TABLE_NAME', "
-			      "'' as 'GRANTOR', "
-			      "'' as 'GRANTEE', "
-			      "'REFERENCES' AS 'PRIVILEGE', "
-			      "NULL as 'IS_GRANTABLE' "
-			      "from sqlite_master where "
-			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q)",
-			      tname, tname, tname, tname, tname);
+    if (d->xcelqrx) {
+        qualifier = "'main'";
+        owner = "''";
     }
 #endif
+    /* Preserve the legacy synthetic privileges with one table-name filter. */
+    sql = sqlite3_mprintf(
+        "SELECT %s AS TABLE_QUALIFIER, %s AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
+        " '' AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
+        " FROM sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
+        " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
+        " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
+        " WHERE type IN ('table','view') AND %s%Q%s ORDER BY tbl_name, p.privilege",
+        qualifier, owner, npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+        tname, npatt ? "" : ")");
+    xfree(tname);
     if (!sql) {
 	return nomem(s);
     }
@@ -10265,7 +10020,7 @@ doit:
 	errp = NULL;
     }
     s->rowp = s->rowprs = -1;
-    return SQL_SUCCESS;
+    return catalog_name_widths(s);
 }
 
 

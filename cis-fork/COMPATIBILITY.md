@@ -2151,3 +2151,13 @@ SQLTables, SQLColumns and SQLSpecialColumns now use complete table names
 and expand result widths for long identifiers. SQLColumns also preserves
 the entire column filter. Tests cover short and 551-character Cyrillic
 names, exact column filters and best-row identifiers on both connections.
+
+Windows x64 acceptance 20261217T102925Z (42c878c) passed 42 recovery
+scenarios, 17010 metadata rows and 1344 catalog name checks.
+
+### Alpha.184 — SQLTablePrivileges identifiers
+
+SQLTablePrivileges now retains the full table pattern and expands the
+reported TABLE_NAME width when needed. Exact and wildcard lookups share
+one query. The five synthetic privileges remain compatibility metadata
+and do not establish whether a connection can write to a file.

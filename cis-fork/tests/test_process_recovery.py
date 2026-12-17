@@ -827,6 +827,37 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
     special.argtypes, special.restype = [P, S, P, S, P, S, P, S, S, S], S
     catalogs = ('tables', 'columns', 'filter', 'special')
 
+    privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
+    privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
+
+    def check_privileges(handle, source, marker, name, wildcard, bound):
+        pattern = name + '%' if wildcard else name
+        case = f'{marker} wildcard={wildcard} bound={bound}'
+        detail = f'{label} {source} {case}'
+        with api.handle(3, handle) as st:
+            api.ok(privileges(st, None, 0, None, 0, argument(pattern), -3), 3, st, detail)
+            width, length = C.c_size_t(), L()
+            api.ok(api.describe[mode](st, 3, None, 0, None, None, C.byref(width), None, None), 3, st, detail)
+            api.ok(api.colattr[mode](st, 3, 1003, None, 0, None, C.byref(length)), 3, st, detail)
+            require(len(name) <= width.value == length.value,
+                    f'{detail} width={width.value} need={len(name)}')
+            buffers = {3: (C.create_string_buffer(len(name.encode(codec)) + term), L()),
+                       6: (C.create_string_buffer(64), L())}
+            if bound:
+                for col, (buf, size) in buffers.items():
+                    api.ok(api.bind(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+            for right in ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE'):
+                api.ok(api.fetch(st), 3, st, detail)
+                for col, text in ((3, name), (6, right)):
+                    buf, size = buffers[col]
+                    if not bound:
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                    raw = text.encode(codec)
+                    require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                            f'{detail} col={col} right={right} size={size.value}')
+            api.ok(api.fetch(st), 3, st, detail, (100,))
+            note('Privileges verified', label, source, case)
+
     def identifiers(parent, child, key, ref, marker):
         quoted = pk.replace('"', '""')
         execute(f'CREATE TABLE "{parent}"("{key}" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
@@ -835,6 +866,8 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'CREATE UNIQUE INDEX "{index}" ON "{child}"("{ref}" DESC)')
         for source, handle in (('writer', writer), ('peer', peer)):
             for bound in (False, True):
+                for wildcard in (False, True):
+                    check_privileges(handle, source, marker, parent, wildcard, bound)
                 for kind in ('primary', 'child', 'parent', 'both', 'unique', 'all') + catalogs:
                     detail = f'{label} {source} {bound} {kind}'
                     with api.handle(3, handle) as st:
@@ -1544,6 +1577,7 @@ if __name__ == '__main__':
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
+                  "Privileges verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
@@ -1554,7 +1588,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CATALOG NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite TABLE PRIVILEGES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1572,14 +1606,14 @@ if __name__ == '__main__':
                     target = 756
                 if name == 'Key DDL verified':
                     target = 1176
-                if name in ("Key text verified", "Identifier verified", "Index verified"):
+                if name in ("Key text verified", "Identifier verified", "Index verified", "Privileges verified"):
                     target = 672
                 if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CATALOG NAMES 1344')
+            note('PASS TABLE PRIVILEGES 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
