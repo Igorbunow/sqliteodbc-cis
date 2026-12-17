@@ -239,3 +239,10 @@ parameterless batches with the same opt-in and transaction semantics.
 Windows alpha.228 passed direct and manager re-execution with StepAPI on
 and off. Alpha.229 adds a converted input snapshot and global marker metadata
 for one parameter set. See COMPATIBILITY.md for limits and transaction scope.
+
+## Deferred batch parameters — alpha.230
+
+Windows alpha.229 passed batch parameter tests directly and via the manager
+with stepping enabled and disabled. The new tests cover mixed immediate
+and deferred values, chunked wide text and binary input, cancellation,
+short data, NULL and reuse after failure.

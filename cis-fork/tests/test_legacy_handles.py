@@ -186,6 +186,35 @@ def exercise(lib, driver, version, log):
                     ok(attr, db, 102, P(1), 0)
                     ok(free_st, st, 3)
                     log('PASS batch parameters', route, setting)
+                    request = fn('SQLParamData', P, P)
+                    put = fn('SQLPutData', P, P, L)
+                    cancel = fn('SQLCancel', P)
+                    token = P()
+                    flags = [L(-2), L(4), L(-103)]
+                    for i, (ctype, target) in enumerate(((-8, -9), (4, 4), (-2, -3))):
+                        ok(bind, st, i + 1, 1, ctype, target, 32, 0, C.byref(inputs[i]), 4,
+                           C.byref(flags[i]))
+                    text = "SELECT length(?); SELECT ?; SELECT hex(?)='410042'"
+                    ok(prepare, st, wide(text), -3)
+                    for direct in (False, True):
+                        inputs[1].value = 17
+                        rc = execute(st, wide(text), -3) if direct else repeat(st)
+                        require(rc == 99, f'Deferred start {rc}')
+                        inputs[1].value = 42
+                        require(request(st, C.byref(token)) == 99 and
+                                token.value == C.addressof(inputs[0]), 'Text token')
+                        ok(put, st, wide('Ё'), 2)
+                        ok(put, st, wide('ж'), 2)
+                        require(request(st, C.byref(token)) == 99 and
+                                token.value == C.addressof(inputs[2]), 'Binary token')
+                        ok(put, st, C.create_string_buffer(b'A\0'), 2)
+                        ok(put, st, C.create_string_buffer(b'B'), 1)
+                        require(request(st, C.byref(token)) == 0, 'Deferred execution')
+                        for i, expected in enumerate((2, 17, 1)):
+                            value(expected)
+                            advance(100 if i == 2 else 0)
+                    ok(free_st, st, 3)
+                    log('PASS deferred batches', route, setting)
                     if not driver:
                         query = 'INSERT INTO t VALUES(81); SELECT ?'
                         ok(prepare, st, wide(query), -3)
@@ -193,8 +222,16 @@ def exercise(lib, driver, version, log):
                         diagnostic(3, st, '07002')
                         indicator = L(-2)
                         ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(inputs[0]), 4, C.byref(indicator))
-                        require(repeat(st) == -1, 'Deferred batch input')
-                        diagnostic(3, st, 'HYC00')
+                        require(repeat(st) == 99, "Deferred batch input")
+                        require(request(st, C.byref(token)) == 99, "Cancel token")
+                        ok(cancel, st)
+                        indicator.value = -104
+                        ok(bind, st, 1, 1, -2, -3, 10, 0, C.byref(inputs[0]), 4, C.byref(indicator))
+                        require(repeat(st) == 99, "Retry")
+                        require(request(st, C.byref(token)) == 99, "Retry token")
+                        ok(put, st, C.create_string_buffer(b"AB"), 2)
+                        require(request(st, C.byref(token)) == -1, "Short input")
+                        diagnostic(3, st, "22026")
                         indicator.value = 4
                         change = fn('SQLSetStmtAttrW', P, I, P, I)
                         ok(change, st, 22, P(2), 0)

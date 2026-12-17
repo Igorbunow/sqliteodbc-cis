@@ -690,6 +690,7 @@ static void s3stmt_drop(STMT *s);
 static SQLRETURN drvexecute(SQLHSTMT stmt, int initial);
 static void clear_preparation(STMT *s);
 static SQLRETURN advance_batch(STMT *s);
+static SQLRETURN resume_batch(STMT *s);
 static int extra_sql(const char *tail);
 static SQLRETURN freestmt(HSTMT stmt);
 static SQLRETURN mkbindcols(STMT *s, int ncols);
@@ -7229,6 +7230,7 @@ release_cancelled_parameters(STMT *s)
 {
     if (!s->transfer && op_load(s) == OP_ABORTED) {
         restore_parameter_bindings(s);
+        if (s->batch_pending_count) clear_preparation(s);
         if (s->isselect == 1 && s->paramset_size > 1 && s->paramset_count) {
             discard_parameter_result(s);
         }
@@ -8709,7 +8711,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	}
     }
     operation_begin(s);
-    ret = operation_end(s, drvexecute(stmt, 0));
+    ret = operation_end(s, s->batch_pending_count ? resume_batch(s) : drvexecute(stmt, 0));
     /* A subsequent set can request data during this same SQLParamData.
      * Publish its token now and advance past it on the next call. */
     if (ret == SQL_NEED_DATA) {
@@ -23805,6 +23807,7 @@ clear_preparation(STMT *s)
     s3stmt_drop(s);
     freeresult(s, -1);
     freep(&s->query);
+    s->batch_pending_count = 0;
     if (s->batch) {
         release_batch_inputs(s);
         if (!s->prepared_batch) s->batch_total = 0;
@@ -24280,12 +24283,14 @@ resolve_inputs(STMT *s)
 }
 
 static SQLRETURN
-convert_inputs(STMT *s)
+convert_inputs(STMT *s, int phase)
 {
     int i;
     SQLRETURN ret;
     if (s->nparams) {
 	for (i = 0; i < s->nparams; i++) {
+            if ((phase == 1 && s->bindparms[i].need) ||
+                (phase == 2 && !s->batch_values[i].need)) continue;
 	    ret = setupparam(s, (char *) s->query, i);
             if (ret == SQL_ERROR) parameter_location(s, i);
 	    if (ret != SQL_SUCCESS) {
@@ -24294,6 +24299,8 @@ convert_inputs(STMT *s)
 	}
         for (i = 0; i < s->nparams; ++i) {
             BINDPARM *p = &s->bindparms[i];
+            if ((phase == 1 && p->need) ||
+                (phase == 2 && !s->batch_values[i].need)) continue;
             if (p->s3type != SQLITE_TEXT || !binary_target(p)) continue;
             if (p->type != SQL_C_CHAR
 #ifdef WCHARSUPPORT
@@ -24314,7 +24321,7 @@ convert_inputs(STMT *s)
 static SQLRETURN
 snapshot_batch(STMT *s)
 {
-    int i, local = s->nparams;
+    int i, local = s->nparams, pending = 0;
     SQLRETURN rc;
     int n = s->batch_total;
 
@@ -24332,25 +24339,28 @@ snapshot_batch(STMT *s)
     s->nparams = n;
     s->paramset_count = 0;
     rc = resolve_inputs(s);
-    for (i = 0; rc == SQL_SUCCESS && i < n; ++i) {
-        if (s->bindparms[i].need) {
-            setstat(s, -1, "deferred batch inputs unsupported", "HYC00");
-            rc = parameter_location(s, i);
-        }
-    }
-    if (rc == SQL_SUCCESS) rc = convert_inputs(s);
+    if (rc == SQL_SUCCESS) rc = convert_inputs(s, 1);
     if (rc == SQL_SUCCESS) {
         s->batch_values = xmalloc(n * sizeof(BINDPARM));
         if (!s->batch_values) rc = nomem(s);
         else {
             memset(s->batch_values, 0, n * sizeof(BINDPARM));
             for (i = 0; i < n; ++i) {
+                if (s->bindparms[i].need > 0) {
+                    s->batch_values[i].need = 1;
+                    pending = 1;
+                    continue;
+                }
                 if (!copy_input(s->batch_values + i, s->bindparms + i)) {
                     rc = nomem(s);
                     break;
                 }
             }
         }
+    }
+    if (pending && rc == SQL_SUCCESS) {
+        s->batch_pending_count = local + 1;
+        return SQL_NEED_DATA;
     }
     restore_parameter_bindings(s);
     s->nparams = local;
@@ -24444,7 +24454,7 @@ next_set:
     }
 execute_set:
     s3stmt_end(s);
-    ret = convert_inputs(s);
+    ret = convert_inputs(s, 0);
     if (ret != SQL_SUCCESS) goto cleanup;
 converted:
     append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
@@ -24563,6 +24573,35 @@ cleanup:
 
 /* A direct execution owns storage. A prepared execution borrows the
  * immutable command list until a new submission or statement drop. */
+/* Complete only the deferred slots. Other inputs were copied at launch. */
+static SQLRETURN
+resume_batch(STMT *s)
+{
+    int i;
+    char *storage = s->batch;
+    SQLRETURN rc = convert_inputs(s, 2);
+    if (rc == SQL_SUCCESS) {
+        for (i = 0; i < s->batch_total; ++i) {
+            BINDPARM *slot = s->batch_values + i;
+            if (slot->need && !copy_input(slot, s->bindparms + i)) {
+                rc = nomem(s);
+                break;
+            }
+        }
+    }
+    restore_parameter_bindings(s);
+    s->nparams = s->batch_pending_count - 1;
+    s->batch_pending_count = 0;
+    if (rc == SQL_SUCCESS) {
+        s->batch = NULL;
+        rc = drvexecute(s, 1);
+        s->batch = storage;
+        if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
+    }
+    if (!SQL_SUCCEEDED(rc)) clear_preparation(s);
+    return rc;
+}
+
 static SQLRETURN
 batch_step(STMT *s, char *storage, char *sql, int total)
 {
@@ -24570,18 +24609,18 @@ batch_step(STMT *s, char *storage, char *sql, int total)
     SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS);
     if (total >= 0) s->batch_total = total;
     s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
-    if (rc == SQL_SUCCESS && total >= 0) rc = snapshot_batch(s);
     if (rc == SQL_SUCCESS && (s->batch_offset + s->nparams > s->batch_total ||
         (!*next && s->batch_offset + s->nparams != s->batch_total))) {
         setstat(s, -1, "batch parameter count mismatch", "07002");
         rc = SQL_ERROR;
     }
 
+    if (rc == SQL_SUCCESS && total >= 0) rc = snapshot_batch(s);
     if (rc == SQL_SUCCESS) {
         rc = drvexecute(s, 1);
         if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
     }
-    if (SQL_SUCCEEDED(rc)) {
+    if (SQL_SUCCEEDED(rc) || rc == SQL_NEED_DATA) {
         s->batch = storage;
         s->batch_next = *next ? next : NULL;
     } else {

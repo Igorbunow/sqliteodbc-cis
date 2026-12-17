@@ -2635,3 +2635,15 @@ input size, including text and BLOB values. Missing bindings fail with 07002.
 Arrays, ignored parameter sets, data at execution, numbered and named markers
 are unsupported in batches. Individual statements retain their previous APIs.
 Later SQL errors still require an application rollback for atomic writes.
+
+## Alpha.230 Deferred inputs in SQL batches
+
+Direct and prepared batches now accept SQL_DATA_AT_EXEC and
+SQL_LEN_DATA_AT_EXEC for a single parameter set. Bind all markers before
+execution. SQLParamData returns the original tokens in global marker order.
+Send each value with SQLPutData. Ordinary inputs are copied at launch.
+The final SQLParamData finishes conversion and executes command one.
+Use SQLMoreResults for later commands. Cancellation or a transfer error
+before completion discards pending work. Retry with SQLExecute for a
+prepared batch. Memory use includes buffered chunks and converted inputs.
+Parameter arrays and named or numbered batch markers remain unsupported.
