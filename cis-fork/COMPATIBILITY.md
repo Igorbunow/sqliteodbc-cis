@@ -1862,3 +1862,7 @@ Windows x64 acceptance 20261217T025159Z (353b3c2) passed 1224 checks.
 All 48 conflict cases reported SQLSTATE 23000 and SQLite code 19.
 After engine rollback, the next write stayed private until commit.
 The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T025535Z (353b3c2, tests e861b5c)
+passed 1336 checks including 64 nested savepoint cases and 48 trigger
+conflicts. The installed DLL hash matched the package manifest.

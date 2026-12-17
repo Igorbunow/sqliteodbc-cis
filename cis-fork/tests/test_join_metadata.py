@@ -12,6 +12,51 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
+def check_wal_snapshot(api, h, peer, mode, note):
+    """A reader retains its snapshot across a concurrent WAL commit."""
+    def execute(dbc, sql):
+        with api.handle(3, dbc) as st:
+            api.exec(st, sql, mode)
+
+    query = 'SELECT v FROM WalTest'
+    execute(h, 'CREATE TABLE WalTest(v INTEGER)')
+    execute(h, 'INSERT INTO WalTest VALUES(1)')
+    for turn_on in (False, True):
+        for finish in ('commit', 'rollback'):
+            api.ok(api.setattr(peer, 102, P(0), 0), 2, peer, 'Reader manual mode')
+            api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Writer manual mode')
+            try:
+                api.value(peer, query, b'1', mode=mode)
+                execute(h, 'UPDATE WalTest SET v=2')
+                rc = api.setattr(h, 102, P(1), 0) if turn_on else api.endtran(2, h, 0)
+                api.ok(rc, 2, h, 'Commit with active WAL reader')
+                api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Writer autocommit')
+                api.value(h, query, b'2', mode=mode)
+                api.value(peer, query, b'1', mode=mode)
+                with api.handle(3, peer) as st:
+                    sql = 'UPDATE WalTest SET v=3'
+                    rc = api.direct[mode](st, textbuf(sql, mode), -3)
+                    diag = api.diagnostics(3, st)
+                    note('Expected stale snapshot', rc, diag)
+                    require(rc == -1 and any((native & 255) == 5 for _, native, _ in diag),
+                            f'Expected SQLITE_BUSY on stale snapshot, got {rc} {diag}')
+                api.value(peer, query, b'1', mode=mode)
+                api.ok(api.endtran(2, peer, 1), 2, peer, 'Release stale snapshot')
+                api.value(peer, query, b'2', mode=mode)
+                execute(peer, 'UPDATE WalTest SET v=v+1')
+                api.value(peer, query, b'3', mode=mode)
+                api.value(h, query, b'2', mode=mode)
+                api.ok(api.endtran(2, peer, int(finish == 'rollback')), 2, peer, 'Finish retry')
+                api.value(h, query, b'3' if finish == 'commit' else b'2', mode=mode)
+                note('PASS WAL snapshot', 'autocommit' if turn_on else 'explicit', finish, mode)
+            finally:
+                for dbc in (peer, h):
+                    api.ok(api.endtran(2, dbc, 1), 2, dbc, 'Cleanup WAL transaction')
+                    api.ok(api.setattr(dbc, 102, P(1), 0), 2, dbc, 'Restore autocommit')
+            execute(h, 'UPDATE WalTest SET v=1')
+    execute(h, 'DROP TABLE WalTest')
+
+
 def check_savepoints(api, h, peer, mode, note):
     """Verify partial rollback and visibility before and after the outer transaction."""
     def execute(sql):
@@ -281,12 +326,17 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
         note('PASS peer', label, table, nullable, count.value, mode)
 
 
-def checks(api, h, mode, note, longnames, peer):
+def checks(api, h, mode, note, longnames, peer, journal):
+    for dbc in (h, peer):
+        api.value(dbc, "PRAGMA journal_mode", journal.lower().encode("ascii"), mode=mode)
     check_conflict_rollback(api, h, peer, mode, note)
     check_conflict_rollback(api, h, peer, mode, note, trigger=True)
     check_savepoints(api, h, peer, mode, note)
     check_deferred_key(api, h, peer, mode, note)
-    check_commit_retry(api, h, peer, mode, note)
+    if journal == "WAL":
+        check_wal_snapshot(api, h, peer, mode, note)
+    else:
+        check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)
     dm = C.WinDLL('odbc32.dll')
     attr = getattr(dm, 'SQLGetStmtAttr' + mode)
@@ -682,18 +732,23 @@ def run(folder, note):
     note('DLL SHA256', digest)
     manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
     require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
-    db = folder / 'joins.db'
+    for journal in ("DELETE", "WAL"):
+        run_journal(folder, note, reg, dll, journal)
+
+
+def run_journal(folder, note, reg, dll, journal):
+    db = folder / f"joins-{journal}.db"
     sqlite3.connect(db).close()
     api = ODBC()
     with api.handle(1) as env, user_dsn(reg, db, dll, 1, 1, 1) as name:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
             for option in ("", "ShortNames", "LongNames", "StepAPI"):
-                text = f"DSN={name};Timeout=100;FKSupport=1;" + (f"{option}=1;" if option else "")
-                note("Testing", mode, option or "default")
+                text = f"DSN={name};Timeout=100;JournalMode={journal};FKSupport=1;" + (f"{option}=1;" if option else "")
+                note("Testing", journal, mode, option or "default")
                 with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
                     with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):
-                        checks(api, h, mode, note, option == "LongNames", peer)
+                        checks(api, h, mode, note, option == "LongNames", peer, journal)
 
 
 if __name__ == '__main__':
