@@ -10510,12 +10510,12 @@ static char *declared_pk_name(DBC *d, const char *table);
 /* Keep shared catalog templates immutable. UTF-8 byte counts provide a
  * conservative capacity for both narrow and wide identifier buffers. */
 static SQLRETURN
-key_name_widths(STMT *s)
+catalog_name_widths(STMT *s)
 {
     int col, row;
     COL *copy = NULL;
 
-    for (col = 2; col < s->ncols; ++col) {
+    for (col = 1; col < s->ncols; ++col) {
         size_t width = s->cols[col].size;
         if (s->cols[col].type != SCOL_VARCHAR) continue;
         for (row = 1; row <= s->nrows; ++row) {
@@ -10541,11 +10541,11 @@ key_name_widths(STMT *s)
 }
 
 static SQLRETURN
-key_table_name(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
+catalog_argument(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
 {
     size_t bytes;
     if (table && length < 0 && length != SQL_NTS) {
-        setstat(s, -1, "invalid table name length", *s->ov3 ? "HY090" : "S1090");
+        setstat(s, -1, "invalid catalog argument length", *s->ov3 ? "HY090" : "S1090");
         return SQL_ERROR;
     }
     bytes = !table ? 0 : length == SQL_NTS ? strlen((char *) table) : (size_t) length;
@@ -10648,7 +10648,7 @@ primary_key_rows(STMT *s, char *tname)
 	xfree(pkname);
     }
     sqlite3_free_table(rowp);
-    return key_name_widths(s);
+    return catalog_name_widths(s);
 }
 
 /**
@@ -10684,7 +10684,7 @@ drvprimarykeys(SQLHSTMT stmt,
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
-    sret = key_table_name(s, table, tableLen, &tname);
+    sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = primary_key_rows(s, tname);
     xfree(tname);
@@ -10944,6 +10944,8 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width)
     return SQL_SUCCESS;
 }
 
+static SQLRETURN special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable);
+
 /**
  * Internal retrieve information about indexed columns.
  * @param stmt statement handle
@@ -10967,14 +10969,9 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
 		  SQLUSMALLINT scope, SQLUSMALLINT nullable)
 {
     STMT *s;
-    DBC *d;
     SQLRETURN sret;
-    int i, asize, ret, nrows, ncols, nnnrows, nnncols, offs;
-    PTRDIFF_T size;
-    int namec = -1, uniquec = -1, namecc = -1, typecc = -1;
-    int notnullcc = -1, mkrowid = 0;
-    char *errp = NULL, *sql, tname[512];
-    char **rowp = NULL, **rowppp = NULL;
+    int asize;
+    char *tname;
 
     sret = mkresultset(stmt, scolSpec2, array_size(scolSpec2),
 		       scolSpec3, array_size(scolSpec3), &asize);
@@ -10982,18 +10979,29 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
 	return sret;
     }
     s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
     if (!table || table[0] == '\0' || table[0] == '%') {
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
-    if (tableLen == SQL_NTS) {
-	size = sizeof (tname) - 1;
-    } else {
-	size = min(sizeof (tname) - 1, tableLen);
-    }
-    strncpy(tname, (char *) table, size);
-    tname[size] = '\0';
+    sret = catalog_argument(s, table, tableLen, &tname);
+    if (sret != SQL_SUCCESS) return sret;
+    sret = special_rows(s, tname, id, nullable);
+    xfree(tname);
+    return sret == SQL_SUCCESS ? catalog_name_widths(s) : sret;
+}
+
+static SQLRETURN
+special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable)
+{
+    DBC *d = (DBC *) s->dbc;
+    SQLRETURN sret;
+    int i, asize = s->ncols, ret, nrows, ncols, nnnrows, nnncols, offs;
+    PTRDIFF_T size;
+    int namec = -1, uniquec = -1, namecc = -1, typecc = -1;
+    int notnullcc = -1, mkrowid = 0;
+    char *errp = NULL, *sql;
+    char **rowp = NULL, **rowppp = NULL;
+
     unescpat(tname);
     if (id != SQL_BEST_ROWID) {
 	return SQL_SUCCESS;
@@ -11939,7 +11947,7 @@ nodata:
 	sqlite3_free_table(rowp);
     }
     xfree(pkname);
-    return key_name_widths(s);
+    return catalog_name_widths(s);
 }
 
 /**
@@ -11989,9 +11997,9 @@ drvforeignkeys(SQLHSTMT stmt,
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
-    sret = key_table_name(s, PKtable, PKtableLen, &pname);
+    sret = catalog_argument(s, PKtable, PKtableLen, &pname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = key_table_name(s, FKtable, FKtableLen, &fname);
+    sret = catalog_argument(s, FKtable, FKtableLen, &fname);
     if (sret == SQL_SUCCESS) {
         sret = foreign_key_rows(s, pname, fname);
         xfree(fname);
@@ -19630,8 +19638,8 @@ drvtables(SQLHSTMT stmt,
     SQLRETURN ret;
     STMT *s;
     DBC *d;
-    int ncols, asize, rc, size, npatt;
-    char *errp = NULL, *sql, tname[512];
+    int ncols, asize, rc, npatt;
+    char *errp = NULL, *sql, *tname;
     char *where = "(type = 'table' or type = 'view')";
 
     ret = mkresultset(stmt, tableSpec2, array_size(tableSpec2),
@@ -19725,18 +19733,9 @@ drvtables(SQLHSTMT stmt,
 	}
     }
 doit:
-    if (!table) {
-	size = 1;
-	tname[0] = '%';
-    } else {
-	if (tableLen == SQL_NTS) {
-	    size = sizeof (tname) - 1;
-	} else {
-	    size = min(sizeof (tname) - 1, tableLen);
-	}
-	strncpy(tname, (char *) table, size);
-    }
-    tname[size] = '\0';
+    ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
+                           table ? tableLen : SQL_NTS, &tname);
+    if (ret != SQL_SUCCESS) return ret;
     npatt = unescpat(tname);
 #if defined(_WIN32) || defined(_WIN64)
     if (npatt) {
@@ -19783,6 +19782,7 @@ doit:
 			      where, tname);
     }
 #endif
+    xfree(tname);
     if (!sql) {
 	return nomem(s);
     }
@@ -19811,7 +19811,7 @@ doit:
 	errp = NULL;
     }
     s->rowp = s->rowprs = -1;
-    return SQL_SUCCESS;
+    return catalog_name_widths(s);
 }
 
 #ifndef WINTERFACE
@@ -20080,6 +20080,8 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name)
     return kept;
 }
 
+static SQLRETURN column_rows(STMT *s, char *tname, char *cname);
+
 /**
  * Internal retrieve column information on table.
  * @param stmt statement handle
@@ -20103,12 +20105,8 @@ drvcolumns(SQLHSTMT stmt,
 {
     SQLRETURN sret;
     STMT *s;
-    const char *pragma;
-    DBC *d;
-    int ret, nrows, ncols, asize, i, k, roffs, namec;
-    int tnrows, tncols, npatt;
-    PTRDIFF_T size;
-    char *errp = NULL, *sql, tname[512], cname[512], **rowp, **trows;
+    int asize;
+    char *tname, *cname;
 
     sret = mkresultset(stmt, colSpec2, array_size(colSpec2),
 		       colSpec3, array_size(colSpec3), &asize);
@@ -20116,31 +20114,31 @@ drvcolumns(SQLHSTMT stmt,
 	return sret;
     }
     s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
+    sret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
+                            table ? tableLen : SQL_NTS, &tname);
+    if (sret != SQL_SUCCESS) return sret;
+    sret = catalog_argument(s, col, colLen, &cname);
+    if (sret == SQL_SUCCESS) {
+        sret = column_rows(s, tname, cname);
+        xfree(cname);
+    }
+    xfree(tname);
+    return sret;
+}
+
+static SQLRETURN
+column_rows(STMT *s, char *tname, char *cname)
+{
+    SQLRETURN sret;
+    DBC *d = (DBC *) s->dbc;
+    const char *pragma;
+    int ret, nrows, ncols, asize = s->ncols, i, k, roffs, namec;
+    int tnrows, tncols, npatt;
+    PTRDIFF_T size;
+    char *errp = NULL, *sql, **rowp, **trows;
+
     pragma = d->version >= verinfo(3,31,0) ? "PRAGMA table_xinfo(%Q)" : "PRAGMA table_info(%Q)";
-    if (!table) {
-	size = 1;
-	tname[0] = '%';
-    } else {
-	if (tableLen == SQL_NTS) {
-	    size = sizeof (tname) - 1;
-	} else {
-	    size = min(sizeof (tname) - 1, tableLen);
-	}
-	strncpy(tname, (char *) table, size);
-    }
-    tname[size] = '\0';
     npatt = unescpat(tname);
-    size = 0;
-    if (col) {
-	if (colLen == SQL_NTS) {
-	    size = sizeof (cname) - 1;
-	} else {
-	    size = min(sizeof (cname) - 1, colLen);
-	}
-	strncpy(cname, (char *) col, size);
-    }
-    cname[size] = '\0';
     if (!strcmp(cname, "%")) {
 	cname[0] = '\0';
     }
@@ -20389,7 +20387,7 @@ drvcolumns(SQLHSTMT stmt,
         setstat(s, -1, "schema changed during SQLColumns", "HY000");
         return SQL_ERROR;
     }
-    return SQL_SUCCESS;
+    return catalog_name_widths(s);
 }
 
 #ifndef WINTERFACE
@@ -21163,7 +21161,7 @@ nodata2:
     if (s->nrows > 1) {
         qsort(s->rows + asize, s->nrows, asize * sizeof(char *), statistics_order);
     }
-    return key_name_widths(s);
+    return catalog_name_widths(s);
 }
 
 /**
@@ -21201,7 +21199,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 	setstat(s, -1, "need table name", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
-    sret = key_table_name(s, table, tableLen, &tname);
+    sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = statistics_rows(s, tname, itype);
     xfree(tname);

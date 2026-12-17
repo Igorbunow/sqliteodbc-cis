@@ -2141,3 +2141,13 @@ table, index and column widths for long identifiers. On SQLite 3.16 or
 newer it uses SELECT for table_info and index_list to check schema changes.
 The test checks a descending unique index with SQL_INDEX_ALL and
 SQL_INDEX_UNIQUE on two connections using bound columns and SQLGetData.
+
+Windows x64 acceptance 20261217T101934Z (805ca7f) passed 42 recovery
+scenarios, 17010 metadata rows and 672 index checks.
+
+### Alpha.183 — long catalog arguments and result widths
+
+SQLTables, SQLColumns and SQLSpecialColumns now use complete table names
+and expand result widths for long identifiers. SQLColumns also preserves
+the entire column filter. Tests cover short and 551-character Cyrillic
+names, exact column filters and best-row identifiers on both connections.

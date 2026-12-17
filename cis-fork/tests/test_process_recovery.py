@@ -823,6 +823,10 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
     stats = getattr(C.WinDLL('odbc32.dll'), 'SQLStatistics' + mode)
     stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
 
+    special = getattr(C.WinDLL('odbc32.dll'), 'SQLSpecialColumns' + mode)
+    special.argtypes, special.restype = [P, S, P, S, P, S, P, S, S, S], S
+    catalogs = ('tables', 'columns', 'filter', 'special')
+
     def identifiers(parent, child, key, ref, marker):
         quoted = pk.replace('"', '""')
         execute(f'CREATE TABLE "{parent}"("{key}" INTEGER CONSTRAINT "{quoted}" PRIMARY KEY)')
@@ -831,12 +835,23 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'CREATE UNIQUE INDEX "{index}" ON "{child}"("{ref}" DESC)')
         for source, handle in (('writer', writer), ('peer', peer)):
             for bound in (False, True):
-                for kind in ('primary', 'child', 'parent', 'both', 'unique', 'all'):
+                for kind in ('primary', 'child', 'parent', 'both', 'unique', 'all') + catalogs:
                     detail = f'{label} {source} {bound} {kind}'
                     with api.handle(3, handle) as st:
                         if kind == 'primary':
                             rc = primary(st, None, 0, None, 0, argument(parent), -3)
                             fields = {3: parent, 4: key, 6: pk}
+                        elif kind == 'tables':
+                            rc = api.tables[mode](st, None, 0, None, 0, argument(parent), -3, None, 0)
+                            fields = {3: parent}
+                        elif kind in ('columns', 'filter'):
+                            pattern = argument(key) if kind == 'filter' else None
+                            rc = api.columns[mode](st, None, 0, None, 0, argument(parent), -3,
+                                                   pattern, -3 if pattern else 0)
+                            fields = {3: parent, 4: key}
+                        elif kind == 'special':
+                            rc = special(st, 1, None, 0, None, 0, argument(parent), -3, 2, 1)
+                            fields = {2: key}
                         elif kind in ('unique', 'all'):
                             rc = stats(st, None, 0, None, 0, argument(child), -3, int(kind == 'all'), 0)
                             fields = {3: child, 6: index, 9: ref, 10: 'D'}
@@ -870,6 +885,8 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                         case = kind + ('-bound' if bound else '-get')
                         if kind in ('unique', 'all'):
                             note('Index verified', label, source, marker + '-' + case)
+                        elif kind in catalogs:
+                            note('Catalog name verified', label, source, marker + '-' + case)
                         else:
                             note(marker, label, source, case)
         execute(f'DROP TABLE "{child}"')
@@ -1527,7 +1544,7 @@ if __name__ == '__main__':
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
-                  'Long key verified': set(), 'Width verified': set()}
+                  'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1537,10 +1554,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite INDEX NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CATALOG NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == 'Catalog name verified':
+                    target = 1344
                 if name == 'FK rules verified':
                     target = 17010
                 if name == 'Repeated verified':
@@ -1560,7 +1579,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS INDEX NAMES 672')
+            note('PASS CATALOG NAMES 1344')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
