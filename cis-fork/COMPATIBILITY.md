@@ -1816,3 +1816,8 @@ Windows x64 acceptance 20261217T022947Z (3704277, tests 5c1135d)
 passed 632 checks including 64 explicit single-row UPDATE/DELETE scenarios.
 Both composite predicates and 64-bit rowid aliases preserved neighboring
 rows. The installed DLL hash matched the package manifest.
+
+Windows x64 acceptance 20261217T023215Z (3704277, tests a4e97e3)
+passed 760 checks. The 128 single-connection rollback cases confirmed
+UPDATE counts 1/0/1 and DELETE counts 1/0 with the original marker in
+the predicate. The installed DLL hash matched the package manifest.

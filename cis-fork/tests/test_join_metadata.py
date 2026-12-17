@@ -12,7 +12,51 @@ from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, text
 ROOT = Path(__file__).resolve().parent
 
 
-def checks(api, h, mode, note, longnames=False):
+def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_count):
+    """Interleave two connections. The original marker is the optimistic guard."""
+    before, changed = b'1,2,3', b'2,3,7'
+    api.value(h, snapshot, before, mode=mode)
+    api.ok(api.setattr(peer, 102, P(0), 0), 2, peer, 'Peer autocommit off')
+    try:
+        for end, label in ((1, 'rollback'), (0, 'commit')):
+            with api.handle(3, peer) as st:
+                api.exec(st, f'UPDATE {table} SET marker=7 WHERE {where} AND marker=1', mode)
+            api.value(peer, snapshot, changed, mode=mode)
+            api.value(h, snapshot, before, mode=mode)
+            api.ok(api.endtran(2, peer, end), 2, peer, 'Peer ' + label)
+            api.value(h, snapshot, before if end else changed, mode=mode)
+            note('PASS peer', label, table, nullable, mode)
+    finally:
+        api.ok(api.endtran(2, peer, 1), 2, peer, 'Close peer transaction')
+        api.ok(api.setattr(peer, 102, P(1), 0), 2, peer, 'Peer autocommit on')
+
+    with api.handle(3, h) as st:
+        api.exec(st, f'SELECT marker FROM {table} WHERE {where}', mode)
+        api.ok(api.fetch(st), 3, st, 'Refresh target')
+        current, size = C.c_int64(), L()
+        api.ok(api.get(st, 1, -25, C.byref(current), 8, C.byref(size)), 3, st, 'Read marker')
+        require(current.value == 7 and api.fetch(st) == 100, 'Expected one changed target')
+
+    for label, statement, marker, expected in (
+        ('stale-update', f'UPDATE {table} SET marker=8', 1, 0),
+        ('stale-delete', f'DELETE FROM {table}', 1, 0),
+        ('refresh-update', f'UPDATE {table} SET marker=1', current.value, 1),
+    ):
+        with api.handle(3, h) as st:
+            query = f'{statement} WHERE {where} AND marker=?'
+            api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare guarded edit')
+            value, length = C.c_int64(marker), L(8)
+            api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(value), 8, C.byref(length)),
+                   3, st, 'Bind original marker')
+            api.ok(api.execute(st), 3, st, label, (0,) if expected else (0, 100))
+            count = L(-1)
+            api.ok(row_count(st, C.byref(count)), 3, st, 'Guarded row count')
+            require(count.value == expected, f'{table} {label} count={count.value}')
+        api.value(peer, snapshot, before if expected else changed, mode=mode)
+        note('PASS peer', label, table, nullable, count.value, mode)
+
+
+def checks(api, h, mode, note, longnames, peer):
     dm = C.WinDLL('odbc32.dll')
     attr = getattr(dm, 'SQLGetStmtAttr' + mode)
     attr.argtypes, attr.restype = [P, I, P, I, P], S
@@ -385,6 +429,7 @@ def checks(api, h, mode, note, longnames=False):
                 finally:
                     api.ok(api.endtran(2, h, 1), 2, h, 'End read transaction')
                     api.ok(api.setattr(h, 102, P(1), 0), 2, h, 'Autocommit on')
+                check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_count)
                 for statement, markers in ((f'UPDATE {table} SET marker=9', b'2,3,9'),
                                            (f'DELETE FROM {table}', b'2,3')):
                     with api.handle(3, h) as st:
@@ -416,7 +461,8 @@ def run(folder, note):
                 text = f"DSN={name};" + (f"{option}=1;" if option else "")
                 note("Testing", mode, option or "default")
                 with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
-                    checks(api, h, mode, note, option == "LongNames")
+                    with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):
+                        checks(api, h, mode, note, option == "LongNames", peer)
 
 
 if __name__ == '__main__':
