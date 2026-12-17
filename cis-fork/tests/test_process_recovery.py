@@ -2015,6 +2015,11 @@ def repeat_query(api, h, mode, query, launch, phase, note, label):
 
 
 def check_access_privileges(api, env, name, journal, mode, label, note, db):
+    dm = C.WinDLL("odbc32.dll")
+    get_stmt = dm.SQLGetStmtAttr
+    get_stmt.argtypes, get_stmt.restype = [P, C.c_int, P, C.c_int, P], S
+    get_field = getattr(dm, "SQLGetDescField" + mode)
+    get_field.argtypes, get_field.restype = [P, S, S, P, C.c_int, P], S
     privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
     privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
     columns = getattr(C.WinDLL("odbc32.dll"), "SQLColumnPrivileges" + mode)
@@ -2043,7 +2048,25 @@ def check_access_privileges(api, env, name, journal, mode, label, note, db):
                         sql = f'PRAGMA query_only={state}'
                         api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
                 for alias in ('main', 'temp', 'scratch', '%'):
-                    blocked = state == 'ON' or (readonly and alias != 'temp')
+                    blocked = state == "ON" or (readonly and alias != "temp")
+                    if alias != '%':
+                        detail = f'{label} {state} readonly={readonly} {alias}'
+                        with api.handle(3, h) as st:
+                            sql = f'SELECT id AS source_id FROM {alias}.Recovery'
+                            api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, detail)
+                            expected_attr = 0 if blocked else 2
+                            value, length = L(-1), S()
+                            api.ok(api.colattr[mode](st, 1, 10, None, 0, C.byref(length), C.byref(value)),
+                                   3, st, detail)
+                            require(value.value == expected_attr,
+                                    f'{detail} SQLColAttribute={value.value} expected={expected_attr}')
+                            note('Updatable verified', label, f'{state}-{readonly}-{alias}', 'attribute')
+                            desc, field = P(), S(-1)
+                            api.ok(get_stmt(st, 10012, C.byref(desc), C.sizeof(desc), None), 3, st, detail)
+                            api.ok(get_field(desc, 1, 10, C.byref(field), C.sizeof(field), None), 4, desc, detail)
+                            require(field.value == expected_attr,
+                                    f'{detail} IRD={field.value} expected={expected_attr}')
+                            note('Updatable verified', label, f'{state}-{readonly}-{alias}', 'descriptor')
                     expected = ('SELECT',) if blocked else rights
                     if state != 'initial' and alias != '%':
                         with api.handle(3, h) as st:
@@ -2202,6 +2225,7 @@ if __name__ == '__main__':
                   "Query only verified": set(),
                   "View rights verified": set(),
                   "Column rights verified": set(),
+                  "Updatable verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2216,10 +2240,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite COLUMN RIGHTS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite UPDATABLE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Updatable verified":
+                    target = 1512
                 if name == "Column rights verified":
                     target = 2016
                 if name == "View rights verified":
@@ -2255,7 +2281,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS COLUMN RIGHTS 2016')
+            note('PASS UPDATABLE 1512')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

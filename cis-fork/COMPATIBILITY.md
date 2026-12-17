@@ -2353,3 +2353,15 @@ sort by column and privilege. DELETE is a table operation. Generated
 columns omit INSERT and UPDATE. Views omit REFERENCES and SQLite checks
 UPDATE preparation for the requested column. Read-only and query_only
 restrict the list to SELECT. SQLite before 3.16 retains the empty result.
+
+Windows x64 acceptance 20261217T144712Z (f2631bb) passed 42 recovery
+scenarios, 17010 metadata rows and 2016 column privilege checks.
+
+### Alpha.202 — read-only result column attributes
+
+SQLColAttribute and the implementation row descriptor report
+SQL_ATTR_READONLY for columns from read-only attached databases and
+when PRAGMA query_only is active, including TEMP. They share the
+database mode lookup with privilege metadata. Turning query_only off
+preserves any database, cursor and generated column restrictions.
+Other ordinary columns retain SQL_ATTR_READWRITE_UNKNOWN.

@@ -8990,13 +8990,44 @@ generated_column(STMT *s, const COL *c)
 #endif
 }
 
+/* Check both the actual database open mode and live connection policy. */
+static int
+database_readonly(DBC *d, const char *catalog, int *readonly)
+{
+    sqlite3_stmt *stmt = NULL;
+    int rc;
+
+    *readonly = 0;
+    if (!d->sqlite) return SQLITE_MISUSE;
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
+    *readonly = sqlite3_db_readonly(d->sqlite, catalog ? catalog : "main") == 1;
+#else
+    *readonly = d->main_ro && (!catalog || !strcasecmp(catalog, "main"));
+#endif
+    if (*readonly) return SQLITE_OK;
+    /* Do not cache query_only. It can change while a cursor is open. */
+    rc = sqlite3_prepare(d->sqlite, "PRAGMA query_only", -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) return rc;
+    rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        const unsigned char *value = sqlite3_column_text(stmt, 0);
+        if (value) *readonly = value[0] == '1';
+        else rc = SQLITE_NOMEM;
+    }
+    sqlite3_finalize(stmt);
+    /* Older SQLite versions ignore unknown pragmas. */
+    return rc == SQLITE_ROW || rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
 static int
 desc_updatable(STMT *s, const COL *c)
 {
-    if (s->cursor_readonly || !c->table || !*c->table ||
-        (((DBC *)s->dbc)->main_ro && c->db && !strcasecmp(c->db, "main")))
+    int readonly;
+    if (s->cursor_readonly || !c->table || !*c->table || generated_column(s, c))
         return SQL_ATTR_READONLY;
-    return generated_column(s, c) ? SQL_ATTR_READONLY : SQL_ATTR_READWRITE_UNKNOWN;
+    if (database_readonly((DBC *) s->dbc, c->db, &readonly) == SQLITE_OK && readonly)
+        return SQL_ATTR_READONLY;
+    return SQL_ATTR_READWRITE_UNKNOWN;
 }
 
 
@@ -10130,31 +10161,12 @@ drvprivileges(SQLHSTMT stmt,
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx && !qualifier) qualifier = "main";
 #endif
-    /* Report synthetic rights for the selected database, including TEMP. */
-#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
-    readonly = sqlite3_db_readonly(d->sqlite, catalog ? catalog : "main") == 1;
-#else
-    readonly = d->main_ro && (!catalog || !strcasecmp(catalog, "main"));
-#endif
-    /* query_only can change between calls and also applies to TEMP. */
-    if (!readonly) {
-        char **rows = NULL;
-        int count = 0, cols = 0;
-
-        rc = sqlite3_get_table(d->sqlite, "PRAGMA query_only", &rows,
-                               &count, &cols, &errp);
-        if (rc != SQLITE_OK) {
-            setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-                    errp ? errp : "cannot read query_only", rc);
-            sqlite3_free(errp);
-            sqlite3_free_table(rows);
-            xfree(catalog);
-            xfree(tname);
-            return SQL_ERROR;
-        }
-        /* Older SQLite versions ignore an unknown pragma. */
-        readonly = count == 1 && cols == 1 && rows[1] && atoi(rows[1]) != 0;
-        sqlite3_free_table(rows);
+    rc = database_readonly(d, catalog, &readonly);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "cannot read query_only (%d)", *s->ov3 ? "HY000" : "S1000", rc);
+        xfree(catalog);
+        xfree(tname);
+        return SQL_ERROR;
     }
     if (columns) {
         const char *db = catalog ? catalog : "main";
