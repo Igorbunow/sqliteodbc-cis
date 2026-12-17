@@ -131,6 +131,42 @@ def checks(api, h, mode, note, longnames=False):
                 2, [b'10k', None])
 
 
+
+    def catalog(table, declaration, expected):
+        with api.handle(3, h) as st:
+            api.exec(st, f'CREATE TABLE {table} {declaration}', mode)
+        for pattern in ('%', expected[-1][0]):
+            with api.handle(3, h) as st:
+                api.ok(api.columns[mode](st, None, 0, None, 0, textbuf(table, mode), -3,
+                                         textbuf(pattern, mode), -3), 3, st, 'SQLColumns')
+                rows = []
+                while True:
+                    rc = api.fetch(st)
+                    if rc == 100:
+                        break
+                    api.ok(rc, 3, st, 'Fetch catalog')
+                    row = []
+                    for col in (4, 11, 17, 18):
+                        buf, size = C.create_string_buffer(80), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Catalog field')
+                        row.append(None if size.value == -1 else buf.value.decode('ascii'))
+                    rows.append(tuple(row))
+                wanted = [(name, str(flag), str(i), 'YES' if flag else 'NO')
+                          for i, (name, flag) in enumerate(expected, 1)
+                          if pattern == '%' or name == pattern]
+                require(rows == wanted, f'{table} {pattern}: {rows} expected {wanted}')
+                note('PASS catalog', table, pattern, rows, mode)
+        with api.handle(3, h) as st:
+            api.exec(st, f'DROP TABLE {table}', mode)
+
+    catalog('KeyPlain', '(a TEXT PRIMARY KEY, b TEXT NOT NULL)', [('a', 1), ('b', 0)])
+    catalog('KeyPair', '(a TEXT, b TEXT, PRIMARY KEY(a,b))', [('a', 1), ('b', 1)])
+    catalog('KeyPacked', '(a TEXT, b TEXT, PRIMARY KEY(a,b)) WITHOUT ROWID', [('a', 0), ('b', 0)])
+    catalog('KeyStrict', '(a TEXT PRIMARY KEY, b TEXT) STRICT', [('a', 0), ('b', 1)])
+    catalog('KeyGenerated', '(a TEXT, b TEXT AS (upper(a)) VIRTUAL, '
+            'c INTEGER AS (length(a)) STORED NOT NULL)', [('a', 1), ('b', 1), ('c', 0)])
+
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:

@@ -1747,3 +1747,8 @@ Windows x64 acceptance 20261217T015741Z (cb8a7a0) passed 112 checks
 across ANSI and wide calls in default, ShortNames, LongNames and StepAPI
 modes. The installed DLL hash matched. All three result metadata paths
 agreed on inner and outer joins, empty results and UNION ALL.
+
+Windows x64 acceptance 20261217T020015Z (cb8a7a0, tests 775a8d9)
+passed 168 checks on the same DLL. Ordinary nullable text and composite
+keys returned NULL. STRICT and WITHOUT ROWID keys reported SQL_NO_NULLS.
+Derived tables and CTEs retained the outer join uncertainty.
