@@ -229,6 +229,42 @@ def check_bound_shape(api, h, mode, note, label, stream):
                     f'{detail} guard changed')
             api.ok(close(st), 3, st, 'Close small buffer cursor')
             note('Capacity verified', label, phase, 'stream' if stream else 'buffered')
+    execute("DELETE FROM BoundShape")
+    execute("INSERT INTO BoundShape(id,replacement) VALUES "
+            "(1,X'410042'),(2,X'430044FF45'),(3,NULL),(4,X''),(5,X'464748')")
+    with api.handle(3, h) as st:
+        set_attr = dm.SQLSetStmtAttr
+        set_attr.argtypes, set_attr.restype = [P, C.c_int, P, C.c_int], S
+        fetched = C.c_size_t()
+        status = (C.c_ushort * 3)()
+        lengths = (L * 3)()
+        data = C.create_string_buffer(11)
+        for attr, value in ((27, 3), (25, status), (26, C.byref(fetched))):
+            api.ok(set_attr(st, attr, value, 0), 3, st, f'Set rowset attribute {attr}')
+        api.exec(st, 'SELECT replacement FROM BoundShape ORDER BY id', mode)
+        api.ok(api.bind(st, 1, -2, C.byref(data, 1), 3, lengths), 3, st, 'Bind binary rowset')
+        # SQL_ROW_SUCCESS_WITH_INFO applies only to the truncated row.
+        for phase, code, rows, states, sizes in (
+            ('mixed', 1, 3, [0, 6, 0], [3, 5, -1]),
+            ('partial', 0, 2, [0, 0, 3], [0, 3]),
+            ('end', 100, 0, [3, 3, 3], []),
+        ):
+            fetched.value = 99
+            data.raw = b'?' * len(data)
+            lengths[:] = [-99] * 3
+            status[:] = [99] * 3
+            rc = api.fetch(st)
+            diag = api.diagnostics(3, st)
+            detail = (f'{label} {phase}: rc={rc} rows={fetched.value} status={status[:]} '
+                      f'lengths={lengths[:]} data={data.raw.hex()} diag={diag}')
+            require(rc == code and fetched.value == rows and status[:] == states, detail)
+            require(any(d[0] == '01004' for d in diag) == (phase == 'mixed'), detail)
+            require(lengths[:rows] == sizes and data.raw[::10] == b'??', detail)
+            if phase == 'mixed':
+                require(data.raw[1:7] == b'A\0BC\0D', detail)
+            if phase == 'partial':
+                require(data.raw[4:7] == b'FGH', detail)
+            note('Rowset verified', label, phase, 'stream' if stream else 'buffered')
     execute('DROP TABLE BoundShape')
 
 

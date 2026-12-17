@@ -1931,3 +1931,8 @@ Windows x64 acceptance 20261217T033657Z (1c60a82, tests 2cfa006)
 passed all 42 recovery cases and 336 binding checks. Removing the bound
 column left its buffer and indicator untouched. Reusing its ordinal
 restored delivery until SQL_UNBIND. SQLGetData then read the new BLOB.
+
+Windows x64 acceptance 20261217T033853Z (1c60a82, tests 2e6760a)
+passed 42 recovery cases and 504 binding checks. Binary truncation
+reported the full length and 01004. Exact, short and empty BLOBs
+returned success and the buffer guards stayed intact.
