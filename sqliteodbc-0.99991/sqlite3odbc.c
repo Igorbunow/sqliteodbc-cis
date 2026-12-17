@@ -676,6 +676,7 @@ static void release_cancelled_parameters(STMT *s);
     ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
     ((STMT *) (hstmt))->naterr = 0;                                 \
     ((STMT *) (hstmt))->diag_consumed = 0;                          \
+    ((STMT *) (hstmt))->diag_function = SQL_DIAG_UNKNOWN_STATEMENT; \
     ((STMT *) (hstmt))->saved_count = 0;                            \
     if (((STMT *) (hstmt))->saved_capacity > 16) {                  \
         xfree(((STMT *) (hstmt))->saved_diag);                      \
@@ -3471,7 +3472,7 @@ errout:
 	    break;
 	case ';':
 	    if (isddl < 0) {
-	        isddl = checkddl(out);
+	        isddl = checkddl(sql_skip_trivia(out));
 	    }
 	    if (isddl == 0) {
                 char *qq = sql_skip_trivia(q + 1);
@@ -3719,7 +3720,7 @@ guid_error:
     }
     if (isselect) {
 	if (isddl < 0) {
-	    isddl = checkddl(out);
+	    isddl = checkddl(sql_skip_trivia(out));
 	}
 	if (isddl > 0) {
 	    *isselect = 2;
@@ -7634,14 +7635,14 @@ drvputdata(SQLHSTMT stmt, SQLPOINTER data, SQLLEN len)
 		p->parbuf = xmalloc(dlen + 1);
 		if (!p->parbuf) {
 		    if (dp != data) {
-			uc_free(dp);
+			xfree(dp);
 		    }
 		    return nomem(s);
 		}
 		p->param = p->parbuf;
 		strcpy(p->param, dp);
 		if (dp != data) {
-		    uc_free(dp);
+		    xfree(dp);
 		}
 		p->len = dlen;
 		p->need = -1;
@@ -13564,10 +13565,90 @@ SQLGetDiagRecW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
 #endif
 #endif
 
-/* The existing driver has one diagnostic status slot per DBC/STMT.
- * Header field SQL_DIAG_NUMBER is valid even with no status record.
- * Other diagnostic header semantics and SQLSTATE classifications are not
- * expanded here; preserve the existing catalog/row-count behavior. */
+/* Keep only a standard code in the diagnostic header, never SQL text.
+ * A CTE may contain quoted keywords and nested SELECTs before the verb. */
+static int
+diag_keyword(char **cursor, const char *keyword)
+{
+    char *p = sql_skip_trivia(*cursor);
+    size_t n = strlen(keyword);
+    unsigned char next;
+
+    if (strncasecmp(p, keyword, n)) return 0;
+    next = (unsigned char)p[n];
+    if (isalnum(next) || next == '_' || next == '$' || next >= 128) return 0;
+    *cursor = p + n;
+    return 1;
+}
+
+static SQLINTEGER
+statement_code(char *p)
+{
+    int create;
+
+    while (*(p = sql_skip_trivia(p)) == ';') ++p;
+    if (diag_keyword(&p, "with")) {
+        int depth = 0;
+        while (*(p = sql_skip_trivia(p))) {
+            char *end = sql_token_end(p);
+            if (end != p) {
+                p = end;
+                continue;
+            }
+            if (*p == '(') ++depth;
+            if (*p == ')' && depth && --depth == 0) {
+                char *after = sql_skip_trivia(p + 1);
+                /* A column list ends before AS. A CTE may precede another. */
+                if (*after != ',' && !diag_keyword(&after, "as")) {
+                    ++p;
+                    break;
+                }
+            }
+            ++p;
+        }
+    }
+    if (diag_keyword(&p, "select") || diag_keyword(&p, "values"))
+        return SQL_DIAG_SELECT_CURSOR;
+    if (diag_keyword(&p, "insert") || diag_keyword(&p, "replace"))
+        return SQL_DIAG_INSERT;
+    if (diag_keyword(&p, "update")) return SQL_DIAG_UPDATE_WHERE;
+    if (diag_keyword(&p, "delete")) return SQL_DIAG_DELETE_WHERE;
+    if (diag_keyword(&p, "alter") && diag_keyword(&p, "table"))
+        return SQL_DIAG_ALTER_TABLE;
+    create = diag_keyword(&p, "create");
+    if (create) {
+        if (!diag_keyword(&p, "temp")) diag_keyword(&p, "temporary");
+        if (!diag_keyword(&p, "unique")) diag_keyword(&p, "virtual");
+    } else if (!diag_keyword(&p, "drop")) return SQL_DIAG_UNKNOWN_STATEMENT;
+    if (diag_keyword(&p, "table")) return create ? SQL_DIAG_CREATE_TABLE : SQL_DIAG_DROP_TABLE;
+    if (diag_keyword(&p, "index")) return create ? SQL_DIAG_CREATE_INDEX : SQL_DIAG_DROP_INDEX;
+    if (diag_keyword(&p, "view")) return create ? SQL_DIAG_CREATE_VIEW : SQL_DIAG_DROP_VIEW;
+    return SQL_DIAG_UNKNOWN_STATEMENT;
+}
+
+static const char *
+statement_label(SQLINTEGER code)
+{
+    switch (code) {
+    case SQL_DIAG_SELECT_CURSOR: return "SELECT CURSOR";
+    case SQL_DIAG_INSERT: return "INSERT";
+    case SQL_DIAG_UPDATE_WHERE: return "UPDATE WHERE";
+    case SQL_DIAG_DELETE_WHERE: return "DELETE WHERE";
+    case SQL_DIAG_DYNAMIC_UPDATE_CURSOR: return "DYNAMIC UPDATE CURSOR";
+    case SQL_DIAG_DYNAMIC_DELETE_CURSOR: return "DYNAMIC DELETE CURSOR";
+    case SQL_DIAG_ALTER_TABLE: return "ALTER TABLE";
+    case SQL_DIAG_CREATE_TABLE: return "CREATE TABLE";
+    case SQL_DIAG_CREATE_INDEX: return "CREATE INDEX";
+    case SQL_DIAG_CREATE_VIEW: return "CREATE VIEW";
+    case SQL_DIAG_DROP_TABLE: return "DROP TABLE";
+    case SQL_DIAG_DROP_INDEX: return "DROP INDEX";
+    case SQL_DIAG_DROP_VIEW: return "DROP VIEW";
+    default: return "";
+    }
+}
+
+/* Header fields do not require a diagnostic record. SQL_DIAG_RETURNCODE
+ * is supplied by the Driver Manager. */
 static SQLRETURN
 drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
                 SQLSMALLINT id, SQLPOINTER info, SQLSMALLINT buflen,
@@ -13661,9 +13742,15 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
             ret = SQL_SUCCESS;
         }
         goto done;
+    case SQL_DIAG_DYNAMIC_FUNCTION_CODE:
+        if (s && info) {
+            memcpy(info, &s->diag_function, sizeof(s->diag_function));
+            ret = SQL_SUCCESS;
+        }
+        goto done;
     case SQL_DIAG_DYNAMIC_FUNCTION:
         if (s) {
-            ret = diag_copy_text("", info, buflen, stringlen, wide, 1);
+            ret = diag_copy_text(statement_label(s->diag_function), info, buflen, stringlen, wide, 1);
         }
         goto done;
     }
@@ -23808,6 +23895,7 @@ clear_preparation(STMT *s)
     s3stmt_drop(s);
     freeresult(s, -1);
     freep(&s->query);
+    s->prepared_function = SQL_DIAG_UNKNOWN_STATEMENT;
     s->batch_pending_count = 0;
     if (s->batch) {
         release_batch_inputs(s);
@@ -23831,7 +23919,7 @@ clear_preparation(STMT *s)
  */
 
 static SQLRETURN
-drvprepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen)
+drvprepare(SQLHSTMT stmt, SQLCHAR *query, SQLINTEGER queryLen, int executing)
 {
     STMT *s;
     DBC *d;
@@ -23866,6 +23954,8 @@ noconn:
 	}
 	return nomem(s);
     }
+    s->prepared_function = statement_code((char *)s->query);
+    if (executing) s->diag_function = s->prepared_function;
     if (*s->ilike) {
 	replilike((char *) s->query);
     }
@@ -24168,6 +24258,7 @@ pos_sql(STMT *s, char **out, STMT **source, int *deleting)
     if (!pos_word(&p, "where") || !pos_word(&p, "current") ||
         !pos_word(&p, "of") || !pos_name(&p, name, sizeof(name)) ||
         !pos_end(p)) return SQL_SUCCESS;
+    s->diag_function = update ? SQL_DIAG_DYNAMIC_UPDATE_CURSOR : SQL_DIAG_DYNAMIC_DELETE_CURSOR;
     for (r = d->stmt; r; r = r->next)
         if (r != s && !strcasecmp(name, (char *)r->cursorname)) break;
     if (!r) {
@@ -24662,7 +24753,7 @@ static SQLRETURN
 batch_step(STMT *s, char *storage, char *sql, int total)
 {
     char *next = sql + strlen(sql) + 1;
-    SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS);
+    SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS, 1);
     if (total >= 0) s->batch_total = total;
     s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
     if (rc == SQL_SUCCESS && (s->batch_offset + s->nparams > s->batch_total ||
@@ -24795,7 +24886,7 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
          * can depend on schema changes made by earlier commands. */
         if (first != storage) memmove(storage, first, len + 2 - (first - storage));
         if (direct) return batch_step(s, storage, storage, markers);
-        rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS);
+        rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS, 0);
         if (SQL_SUCCEEDED(rc)) {
             s->prepared_batch = storage;
             s->batch_total = markers;
@@ -24806,7 +24897,7 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
     }
     xfree(storage);
 single:
-    rc = drvprepare(s, query, length);
+    rc = drvprepare(s, query, length, direct);
     if (direct && rc == SQL_SUCCESS) rc = drvexecute(s, 1);
     return rc;
 }
@@ -25002,6 +25093,7 @@ statement_body(STMT *s, const STMT_REQUEST *request)
     case CALL_EXECUTE:
         break;
     }
+    s->diag_function = s->prepared_function;
     if (!s->prepared_batch) return drvexecute(s, 1);
     if (s->batch && cursor_open(s)) {
         setstat(s, -1, "cursor is open", "24000");

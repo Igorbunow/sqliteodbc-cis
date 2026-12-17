@@ -1,78 +1,17 @@
 #!/usr/bin/env python3
 """Compile the actual diagnostic routines from sqlite3odbc.c in a small
 native harness. Tests ANSI and 16-bit W interface logic, not Windows APIs or
-the driver manager. No SQLite or ODBC headers required for the harness.
+the driver manager. Requires SQLite and unixODBC development headers.
 """
 import argparse
 from pathlib import Path
 import os
-import re
 import subprocess
 import tempfile
 
 SOURCE = Path(__file__).resolve().parents[2] / 'sqliteodbc-0.99991/sqlite3odbc.c'
 
 
-def function(source, name):
-    start = re.search(r'^static [^\n]+\n' + name + r'\(', source, re.M)
-    if not start:
-        raise RuntimeError(f'missing function: {name}')
-    end = source.index('\n}\n', start.start()) + 3
-    return source[start.start():end]
-
-
-PREAMBLE = r'''
-#include <assert.h>
-#include <stdint.h>
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef unsigned char SQLCHAR;
-typedef uint16_t SQLWCHAR;
-typedef int16_t SQLSMALLINT, SQLRETURN;
-typedef int32_t SQLINTEGER;
-typedef intptr_t SQLLEN;
-typedef void *SQLHANDLE, *SQLPOINTER, *SQLHDBC, *SQLHSTMT, *SQLHENV;
-#define SQL_API
-#define SQL_NTS -3
-#define SQL_SUCCESS 0
-#define SQL_SUCCESS_WITH_INFO 1
-#define SQL_ERROR -1
-#define SQL_INVALID_HANDLE -2
-#define SQL_NO_DATA 100
-#define SQL_HANDLE_ENV 1
-#define SQL_HANDLE_DBC 2
-#define SQL_HANDLE_STMT 3
-#define SQL_HANDLE_DESC 4
-#define SQL_NULL_HANDLE NULL
-#define SQL_NULL_HDBC NULL
-#define SQL_NULL_HSTMT NULL
-#define ENV_MAGIC 123
-#define SQL_DIAG_NUMBER 2
-#define SQL_DIAG_ROW_COUNT 3
-#define SQL_DIAG_SQLSTATE 4
-#define SQL_DIAG_NATIVE 5
-#define SQL_DIAG_MESSAGE_TEXT 6
-#define SQL_DIAG_DYNAMIC_FUNCTION 7
-#define SQL_DIAG_CLASS_ORIGIN 8
-#define SQL_DIAG_SUBCLASS_ORIGIN 9
-#define SQL_DIAG_CONNECTION_NAME 10
-#define SQL_DIAG_SERVER_NAME 11
-#define SQL_DIAG_CURSOR_ROW_COUNT -1249
-#define HDBC_LOCK(h) ((void) (h))
-#define HDBC_UNLOCK(h) ((void) (h))
-#define HSTMT_LOCK(h) ((void) (h))
-#define HSTMT_UNLOCK(h) ((void) (h))
-#define min(a,b) ((a)<(b)?(a):(b))
-#define xmalloc(n) malloc(n)
-#define xfree(p) free(p)
-typedef struct { int magic; } ENV;
-typedef struct { int naterr; char sqlstate[6]; SQLCHAR logmsg[1024];
-                 int diag_consumed; char *dsn; } DBC;
-typedef struct { int naterr; char sqlstate[6]; SQLCHAR logmsg[1024];
-                 int diag_consumed; DBC *dbc; int nrows, isselect; } STMT;
-'''
 
 TEST = r'''
 static SQLRETURN new_stmt(STMT *s)
@@ -98,7 +37,7 @@ static int count(int typ, SQLHANDLE h)
 
 int main(void)
 {
-    ENV e={ENV_MAGIC};
+    ENV e={0};
     DBC d={0};
     STMT s={0}, other={0};
     SQLSMALLINT n=-1;
@@ -106,6 +45,12 @@ int main(void)
     SQLCHAR state[6], msg[128], shortbuf[8];
     const char *ascii="diagnostic message";
     s.dbc=other.dbc=&d;
+    e.magic=ENV_MAGIC; e.attr_state=e.attr_message="";
+    d.magic=DBC_MAGIC; d.ov3=s.ov3=other.ov3=&e.ov3;
+    s.diag_function=statement_code("/* test */ SELECT 1");
+    assert(drvgetdiagfield(3,&s,0,SQL_DIAG_DYNAMIC_FUNCTION_CODE,&native,0,NULL,0)==0);
+    assert(native==SQL_DIAG_SELECT_CURSOR);
+    assert(new_stmt(&s)==SQL_SUCCESS && s.diag_function==0);
     assert(count(SQL_HANDLE_ENV,&e)==0);
     assert(count(SQL_HANDLE_DBC,&d)==0 && count(SQL_HANDLE_STMT,&s)==0);
     setstatd(&d,77,"connection error","HY000");
@@ -183,23 +128,20 @@ def main():
     ap.add_argument('--sanitize', action='store_true', help='Use ASan and UBSan')
     ap.add_argument('--cc', default=os.environ.get('CC', 'cc'))
     args = ap.parse_args()
-    source = SOURCE.read_text()
-    macros = source[source.index('#define HDBC_API_LOCK'):source.index('#if defined(ENABLE_NVFS)', source.index('#define HDBC_API_LOCK'))]
-    records = source[source.index('static SQLRETURN\ndiag_copy_text'):source.index('/**\n * Internal get option of HSTMT.', source.index('static SQLRETURN\ndiag_copy_text'))]
-    legacy = source[source.index('static SQLRETURN\ndrverror'):source.index('/**\n * Return information for more result sets.', source.index('static SQLRETURN\ndrverror'))]
-    setter = '\n'.join(function(source, name) for name in ('setstatd', 'setstat'))
-    unicode = '\n'.join(function(source, name) for name in ('uc_strlen', 'uc_from_utf_buf', 'uc_from_utf', 'uc_free'))
     with tempfile.TemporaryDirectory(prefix='cis_diag_native_') as tmp:
         for wide in (False, True):
             test = Path(tmp)/'harness.c'
             exe = Path(tmp)/'harness'
-            test.write_text(PREAMBLE+('\n'+unicode if wide else '')+'\n'+macros+setter+records+legacy+TEST)
-            flags = ['-std=c99', '-Wall', '-Wextra', '-Werror', '-g']
-            if wide:
-                flags += ['-DWINTERFACE']
+            test.write_text('#include <assert.h>\n#include "sqlite3odbc.c"\n' + TEST)
+            flags = ["-std=gnu99", "-g", "-Wall", "-I", str(SOURCE.parent),
+                     "-DPTRDIFF_T=long", "-DHAVE_SQLSETPOSIROW",
+                     "-DSETSTMTOPTION_LAST_ARG_TYPE=SQLULEN", "-DCOLATTRIBUTE_LAST_ARG_TYPE=SQLLEN *",
+                     "-DHAVE_LONG_LONG", "-DHAVE_SQLLEN", "-DHAVE_SQLULEN", "-DHAVE_USLEEP",
+                     "-DHAVE_LOCALTIME_R", "-DHAVE_GMTIME_R", '-DVERSION="0.99991"',
+                     "-DHAVE_SQLWCHAR" if wide else "-DWITHOUT_WINTERFACE"]
             if args.sanitize:
                 flags += ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
-            subprocess.run([args.cc, *flags, str(test), '-o', str(exe)], check=True)
+            subprocess.run([args.cc, *flags, str(test), '-o', str(exe), "-lsqlite3", "-lodbcinst", "-lm", "-pthread"], check=True)
             subprocess.run([str(exe)], check=True)
     print('SUMMARY: both native diagnostic harness configurations PASS')
 

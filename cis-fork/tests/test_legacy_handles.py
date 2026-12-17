@@ -50,6 +50,83 @@ def exercise(lib, driver, version, log):
         actual = state.raw[:10].decode('utf-16le')
         require(actual == expected, f'{kind} expected {expected}, got {actual}')
 
+    def command_header(st, code, label, rc=0):
+        field = fn('SQLGetDiagFieldW', S, P, S, S, P, S, P)
+        if driver:
+            result = S(-99)
+            ok(field, 3, st, 0, 1, C.byref(result), 0, None)
+            if result.value != rc:
+                log("Manager SQL_DIAG_RETURNCODE", label, result.value, "API returned", rc)
+            if rc == -1:
+                require(result.value == rc, "Manager error return code")
+        number = (I * 2)(999, 4321)
+        length = S(-1)
+        buf = C.create_string_buffer(96)
+        ok(field, 3, st, 0, 12, number, 0, None)
+        require(list(number) == [code, 4321], f'{label} code {list(number)}')
+        ok(field, 3, st, 0, 7, buf, len(buf), C.byref(length))
+        raw = label.encode('utf-16le')
+        require(length.value == len(raw) and buf.raw[:len(raw)+2] == raw + b'\0\0',
+                f'{label} length {length.value}, got {buf.raw[:48]!r}')
+        if not driver and label:
+            C.memset(buf, 0x55, len(buf))
+            require(field(3, st, 9, 7, buf, 6, C.byref(length)) == 1, 'Header truncation')
+            require(length.value == len(raw) and buf.raw[:8] == raw[:4] + b'\0\0UU',
+                    'Header byte count or guard')
+            ok(field, 3, st, 0, 7, None, 0, C.byref(length))
+            require(length.value == len(raw), 'Header length only')
+
+    def dynamic_headers():
+        db, st = P(), P()
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(driver + 'Database=:memory:;MultiStatements=1;'),
+               -3, None, 0, None, 0)
+            ok(alloc_st, db, C.byref(st))
+            prepare = fn('SQLPrepareW', P, P, I)
+            repeat = fn('SQLExecute', P)
+            more = fn('SQLMoreResults', P)
+            for text, code, name in (
+                    ('/* DELETE */ CREATE TEMP TABLE d(i INTEGER PRIMARY KEY)', 77, 'CREATE TABLE'),
+                    ('CREATE UNIQUE INDEX di ON d(i)', -1, 'CREATE INDEX'),
+                    ('CREATE TEMP VIEW dv AS SELECT i FROM d', 84, 'CREATE VIEW'),
+                    ('-- SELECT\nINSERT INTO d VALUES(1)', 50, 'INSERT'),
+                    ('WITH x(n) AS (SELECT 1), y AS (SELECT n FROM x) '
+                     'UPDATE d SET i=2 WHERE i IN (SELECT n FROM y)', 82, 'UPDATE WHERE'),
+                    ("SELECT 'WHERE CURRENT OF x' FROM d", 85, 'SELECT CURSOR'),
+                    ('DELETE FROM d WHERE i=2', 19, 'DELETE WHERE'),
+                    ('DROP VIEW dv', 36, 'DROP VIEW'),
+                    ('DROP INDEX di', -2, 'DROP INDEX'),
+                    ('ALTER TABLE d ADD COLUMN note TEXT', 4, 'ALTER TABLE'),
+                    ('PRAGMA user_version', 0, '')):
+                rc = execute(st, wide(text), -3)
+                require(rc == 0, f"{name} rc={rc}")
+                command_header(st, code, name, rc)
+                ok(free_st, st, 0)
+                if not driver:
+                    command_header(st, 0, '')
+            ok(prepare, st, wide('INSERT INTO d(i) VALUES(3); SELECT i FROM d; '
+                                 'INSERT INTO d(i) VALUES(3)'), -3)
+            if not driver:
+                command_header(st, 0, '')
+            ok(repeat, st)
+            command_header(st, 50, 'INSERT')
+            ok(more, st)
+            command_header(st, 85, 'SELECT CURSOR')
+            require(more(st) == -1, 'Expected duplicate key')
+            command_header(st, 50, 'INSERT', -1)
+            if not driver:
+                diagnostic(3, st, '23000')
+            ok(free_st, st, 0)
+            ok(execute, st, wide('DROP TABLE d'), -3)
+            command_header(st, 32, 'DROP TABLE')
+            log('PASS dynamic headers', route)
+        finally:
+            if st.value:
+                free_st(st, 1)
+            disconnect(db)
+            free_db(db)
+
     def asynchronous():
         import time
         change = fn('SQLSetStmtAttrW', P, I, P, I)
@@ -111,6 +188,7 @@ def exercise(lib, driver, version, log):
                 poll(repeat, (st,))
             sql(db, 'SELECT sum(n) FROM once_only', 6)
             poll(execute, start('SELECT 42'))
+            command_header(st, 85, "SELECT CURSOR")
             complete(fetch, st)
             out, size = I(), L()
             ok(data, st, 1, 4, C.byref(out), 4, C.byref(size))
@@ -1209,6 +1287,7 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 1)
 
         if version == 3:
+            dynamic_headers()
             batches()
             asynchronous()
         for mode in ("Standard", "Main"):

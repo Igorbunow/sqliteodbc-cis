@@ -328,3 +328,13 @@ Outstanding work, in recommended order:
    in platform testing. SQLDrivers and SQLDataSources are manager operations.
    SQLCancelHandle and event notification would require a separate review
    of the advertised ODBC 3.50 interface.
+
+### Alpha.238 Windows acceptance and alpha.239 diagnostics
+
+Windows x64 7f0ba10 passed ATTRIBUTES with zero measured growth across
+ten batch runs (five exit paths with StepAPI off and on), parameter direction
+checks and asynchronous catalogs. Alpha.239 adds command header checks
+directly and through the manager for DDL, DML, CTEs, prepared batches,
+constraint failure and reuse. Leading comments no longer make a successful
+CREATE TABLE return SQL_NO_DATA. The native diagnostic harness now builds
+the driver with SQLite and unixODBC development headers in ANSI and wide modes.

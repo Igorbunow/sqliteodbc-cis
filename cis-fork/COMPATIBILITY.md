@@ -2768,3 +2768,14 @@ alias for legacy SQLSetParam mappings. SQLite does not supply procedure
 output values. Use SQL_PARAM_INPUT for ordinary markers and fetch a result
 set for values produced by SQLite. See the [Microsoft parameter direction
 reference](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function).
+
+### Statement diagnostic headers (alpha.239)
+
+SQLGetDiagField and SQLGetDiagFieldW expose SQL_DIAG_DYNAMIC_FUNCTION and
+SQL_DIAG_DYNAMIC_FUNCTION_CODE for the current execution, including failed
+commands and individual SQLMoreResults steps. The driver stores the code
+without retaining SQL text for diagnostics. VALUES maps to SELECT CURSOR,
+REPLACE to INSERT. Unrecognized commands such as PRAGMA return an empty
+name and SQL_DIAG_UNKNOWN_STATEMENT. Reading diagnostics preserves the header.
+The Driver Manager supplies SQL_DIAG_RETURNCODE as described in
+[SQLGetDiagField](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17).
