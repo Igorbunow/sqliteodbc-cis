@@ -290,3 +290,13 @@ routes. Alpha.236 checks independent HY010 records, deferred cancellation
 and retry, a one-second query timeout against an eight-second busy timeout,
 repeated cancellation under a writer lock and cancellation after a visible
 commit. The lock test uses two ODBC connections to a temporary database.
+
+## Unicode catalog polling — alpha.237
+
+Windows alpha.236 passed both execution routes, including cancellation
+before SQL_NEED_DATA and one-second writer timeouts. The alpha.237 tests
+compare synchronous and asynchronous result widths, row order, NULLs
+and values for SQLTables, SQLColumns, SQLPrimaryKeys, SQLForeignKeys,
+SQLStatistics, SQLSpecialColumns, SQLTablePrivileges, SQLColumnPrivileges,
+SQLGetTypeInfo, SQLProcedures and SQLProcedureColumns. An exclusive lock
+exercises SQLTables timeout, cancellation and retry on the same statement.

@@ -221,6 +221,73 @@ def exercise(lib, driver, version, log):
             log('PASS async deferred cancellation', route)
             ok(change, st, 4, None, 0)
             log('PASS async execution', route)
+            # Compare every cell against the synchronous catalog on the same DBC.
+            sql(db, 'CREATE TABLE "Детали" ("Код" INTEGER PRIMARY KEY, label TEXT UNIQUE)')
+            sql(db, 'CREATE TABLE links (id INTEGER PRIMARY KEY, part INTEGER REFERENCES "Детали"("Код"))')
+            ok(change, st, 4, P(1), 0)
+            columns = fn('SQLNumResultCols', P, P)
+
+            def catalog_rows(handle, func, params):
+                if handle is st:
+                    complete(func, handle, *params)
+                else:
+                    ok(func, handle, *params)
+                width = S()
+                ok(columns, handle, C.byref(width))
+                rows = []
+                while True:
+                    rc = fetch(handle)
+                    if handle is st and poll_results:
+                        require(rc == 2, f'{func.__name__} expected async fetch, got {rc}')
+                        limit = time.monotonic() + 10
+                        while rc == 2:
+                            require(time.monotonic() < limit, 'Catalog fetch timeout')
+                            time.sleep(0.001)
+                            rc = fetch(handle)
+                    if rc == 100:
+                        break
+                    require(rc == 0, f'{func.__name__} fetch {rc}')
+                    row = []
+                    for index in range(1, width.value + 1):
+                        buf, length = C.create_string_buffer(2048), L()
+                        rc = data(handle, index, -8, buf, len(buf), C.byref(length))
+                        require(rc == 0, f'{func.__name__} column {index} rc={rc}')
+                        row.append(None if length.value == -1 else
+                                   buf.raw[:length.value].decode('utf-16le'))
+                    rows.append(row)
+                ok(free_st, handle, 0)
+                return width.value, rows
+
+            absent = (None, 0)
+            table = absent * 2 + (wide('ДеталиXYZ'), 6)
+            pattern = (wide('%'), -3)
+            args3 = (P, S) * 3
+            args4 = (P, S) * 4
+            cases = (
+                ('Tables', args4, table + (wide('TABLE'), -3), 5, 'Детали'),
+                ('Columns', args4, table + (wide('КодXYZ'), 3), 18, 'Код'),
+                ('PrimaryKeys', args3, table, 6, 'Код'),
+                ('ForeignKeys', args3 * 2, table + absent * 2 + (wide('links'), -3), 14, 'part'),
+                ('Statistics', args3 + (U, U), table + (1, 1), 13, 'label'),
+                ('SpecialColumns', (U,) + args3 + (U, U), (1,) + table + (2, 1), 9, 'Код'),
+                ('TablePrivileges', args3, table, 7, 'SELECT'),
+                ('ColumnPrivileges', args4, table + pattern, 8, 'SELECT'),
+                ('GetTypeInfo', (S,), (4,), 19, 'integer'),
+                ('Procedures', args3, absent * 2 + pattern, 8, None),
+                ('ProcedureColumns', args4, absent * 2 + pattern * 2, 19, None),
+            )
+            for name, types, params, width, marker in cases:
+                func = fn('SQL' + name + 'W', P, *types)
+                baseline = catalog_rows(peer, func, params)
+                actual = catalog_rows(st, func, params)
+                require(actual == baseline, f'Async {name} differs from synchronous result')
+                count, rows = actual
+                require(count == width, f'{name} width {count}')
+                require((not rows) if marker is None else any(marker in row for row in rows),
+                        f'{name} missing {marker}: {rows!r}')
+                log('PASS catalog', route, name, len(rows))
+            log('PASS async catalogs', route, len(cases))
+
         finally:
             if st.value:
                 free_st(st, 1)
@@ -278,6 +345,30 @@ def exercise(lib, driver, version, log):
                     sql(owner, 'SELECT count(*) FROM writes', 1)
                     sql(owner, 'SELECT n FROM writes', 3)
                     log('PASS async lock timeout and cancellation', route, f'{elapsed:.3f}s')
+                    tables = fn('SQLTablesW', P, *args4)
+                    filters = absent * 2 + (wide('writes'), -3) + absent
+                    sql(owner, 'BEGIN EXCLUSIVE')
+                    try:
+                        ok(change, st, 0, P(1), 0)
+                        complete(tables, st, *filters, expected=-1)
+                        diagnostic(3, st, "HYT00")
+                        ok(change, st, 0, None, 0)
+                        require(tables(st, *filters) == 2, 'Async locked catalog start')
+                        time.sleep(0.05)
+                        require(tables(st, *filters) == 2, 'Catalog did not wait for lock')
+                        if not driver:
+                            wrong = fn('SQLColumnsW', P, *args4)
+                            require(wrong(st, *filters) == -1, 'Wrong catalog poll accepted')
+                            diagnostic(3, st, 'HY010')
+                        ok(cancel, st)
+                        poll(tables, (st, *filters), -1)
+                        diagnostic(3, st, 'HY008')
+                    finally:
+                        sql(owner, 'ROLLBACK')
+                    width, rows = catalog_rows(st, tables, filters)
+                    require(width == 5 and len(rows) == 1 and rows[0][2] == 'writes',
+                            'Catalog retry after cancellation')
+                    log('PASS async catalog cancellation', route)
                 finally:
                     if st.value:
                         free_st(st, 1)

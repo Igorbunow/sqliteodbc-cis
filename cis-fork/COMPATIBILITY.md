@@ -2741,3 +2741,16 @@ deadline can interrupt a longer lock wait with HYT00.
 Calls rejected during polling report HY010 separately on each handle.
 Polling the original statement retrieves its worker result without clearing
 the diagnostic on another statement or connection handle.
+
+### Alpha.237 — Unicode catalog polling
+
+With SQL_ATTR_ASYNC_ENABLE on, the Unicode catalog entry points use the
+same statement worker as SQLExecute. Filters are converted and copied
+before launch. Repeat the original function until its final return code,
+then fetch rows as usual. Calls on the same connection remain serialized.
+SQLProcedures and SQLProcedureColumns return empty result sets for SQLite.
+The separate ANSI-only build retains synchronous catalog calls.
+
+SQLTables now reports SQLite failures instead of returning an empty
+catalog. Cancellation and statement timeouts discard incomplete metadata.
+After HY008 or HYT00 the statement can be reused once the lock is released.

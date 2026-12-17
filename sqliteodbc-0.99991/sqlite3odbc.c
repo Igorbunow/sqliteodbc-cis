@@ -589,6 +589,11 @@ static int strcasecmp_(const char *a, const char *b)
 #endif
 typedef enum {
     CALL_EXECUTE, CALL_DIRECT, CALL_PREPARE, CALL_FETCH, CALL_SCROLL, CALL_MORE
+#ifdef WINTERFACE
+    , CALL_TABLE_PRIV, CALL_COLUMN_PRIV, CALL_PRIMARY_KEYS, CALL_SPECIAL,
+    CALL_FOREIGN_KEYS, CALL_PROCEDURES, CALL_PROC_COLUMNS, CALL_TABLES,
+    CALL_COLUMNS, CALL_TYPE_INFO, CALL_STATISTICS
+#endif
 } STMT_CALL;
 
 typedef struct {
@@ -597,8 +602,22 @@ typedef struct {
     SQLINTEGER length;
     SQLSMALLINT orient;
     SQLLEN offset;
+#ifdef WINTERFACE
+    char *names[6];
+    SQLINTEGER option;
+    SQLUSMALLINT scope, nullable;
+#endif
 } STMT_REQUEST;
 
+#ifdef WINTERFACE
+typedef struct {
+    SQLWCHAR *text;
+    SQLSMALLINT length;
+} CATALOG_NAME;
+
+static SQLRETURN catalog_api(SQLHSTMT, STMT_CALL, const CATALOG_NAME *, int,
+                             SQLINTEGER, SQLUSMALLINT, SQLUSMALLINT);
+#endif
 static SQLRETURN statement_api(SQLHSTMT, STMT_CALL, SQLPOINTER, SQLINTEGER,
                                SQLSMALLINT, SQLLEN);
 
@@ -10516,25 +10535,12 @@ SQLTablePrivilegesW(SQLHSTMT stmt,
 		    SQLWCHAR *schema, SQLSMALLINT schemaLen,
 		    SQLWCHAR *table, SQLSMALLINT tableLen)
 {
-    char *c = NULL, *s = NULL, *t = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, catalog, catalogLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvtableprivileges(stmt, (SQLCHAR *) c, SQL_NTS,
-			     (SQLCHAR *) s, SQL_NTS,
-			     (SQLCHAR *) t, SQL_NTS);
-done:
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { catalog, catalogLen },
+        { schema, schemaLen },
+        { table, tableLen }
+    };
+    return catalog_api(stmt, CALL_TABLE_PRIV, names, array_size(names), 0, 0, 0);
 }
 #endif
 #endif
@@ -10621,27 +10627,13 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
 		     SQLWCHAR *table, SQLSMALLINT tableLen,
 		     SQLWCHAR *column, SQLSMALLINT columnLen)
 {
-    char *c = NULL, *s = NULL, *t = NULL, *k = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, catalog, catalogLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, column, columnLen, &k);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvprivileges(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
-		     (SQLCHAR *) t, SQL_NTS, 1, (SQLCHAR *) k, SQL_NTS);
-done:
-    uc_free(k);
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { catalog, catalogLen },
+        { schema, schemaLen },
+        { table, tableLen },
+        { column, columnLen }
+    };
+    return catalog_api(stmt, CALL_COLUMN_PRIV, names, array_size(names), 0, 0, 0);
 }
 #endif
 #endif
@@ -11121,24 +11113,12 @@ SQLPrimaryKeysW(SQLHSTMT stmt,
 		SQLWCHAR *schema, SQLSMALLINT schemaLen,
 		SQLWCHAR *table, SQLSMALLINT tableLen)
 {
-    char *c = NULL, *s = NULL, *t = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, cat, catLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvprimarykeys(stmt, (SQLCHAR *) c, SQL_NTS,
-			 (SQLCHAR *) s, SQL_NTS, (SQLCHAR *) t, SQL_NTS);
-done:
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { cat, catLen },
+        { schema, schemaLen },
+        { table, tableLen }
+    };
+    return catalog_api(stmt, CALL_PRIMARY_KEYS, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -11680,25 +11660,12 @@ SQLSpecialColumnsW(SQLHSTMT stmt, SQLUSMALLINT id,
 		   SQLWCHAR *table, SQLSMALLINT tableLen,
 		   SQLUSMALLINT scope, SQLUSMALLINT nullable)
 {
-    char *c = NULL, *s = NULL, *t = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, cat, catLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvspecialcolumns(stmt, id, (SQLCHAR *) c, SQL_NTS,
-			    (SQLCHAR *) s, SQL_NTS, (SQLCHAR *) t, SQL_NTS,
-			    scope, nullable);
-done:
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { cat, catLen },
+        { schema, schemaLen },
+        { table, tableLen }
+    };
+    return catalog_api(stmt, CALL_SPECIAL, names, array_size(names), id, scope, nullable);
 }
 #endif
 
@@ -12585,36 +12552,15 @@ SQLForeignKeysW(SQLHSTMT stmt,
 		SQLWCHAR *FKschema, SQLSMALLINT FKschemaLen,
 		SQLWCHAR *FKtable, SQLSMALLINT FKtableLen)
 {
-    char *pc = NULL, *ps = NULL, *pt = NULL;
-    char *fc = NULL, *fs = NULL, *ft = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, PKcatalog, PKcatalogLen, &pc);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, PKschema, PKschemaLen, &ps);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, PKtable, PKtableLen, &pt);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, FKcatalog, FKcatalogLen, &fc);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, FKschema, FKschemaLen, &fs);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, FKtable, FKtableLen, &ft);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvforeignkeys(stmt, (SQLCHAR *) pc, SQL_NTS,
-			 (SQLCHAR *) ps, SQL_NTS, (SQLCHAR *) pt, SQL_NTS,
-			 (SQLCHAR *) fc, SQL_NTS, (SQLCHAR *) fs, SQL_NTS,
-			 (SQLCHAR *) ft, SQL_NTS);
-done:
-    uc_free(ft);
-    uc_free(fs);
-    uc_free(fc);
-    uc_free(pt);
-    uc_free(ps);
-    uc_free(pc);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { PKcatalog, PKcatalogLen },
+        { PKschema, PKschemaLen },
+        { PKtable, PKtableLen },
+        { FKcatalog, FKcatalogLen },
+        { FKschema, FKschemaLen },
+        { FKtable, FKtableLen }
+    };
+    return catalog_api(stmt, CALL_FOREIGN_KEYS, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -13072,19 +13018,12 @@ SQLProceduresW(SQLHSTMT stmt,
 	       SQLWCHAR *schema, SQLSMALLINT schemaLen,
 	       SQLWCHAR *proc, SQLSMALLINT procLen)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
-    ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
-		      procSpec3, array_size(procSpec3), NULL);
-    HSTMT_UNLOCK(stmt);
-    return ret;
-invalid:
-    HSTMT_UNLOCK(stmt);
-    return SQL_ERROR;
+    const CATALOG_NAME names[] = {
+        { catalog, catalogLen },
+        { schema, schemaLen },
+        { proc, procLen }
+    };
+    return catalog_api(stmt, CALL_PROCEDURES, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -13191,20 +13130,13 @@ SQLProcedureColumnsW(SQLHSTMT stmt,
 		     SQLWCHAR *proc, SQLSMALLINT procLen,
 		     SQLWCHAR *column, SQLSMALLINT columnLen)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    if (wide_name((STMT *)stmt, catalog, catalogLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, schema, schemaLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, proc, procLen, NULL) != SQL_SUCCESS) goto invalid;
-    if (wide_name((STMT *)stmt, column, columnLen, NULL) != SQL_SUCCESS) goto invalid;
-    ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
-		      procColSpec3, array_size(procColSpec3), NULL);
-    HSTMT_UNLOCK(stmt);
-    return ret;
-invalid:
-    HSTMT_UNLOCK(stmt);
-    return SQL_ERROR;
+    const CATALOG_NAME names[] = {
+        { catalog, catalogLen },
+        { schema, schemaLen },
+        { proc, procLen },
+        { column, columnLen }
+    };
+    return catalog_api(stmt, CALL_PROC_COLUMNS, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -20590,6 +20522,10 @@ query:
 	s->nrows = 0;
 	s->rows = NULL;
 	s->rowfree = NULL;
+        setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
+                errp ? errp : sqlite3_errmsg(d->sqlite), rc);
+        sqlite3_free(errp);
+        return SQL_ERROR;
     }
     if (errp) {
 	sqlite3_free(errp);
@@ -20703,27 +20639,13 @@ SQLTablesW(SQLHSTMT stmt,
 	   SQLWCHAR *table, SQLSMALLINT tableLen,
 	   SQLWCHAR *type, SQLSMALLINT typeLen)
 {
-    char *c = NULL, *s = NULL, *t = NULL, *y = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, cat, catLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, type, typeLen, &y);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvtables(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
-		    (SQLCHAR *) t, SQL_NTS, (SQLCHAR *) y, SQL_NTS);
-done:
-    uc_free(y);
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { cat, catLen },
+        { schema, schemaLen },
+        { table, tableLen },
+        { type, typeLen }
+    };
+    return catalog_api(stmt, CALL_TABLES, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -21287,28 +21209,13 @@ SQLColumnsW(SQLHSTMT stmt,
 	    SQLWCHAR *table, SQLSMALLINT tableLen,
 	    SQLWCHAR *col, SQLSMALLINT colLen)
 {
-    char *c = NULL, *s = NULL, *t = NULL, *k = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, cat, catLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, col, colLen, &k);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvcolumns(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
-		     (SQLCHAR *) t, SQL_NTS, (SQLCHAR *) k, SQL_NTS);
-done:
-    uc_free(k);
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
-
+    const CATALOG_NAME names[] = {
+        { cat, catLen },
+        { schema, schemaLen },
+        { table, tableLen },
+        { col, colLen }
+    };
+    return catalog_api(stmt, CALL_COLUMNS, names, array_size(names), 0, 0, 0);
 }
 #endif
 
@@ -21650,12 +21557,7 @@ SQLGetTypeInfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 SQLRETURN SQL_API
 SQLGetTypeInfoW(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = drvgettypeinfo(stmt, sqltype);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    return catalog_api(stmt, CALL_TYPE_INFO, NULL, 0, sqltype, 0, 0);
 }
 #endif
 
@@ -22094,24 +21996,12 @@ SQLStatisticsW(SQLHSTMT stmt, SQLWCHAR *cat, SQLSMALLINT catLen,
 	       SQLWCHAR *table, SQLSMALLINT tableLen,
 	       SQLUSMALLINT itype, SQLUSMALLINT resv)
 {
-    char *c = NULL, *s = NULL, *t = NULL;
-    SQLRETURN ret;
-
-    HSTMT_NO_PENDING_LOCK(stmt);
-    ret = wide_name((STMT *)stmt, cat, catLen, &c);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, schema, schemaLen, &s);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = wide_name((STMT *)stmt, table, tableLen, &t);
-    if (ret != SQL_SUCCESS) goto done;
-    ret = drvstatistics(stmt, (SQLCHAR *) c, SQL_NTS, (SQLCHAR *) s, SQL_NTS,
-			(SQLCHAR *) t, SQL_NTS, itype, resv);
-done:
-    uc_free(t);
-    uc_free(s);
-    uc_free(c);
-    HSTMT_UNLOCK(stmt);
-    return ret;
+    const CATALOG_NAME names[] = {
+        { cat, catLen },
+        { schema, schemaLen },
+        { table, tableLen }
+    };
+    return catalog_api(stmt, CALL_STATISTICS, names, array_size(names), itype, resv, 0);
 }
 #endif
 
@@ -24997,6 +24887,67 @@ SQLPrepareW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 }
 #endif
 
+#ifdef WINTERFACE
+static SQLRETURN
+catalog_query(STMT *s, const STMT_REQUEST *request)
+{
+    SQLCHAR *cat = (SQLCHAR *)request->names[0];
+    SQLCHAR *schema = (SQLCHAR *)request->names[1];
+    SQLCHAR *table = (SQLCHAR *)request->names[2];
+    SQLCHAR *filter = (SQLCHAR *)request->names[3];
+
+    switch (request->kind) {
+    case CALL_TABLES:
+        return drvtables(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS, filter, SQL_NTS);
+    case CALL_COLUMNS:
+        return drvcolumns(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS, filter, SQL_NTS);
+    case CALL_TABLE_PRIV:
+        return drvtableprivileges(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS);
+    case CALL_COLUMN_PRIV:
+        return drvprivileges(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS, 1, filter, SQL_NTS);
+    case CALL_PRIMARY_KEYS:
+        return drvprimarykeys(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS);
+    case CALL_FOREIGN_KEYS:
+        return drvforeignkeys(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS, filter, SQL_NTS,
+                              (SQLCHAR *)request->names[4], SQL_NTS,
+                              (SQLCHAR *)request->names[5], SQL_NTS);
+    case CALL_SPECIAL:
+        return drvspecialcolumns(s, request->option, cat, SQL_NTS, schema, SQL_NTS,
+                                 table, SQL_NTS, request->scope, request->nullable);
+    case CALL_STATISTICS:
+        return drvstatistics(s, cat, SQL_NTS, schema, SQL_NTS, table, SQL_NTS,
+                             request->option, request->scope);
+    case CALL_TYPE_INFO:
+        return drvgettypeinfo(s, (SQLSMALLINT)request->option);
+    case CALL_PROCEDURES:
+        return mkresultset(s, procSpec2, array_size(procSpec2), procSpec3, array_size(procSpec3), NULL);
+    case CALL_PROC_COLUMNS:
+        return mkresultset(s, procColSpec2, array_size(procColSpec2),
+                           procColSpec3, array_size(procColSpec3), NULL);
+    default:
+        return SQL_ERROR;
+    }
+}
+
+static SQLRETURN
+catalog_body(STMT *s, const STMT_REQUEST *request)
+{
+    SQLRETURN rc = catalog_query(s, request);
+
+    /* Interrupted metadata scans must not publish partial or empty results. */
+    if (operation_progress(s)) rc = SQL_ERROR;
+    if (rc == SQL_ERROR && s->isselect == -1) freeresult(s, -1);
+    return rc;
+}
+
+static void
+free_catalog_names(STMT_REQUEST *request)
+{
+    int i;
+    for (i = 0; i < 6; ++i) uc_free(request->names[i]);
+}
+#endif
+
 /* The caller serializes publication and polling under the DBC lock.
  * The worker owns the connection until joined. It never enters an API
  * lock, so polls and SQLCancel cannot wait behind SQLite. */
@@ -25021,6 +24972,10 @@ statement_body(STMT *s, const STMT_REQUEST *request)
         return prepare_wide(s, request->text, request->length, request->kind == CALL_DIRECT);
 #else
         return prepare_ansi(s, request->text, request->length, request->kind == CALL_DIRECT);
+#endif
+#ifdef WINTERFACE
+    default:
+        return catalog_body(s, request);
 #endif
     case CALL_EXECUTE:
         break;
@@ -25054,6 +25009,9 @@ async_worker(void *arg)
         rc = SQL_ERROR;
     } else rc = statement_body(s, &job->request);
     job->result = operation_end(s, rc);
+#ifdef WINTERFACE
+    free_catalog_names(&job->request);
+#endif
 #if !defined(_WIN32) && !defined(_WIN64)
     __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
 #endif
@@ -25134,6 +25092,46 @@ async_launch(DBC *d, STMT *s, const STMT_REQUEST *request)
     setstat(s, -1, "cannot start asynchronous worker", "HY001");
     return SQL_ERROR;
 }
+
+#ifdef WINTERFACE
+/* Snapshot all filters before returning SQL_STILL_EXECUTING. Polls only
+ * inspect the handle and operation, never the original argument buffers. */
+static SQLRETURN
+catalog_api(SQLHSTMT stmt, STMT_CALL kind, const CATALOG_NAME *names, int count,
+            SQLINTEGER option, SQLUSMALLINT scope, SQLUSMALLINT nullable)
+{
+    STMT_REQUEST request = {0};
+    STMT *s = (STMT *)stmt;
+    DBC *d;
+    SQLRETURN rc;
+    int i;
+
+    if (!s) return SQL_INVALID_HANDLE;
+    HSTMT_LOCK(stmt);
+    d = (DBC *)s->dbc;
+    if (d->job) {
+        rc = async_poll(d, s, kind);
+        HSTMT_UNLOCK(stmt);
+        return rc;
+    }
+    HSTMT_READY_LOCKED(stmt);
+    request.kind = kind;
+    request.option = option;
+    request.scope = scope;
+    request.nullable = nullable;
+    for (i = 0; i < count; ++i) {
+        rc = wide_name(s, names[i].text, names[i].length, &request.names[i]);
+        if (rc != SQL_SUCCESS) goto done;
+    }
+    operation_begin(s);
+    rc = s->async_enable ? async_launch(d, s, &request) : catalog_body(s, &request);
+    if (rc != SQL_STILL_EXECUTING) rc = operation_end(s, rc);
+done:
+    if (rc != SQL_STILL_EXECUTING) free_catalog_names(&request);
+    HSTMT_UNLOCK(stmt);
+    return rc;
+}
+#endif
 
 static SQLRETURN
 statement_api(SQLHSTMT stmt, STMT_CALL kind, SQLPOINTER query, SQLINTEGER length,
