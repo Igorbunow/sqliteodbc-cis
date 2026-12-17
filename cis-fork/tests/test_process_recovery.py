@@ -16,8 +16,10 @@ WRITER_EXIT = 73
 SIZE = 4194304
 
 
-def connection(api, env, name, journal, mode, stream=False, catalog=False):
+def connection(api, env, name, journal, mode, stream=False, catalog=False, readonly=False):
     text = f'DSN={name};JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
+    if readonly:
+        text += "ReadOnly=1;"
     if catalog:
         text += "CatalogMode=Main;"
     if stream:
@@ -1929,6 +1931,44 @@ def repeat_query(api, h, mode, query, launch, phase, note, label):
     note('Prepared query reused', label)
 
 
+def check_access_privileges(api, env, name, journal, mode, label, note, db):
+    privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
+    privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
+    rights = ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')
+    scratch = db.with_suffix(".scratch.db")
+    with closing(sqlite3.connect(scratch)) as seed:
+        seed.execute("CREATE TABLE Recovery(id INTEGER)")
+    path = str(scratch).replace("'", "''")
+    for readonly in (True, False):
+        with connection(api, env, name, journal, mode, catalog=True, readonly=readonly) as (h, _):
+            for sql in ("CREATE TEMP TABLE Recovery(id INTEGER)", f"ATTACH '{path}' AS scratch",
+                        "INSERT INTO temp.Recovery VALUES(1)"):
+                with api.handle(3, h) as st:
+                    api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            with api.handle(3, h) as st:
+                sql = "INSERT INTO scratch.Recovery VALUES(1)"
+                api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,) if readonly else (0,))
+            if readonly:
+                with api.handle(3, h) as st:
+                    sql = 'UPDATE main.Recovery SET v=v WHERE id=1'
+                    api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql, (-1,))
+            for alias in ('main', 'temp', 'scratch', '%'):
+                expected = ('SELECT',) if readonly and alias != "temp" else rights
+                for pattern in ('Recovery', 'Recov%'):
+                    detail = f'{label} readonly={readonly} {alias} {pattern}'
+                    with api.handle(3, h) as st:
+                        rc = privileges(st, textbuf(alias, mode), -3, textbuf('', mode), 0,
+                                        textbuf(pattern, mode), -3)
+                        api.ok(rc, 3, st, detail)
+                        for right in expected:
+                            api.ok(api.fetch(st), 3, st, detail)
+                            buf, size = C.create_string_buffer(64), L()
+                            api.ok(api.get(st, 6, 1, buf, len(buf), C.byref(size)), 3, st, detail)
+                            require(buf.value == right.encode('ascii'), f'{detail} expected={right} got={buf.value}')
+                        api.ok(api.fetch(st), 3, st, detail, (100,))
+                        note('Access privileges verified', label, f'{readonly}-{alias}', pattern)
+
+
 def scenario(folder, dll, journal, mode, phase, note, reader):
     import winreg as reg
     label = f"{reader}-{journal}-{mode}-{phase}"
@@ -1948,6 +1988,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             stream = reader == "stream"
             with connection(api, env, name, journal, mode, stream) as (h, _):
+                check_access_privileges(api, env, name, journal, mode, label, note, db)
                 check_bound_shape(api, h, mode, note, label, stream)
                 check_manual_conflicts(api, h, mode, note, label)
                 with connection(api, env, name, journal, mode, catalog=True) as (peer, _):
@@ -2044,6 +2085,7 @@ if __name__ == '__main__':
                   "Table types verified": set(),
                   "Table order verified": set(),
                   "Metadata order verified": set(),
+                  "Access privileges verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2058,11 +2100,11 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite METADATA ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite ACCESS PRIVILEGES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
-                if name in ("Table types verified", "Table order verified", "Metadata order verified"):
+                if name in ("Table types verified", "Table order verified", "Metadata order verified", "Access privileges verified"):
                     target = 672
                 if name == "Catalog enumeration verified":
                     target = 504
@@ -2091,7 +2133,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS METADATA ORDER 672')
+            note('PASS ACCESS PRIVILEGES 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

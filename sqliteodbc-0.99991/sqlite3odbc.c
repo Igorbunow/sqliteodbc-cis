@@ -9980,7 +9980,7 @@ drvtableprivileges(SQLHSTMT stmt,
     SQLRETURN ret;
     STMT *s;
     DBC *d;
-    int ncols, rc, npatt;
+    int ncols, rc, npatt, readonly;
     char *errp = NULL, *sql, *tname, *catalog;
     const char *qualifier;
 
@@ -10006,15 +10006,22 @@ drvtableprivileges(SQLHSTMT stmt,
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx && !qualifier) qualifier = "main";
 #endif
-    /* Preserve the legacy synthetic privileges with one table-name filter. */
+    /* Report synthetic rights for the selected database, including TEMP. */
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
+    readonly = sqlite3_db_readonly(d->sqlite, catalog ? catalog : "main") == 1;
+#else
+    readonly = d->main_ro && (!catalog || !strcasecmp(catalog, "main"));
+#endif
     sql = sqlite3_mprintf(
         "SELECT %Q AS TABLE_QUALIFIER, %Q AS TABLE_OWNER, tbl_name AS TABLE_NAME,"
         " '' AS GRANTOR, '' AS GRANTEE, p.privilege, NULL AS IS_GRANTABLE"
         " FROM %Q.sqlite_master CROSS JOIN (SELECT 'SELECT' AS privilege"
         " UNION ALL SELECT 'UPDATE' UNION ALL SELECT 'DELETE'"
         " UNION ALL SELECT 'INSERT' UNION ALL SELECT 'REFERENCES') p"
-        " WHERE type IN ('table','view') AND %s%Q%s ORDER BY tbl_name, p.privilege",
-        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+        " WHERE type IN ('table','view') AND %s%s%Q%s ORDER BY tbl_name, p.privilege",
+        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main",
+        readonly ? "p.privilege = 'SELECT' AND " : "",
+        npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
         tname, npatt ? " ESCAPE '\\'" : ")");
     xfree(catalog);
     xfree(tname);

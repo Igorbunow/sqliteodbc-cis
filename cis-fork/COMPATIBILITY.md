@@ -2307,3 +2307,14 @@ SQLColumns lists matching tables and views by name, preserving declaration
 order and original column ordinals within each object. SQLTablePrivileges
 retains table filters with a percent catalog. Ordinary percent listings
 still target main. Reported privileges remain synthetic.
+
+Windows x64 acceptance 20261217T140019Z (a8b6b6a) passed 42 recovery
+scenarios, 17010 metadata rows and 672 metadata order checks.
+
+### Alpha.198 — read-only table privileges
+
+SQLTablePrivileges reports only SELECT when sqlite3_db_readonly reports
+the selected database as read-only. Writable databases including TEMP
+retain the previous synthetic list. Builds without this SQLite API only
+check main. This describes database open mode, not per-user grants,
+view updatability or PRAGMA query_only. Enforcement is unchanged.
