@@ -591,7 +591,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
 
-    def verify(handle, phase, renamed, expected=original_rules):
+    def verify(handle, phase, renamed, expected=original_rules, targets=None):
         case = f'{label}/{phase}'
         parent = 'Parent renamed' if renamed else 'MetaParent'
         child = 'Child renamed' if renamed else 'MetaChild'
@@ -618,6 +618,8 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                     seen.add(key)
                     update, delete, timing = expected[key]
                     column, seq = (part, '2') if key == 'g' else ('id', '1')
+                    if targets is not None:
+                        column, seq = targets[key]
                     field = 'child part' if renamed and key == 'g' else key
                     require(fields[:7] == [parent, column, child, field, seq, update, delete],
                             f'{case} {side} {fields}')
@@ -667,6 +669,34 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         verify(observer, phase + '-observer', True, final)
     execute('DROP TABLE "Child renamed"')
     execute('DROP TABLE "Parent renamed"')
+
+    # Only the implicit reference should follow a reordered primary key.
+    execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, PRIMARY KEY(j,id)) WITHOUT ROWID')
+    execute('CREATE TABLE MetaChild(x INTEGER, y INTEGER, u INTEGER, v INTEGER, '
+            'FOREIGN KEY(x,y) REFERENCES MetaParent ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED, '
+            'FOREIGN KEY(u,v) REFERENCES MetaParent(id,j) ON DELETE SET NULL NOT DEFERRABLE)')
+    composite = {'x': ('0', '3', '5'), 'y': ('0', '3', '5'),
+                 'u': ('3', '2', '7'), 'v': ('3', '2', '7')}
+    before = {'x': ('j', '1'), 'y': ('id', '2'), 'u': ('id', '1'), 'v': ('j', '2')}
+    after = dict(before, x=('id', '1'), y=('j', '2'))
+    verify(h, 'order-original', False, composite, before)
+    for completion, phase in ((1, 'order-rollback'), (0, 'order-commit')):
+        api.ok(api.setattr(h, 102, P(0), 0), 2, h, phase)
+        try:
+            execute('DROP TABLE MetaParent')
+            execute('CREATE TABLE MetaParent(id INTEGER, j INTEGER, PRIMARY KEY(id,j)) WITHOUT ROWID')
+            verify(h, phase + '-pending', False, composite, after)
+            verify(observer, phase + '-isolated', False, composite, before)
+            api.ok(api.endtran(2, h, completion), 2, h, phase)
+        except Exception:
+            api.endtran(2, h, 1)
+            raise
+        api.ok(api.setattr(h, 102, P(1), 0), 2, h, phase)
+        targets = before if completion else after
+        verify(h, phase + '-writer', False, composite, targets)
+        verify(observer, phase + '-observer', False, composite, targets)
+    execute('DROP TABLE MetaChild')
+    execute('DROP TABLE MetaParent')
 
 
 def check_reference_actions(api, writer, peer, mode, note, label):
@@ -1212,16 +1242,16 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK REBUILD', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == 'FK rules verified':
-                    target = 12474
+                    target = 17010
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 12474')
+            note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK REBUILD 12474')
+            note('PASS FK ORDER 17010')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

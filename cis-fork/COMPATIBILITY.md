@@ -2055,3 +2055,8 @@ Windows x64 acceptance 20261217T045347Z (84ae6e0) passed all 42
 recovery cases and 7938 unique foreign key metadata checks. Both
 connections reported the expected names and timing before and after
 rename commit and rollback. Installed DLL and script hashes matched.
+
+Windows x64 acceptance 20261217T085426Z (84ae6e0, tests 9a307a0)
+passed 42 recovery cases and 12474 unique metadata checks, including
+4536 checks across same-name child replacement. Both connections
+reported the original keys after rollback and new rules after commit.
