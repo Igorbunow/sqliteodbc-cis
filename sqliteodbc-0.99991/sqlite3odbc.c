@@ -6449,6 +6449,7 @@ s3stmt_step(STMT *s)
 	setstat(s, -1, "stale statement", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+    s->s3stmt_noreset = 0;
     rc = sqlite3_step(s->s3stmt);
     if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
 	++s->s3stmt_rownum;

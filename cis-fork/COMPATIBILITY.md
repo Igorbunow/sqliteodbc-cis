@@ -1913,3 +1913,7 @@ shape at execute time. Streaming StepAPI can still expose the old shape
 until the first fetch. Legacy dynamic SQLite builds without the reprepare
 counter detect width changes only. Applications must adapt their own
 column bindings when the projection changes.
+
+StepAPI marks a stepped SQLite statement for reset on cursor close.
+Closing after the first row releases its read lock without requiring a
+second fetch. The recovery suite exercises this with an external writer.

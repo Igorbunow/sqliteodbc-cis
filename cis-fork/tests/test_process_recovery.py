@@ -16,8 +16,10 @@ WRITER_EXIT = 73
 SIZE = 4194304
 
 
-def connection(api, env, name, journal, mode):
+def connection(api, env, name, journal, mode, stream=False):
     text = f'DSN={name};JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
+    if stream:
+        text += "StepAPI=1;"
     return api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text)
 
 
@@ -148,13 +150,16 @@ def check_empty_shape(api, h, mode, note):
     note('Empty shape verified', mode)
 
 
-def check_star(api, st, mode, saved, label):
+def check_star(api, st, mode, saved, label, stream):
     dm = C.WinDLL('odbc32.dll')
     count = dm.SQLNumResultCols
     count.argtypes, count.restype = [P, C.POINTER(S)], S
     close = dm.SQLCloseCursor
     close.argtypes, close.restype = [P], S
+    # Streaming metadata becomes current on the first step.
     api.ok(api.execute(st), 3, st, 'Execute SELECT *')
+    if stream:
+        api.ok(api.fetch(st), 3, st, "Fetch streaming SELECT *")
     expected = [('id', b'1'), ('v', b'2' if saved else b'1'), ('payload', b'A\0B\xff')]
     if saved:
         expected.append(('stage', b'new'))
@@ -167,7 +172,8 @@ def check_star(api, st, mode, saved, label):
                3, st, 'Describe SELECT *')
         actual = buf.value if mode == 'W' else buf.value.decode('ascii')
         require(actual == name, f'{label}: column {col} named {actual}, expected {name}')
-    api.ok(api.fetch(st), 3, st, 'Fetch SELECT *')
+    if not stream:
+        api.ok(api.fetch(st), 3, st, 'Fetch SELECT *')
     for col, (name, expected_bytes) in enumerate(expected, 1):
         data, length = C.create_string_buffer(64), L()
         ctype = -2 if name == 'payload' else 1
@@ -210,17 +216,19 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
         api = ODBC()
         with api.handle(1) as env:
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
-            with connection(api, env, name, journal, mode) as (h, _):
-                check_empty_shape(api, h, mode, note)
+            stream = reader == "stream"
+            with connection(api, env, name, journal, mode, stream) as (h, _):
+                if not stream:
+                    check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
-                if reader == "idle":
+                if reader == "idle" or stream:
                     check_catalog(api, h, mode, False, note, label)
                     with api.handle(3, h) as star:
                         sql = "SELECT * FROM Recovery WHERE id=1"
                         api.ok(api.prepare[mode](star, textbuf(sql, mode), -3), 3, star, "Prepare SELECT *")
-                        check_star(api, star, mode, False, label)
+                        check_star(api, star, mode, False, label, stream)
                         repeat_query(api, h, mode, query, launch, phase, note, label)
-                        check_star(api, star, mode, phase != "pending", label)
+                        check_star(api, star, mode, phase != "pending", label, stream)
                         note("Star verified", label)
                 elif reader == 'snapshot':
                     api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Hold WAL snapshot')
@@ -273,7 +281,7 @@ def run(folder, note):
     for journal in ('DELETE', 'WAL'):
         for mode in 'AW':
             for phase in ("pending", "committed", "mixed"):
-                readers = ('reopen', 'idle', 'snapshot') if journal == 'WAL' else ('reopen', 'idle')
+                readers = ('reopen', 'idle', 'stream', 'snapshot') if journal == 'WAL' else ('reopen', 'idle', 'stream')
                 for reader in readers:
                     scenario(folder, dll, journal, mode, phase, note, reader)
 
