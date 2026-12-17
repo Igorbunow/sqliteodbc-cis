@@ -10505,6 +10505,8 @@ static COL pkeySpec3[] = {
     { "SYSTEM", "PRIMARYKEY", "PK_NAME", SCOL_VARCHAR, 50 }
 };
 
+static char *declared_pk_name(DBC *d, const char *table);
+
 /**
  * Internal retrieve information about indexed columns.
  * @param stmt statement handle
@@ -10550,7 +10552,8 @@ drvprimarykeys(SQLHSTMT stmt,
     strncpy(tname, (char *) table, size);
     tname[size] = '\0';
     unescpat(tname);
-    sql = sqlite3_mprintf("PRAGMA table_info(%Q)", tname);
+    sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
+                          "SELECT * FROM pragma_table_info(%Q)" : "PRAGMA table_info(%Q)", tname);
     if (!sql) {
 	return nomem(s);
     }
@@ -10607,6 +10610,7 @@ drvprimarykeys(SQLHSTMT stmt,
     memset(s->rows, 0, sizeof (char *) * size);
     s->rowfree = freerows;
     if (rowp) {
+	char *pkname = declared_pk_name(d, tname);
 	for (i = 1; i <= nrows; i++) {
 	    if (*rowp[i * ncols + pkc] != '0') {
 		/* SQLite pk is the one-based key ordinal, independent of cid. */
@@ -10624,8 +10628,10 @@ drvprimarykeys(SQLHSTMT stmt,
 		s->rows[offs + 2] = xstrdup(tname);
 		s->rows[offs + 3] = xstrdup(rowp[i * ncols + namec]);
 		s->rows[offs + 4] = xstrdup(rowp[i * ncols + pkc]);
+		if (pkname) s->rows[offs + 5] = xstrdup(pkname);
 	    }
 	}
+	xfree(pkname);
     }
     sqlite3_free_table(rowp);
     return SQL_SUCCESS;
@@ -11340,34 +11346,40 @@ fk_word_byte(unsigned char c)
  * in reverse declaration order, with consecutive rows for composite keys.
  * Scan the stored DDL once per child and reject inconsistent group counts. */
 static FKDecl *
-fk_declarations(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
+key_declarations(DBC *d, const char *table, char **rows, int nr, int nc, int seq,
+                 char **primary)
 {
     char **ddl = NULL, *sql, *p, *name = NULL;
     FKDecl *map = NULL;
     size_t bytes, text;
     int i;
     int rc, count = 0, cols = 0, depth = 0, row = nr, last = 0, active = 0;
-    int negated = 0, initially = 0, id = findcol(rows, nc, "id");
+    int negated = 0, initially = 0, id = rows ? findcol(rows, nc, "id") : -1;
 
-    if (id < 0 || nr < 1) return NULL;
+    if (!primary && (id < 0 || nr < 1)) return NULL;
     sql = sqlite3_mprintf("SELECT sql FROM sqlite_temp_master WHERE type='table' "
                           "AND name=%Q COLLATE NOCASE UNION ALL SELECT sql FROM "
                           "main.sqlite_master WHERE type='table' AND name=%Q "
-                          "COLLATE NOCASE LIMIT 1", child, child);
+                          "COLLATE NOCASE LIMIT 1", table, table);
     if (!sql) return NULL;
     rc = sqlite3_get_table(d->sqlite, sql, &ddl, &count, &cols, NULL);
     sqlite3_free(sql);
     if (rc != SQLITE_OK || count != 1 || cols != 1 || !ddl[1]) goto done;
-    /* Keep decoded names in the same allocation as the row map. */
-    text = strlen(ddl[1]) + 1;
-    if (text > INT_MAX || (size_t)nr + 1 > (INT_MAX - text) / sizeof(*map)) goto done;
-    bytes = ((size_t)nr + 1) * sizeof(*map);
-    map = xmalloc(bytes + text);
-    if (!map) goto done;
-    memset(map, 0, bytes);
-    for (i = 1; i <= nr; ++i) map[i].timing = SQL_NOT_DEFERRABLE;
-    sql = (char *)map + bytes;
-    p = ddl[1];
+    /* Primary-only lookups do not need the foreign key row map. */
+    if (primary) {
+        sql = p = ddl[1];
+    } else {
+        /* Keep decoded names in the same allocation as the row map. */
+        text = strlen(ddl[1]) + 1;
+        if (text > INT_MAX || (size_t)nr + 1 > (INT_MAX - text) / sizeof(*map)) goto done;
+        bytes = ((size_t)nr + 1) * sizeof(*map);
+        map = xmalloc(bytes + text);
+        if (!map) goto done;
+        memset(map, 0, bytes);
+        for (i = 1; i <= nr; ++i) map[i].timing = SQL_NOT_DEFERRABLE;
+        sql = (char *)map + bytes;
+        p = ddl[1];
+    }
     while (*(p = sql_skip_trivia(p))) {
         char *word = p, *end = sql_token_end(p);
         size_t len;
@@ -11400,7 +11412,9 @@ fk_declarations(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
             p = sql_skip_trivia(stop);
             /* A named CHECK, UNIQUE or NOT NULL on this same column
              * must not lend its name to a later unnamed REFERENCES. */
-            if ((strncasecmp(p, "foreign", 7) || fk_word_byte(p[7])) &&
+            if (primary) {
+                if (strncasecmp(p, "primary", 7) || fk_word_byte(p[7])) continue;
+            } else if ((strncasecmp(p, "foreign", 7) || fk_word_byte(p[7])) &&
                 (strncasecmp(p, "references", 10) || fk_word_byte(p[10]))) continue;
             if (quote) --stop;
             name = sql;
@@ -11409,8 +11423,13 @@ fk_declarations(DBC *d, const char *child, char **rows, int nr, int nc, int seq)
                 *sql++ = *start++;
             }
             *sql++ = 0;
+            if (primary) {
+                *primary = xstrdup(name);
+                goto done;
+            }
             continue;
         }
+        if (primary) continue;
         if (len == 10 && !strncasecmp(word, "references", len)) {
             if (!row) goto invalid;
             last = row;
@@ -11437,6 +11456,50 @@ invalid:
 done:
     sqlite3_free_table(ddl);
     return map;
+}
+
+static char *
+declared_pk_name(DBC *d, const char *table)
+{
+    char *name = NULL;
+    key_declarations(d, table, NULL, 0, 0, 0, &name);
+    return name;
+}
+
+/* An explicit reference may target a separate UNIQUE constraint.
+ * Match the entire column set, even when the reference reorders it. */
+static char *
+fk_pk_name(DBC *d, const char *table, char **rows, int nr, int nc,
+           int first, int seq, int target)
+{
+    char **info = NULL, *sql, *name;
+    int n = 0, cols = 0, i, j, end = first + 1, pk, col, matched = 0;
+
+    if (!table) return NULL;
+    name = declared_pk_name(d, table);
+    if (!name || !rows[first*nc+target]) return name;
+    while (end <= nr && strcmp(rows[end*nc+seq], "0")) ++end;
+    sql = sqlite3_mprintf("PRAGMA table_info(%Q)", table);
+    if (sql && sqlite3_get_table(d->sqlite, sql, &info, &n, &cols, NULL) == SQLITE_OK && n) {
+        pk = findcol(info, cols, "pk");
+        col = findcol(info, cols, "name");
+        if (pk >= 0 && col >= 0) {
+            for (i = 1; i <= n; ++i) {
+                if (!atoi(info[i*cols+pk])) continue;
+                for (j = first; j < end; ++j) {
+                    char *ref = rows[j*nc+target];
+                    if (ref && !strcasecmp(ref, info[i*cols+col])) break;
+                }
+                if (j == end) { matched = 0; break; }
+                ++matched;
+            }
+        }
+    }
+    sqlite3_free(sql);
+    sqlite3_free_table(info);
+    if (matched == end - first) return name;
+    xfree(name);
+    return NULL;
 }
 
 static char *
@@ -11511,6 +11574,7 @@ drvforeignkeys(SQLHSTMT stmt,
     int i, asize, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
     int onu, ond;
     FKDecl *decls;
+    char *pkname = NULL;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql, pname[512], fname[512];
 
@@ -11622,7 +11686,7 @@ nodata:
 	memset(s->rows, 0, sizeof (char *) * size);
 	s->rowfree = freerows;
 	offs = 0;
-	decls = fk_declarations(d, fname, rowp, nrows, ncols, seqc);
+	decls = key_declarations(d, fname, rowp, nrows, ncols, seqc, NULL);
 	for (i = 1; i <= nrows; i++) {
 	    int pos = 0, roffs = (offs + 1) * s->ncols;
 	    char *ptab = rowp[i * ncols + namec];
@@ -11682,7 +11746,11 @@ nodata:
 		}
 	    }
 	    s->rows[roffs + 11] = decls && decls[i].name ? xstrdup(decls[i].name) : NULL;
-	    s->rows[roffs + 12] = NULL;
+	    if (!pos) {
+	        xfree(pkname);
+	        pkname = fk_pk_name(d, ptab, rowp, nrows, ncols, i, seqc, toc);
+	    }
+	    s->rows[roffs + 12] = pkname ? xstrdup(pkname) : NULL;
 	    s->rows[roffs + 13] = fk_timing_value(decls, i);
 	    offs++;
 	}
@@ -11797,7 +11865,7 @@ nodata:
 		sqlite3_free_table(rowpp);
 		continue;
 	    }
-	    decls = fk_declarations(d, rowp[i], rowpp, nnrows, nncols, seqc);
+	    decls = key_declarations(d, rowp[i], rowpp, nnrows, nncols, seqc, NULL);
 	    for (k = 1; k <= nnrows; k++) {
 		int pos = 0, roffs = (offs + 1) * s->ncols;
 		char *ptab = unquote(rowpp[k * nncols + namec]);
@@ -11867,7 +11935,11 @@ nodata:
 		    }
 		}
 		s->rows[roffs + 11] = decls && decls[k].name ? xstrdup(decls[k].name) : NULL;
-		s->rows[roffs + 12] = NULL;
+		if (!pos) {
+		    xfree(pkname);
+		    pkname = fk_pk_name(d, ptab, rowpp, nnrows, nncols, k, seqc, toc);
+		}
+		s->rows[roffs + 12] = pkname ? xstrdup(pkname) : NULL;
 		s->rows[roffs + 13] = fk_timing_value(decls, k);
 		offs++;
 	    }
@@ -11876,6 +11948,7 @@ nodata:
 	}
 	sqlite3_free_table(rowp);
     }
+    xfree(pkname);
     return SQL_SUCCESS;
 }
 

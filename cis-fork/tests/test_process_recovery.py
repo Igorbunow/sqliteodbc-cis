@@ -591,7 +591,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
 
-    def catalog_rows(handle, pk, fk, names=None):
+    def catalog_rows(handle, pk, fk, names=None, pk_names=None):
         with api.handle(3, handle) as st:
             api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
                            -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
@@ -603,10 +603,13 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                     break
                 api.ok(rc, 3, st, 'Fetch FK metadata')
                 fields = []
-                for col in (3, 4, 7, 8, 9, 10, 11, 12, 14):
+                for col in (3, 4, 7, 8, 9, 10, 11, 12, 13, 14):
                     buf, size = C.create_string_buffer(64), L()
                     api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
                     fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
+                pk_name = fields.pop(8)
+                expected_pk = pk_names.get(fields[3]) if pk_names else None
+                require(pk_name == expected_pk, f"PK_NAME {pk}/{fk} {fields}: {pk_name!r} expected {expected_pk!r}")
                 name = fields.pop(7)
                 wanted_name = names.get(fields[3]) if names else None
                 require(name == wanted_name, f'FK_NAME {pk}/{fk} {fields}: {name!r} expected {wanted_name!r}')
@@ -744,6 +747,42 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         declarations.reverse()
     execute('DROP TABLE OtherParent')
     execute('DROP TABLE MetaParent')
+    primary = getattr(C.WinDLL('odbc32.dll'), 'SQLPrimaryKeys' + mode)
+    primary.argtypes, primary.restype = [P] + [P, S]*3, S
+    for kind, definition, key_columns, pk_name in (
+        ('inline', '(a INTEGER CONSTRAINT [pk a] PRIMARY KEY, b TEXT UNIQUE)', ['a'], 'pk a'),
+        ('composite', '(a INTEGER, b TEXT UNIQUE, CONSTRAINT "pk""pair" PRIMARY KEY(b,a)) WITHOUT ROWID',
+         ['b', 'a'], 'pk"pair'),
+        ('anonymous', '(a INTEGER CONSTRAINT nn NOT NULL PRIMARY KEY, b TEXT UNIQUE)', ['a'], None),
+    ):
+        execute('CREATE TABLE NamedParent' + definition)
+        columns = 'x,y' if len(key_columns) == 2 else 'x'
+        explicit = 'u,v' if len(key_columns) == 2 else 'u'
+        target = 'a,b' if len(key_columns) == 2 else 'a'
+        execute(f'CREATE TABLE NamedChild(u INTEGER, v TEXT, x INTEGER, y TEXT, z TEXT REFERENCES NamedParent(b), '
+                f'FOREIGN KEY({columns}) REFERENCES NamedParent, '
+                f'FOREIGN KEY({explicit}) REFERENCES NamedParent({target}))')
+        for source, handle in (('writer', h), ('observer', observer)):
+            case = f'{label}/{kind}/{source}'
+            with api.handle(3, handle) as st:
+                api.ok(primary(st, None, 0, None, 0, textbuf('NamedParent', mode), -3),
+                       3, st, 'SQLPrimaryKeys')
+                for seq, column in enumerate(key_columns, 1):
+                    api.ok(api.fetch(st), 3, st, case)
+                    for col, expected in ((4, column), (5, str(seq)), (6, pk_name)):
+                        buf, size = C.create_string_buffer(64), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, case)
+                        actual = buf.value.decode('ascii') if size.value >= 0 else None
+                        require(actual == expected, f'{case} PK col {col}: {actual!r} expected {expected!r}')
+                api.ok(api.fetch(st), 3, st, case, (100,))
+            for pk, fk in ((None, 'NamedChild'), ('NamedParent', None), ('NamedParent', 'NamedChild')):
+                fields = explicit.split(',') + columns.split(',')
+                rows = catalog_rows(handle, pk, fk, pk_names=dict.fromkeys(fields, pk_name))
+                require(sorted(r[3] for r in rows) == fields + ['z'], case)
+                note('Primary verified', case, pk, fk)
+        execute('DROP TABLE NamedChild')
+        execute('DROP TABLE NamedParent')
+
     check_fk_cycle(api, h, observer, mode, label, note, execute, catalog_rows)
 
 
@@ -1337,7 +1376,7 @@ if __name__ == '__main__':
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
                   'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set(),
-                  'Cycle verified': set(), 'Cycle data verified': set()}
+                  'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1347,7 +1386,7 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite PK NAMES', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
@@ -1359,10 +1398,12 @@ if __name__ == '__main__':
                     target = 672
                 if name == "Cycle data verified":
                     target = 168
+                if name == "Primary verified":
+                    target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK NAMES 672 + 168')
+            note('PASS PK NAMES 756')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

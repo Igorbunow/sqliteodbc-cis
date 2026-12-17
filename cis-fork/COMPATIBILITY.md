@@ -2082,3 +2082,16 @@ table constraints through parent, child and combined filters. All
 parts of a composite key share the same decoded name. Anonymous keys
 and unavailable declarations retain NULL. PK_NAME remains unchanged.
 The same declaration scan provides DEFERRABILITY and FK_NAME.
+
+Windows x64 acceptance 20261217T092443Z (29730f9) passed 42 recovery
+scenarios, 17010 metadata rows with FK_NAME checks, 840 repeated-key
+sets, 672 cycle lookups and 168 cycle data checks. Hashes matched.
+
+### Alpha.179 Declared primary key names
+
+SQLPrimaryKeys and SQLForeignKeys now expose explicitly declared primary
+key constraint names in PK_NAME. For explicit references the driver
+checks the full parent key column set, allowing reordered columns.
+A separate UNIQUE target, an unnamed primary key or missing declaration
+returns NULL. SQLPrimaryKeys uses table-valued table_info on SQLite
+3.16 and newer to refresh metadata across connections.
