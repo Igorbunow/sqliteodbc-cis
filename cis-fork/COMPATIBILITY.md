@@ -1956,3 +1956,8 @@ Windows x64 acceptance 20261217T035250Z (1c60a82, tests 6a40192)
 passed 42 recovery cases and 1260 checks. Prepared INSERT returned
 23000 for a duplicate key and succeeded on retry. Savepoint rollback
 restored both the original data and schema.
+
+Windows x64 session 20261217T035733Z (1c60a82) passed 42 recovery
+cases but logged no Range verified records. UPDATE and DELETE coverage
+remains unconfirmed. The combined test records its script hash and
+requires 336 distinct cases each with and without audit triggers.
