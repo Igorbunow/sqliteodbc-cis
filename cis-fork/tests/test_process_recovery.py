@@ -1116,6 +1116,36 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         if phase == 'second':
             execute('DROP TABLE main.ParentNS')
             execute("""DETACH "team's data" """)
+        expected_catalogs = ['main', 'other.db', 'temp']
+        if phase != 'second':
+            expected_catalogs.insert(2, "team's data")
+        for bound in (False, True):
+            for explicit in (False, True):
+                detail = f'{label} {phase} expected_catalogs bound={bound} explicit={explicit}'
+                with api.handle(3, writer) as st:
+                    length = 0 if explicit else -3
+                    rc = api.tables[mode](st, argument('%'), 1 if explicit else -3,
+                                          argument(''), length, argument(''), length, None, 0)
+                    api.ok(rc, 3, st, detail)
+                    fields = [(C.create_string_buffer(128), L()) for _ in range(5)]
+                    if bound:
+                        for col, (buf, size) in enumerate(fields, 1):
+                            api.ok(api.bind(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                    for name in expected_catalogs:
+                        for _, size in fields:
+                            size.value = -99
+                        api.ok(api.fetch(st), 3, st, detail)
+                        for col, (buf, size) in enumerate(fields, 1):
+                            if not bound:
+                                api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                            if col == 1:
+                                raw = name.encode(codec)
+                                require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                        f'{detail} expected={name} got={buf.raw[:24]!r}')
+                            else:
+                                require(size.value == -1, f'{detail} col={col} expected NULL got={size.value}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Catalog enumeration verified', label, phase, f'{bound}-{explicit}')
         first = "team's data"
         second = 'other.db'
         for alias, tag in ((first, None if phase == 'second' else 'first'),
@@ -1896,6 +1926,7 @@ if __name__ == '__main__':
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
                   "Catalog keys verified": set(), "Catalog listing verified": set(),
+                  "Catalog enumeration verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -1910,10 +1941,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CATALOG LISTING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite CATALOG ENUMERATION', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Catalog enumeration verified":
+                    target = 504
                 if name in ("Literal verified", "Catalog keys verified", "Catalog listing verified"):
                     target = 2016
                 if name in ("Pattern verified", "Schema FK verified", "Attached FK verified", "Explicit FK verified"):
@@ -1939,7 +1972,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CATALOG LISTING 2016')
+            note('PASS CATALOG ENUMERATION 504')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

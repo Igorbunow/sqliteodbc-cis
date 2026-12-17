@@ -19751,6 +19751,17 @@ drvtables(SQLHSTMT stmt,
 	return SQL_SUCCESS;
     }
     if (all_catalog_request(s, cat, catLen)) {
+        /* SQL_ALL_CATALOGS requires two empty strings, not NULL pointers. */
+        if (schema && (schemaLen == 0 || (schemaLen == SQL_NTS && !*schema)) &&
+            table && (tableLen == 0 || (tableLen == SQL_NTS && !*table))
+#if defined(_WIN32) || defined(_WIN64)
+            && d->xcelqrx
+#endif
+            ) {
+            sql = sqlite3_mprintf("SELECT name, NULL, NULL, NULL, NULL"
+                                  " FROM pragma_database_list ORDER BY name");
+            goto query;
+        }
 	table = NULL;
 	goto doit;
     }
@@ -19830,6 +19841,7 @@ doit:
         tname, npatt ? " ESCAPE '\\'" : ")");
     xfree(catalog);
     xfree(tname);
+query:
     if (!sql) {
 	return nomem(s);
     }

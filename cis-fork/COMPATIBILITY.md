@@ -2263,3 +2263,15 @@ alias when Windows main catalog reporting is enabled. Unknown and detached
 aliases return no rows. SQLColumns reads column details from the same
 schema as the table listing. Windows Standard mode ignores the catalog
 argument. The legacy percent request does not enumerate all attachments.
+
+Windows x64 acceptance 20261217T130709Z (76f0004) passed 42 recovery
+scenarios, 17010 metadata rows and 2016 catalog listing checks.
+
+### Alpha.194 — SQLTables catalog enumeration
+
+In pattern mode, a percent catalog and empty schema and table strings
+list connected database names in order with NULL in columns 2 through 5.
+On Windows this applies when main catalog reporting is active. Standard
+mode retains its previous behavior. The list reflects ATTACH and DETACH
+on the calling connection. Tests cover bound columns and SQLGetData,
+explicit lengths and SQL_NTS for both ANSI and Unicode calls.
