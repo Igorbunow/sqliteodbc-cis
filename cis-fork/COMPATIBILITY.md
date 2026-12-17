@@ -2195,3 +2195,14 @@ paired SQLForeignKeys lookups return the spelling stored in temp or main
 even when the filter or REFERENCES uses different ASCII case. Nonempty
 results require one additional schema query. Default pattern mode is
 unchanged. Tests also check the best-row column through SQLSpecialColumns.
+
+Windows x64 acceptance 20261217T110546Z (e1640f2) passed 42 recovery
+scenarios, 17010 metadata rows and 672 table spelling checks.
+
+### Alpha.188 — column spelling for paired SQLForeignKeys calls
+
+With SQL_ATTR_METADATA_ID enabled and both tables resolved in main or
+temp, SQLite 3.16+ uses one additional schema query to recover declared
+column spellings. Tests check both sides of composite references to
+PRIMARY KEY and UNIQUE constraints and the order indicated by KEY_SEQ.
+Default pattern mode is unchanged.

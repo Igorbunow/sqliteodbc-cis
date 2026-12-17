@@ -10341,6 +10341,45 @@ catalog_argument(STMT *s, SQLCHAR *table, SQLSMALLINT length, char **result)
     return SQL_SUCCESS;
 }
 
+/* Resolve explicit REFERENCES targets and child columns in the same
+ * schema. Match by name, since UNIQUE and primary key order can differ. */
+static SQLRETURN
+foreign_column_spelling(STMT *s, const char *schema, const char *child,
+                        const char *parent)
+{
+    DBC *d = (DBC *) s->dbc;
+    char *sql, **names = NULL, *error = NULL;
+    int count = 0, cols = 0, rc, i, row;
+    const char *info;
+
+    if (!child || !parent || d->version < verinfo(3,16,0)) return SQL_SUCCESS;
+    info = d->version >= verinfo(3,31,0) ? "pragma_table_xinfo" : "pragma_table_info";
+    sql = sqlite3_mprintf("SELECT 3,name FROM %s(%Q,%Q) UNION ALL "
+                          "SELECT 7,name FROM %s(%Q,%Q)",
+                          info, parent, schema, info, child, schema);
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s", "HY000", error ? error : "column lookup failed");
+        sqlite3_free(error);
+        sqlite3_free_table(names);
+        return SQL_ERROR;
+    }
+    for (i = 1; i <= count; ++i) {
+        int col = names[i * cols][0] == '3' ? 3 : 7;
+        const char *name = names[i * cols + 1];
+        size_t len = strlen(name);
+        for (row = 1; row <= s->nrows; ++row) {
+            char *value = s->rows[(size_t) row * s->ncols + col];
+            if (value && strlen(value) == len && !strcasecmp(value, name))
+                memcpy(value, name, len);
+        }
+    }
+    sqlite3_free_table(names);
+    return SQL_SUCCESS;
+}
+
 /* A catalog filter and a REFERENCES clause need not use the spelling
  * stored in SQLite. Resolve both names in the child table's schema. */
 static SQLRETURN
@@ -10353,10 +10392,10 @@ catalog_spelling(STMT *s, int foreign)
     if (!s->metadata_id || s->nrows <= 0) return SQL_SUCCESS;
     first = s->rows + s->ncols;
     sql = sqlite3_mprintf(
-        "SELECT t.name,p.name FROM sqlite_temp_master t LEFT JOIN sqlite_temp_master p "
+        "SELECT t.name,p.name,'temp' FROM sqlite_temp_master t LEFT JOIN sqlite_temp_master p "
         "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
         "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE "
-        "UNION ALL SELECT t.name,p.name FROM main.sqlite_master t LEFT JOIN main.sqlite_master p "
+        "UNION ALL SELECT t.name,p.name,'main' FROM main.sqlite_master t LEFT JOIN main.sqlite_master p "
         "ON p.type='table' AND p.name=%Q COLLATE NOCASE "
         "WHERE t.type='table' AND t.name=%Q COLLATE NOCASE LIMIT 1",
         foreign ? first[2] : NULL, first[foreign ? 6 : 2],
@@ -10371,7 +10410,7 @@ catalog_spelling(STMT *s, int foreign)
         freeresult(s, 0);
         return SQL_ERROR;
     }
-    if (count == 1 && cols == 2) {
+    if (count == 1 && cols == 3) {
         for (i = 0; i < (foreign ? 2 : 1); ++i) {
             const char *name = names[cols + i];
             int col = foreign && i == 0 ? 6 : 2;
@@ -10380,6 +10419,14 @@ catalog_spelling(STMT *s, int foreign)
                 char *value = s->rows[(size_t) row * s->ncols + col];
                 if (value && strlen(value) == strlen(name) && !strcasecmp(value, name))
                     memcpy(value, name, strlen(name));
+            }
+        }
+        if (foreign) {
+            SQLRETURN ret = foreign_column_spelling(s, names[5], names[3], names[4]);
+            if (ret != SQL_SUCCESS) {
+                sqlite3_free_table(names);
+                freeresult(s, 0);
+                return ret;
             }
         }
     }
