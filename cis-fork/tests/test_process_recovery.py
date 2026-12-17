@@ -566,6 +566,64 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_reference_actions(api, writer, peer, mode, note, label):
+    """Distinguish statement-time rejection from deferred commit failure."""
+    def execute(sql):
+        with api.handle(3, writer) as st:
+            api.exec(st, sql, mode)
+
+    api.value(writer, 'PRAGMA foreign_keys', b'1', mode=mode)
+    execute('CREATE TABLE ParentAction(id INTEGER PRIMARY KEY)')
+    execute('INSERT INTO ParentAction VALUES(0),(1)')
+    query = ("SELECT (SELECT group_concat(id) FROM (SELECT id FROM ParentAction ORDER BY id)) "
+             "|| '/' || group_concat(coalesce(p,'N')) FROM ChildAction")
+    original = b'0,1/1,1'
+    for action in ('RESTRICT', 'NO ACTION', 'SET NULL', 'SET DEFAULT'):
+        execute('CREATE TABLE ChildAction(p INTEGER DEFAULT 0 REFERENCES ParentAction '
+                f'ON UPDATE {action} ON DELETE {action} DEFERRABLE INITIALLY DEFERRED)')
+        execute('INSERT INTO ChildAction VALUES(1),(1)')
+        for operation, sql, parents in (
+            ('update', 'UPDATE ParentAction SET id=2 WHERE id=1', b'0,2/'),
+            ('delete', 'DELETE FROM ParentAction WHERE id=1', b'0/'),
+        ):
+            detail = f'{label} {operation} {action}'
+            api.ok(api.setattr(writer, 102, P(0), 0), 2, writer, detail)
+            with api.handle(3, writer) as st:
+                rc = api.direct[mode](st, textbuf(sql, mode), -3)
+                if action == 'RESTRICT':
+                    diag = api.diagnostics(3, st)
+                    require(rc == -1 and any(d[1] in (19, 1811, 787) for d in diag),
+                            f'{detail} rc={rc} {diag}')
+                else:
+                    api.ok(rc, 3, st, detail)
+            expected = original if action == 'RESTRICT' else parents + {
+                'NO ACTION': b'1,1', 'SET NULL': b'N,N', 'SET DEFAULT': b'0,0'}[action]
+            api.value(writer, query, expected, mode=mode)
+            api.value(peer, query, original, mode=mode)
+            if action == 'NO ACTION':
+                rc = api.endtran(2, writer, 0)
+                diag = api.diagnostics(2, writer)
+                require(rc == -1 and any(d[1] in (19, 787) for d in diag), f'{detail} rc={rc} {diag}')
+                api.value(writer, query, expected, mode=mode)
+                api.value(peer, query, original, mode=mode)
+                api.ok(api.endtran(2, writer, 1), 2, writer, detail)
+                expected = original
+            else:
+                api.ok(api.endtran(2, writer, 0), 2, writer, detail)
+            api.ok(api.setattr(writer, 102, P(1), 0), 2, writer, detail)
+            api.value(peer, query, expected, mode=mode)
+            if expected != original:
+                if operation == 'update':
+                    execute('UPDATE ParentAction SET id=1 WHERE id=2')
+                else:
+                    execute('INSERT INTO ParentAction VALUES(1)')
+                execute('UPDATE ChildAction SET p=1')
+            api.value(peer, query, original, mode=mode)
+            note('Reference verified', label, operation, action.replace(' ', '_'))
+        execute('DROP TABLE ChildAction')
+    execute('DROP TABLE ParentAction')
+
+
 def check_cascade(api, writer, peer, mode, note, label):
     """Recover a rejected commit without losing an earlier cascade."""
     def execute(sql):
@@ -962,6 +1020,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                     check_commit_reader(api, h, peer, journal, mode, note, label)
                     check_reader_upgrade(api, peer, h, journal, mode, note, label)
                     check_cascade(api, peer, h, mode, note, label)
+                    check_reference_actions(api, peer, h, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -1038,19 +1097,20 @@ if __name__ == '__main__':
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
-                  'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set()}
+                  'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
+                  'Reference verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CASCADE RECOVERY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite REFERENCE ACTIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
-            note('PASS CASCADE RECOVERY 10 x 336 + 2 x 168')
+            note('PASS REFERENCE ACTIONS 11 x 336 + 2 x 168')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
