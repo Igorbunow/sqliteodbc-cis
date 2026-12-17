@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repo=Igorbunow/sqliteodbc-cis
+source_branch=experimental/unicode-search
+workflow=build-win64.yml
+fail(){ echo "ERROR: $*" >&2; exit 1; }
+confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
+[[ $# -le 1 ]] || fail 'Usage: publ.sh [existing-release-tag]'
+cd "$(git rev-parse --show-toplevel)"
+git diff --quiet && git diff --cached --quiet || fail 'Uncommitted tracked changes'
+gh auth status
+git fetch origin --prune --tags
+if [[ $# == 1 ]]; then
+    tag=$1
+    target=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+else
+    target=$(git rev-parse "origin/$source_branch")
+    version=$(git show "$target:cis-fork/VERSION")
+    tag=v$version
+    if git show-ref --verify --quiet "refs/tags/$tag"; then
+        target=$(git rev-parse "refs/tags/$tag^{commit}")
+        echo "Existing version: resuming immutable tag $tag at $target"
+    fi
+fi
+version=${tag#v}
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || fail 'Invalid tag'
+[[ $(git show "$target:cis-fork/VERSION") == "$version" ]] || fail 'Version mismatch'
+echo "Release: $tag / $target"
+remote_tag=$(git ls-remote origin "refs/tags/$tag")
+if [[ -z $remote_tag ]]; then
+    [[ $# == 0 ]] || fail 'Resume requires a published tag'
+    git merge-base --is-ancestor origin/master "$target" || fail 'Not a fast-forward'
+    if git show-ref --verify --quiet "refs/heads/$source_branch"; then
+        git merge-base --is-ancestor "$source_branch" "$target" || fail 'Unpublished local commits'
+    fi
+    confirm 'Promote this commit and publish signed tag?'
+    if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+        git tag -s "$tag" "$target" -m "SQLite ODBC CIS $version"
+    fi
+    git tag -v "$tag"
+    git push --atomic origin "$target:refs/heads/master" "refs/tags/$tag:refs/tags/$tag"
+else
+    [[ ${remote_tag%%$'\t'*} == "$(git rev-parse "refs/tags/$tag")" ]] || fail 'Remote tag differs'
+    git tag -v "$tag"
+fi
+# Read all releases, including drafts. API errors must stop the script.
+release_state(){ gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | if .draft then \"draft\" else \"published\" end"; }
+state=$(release_state)
+if [[ -z $state ]]; then
+    runs(){ gh run list -R "$repo" --workflow "$workflow" --branch "$tag" --event workflow_dispatch --commit "$target" --limit 100 --json databaseId,status,conclusion --jq '.[] | [.databaseId,.status,(.conclusion // "")] | @tsv'; }
+    rows=$(runs)
+    if [[ -z $rows ]]; then
+        confirm 'Dispatch release build?'
+        gh workflow run "$workflow" -R "$repo" --ref "$tag" -f build_type=release -f sqlite_source=bundled
+        for ((i=0;i<60;i++)); do
+            sleep 5
+            rows=$(runs)
+            [[ -z $rows ]] || break
+        done
+        [[ -n $rows ]] || fail "Run not visible yet; resume with $tag (check Actions first)"
+    fi
+    # Prefer an already successful run over a failed duplicate.
+    id=$(awk '$3=="success" {print $1; exit}' <<< "$rows")
+    if [[ -z $id ]]; then
+        id=$(awk '$2!="completed" {print $1; exit}' <<< "$rows")
+        [[ -n $id ]] || fail 'Existing runs failed; inspect Actions before manually retrying'
+        gh run watch "$id" -R "$repo" --exit-status
+    fi
+    for ((i=0;i<24;i++)); do
+        state=$(release_state)
+        [[ -z $state ]] || break
+        sleep 5
+    done
+fi
+[[ $state == draft || $state == published ]] || fail 'No unique release found; inspect Actions'
+mkdir -p dist
+out=$(mktemp -d "$PWD/dist/release-${version}.XXXXXX")
+gh release download "$tag" -R "$repo" --dir "$out"
+(cd "$out" && sha256sum -c SHA256SUMS)
+for name in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe" build-info.txt; do
+    [[ -f "$out/$name" ]] || fail "Missing $name"
+    grep -Eq "^[[:xdigit:]]{64} [ *]${name//./\\.}$" "$out/SHA256SUMS" || fail "Missing checksum for $name"
+done
+for entry in "package=$version" "commit=$target" mode=release sqlite_source=bundled; do
+    grep -Fxq "$entry" "$out/build-info.txt" || fail "Provenance mismatch: $entry"
+done
+cat "$out/build-info.txt"
+echo "Verified artifacts: $out"
+if [[ $state == draft ]]; then
+    confirm 'Have these exact binaries passed acceptance? Publish release now?'
+    if [[ $version == *-* ]]; then
+        gh release edit "$tag" -R "$repo" --draft=false --prerelease --latest=false
+    else
+        gh release edit "$tag" -R "$repo" --draft=false --prerelease=false --latest
+    fi
+fi
+[[ $(release_state) == published ]] || fail 'Release not published'
+gh release view "$tag" -R "$repo" --json tagName,isDraft,isPrerelease,url
+echo "Release complete: $tag"
