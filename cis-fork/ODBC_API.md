@@ -338,3 +338,10 @@ directly and through the manager for DDL, DML, CTEs, prepared batches,
 constraint failure and reuse. Leading comments no longer make a successful
 CREATE TABLE return SQL_NO_DATA. The native diagnostic harness now builds
 the driver with SQLite and unixODBC development headers in ANSI and wide modes.
+
+### Alpha.239 Windows acceptance and alpha.240 numeric reads
+
+Windows x64 52215af passed ATTRIBUTES directly and through the manager.
+SQL_DIAG_RETURNCODE agreed with the API after recovery from a constraint
+error. Alpha.240 checks 38-digit magnitudes, negative scales, exponent
+limits, ARD overrides, rebinding, two-row arrays and buffer guards.

@@ -217,6 +217,7 @@ typedef struct {
     SQLLEN *indp;       /**< NULL indicator, may alias lenp */
     SQLPOINTER valp;	/**< Value buffer */
     int index;		/**< Index of column in result */
+    SQLSMALLINT precision, scale; /* SQL_C_NUMERIC binding */
     int offs;		/**< Byte offset for SQLGetData() */
 } BINDCOL;
 

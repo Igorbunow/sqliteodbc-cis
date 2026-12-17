@@ -76,6 +76,80 @@ def exercise(lib, driver, version, log):
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
 
+    def exact_numbers():
+        bind = fn('SQLBindCol', P, U, S, P, L, P)
+        attribute = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        setting = fn('SQLSetStmtAttrW', P, I, P, I)
+        field = fn('SQLSetDescFieldW', P, S, S, P, I)
+        db, st, ard = P(), P(), P()
+        out, length = (C.c_ubyte * 40)(), (L * 2)()
+
+        def packed(value, precision=38, scale=0):
+            return bytes([precision, scale & 255, int(value >= 0)]) + abs(value).to_bytes(16, 'little')
+
+        def read(expr, expected, state=None, target=2):
+            ok(execute, st, wide('SELECT ' + expr), -3)
+            ok(fetch, st)
+            C.memset(out, 165, 40)
+            rc = data(st, 1, target, C.byref(out, 1), 19, length)
+            wanted = 1 if state == '01S07' else -1 if state else 0
+            require(rc == wanted, f'{expr} numeric rc={rc}, expected {wanted}')
+            if state:
+                diagnostic(3, st, state)
+            if expected is not None:
+                require(length[0] == 19 and bytes(out[1:20]) == expected,
+                        f'{expr} got {bytes(out[1:20]).hex()} length {length[0]}')
+            elif not state:
+                require(length[0] == -1, 'NULL indicator')
+            else:
+                require(bytes(out) == bytes([165])*40, 'Error modified buffer')
+            require(out[0] == out[20] == 165, 'Numeric buffer guard')
+            ok(free_st, st, 0)
+
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            ok(alloc_st, db, C.byref(st))
+            read("'" + '9'*38 + "'", packed(10**38-1))
+            read("'-9007199254740993.99'", packed(-9007199254740993), '01S07')
+            read('NULL', None)
+            read("'1e38'", None, '22003')
+            read("'1e9999999999'", None, '22003')
+            read("'1e-9999999999'", packed(0), '01S07')
+            read("'1.2.3'", None, '22018')
+            read("'-0.000'", packed(0))
+            ok(attribute, st, 10010, C.byref(ard), C.sizeof(P), None)
+            ok(field, ard, 1, 2, 2, 0)
+            ok(field, ard, 1, 1005, 5, 0)
+            ok(field, ard, 1, 1006, 2, 0)
+            read("'-1.234e1'", packed(-1234, 5, 2), target=-99)
+            read("'1234'", None, '22003', -99)
+            read("'1234'", packed(1234))
+            ok(field, ard, 1, 1006, -2, 0)
+            read("'12345'", packed(123, 5, -2), '01S07', -99)
+            ok(setting, st, 27, 2, 0)
+            ok(bind, st, 1, 2, C.byref(out, 1), 19, length)
+            ok(field, ard, 1, 1005, 6, 0)
+            ok(field, ard, 1, 1006, 3, 0)
+            ok(execute, st, wide("SELECT '0.001' UNION ALL SELECT '-123.456'"), -3)
+            C.memset(out, 165, 40)
+            require(fetch(st) == 0, 'Numeric rowset')
+            require(list(length) == [19, 19] and bytes(out) ==
+                    b'\xa5' + packed(1, 6, 3) + packed(-123456, 6, 3) + b'\xa5',
+                    f'Numeric array {list(length)} {bytes(out).hex()}')
+            ok(free_st, st, 0)
+            ok(setting, st, 27, 1, 0)
+            ok(bind, st, 1, 2, C.byref(out, 1), 0, length)
+            ok(execute, st, wide("SELECT '42'"), -3)
+            require(fetch(st) == 0 and bytes(out[1:20]) == packed(42),
+                    "Rebinding must reset numeric precision and scale")
+            log('PASS exact numeric', route)
+        finally:
+            if st.value:
+                free_st(st, 1)
+            disconnect(db)
+            free_db(db)
+
     def dynamic_headers():
         db, st = P(), P()
         ok(alloc_db, env, C.byref(db))
@@ -1287,6 +1361,7 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 1)
 
         if version == 3:
+            exact_numbers()
             dynamic_headers()
             batches()
             asynchronous()

@@ -32,6 +32,9 @@ typedef DATE_STRUCT SQL_DATE_STRUCT;
 typedef TIME_STRUCT SQL_TIME_STRUCT;
 typedef TIMESTAMP_STRUCT SQL_TIMESTAMP_STRUCT;
 #define SQL_C_DEFAULT 99
+#define SQL_PARAM_INPUT 1
+#define SQL_PARAM_INPUT_OUTPUT 2
+#define SQL_PARAM_OUTPUT 4
 #define SQL_CHAR 1
 #define SQL_VARCHAR 12
 #define SQL_LONGVARCHAR -1
@@ -40,6 +43,8 @@ typedef TIMESTAMP_STRUCT SQL_TIMESTAMP_STRUCT;
 #define SQL_WLONGVARCHAR -10
 #define SQL_DECIMAL 3
 #define SQL_NUMERIC 2
+#define SQL_C_NUMERIC SQL_NUMERIC
+typedef struct { unsigned char precision; signed char scale; unsigned char sign, val[16]; } SQL_NUMERIC_STRUCT;
 #define SQL_INTEGER 4
 #define SQL_TINYINT -6
 #define SQL_SMALLINT 5
@@ -94,9 +99,9 @@ typedef TIMESTAMP_STRUCT SQL_TIMESTAMP_STRUCT;
 #define xfree free
 #define max(a,b) ((a)>(b)?(a):(b))
 typedef struct {int type,nosign;} COL;
-typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs;} BINDCOL;
+typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale;} BINDCOL;
 typedef struct {
-    int type,stype,coldef,scale,max,inc,offs,len,bound,need;
+    int type,stype,coldef,scale,max,offs,len,bound,need;
     SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;
 } BINDPARM;
@@ -131,6 +136,9 @@ int main(void) {
     s.ov3=&ov3;
     s.bindcols=bindings; s.nbindcols=4;
     SQLBIGINT v[2]={0}; SQLLEN n[2]={7,11};
+    SQL_NUMERIC_STRUCT exact;
+    assert(drvbindcol(&s,1,SQL_C_NUMERIC,&exact,0,n)==SQL_SUCCESS);
+    assert(bindings[0].max==19 && bindings[0].precision==38 && bindings[0].scale==0);
     assert(drvbindcol(&s,1,SQL_C_DEFAULT,v,0,n)==SQL_SUCCESS);
     assert(n[0]==7 && n[1]==11);
     s.bkmrk=SQL_UB_ON;
@@ -161,11 +169,11 @@ int main(void) {
     assert(drvbindcol(&s,1,SQL_C_DEFAULT,NULL,0,NULL)==SQL_SUCCESS);
     assert(bindings[0].type==SQL_UNKNOWN_TYPE);
     assert(drvbindparam(&s,1,1,SQL_C_DEFAULT,SQL_BIGINT,19,0,v,0,n)==SQL_SUCCESS);
-    assert(s.bindparms[0].type==SQL_C_SBIGINT && s.bindparms[0].inc==8);
+    assert(s.bindparms[0].type==SQL_C_SBIGINT && s.bindparms[0].max==8);
     assert(drvbindparam(&s,2,1,SQL_C_DEFAULT,SQL_FLOAT,15,0,v,0,n)==SQL_SUCCESS);
-    assert(s.bindparms[1].type==SQL_C_DOUBLE && s.bindparms[1].inc==8);
+    assert(s.bindparms[1].type==SQL_C_DOUBLE && s.bindparms[1].max==8);
     assert(drvbindparam(&s,3,1,SQL_C_DEFAULT,SQL_VARCHAR,8,0,v,16,n)==SQL_SUCCESS);
-    assert(s.bindparms[2].type==SQL_C_CHAR && s.bindparms[2].inc==16);
+    assert(s.bindparms[2].type==SQL_C_CHAR && s.bindparms[2].max==16);
 #ifdef WINTERFACE
     assert(cis_result_ctype(&s,3,SQL_C_DEFAULT)==SQL_C_WCHAR);
     assert(cis_default_transfer_size(SQL_WVARCHAR,0,0,64)==128);
@@ -177,7 +185,7 @@ int main(void) {
     assert(cis_result_ctype(&s,3,SQL_C_DEFAULT)==SQL_C_CHAR);
     assert(cis_result_ctype(&s,3,SQL_C_WCHAR)==SQL_C_WCHAR);
     assert(drvbindparam(&s,4,1,SQL_C_DEFAULT,SQL_WVARCHAR,8,0,v,16,n)==SQL_SUCCESS);
-    assert(s.bindparms[3].type==SQL_C_WCHAR && s.bindparms[3].inc==16);
+    assert(s.bindparms[3].type==SQL_C_WCHAR && s.bindparms[3].max==16);
 #endif
     free(s.bindparms);
     puts("PASS: default C-type mapping, deferred result bindings, parameter stride and metadata length");

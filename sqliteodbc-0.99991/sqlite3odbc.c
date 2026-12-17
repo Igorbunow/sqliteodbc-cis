@@ -9344,6 +9344,7 @@ desc_read(CISDESC *d, int i)
         BINDCOL *b = s->bindcols + i;
         r.pending_datetime = 0;
         r.type = b->type;
+        if (b->type == SQL_C_NUMERIC) { r.prec = b->precision; r.scale = b->scale; }
         r.data = b->valp;
         r.bytes = b->max;
         r.ind = b->indp;
@@ -9445,6 +9446,8 @@ desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
         } else {
             rc = drvbindcol(&tmp, i+1, r->type, r->data, r->bytes, NULL);
             if (rc == SQL_SUCCESS) {
+                tmp.bindcols[i].precision = r->prec;
+                tmp.bindcols[i].scale = r->scale;
                 tmp.bindcols[i].lenp = r->octets;
                 tmp.bindcols[i].indp = r->ind;
             }
@@ -9817,11 +9820,13 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             if (desc_datetime((SQLSMALLINT)num))
                 return desc_error(d,"HY021","use concise type for datetime");
             r.type = num;
+            if (r.type == SQL_C_NUMERIC) { r.prec = 38; r.scale = 0; }
             r.data = NULL;
             r.pending_datetime = num == SQL_DATETIME;
             break;
         case SQL_DESC_CONCISE_TYPE:
             r.type = num;
+            if (r.type == SQL_C_NUMERIC) { r.prec = 38; r.scale = 0; }
             r.data = NULL;
             r.pending_datetime = 0;
             if (desc_datetime(r.type))
@@ -19674,7 +19679,8 @@ floating_result(STMT *s, const char *src, const char *end, int type,
 /* For integer targets, accumulate decimal digits only after locating the shifted decimal point.
  * A double cannot distinguish adjacent integers near the 64-bit limits. */
 static SQLRETURN
-numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp, int parameter)
+convert_number(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp, int parameter,
+               int precision, int scale)
 {
     const char *p = src, *digits, *end;
     int negative, dot = 0, seen = 0, fraction = 0, uns;
@@ -19709,6 +19715,47 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
     if (type == SQL_C_FLOAT || type == SQL_C_DOUBLE)
         return floating_result(s, src, end, type, val, lenp);
 
+    if (type == SQL_C_NUMERIC) {
+        SQL_NUMERIC_STRUCT out = {0};
+        int significant = 0;
+
+        if (precision < 1 || precision > 38 || scale < -128 || scale > 127) {
+            setstat(s, -1, "invalid numeric precision or scale", "HY104");
+            return SQL_ERROR;
+        }
+        /* Shift the point before accumulating the unsigned little-endian
+         * magnitude. At most 38 multiplies, even for extreme exponents. */
+        places += scale;
+        p = digits;
+        while (p < end || (significant && places > seen)) {
+            int i, carry = 0;
+            if (p < end) {
+                if (*p == '.') { ++p; continue; }
+                carry = *p++ - '0';
+            }
+            if (seen++ >= places) {
+                if (carry) fraction = 1;
+                continue;
+            }
+            if (!significant && !carry) continue;
+            if (++significant > precision) goto overflow;
+            for (i = 0; i < SQL_MAX_NUMERIC_LEN; ++i) {
+                carry += 10 * out.val[i];
+                out.val[i] = (SQLCHAR)(carry & 255);
+                carry >>= 8;
+            }
+        }
+        out.precision = (SQLCHAR)precision;
+        out.scale = (SQLSCHAR)scale;
+        out.sign = !(negative && significant);
+        memcpy(val, &out, sizeof(out));
+        *lenp = sizeof(out);
+        if (fraction) {
+            setstat(s, -1, "fractional truncation", "01S07");
+            return SQL_SUCCESS_WITH_INFO;
+        }
+        return SQL_SUCCESS;
+    }
     uns = type == SQL_C_UTINYINT || type == SQL_C_USHORT || type == SQL_C_ULONG;
 #ifdef SQL_BIGINT
     if (type == SQL_C_UBIGINT) uns = 1;
@@ -19763,9 +19810,15 @@ overflow:
 #ifdef SQL_BIT
     if (type == SQL_C_BIT) parameter = 0;
 #endif
-    setstat(s, -1, "integer out of range", parameter ? "22001" : "22003");
+    setstat(s, -1, type == SQL_C_NUMERIC ? "numeric out of range" : "integer out of range", parameter ? "22001" : "22003");
     return SQL_ERROR;
 }
+static SQLRETURN
+numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN *lenp, int parameter)
+{
+    return convert_number(s, src, bytes, type, val, lenp, parameter, 38, 0);
+}
+
 
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
@@ -19784,10 +19837,11 @@ static SQLRETURN
 getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	   SQLPOINTER val, SQLINTEGER len, SQLLEN *lenp, int partial)
 {
-    char **data, valdummy[16];
+    char **data, valdummy[sizeof(SQL_NUMERIC_STRUCT)];
     SQLLEN dummy = 0;
     SQLLEN *output = lenp;
     int valnull = 0;
+    int precision = 38, scale = 0;
     int type = otype;
     SQLRETURN sret = SQL_NO_DATA;
 
@@ -19807,6 +19861,21 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
     if (s->rowp < 0 || s->rowp >= s->nrows) {
 	*lenp = SQL_NULL_DATA;
 	goto done;
+    }
+    if (!partial && type == SQL_C_NUMERIC) {
+        precision = s->bindcols[col].precision;
+        scale = s->bindcols[col].scale;
+    } else if (type == SQL_ARD_TYPE) {
+        CISDESC *ard = s->active[0];
+        CISREC r;
+        if (!ard || col >= desc_count(ard)) {
+            setstat(s, -1, "missing application row descriptor record", "07009");
+            return SQL_ERROR;
+        }
+        r = desc_read(ard, col);
+        type = r.type;
+        precision = r.prec;
+        scale = r.scale;
     }
     type = cis_result_ctype(s, col, type);
     if (type == SQL_UNKNOWN_TYPE) {
@@ -19831,6 +19900,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
     if (*data == NULL) {
 	*lenp = SQL_NULL_DATA;
 	switch (type) {
+        case SQL_C_NUMERIC: break;
 #ifdef SQL_C_GUID
         case SQL_C_GUID:
             break;
@@ -19914,6 +19984,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 #ifdef SQL_BIT
         case SQL_C_BIT:
 #endif
+        case SQL_C_NUMERIC:
         case SQL_C_FLOAT:
         case SQL_C_DOUBLE:
         case SQL_C_UTINYINT:
@@ -19929,8 +20000,8 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         case SQL_C_UBIGINT:
         case SQL_C_SBIGINT:
 #endif
-            sret = numeric_result(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
-                                  type, val, lenp, 0);
+            sret = convert_number(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
+                                  type, val, lenp, 0, precision, scale);
             if (sret == SQL_ERROR) return sret;
             goto done;
 	case SQL_C_BINARY: {
@@ -20355,6 +20426,9 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     case SQL_C_SSHORT:
 	sz = sizeof (SQLSMALLINT);
 	break;
+    case SQL_C_NUMERIC:
+        sz = sizeof(SQL_NUMERIC_STRUCT);
+        break;
     case SQL_C_FLOAT:
 	sz = cis_ctype_size(type);
 	break;
@@ -20430,6 +20504,8 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	    return SQL_ERROR;
 	}
 	s->bindcols[col].type = type;
+        s->bindcols[col].precision = type == SQL_C_NUMERIC ? 38 : 0;
+        s->bindcols[col].scale = 0;
 	s->bindcols[col].max = (sz == 0) ? max : sz;
 	s->bindcols[col].indp = s->bindcols[col].lenp = lenp;
 	s->bindcols[col].valp = val;

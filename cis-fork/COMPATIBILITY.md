@@ -2779,3 +2779,18 @@ REPLACE to INSERT. Unrecognized commands such as PRAGMA return an empty
 name and SQL_DIAG_UNKNOWN_STATEMENT. Reading diagnostics preserves the header.
 The Driver Manager supplies SQL_DIAG_RETURNCODE as described in
 [SQLGetDiagField](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17).
+
+### Exact numeric result conversion (alpha.240)
+
+SQLGetData with SQL_C_NUMERIC reads a 19-byte SQL_NUMERIC_STRUCT with
+precision 38 and scale 0. SQLBindCol resets these defaults. To override
+them, set SQL_DESC_PRECISION (1 through 38) and SQL_DESC_SCALE (-128
+through 127) on the application row descriptor after binding. Use
+SQL_ARD_TYPE with SQLGetData to request the descriptor settings.
+
+Conversion accepts decimal text with an optional signed exponent. It
+truncates toward zero (01S07 for discarded nonzero digits), reports 22003
+on magnitude overflow and 22018 for malformed text. The conversion cannot
+restore digits already lost to SQLite REAL storage. Use TEXT for exact
+decimal strings beyond SQLite integer precision. SQL_C_DEFAULT is unchanged.
+This release covers reading results only, including bound arrays.
