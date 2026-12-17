@@ -2666,3 +2666,17 @@ Explicitly close the statement after an error before reusing it.
 Deferred input in a multi-set batch returns HYC00 before execution.
 Single statements retain their existing combined-result behavior and
 SQLGetInfo array flags. Single-set batches retain deferred input support.
+
+## Alpha.232 Deferred inputs in explicit batch arrays
+
+MultiStatements=1 now accepts SQL_DATA_AT_EXEC and SQL_LEN_DATA_AT_EXEC
+in multiple parameter sets. Bind and execute as for a single set. Send
+data in the order requested by SQLParamData. The returned token identifies
+the parameter and SQL_ATTR_PARAMS_PROCESSED_PTR identifies the one-based
+set. Ignored sets and immediate values do not request tokens.
+
+Immediate data and indicators are copied at launch. Deferred inputs are
+collected across all active sets before the first command executes. Memory
+usage includes the converted values of the entire array. Cancellation or
+a transfer failure before completion leaves the batch unexecuted. After
+the final SQLParamData succeeds, drain results with SQLMoreResults.

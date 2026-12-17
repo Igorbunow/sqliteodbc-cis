@@ -8719,6 +8719,10 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
         for (i = 0; i < s->nparams; ++i) {
             if (s->bindparms[i].need > 0) {
                 *pind = s->bindparms[i].param0;
+                if (s->batch_pending_count && setupparbuf(s, s->bindparms + i) == SQL_ERROR) {
+                    ret = abort_parameter_transfer(s, i);
+                    break;
+                }
                 s->pdcount = i;
                 break;
             }
@@ -24291,7 +24295,7 @@ convert_inputs(STMT *s, int phase)
     if (s->nparams) {
 	for (i = 0; i < s->nparams; i++) {
             if ((phase == 1 && s->bindparms[i].need) ||
-                (phase == 2 && !s->batch_values[i].need)) continue;
+                (phase == 2 && !s->batch_values[s->paramset_count * s->batch_total + i].need)) continue;
 	    ret = setupparam(s, (char *) s->query, i);
             if (ret == SQL_ERROR) parameter_location(s, i);
 	    if (ret != SQL_SUCCESS) {
@@ -24301,7 +24305,7 @@ convert_inputs(STMT *s, int phase)
         for (i = 0; i < s->nparams; ++i) {
             BINDPARM *p = &s->bindparms[i];
             if ((phase == 1 && p->need) ||
-                (phase == 2 && !s->batch_values[i].need)) continue;
+                (phase == 2 && !s->batch_values[s->paramset_count * s->batch_total + i].need)) continue;
             if (p->s3type != SQLITE_TEXT || !binary_target(p)) continue;
             if (p->type != SQL_C_CHAR
 #ifdef WCHARSUPPORT
@@ -24317,6 +24321,31 @@ convert_inputs(STMT *s, int phase)
     }
     return SQL_SUCCESS;
 }
+/* Use the frozen indicators, never the application's live arrays. */
+static int
+next_batch_transfer(STMT *s, int start)
+{
+    int row, i;
+    for (row = start; row < s->batch_sets; ++row) {
+        BINDPARM *slots = s->batch_values + row * s->batch_total;
+        int pending = 0;
+        for (i = 0; i < s->batch_total; ++i) {
+            BINDPARM *p = s->bindparms + i;
+            if (!slots[i].need) continue;
+            p->row_length = slots[i].row_length;
+            p->lenp = &p->row_length;
+            p->need = pending = 1;
+            p->offs = p->len = 0;
+        }
+        if (pending) {
+            s->paramset_count = row;
+            s->pdcount = -1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 
 /* Validate and convert the entire parameter set before executing any SQL. */
 static SQLRETURN
@@ -24359,11 +24388,7 @@ snapshot_batch(STMT *s)
         row->bound = 1; /* Snapshot the operation mask along with the inputs. */
         for (i = 0; i < n; ++i) {
             if (s->bindparms[i].need > 0) {
-                if (s->batch_sets > 1) {
-                    setstat(s, -1, "deferred parameter arrays in batches unsupported", "HYC00");
-                    rc = parameter_location(s, i);
-                    break;
-                }
+                row[i].row_length = *s->bindparms[i].lenp;
                 row[i].need = pending = 1;
             } else if (!copy_input(row + i, s->bindparms + i)) {
                 rc = nomem(s);
@@ -24382,6 +24407,8 @@ snapshot_batch(STMT *s)
         }
     }
     if (pending && rc == SQL_SUCCESS) {
+        restore_parameter_bindings(s);
+        next_batch_transfer(s, 0);
         s->batch_pending_count = local + 1;
         return SQL_NEED_DATA;
     }
@@ -24605,7 +24632,7 @@ resume_batch(STMT *s)
     SQLRETURN rc = convert_inputs(s, 2);
     if (rc == SQL_SUCCESS) {
         for (i = 0; i < s->batch_total; ++i) {
-            BINDPARM *slot = s->batch_values + i;
+            BINDPARM *slot = s->batch_values + s->paramset_count * s->batch_total + i;
             if (slot->need && !copy_input(slot, s->bindparms + i)) {
                 rc = nomem(s);
                 break;
@@ -24613,6 +24640,9 @@ resume_batch(STMT *s)
         }
     }
     restore_parameter_bindings(s);
+    if (rc == SQL_SUCCESS && next_batch_transfer(s, (int)s->paramset_count + 1))
+        return SQL_NEED_DATA;
+    if (rc == SQL_ERROR && s->parm_status) s->parm_status[s->paramset_count] = SQL_PARAM_ERROR;
     s->nparams = s->batch_pending_count - 1;
     s->batch_pending_count = 0;
     if (rc == SQL_SUCCESS) {
@@ -24620,6 +24650,13 @@ resume_batch(STMT *s)
         rc = drvexecute(s, 1);
         s->batch = storage;
         if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
+        if (s->batch_sets > 1) {
+            if (s->parm_proc) *s->parm_proc = s->batch_index + 1;
+            if (rc == SQL_ERROR) {
+                s->diag_row = s->batch_index + 1;
+                if (s->parm_status) s->parm_status[s->batch_index] = SQL_PARAM_ERROR;
+            }
+        }
     }
     if (!SQL_SUCCEEDED(rc)) clear_preparation(s);
     return rc;
@@ -24643,7 +24680,7 @@ batch_step(STMT *s, char *storage, char *sql, int total)
         rc = drvexecute(s, 1);
         if (rc == SQL_NO_DATA) rc = SQL_SUCCESS;
     }
-    if (s->batch_sets > 1 && s->batch_index < s->batch_sets) {
+    if (rc != SQL_NEED_DATA && s->batch_sets > 1 && s->batch_index < s->batch_sets) {
         int index = s->batch_index;
         if (rc == SQL_ERROR) s->diag_row = index + 1;
         if (s->parm_proc) *s->parm_proc = index + 1;

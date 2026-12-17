@@ -232,12 +232,6 @@ def exercise(lib, driver, version, log):
                         ok(put, st, C.create_string_buffer(b"AB"), 2)
                         require(request(st, C.byref(token)) == -1, "Short input")
                         diagnostic(3, st, "22026")
-                        indicator.value = -2
-                        change = fn('SQLSetStmtAttrW', P, I, P, I)
-                        ok(change, st, 22, P(2), 0)
-                        require(repeat(st) == -1, 'Parameter array in batch')
-                        diagnostic(3, st, 'HYC00')
-                        ok(change, st, 22, P(1), 0)
                         ok(free_st, st, 3)
                         run('SELECT count(*) FROM t')
                         value(0)
@@ -245,6 +239,85 @@ def exercise(lib, driver, version, log):
                     change = fn('SQLSetStmtAttrW', P, I, P, I)
                     ops, status, done = (U * 3)(0, 1, 0), (U * 3)(99, 99, 99), C.c_size_t()
                     a, b = (I * 3)(11, 12, 13), (I * 3)(100, 200, 300)
+                    run('CREATE TABLE chunks(id INTEGER PRIMARY KEY, payload BLOB)')
+                    query = 'INSERT INTO chunks VALUES(?, ?); SELECT length(?) + max(id) FROM chunks'
+                    ids = (I * 3)(10, 20, 30)
+                    lengths = (L * 3)(-103, -103, -103)
+                    strings = (L * 3)(-2, -2, -2)
+                    tokens = (I * 3)()
+                    words = (I * 3)()
+                    ok(prepare, st, wide(query), -3)
+                    for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):
+                        ok(change, st, code, ptr, 0)
+                    ok(bind, st, 1, 1, 4, 4, 10, 0, ids, 4, None)
+                    ok(bind, st, 2, 1, -2, -3, 32, 0, tokens, 4, lengths)
+                    ok(bind, st, 3, 1, -8, -9, 32, 0, words, 4, strings)
+
+                    def token_for(buf, index):
+                        rc = request(st, C.byref(token))
+                        require(rc == 99 and token.value == C.addressof(buf) and done.value == index,
+                                f'Array token set {index}, got {done.value}, rc={rc}')
+
+                    for attempt in ('cancel', 'short', 'complete'):
+                        if driver and attempt != 'complete':
+                            continue
+                        ids[2] = 30
+                        require(repeat(st) == 99, 'Expected deferred batch array')
+                        ids[2] = 99
+                        token_for(tokens, 1)
+                        ok(put, st, C.create_string_buffer(b'A\0B'), 3)
+                        token_for(words, 1)
+                        ok(put, st, wide('Ёж'), 4)
+                        token_for(tokens, 3)
+                        if attempt == 'cancel':
+                            ok(cancel, st)
+                            sql(db, 'SELECT count(*) FROM chunks', 0)
+                            continue
+                        if attempt == 'short':
+                            ok(put, st, C.create_string_buffer(b'A'), 1)
+                            require(request(st, C.byref(token)) == -1, 'Short array data')
+                            diagnostic(3, st, '22026')
+                            require(list(status) == [7, 7, 5], f'Error status {list(status)}')
+                            sql(db, 'SELECT count(*) FROM chunks', 0)
+                            continue
+                        ok(put, st, None, -1)
+                        token_for(words, 3)
+                        ok(put, st, wide('я'), 2)
+                        require(request(st, C.byref(token)) == 0, 'Finish deferred array')
+                        for expected in (12, 31):
+                            count(1)
+                            advance()
+                            value(expected)
+                            advance(100 if expected == 31 else 0)
+                        require(list(status) == [0, 7, 0] and done.value == 3, 'Deferred status')
+                    ok(free_st, st, 3)
+                    class DeferredRow(C.Structure):
+                        _fields_ = [('amount', I), ('size', L)]
+                    records = (DeferredRow * 4)(DeferredRow(-1, -2), DeferredRow(17, 4),
+                                                DeferredRow(-1, -2), DeferredRow(77, -2))
+                    offset = C.c_size_t(C.sizeof(DeferredRow))
+                    ok(change, st, 18, P(offset.value), 0)
+                    ok(change, st, 17, C.byref(offset), 0)
+                    ok(bind, st, 1, 1, 4, 4, 10, 0, records, 4,
+                       C.byref(records, DeferredRow.size.offset))
+                    run('SELECT 9; SELECT ?', 99)
+                    records[1].amount = 88
+                    token_for(records, 3)
+                    number = I(42)
+                    ok(put, st, C.byref(number), 4)
+                    require(request(st, C.byref(token)) == 0, 'Row-wise completion')
+                    for expected in (17, 42):
+                        value(9)
+                        advance()
+                        value(expected)
+                        advance(100 if expected == 42 else 0)
+                    ok(free_st, st, 3)
+                    ok(change, st, 17, None, 0)
+                    ok(change, st, 18, None, 0)
+                    for code in (19, 20, 21, 22):
+                        ok(change, st, code, P(1) if code == 22 else None, 0)
+                    sql(db, "SELECT count(*) FROM chunks WHERE hex(payload)='410042' OR payload IS NULL", 2)
+                    log('PASS deferred arrays', route, setting)
                     run('CREATE TABLE arr(x INTEGER UNIQUE)')
                     ok(prepare, st, wide('INSERT INTO arr VALUES(?); SELECT ? + max(x) FROM arr'), -3)
                     for code, ptr in ((19, ops), (20, status), (21, C.byref(done)), (22, P(3))):

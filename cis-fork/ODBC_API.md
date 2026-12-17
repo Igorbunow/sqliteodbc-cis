@@ -252,3 +252,9 @@ short data, NULL and reuse after failure.
 Windows alpha.230 passed deferred input tests with direct and manager
 connections. The new matrix covers array snapshots, binding offsets,
 ignored sets, partial errors, retained writes and explicit rollback.
+
+## Deferred arrays — alpha.232
+
+Windows alpha.231 passed batch array tests through direct and manager
+connections. New checks cover deferred arrays with ignored sets, row
+offsets, mixed immediate and deferred inputs, NULL, short data and retry.
