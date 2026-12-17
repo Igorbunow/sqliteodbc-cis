@@ -1722,3 +1722,9 @@ from SQLite. SQLDescribeCol, SQLColAttribute and the IRD retain dots in
 quoted identifiers and aliases, including expressions. The separate
 origin and table fields still identify actual source columns. Legacy
 builds without table-name metadata retain qualified-name splitting.
+
+Windows x64 acceptance 20261217T014800Z (fc96a6c) passed all eight
+ANSI/wide runs in default, ShortNames, LongNames and StepAPI modes.
+Dotted identifiers, aliases and expression origins matched in each run.
+Catalog, numeric signedness, BLOB and GUID regressions passed. Installed
+DLL SHA-256 matched the package manifest.
