@@ -405,3 +405,11 @@ Windows x64 ea4a08c passed ATTRIBUTES and all floating text checks.
 Alpha.248 checks decimal text on both sides of binary32 midpoints, ties
 to even, binary64 extremes, and mixed REAL, TEXT and NULL bound reads
 through static and forward-only StepAPI cursors.
+
+### Alpha.248 Windows acceptance and alpha.249 numeric reads
+
+Windows x64 ec92a3c passed ATTRIBUTES, bound REAL and floating reads
+with static and StepAPI cursors. Alpha.249 covers signed and unsigned
+64-bit limits, preservation of the output buffer on overflow, ARD scales
+and 01S07 for discarded nonzero digits. Alpha.248 converted the exact
+REAL 9223372036854774784 to 9223372036854774800 via its display string.

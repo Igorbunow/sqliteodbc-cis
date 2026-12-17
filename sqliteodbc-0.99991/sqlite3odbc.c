@@ -20399,16 +20399,29 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         case SQL_C_UBIGINT:
         case SQL_C_SBIGINT:
 #endif
-            if ((type == SQL_C_FLOAT || type == SQL_C_DOUBLE) && s->celltypes &&
-                s->celltypes[data - s->rows] == SQLITE_FLOAT) {
+            if (s->celltypes && s->celltypes[data - s->rows] == SQLITE_FLOAT) {
                 double original;
                 memcpy(&original, *data + strlen(*data) + 1, sizeof(original));
-                sret = checked_float(s, original, original != 0, type, val, lenp);
-                if (sret == SQL_ERROR) return sret;
-                goto done;
+                if (type == SQL_C_FLOAT || type == SQL_C_DOUBLE) {
+                    sret = checked_float(s, original, original != 0, type, val, lenp);
+                } else {
+                    char literal[820];
+                    int exact;
+                    if (!(original >= -DBL_MAX && original <= DBL_MAX)) {
+                        setstat(s, -1, "nonfinite numeric result", "22003");
+                        return SQL_ERROR;
+                    }
+                    /* Shortest display digits can change whole units above
+                     * 2^53. Only fractional decimal reads use the DSN policy. */
+                    exact = type != SQL_C_NUMERIC || original == floor(original) ||
+                        ((DBC *)s->dbc)->exact_binary_decimal;
+                    fp_literal(original, 0, exact, literal);
+                    sret = convert_number(s, literal, -1, type, val, lenp, 0, precision, scale);
+                }
+            } else {
+                sret = convert_number(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
+                                      type, val, lenp, 0, precision, scale);
             }
-            sret = convert_number(s, *data, s->cellbytes ? s->cellbytes[data - s->rows] : 0,
-                                  type, val, lenp, 0, precision, scale);
             if (sret == SQL_ERROR) return sret;
             goto done;
 	case SQL_C_BINARY: {
@@ -26794,7 +26807,7 @@ static const struct {
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
-    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "FLOAT and DOUBLE to DECIMAL or NUMERIC: off uses the shortest round-trip decimal. On truncates the exact binary value (DOUBLE 1.15 at scale 2 becomes 1.14)." },
+    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Decimal parameters and fractional REAL to SQL_C_NUMERIC: off uses shortest decimal, on uses exact binary (1.15 at scale 2 becomes 1.14)." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },

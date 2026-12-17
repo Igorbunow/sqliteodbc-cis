@@ -164,6 +164,57 @@ def exercise(lib, driver, version, log):
                 ok(data, st, 1, 8, C.byref(got), 8, C.byref(n))
                 require(got.value == number, f'REAL {number} got {got.value}')
                 ok(free_st, st, 0)
+            def real_integer(number, code, expected, state=None):
+                src = C.c_double(number)
+                ok(bind, st, 1, 1, 8, 8, 0, 0, C.byref(src), 8, None)
+                ok(repeat, st)
+                ok(fetch, st)
+                result, n = C.c_uint64(777), L()
+                rc = data(st, 1, code, C.byref(result), 8, C.byref(n))
+                require(rc == (-1 if expected is None else 1 if state else 0),
+                        f'REAL {number} target {code} rc={rc}')
+                if state:
+                    diagnostic(3, st, state)
+                if expected is None:
+                    require(result.value == 777, 'Overflow changed result')
+                else:
+                    require(n.value == 8 and result.value == expected % (1 << 64),
+                            f'REAL {number} expected {expected} got {result.value}')
+                ok(free_st, st, 0)
+
+            real_integer(2**63-1024, -25, 2**63-1024)
+            real_integer(-2**63, -25, -2**63)
+            real_integer(2**63, -25, None, '22003')
+            real_integer(2**64-2048, -27, 2**64-2048)
+            real_integer(2**64, -27, None, '22003')
+            real_integer(-3.75, -25, -3, '01S07')
+            real_integer(5e-324, -25, 0, '01S07')
+            log('PASS REAL integer', route, int(exact))
+            ard = P()
+            get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+            set_field = fn('SQLSetDescFieldW', P, S, S, P, I)
+            ok(get, st, 10010, C.byref(ard), C.sizeof(P), None)
+            ok(set_field, ard, 1, 2, 2, 0)
+            for number, scale, expected, warning in (
+                    (2**63-1024, 0, 2**63-1024, False),
+                    (2**64-2048, 0, 2**64-2048, False),
+                    (-1.15, 2, -114 if exact else -115, exact),
+                    (0.1, 20, 10000000000000000555 if exact else 10**19, exact),
+                    (125.0, -1, 12, True)):
+                ok(set_field, ard, 1, 1006, scale, 0)
+                src = C.c_double(number)
+                ok(bind, st, 1, 1, 8, 8, 0, 0, C.byref(src), 8, None)
+                ok(repeat, st)
+                ok(fetch, st)
+                raw, n = C.create_string_buffer(19), L()
+                rc = data(st, 1, -99, raw, 19, C.byref(n))
+                require(rc == int(warning), f'REAL to numeric {number} rc={rc}')
+                if warning:
+                    diagnostic(3, st, '01S07')
+                packed = bytes([38, scale & 255, int(expected >= 0)]) + abs(expected).to_bytes(16, 'little')
+                require(n.value == 19 and raw.raw == packed, f'REAL numeric {number}: {raw.raw.hex()}')
+                ok(free_st, st, 0)
+            log('PASS REAL numeric', route, int(exact))
             # Halfway between adjacent binary32 values. The last decimal
             # digit must survive until the one rounding to single precision.
             midpoint = '1.000000059604644775390625'

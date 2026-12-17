@@ -2901,3 +2901,16 @@ in both materialized and stepped rows. Character reads retain the existing
 display text. Keeping this payload costs eight bytes per REAL value that
 was not already an exact key, plus a byte per allocated cell when the
 storage class array was not already needed.
+
+### Native REAL to exact results (alpha.249)
+
+SQLGetData and bound fetches use the saved SQLite binary64 value for
+integer, BIT and SQL_C_NUMERIC conversion. Integer conversion truncates
+toward zero and checks the destination range. Whole REAL values retain
+their exact integer digits in either mode, including values above 2^53.
+This cannot restore precision lost before SQLite stored the value.
+
+ExactBinaryDecimal now also applies to fractional REAL results requested
+as SQL_C_NUMERIC. At scale 2, REAL 1.15 returns 1.15 by default and 1.14
+with 01S07 in exact mode. Nonfinite REAL values return 22003 for numeric
+targets. Character results retain SQLite display formatting.
