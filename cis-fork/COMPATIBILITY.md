@@ -2206,3 +2206,14 @@ temp, SQLite 3.16+ uses one additional schema query to recover declared
 column spellings. Tests check both sides of composite references to
 PRIMARY KEY and UNIQUE constraints and the order indicated by KEY_SEQ.
 Default pattern mode is unchanged.
+
+Windows x64 acceptance 20261217T111411Z (bbbd9fc) passed 42 recovery
+scenarios, 17010 metadata rows and 672 column spelling checks.
+
+### Alpha.189 — foreign keys in main and temp
+
+SQLForeignKeys resolves the child table first when supplied. Otherwise
+the visible parent determines which schema to enumerate. Parent columns
+and constraint names come from the same schema. A missing TEMP parent
+does not inherit an implicit key from main. Tests cover shadowing on one
+of two connections. Attached databases are outside this test scope.

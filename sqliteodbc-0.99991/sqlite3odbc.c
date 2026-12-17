@@ -10275,7 +10275,7 @@ static COL pkeySpec3[] = {
     { "SYSTEM", "PRIMARYKEY", "PK_NAME", SCOL_VARCHAR, 50 }
 };
 
-static char *declared_pk_name(DBC *d, const char *table);
+static char *declared_pk_name(DBC *d, const char *prefix, const char *table);
 
 /* Keep shared catalog templates immutable. UTF-8 byte counts provide a
  * conservative capacity for both narrow and wide identifier buffers. */
@@ -10502,7 +10502,7 @@ primary_key_rows(STMT *s, char *tname)
     memset(s->rows, 0, sizeof (char *) * size);
     s->rowfree = freerows;
     if (rowp) {
-	char *pkname = declared_pk_name(d, tname);
+	char *pkname = declared_pk_name(d, "", tname);
 	for (i = 1; i <= nrows; i++) {
 	    if (*rowp[i * ncols + pkc] != '0') {
 		/* SQLite pk is the one-based key ordinal, independent of cid. */
@@ -11289,7 +11289,7 @@ fk_word_byte(unsigned char c)
  * in reverse declaration order, with consecutive rows for composite keys.
  * Scan the stored DDL once per child and reject inconsistent group counts. */
 static FKDecl *
-key_declarations(DBC *d, const char *table, char **rows, int nr, int nc, int seq,
+key_declarations(DBC *d, const char *prefix, const char *table, char **rows, int nr, int nc, int seq,
                  char **primary)
 {
     char **ddl = NULL, *sql, *p, *name = NULL;
@@ -11300,7 +11300,9 @@ key_declarations(DBC *d, const char *table, char **rows, int nr, int nc, int seq
     int negated = 0, initially = 0, id = rows ? findcol(rows, nc, "id") : -1;
 
     if (!primary && (id < 0 || nr < 1)) return NULL;
-    sql = sqlite3_mprintf("SELECT sql FROM sqlite_temp_master WHERE type='table' "
+    sql = *prefix ? sqlite3_mprintf("SELECT sql FROM %ssqlite_master WHERE type='table' "
+                                    "AND name=%Q COLLATE NOCASE", prefix, table) :
+          sqlite3_mprintf("SELECT sql FROM sqlite_temp_master WHERE type='table' "
                           "AND name=%Q COLLATE NOCASE UNION ALL SELECT sql FROM "
                           "main.sqlite_master WHERE type='table' AND name=%Q "
                           "COLLATE NOCASE LIMIT 1", table, table);
@@ -11402,27 +11404,27 @@ done:
 }
 
 static char *
-declared_pk_name(DBC *d, const char *table)
+declared_pk_name(DBC *d, const char *prefix, const char *table)
 {
     char *name = NULL;
-    key_declarations(d, table, NULL, 0, 0, 0, &name);
+    key_declarations(d, prefix, table, NULL, 0, 0, 0, &name);
     return name;
 }
 
 /* An explicit reference may target a separate UNIQUE constraint.
  * Match the entire column set, even when the reference reorders it. */
 static char *
-fk_pk_name(DBC *d, const char *table, char **rows, int nr, int nc,
+fk_pk_name(DBC *d, const char *prefix, const char *table, char **rows, int nr, int nc,
            int first, int seq, int target)
 {
     char **info = NULL, *sql, *name;
     int n = 0, cols = 0, i, j, end = first + 1, pk, col, matched = 0;
 
     if (!table) return NULL;
-    name = declared_pk_name(d, table);
+    name = declared_pk_name(d, prefix, table);
     if (!name || !rows[first*nc+target]) return name;
     while (end <= nr && strcmp(rows[end*nc+seq], "0")) ++end;
-    sql = sqlite3_mprintf("PRAGMA table_info(%Q)", table);
+    sql = sqlite3_mprintf("PRAGMA %stable_info(%Q)", prefix, table);
     if (sql && sqlite3_get_table(d->sqlite, sql, &info, &n, &cols, NULL) == SQLITE_OK && n) {
         pk = findcol(info, cols, "pk");
         col = findcol(info, cols, "name");
@@ -11457,14 +11459,14 @@ fk_timing_value(const FKDecl *map, int row)
  * foreign_key_list sequence to the one-based parent key ordinal.
  * Missing parents have no column name to report. */
 static char *
-fk_parent_column(DBC *d, const char *table, const char *target, int pos)
+fk_parent_column(DBC *d, const char *prefix, const char *table, const char *target, int pos)
 {
     char **info = NULL, *sql, *name = NULL;
     int nr = 0, nc = 0, i, pk, col;
 
     if (target) return xstrdup(target);
     if (!table) return NULL;
-    sql = sqlite3_mprintf("PRAGMA table_info(%Q)", table);
+    sql = sqlite3_mprintf("PRAGMA %stable_info(%Q)", prefix, table);
     if (!sql) return NULL;
     if (sqlite3_get_table(d->sqlite, sql, &info, &nr, &nc, NULL) == SQLITE_OK &&
         nr > 0) {
@@ -11484,6 +11486,19 @@ fk_parent_column(DBC *d, const char *table, const char *target, int pos)
     return name;
 }
 
+/* Recheck the schema cookie on every lookup when table-valued PRAGMAs
+ * are available. Prefix is an internal constant, never caller input. */
+static char *
+foreign_list_sql(DBC *d, const char *prefix, const char *table)
+{
+    if (d->version < verinfo(3,16,0))
+        return sqlite3_mprintf("PRAGMA %sforeign_key_list(%Q)", prefix, table);
+    if (!*prefix)
+        return sqlite3_mprintf("SELECT * FROM pragma_foreign_key_list(%Q)", table);
+    return sqlite3_mprintf("SELECT * FROM pragma_foreign_key_list(%Q,%Q)",
+                           table, *prefix == 't' ? "temp" : "main");
+}
+
 static SQLRETURN
 foreign_key_rows(STMT *s, char *pname, char *fname)
 {
@@ -11494,15 +11509,33 @@ foreign_key_rows(STMT *s, char *pname, char *fname)
     char *pkname = NULL;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql;
+    /* Resolve the child first. A TEMP parent cannot satisfy a main FK.
+     * For exported keys, enumerate only the resolved parent's schema. */
+    const char *prefix = "";
+    const char *lookup = *fname ? fname : pname;
+    sql = sqlite3_mprintf(
+        "SELECT 'temp' FROM sqlite_temp_master WHERE type IN ('table','view') "
+        "AND name=%Q COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master "
+        "WHERE type IN ('table','view') AND name=%Q COLLATE NOCASE LIMIT 1", lookup, lookup);
+    if (!sql) return nomem(s);
+    rowp = NULL;
+    ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+    sqlite3_free(sql);
+    if (ret != SQLITE_OK) {
+        setstat(s, ret, "%s", "HY000", errp ? errp : "schema lookup failed");
+        sqlite3_free(errp);
+        sqlite3_free_table(rowp);
+        return SQL_ERROR;
+    }
+    if (nrows == 1 && ncols == 1)
+        prefix = !strcmp(rowp[1], "temp") ? "temp." : "main.";
+    sqlite3_free_table(rowp);
+    rowp = NULL;
     if (fname[0] != '\0') {
 	int plen;
 
 	ret = SQLITE_ERROR;
-	/* A bare PRAGMA can read a stale schema after DDL on another
-	 * connection. The SELECT checks the schema cookie at execution. */
-	sql = sqlite3_mprintf(d->version >= verinfo(3,16,0) ?
-	    "SELECT * FROM pragma_foreign_key_list(%Q)" :
-	    "PRAGMA foreign_key_list(%Q)", fname);
+        sql = foreign_list_sql(d, prefix, fname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
@@ -11565,7 +11598,7 @@ nodata:
 	memset(s->rows, 0, sizeof (char *) * size);
 	s->rowfree = freerows;
 	offs = 0;
-	decls = key_declarations(d, fname, rowp, nrows, ncols, seqc, NULL);
+	decls = key_declarations(d, prefix, fname, rowp, nrows, ncols, seqc, NULL);
 	for (i = 1; i <= nrows; i++) {
 	    int pos = 0, roffs = (offs + 1) * s->ncols;
 	    char *ptab = rowp[i * ncols + namec];
@@ -11591,7 +11624,7 @@ nodata:
 	    s->rows[roffs + 6] = xstrdup(fname);
 	    s->rows[roffs + 7] = xstrdup(rowp[i * ncols + fromc]);
 	    sscanf(rowp[i * ncols + seqc], "%d", &pos);
-	    s->rows[roffs + 3] = fk_parent_column(d, ptab, rowp[i * ncols + toc], pos);
+	    s->rows[roffs + 3] = fk_parent_column(d, prefix, ptab, rowp[i * ncols + toc], pos);
 	    sprintf(buf, "%d", pos + 1);
 	    s->rows[roffs + 8] = xstrdup(buf);
 	    if (onu < 0) {
@@ -11627,7 +11660,7 @@ nodata:
 	    s->rows[roffs + 11] = decls && decls[i].name ? xstrdup(decls[i].name) : NULL;
 	    if (!pos) {
 	        xfree(pkname);
-	        pkname = fk_pk_name(d, ptab, rowp, nrows, ncols, i, seqc, toc);
+	        pkname = fk_pk_name(d, prefix, ptab, rowp, nrows, ncols, i, seqc, toc);
 	    }
 	    s->rows[roffs + 12] = pkname ? xstrdup(pkname) : NULL;
 	    s->rows[roffs + 13] = fk_timing_value(decls, i);
@@ -11639,7 +11672,8 @@ nodata:
 	int nnrows, nncols, plen = strlen(pname);
 	char **rowpp;
 
-	sql = "select name from sqlite_master where type='table'";
+        sql = *prefix == 't' ? "SELECT name FROM sqlite_temp_master WHERE type='table'" :
+                              "SELECT name FROM main.sqlite_master WHERE type='table'";
 	dbtraceapi(d, "sqlite3_get_table", sql);
 	ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
 	if (ret != SQLITE_OK) {
@@ -11667,7 +11701,7 @@ nodata:
 	    }
 	    rowpp = NULL;
 	    ret = SQLITE_ERROR;
-	    sql = sqlite3_mprintf("PRAGMA foreign_key_list(%Q)", rowp[i]);
+	    sql = foreign_list_sql(d, *prefix ? prefix : "main.", rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -11723,7 +11757,7 @@ nodata:
 	    }
 	    rowpp = NULL;
 	    ret = SQLITE_ERROR;
-	    sql = sqlite3_mprintf("PRAGMA foreign_key_list(%Q)", rowp[i]);
+	    sql = foreign_list_sql(d, *prefix ? prefix : "main.", rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -11744,7 +11778,7 @@ nodata:
 		sqlite3_free_table(rowpp);
 		continue;
 	    }
-	    decls = key_declarations(d, rowp[i], rowpp, nnrows, nncols, seqc, NULL);
+	    decls = key_declarations(d, prefix, rowp[i], rowpp, nnrows, nncols, seqc, NULL);
 	    for (k = 1; k <= nnrows; k++) {
 		int pos = 0, roffs = (offs + 1) * s->ncols;
 		char *ptab = unquote(rowpp[k * nncols + namec]);
@@ -11770,7 +11804,7 @@ nodata:
 		s->rows[roffs + 6] = xstrdup(rowp[i]);
 		s->rows[roffs + 7] = xstrdup(rowpp[k * nncols + fromc]);
 		sscanf(rowpp[k * nncols + seqc], "%d", &pos);
-		s->rows[roffs + 3] = fk_parent_column(d, ptab, rowpp[k * nncols + toc], pos);
+		s->rows[roffs + 3] = fk_parent_column(d, prefix, ptab, rowpp[k * nncols + toc], pos);
 		sprintf(buf, "%d", pos + 1);
 		s->rows[roffs + 8] = xstrdup(buf);
 		if (onu < 0) {
@@ -11816,7 +11850,7 @@ nodata:
 		s->rows[roffs + 11] = decls && decls[k].name ? xstrdup(decls[k].name) : NULL;
 		if (!pos) {
 		    xfree(pkname);
-		    pkname = fk_pk_name(d, ptab, rowpp, nnrows, nncols, k, seqc, toc);
+		    pkname = fk_pk_name(d, prefix, ptab, rowpp, nnrows, nncols, k, seqc, toc);
 		}
 		s->rows[roffs + 12] = pkname ? xstrdup(pkname) : NULL;
 		s->rows[roffs + 13] = fk_timing_value(decls, k);
