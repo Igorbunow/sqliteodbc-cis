@@ -2060,3 +2060,8 @@ Windows x64 acceptance 20261217T085426Z (84ae6e0, tests 9a307a0)
 passed 42 recovery cases and 12474 unique metadata checks, including
 4536 checks across same-name child replacement. Both connections
 reported the original keys after rollback and new rules after commit.
+
+Windows x64 acceptance 20261217T090630Z (84ae6e0, tests e18900e)
+passed 42 recovery cases and 17010 unique metadata checks. Implicit
+references followed the reordered composite primary key while explicit
+references retained their declared column order on both connections.

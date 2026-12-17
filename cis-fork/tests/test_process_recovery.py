@@ -591,6 +591,25 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 'd': ('3', '3', '7'), 'e': ('3', '3', '6'),
                 'f': ('3', '3', '5'), 'g': ('3', '3', '5')}
 
+    def catalog_rows(handle, pk, fk):
+        with api.handle(3, handle) as st:
+            api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
+                           -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
+                           -3 if fk else 0), 3, st, 'SQLForeignKeys')
+            rows = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch FK metadata')
+                fields = []
+                for col in (3, 4, 7, 8, 9, 10, 11, 14):
+                    buf, size = C.create_string_buffer(64), L()
+                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
+                    fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
+                rows.append(fields)
+        return rows
+
     def verify(handle, phase, renamed, expected=original_rules, targets=None):
         case = f'{label}/{phase}'
         parent = 'Parent renamed' if renamed else 'MetaParent'
@@ -598,35 +617,22 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         part = 'parent part' if renamed else 'j'
         for side, pk, fk in (('child', None, child), ('parent', parent, None),
                              ('both', parent, child)):
-            with api.handle(3, handle) as st:
-                api.ok(foreign(st, None, 0, None, 0, textbuf(pk, mode) if pk else None,
-                               -3 if pk else 0, None, 0, None, 0, textbuf(fk, mode) if fk else None,
-                               -3 if fk else 0), 3, st, 'SQLForeignKeys')
-                seen = set()
-                while True:
-                    rc = api.fetch(st)
-                    if rc == 100:
-                        break
-                    api.ok(rc, 3, st, 'Fetch FK metadata')
-                    fields = []
-                    for col in (3, 4, 7, 8, 9, 10, 11, 14):
-                        buf, size = C.create_string_buffer(64), L()
-                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'FK metadata')
-                        fields.append(buf.value.decode('ascii') if size.value >= 0 else None)
-                    key = 'g' if renamed and fields[3] == 'child part' else fields[3]
-                    require(key in expected and key not in seen, f'{case} {side} {fields}')
-                    seen.add(key)
-                    update, delete, timing = expected[key]
-                    column, seq = (part, '2') if key == 'g' else ('id', '1')
-                    if targets is not None:
-                        column, seq = targets[key]
-                    field = 'child part' if renamed and key == 'g' else key
-                    require(fields[:7] == [parent, column, child, field, seq, update, delete],
-                            f'{case} {side} {fields}')
-                    note('FK rules verified', case, side, key, 'timing', fields[7], 'expected', timing)
-                    if fields[7] != timing:
-                        note('MISMATCH DEFERRABILITY', case, side, key, fields[7], timing)
-                require(seen == set(expected), f'{case} {side} missing FK')
+            seen = set()
+            for fields in catalog_rows(handle, pk, fk):
+                key = 'g' if renamed and fields[3] == 'child part' else fields[3]
+                require(key in expected and key not in seen, f'{case} {side} {fields}')
+                seen.add(key)
+                update, delete, timing = expected[key]
+                column, seq = (part, '2') if key == 'g' else ('id', '1')
+                if targets is not None:
+                    column, seq = targets[key]
+                field = 'child part' if renamed and key == 'g' else key
+                require(fields[:7] == [parent, column, child, field, seq, update, delete],
+                        f'{case} {side} {fields}')
+                note('FK rules verified', case, side, key, 'timing', fields[7], 'expected', timing)
+                if fields[7] != timing:
+                    note('MISMATCH DEFERRABILITY', case, side, key, fields[7], timing)
+            require(seen == set(expected), f'{case} {side} missing FK')
 
     verify(h, 'original', False)
     for completion, phase in ((1, 'rollback'), (0, 'commit')):
@@ -696,6 +702,40 @@ def check_fk_catalog(api, h, observer, mode, note, label):
         verify(h, phase + '-writer', False, composite, targets)
         verify(observer, phase + '-observer', False, composite, targets)
     execute('DROP TABLE MetaChild')
+    execute('DROP TABLE MetaParent')
+
+    # A column alone cannot identify a constraint. Preserve multiplicity and
+    # compare complete rows independently of SQLite's declaration order.
+    for parent in ('MetaParent', 'OtherParent'):
+        execute(f'CREATE TABLE {parent}(id INTEGER, j INTEGER, PRIMARY KEY(id,j)) WITHOUT ROWID')
+    declarations = [
+        'REFERENCES MetaParent ON UPDATE CASCADE DEFERRABLE INITIALLY DEFERRED',
+        'REFERENCES OtherParent ON DELETE SET NULL NOT DEFERRABLE',
+        'REFERENCES MetaParent(id,j) ON UPDATE CASCADE DEFERRABLE INITIALLY IMMEDIATE',
+        'REFERENCES MetaParent ON DELETE RESTRICT NOT DEFERRABLE',
+    ]
+    wanted = []
+    for parent, update, delete, timing in (
+        ('MetaParent', '0', '3', '5'), ('OtherParent', '3', '2', '7'),
+        ('MetaParent', '0', '3', '6'), ('MetaParent', '3', '1', '7'),
+    ):
+        for column, field, seq in (('id', 'x', '1'), ('j', 'y', '2')):
+            wanted.append([parent, column, 'MetaChild', field, seq, update, delete, timing])
+    for order in ('forward', 'reverse'):
+        clauses = ', '.join('FOREIGN KEY(x,y) ' + clause for clause in declarations)
+        execute(f'CREATE TABLE MetaChild(x INTEGER, y INTEGER, {clauses})')
+        for source, handle in (('writer', h), ('observer', observer)):
+            case = f'{label}/{order}/{source}'
+            for pk, fk in ((None, 'MetaChild'), ('MetaParent', None), ('MetaParent', 'MetaChild'),
+                           ('OtherParent', None), ('OtherParent', 'MetaChild')):
+                rows = catalog_rows(handle, pk, fk)
+                expected = [row for row in wanted if pk is None or row[0] == pk]
+                require(all(None not in row for row in rows) and sorted(rows) == sorted(expected),
+                        f'{case} {pk}/{fk} got {rows} expected {expected}')
+                note('Repeated verified', case, pk, fk, len(rows))
+        execute('DROP TABLE MetaChild')
+        declarations.reverse()
+    execute('DROP TABLE OtherParent')
     execute('DROP TABLE MetaParent')
 
 
@@ -1232,7 +1272,7 @@ if __name__ == '__main__':
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
                   'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set(),
                   'Commit verified': set(), 'Upgrade verified': set(), 'Cascade verified': set(),
-                  'Reference verified': set(), 'FK rules verified': set()}
+                  'Reference verified': set(), 'FK rules verified': set(), 'Repeated verified': set()}
         mismatches = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
@@ -1242,16 +1282,18 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite FK ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite FK REPEATED', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == 'FK rules verified':
                     target = 17010
+                if name == 'Repeated verified':
+                    target = 840
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS FK ORDER 17010')
+            note('PASS FK REPEATED 840')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
