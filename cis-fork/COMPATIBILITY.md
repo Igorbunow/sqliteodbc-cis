@@ -2365,3 +2365,13 @@ when PRAGMA query_only is active, including TEMP. They share the
 database mode lookup with privilege metadata. Turning query_only off
 preserves any database, cursor and generated column restrictions.
 Other ordinary columns retain SQL_ATTR_READWRITE_UNKNOWN.
+
+Windows x64 acceptance 20261217T151027Z (cd190f4) passed 42 recovery
+scenarios, 17010 metadata rows and 1512 result attribute checks.
+
+### Alpha.203 — source read-only status
+
+SQLGetInfo(SQL_DATA_SOURCE_READ_ONLY) reports Y when main is open
+read-only or PRAGMA query_only is enabled on the connection. Turning
+query_only off restores the main database status. SQL_ATTR_ACCESS_MODE
+continues to describe the open mode. Neither call changes enforcement.

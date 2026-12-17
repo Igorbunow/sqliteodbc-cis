@@ -15843,8 +15843,18 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
 	break;
 #endif
-    case SQL_DATA_SOURCE_READ_ONLY:
-        return info_text(d, dest, valMax, valLen, wide, (d->sqlite ? d->main_ro : d->requested_ro) ? "Y" : "N");
+    case SQL_DATA_SOURCE_READ_ONLY: {
+        int readonly = d->requested_ro;
+        /* Report effective access without changing SQL_ATTR_ACCESS_MODE. */
+        if (d->sqlite) {
+            int rc = database_readonly(d, "main", &readonly);
+            if (rc != SQLITE_OK) {
+                setstatd(d, rc, "cannot read query_only", *d->ov3 ? "HY000" : "S1000");
+                return SQL_ERROR;
+            }
+        }
+        return info_text(d, dest, valMax, valLen, wide, readonly ? "Y" : "N");
+    }
 #ifdef SQL_OJ_CAPABILITIES
     case SQL_OJ_CAPABILITIES:
 	*((SQLUINTEGER *) val) = SQL_OJ_LEFT;

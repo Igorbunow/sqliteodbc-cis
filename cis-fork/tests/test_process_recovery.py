@@ -2047,6 +2047,19 @@ def check_access_privileges(api, env, name, journal, mode, label, note, db):
                     with api.handle(3, h) as st:
                         sql = f'PRAGMA query_only={state}'
                         api.ok(api.direct[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+                detail = f'{label} source readonly={readonly} query_only={state}'
+                flag = 'Y' if readonly or state == 'ON' else 'N'
+                for route in 'AW':
+                    buf, size = C.create_string_buffer(8), S(-1)
+                    api.ok(api.info[route](h, 25, buf, len(buf), C.byref(size)), 2, h, detail)
+                    raw = flag.encode('utf-16le' if route == 'W' else 'ascii')
+                    require(size.value == len(raw) and buf.raw[:len(raw)] == raw,
+                            f'{detail} SQLGetInfo{route} expected={flag} got={buf.raw!r} size={size.value}')
+                    note('Source mode verified', label, f'{readonly}-{state}', route)
+                access = C.c_uint(-1)
+                api.ok(api.getattr(h, 101, C.byref(access), C.sizeof(access), None), 2, h, detail)
+                require(access.value == int(readonly), f'{detail} access mode={access.value}')
+                note('Source mode verified', label, f'{readonly}-{state}', 'access')
                 for alias in ('main', 'temp', 'scratch', '%'):
                     blocked = state == "ON" or (readonly and alias != "temp")
                     if alias != '%':
@@ -2226,6 +2239,7 @@ if __name__ == '__main__':
                   "View rights verified": set(),
                   "Column rights verified": set(),
                   "Updatable verified": set(),
+                  "Source mode verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2240,10 +2254,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite UPDATABLE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite SOURCE MODE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Source mode verified":
+                    target = 756
                 if name == "Updatable verified":
                     target = 1512
                 if name == "Column rights verified":
@@ -2281,7 +2297,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS UPDATABLE 1512')
+            note('PASS SOURCE MODE 756')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
