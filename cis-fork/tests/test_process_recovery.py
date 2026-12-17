@@ -579,7 +579,7 @@ def check_manual_conflicts(api, h, mode, note, label):
         timing = 'BEFORE' if action == 'IGNORE' else 'AFTER'
         execute(f'CREATE TEMP TRIGGER manual_guard {timing} INSERT ON ManualWrite '
                 f'WHEN new.id=2 BEGIN SELECT RAISE({reason}); END')
-        for completion, end in enumerate(('commit', 'rollback')):
+        for end in ('commit', 'rollback', 'immediate', 'after-retry'):
             detail = f'{label} manual {action} {end}'
             api.ok(api.setattr(h, 102, P(0), 0), 2, h, detail)
             with api.handle(3, h) as st:
@@ -600,9 +600,35 @@ def check_manual_conflicts(api, h, mode, note, label):
                     setting = C.c_uint(99)
                     api.ok(api.getattr(h, 102, C.byref(setting), C.sizeof(setting), None), 2, h, detail)
                     require(setting.value == 0, f'{detail} autocommit changed')
+                    if (end, key.value) in (('immediate', 2), ('after-retry', 3)):
+                        api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
+                        setting.value = 99
+                        api.ok(api.getattr(h, 102, C.byref(setting), C.sizeof(setting), None), 2, h, detail)
+                        require(setting.value == 1, f'{detail} autocommit not enabled')
+                        break
+                if end in ('immediate', 'after-retry'):
+                    # Keep the prepared statement bound across both mode changes.
+                    retained = {'ROLLBACK': [], 'FAIL': [1, 2]}.get(action, [1])
+                    if end == 'after-retry':
+                        retained.append(3)
+                    key.value = 4
+                    api.ok(api.execute(st), 3, st, detail)
+                    retained.append(4)
+                    committed = ','.join(map(str, retained)).encode()
+                    api.value(h, query, committed, mode=mode)
+                    api.ok(api.setattr(h, 102, P(0), 0), 2, h, detail)
+                    key.value = 5
+                    api.ok(api.execute(st), 3, st, detail)
+                    api.value(h, query, committed + b',5', mode=mode)
+                    api.ok(api.endtran(2, h, 1), 2, h, detail)
+                    api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
+                    api.value(h, query, committed, mode=mode)
+                    execute('DELETE FROM ManualWrite')
+                    note('Switch verified', label, action.lower(), end)
+                    continue
             expected = {'FAIL': b'1,2,3', 'ROLLBACK': b'3'}.get(action, b'1,3')
             api.value(h, query, expected, mode=mode)
-            api.ok(api.endtran(2, h, completion), 2, h, detail)
+            api.ok(api.endtran(2, h, 0 if end == 'commit' else 1), 2, h, detail)
             api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
             api.value(h, query, expected if end == 'commit' else b'empty', mode=mode)
             if end == 'commit':
@@ -793,18 +819,18 @@ if __name__ == '__main__':
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
-                  'Conflict verified': set(), 'Manual verified': set()}
+                  'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite MANUAL TRANSACTIONS', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite AUTOCOMMIT SWITCH', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS MANUAL TRANSACTIONS 336 + 336 + 336 + 336 + 336')
+            note('PASS AUTOCOMMIT SWITCH 6 x 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

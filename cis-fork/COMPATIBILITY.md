@@ -1976,3 +1976,8 @@ Windows x64 acceptance 20261217T040630Z (1c60a82, tests a5bb0c9)
 passed 42 recovery cases and 1344 range and trigger checks. FAIL
 retained the first change and its audit entry. ROLLBACK removed the
 earlier marker as well. Both prepared statements remained reusable.
+
+Windows x64 acceptance 20261217T041015Z (1c60a82, tests 3d3a0fd)
+passed 42 recovery cases and 1680 checks in five groups. Manual mode
+survived all four trigger actions. After SQLite rolled back, the next
+insert could be committed or rolled back independently via SQLEndTran.
