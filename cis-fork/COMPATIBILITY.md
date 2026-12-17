@@ -1790,3 +1790,18 @@ the synthetic integer rowid entry. On SQLite versions before 3.9.0
 the index_info fallback leaves unavailable direction values null.
 See [SQLStatistics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlstatistics-function?view=sql-server-ver17)
 and [SQLite index_xinfo](https://sqlite.org/pragma.html#pragma_index_xinfo).
+
+Windows x64 acceptance 20261217T021939Z (cf8e930) passed 408 checks,
+including 48 SQLStatistics checks. The installed DLL hash matched.
+
+### Alpha.172 Best row identifiers
+
+With SQLite 3.37 or later, SQLSpecialColumns(SQL_BEST_ROWID) selects
+one complete identifier in temp or main. It prefers a rowid alias or
+non-null primary key, then a shortest non-null unique key. Partial and
+expression indexes are excluded. Both nullability modes reject keys
+that could identify multiple rows containing NULL. An unshadowed rowid
+alias is a BIGINT pseudo-column. Views, missing tables and tables without
+a usable identifier yield an empty result. Virtual and attached tables
+are outside this lookup. Older SQLite builds retain the legacy path.
+See [SQLSpecialColumns](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlspecialcolumns-function?view=sql-server-ver17).

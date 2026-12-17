@@ -10740,6 +10740,120 @@ static COL scolSpec3[] = {
     { "SYSTEM", "COLUMN", "NULLABLE", SQL_SMALLINT, 1 }
 };
 
+static int
+catalog_precision(int type, int nosign, int mm, int dd, int *scale)
+{
+    int sub = catalog_datetime(type);
+
+    *scale = 0;
+    switch (type) {
+    case SQL_TINYINT: return 3;
+    case SQL_SMALLINT: return 5;
+    case SQL_INTEGER: return 10;
+#ifdef SQL_BIGINT
+    case SQL_BIGINT: return nosign ? 20 : 19;
+#endif
+    }
+    *scale = (sub == SQL_CODE_TIME || sub == SQL_CODE_TIMESTAMP) ? dd : -1;
+    if (type == SQL_FLOAT) return 24;
+    if (type == SQL_DOUBLE) return 53;
+    return mm;
+}
+
+/* SQLite 3.37 introduced table_list, including the WITHOUT ROWID flag.
+ * A nullable UNIQUE key cannot identify every row even when the caller
+ * permits nullable fields. Rank whole keys before emitting any columns. */
+static SQLRETURN
+best_row_columns(STMT *s, DBC *d, const char *table, int width)
+{
+    static const char query[] =
+        "WITH target(ns,name,kind,wr) AS (SELECT schema,name,type,wr FROM pragma_table_list"
+        " WHERE name=%Q COLLATE NOCASE AND schema IN ('temp','main')"
+        " ORDER BY schema='temp' DESC LIMIT 1),"
+        " cols(cid,name,type,nn,pk) AS (SELECT c.cid,c.name,c.type,c.[notnull],c.pk FROM target t, pragma_table_xinfo(t.name,t.ns) c"
+        " WHERE t.kind='table'),"
+        " idx(name,origin,uniq,partial,db) AS (SELECT i.name,i.origin,i.[unique],i.partial,t.ns FROM target t,"
+        " pragma_index_list(t.name,t.ns) i WHERE t.kind='table'),"
+        " parts(ix,origin,seqno,name,type,nn) AS (SELECT i.name AS ix,i.origin,k.seqno,c.name,c.type,c.nn"
+        " FROM idx i JOIN pragma_index_info(i.name,i.db) k"
+        " LEFT JOIN cols c ON c.cid=k.cid"
+        " WHERE i.uniq=1 AND i.partial=0),"
+        " chosen(ix) AS (SELECT ix FROM parts GROUP BY ix HAVING count(*)=sum(coalesce(nn,0))"
+        " ORDER BY origin='pk' DESC,count(*),ix LIMIT 1),"
+        " ipk(name,type) AS (SELECT name,type FROM cols WHERE pk=1 AND upper(type)='INTEGER'"
+        " AND NOT EXISTS(SELECT 1 FROM idx WHERE origin='pk')"
+        " AND NOT EXISTS(SELECT 1 FROM cols WHERE pk>1)),"
+        " aliases(n,label) AS (VALUES(1,'_ROWID_'),(2,'ROWID'),(3,'OID')),"
+        " pseudo(label) AS (SELECT label FROM aliases,target WHERE target.kind='table'"
+        " AND wr=0 AND NOT EXISTS(SELECT 1 FROM cols WHERE name=label COLLATE NOCASE)"
+        " ORDER BY n LIMIT 1)"
+        " SELECT name,type,0,0 FROM ipk UNION ALL"
+        " SELECT name,type,0,seqno FROM parts JOIN chosen USING(ix)"
+        " WHERE NOT EXISTS(SELECT 1 FROM ipk) UNION ALL"
+        " SELECT label,'INTEGER',1,0 FROM pseudo WHERE NOT EXISTS(SELECT 1 FROM ipk)"
+        " AND NOT EXISTS(SELECT 1 FROM chosen) ORDER BY 4";
+    char **rows = NULL, *err = NULL, *sql = sqlite3_mprintf(query, table);
+    int rc, count, cols, i;
+    PTRDIFF_T size;
+
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &rows, &count, &cols, &err);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) {
+        setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
+                err ? err : "row identifier lookup failed", rc);
+        sqlite3_free(err);
+        sqlite3_free_table(rows);
+        return SQL_ERROR;
+    }
+    if (!count) {
+        sqlite3_free_table(rows);
+        return SQL_SUCCESS;
+    }
+    size = (count + 1) * width;
+    s->rows = xmalloc((size + 1) * sizeof(char *));
+    if (!s->rows) {
+        sqlite3_free_table(rows);
+        return nomem(s);
+    }
+    s->rows[0] = (char *) size;
+    ++s->rows;
+    memset(s->rows, 0, size * sizeof(char *));
+    s->rowfree = freerows;
+    s->nrows = count;
+    for (i = 1; i <= count; ++i) {
+        char **src = rows + i * cols, **out = s->rows + i * width;
+        int pseudo = *src[2] == '1', mm, dd, type, nosign = 0, scale;
+        char buf[32];
+
+        type = pseudo ? SQL_BIGINT : mapsqltype(src[1], &nosign, *s->ov3,
+                                                s->nowchar[0], s->dobigint);
+        getmd(src[1], type, &mm, &dd);
+        if (type == SQL_VARCHAR && mm > 255) type = SQL_LONGVARCHAR;
+#ifdef SQL_WLONGVARCHAR
+        if (type == SQL_WVARCHAR && mm > 255) type = SQL_WLONGVARCHAR;
+#endif
+        if (type == SQL_VARBINARY && mm > 255) type = SQL_LONGVARBINARY;
+        out[0] = xstrdup(stringify(SQL_SCOPE_SESSION));
+        out[1] = xstrdup(src[0]);
+        sprintf(buf, "%d", type);
+        out[2] = xstrdup(buf);
+        out[3] = xstrdup(src[1]);
+        sprintf(buf, "%d", catalog_precision(type, nosign, mm, dd, &scale));
+        out[4] = xstrdup(buf);
+        sprintf(buf, "%d", cis_default_transfer_size(type, nosign, s->nowchar[0], mm));
+        out[5] = xstrdup(buf);
+        if (scale >= 0) {
+            sprintf(buf, "%d", scale);
+            out[6] = xstrdup(buf);
+        }
+        out[7] = xstrdup(pseudo ? stringify(SQL_PC_PSEUDO) : stringify(SQL_PC_NOT_PSEUDO));
+        out[8] = xstrdup(stringify(SQL_NO_NULLS));
+    }
+    sqlite3_free_table(rows);
+    return SQL_SUCCESS;
+}
+
 /**
  * Internal retrieve information about indexed columns.
  * @param stmt statement handle
@@ -10793,6 +10907,11 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     unescpat(tname);
     if (id != SQL_BEST_ROWID) {
 	return SQL_SUCCESS;
+    }
+    if (d->version >= verinfo(3,37,0)) {
+        sret = starttran(s);
+        if (sret != SQL_SUCCESS) return sret;
+        return best_row_columns(s, d, tname, asize);
     }
     sql = sqlite3_mprintf("PRAGMA index_list(%Q)", tname);
     if (!sql) {
@@ -19953,20 +20072,7 @@ drvcolumns(SQLHSTMT stmt,
                             int size = mm, scale = -1;
                             int bytes = cis_default_transfer_size(sqltype, nosign,
                                                                   s->nowchar[0], mm);
-                            switch (sqltype) {
-                            case SQL_TINYINT: size = 3; scale = 0; break;
-                            case SQL_SMALLINT: size = 5; scale = 0; break;
-                            case SQL_INTEGER: size = 10; scale = 0; break;
-#ifdef SQL_BIGINT
-                            case SQL_BIGINT: size = nosign ? 20 : 19; scale = 0; break;
-#endif
-                            case SQL_FLOAT: size = 24; break;
-                            case SQL_DOUBLE: size = 53; break;
-                            default:
-                                if (sub == SQL_CODE_TIME || sub == SQL_CODE_TIMESTAMP)
-                                    scale = dd;
-                                break;
-                            }
+                            size = catalog_precision(sqltype, nosign, mm, dd, &scale);
                             sprintf(buf, "%d", sqltype);
                             s->rows[ir + 4] = xstrdup(buf);
                             s->rows[ir + 13] = xstrdup(sub ? stringify(SQL_DATETIME) : buf);

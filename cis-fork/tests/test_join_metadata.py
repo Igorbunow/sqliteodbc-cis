@@ -277,6 +277,53 @@ def checks(api, h, mode, note, longnames=False):
         with api.handle(3, h) as st:
             api.exec(st, f'DROP TABLE {table}', mode)
 
+    special = getattr(dm, 'SQLSpecialColumns' + mode)
+    special.argtypes, special.restype = [P, S, P, S, P, S, P, S, S, S], S
+    for table, definition, expected in (
+        ('BestId', '(id INTEGER PRIMARY KEY, v TEXT NOT NULL UNIQUE)', ['id']),
+        ('BestPacked', '(a TEXT, b TEXT, PRIMARY KEY(b,a)) WITHOUT ROWID', ['b', 'a']),
+        ('BestUnique', '(a TEXT NOT NULL, b TEXT NOT NULL, UNIQUE(b,a))', ['b', 'a']),
+        ('BestMixed', '(a TEXT NOT NULL, b TEXT, UNIQUE(a,b))', ['_ROWID_']),
+        ('BestShadow', '(_rowid_ TEXT, v INT)', ['ROWID']),
+        ('BestHidden', '(_rowid_ TEXT, rowid TEXT, oid TEXT)', []),
+        ('BestExpr', '(v TEXT NOT NULL)', ['_ROWID_']),
+        ('BestPartial', '(v TEXT NOT NULL)', ['_ROWID_']),
+        ('BestView', None, []),
+        ('BestAbsent', None, []),
+    ):
+        sqls = [f'CREATE TABLE {table}{definition}'] if definition else []
+        if table == 'BestView':
+            sqls.append('CREATE VIEW BestView AS SELECT 1 AS v')
+        if table == 'BestExpr':
+            sqls.append('CREATE UNIQUE INDEX bestExpression ON BestExpr(lower(v))')
+        if table == 'BestPartial':
+            sqls.append("CREATE UNIQUE INDEX bestSubset ON BestPartial(v) WHERE v <> ''")
+        for sql in sqls:
+            with api.handle(3, h) as st:
+                api.exec(st, sql, mode)
+        for nullable in (0, 1):
+            with api.handle(3, h) as st:
+                api.ok(special(st, 1, None, 0, None, 0, textbuf(table, mode), -3, 2, nullable),
+                       3, st, 'SQLSpecialColumns')
+                rows = []
+                while True:
+                    rc = api.fetch(st)
+                    if rc == 100:
+                        break
+                    api.ok(rc, 3, st, 'Fetch special')
+                    row = []
+                    for col in (2, 8):
+                        buf, size = C.create_string_buffer(100), L()
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Special field')
+                        row.append(None if size.value == -1 else buf.value.decode('ascii'))
+                    rows.append(tuple(row))
+                wanted = [(name, '2' if name in ('ROWID', '_ROWID_') else '1') for name in expected]
+                require(rows == wanted, f'Best {table}/{nullable}: {rows} expected {wanted}')
+                note('PASS best', table, nullable, rows, mode)
+        if sqls:
+            with api.handle(3, h) as st:
+                api.exec(st, 'DROP VIEW BestView' if not definition else f'DROP TABLE {table}', mode)
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
