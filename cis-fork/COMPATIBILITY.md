@@ -2816,3 +2816,13 @@ for exact storage. SQLite may convert a numeric-looking string in a NUMERIC
 or DECIMAL column to INTEGER or REAL, losing trailing zeros or precision.
 See [ODBC numeric descriptors](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/overriding-default-precision-and-scale-for-numeric-data-types?view=sql-server-ver17)
 and [numeric conversions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-numeric?view=sql-server-ver17).
+
+### Exact numeric input for integer targets (alpha.242)
+
+For SQL_C_NUMERIC input to SQL_TINYINT, SQL_SMALLINT, SQL_INTEGER and
+SQL_BIGINT, the driver truncates fractional digits toward zero before
+checking the signed target range. It returns SQL_SUCCESS on fractional
+truncation and SQL_ERROR with 22003 on whole-digit overflow. For example,
+127.9 fits a signed tiny integer as 127, while 128 fails. Character
+parameter conversion is unchanged. See the
+[ODBC numeric conversion table](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-numeric?view=sql-server-ver17).

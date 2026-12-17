@@ -108,6 +108,33 @@ def exercise(lib, driver, version, log):
             ok(execute, st, wide('CREATE TABLE amounts(v TEXT)'), -3)
             ok(prepare, st, wide('INSERT INTO amounts VALUES(?)'), -3)
             ok(attribute, st, 10011, C.byref(apd), C.sizeof(P), None)
+            # A character buffer still follows the character conversion rules.
+            text_input = C.create_string_buffer(b"127.9")
+            lengths[0] = 5
+            ok(bind, st, 1, 1, 1, -6, 3, 0, text_input, 6, lengths)
+            reject("22001")
+            lengths[0] = 0
+            # Check both ends after truncation, including BIGINT beyond 2**53.
+            for target, bits, size in ((-6, 8, 3), (5, 16, 5), (4, 32, 10), (-5, 64, 19)):
+                limit = 1 << (bits - 1)
+                parameter(1, target, size)
+                for number, want in ((10*limit-1, limit-1), (-10*limit-9, -limit), (-9, 0)):
+                    pack(number)
+                    require(repeat(st) == 0, f'Integer conversion {bits} bits, {number}/10')
+                    expected.append(str(want))
+                for overflow in (limit, -limit-1):
+                    pack(overflow*10)
+                    reject('22003')
+            parameter(-1, 4, 10)
+            pack(-123)
+            ok(repeat, st)
+            expected.append('-1230')
+            parameter(0, -5, 19)
+            pack(10**38-1)
+            reject('22003')
+            pack(9007199254740993)
+            ok(repeat, st)
+            expected.append('9007199254740993')
             pack(10**38-1)
             parameter(0, 2, 38)
             ok(repeat, st)

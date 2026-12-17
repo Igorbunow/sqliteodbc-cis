@@ -353,3 +353,11 @@ interfaces. Alpha.241 verifies 15 TEXT rows per route, including packed
 column and row arrays, NULL, deferred input, batch snapshots and SQL_ADD.
 Readback uses SQL_C_CHAR to check the stored digits independently. Invalid
 sign, overflow and short target cases must leave no additional rows.
+
+### Alpha.241 Windows acceptance and alpha.242 integer boundaries
+
+Windows x64 f909717 passed ATTRIBUTES including all 15 numeric writes
+per route. Alpha.242 checks 29 stored values per route, including both
+signed limits at four widths, truncation toward zero, negative APD scale
+and exact BIGINT conversion beyond 53 bits. Overflow and rejected text
+inputs must add no rows.

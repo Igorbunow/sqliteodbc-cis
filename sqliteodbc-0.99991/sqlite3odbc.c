@@ -7809,6 +7809,17 @@ numeric_input(STMT *s, SQL_NUMERIC_STRUCT *value, int precision, int scale,
     int i, n = 0, shift = 0, nonzero = 0;
     int exact = target == SQL_DECIMAL || target == SQL_NUMERIC;
     SQLCHAR bytes[SQL_MAX_NUMERIC_LEN];
+    /* Truncate exact numeric input before the signed range check.
+     * The intermediate decimal text is not a character parameter. */
+    if (target == SQL_TINYINT || target == SQL_SMALLINT || target == SQL_INTEGER
+#ifdef SQL_BIGINT
+        || target == SQL_BIGINT
+#endif
+    ) {
+        exact = 1;
+        size = 19;
+        sqlscale = 0;
+    }
 
     if (precision < 1 || precision > 38 || scale < -128 || scale > 127 ||
         (exact && (size > 38 || sqlscale < -128 || sqlscale > 127))) {
@@ -7993,16 +8004,17 @@ integer_parameter(STMT *s, BINDPARM *p, int bits)
     sqlite_int64 value;
     sqlite_int64 high = (sqlite_int64)(((sqlite_uint64)1 << (bits - 1)) - 1);
     int text = p->s3type == SQLITE_TEXT;
+    int character_input = text && p->type != SQL_C_NUMERIC;
 
     if (text) {
         SQLLEN length;
 #ifdef SQL_BIGINT
         if (numeric_result(s, p->s3val, p->s3size, SQL_C_SBIGINT, &value,
-                           &length, 1) != SQL_SUCCESS) return SQL_ERROR;
+                           &length, character_input) != SQL_SUCCESS) return SQL_ERROR;
 #else
         SQLINTEGER n;
         if (numeric_result(s, p->s3val, p->s3size, SQL_C_SLONG, &n,
-                           &length, 1) != SQL_SUCCESS) return SQL_ERROR;
+                           &length, character_input) != SQL_SUCCESS) return SQL_ERROR;
         value = n;
 #endif
     } else if (p->s3type == SQLITE_INTEGER) {
@@ -8022,7 +8034,7 @@ integer_parameter(STMT *s, BINDPARM *p, int bits)
     p->s3lival = value;
     return SQL_SUCCESS;
 range:
-    setstat(s, -1, "integer parameter out of range", text ? "22001" : "22003");
+    setstat(s, -1, "integer parameter out of range", character_input ? "22001" : "22003");
     return SQL_ERROR;
 }
 
