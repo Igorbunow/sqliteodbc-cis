@@ -2506,3 +2506,16 @@ column count to distinguish DML without output columns from queries.
 SQLRowCount reports affected rows including cumulative parameter array
 counts. A DELETE matching no rows returns SQL_NO_DATA in ODBC 3.
 Statements with output columns retain their existing result path.
+
+Windows x64 acceptance 20261217T180209Z (b52a8ce) passed 42 recovery
+scenarios, 17010 metadata rows and 903 common table expression checks.
+
+### Alpha.216 — DML with RETURNING
+
+With bundled SQLite, INSERT, UPDATE, DELETE and REPLACE with RETURNING
+expose result columns at preparation. Execution materializes the result
+before fetching, including with StepAPI. SQLRowCount reports changes
+across parameter sets. SQL_ATTR_MAX_ROWS limits only the returned rows.
+Closing without fetching leaves the writes subject to normal transaction
+control. Dynamic and keyset cursors fall back to a static result so
+cursor movement cannot replay a write.

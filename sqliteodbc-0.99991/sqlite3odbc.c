@@ -1879,11 +1879,14 @@ retrieve:
 	ncol = sqlite3_column_count(tres.stmt);
         if (keep) s->s3stmt_noreset = 0;
 	while (1) {
-	    if (s->max_rows && tres.nrow >= s->max_rows) {
+	    if (!s->returning_rows && s->max_rows && tres.nrow >= s->max_rows) {
 		rc = SQLITE_OK;
 		goto tbldone;
 	    }
 	    rc = sqlite3_step(tres.stmt);
+            /* Limit displayed rows, never the writes or later parameter sets. */
+            if (rc == SQLITE_ROW && s->returning_rows && s->max_rows &&
+                tres.nrow >= s->max_rows) continue;
 	    if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
                 if (tres.nrow == 0) {
                     ncol = sqlite3_column_count(tres.stmt);
@@ -13492,7 +13495,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         goto done;
     case SQL_DIAG_ROW_COUNT:
         if (s && info) {
-            *((SQLLEN *) info) = s->isselect ? 0 : s->nrows;
+            *((SQLLEN *) info) = s->isselect ? (s->returning_rows ? s->changed_rows : 0) : s->nrows;
             ret = SQL_SUCCESS;
         }
         goto done;
@@ -15002,6 +15005,7 @@ refresh_cached_row(STMT *s, sqlite3_stmt *stmt, int row)
 static int
 keyset_source(STMT *s)
 {
+    if (s->returning_rows) return 0;
 #ifdef FULL_METADATA
     int i, j;
     COL *c = s->dyncols;
@@ -22277,7 +22281,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     if (s->curtype != SQL_CURSOR_FORWARD_ONLY && s->rowprs >= 0 && s->row_count0) {
         s->rowp = s->rowprs + (int) s->row_count0 - 1;
     }
-    s->changed_rows = 0;
+    if (!s->returning_rows) s->changed_rows = 0;
     s->row_count0 = 0;
     if (s->row_count) {
 	*s->row_count = s->row_count0;
@@ -23545,6 +23549,30 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
     return ret;
 }
 
+/* Only prepare potential RETURNING statements early. Ordinary DML may
+ * contain ODBC positioned syntax that SQLite cannot prepare directly. */
+static int
+has_returning_clause(char *p)
+{
+    int depth = 0;
+    while (*(p = sql_skip_trivia(p))) {
+        char *word = p, *end = sql_token_end(p);
+        if (end != p) {
+            p = end;
+            continue;
+        }
+        if (*p == '(') ++depth;
+        if (*p == ')' && depth) --depth;
+        while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+               (*p >= '0' && *p <= '9') || *p == '_' || *p == '$' ||
+               (unsigned char)*p >= 128) ++p;
+        if (!depth && p - word == 9 && !strncasecmp(word, "returning", 9))
+            return 1;
+        if (p == word) ++p;
+    }
+    return 0;
+}
+
 /* Parameter bindings survive a new preparation, previous SQL does not. */
 static void
 clear_preparation(STMT *s)
@@ -23555,6 +23583,7 @@ clear_preparation(STMT *s)
     freep(&s->query);
     s->nparams = 0;
     s->isselect = 0;
+    s->returning_rows = 0;
 }
 
 /**
@@ -23605,6 +23634,8 @@ noconn:
 	replilike((char *) s->query);
     }
     errp = NULL;
+    if (s->isselect == 0 && has_returning_clause((char *)s->query))
+        s->isselect = 1;
     if (s->isselect == 1) {
 	int ret, ncols, nretry = 0;
 	const char *rest;
@@ -23653,9 +23684,13 @@ noconn:
 	ncols = sqlite3_column_count(s3stmt);
         /* WITH may prefix DML. Let SQLite distinguish it from a query
          * or a statement with RETURNING before choosing the cursor path. */
-        if (!ncols && !strncasecmp(sql_skip_trivia((char *)s->query), "with", 4)) {
+        if (!ncols && strncasecmp(sql_skip_trivia((char *)s->query), "pragma", 6)) {
             s->isselect = 0;
         }
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
+        if (ncols && !sqlite3_stmt_readonly(s3stmt) &&
+            has_returning_clause((char *)s->query)) s->returning_rows = 1;
+#endif
 	s->guessed_types = 0;
 	setupdyncols(s, s3stmt, &ncols);
 	s->ncols = ncols;
@@ -24101,7 +24136,7 @@ execute_set:
     }
     append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
     if (!append) freeresult(s, 0);
-    if (s->isselect == 1 && !d->intrans &&
+    if (!s->returning_rows && s->isselect == 1 && !d->intrans &&
 	s->curtype == SQL_CURSOR_FORWARD_ONLY &&
 	d->step_enable && !s->insensitive && s->nparams == 0 && d->cur_s3stmt == NULL) {
 	s->nrows = -1;
@@ -24163,6 +24198,7 @@ execute_set:
 	ret = SQL_ERROR;
 	goto cleanup;
     }
+    if (s->returning_rows) s->changed_rows += sqlite3_changes(d->sqlite);
 done:
     mkbindcols(s, s->ncols);
 done2:

@@ -2529,6 +2529,71 @@ def deferred_select(api, h, mode, label, note, dm, attr):
             require(count.value == width, f'{label} {sql} columns={count.value}')
             note('VALUES verified', label, 'width', width)
     check_cte(api, h, mode, label, note, dm, attr)
+    check_returning(api, h, mode, label, note, dm, attr)
+
+
+def check_returning(api, h, mode, label, note, dm, attr):
+    columns, count = dm.SQLNumResultCols, dm.SQLRowCount
+    columns.argtypes, columns.restype = [P, C.POINTER(S)], S
+    count.argtypes, count.restype = [P, C.POINTER(L)], S
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TEMP TABLE RetRows(x INTEGER PRIMARY KEY)', mode)
+    for case, sql, changed, rows, total, limit in (
+            ('insert', 'INSERT INTO RetRows VALUES(1),(2) RETURNING x', 2, [1, 2], 3, 0),
+            ('update', 'UPDATE RetRows SET x=x+10 ReTuRnInG x', 2, [11, 12], 23, 0),
+            ('miss', 'DELETE FROM RetRows WHERE x=0 RETURNING x', 0, [], 23, 0),
+            ('cte', 'WITH q AS (SELECT 11) DELETE FROM RetRows WHERE x IN q RETURNING x', 1, [11], 12, 0),
+            ('array', 'INSERT INTO RetRows VALUES(?) RETURNING x', 3, [3, 4, 5], 24, 0),
+            ('limit', 'REPLACE INTO RetRows VALUES(?) RETURNING x', 3, [6], 45, 1),
+            ('delete', 'DELETE FROM RetRows RETURNING x', 7, [3, 4, 5, 6, 7, 8, 12], 0, 0)):
+        with api.handle(3, h) as st:
+            if limit:
+                api.ok(attr(st, 1, P(limit), 0), 3, st, 'Limit RETURNING')
+            api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+            width, affected = S(-1), L(-1)
+            api.ok(columns(st, C.byref(width)), 3, st, sql)
+            require(width.value == 1, f'{label} {case} RETURNING columns={width.value}')
+            note('Returning verified', label, case, 'width')
+            if '?' in sql:
+                params = (C.c_int * 3)(*(range(6, 9) if limit else range(3, 6)))
+                lengths = (L * 3)(4, 4, 4)
+                api.ok(attr(st, 22, P(3), 0), 3, st, sql)
+                api.ok(api.param(st, 1, 1, 4, 4, 10, 0, params, 4, lengths), 3, st, sql)
+            api.ok(api.execute(st), 3, st, sql)
+            api.ok(count(st, C.byref(affected)), 3, st, sql)
+            require(affected.value == changed, f'{label} {case} count={affected.value}')
+            note('Returning verified', label, case, 'count')
+            got = []
+            for _ in rows:
+                api.ok(api.fetch(st), 3, st, sql)
+                value, size = C.c_int(), L()
+                api.ok(api.get(st, 1, 4, C.byref(value), 4, C.byref(size)), 3, st, sql)
+                require(size.value == 4, sql)
+                got.append(value.value)
+            api.ok(api.fetch(st), 3, st, sql, (100,))
+            require((got if '?' in sql else sorted(got)) == rows, f'{case} rows={got}')
+            note('Returning verified', label, case, 'rows')
+        api.value(h, 'SELECT coalesce(sum(x),0) FROM RetRows', str(total).encode(), mode=mode)
+        note('Returning verified', label, case, 'contents')
+    sql = 'INSERT INTO RetRows VALUES(9) RETURNING x'
+    close = dm.SQLCloseCursor
+    close.argtypes, close.restype = [P], S
+    with api.handle(3, h) as st:
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, sql)
+        for attempt in range(2):
+            with api.handle(3, h) as control:
+                api.exec(control, 'SAVEPOINT ret_test', mode)
+            api.ok(api.execute(st), 3, st, sql)
+            api.ok(close(st), 3, st, 'Close without fetch')
+            api.value(h, 'SELECT count(*) FROM RetRows WHERE x=9', b'1', mode=mode)
+            note('Returning verified', label, attempt, 'close')
+            for command in ('ROLLBACK TO ret_test', 'RELEASE ret_test'):
+                with api.handle(3, h) as control:
+                    api.exec(control, command, mode)
+            api.value(h, 'SELECT count(*) FROM RetRows', b'0', mode=mode)
+            note('Returning verified', label, attempt, 'rollback')
+    with api.handle(3, h) as st:
+        api.exec(st, 'DROP TABLE RetRows', mode)
 
 
 def check_cte(api, h, mode, label, note, dm, attr):
@@ -2665,6 +2730,7 @@ if __name__ == '__main__':
                   "Deferred SELECT verified": set(),
                   "VALUES verified": set(),
                   "CTE verified": set(),
+                  "Returning verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2679,10 +2745,12 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite CTE', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite RETURNING', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
+                if name == "Returning verified":
+                    target = 1376
                 if name == "CTE verified":
                     target = 903
                 if name == "VALUES verified":
@@ -2746,7 +2814,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS CTE 903')
+            note('PASS RETURNING 1376')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
