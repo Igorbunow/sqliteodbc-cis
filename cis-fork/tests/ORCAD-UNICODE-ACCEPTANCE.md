@@ -75,3 +75,15 @@ Both edit and add produced ORCIS-6190. Neither fixture changed.
 Retest with a fresh DSN, the OrCAD CIS preset and Unicode search disabled.
 Expect B after replay and verify edits and additions on disk, including
 temporary part numbers. Explicit ReadOnly=1 must still prevent writes.
+
+### Capture CIS 25.1 preset (8979bda, 20261217T002542Z)
+
+Verified installed DLL hash and both profile switches. All 19 Capture B
+opens used B with actual_ro=0, including 15 with app_ro=1. Explicit and
+stored ReadOnly and UnicodeSearch controls remained read-only.
+A retained six original components and no temporary links. B retained all
+six originals plus TMP-1 through TMP-4 and four corresponding TMPPRTS
+rows. TMP-4 contained TEST-900 and 33k. Capture supplied only four fields
+for TMP-2, consistent with its three NULLs. Both integrity checks passed.
+No Capture UPDATE was issued. The old edited counter counted a new 12k
+part. Use --update-only for separate ODBC rollback and commit evidence.

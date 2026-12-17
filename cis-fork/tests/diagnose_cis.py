@@ -128,10 +128,46 @@ def run(folder, log):
             for db in (first, second):
                 with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
                     note(db.name, 'rows, edited, added', conn.execute(
-                        """SELECT count(*), sum("Value"='12k'), sum(Description='TEST-900' AND "Value"='33k') FROM Component""").fetchone())
+                        """SELECT count(*), sum(PartNumber GLOB '[AB]-R00[1-5]' AND "Value"='12k'), sum(Description='TEST-900' AND "Value"='33k') FROM Component""").fetchone())
 
         options(ReadOnly=0, UnicodeSearch=0, CatalogMode='Standard', Tracefile=folder / 'baseline.log')
         profile(first)
+        if sys.argv[1:] == ['--update-only']:
+            options(ForceDSNDatabase=1, AdvisoryAccessMode=1)
+
+            def snapshot(db):
+                with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
+                    return dict(conn.execute('SELECT PartNumber, "Value" FROM Component'))
+
+            initial, expected = snapshot(first), snapshot(second)
+            require(expected['B-R001'] == '10k', 'Initial value')
+            original = probe('A')
+            options(Database=second)
+            for end, value in ((1, '11k'), (0, '12k')):
+                with api.handle(2, env) as h:
+                    api.ok(api.setattr(h, 101, P(1), 0), 2, h, 'Read-only hint')
+                    rc = api.driverconnect['W'](h, None, textbuf(original, 'W'), -3, None, 0, None, 0)
+                    api.ok(rc, 2, h, 'Replay A', (0, 1))
+                    try:
+                        api.value(h, 'SELECT min(PartNumber) FROM Component', b'B-C001')
+                        api.ok(api.setattr(h, 102, P(0), 0), 2, h, 'Manual commit')
+                        try:
+                            query = """SELECT "Value" FROM Component WHERE PartNumber='B-R001'"""
+                            with api.handle(3, h) as st:
+                                api.exec(st, f"""UPDATE Component SET "Value"='{value}' WHERE PartNumber='B-R001'""")
+                            api.value(h, query, value.encode())
+                        except Exception:
+                            api.endtran(2, h, 1)
+                            raise
+                        api.ok(api.endtran(2, h, end), 2, h, 'End transaction')
+                    finally:
+                        api.ok(api.disconnect(h), 2, h, 'Disconnect')
+                if not end:
+                    expected['B-R001'] = value
+                require(snapshot(first) == initial and snapshot(second) == expected, 'On-disk mismatch')
+                note('PASS', 'rollback' if end else 'commit', expected['B-R001'])
+            note('PASS CIS UPDATE')
+            return
         access('SQLDriverConnectW', True)
         access('SQLDriverConnectW', True, 'AdvisoryAccessMode=1;')
         dialog(name, 'Compatibility → OrCAD CIS → Да. Проверьте обе нижние галочки и нажмите OK.', True, 'CIS 25.1')
