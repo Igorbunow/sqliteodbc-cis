@@ -10496,10 +10496,10 @@ drvprimarykeys(SQLHSTMT stmt,
     STMT *s;
     DBC *d;
     SQLRETURN sret;
-    int i, asize, ret, nrows, ncols, nrows2 = 0, ncols2 = 0;
-    int namec = -1, uniquec = -1, namec2 = -1, uniquec2 = -1, offs, seq = 1;
+    int i, asize, ret, nrows, ncols;
+    int namec = -1, pkc = -1, offs;
     PTRDIFF_T size;
-    char **rowp = NULL, **rowp2 = NULL, *errp = NULL, *sql, tname[512];
+    char **rowp = NULL, *errp = NULL, *sql, tname[512];
 
     sret = mkresultset(stmt, pkeySpec2, array_size(pkeySpec2),
 		       pkeySpec3, array_size(pkeySpec3), &asize);
@@ -10550,79 +10550,18 @@ drvprimarykeys(SQLHSTMT stmt,
 	int typec;
 
 	namec = findcol(rowp, ncols, "name");
-	uniquec = findcol(rowp, ncols, "pk");
+	pkc = findcol(rowp, ncols, "pk");
 	typec = findcol(rowp, ncols, "type");
-	if (namec >= 0 && uniquec >= 0 && typec >= 0) {
+	if (namec >= 0 && pkc >= 0 && typec >= 0) {
 	    for (i = 1; i <= nrows; i++) {
-		if (*rowp[i * ncols + uniquec] != '0') {
+		if (*rowp[i * ncols + pkc] != '0') {
 		    size++;
 		}
 	    }
 	}
     }
     if (size == 0) {
-	sql = sqlite3_mprintf("PRAGMA index_list(%Q)", tname);
-	if (!sql) {
-	    sqlite3_free_table(rowp);
-	    return nomem(s);
-	}
-	dbtraceapi(d, "sqlite3_get_table", sql);
-	ret = sqlite3_get_table(d->sqlite, sql, &rowp2, &nrows2, &ncols2,
-				&errp);
-	sqlite3_free(sql);
-	if (ret != SQLITE_OK) {
-	    sqlite3_free_table(rowp);
-	    sqlite3_free_table(rowp2);
-	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    errp ? errp : "unknown error", ret);
-	    if (errp) {
-		sqlite3_free(errp);
-		errp = NULL;
-	    }
-	    return SQL_ERROR;
-	}
-	if (errp) {
-	    sqlite3_free(errp);
-	    errp = NULL;
-	}
-    }
-    if (ncols2 * nrows2 > 0) {
-	namec2 = findcol(rowp2, ncols2, "name");
-	uniquec2 = findcol(rowp2, ncols2, "unique");
-	if (namec2 >= 0 && uniquec2 >=  0) {
-	    for (i = 1; i <= nrows2; i++) {
-		int nnrows, nncols, nlen = 0;
-		char **rowpp;
-
-		if (rowp2[i * ncols2 + namec2]) {
-		    nlen = strlen(rowp2[i * ncols2 + namec2]);
-		}
-		if (nlen < 17 ||
-		    strncmp(rowp2[i * ncols2 + namec2],
-			    "sqlite_autoindex_", 17)) {
-		    continue;
-		}
-		if (*rowp2[i * ncols2 + uniquec2] != '0') {
-		    ret = SQLITE_ERROR;
-		    sql = sqlite3_mprintf("PRAGMA index_info(%Q)",
-					  rowp2[i * ncols2 + namec2]);
-		    if (sql) {
-			dbtraceapi(d, "sqlite3_get_table", sql);
-			ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
-						&nnrows, &nncols, NULL);
-			sqlite3_free(sql);
-		    }
-		    if (ret == SQLITE_OK) {
-			size += nnrows;
-			sqlite3_free_table(rowpp);
-		    }
-		}
-	    }
-	}
-    }
-    if (size == 0) {
 	sqlite3_free_table(rowp);
-	sqlite3_free_table(rowp2);
 	return SQL_SUCCESS;
     }
     s->nrows = size;
@@ -10631,18 +10570,19 @@ drvprimarykeys(SQLHSTMT stmt,
     if (!s->rows) {
 	s->nrows = 0;
 	sqlite3_free_table(rowp);
-	sqlite3_free_table(rowp2);
 	return nomem(s);
     }
     s->rows[0] = (char *) size;
     s->rows += 1;
     memset(s->rows, 0, sizeof (char *) * size);
     s->rowfree = freerows;
-    offs = s->ncols;
     if (rowp) {
 	for (i = 1; i <= nrows; i++) {
-	    if (*rowp[i * ncols + uniquec] != '0') {
-		char buf[32];
+	    if (*rowp[i * ncols + pkc] != '0') {
+		/* SQLite pk is the one-based key ordinal, independent of cid. */
+		int seq = atoi(rowp[i * ncols + pkc]);
+		if (seq < 1 || seq > s->nrows) continue;
+		offs = seq * asize;
 
 #if defined(_WIN32) || defined(_WIN64)
 		s->rows[offs + 0] = xstrdup(d->xcelqrx ? "main" : "");
@@ -10653,81 +10593,11 @@ drvprimarykeys(SQLHSTMT stmt,
 #endif
 		s->rows[offs + 2] = xstrdup(tname);
 		s->rows[offs + 3] = xstrdup(rowp[i * ncols + namec]);
-		sprintf(buf, "%d", seq++);
-		s->rows[offs + 4] = xstrdup(buf);
-		offs += s->ncols;
-	    }
-	}
-    }
-    if (rowp2) {
-	for (i = 1; i <= nrows2; i++) {
-	    int nnrows, nncols, nlen = 0;
-	    char **rowpp;
-
-	    if (rowp2[i * ncols2 + namec2]) {
-		nlen = strlen(rowp2[i * ncols2 + namec2]);
-	    }
-	    if (nlen < 17 ||
-		strncmp(rowp2[i * ncols2 + namec2], "sqlite_autoindex_", 17)) {
-		continue;
-	    }
-	    if (*rowp2[i * ncols2 + uniquec2] != '0') {
-		int k;
-
-		ret = SQLITE_ERROR;
-		sql = sqlite3_mprintf("PRAGMA index_info(%Q)",
-				      rowp2[i * ncols2 + namec2]);
-		if (sql) {
-		    dbtraceapi(d, "sqlite3_get_table", sql);
-		    ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
-					    &nnrows, &nncols, NULL);
-		    sqlite3_free(sql);
-		}
-		if (ret != SQLITE_OK) {
-		    continue;
-		}
-		for (k = 0; nnrows && k < nncols; k++) {
-		    if (strcmp(rowpp[k], "name") == 0) {
-			int m;
-
-			for (m = 1; m <= nnrows; m++) {
-			    int roffs = offs + (m - 1) * s->ncols;
-
-#if defined(_WIN32) || defined(_WIN64)
-			    s->rows[roffs + 0] =
-				xstrdup(d->xcelqrx ? "main" : "");
-			    s->rows[roffs + 1] = xstrdup("");
-#else
-			    s->rows[roffs + 0] = xstrdup("");
-			    s->rows[roffs + 1] = xstrdup("");
-#endif
-			    s->rows[roffs + 2] = xstrdup(tname);
-			    s->rows[roffs + 3] =
-				xstrdup(rowpp[m * nncols + k]);
-			    s->rows[roffs + 5] =
-				xstrdup(rowp2[i * ncols2 + namec2]);
-			}
-		    } else if (strcmp(rowpp[k], "seqno") == 0) {
-			int m;
-
-			for (m = 1; m <= nnrows; m++) {
-			    int roffs = offs + (m - 1) * s->ncols;
-			    int pos = m - 1;
-			    char buf[32];
-
-			    sscanf(rowpp[m * nncols + k], "%d", &pos);
-			    sprintf(buf, "%d", pos + 1);
-			    s->rows[roffs + 4] = xstrdup(buf);
-			}
-		    }
-		}
-		offs += nnrows * s->ncols;
-		sqlite3_free_table(rowpp);
+		s->rows[offs + 4] = xstrdup(rowp[i * ncols + pkc]);
 	    }
 	}
     }
     sqlite3_free_table(rowp);
-    sqlite3_free_table(rowp2);
     return SQL_SUCCESS;
 }
 

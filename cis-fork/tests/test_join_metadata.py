@@ -167,6 +167,37 @@ def checks(api, h, mode, note, longnames=False):
             'c INTEGER AS (length(a)) STORED NOT NULL)', [('a', 1), ('b', 1), ('c', 0)])
 
 
+    primary = getattr(dm, 'SQLPrimaryKeys' + mode)
+    primary.argtypes, primary.restype = [P, P, S, P, S, P, S], S
+    for table, declaration, expected in (
+        ('PkReverse', '(a TEXT, b TEXT, PRIMARY KEY(b,a))', ['b', 'a']),
+        ('PkPacked', '(a TEXT, x INT, b TEXT, PRIMARY KEY(b,a)) WITHOUT ROWID', ['b', 'a']),
+        ('PkUnique', '(a TEXT UNIQUE, b INT UNIQUE)', []),
+        ('PkNone', '(a TEXT)', []),
+        ('PkSingle', '(a INTEGER PRIMARY KEY, b TEXT UNIQUE)', ['a']),
+    ):
+        with api.handle(3, h) as st:
+            api.exec(st, f'CREATE TABLE {table} {declaration}', mode)
+        with api.handle(3, h) as st:
+            api.ok(primary(st, None, 0, None, 0, textbuf(table, mode), -3), 3, st, 'SQLPrimaryKeys')
+            rows = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 3, st, 'Fetch primary key')
+                row = []
+                for col in (3, 4, 5):
+                    buf, size = C.create_string_buffer(80), L()
+                    api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Key field')
+                    row.append(buf.value.decode('ascii'))
+                rows.append(tuple(row))
+            wanted = [(table, name, str(i)) for i, name in enumerate(expected, 1)]
+            require(rows == wanted, f'{table}: {rows} expected {wanted}')
+            note('PASS primary', table, rows, mode)
+        with api.handle(3, h) as st:
+            api.exec(st, f'DROP TABLE {table}', mode)
+
 def run(folder, note):
     import winreg as reg
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:

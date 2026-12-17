@@ -1752,3 +1752,16 @@ Windows x64 acceptance 20261217T020015Z (cb8a7a0, tests 775a8d9)
 passed 168 checks on the same DLL. Ordinary nullable text and composite
 keys returned NULL. STRICT and WITHOUT ROWID keys reported SQL_NO_NULLS.
 Derived tables and CTEs retained the outer join uncertainty.
+
+Windows x64 acceptance 20261217T020223Z (cb8a7a0, tests 844b5b9)
+passed 248 checks including 80 SQLColumns checks. Filtered generated
+columns retained their ordinals. The installed DLL hash matched.
+
+### Alpha.169 Primary key catalog
+
+SQLPrimaryKeys reports declared primary key columns in SQLite key order
+(KEY_SEQ starts at one), including WITHOUT ROWID tables. Tables with
+only UNIQUE constraints now return an empty key result. Applications
+that relied on inferred keys should declare a PRIMARY KEY or inspect
+unique indexes with SQLStatistics.
+See [SQLPrimaryKeys](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlprimarykeys-function?view=sql-server-ver17).
