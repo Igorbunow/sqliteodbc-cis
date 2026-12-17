@@ -2297,3 +2297,13 @@ or schema argument is a percent sign. Rows sort by type, catalog, schema
 and table name. A percent catalog still searches main for ordinary
 listings. Use an explicit attached alias to list its objects. The special
 catalog enumeration request with empty schema and table is unchanged.
+
+Windows x64 acceptance 20261217T135121Z (1df801b) passed 42 recovery
+scenarios, 17010 metadata rows and 672 table order and filter checks.
+
+### Alpha.197 — column order and table privilege filters
+
+SQLColumns lists matching tables and views by name, preserving declaration
+order and original column ordinals within each object. SQLTablePrivileges
+retains table filters with a percent catalog. Ordinary percent listings
+still target main. Reported privileges remain synthetic.

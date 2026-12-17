@@ -1175,6 +1175,46 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                 note('Table order verified', label, case, explicit)
     execute('DROP TABLE TypeProbeAlpha')
     execute('DROP TABLE TypeProbeZulu')
+    objects = ('MetaAlpha', 'MetaMiddle', 'MetaZulu')
+    execute('CREATE TABLE MetaZulu(z INTEGER, a TEXT)')
+    execute('CREATE VIEW MetaMiddle AS SELECT z, a FROM MetaZulu')
+    execute('CREATE TABLE MetaAlpha(z INTEGER, a TEXT)')
+    for kind in ('columns', 'rights'):
+        for case, cat, pattern, names in (
+                ('pattern', '%', 'Meta%', objects),
+                ('exact', '%', 'MetaMiddle', objects[1:2]),
+                ('absent', '%', 'MetaAbsent', ()),
+                ('named', 'main', 'Meta%', objects)):
+            for explicit in (False, True):
+                detail = f'{label} {kind} {case} explicit={explicit}'
+                with api.handle(3, writer) as st:
+                    metadata_args = [st]
+                    for value in (cat, '', pattern):
+                        metadata_args.extend((argument(value), len(value) if explicit else -3))
+                    if kind == 'columns':
+                        column = 'a' if case == 'named' else '%'
+                        rc = api.columns[mode](*metadata_args, argument(column), 1 if explicit else -3)
+                        fields = (3, 4, 17)
+                        suffixes = [('z', '1'), ('a', '2')] if column == '%' else [('a', '2')]
+                    else:
+                        rc = privileges(*metadata_args)
+                        fields = (3, 6)
+                        suffixes = [(v,) for v in ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')]
+                    api.ok(rc, 3, st, detail)
+                    for name in names:
+                        for suffix in suffixes:
+                            api.ok(api.fetch(st), 3, st, detail)
+                            for col, value in zip(fields, (name,) + suffix):
+                                buf, size = C.create_string_buffer(128), L()
+                                api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                                raw = value.encode(codec)
+                                require(size.value == len(raw) and buf.raw[:len(raw)] == raw,
+                                        f'{detail} col={col} expected={value} got={buf.raw[:24]!r}')
+                    api.ok(api.fetch(st), 3, st, detail, (100,))
+                    note('Metadata order verified', label, kind + '-' + case, explicit)
+    execute('DROP VIEW MetaMiddle')
+    execute('DROP TABLE MetaAlpha')
+    execute('DROP TABLE MetaZulu')
     execute('DROP VIEW TypeProbeView')
     execute('DROP TABLE TypeProbeTable')
 
@@ -2003,6 +2043,7 @@ if __name__ == '__main__':
                   "Catalog enumeration verified": set(),
                   "Table types verified": set(),
                   "Table order verified": set(),
+                  "Metadata order verified": set(),
                   "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
@@ -2017,11 +2058,11 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite TABLE ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite METADATA ORDER', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
-                if name in ("Table types verified", "Table order verified"):
+                if name in ("Table types verified", "Table order verified", "Metadata order verified"):
                     target = 672
                 if name == "Catalog enumeration verified":
                     target = 504
@@ -2050,7 +2091,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS TABLE ORDER 672')
+            note('PASS METADATA ORDER 672')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

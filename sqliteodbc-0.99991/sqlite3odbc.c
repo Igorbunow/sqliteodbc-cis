@@ -9992,19 +9992,6 @@ drvtableprivileges(SQLHSTMT stmt,
     s = (STMT *) stmt;
     d = (DBC *) s->dbc;
     if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
-    if (all_catalog_request(s, cat, catLen)) {
-	table = NULL;
-	goto doit;
-    }
-    if (!s->metadata_id && schema && (schemaLen > 0 || schemaLen == SQL_NTS) &&
-	schema[0] == '%') {
-	if ((!cat || catLen == 0 || !cat[0]) &&
-	    (!table || tableLen == 0 || !table[0])) {
-	    table = NULL;
-	    goto doit;
-	}
-    }
-doit:
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
@@ -20175,11 +20162,11 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
     if (npatt) {
 	sql = sqlite3_mprintf("select tbl_name from %Q.sqlite_master where "
 			      "(type = 'table' or type = 'view') "
-			      "and tbl_name like %Q ESCAPE '\\'", catalog ? catalog : "main", tname);
+			      "and tbl_name like %Q ESCAPE '\\' ORDER BY tbl_name", catalog ? catalog : "main", tname);
     } else {
 	sql = sqlite3_mprintf("select tbl_name from %Q.sqlite_master where "
 			      "(type = 'table' or type = 'view') "
-			      "and lower(tbl_name) = lower(%Q)", catalog ? catalog : "main", tname);
+			      "and lower(tbl_name) = lower(%Q) ORDER BY tbl_name", catalog ? catalog : "main", tname);
     }
     if (!sql) {
 	return nomem(s);
