@@ -16,8 +16,10 @@ WRITER_EXIT = 73
 SIZE = 4194304
 
 
-def connection(api, env, name, journal, mode, stream=False):
+def connection(api, env, name, journal, mode, stream=False, catalog=False):
     text = f'DSN={name};JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
+    if catalog:
+        text += "CatalogMode=Main;"
     if stream:
         text += "StepAPI=1;"
     return api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text)
@@ -1113,6 +1115,40 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         if phase == 'second':
             execute('DROP TABLE main.ParentNS')
             execute("""DETACH "team's data" """)
+        first = "team's data"
+        second = 'other.db'
+        for kind, pc, fc, expected in (
+            ('pair', second, second, second),
+            ('parent', second, None, second),
+            ('child', None, second, second),
+            ('first', first, first, None if phase == 'second' else first),
+            ('cross', first, second, None),
+            ('missing', 'absent', 'absent', None),
+            ('literal', '"OTHER.DB"', '"OTHER.DB"', second),
+            ('one', '', second, second),
+        ):
+            detail = f'{label} {phase} explicit {kind}'
+            def qualified(cat, name):
+                if cat is None:
+                    return (None, 0, None, 0, None, 0)
+                return (argument(cat), -3, argument(''), 0, argument(name), -3)
+
+            with api.handle(3, writer) as st:
+                if kind == 'literal':
+                    api.ok(set_stmt(st, 10014, P(1), 0), 3, st, detail)
+                api.ok(foreign(st, *qualified(pc, 'ParentNS'), *qualified(fc, 'ChildNS')), 3, st, detail)
+                if expected:
+                    tag = 'first' if expected == first else 'second'
+                    api.ok(api.fetch(st), 3, st, detail)
+                    for col, value in ((1, expected), (4, tag+'ID'), (5, expected),
+                                       (8, tag+'Ref'), (12, tag+'FK'), (13, tag+'PK')):
+                        buf, size = C.create_string_buffer(128), L()
+                        api.ok(api.get(st, col, ctype, buf, len(buf), C.byref(size)), 3, st, detail)
+                        raw = value.encode(codec)
+                        require(size.value == len(raw) and buf.raw[:len(raw)+term] == raw + bytes(term),
+                                f'{detail} col={col} got={buf.raw[:16].hex()} expected={raw.hex()}')
+                api.ok(api.fetch(st), 3, st, detail, (100,))
+                note('Explicit FK verified', label, phase, kind)
         for source, handle in (('writer', writer), ('peer', peer)):
             for kind in ('child', 'paired', 'literal', 'parent'):
                 detail = f'{label} {source} {phase} {kind}'
@@ -1700,7 +1736,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
             with connection(api, env, name, journal, mode, stream) as (h, _):
                 check_bound_shape(api, h, mode, note, label, stream)
                 check_manual_conflicts(api, h, mode, note, label)
-                with connection(api, env, name, journal, mode) as (peer, _):
+                with connection(api, env, name, journal, mode, catalog=True) as (peer, _):
                     check_manual_conflicts(api, h, mode, note, label, peer)
                     check_writer_retry(api, h, peer, mode, note, label)
                     check_commit_reader(api, h, peer, journal, mode, note, label)
@@ -1789,6 +1825,7 @@ if __name__ == '__main__':
                   'Cycle verified': set(), 'Cycle data verified': set(), 'Primary verified': set(),
                   'Key DDL verified': set(), 'Key text verified': set(), 'Identifier verified': set(), 'Index verified': set(),
                   "Pattern verified": set(), "Literal verified": set(),
+                  "Explicit FK verified": set(),
                   "Schema FK verified": set(), "Attached FK verified": set(),
                   "Column spelling verified": set(),
                   "Privileges verified": set(), "Spelling verified": set(),
@@ -1802,13 +1839,13 @@ if __name__ == '__main__':
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite ATTACHED FK', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite EXPLICIT FK', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == "Literal verified":
                     target = 2016
-                if name in ("Pattern verified", "Schema FK verified", "Attached FK verified"):
+                if name in ("Pattern verified", "Schema FK verified", "Attached FK verified", "Explicit FK verified"):
                     target = 1008
                 if name == 'Catalog name verified':
                     target = 1344
@@ -1831,7 +1868,7 @@ if __name__ == '__main__':
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
-            note('PASS ATTACHED FK 1008')
+            note('PASS EXPLICIT FK 1008')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

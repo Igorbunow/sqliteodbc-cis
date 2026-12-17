@@ -10285,7 +10285,7 @@ catalog_name_widths(STMT *s)
     int col, row;
     COL *copy = NULL;
 
-    for (col = 1; col < s->ncols; ++col) {
+    for (col = 0; col < s->ncols; ++col) {
         size_t width = s->cols[col].size;
         if (s->cols[col].type != SCOL_VARCHAR) continue;
         for (row = 1; row <= s->nrows; ++row) {
@@ -11505,7 +11505,7 @@ foreign_list_sql(DBC *d, const char *schema, const char *prefix, const char *tab
 
 static SQLRETURN
 schema_foreign_rows(STMT *s, char *pname, char *fname,
-                    const char *schema, const char *prefix)
+                    const char *schema, const char *prefix, const char *catalog)
 {
     DBC *d = (DBC *) s->dbc;
     int i, asize = s->ncols, ret, nrows, ncols, offs, namec, seqc, fromc, toc;
@@ -11514,6 +11514,10 @@ schema_foreign_rows(STMT *s, char *pname, char *fname,
     char *pkname = NULL;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql;
+    const char *pkcat = catalog ? catalog : "";
+#if defined(_WIN32) || defined(_WIN64)
+    if (!catalog && d->xcelqrx) pkcat = "main";
+#endif
     if (fname[0] != '\0') {
 	int plen;
 
@@ -11594,15 +11598,10 @@ nodata:
 		    continue;
 		}
 	    }
-#if defined(_WIN32) || defined(_WIN64)
-	    s->rows[roffs + 0] = xstrdup(d->xcelqrx ? "main" : "");
-	    s->rows[roffs + 1] = xstrdup("");
-#else
-	    s->rows[roffs + 0] = xstrdup("");
-	    s->rows[roffs + 1] = xstrdup("");
-#endif
+            s->rows[roffs + 0] = xstrdup(pkcat);
+            s->rows[roffs + 1] = xstrdup("");
 	    s->rows[roffs + 2] = xstrdup(ptab);
-	    s->rows[roffs + 4] = xstrdup("");
+	    s->rows[roffs + 4] = xstrdup(catalog ? catalog : "");
 	    s->rows[roffs + 5] = xstrdup("");
 	    s->rows[roffs + 6] = xstrdup(fname);
 	    s->rows[roffs + 7] = xstrdup(rowp[i * ncols + fromc]);
@@ -11776,15 +11775,10 @@ nodata:
 			continue;
 		    }
 		}
-#if defined(_WIN32) || defined(_WIN64)
-		s->rows[roffs + 0] = xstrdup(d->xcelqrx ? "main" : "");
-		s->rows[roffs + 1] = xstrdup("");
-#else
-		s->rows[roffs + 0] = xstrdup("");
-		s->rows[roffs + 1] = xstrdup("");
-#endif
+                s->rows[roffs + 0] = xstrdup(pkcat);
+                s->rows[roffs + 1] = xstrdup("");
 		s->rows[roffs + 2] = xstrdup(ptab);
-		s->rows[roffs + 4] = xstrdup("");
+		s->rows[roffs + 4] = xstrdup(catalog ? catalog : "");
 		s->rows[roffs + 5] = xstrdup("");
 		s->rows[roffs + 6] = xstrdup(rowp[i]);
 		s->rows[roffs + 7] = xstrdup(rowpp[k * nncols + fromc]);
@@ -11850,19 +11844,31 @@ nodata:
     return catalog_name_widths(s);
 }
 
-/* Resolve an unqualified name in SQLite lookup order. The child fixes
+/* Resolve unqualified names in SQLite lookup order. The child fixes
  * the schema for both ends of a foreign key, even if main shadows its
  * parent. Use the parent for exported-key requests. */
 static SQLRETURN
-foreign_key_rows(STMT *s, char *pname, char *fname)
+foreign_key_rows(STMT *s, char *pname, char *fname,
+                 const char *pcat, const char *fcat)
 {
     DBC *d = (DBC *) s->dbc;
     const char *lookup = *fname ? fname : pname;
     char **names = NULL, *sql, *prefix, *error = NULL;
     int rc, count = 0, cols = 0;
     SQLRETURN result;
+    int qualified = *pcat || *fcat;
 
-    if (d->version >= verinfo(3,37,0)) {
+    if (qualified) {
+        /* SQLite foreign keys cannot cross database boundaries. Resolve
+         * both filters against one actual alias, preserving its spelling. */
+        if (d->version < verinfo(3,16,0)) {
+            setstat(s, -1, "catalog selection requires SQLite 3.16", "HYC00");
+            return SQL_ERROR;
+        }
+        sql = sqlite3_mprintf(
+            "SELECT name FROM pragma_database_list WHERE name=%Q COLLATE NOCASE "
+            "AND name=%Q COLLATE NOCASE", *pcat ? pcat : fcat, *fcat ? fcat : pcat);
+    } else if (d->version >= verinfo(3,37,0)) {
         sql = sqlite3_mprintf(
             "SELECT t.schema FROM pragma_table_list t JOIN pragma_database_list d "
             "ON d.name=t.schema WHERE t.name=%Q COLLATE NOCASE "
@@ -11885,10 +11891,14 @@ foreign_key_rows(STMT *s, char *pname, char *fname)
     /* Preserve the legacy unqualified search for unresolved names. */
     {
         const char *schema = count == 1 && cols == 1 ? names[1] : NULL;
+        if (qualified && !schema) {
+            sqlite3_free_table(names);
+            return SQL_SUCCESS;
+        }
         prefix = schema ? sqlite3_mprintf("%Q.", schema) : sqlite3_mprintf("");
         if (!prefix) result = nomem(s);
         else {
-            result = schema_foreign_rows(s, pname, fname, schema, prefix);
+            result = schema_foreign_rows(s, pname, fname, schema, prefix, qualified ? schema : NULL);
             if (result == SQL_SUCCESS && *fname && *pname)
                 result = catalog_spelling(s, 1, schema);
             sqlite3_free(prefix);
@@ -11926,7 +11936,7 @@ drvforeignkeys(SQLHSTMT stmt,
 	       SQLCHAR *FKtable, SQLSMALLINT FKtableLen)
 {
     STMT *s;
-    char *pname, *fname;
+    char *pname, *fname, *pcat = NULL, *fcat = NULL;
     int asize;
     SQLRETURN sret;
 
@@ -11951,7 +11961,18 @@ drvforeignkeys(SQLHSTMT stmt,
     if (sret != SQL_SUCCESS) return sret;
     sret = catalog_argument(s, FKtable, FKtableLen, &fname);
     if (sret == SQL_SUCCESS) {
-        sret = foreign_key_rows(s, pname, fname);
+#if defined(_WIN32) || defined(_WIN64)
+        if (((DBC *) s->dbc)->xcelqrx)
+#endif
+        {
+            sret = catalog_argument(s, PKcatalog, PKcatalogLen, &pcat);
+            if (sret == SQL_SUCCESS)
+                sret = catalog_argument(s, FKcatalog, FKcatalogLen, &fcat);
+        }
+        if (sret == SQL_SUCCESS)
+            sret = foreign_key_rows(s, pname, fname, pcat ? pcat : "", fcat ? fcat : "");
+        xfree(fcat);
+        xfree(pcat);
         xfree(fname);
     }
     xfree(pname);

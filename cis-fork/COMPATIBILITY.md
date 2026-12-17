@@ -2228,3 +2228,15 @@ attached databases in attachment order. The selected schema supplies
 constraint names, implicit parent columns and exported keys. Tests
 cover two in-memory attachments, shadowing by main, DETACH and a peer
 connection. Explicit catalog selection is outside this change.
+
+Windows x64 acceptance 20261217T123722Z (5a49442) passed 42 recovery
+scenarios, 17010 metadata rows and 1008 attached foreign key checks.
+
+### Alpha.191 — explicit SQLForeignKeys catalogs
+
+With Windows main catalog reporting enabled, a nonempty PK or FK catalog
+selects the SQLite database alias for both tables. The returned catalog
+fields use its actual spelling. Conflicting or unknown aliases yield no
+rows. Empty filters retain unqualified lookup. Windows Standard mode
+continues to ignore catalogs. Native non-Windows builds accept explicit
+aliases directly. Explicit lookup requires SQLite 3.16 or later.
