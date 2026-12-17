@@ -25588,7 +25588,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 	}
 	ci = uc_to_wmb(connIn, connInLen);
 #else
-	ci = uc_to_utf(connIn, connInLen);
+	ci = uc_to_utf_c(connIn, connInLen);
 #endif
 	if (!ci) {
 	    DBC *d = (DBC *) dbc;
