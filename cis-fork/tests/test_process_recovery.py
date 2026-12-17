@@ -566,6 +566,52 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
             note('Parameter verified', label, phase, 'stream' if stream else 'buffered')
 
 
+def check_writer_retry(api, h, peer, mode, note, label):
+    """Keep the first writer active until the peer reports SQLITE_BUSY."""
+    def execute(sql):
+        with api.handle(3, h) as ddl:
+            api.exec(ddl, sql, mode)
+
+    # The peer closes immediately after this test. Limit deliberate lock waits.
+    api.value(peer, 'PRAGMA busy_timeout=20', b'20', mode=mode)
+    execute('CREATE TABLE BusyWrite(id INTEGER PRIMARY KEY, v INTEGER)')
+    query = ("SELECT group_concat(item) FROM "
+             "(SELECT id || ':' || v AS item FROM BusyWrite ORDER BY id)")
+    for operation, sql in (
+        ('insert', 'INSERT INTO BusyWrite VALUES(3,7)'),
+        ('update', 'UPDATE BusyWrite SET v=v+7 WHERE id=1'),
+        ('delete', 'DELETE FROM BusyWrite WHERE id=2'),
+        ('upsert', 'INSERT INTO BusyWrite VALUES(1,7) ON CONFLICT(id) DO UPDATE SET v=v+excluded.v'),
+    ):
+        for completion, end in enumerate(('commit', 'rollback')):
+            detail = f'{label} {operation} {end}'
+            execute('INSERT INTO BusyWrite VALUES(1,10),(2,20)')
+            with api.handle(3, peer) as st:
+                api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, detail)
+                api.ok(api.setattr(h, 102, P(0), 0), 2, h, detail)
+                execute('UPDATE BusyWrite SET v=100 WHERE id=1')
+                rc = api.execute(st)
+                diag = api.diagnostics(3, st)
+                require(rc == -1 and any(d[1] == 5 for d in diag), f'{detail} rc={rc} {diag}')
+                api.value(h, query, b'1:100,2:20', mode=mode)
+                api.value(peer, query, b'1:10,2:20', mode=mode)
+                api.ok(api.endtran(2, h, completion), 2, h, detail)
+                api.ok(api.setattr(h, 102, P(1), 0), 2, h, detail)
+                api.ok(api.execute(st), 3, st, detail)
+                require(not api.diagnostics(3, st), f'{detail} stale diagnostics')
+            value = 100 if end == 'commit' else 10
+            if operation in ('update', 'upsert'):
+                value += 7
+            expected = f'1:{value}' + ('' if operation == 'delete' else ',2:20')
+            if operation == 'insert':
+                expected += ',3:7'
+            for connection_handle in (h, peer):
+                api.value(connection_handle, query, expected.encode(), mode=mode)
+            execute('DELETE FROM BusyWrite')
+            note('Busy verified', label, operation, end, diag[0][:2])
+    execute('DROP TABLE BusyWrite')
+
+
 def check_manual_conflicts(api, h, mode, note, label, peer=None):
     """Check transaction boundaries after a trigger interrupts a manual write."""
     def execute(sql):
@@ -758,6 +804,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
                 check_manual_conflicts(api, h, mode, note, label)
                 with connection(api, env, name, journal, mode) as (peer, _):
                     check_manual_conflicts(api, h, mode, note, label, peer)
+                    check_writer_retry(api, h, peer, mode, note, label)
                 if not stream:
                     check_empty_shape(api, h, mode, note)
                 query = 'SELECT sum(v) FROM Recovery'
@@ -833,18 +880,18 @@ if __name__ == '__main__':
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         checks = {'Range verified': set(), 'Trigger verified': set(), 'Guard verified': set(),
                   'Conflict verified': set(), 'Manual verified': set(), 'Switch verified': set(),
-                  'PeerSwitch verified': set(), 'PeerManual verified': set()}
+                  'PeerSwitch verified': set(), 'PeerManual verified': set(), 'Busy verified': set()}
         def note(*args):
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
             print(*args, flush=True)
             print(*args, file=log)
         try:
-            note('Suite PEER VISIBILITY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
+            note('Suite WRITER RETRY', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
             for name, cases in checks.items():
                 require(len(cases) == 336, f'{name}: {len(cases)} unique cases, expected 336')
-            note('PASS PEER VISIBILITY 8 x 336')
+            note('PASS WRITER RETRY 9 x 336')
         except Exception:
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')

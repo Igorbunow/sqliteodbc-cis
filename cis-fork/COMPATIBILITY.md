@@ -1986,3 +1986,8 @@ Windows x64 acceptance 20261217T041238Z (1c60a82, tests 7bfc3d8)
 passed 42 recovery cases and 2016 checks in six groups. Enabling
 autocommit immediately after each trigger action or after retry
 preserved committed rows across the next manual rollback.
+
+Windows x64 acceptance 20261217T041626Z (1c60a82, tests 69ae17b)
+passed 42 recovery cases and 2688 checks in eight groups. A second
+ODBC connection saw committed changes but no uncommitted or rolled
+back rows in DELETE and WAL modes.
