@@ -1926,3 +1926,8 @@ installed DLL hash matched the package manifest.
 Windows x64 acceptance 20261217T033318Z (1c60a82, tests a7ba58c)
 passed 42 recovery cases including 12 streaming runs. All 168 stable
 binding checks passed. The installed DLL hash matched the manifest.
+
+Windows x64 acceptance 20261217T033657Z (1c60a82, tests 2cfa006)
+passed all 42 recovery cases and 336 binding checks. Removing the bound
+column left its buffer and indicator untouched. Reusing its ordinal
+restored delivery until SQL_UNBIND. SQLGetData then read the new BLOB.

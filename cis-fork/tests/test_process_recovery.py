@@ -207,6 +207,28 @@ def check_bound_shape(api, h, mode, note, label, stream):
                 require(length.value == 3 and buf.raw[:3] == b'\x01\0\x02', 'Unbound replacement')
             api.ok(close(st), 3, st, 'Close ordinal cursor')
             note('Ordinal verified', label, phase, 'stream' if stream else 'buffered')
+        # Rebind with a smaller declared capacity and check the surrounding bytes.
+        capacity = 3
+        api.ok(api.bind(st, 3, -2, C.byref(buf, 1), capacity, C.byref(length)),
+               3, st, 'Rebind small binary buffer')
+        for phase, data in (('exact', b'A\0B'), ('long', b'C\0D\xffE'),
+                            ('short', b'F'), ('empty', b'')):
+            execute(f"UPDATE BoundShape SET replacement=X'{data.hex()}'")
+            buf.raw, length.value = sentinel, -99
+            api.ok(api.execute(st), 3, st, 'Execute small buffer SELECT')
+            rc = api.fetch(st)
+            diagnostics = api.diagnostics(3, st)
+            truncated = len(data) > capacity
+            detail = f'{label} {phase}: rc={rc} length={length.value} diagnostics={diagnostics}'
+            require(rc == int(truncated), detail)
+            require(any(d[0] == '01004' for d in diagnostics) == truncated, detail)
+            require(length.value == len(data), detail)
+            prefix = data[:capacity]
+            require(buf.raw[1:1+len(prefix)] == prefix, detail)
+            require(buf.raw[:1] == sentinel[:1] and buf.raw[1+capacity:] == sentinel[1+capacity:],
+                    f'{detail} guard changed')
+            api.ok(close(st), 3, st, 'Close small buffer cursor')
+            note('Capacity verified', label, phase, 'stream' if stream else 'buffered')
     execute('DROP TABLE BoundShape')
 
 
