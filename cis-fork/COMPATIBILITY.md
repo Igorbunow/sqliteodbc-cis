@@ -1710,3 +1710,15 @@ An alias remains available through SQL_DESC_LABEL. A renamed source
 column retains its original column and table names. This applies even
 when an expression alias matches an actual column in the same table.
 See [SQLColAttribute](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolattribute-function?view=sql-server-ver17).
+
+Windows x64 acceptance 20261217T014120Z (77d2aa0) passed both A and W
+origin checks for renamed columns, expressions and literals. Installed
+DLL hash matched. Catalog, sign, BLOB and GUID regressions passed.
+
+### Alpha.167 Dotted result names
+
+On builds with SQLite table-name metadata, result names come directly
+from SQLite. SQLDescribeCol, SQLColAttribute and the IRD retain dots in
+quoted identifiers and aliases, including expressions. The separate
+origin and table fields still identify actual source columns. Legacy
+builds without table-name metadata retain qualified-name splitting.

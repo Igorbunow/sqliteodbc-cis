@@ -6334,6 +6334,37 @@ s3stmt_addmeta(sqlite3_stmt *s3stmt, int col, DBC *d, COL *ci)
 
 #endif
 
+/* Keep the result name intact when SQLite supplies table names separately.
+ * A dot can belong to a quoted identifier, alias or expression. */
+static char *
+result_column_name(COL *col, char *p, const char *name, int longnames)
+{
+    col->column = col->label = strcpy(p, name);
+    p += strlen(name) + 1;
+#if !defined(HAVE_SQLITE3COLUMNTABLENAME) || !(HAVE_SQLITE3COLUMNTABLENAME)
+    {
+        /* Older SQLite builds return table.column or view.table.column. */
+        const char *dot = strchr(name, '.');
+        col->table = "";
+        if (dot) {
+            const char *second = strchr(dot + 1, '.');
+            if (second) dot = second;
+            col->table = p;
+            memcpy(p, name, dot - name);
+            p += dot - name;
+            *p++ = 0;
+            if (!longnames) {
+                col->column = strcpy(p, dot + 1);
+                p += strlen(p) + 1;
+            }
+        }
+    }
+#else
+    (void)longnames;
+#endif
+    return p;
+}
+
 /**
  * Do one sqlite statement step gathering one result row
  * @param s statement pointer
@@ -6405,7 +6436,9 @@ s3stmt_step(STMT *s)
 	    dbname = p + (PTRDIFF_T) dbname;
 #endif
 	    for (i = 0; i < ncols; i++) {
+#if (defined(HAVE_SQLITE3COLUMNTABLENAME) && HAVE_SQLITE3COLUMNTABLENAME) || (defined(HAVE_SQLITE3COLUMNDATABASENAME) && HAVE_SQLITE3COLUMNDATABASENAME)
 		char *q;
+#endif
 
 		colname = sqlite3_column_name(s->s3stmt, i);
 		if (d->trace) {
@@ -6438,39 +6471,7 @@ s3stmt_step(STMT *s)
 		dyncols[i].db = ((DBC *) (s->dbc))->dbname;
 #endif
 		typename = s3stmt_coltype(s->s3stmt, i, d, 0);
-		strcpy(p, colname);
-		dyncols[i].label = p;
-		p += strlen(p) + 1;
-		q = strchr(colname, '.');
-		if (q) {
-		    char *q2 = strchr(q + 1, '.');
-
-		    /* SQLite 3.3.4 produces view.table.column sometimes */
-		    if (q2) {
-			q = q2;
-		    }
-		}
-		if (q) {
-#if !defined(HAVE_SQLITE3COLUMNTABLENAME) || !(HAVE_SQLITE3COLUMNTABLENAME)
-		    dyncols[i].table = p;
-#endif
-		    strncpy(p, colname, q - colname);
-		    p[q - colname] = '\0';
-		    p += strlen(p) + 1;
-		    strcpy(p, q + 1);
-		    dyncols[i].column = p;
-		    p += strlen(p) + 1;
-		} else {
-#if !defined(HAVE_SQLITE3COLUMNTABLENAME) || !(HAVE_SQLITE3COLUMNTABLENAME)
-		    dyncols[i].table = "";
-#endif
-		    strcpy(p, colname);
-		    dyncols[i].column = p;
-		    p += strlen(p) + 1;
-		}
-		if (s->longnames) {
-		    dyncols[i].column = dyncols[i].label;
-		}
+                p = result_column_name(dyncols + i, p, colname, s->longnames);
 #ifdef SQL_LONGVARCHAR
 		dyncols[i].type = SQL_LONGVARCHAR;
 		dyncols[i].size = 65535;
@@ -22674,7 +22675,9 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 	    dbname = p + (PTRDIFF_T) dbname;
 #endif
 	    for (i = 0; i < ncols; i++) {
+#if (defined(HAVE_SQLITE3COLUMNTABLENAME) && HAVE_SQLITE3COLUMNTABLENAME) || (defined(HAVE_SQLITE3COLUMNDATABASENAME) && HAVE_SQLITE3COLUMNDATABASENAME)
 		char *q;
+#endif
 
 		colname = sqlite3_column_name(s3stmt, i);
 		if (d->trace) {
@@ -22707,39 +22710,7 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 		dyncols[i].db = ((DBC *) (s->dbc))->dbname;
 #endif
 		typename = s3stmt_coltype(s3stmt, i, d, &guessed_types);
-		strcpy(p, colname);
-		dyncols[i].label = p;
-		p += strlen(p) + 1;
-		q = strchr(colname, '.');
-		if (q) {
-		    char *q2 = strchr(q + 1, '.');
-
-		    /* SQLite 3.3.4 produces view.table.column sometimes */
-		    if (q2) {
-			q = q2;
-		    }
-		}
-		if (q) {
-#if !defined(HAVE_SQLITE3COLUMNTABLENAME) || !(HAVE_SQLITE3COLUMNTABLENAME)
-		    dyncols[i].table = p;
-#endif
-		    strncpy(p, colname, q - colname);
-		    p[q - colname] = '\0';
-		    p += strlen(p) + 1;
-		    strcpy(p, q + 1);
-		    dyncols[i].column = p;
-		    p += strlen(p) + 1;
-		} else {
-#if !defined(HAVE_SQLITE3COLUMNTABLENAME) || !(HAVE_SQLITE3COLUMNTABLENAME)
-		    dyncols[i].table = "";
-#endif
-		    strcpy(p, colname);
-		    dyncols[i].column = p;
-		    p += strlen(p) + 1;
-		}
-		if (s->longnames) {
-		    dyncols[i].column = dyncols[i].label;
-		}
+                p = result_column_name(dyncols + i, p, colname, s->longnames);
 #ifdef SQL_LONGVARCHAR
 		dyncols[i].type = SQL_LONGVARCHAR;
 		dyncols[i].size = 65535;

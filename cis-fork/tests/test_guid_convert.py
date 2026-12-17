@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 GUID = 'FEDCBA98-7654-ABCD-9876-0123456789AB'
 
 
-def checks(api, h, mode, note):
+def checks(api, h, mode, note, longnames=False):
     for kind in (56, 62, 70, 122, 125, 126, 54, 61, 173):
         mask, length = C.c_uint32(), S()
         api.ok(api.info[mode](h, kind, C.byref(mask), 4, C.byref(length)), 2, h, 'SQLGetInfo')
@@ -214,7 +214,7 @@ def checks(api, h, mode, note):
         api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
         differences = []
         for col, (label, origin) in enumerate((('source', 't'), ('t', ''), ('folded', ''),
-                                                ('answer', ''), ('blob.alias', 'b'), ('t', 't')), 1):
+                                                ('answer', ''), ('blob.alias', 'b'), ('case_probe.t' if longnames else 't', 't')), 1):
             for key, expected in ((22, origin), (23, 'case_probe' if origin else ''), (18, label)):
                 expected = expected.encode() if mode == 'A' else expected
                 buf = textbuf('?' * 128, mode)
@@ -228,6 +228,39 @@ def checks(api, h, mode, note):
                     differences.append((col, key, expected, column, buf.value))
         require(not differences, f'Column, field, expected, attribute, IRD: {differences}')
     note('PASS COLUMN ORIGINS', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, 'CREATE TEMP TABLE dotted("part.value" TEXT, x INTEGER)', mode)
+    with api.handle(3, h) as st:
+        api.exec(st, """INSERT INTO dotted VALUES ('test', 7)""", mode)
+    differences = []
+    for projection, names in (
+        ('"part.value"', [('dotted.part.value' if longnames else 'part.value', 'part.value')]),
+        ('x AS "part.value", "part.value" AS "a.b.c"', [('part.value', 'x'), ('a.b.c', 'part.value')]),
+        ('x+1 AS "calc.sum", x', [('calc.sum', ''), ('dotted.x' if longnames else 'x', 'x')]),
+    ):
+        with api.handle(3, h) as st:
+            api.exec(st, 'SELECT ' + projection + ' FROM dotted', mode)
+            ird = P()
+            api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
+            for col, (label, origin) in enumerate(names, 1):
+                name = textbuf('?' * 64, mode)
+                length = S(-1)
+                api.ok(api.describe[mode](st, col, name, len(name), C.byref(length), None,
+                                          None, None, None), 3, st, 'Describe dotted name')
+                expected = label.encode() if mode == 'A' else label
+                if name.value != expected or length.value != len(label):
+                    differences.append(('describe', expected, name.value, length.value))
+                for key, value in ((1011, label), (18, label), (22, origin), (23, 'dotted' if origin else '')):
+                    expected = value.encode() if mode == 'A' else value
+                    buf = textbuf('?' * 64, mode)
+                    api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(length), None),
+                           3, st, 'Dotted attribute')
+                    record = textbuf('?' * 64, mode)
+                    api.ok(field(ird, col, key, record, C.sizeof(record), None), 4, ird, 'Dotted IRD')
+                    if (buf.value, record.value) != (expected, expected):
+                        differences.append((key, expected, buf.value, record.value))
+    require(not differences, f'Dotted names: {differences}')
+    note('PASS DOTTED NAMES', mode)
 
 
 def run(folder, note):
@@ -244,8 +277,11 @@ def run(folder, note):
     with api.handle(1) as env, user_dsn(reg, db, dll, 1, 1, 1) as name:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
-            with api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1) as (h, _):
-                checks(api, h, mode, note)
+            for option in ("", "ShortNames", "LongNames", "StepAPI"):
+                text = f"DSN={name};" + (f"{option}=1;" if option else "")
+                note("Testing", mode, option or "default")
+                with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
+                    checks(api, h, mode, note, option == "LongNames")
 
 
 if __name__ == '__main__':
