@@ -43,7 +43,8 @@
 #define IDC_TIMEOUT_DEFAULT              438
 #define IDC_TEXT_GROUP                   439
 #define IDC_CATALOGTEXT                  440
-#define IDC_PREVIEW_NOTE                 441
+#define IDC_ADVISORY_RO                  456
+#define IDC_DSN_DATABASE                 457
 #define IDC_EXT_NOTE                     442
 #define IDC_TRACETEXT                    443
 #define IDC_TRACE_NOTE                   444

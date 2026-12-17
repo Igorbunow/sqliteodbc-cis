@@ -16839,6 +16839,15 @@ write_database_path(const char *dsn, const char *path)
            SQLWritePrivateProfileStringW(section, L"Database", value, L"ODBC.INI") &&
            read_database_path(dsn, actual, sizeof(actual)) && !strcmp(actual, path);
 }
+/* Only the registered profile can enable these compatibility policies. */
+static int
+dsn_policy(const char *dsn, const char *key)
+{
+    char value[32];
+    if (!dsn || !*dsn) return 0;
+    SQLGetPrivateProfileString(dsn, key, "0", value, sizeof (value), ODBC_INI);
+    return !!getbool(value);
+}
 #endif
 
 /**
@@ -16964,7 +16973,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "timeout", "100000",
 			       busy, sizeof (busy), ODBC_INI);
 #if defined(_WIN32) || defined(_WIN64)
-    if (!read_database_path(buf, dbname, sizeof(dbname))) {
+    if (!read_database_path(buf, dbname, sizeof(dbname)) ||
+        (!*dbname && dsn_policy(buf, "ForceDSNDatabase"))) {
         setstatd(d, -1, "cannot read database path", "HY090");
         return SQL_ERROR;
     }
@@ -17049,7 +17059,11 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->shortnames = getbool(snflag);
     d->longnames = getbool(lnflag);
     d->nocreat = getbool(ncflag);
-    d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
+    d->main_ro = d->requested_ro;
+#if (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
+    if (dsn_policy(buf, "AdvisoryAccessMode")) d->main_ro = 0;
+#endif
+    d->main_ro = d->main_ro || d->unicode_search || getbool(roflag);
     if (d->trace) fprintf(d->trace, "-- SQLConnect database=profile stored_ro=%d\n", !!getbool(roflag));
     d->fksupport = getbool(fkflag);
     d->jdconv = getbool(jdflag);
@@ -23678,7 +23692,9 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_CATALOGMODE        23
 #define KEY_MAIN_RO            24
 #define KEY_QUERY_TIMEOUT      25
-#define NUMOFKEYS              26
+#define KEY_ADVISORY_RO        26
+#define KEY_DSN_DATABASE       27
+#define NUMOFKEYS              28
 
 typedef struct {
     BOOL supplied;
@@ -23716,6 +23732,8 @@ static struct {
     { "LongNames", KEY_LONGNAM },
     { "NoCreat", KEY_NOCREAT },
     { "ReadOnly", KEY_MAIN_RO },
+    { "AdvisoryAccessMode", KEY_ADVISORY_RO },
+    { "ForceDSNDatabase", KEY_DSN_DATABASE },
     { "NoWCHAR", KEY_NOWCHAR },
     { "LoadExt", KEY_LOADEXT },
     { "JournalMode", KEY_JMODE },
@@ -23961,6 +23979,12 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_NOCREAT].attr,
 				     ODBC_INI);
     }
+    if ((parent || setupdlg->attr[KEY_DSN_DATABASE].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "ForceDSNDatabase",
+                             getbool(setupdlg->attr[KEY_DSN_DATABASE].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_ADVISORY_RO].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "AdvisoryAccessMode",
+                             getbool(setupdlg->attr[KEY_ADVISORY_RO].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_MAIN_RO].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ReadOnly",
                              getbool(setupdlg->attr[KEY_MAIN_RO].attr) ? "1" : "0")) {
@@ -24102,6 +24126,10 @@ GetAttributes(SETUPDLG *setupdlg)
 				   sizeof (setupdlg->attr[KEY_NOCREAT].attr),
 				   ODBC_INI);
     }
+    if (!setupdlg->attr[KEY_DSN_DATABASE].supplied)
+        strcpy(setupdlg->attr[KEY_DSN_DATABASE].attr, dsn_policy(dsn, "ForceDSNDatabase") ? "1" : "0");
+    if (!setupdlg->attr[KEY_ADVISORY_RO].supplied)
+        strcpy(setupdlg->attr[KEY_ADVISORY_RO].attr, dsn_policy(dsn, "AdvisoryAccessMode") ? "1" : "0");
     if (!setupdlg->attr[KEY_MAIN_RO].supplied) {
 	SQLGetPrivateProfileString(dsn, "ReadOnly", "",
 				   setupdlg->attr[KEY_MAIN_RO].attr,
@@ -24479,12 +24507,12 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
 
 static const struct {
     const char *name;
-    int oem, force, ansi;
+    int oem, force, ansi, cis;
 } presets[] = {
-    { "Custom", 0, 0, 0 },
-    { "Standard Unicode", 0, 0, 0 },
-    { "Legacy ANSI", 1, 0, 1 },
-    { "OrCAD CIS", 1, 1, 1 }
+    { "Custom", 0, 0, 0, 0 },
+    { "Standard Unicode", 0, 0, 0, 0 },
+    { "Legacy ANSI", 1, 0, 1, 0 },
+    { "OrCAD CIS", 1, 1, 1, 1 }
 };
 
 static void
@@ -24521,10 +24549,13 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
     }
     snprintf(msg, sizeof (msg),
              "Apply %s to this dialog?\n\nOEMCP: %s\nForceOEMCP: %s\n"
-             "NoWCHAR: %s\nCatalog: Standard (no catalog)\n\n"
+             "NoWCHAR: %s\nCatalog: Standard (no catalog)\n"
+             "Use DSN database only: %s\nIgnore app read-only hint: %s\n"
+             "ReadOnly=1 still prevents writes to the main database.\n\n"
              "Other settings stay unchanged. Click OK in Setup to save.",
              presets[i].name, presets[i].oem ? "On" : "Off",
-             presets[i].force ? "On" : "Off", presets[i].ansi ? "On" : "Off");
+             presets[i].force ? "On" : "Off", presets[i].ansi ? "On" : "Off",
+             presets[i].cis ? "On" : "Off", presets[i].cis ? "On" : "Off");
     if (MessageBoxA(dlg, msg, "Preview preset",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
         SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
@@ -24533,6 +24564,8 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
     setup->preset = i;
     CheckDlgButton(dlg, IDC_OEMCP, presets[i].oem);
     CheckDlgButton(dlg, IDC_FORCEOEMCP, presets[i].force);
+    CheckDlgButton(dlg, IDC_DSN_DATABASE, presets[i].cis);
+    CheckDlgButton(dlg, IDC_ADVISORY_RO, presets[i].cis);
     CheckDlgButton(dlg, IDC_NOWCHAR, presets[i].ansi);
     SendDlgItemMessageA(dlg, IDC_CATALOGMODE, CB_SETCURSEL, 1, 0);
     setup->attr[KEY_OEMCP].supplied = TRUE;
@@ -24594,7 +24627,7 @@ static const struct {
     { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
     { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, "Set the lock timeout to 100000 milliseconds (100 seconds)." },
     { IDC_PRESET_LABEL, PAGE_COMPAT, NULL },
-    { IDC_PRESET, PAGE_COMPAT, "Preview text and catalog settings. Custom keeps all current values. Reopening a DSN always shows Custom." },
+    { IDC_PRESET, PAGE_COMPAT, "Preview text, catalog and connection settings. Custom keeps all current values. Reopening a DSN always shows Custom." },
     { IDC_TEXT_GROUP, PAGE_COMPAT, NULL },
     { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
     { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
@@ -24603,8 +24636,9 @@ static const struct {
     { IDC_CATALOGMODE, PAGE_COMPAT, "Standard omits the catalog. Main reports main. Auto uses legacy Excel and MS Query detection." },
     { IDC_BIGINT, PAGE_COMPAT, "Report integer columns as BIGINT for clients that expect 64-bit integers." },
     { IDC_ILIKE, PAGE_COMPAT, "Translate ILIKE to SQLite LIKE. This alone does not enable Unicode case folding." },
-    { IDC_UNICODESEARCH, PAGE_COMPAT, "Experimental read-only Unicode matching. Incompatible with LoadExt, AttachAs and JournalMode." },
-    { IDC_PREVIEW_NOTE, PAGE_COMPAT, NULL },
+    { IDC_UNICODESEARCH, PAGE_COMPAT, "Read-only Unicode LIKE, LOWER and UPPER. Incompatible with LoadExt, AttachAs and JournalMode." },
+    { IDC_DSN_DATABASE, PAGE_COMPAT, "Always use the saved database for this DSN, even when the application sends a different path. This can redirect writes." },
+    { IDC_ADVISORY_RO, PAGE_COMPAT, "Allow writes despite SQL_MODE_READ_ONLY. ReadOnly=1 and Unicode search still enforce read-only access." },
     { IDC_JOURNAL_LABEL, PAGE_ADVANCED, NULL },
     { IDC_JOURNAL, PAGE_ADVANCED, "Requested at writable connect. WAL can persist in the database. Leave unchanged sends no request. OFF and MEMORY risk data loss." },
     { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL },
@@ -24813,6 +24847,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_OEMCP,
 		       getbool(setupdlg->attr[KEY_OEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_DSN_DATABASE, !!getbool(setupdlg->attr[KEY_DSN_DATABASE].attr));
+        CheckDlgButton(hdlg, IDC_ADVISORY_RO, !!getbool(setupdlg->attr[KEY_ADVISORY_RO].attr));
 	CheckDlgButton(hdlg, IDC_FORCEOEMCP,
 		       getbool(setupdlg->attr[KEY_FORCEOEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -24864,6 +24900,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    break;
         case IDC_PRESET:
         case IDC_OEMCP:
+        case IDC_DSN_DATABASE:
+        case IDC_ADVISORY_RO:
         case IDC_FORCEOEMCP:
         case IDC_NOWCHAR:
         case IDC_CATALOGMODE:
@@ -24958,6 +24996,10 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_OEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_OEMCP) == BST_CHECKED) ?
 		   "1" : "0");
+            strcpy(setupdlg->attr[KEY_DSN_DATABASE].attr,
+                   IsDlgButtonChecked(hdlg, IDC_DSN_DATABASE) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_ADVISORY_RO].attr,
+                   IsDlgButtonChecked(hdlg, IDC_ADVISORY_RO) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_FORCEOEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_FORCEOEMCP) == BST_CHECKED) ?
 		   "1" : "0");
@@ -25238,7 +25280,7 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
 		 SQLSMALLINT *connOutLen, SQLUSMALLINT drvcompl, int wide)
 {
     BOOL maybeprompt, prompt = FALSE, defaultdsn = FALSE;
-    int stored_ro = 0;
+    int stored_ro = 0, force_database = 0, advisory = 0;
     DBC *d;
     SETUPDLG *setupdlg;
     SQLRETURN ret;
@@ -25291,7 +25333,7 @@ retry:
         char stored[32];
 
         dsn = setupdlg->attr[KEY_DSN].attr;
-        setupdlg->lockReadOnly = d->requested_ro;
+        setupdlg->lockReadOnly = d->requested_ro && (defaultdsn || !dsn_policy(dsn, "AdvisoryAccessMode"));
         if (dsn[0] && !defaultdsn) {
             SQLGetPrivateProfileString(dsn, "ReadOnly", "0", stored, sizeof (stored), ODBC_INI);
             setupdlg->lockReadOnly |= getbool(stored);
@@ -25340,7 +25382,16 @@ retry:
         return SQL_ERROR;
     }
 #endif
-    d->main_ro = d->requested_ro || d->unicode_search ||
+    if (!defaultdsn) {
+        force_database = dsn_policy(dsn, "ForceDSNDatabase");
+        advisory = dsn_policy(dsn, "AdvisoryAccessMode");
+    }
+    if (force_database && (!read_database_path(dsn, dbname, sizeof (setupdlg->attr[KEY_DBNAME].attr)) || !*dbname)) {
+        setstatd(d, -1, "missing or invalid forced DSN database path", "08001");
+        xfree(setupdlg);
+        return SQL_ERROR;
+    }
+    d->main_ro = (d->requested_ro && !advisory) || d->unicode_search ||
                  getbool(setupdlg->attr[KEY_MAIN_RO].attr);
     if (dsn[0] && !defaultdsn) {
         char stored[32];
@@ -25442,7 +25493,7 @@ retry:
         SetTraceFile(d, tracef);
         if (d->trace) {
             fprintf(d->trace, "-- SQLDriverConnect database=%s stored_ro=%d option_ro=%d explicit_ro=%d\n",
-                    prompt ? "dialog" : setupdlg->attr[KEY_DBNAME].supplied ? "connection" : "profile",
+                    force_database ? "forced-profile" : prompt ? "dialog" : setupdlg->attr[KEY_DBNAME].supplied ? "connection" : "profile",
                     stored_ro, !!getbool(setupdlg->attr[KEY_MAIN_RO].attr),
                     !!setupdlg->attr[KEY_MAIN_RO].supplied);
             fflush(d->trace);

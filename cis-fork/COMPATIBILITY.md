@@ -1619,3 +1619,21 @@ retain the isolated [native regression](tests/ard_native.c). Recheck
 after a manager update or with an independent driver on the same Windows
 build. Acceptance requires both original array sizes and successful
 statement cleanup without explicit detachment.
+
+### Windows DSN connection policies
+
+Setup → Compatibility → OrCAD CIS enables both switches. Standard Unicode
+and Legacy ANSI clear them. Custom retains the current values. Existing
+DSNs default to both off. Incoming connection strings cannot enable them.
+
+* Use DSN database only (ForceDSNDatabase) overrides even an explicit
+  Database path on reconnect. Use a dedicated DSN because this redirects
+  writes too. A missing saved path fails the connection.
+* Ignore app read-only hint (AdvisoryAccessMode) treats SQL_MODE_READ_ONLY
+  as advisory at open. SQL_DATA_SOURCE_READ_ONLY reports actual access.
+  DSN or explicit ReadOnly=1, UnicodeSearch and filesystem restrictions
+  still apply. A post-open mode change does not reopen the database.
+
+Use a fresh DSN name and matching DBC if Capture cached ReadOnly=1
+from an earlier driver. A literal ReadOnly=1 cannot be distinguished
+from an intentional restriction. Reconnect after saving settings.

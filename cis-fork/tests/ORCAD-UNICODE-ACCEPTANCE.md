@@ -64,3 +64,14 @@ source, actual file, pre-connect access request, stored and effective
 read-only state, writes and SQLite errors. Keep the same DBC and DSN.
 Check edits and creation only on the disposable databases. Collection
 is not a pass. No access or database selection policy is changed.
+
+### Capture CIS 25.1 connection replay (920ea23, 20261216T235153Z)
+
+The saved DSN changed from A to B and independent ODBC updates succeeded
+on both. Capture initially requested read-only access to A. After restart
+all 14 Capture opens supplied a database path and ReadOnly=1, opened A
+and reported read-only. Three had no application read-only request.
+Both edit and add produced ORCIS-6190. Neither fixture changed.
+Retest with a fresh DSN, the OrCAD CIS preset and Unicode search disabled.
+Expect B after replay and verify edits and additions on disk, including
+temporary part numbers. Explicit ReadOnly=1 must still prevent writes.

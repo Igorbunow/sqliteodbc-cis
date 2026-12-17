@@ -45,7 +45,8 @@ BEGIN
     AUTOCHECKBOX "Treat ILIKE as LIKE",IDC_ILIKE,137,104,126,11
 #ifdef CONFIGURE_DSN
     AUTOCHECKBOX "Unicode search preview (read-only)",IDC_UNICODESEARCH,9,116,254,11
-    LTEXT "Preview changes LIKE, LOWER and UPPER.",IDC_PREVIEW_NOTE,19,129,244,12
+    AUTOCHECKBOX "Use DSN database only",IDC_DSN_DATABASE,9,129,124,11
+    AUTOCHECKBOX "Ignore app read-only hint",IDC_ADVISORY_RO,135,129,130,11
 #endif
 
     LTEXT "S&ynchronous mode",IDC_SYNCPTEXT,9,26,98,10
