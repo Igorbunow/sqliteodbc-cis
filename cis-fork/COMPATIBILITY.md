@@ -2914,3 +2914,11 @@ ExactBinaryDecimal now also applies to fractional REAL results requested
 as SQL_C_NUMERIC. At scale 2, REAL 1.15 returns 1.15 by default and 1.14
 with 01S07 in exact mode. Nonfinite REAL values return 22003 for numeric
 targets. Character results retain SQLite display formatting.
+
+### Whole floating-point parameters (alpha.250)
+
+When binding SQL_C_FLOAT or SQL_C_DOUBLE to DECIMAL or NUMERIC, both
+ExactBinaryDecimal modes preserve every digit of an integral input before
+applying the requested scale and precision. This cannot recover digits lost
+before binding. Fractional inputs retain the selected conversion mode.
+Character targets are unchanged.

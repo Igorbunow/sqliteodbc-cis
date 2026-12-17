@@ -8083,7 +8083,8 @@ fp_literal(double number, int single, int exact, char *text)
 {
     int n, point;
     if (number < 0) *text++ = '-';
-    n = fp_digits(number, single, exact, text, &point);
+    /* Preserve all integer units for both parameter writes and result reads. */
+    n = fp_digits(number, single, exact || number == floor(number), text, &point);
     snprintf(text+n, 16, "e%d", point-n);
 }
 
@@ -20413,7 +20414,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
                     }
                     /* Shortest display digits can change whole units above
                      * 2^53. Only fractional decimal reads use the DSN policy. */
-                    exact = type != SQL_C_NUMERIC || original == floor(original) ||
+                    exact = type != SQL_C_NUMERIC ||
                         ((DBC *)s->dbc)->exact_binary_decimal;
                     fp_literal(original, 0, exact, literal);
                     sret = convert_number(s, literal, -1, type, val, lenp, 0, precision, scale);
@@ -26807,7 +26808,7 @@ static const struct {
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
-    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Decimal parameters and fractional REAL to SQL_C_NUMERIC: off uses shortest decimal, on uses exact binary (1.15 at scale 2 becomes 1.14)." },
+    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },

@@ -120,6 +120,18 @@ def exercise(lib, driver, version, log):
             check(8, 5e-324, 38, 8, '0.00000000')
             check(8, sys.float_info.max, 38, 0, None)
             log('PASS floating decimal', route, int(exact))
+            # Shortest round-trip spelling can change integer units.
+            for code, whole in ((8, 2**63-1024), (8, 2**64-2048),
+                                (7, 2**31-128), (7, 2**32-256)):
+                digits = len(str(whole))
+                check(code, whole, digits, 0, str(whole))
+                check(code, -whole, digits+2, 2, f'-{whole}.00')
+                check(code, whole, digits-1, -1, str(whole//10*10))
+                check(code, whole, digits-1, 0, None)
+            for code, kind in ((7, C.c_float), (8, C.c_double)):
+                stored = int(kind(1e38).value)
+                check(code, 1e38, 38, 0, str(stored))
+            log('PASS whole decimal', route, int(exact))
             ok(prepare, st, wide('SELECT typeof(x), x FROM (SELECT ? AS x)'), -3)
 
             def check_text(code, value, target, width, want):

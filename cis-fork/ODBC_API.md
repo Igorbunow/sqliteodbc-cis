@@ -413,3 +413,11 @@ with static and StepAPI cursors. Alpha.249 covers signed and unsigned
 64-bit limits, preservation of the output buffer on overflow, ARD scales
 and 01S07 for discarded nonzero digits. Alpha.248 converted the exact
 REAL 9223372036854774784 to 9223372036854774800 via its display string.
+
+Windows x64 alpha.249 (1407e3d) passed REAL integer and REAL numeric
+checks directly and through the Driver Manager in both conversion modes.
+All ten memory measurements showed zero growth.
+
+Alpha.250 adds whole FLOAT and DOUBLE parameter checks for signed values,
+positive and negative scales, precision overflow and the 38-digit boundary
+in both ExactBinaryDecimal modes.
