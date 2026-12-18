@@ -901,3 +901,21 @@ write. Leading overflow returns 22015, incompatible families return
 written by the driver still contains the value in the requested unit
 without a qualifier. SQL_DATETIME_LITERALS describes native SQL-92
 syntax and remains unchanged.
+
+Windows x64 alpha.265 passed all 39 qualified reads, 10 text parameter
+cases, rowset and deferred checks directly and through the manager.
+The complete ATTRIBUTES run passed.
+
+### Parameter metadata in single-table predicates — alpha.266
+
+ParameterMetadata=Auto extends SQLDescribeParam and IPD inference to
+comparisons with the marker on either side, IS and IS NOT, marker-only
+IN lists and BETWEEN bounds, including negated forms. LIKE and NOT LIKE
+require the column on the left. The scanner recognizes grouped conditions,
+aliases and trailing GROUP BY, ORDER BY and LIMIT clauses. A LIMIT marker
+itself keeps the text fallback.
+
+The matcher checks the entire list or range before assigning column
+metadata. Mixed expressions, joins and subqueries retain conservative
+fallbacks. The 512-token limit, explicit binding precedence and Legacy
+mode are unchanged. The driver does not execute the query to infer types.

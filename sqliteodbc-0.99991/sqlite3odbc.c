@@ -10196,6 +10196,7 @@ static int fk_word_byte(unsigned char);
 typedef struct {
     char text[128];
     int quoted;
+    const char *column;
 } ParamToken;
 
 static int
@@ -10234,6 +10235,79 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
     record->nullable = nullable;
 }
 
+#define PW(i,w) param_word(t + (i), w)
+/* Match an entire simple predicate before assigning metadata to any
+ * marker. The scanner reserves eight zeroed lookahead tokens. */
+static int
+param_boundary(ParamToken *t, int i, int n)
+{
+    return i == n || PW(i,",") || PW(i,";") || PW(i,")") ||
+           PW(i,"and") || PW(i,"or") || PW(i,"where") ||
+           PW(i,"order") || PW(i,"group") || PW(i,"limit");
+}
+
+static void
+param_predicate(ParamToken *t, int i, int n, const char *owner)
+{
+    int marker, reverse, first, j;
+    const char *column;
+
+    while (i < n && (PW(i,"(") || PW(i,"not"))) ++i;
+    if (i >= n) return;
+    marker = i;
+    reverse = PW(i,"?");
+    if (!reverse) {
+        if (PW(i+1,".")) {
+            if (strcasecmp(t[i].text, owner)) return;
+            i += 2;
+        }
+        column = t[i++].text;
+        if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") || PW(i+1,"like"))) ++i;
+        if (PW(i,"in") && PW(i+1,"(")) {
+            first = i + 2;
+            for (j = first; j < n && PW(j,"?"); j += 2) {
+                if (PW(j+1,")")) {
+                    if (!param_boundary(t, j+2, n)) return;
+                    for (; first <= j; first += 2) t[first].column = column;
+                    return;
+                }
+                if (!PW(j+1,",")) return;
+            }
+            return;
+        }
+        if (PW(i,"between") && PW(i+1,"?") && PW(i+2,"and") && PW(i+3,"?") &&
+            param_boundary(t, i+4, n)) {
+            t[i+1].column = t[i+3].column = column;
+            return;
+        }
+    } else {
+        ++i;
+    }
+
+    if (PW(i,"is")) {
+        ++i;
+        if (PW(i,"not")) ++i;
+    } else if (PW(i,"=") || PW(i,"<") || PW(i,">") || PW(i,"!")) {
+        if (PW(i+1,"=") || (PW(i,"<") && PW(i+1,">"))) ++i;
+        ++i;
+    } else if (!reverse && PW(i,"like")) {
+        ++i;
+    } else return;
+
+    if (reverse) {
+        if (PW(i+1,".")) {
+            if (strcasecmp(t[i].text, owner)) return;
+            i += 2;
+        }
+        if (i >= n || PW(i,"?")) return;
+        column = t[i++].text;
+    } else {
+        if (!PW(i,"?")) return;
+        marker = i++;
+    }
+    if (param_boundary(t, i, n)) t[marker].column = column;
+}
+
 static void
 infer_parameters(STMT *s)
 {
@@ -10241,7 +10315,7 @@ infer_parameters(STMT *s)
     ParamToken *t;
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
-    int op, where = 0;
+    int where = 0, assignments = 0;
     int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
     CISREC *records = NULL;
@@ -10277,7 +10351,6 @@ infer_parameters(STMT *s)
         }
         ++n;
     }
-#define PW(i,w) param_word(t + (i), w)
     if (markers != s->nparams) goto done;
     insert = PW(0,"insert") || PW(0,"replace");
     if (insert || PW(0,"delete") || PW(0,"update")) {
@@ -10327,17 +10400,20 @@ infer_parameters(STMT *s)
     for (i = j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
         int nn = 0;
-        if (!depth && (PW(i,"where") || PW(i,"set"))) where = 1;
+        if (!depth && (PW(i,"where") || PW(i,"set"))) {
+            where = 1;
+            assignments = PW(i,"set");
+        }
+        if (!insert && where && table && i+1 < n &&
+            (PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
+             (assignments && !depth && PW(i,","))))
+            param_predicate(t, i+1, n, alias ? alias : table);
         if (PW(i,"join") || (i && PW(i,"select")) || PW(i,"union") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
         if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
         if (PW(i,")") && --depth < 0) goto done;
         if (depth == 1 && PW(i,",")) ++k;
         if (!PW(i,"?")) continue;
-        op = i-1;
-        if (op > 0 && PW(op,"=") && (PW(op-1,"!") || PW(op-1,"<") ||
-            PW(op-1,">") || PW(op-1,"="))) --op;
-        if (op > 0 && PW(op,">") && PW(op-1,"<")) --op;
         if (i >= 2 && PW(i-2,"cast") && PW(i-1,"(") && PW(i+1,"as")) {
             char type[160];
             if (PW(i+3,")")) decl = t[i+2].text;
@@ -10355,18 +10431,8 @@ infer_parameters(STMT *s)
             (PW(i+1,",") || PW(i+1,")"))) {
             if (k < cols) column = t[start+2*k].text;
             else if (layout && k < sqlite3_column_count(layout)) column = sqlite3_column_name(layout, k);
-        } else if (!insert && where && table && op >= 2 &&
-                   (PW(op,"=") || PW(op,"<") || PW(op,">") || PW(op,"!") || PW(op,"like")) &&
-                   (i+1 == n || PW(i+1,",") || PW(i+1,";") || PW(i+1,")") ||
-                    PW(i+1,"and") || PW(i+1,"or") || PW(i+1,"where") || PW(i+1,"order"))) {
-            int a = op-1;
-            column = t[a].text;
-            if (a >= 2 && PW(a-1,".")) {
-                if (strcasecmp(t[a-2].text, alias ? alias : table)) column = NULL;
-                a -= 2;
-            }
-            if (!a || !(PW(a-1,"where") || PW(a-1,"set") || PW(a-1,"and") ||
-                        PW(a-1,"or") || PW(a-1,",") || PW(a-1,"("))) column = NULL;
+        } else if (!insert) {
+            column = t[i].column;
         }
         if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
                 &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)

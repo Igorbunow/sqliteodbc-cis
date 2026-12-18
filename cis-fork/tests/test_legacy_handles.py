@@ -2525,12 +2525,48 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM [order lines] WHERE id + 1 = ?', (fallback,)),
                             ('SELECT * FROM [order lines] a JOIN [order lines] b ON a.id=b.id WHERE a.id=?',
                              (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE id IN (?, /* ? */ ?, ?)',
+                             (integer, integer, integer)),
+                            ('SELECT * FROM [order lines] x WHERE x.price BETWEEN ? AND ?',
+                             (price, price)),
+                            ('SELECT * FROM [order lines] WHERE ? = id', (integer,)),
+                            ('SELECT * FROM [order lines] AS x WHERE ? <= x.price AND ? <> x.id',
+                             (price, integer)),
+                            ('DELETE FROM [order lines] WHERE [item name] NOT IN (?,?) AND id IS ?',
+                             (label, label, integer)),
+                            ('UPDATE [order lines] SET price=? WHERE id NOT BETWEEN ? AND ?',
+                             (price, integer, integer)),
+                            ('SELECT * FROM [order lines] WHERE ? IS NOT [item name] OR price IS NOT ?',
+                             (label, price)),
+                            ('SELECT * FROM [order lines] WHERE [item name] NOT LIKE ? LIMIT ?',
+                             (label, fallback)),
+                            ('SELECT * FROM [order lines] WHERE (id IN (?) OR ? >= price) ORDER BY id',
+                             (integer, price)),
+                            ('SELECT * FROM [order lines] WHERE ? = id + 1', (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE price + id IN (?,?)', (fallback, fallback)),
+                            ('SELECT * FROM [order lines] WHERE id IN (?, ? + 1)', (fallback, fallback)),
+                            ('SELECT * FROM [order lines] WHERE price BETWEEN ? AND ? + 1',
+                             (fallback, fallback)),
+                            ('SELECT * FROM [order lines] WHERE id IN (SELECT ?)', (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE ? LIKE [item name]', (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE id BETWEEN ? AND ? AND price IN (?,?)',
+                             (integer, integer, price, price)),
+                            ('SELECT * FROM [order lines] WHERE NOT (id = ?)', (integer,)),
+                            ('UPDATE [order lines] SET price=?, [item name]=? WHERE ? == id',
+                             (price, label, integer)),
+                            ('SELECT * FROM [order lines] WHERE ? + 1 = price', (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE ? IS id GROUP BY id', (integer,)),
+                            ('SELECT * FROM [order lines] WHERE id IN (' + ','.join(['?'] * 252) + ')',
+                             (integer,) * 252),
+                            ('SELECT * FROM [order lines] WHERE id IN (' + ','.join(['?'] * 253) + ')',
+                             (fallback,) * 253),
                             ('SELECT * FROM [order lines] WHERE id=?', (integer,))]
                         for idx, (query, types) in enumerate(cases):
                             log('Parameter case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
                             for number, item in enumerate(types, 1):
                                 check(number, fallback if legacy else item)
+                        log('PASS predicate metadata', route, 'Legacy' if legacy else 'Auto', len(cases))
                         value, length = I(1), L(4)
                         ok(bind, stmt, 1, 1, 4, 5, 5, 0, C.byref(value), 4, C.byref(length))
                         check(1, (5, 5, 0, 2))
