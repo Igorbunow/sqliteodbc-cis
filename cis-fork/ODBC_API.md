@@ -936,3 +936,17 @@ executing the prepared DML.
 A top-level RETURNING clause now preserves inferred types for earlier
 assignments, VALUES and predicates. Markers inside RETURNING retain the
 text fallback. ParameterMetadata=Legacy remains unchanged.
+
+Windows x64 alpha.267 passed all 11 layout cases, generated-column
+insertion with RETURNING 34, DSN overrides and the full ATTRIBUTES run.
+
+### UPSERT parameter metadata — alpha.268
+
+ParameterMetadata=Auto preserves VALUES parameter types across ON
+CONFLICT clauses. Each DO UPDATE branch infers simple assignments and
+WHERE comparisons independently, including references to excluded
+columns and the target alias. Multiple conflict clauses and DO NOTHING
+are supported. Complex expressions without a direct column match keep
+the fallback unless an explicit CAST supplies the type. RETURNING
+markers keep the text fallback. Explicit binding still takes precedence
+until SQL_RESET_PARAMS. Legacy mode and DML execution are unchanged.

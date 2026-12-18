@@ -2627,6 +2627,74 @@ def exercise(lib, driver, version, log):
                                 "AND price=12.5 AND [item name]='probe'", 1)
                         sql(db, 'SELECT count(*) FROM main.parts', 0)
                         log('PASS generated insert', route, actual.value)
+                        sql(db, 'CREATE UNIQUE INDEX temp.parts_id ON parts(id)')
+                        sql(db, 'CREATE UNIQUE INDEX temp.parts_label ON parts("item name")')
+                        base = 'INSERT INTO parts VALUES(?,?,?) ON CONFLICT'
+                        row = (integer, price, label)
+                        upserts = [
+                            (base + '(id) DO NOTHING', row),
+                            (base + ' DO NOTHING RETURNING ?', row + (fallback,)),
+                            (base + '(id) DO UPDATE SET price=?, [item name]=? WHERE id=?',
+                             row + (price, label, integer)),
+                            (base + ' DO UPDATE SET price=excluded.price WHERE excluded.id IN (?,?)',
+                             row + (integer, integer)),
+                            (base + '(id) DO UPDATE SET price=coalesce(?,price) WHERE ? < excluded.price',
+                             row + (fallback, price)),
+                            (base + '(id) DO UPDATE SET price=price+? WHERE id BETWEEN ? AND ?',
+                             row + (fallback, integer, integer)),
+                            (base + '(id) DO UPDATE SET price=? ON CONFLICT DO NOTHING',
+                             row + (price,)),
+                            (base + '(id) DO NOTHING ON CONFLICT([item name]) DO UPDATE SET id=?',
+                             row + (integer,)),
+                            ('INSERT INTO temp.parts AS p(price,id) VALUES(?,?),(?,?) '
+                             'ON /* ? */ CONFLICT(id) DO UPDATE SET price=? WHERE p.id=? RETURNING ?',
+                             (price, integer, price, integer, price, integer, fallback)),
+                            (base + '(id) DO UPDATE SET price=CAST(? AS DECIMAL(9,3))',
+                             row + ((3, 9, 3, 2),)),
+                            (base + '(id) DO UPDATE SET price=? WHERE excluded.price>? '
+                             'ON CONFLICT DO UPDATE SET [item name]=? RETURNING s',
+                             row + (price, price, label))]
+                        for idx, (query, types) in enumerate(upserts):
+                            log('UPSERT case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        sql(db, 'SELECT count(*) FROM temp.parts', 1)
+                        log('PASS upsert metadata', route, 'Legacy' if legacy else 'Auto', len(upserts))
+                        query = ("INSERT INTO parts VALUES(?,?,'new') ON CONFLICT(id) "
+                                 "DO UPDATE SET price=? WHERE excluded.price>? RETURNING price")
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, price, price)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]),
+                               4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for params, result in [((17, 20, 31, 10), 31), ((18, 22, 99, 10), 22)]:
+                            for value, number in zip(values, params):
+                                value.value = number
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(actual.value == result, f'UPSERT returned {actual.value}')
+                            require(fetch(stmt) == 100, 'Unexpected second UPSERT row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        sql(db, "SELECT count(*) FROM temp.parts WHERE id=17 AND price=31 "
+                                "AND [item name]='probe' AND s=34", 1)
+                        sql(db, "SELECT count(*) FROM temp.parts WHERE id=18 AND price=22 "
+                                "AND [item name]='new' AND s=36", 1)
+                        query = "INSERT INTO parts VALUES(17,1,'skip') ON CONFLICT(id) DO NOTHING"
+                        require(execute(stmt, wide(query), -3) == 100, 'Expected SQL_NO_DATA on conflict')
+                        sql(db, "SELECT count(*) FROM temp.parts WHERE id=17 AND price=31 "
+                                "AND [item name]='probe'", 1)
+                        sql(db, "SELECT count(*) FROM temp.parts", 2)
+                        sql(db, "SELECT count(*) FROM main.parts", 0)
+                        log('PASS upsert execution', route, 31, 22)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

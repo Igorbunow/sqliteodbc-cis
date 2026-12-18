@@ -10243,11 +10243,12 @@ param_boundary(ParamToken *t, int i, int n)
 {
     return i == n || PW(i,",") || PW(i,";") || PW(i,")") ||
            PW(i,"and") || PW(i,"or") || PW(i,"where") ||
-           PW(i,"order") || PW(i,"group") || PW(i,"limit") || PW(i,"returning");
+           PW(i,"order") || PW(i,"group") || PW(i,"limit") || PW(i,"returning") ||
+           (PW(i,"on") && PW(i+1,"conflict"));
 }
 
 static void
-param_predicate(ParamToken *t, int i, int n, const char *owner)
+param_predicate(ParamToken *t, int i, int n, const char *owner, int upsert)
 {
     int marker, reverse, first, j;
     const char *column = NULL;
@@ -10258,7 +10259,8 @@ param_predicate(ParamToken *t, int i, int n, const char *owner)
     reverse = PW(i,"?");
     if (!reverse) {
         if (PW(i+1,".")) {
-            if (strcasecmp(t[i].text, owner)) return;
+            if (strcasecmp(t[i].text, owner) &&
+                !(upsert && !strcasecmp(t[i].text, "excluded"))) return;
             i += 2;
         }
         column = t[i++].text;
@@ -10296,7 +10298,8 @@ param_predicate(ParamToken *t, int i, int n, const char *owner)
 
     if (reverse) {
         if (PW(i+1,".")) {
-            if (strcasecmp(t[i].text, owner)) return;
+            if (strcasecmp(t[i].text, owner) &&
+                !(upsert && !strcasecmp(t[i].text, "excluded"))) return;
             i += 2;
         }
         if (i >= n || PW(i,"?")) return;
@@ -10316,6 +10319,7 @@ infer_parameters(STMT *s)
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0;
+    enum { NO_CONFLICT, CONFLICT_TARGET, CONFLICT_UPDATE } conflict = NO_CONFLICT;
     int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
     CISREC *records = NULL, *targets = NULL;
@@ -10422,14 +10426,25 @@ infer_parameters(STMT *s)
             j = markers;
             break;
         }
-        if (!depth && (PW(i,"where") || PW(i,"set"))) {
+        /* Each UPSERT clause ends the preceding VALUES or UPDATE
+         * context. Index expressions are not insert positions. */
+        if (!depth && insert && PW(i,"on") && PW(i+1,"conflict")) {
+            conflict = CONFLICT_TARGET;
+            where = assignments = 0;
+            ++i;
+            continue;
+        }
+        if (!depth && conflict == CONFLICT_TARGET && PW(i,"do") &&
+            PW(i+1,"update") && PW(i+2,"set"))
+            conflict = CONFLICT_UPDATE;
+        if (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set"))) {
             where = 1;
             assignments = PW(i,"set");
         }
-        if (!insert && where && table && i+1 < n &&
+        if ((!insert || conflict == CONFLICT_UPDATE) && where && table && i+1 < n &&
             (PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
-            param_predicate(t, i+1, n, alias ? alias : table);
+            param_predicate(t, i+1, n, alias ? alias : table, conflict == CONFLICT_UPDATE);
         if (PW(i,"join") || (i && PW(i,"select")) || PW(i,"union") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
         if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
@@ -10449,11 +10464,12 @@ infer_parameters(STMT *s)
             param_decl(s, records + j++, decl, SQL_NULLABLE_UNKNOWN);
             continue;
         }
-        if (insert && table && depth == 1 && i && (PW(i-1,"(") || PW(i-1,",")) &&
+        if (insert && conflict == NO_CONFLICT && table && depth == 1 && i &&
+            (PW(i-1,"(") || PW(i-1,",")) &&
             (PW(i+1,",") || PW(i+1,")"))) {
             if (k < cols) column = t[start+2*k].text;
             else if (k < target_count) records[j] = targets[k];
-        } else if (!insert) {
+        } else if (!insert || conflict == CONFLICT_UPDATE) {
             column = t[i].column;
         }
         if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
