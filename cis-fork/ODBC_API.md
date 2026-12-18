@@ -1076,3 +1076,18 @@ The two syntaxes keep SQLite's original argument order. Each operand
 is inferred independently. Computed operands retain the text fallback
 unless an explicit CAST supplies a type. Binding overrides inference
 until SQL_RESET_PARAMS. Legacy mode and execution are unchanged.
+
+Windows x64 alpha.276 passed all 15 pagination metadata cases directly
+and through the Driver Manager in Auto and Legacy. Both LIMIT forms passed
+five execution checks each. DSN and full ATTRIBUTES checks passed.
+
+### INSERT SELECT parameter metadata — alpha.277
+
+ParameterMetadata=Auto maps bare markers in a simple INSERT or REPLACE
+SELECT list to the destination columns in explicit or implicit writable
+order. Generated columns do not occupy implicit positions. Source filters,
+joins and pagination follow SELECT rules independently of the destination.
+A star expansion stops positional mapping for later items. Computed items
+keep the fallback unless a CAST supplies a type. Nested and compound SELECT
+statements and INSERT SELECT with UPSERT remain outside this inference.
+Legacy mode and execution are unchanged.

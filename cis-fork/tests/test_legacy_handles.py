@@ -3039,6 +3039,61 @@ def exercise(lib, driver, version, log):
                             for number in (1, 2):
                                 check(number, fallback if legacy else page)
                         log('PASS page execution', route, 2, 5)
+                        sql(db, 'CREATE TEMP TABLE copies(id INTEGER NOT NULL, code VARCHAR(40), '
+                                'total DECIMAL(10,2), twice INTEGER GENERATED ALWAYS AS (id*2))')
+                        sql(db, 'CREATE TEMP TABLE pair(a INTEGER, b INTEGER)')
+                        copy_cases = [
+                            ('INSERT INTO copies SELECT pair.*,? FROM pair WHERE a=?', (fallback, (4, 10, 0, 1))),
+                            ('INSERT INTO copies SELECT ?,pair.* FROM pair', (integer,)),
+                            ('INSERT INTO copies SELECT ?,id,? FROM prices WHERE qty=? ON CONFLICT DO NOTHING',
+                             (fallback,) * 3),
+                            ('INSERT INTO copies SELECT ALL ?,id,? FROM prices ORDER BY qty LIMIT ?,?',
+                             (integer, price, page, page)),
+                            ('INSERT INTO copies SELECT ?,?,?', (integer, label, price)),
+                            ('INSERT INTO copies(total,id,code) SELECT ?,?,?', (price, integer, label)),
+                            ('INSERT OR IGNORE INTO temp.copies SELECT DISTINCT ? AS n, id, ? FROM prices WHERE id=?',
+                             (integer, price, label)),
+                            ('REPLACE INTO copies SELECT ?,id,cost FROM prices WHERE qty=? LIMIT ?', (integer, integer, page)),
+                            ('INSERT INTO copies SELECT qty,?,cost FROM price_view WHERE cost=?', (label, vp)),
+                            ('INSERT INTO copies SELECT ?,q.id,? FROM parts p JOIN prices q ON p.id=? WHERE q.id=?',
+                             (integer, price, integer, label)),
+                            ('INSERT INTO copies SELECT ?,id,? FROM prices WHERE (qty,cost)=(?,?)',
+                             (integer, price, integer, price)),
+                            ('INSERT INTO copies SELECT ?,coalesce(?,id),? FROM prices WHERE qty=?',
+                             (integer, fallback, price, integer)),
+                            ('INSERT INTO copies SELECT ?+1,?,CAST(? AS INTEGER)', (fallback, label, (4, 10, 0, 2))),
+                            ('INSERT INTO copies SELECT ?,?,? RETURNING id,?', (integer, label, price, fallback)),
+                            ('INSERT INTO edit_prices(code,units,amount) SELECT ?,?,?', (vl, vi, vp)),
+                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,?', (fallback,) * 6),
+                            ('INSERT INTO copies SELECT ?,id,(SELECT ?) FROM prices', (fallback,) * 2),
+                            ('INSERT INTO copies SELECT * FROM prices WHERE qty=?', (integer,))]
+                        for idx, (query, types) in enumerate(copy_cases):
+                            log('Insert select case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS insert select metadata', route, 'Legacy' if legacy else 'Auto', len(copy_cases))
+                        query = 'INSERT INTO copies(total,code,id) SELECT ?,id,? FROM prices WHERE qty=?'
+                        ok(prepare, stmt, wide(query), -3)
+                        values = [I() for _ in range(3)]
+                        expected = (price, integer, integer)
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args in [(23, 101, 53), (37, 102, 54)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        sql(db, 'SELECT count(*) FROM copies', 2)
+                        sql(db, "SELECT count(*) FROM copies WHERE id=101 AND code='a_b' AND total=23 AND twice=202", 1)
+                        sql(db, "SELECT count(*) FROM copies WHERE id=102 AND code='axb' AND total=37 AND twice=204", 1)
+                        log('PASS insert select execution', route, 101, 102)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

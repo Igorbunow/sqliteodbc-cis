@@ -10200,6 +10200,7 @@ typedef struct {
     int quoted;
     int column; /* Token index, zero when no direct column matches. */
     int source; /* One-based unique source, -1 for multiple matches. */
+    int target; /* One-based INSERT SELECT position for a bare marker. */
 } ParamToken;
 
 static int
@@ -10298,7 +10299,7 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
             if (PW(i,")") && --depth < 0) return 0;
             if (depth) continue;
             if (PW(i,"where") || PW(i,"group") || PW(i,"order") ||
-                PW(i,"limit") || PW(i,";")) return count;
+                PW(i,"limit") || PW(i,"returning") || PW(i,";")) return count;
             if (PW(i,"join") || PW(i,",")) {
                 if (++i == n) return 0;
                 break;
@@ -10603,12 +10604,41 @@ param_page_marker(ParamToken *t, int i, int n)
     return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset")) ? marker : 0;
 }
 
+/* Map bare SELECT items before resolving the read side of an INSERT.
+ * Commas inside functions do not advance the destination. After a star
+ * expansion the following positions are unknown. Return the FROM index
+ * or n for a SELECT without a source. */
+static int
+param_insert_projection(ParamToken *t, int i, int n)
+{
+    int first, depth = 0, pos = 1;
+    if (PW(i,"all") || PW(i,"distinct")) ++i;
+    first = i;
+    for (; i <= n; ++i) {
+        if (PW(i,"(")) ++depth;
+        if (PW(i,")")) --depth;
+        if (depth) continue;
+        if (i < n && !PW(i,",") && !PW(i,";") && !PW(i,"returning") &&
+            !PW(i,"where") && !PW(i,"group") && !PW(i,"order") &&
+            !PW(i,"limit") && !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
+        if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
+        if (pos && PW(first,"?") &&
+            (i == first+1 || (i == first+3 && PW(first+1,"as"))))
+            t[first].target = pos;
+        if (!PW(i,",")) return PW(i,"from") ? i : n;
+        if (pos) ++pos;
+        first = i+1;
+    }
+    return n;
+}
+
 static void
 infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     ParamToken *t;
-    ParamSource sources[64] = {0};
+    ParamSource sources[64] = {0}, destination = {0};
+    int select_at = 0;
     int source_count = 0, pending[256] = {0}, unqualified = 0;
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
@@ -10673,7 +10703,7 @@ infer_parameters(STMT *s)
         if (PW(i+1,".")) { schema = t[i].text; i += 2; }
         table = t[i++].text;
         if (PW(i,"as")) { alias = t[i+1].text; i += 2; }
-        else if (!PW(i,"where") && !PW(i,"set") && !PW(i,"values") &&
+        else if (!PW(i,"where") && !PW(i,"set") && !PW(i,"values") && !PW(i,"select") &&
                  !PW(i,"(") && !PW(i,",") && !PW(i,"join") && i < n)
             alias = t[i++].text;
         if (PW(i,",") || PW(i,"join")) goto done;
@@ -10692,7 +10722,8 @@ infer_parameters(STMT *s)
                 if (!PW(i,")")) goto done;
                 ++i;
             }
-            if (!PW(i,"values")) goto done;
+            if (PW(i,"select")) select_at = i;
+            else if (!PW(i,"values")) goto done;
             if (!cols) {
                 /* VALUES follows writable column order. SELECT * also
                  * includes VIRTUAL and STORED generated columns. */
@@ -10724,10 +10755,25 @@ infer_parameters(STMT *s)
             }
         }
     }
+    if (select_at) {
+        destination = sources[0];
+        memset(&sources[0], 0, sizeof(sources[0]));
+        source_count = 0;
+        table = alias = NULL;
+        i = param_insert_projection(t, select_at+1, n);
+        if (i < n) {
+            source_count = param_sources(t, i+1, n, sources, array_size(sources));
+            if (!source_count) goto done;
+            table = sources[0].table;
+            alias = sources[0].owner;
+        }
+        /* Read predicates belong only to SELECT sources. */
+        insert = 0;
+    }
     records = xmalloc(markers * sizeof(*records));
     if (!records) goto done;
     memset(records, 0, markers * sizeof(*records));
-    for (i = j = k = 0; i < n; ++i) {
+    for (i = select_at, j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
         ParamSource *source = source_count ? sources : NULL;
         int join_on = source_count > 1 && !depth && PW(i,"on");
@@ -10756,9 +10802,10 @@ infer_parameters(STMT *s)
             (join_on || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
             param_predicate(t, i+1, n);
-        if ((PW(i,"join") && source_count < 2) || (i && PW(i,"select")) || PW(i,"union") ||
+        if ((PW(i,"join") && source_count < 2) || (i != select_at && PW(i,"select")) ||
+            PW(i,"union") || PW(i,"except") || PW(i,"intersect") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
-        if (!depth && PW(0,"select")) {
+        if (!depth && (select_at || PW(0,"select"))) {
             if (PW(i,"limit")) {
                 in_limit = 1;
                 page_marker = param_page_marker(t, i+1, n);
@@ -10788,11 +10835,13 @@ infer_parameters(STMT *s)
             param_decl(s, records + j++, decl, SQL_NULLABLE_UNKNOWN);
             continue;
         }
-        if (insert && conflict == NO_CONFLICT && table && depth == 1 && i &&
-            (PW(i-1,"(") || PW(i-1,",")) &&
-            (PW(i+1,",") || PW(i+1,")"))) {
-            if (k < cols) column = t[start+2*k].text;
-            else if (k < target_count) records[j] = targets[k];
+        if (t[i].target || (insert && conflict == NO_CONFLICT && table &&
+                depth == 1 && i && (PW(i-1,"(") || PW(i-1,",")) &&
+                (PW(i+1,",") || PW(i+1,")")))) {
+            int pos = t[i].target ? t[i].target - 1 : k;
+            if (t[i].target) source = &destination;
+            if (pos < cols) column = t[start+2*pos].text;
+            else if (pos < target_count) records[j] = targets[pos];
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
@@ -10824,6 +10873,7 @@ infer_parameters(STMT *s)
 done:
     for (i = 0; i < source_count; ++i)
         if (sources[i].layout) sqlite3_free_table(sources[i].layout);
+    if (destination.layout) sqlite3_free_table(destination.layout);
     if (layout) sqlite3_finalize(layout);
     if (targets) xfree(targets);
     if (records) xfree(records);
