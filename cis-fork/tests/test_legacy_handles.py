@@ -515,6 +515,38 @@ def exercise(lib, driver, version, log):
             ok(free_st, st, 0)
             ok(free_st, st, 2)
             log('PASS row diagnostics', route, 'step' if 'StepAPI=1' in connection else 'static')
+            # A warning in one column must not hide an error in the next.
+            for text_type, unit, encoding in ((1, 1, 'ascii'), (-8, 2, 'utf-16le')):
+                width = 4*unit
+                strings = C.create_string_buffer(width*4)
+                integers = (I * 4)(-99, -99, -99, -99)
+                ok(column, st, 1, text_type, strings, width, lens1)
+                ok(column, st, 2, -16, integers, C.sizeof(I), None)
+                query = ("WITH t(i,x,y) AS (VALUES (1,'abcdef','1.75'),(2,'ok','bad'),"
+                         "(3,'xyz','3'),(4,'four',NULL),(5,'five','-5.5'),"
+                         "(6,NULL,'6'),(7,'7','7.5'),(8,'eight','8'),(9,'ok','9')) "
+                         "SELECT x,y FROM t ORDER BY i")
+                ok(execute, st, wide(query), -3)
+                context = f'{route} text type {text_type}'
+                for batch, (states, lengths, numbers, messages) in enumerate((
+                        ([6, 5, 0, 5], [6, 2, 3, 4], [1, -99, 3, -99],
+                         [('01004', 1, 1), ('01S07', 1, 2), ('22018', 2, 2),
+                          ('01004', 4, 1), ('22002', 4, 2)]),
+                        ([6, 0, 6, 6], [4, -1, 1, 5], [-5, 6, 7, 8],
+                         [('01004', 1, 1), ('01S07', 1, 2), ('01S07', 3, 2), ('01004', 4, 1)]),
+                        ([0, 3, 3, 3], [2], [9], []))):
+                    rc = fetch(st)
+                    require(rc == int(bool(messages)) and list(status) == states and count.value == len(numbers),
+                            f'{context} batch {batch} rc={rc} status={list(status)} count={count.value}')
+                    verify_records(messages)
+                    expected = [n*unit if n >= 0 else n for n in lengths]
+                    require(lens1[:len(expected)] == expected and integers[:len(numbers)] == numbers,
+                            f'{context} batch {batch} lengths={list(lens1)} integers={list(integers)}')
+                    prefix = ('abc', 'fiv', 'ok')[batch]
+                    require(strings.raw.startswith((prefix+'\0').encode(encoding)), context + ' prefix')
+                ok(free_st, st, 0)
+                ok(free_st, st, 2)
+            log('PASS mixed warnings', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:

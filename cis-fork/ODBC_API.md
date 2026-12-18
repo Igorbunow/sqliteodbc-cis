@@ -478,3 +478,12 @@ The row diagnostics suite checks three records on partial success and
 four on failure, including SQLSTATE, row and column, forward and reverse
 retrieval, end of records and clearing on successful fetch. It compares
 ANSI and Unicode SQLSTATE through the Driver Manager.
+
+Windows x64 alpha.252 with tests b2c46fd passed row diagnostics directly
+and through the Driver Manager on both cursors. All ten memory deltas
+were zero.
+
+The mixed warning test combines text truncation (01004), fractional
+truncation (01S07), malformed integers (22018) and missing indicators
+for NULL (22002). It checks record order, row status, byte lengths,
+terminated prefixes and recovery for narrow and wide bindings.
