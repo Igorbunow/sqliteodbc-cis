@@ -2776,6 +2776,45 @@ def exercise(lib, driver, version, log):
                         check(1, fallback if legacy else integer)
                         check(2, fallback if legacy else label)
                         log('PASS join execution', route, actual.value)
+                        sql(db, 'CREATE TEMP VIEW renamed(code, amount, next_qty) AS SELECT id,cost,qty+1 FROM price_view')
+                        sql(db, 'CREATE VIEW [other db].[v q] AS SELECT [item name],id FROM [p q]')
+                        vi, vp, vl = (item[:3] + (2,) for item in (integer, price, label))
+                        mixed = 'SELECT * FROM parts p JOIN price_view q ON p.id=q.qty '
+                        view_cases = [
+                            ('SELECT * FROM price_view WHERE cost=?', (vp,)),
+                            ('SELECT * FROM temp.price_view v WHERE v.id=? AND ?<v.qty', (vl, vi)),
+                            ('SELECT * FROM renamed WHERE code=? AND amount BETWEEN ? AND ?', (vl, vp, vp)),
+                            ('SELECT * FROM renamed WHERE next_qty=?', (fallback,)),
+                            ('SELECT * FROM [other db].[v q] WHERE [item name]=? AND id=?', (vl, vi)),
+                            (mixed + 'WHERE q.id=? AND p.id=?', (vl, integer)),
+                            (mixed + 'WHERE cost=? AND qty=? AND price=?', (vp, vi, price)),
+                            ('SELECT * FROM parts JOIN price_view USING(id) WHERE id=?', (fallback,)),
+                            ('SELECT * FROM renamed r JOIN price_view v ON r.code=v.id WHERE next_qty=? AND qty=?', (fallback, vi)),
+                            ('SELECT * FROM price_view WHERE qty IN (' + ','.join(['?'] * 100) + ')', (vi,) * 100)]
+                        for idx, (query, types) in enumerate(view_cases):
+                            if idx in (0, 5):
+                                sql(db, 'PRAGMA short_column_names=' + ('OFF' if idx else 'ON'))
+                                sql(db, 'PRAGMA full_column_names=' + ('ON' if idx else 'OFF'))
+                            log('View case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS view metadata', route, 'Legacy' if legacy else 'Auto', len(view_cases))
+                        ok(prepare, stmt, wide('SELECT qty FROM price_view WHERE cost=?'), -3)
+                        check(1, fallback if legacy else vp)
+                        key.value, key_len.value = 31, 4
+                        ok(bind, stmt, 1, 1, 4, 4, 10, 0, C.byref(key), 4, C.byref(key_len))
+                        check(1, (4, 10, 0, 2))
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(fetch, stmt)
+                        actual = I()
+                        ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                        require(actual.value == 17, 'View row mismatch')
+                        require(fetch(stmt) == 100, 'Unexpected second view row')
+                        ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        check(1, fallback if legacy else vp)
+                        log('PASS view execution', route, actual.value)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

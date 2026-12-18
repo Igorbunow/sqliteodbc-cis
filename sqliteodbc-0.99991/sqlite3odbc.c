@@ -10239,6 +10239,8 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
 #define PW(i,w) param_word(t + (i), w)
 typedef struct {
     const char *schema, *table, *owner;
+    char **layout;
+    int rows, fields;
 } ParamSource;
 
 static int
@@ -10359,6 +10361,42 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* Views have no table_column_metadata. Cache their declared output names
+ * and types for this prepare only. Result labels depend on column naming
+ * pragmas, and a view need not preserve its base columns' nullability. */
+static void
+param_source_decl(STMT *s, ParamSource *src, const char *column, CISREC *record)
+{
+    DBC *d = s->dbc;
+    const char *decl = NULL;
+    int i, nn = 0;
+
+    if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
+            column, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK) {
+        param_decl(s, record, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
+        return;
+    }
+    if (!src->layout) {
+        char *sql = src->schema ?
+            sqlite3_mprintf("PRAGMA %Q.table_xinfo(%Q)", src->schema, src->table) :
+            sqlite3_mprintf("PRAGMA table_xinfo(%Q)", src->table);
+        int rc;
+        if (!sql) return;
+        rc = sqlite3_get_table(d->sqlite, sql, &src->layout, &src->rows,
+                               &src->fields, NULL);
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK) return;
+    }
+    if (!src->layout || src->fields < 3) return;
+    for (i = 1; i <= src->rows; ++i) {
+        char **row = src->layout + i * src->fields;
+        if (row[1] && !strcasecmp(row[1], column)) {
+            param_decl(s, record, row[2], SQL_NULLABLE_UNKNOWN);
+            return;
+        }
+    }
+}
+
 /* Resolve unqualified predicates only after counting matching names in
  * every source. Include views and generated columns even if no declared
  * type is available. An incomplete scan leaves the text fallback intact. */
@@ -10396,8 +10434,7 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
         if (!seen || rc != SQLITE_DONE) return;
     }
     for (j = 0; j < markers; ++j) {
-        int pos = pending[j], nn = 0;
-        const char *decl = NULL;
+        int pos = pending[j];
         ParamSource *src;
         if (!pos || t[pos].source <= 0) continue;
         if (j && pos == pending[j-1]) {
@@ -10405,9 +10442,7 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
             continue;
         }
         src = sources + t[pos].source - 1;
-        if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
-                t[pos].text, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
-            param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
+        param_source_decl(s, src, t[pos].text, records + j);
     }
 }
 
@@ -10416,7 +10451,7 @@ infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     ParamToken *t;
-    ParamSource sources[64];
+    ParamSource sources[64] = {0};
     int source_count = 0, pending[256] = {0}, unqualified = 0;
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
@@ -10527,7 +10562,7 @@ infer_parameters(STMT *s)
     memset(records, 0, markers * sizeof(*records));
     for (i = j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
-        const char *db = schema, *relation = table;
+        ParamSource *source = source_count ? sources : NULL;
         int nn = 0, join_on = source_count > 1 && !depth && PW(i,"on");
         /* Output expressions are not assignments or predicates. Keep
          * their markers at the text fallback without losing prior types. */
@@ -10588,8 +10623,7 @@ infer_parameters(STMT *s)
                 int index;
                 for (index = 0; index < source_count; ++index) {
                     if (strcasecmp(owner, sources[index].owner)) continue;
-                    db = sources[index].schema;
-                    relation = sources[index].table;
+                    source = sources + index;
                     column = t[pos].text;
                     break;
                 }
@@ -10598,7 +10632,9 @@ infer_parameters(STMT *s)
                 column = t[pos].text;
             }
         }
-        if (column && sqlite3_table_column_metadata(d->sqlite, db, relation, column,
+        if (column && source)
+            param_source_decl(s, source, column, records + j);
+        else if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
                 &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
             param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
         ++j;
@@ -10609,6 +10645,8 @@ infer_parameters(STMT *s)
     s->inferred = records;
     records = NULL;
 done:
+    for (i = 0; i < source_count; ++i)
+        if (sources[i].layout) sqlite3_free_table(sources[i].layout);
     if (layout) sqlite3_finalize(layout);
     if (targets) xfree(targets);
     if (records) xfree(records);

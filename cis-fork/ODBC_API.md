@@ -983,3 +983,18 @@ towards ambiguity. A shared name keeps the text fallback even with
 USING or NATURAL JOIN. An incomplete schema scan also leaves unqualified
 parameters at the fallback. Qualify a column to select a particular
 source explicitly. Legacy mode remains unchanged.
+
+Windows x64 alpha.270 passed all 13 unqualified join cases in Auto and
+Legacy, direct and through the Driver Manager. Execution returned key 17
+and no row for 18. DSN checks and the full ATTRIBUTES suite passed.
+
+### View parameter metadata — alpha.271
+
+ParameterMetadata=Auto now uses declared SQLite view output types for
+SELECT predicates, including renamed columns, nested views and joins.
+When table metadata is unavailable the driver caches table_xinfo results
+per source during inference. It does not fetch view rows. Both short and
+full result labels work. View nullability is SQL_NULLABLE_UNKNOWN.
+Expressions without declared types and ambiguous names retain the text
+fallback. Binding takes precedence until SQL_RESET_PARAMS. Legacy and
+write statement inference are unchanged.
