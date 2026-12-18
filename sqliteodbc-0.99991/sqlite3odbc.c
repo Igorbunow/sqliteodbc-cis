@@ -10634,55 +10634,25 @@ param_insert_projection(ParamToken *t, int i, int n)
     return n;
 }
 
-static void
-infer_parameters(STMT *s)
+enum { PARAM_MARKER_LIMIT = 256 };
+
+/* Each SELECT has its own sources, aliases and pending join lookups. */
+static int
+param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
 {
     DBC *d = s->dbc;
-    ParamToken *t;
+    int ok = 0;
     ParamSource sources[64] = {0}, destination = {0};
     int select_at = 0;
-    int source_count = 0, pending[256] = {0}, unqualified = 0;
-    char *p = (char *)s->query;
+    int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0;
     enum { NO_CONFLICT, CONFLICT_TARGET, CONFLICT_UPDATE } conflict = NO_CONFLICT;
-    int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
+    int i, j, k, depth = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
-    CISREC *records = NULL, *targets = NULL;
+    CISREC *targets = NULL;
     int target_count = 0, in_limit = 0, page_marker = 0;
 
-    if (d->legacy_params || s->nparams <= 0 || s->nparams > (int)array_size(pending) ||
-        s->batch_total || s->prepared_batch || !p) return;
-    int capacity = (int)min(strlen(p), 512) + 8;
-    t = xmalloc(capacity * sizeof(*t));
-    if (!t) return;
-    memset(t, 0, capacity * sizeof(*t));
-    while (*(p = sql_skip_trivia(p))) {
-        char *end = sql_token_end(p), *a = p;
-        if (n == capacity - 8) goto done;
-        if (end != p) {
-            char quote = *p;
-            t[n].quoted = 1;
-            p = end;
-            if (quote == '\'') { ++n; continue; }
-            if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) goto done;
-            ++a;
-            --end;
-        } else {
-            if (*p == '?' && p[1] >= '0' && p[1] <= '9') goto done;
-            if (*p == '?') ++markers;
-            if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
-            else ++p;
-            end = p;
-        }
-        if (end - a >= (int)sizeof(t[n].text)) goto done;
-        for (j = 0; a < end; ++a) {
-            if (t[n].quoted && a + 1 < end && *a == a[1] && (*a == '"' || *a == 96)) ++a;
-            t[n].text[j++] = *a;
-        }
-        ++n;
-    }
-    if (markers != s->nparams) goto done;
     insert = PW(0,"insert") || PW(0,"replace");
     if (insert || PW(0,"delete") || PW(0,"update")) {
         i = 1;
@@ -10773,9 +10743,6 @@ infer_parameters(STMT *s)
         /* Read predicates belong only to SELECT sources. */
         insert = 0;
     }
-    records = xmalloc(markers * sizeof(*records));
-    if (!records) goto done;
-    memset(records, 0, markers * sizeof(*records));
     for (i = select_at, j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
         int write_side = select_at && conflict != NO_CONFLICT;
@@ -10880,14 +10847,116 @@ infer_parameters(STMT *s)
     if (depth || j != markers) goto done;
     if (unqualified)
         param_unique_columns(s, t, sources, source_count, pending, markers, records);
-    s->inferred = records;
-    records = NULL;
+    ok = 1;
 done:
     for (i = 0; i < source_count; ++i)
         if (sources[i].layout) sqlite3_free_table(sources[i].layout);
     if (destination.layout) sqlite3_free_table(destination.layout);
     if (layout) sqlite3_finalize(layout);
     if (targets) xfree(targets);
+    return ok;
+}
+
+/* Split only top-level compounds. Reuse the destination prefix for each
+ * INSERT SELECT arm. Token indexes are local, record offsets are global.
+ * Keep eight zero lookahead tokens so no match can cross a separator. */
+static int
+param_infer_query(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
+{
+    ParamToken *arm = NULL;
+    int i, depth = 0, prefix = -1, start = 0, offset = 0, count = 0, ok = 0;
+
+    for (i = 0; i <= n; ++i) {
+        int len, next;
+        if (PW(i,"?")) ++count;
+        if (PW(i,"(")) ++depth;
+        if (PW(i,")") && --depth < 0) goto done;
+        if (depth) continue;
+        if (prefix < 0 && PW(i,"select")) prefix = i;
+        if (i < n && !PW(i,"union") && !PW(i,"intersect") && !PW(i,"except"))
+            continue;
+        if (!arm) {
+            if (i == n) return param_infer_arm(s, t, n, markers, records);
+            if (prefix < 0 || (prefix && !PW(0,"insert") && !PW(0,"replace")))
+                goto done;
+            for (next = 0; next < prefix; ++next)
+                if (PW(next,"?")) goto done;
+            arm = xmalloc((n + 8) * sizeof(*arm));
+            if (!arm) goto done;
+            start = prefix;
+        }
+        len = prefix + i - start;
+        memcpy(arm, t, prefix * sizeof(*arm));
+        memcpy(arm + prefix, t + start, (i - start) * sizeof(*arm));
+        memset(arm + len, 0, 8 * sizeof(*arm));
+        if (count > markers - offset ||
+            !param_infer_arm(s, arm, len, count, records + offset)) goto done;
+        offset += count;
+        count = 0;
+        if (i == n) {
+            ok = offset == markers;
+            break;
+        }
+        next = i + 1;
+        if (PW(i,"union") && PW(next,"all")) ++next;
+        if (!PW(next,"select")) goto done;
+        start = next;
+        i = next - 1;
+    }
+done:
+    if (arm) xfree(arm);
+    return ok;
+}
+
+static void
+infer_parameters(STMT *s)
+{
+    DBC *d = s->dbc;
+    char *p = (char *)s->query;
+    ParamToken *t;
+    CISREC *records = NULL;
+    int n = 0, j, markers = 0;
+
+    if (d->legacy_params || s->nparams <= 0 || s->nparams > PARAM_MARKER_LIMIT ||
+        s->batch_total || s->prepared_batch || !p) return;
+    int capacity = (int)min(strlen(p), 512) + 8;
+    t = xmalloc(capacity * sizeof(*t));
+    if (!t) return;
+    memset(t, 0, capacity * sizeof(*t));
+    while (*(p = sql_skip_trivia(p))) {
+        char *end = sql_token_end(p), *a = p;
+        if (n == capacity - 8) goto done;
+        if (end != p) {
+            char quote = *p;
+            t[n].quoted = 1;
+            p = end;
+            if (quote == '\'') { ++n; continue; }
+            if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) goto done;
+            ++a;
+            --end;
+        } else {
+            if (*p == '?' && p[1] >= '0' && p[1] <= '9') goto done;
+            if (*p == '?') ++markers;
+            if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
+            else ++p;
+            end = p;
+        }
+        if (end - a >= (int)sizeof(t[n].text)) goto done;
+        for (j = 0; a < end; ++a) {
+            if (t[n].quoted && a + 1 < end && *a == a[1] && (*a == '"' || *a == 96)) ++a;
+            t[n].text[j++] = *a;
+        }
+        ++n;
+    }
+    if (markers != s->nparams) goto done;
+    records = xmalloc(markers * sizeof(*records));
+    if (!records) goto done;
+    memset(records, 0, markers * sizeof(*records));
+    if (param_infer_query(s, t, n, markers, records)) {
+        s->inferred = records;
+        records = NULL;
+    }
+done:
     if (records) xfree(records);
     xfree(t);
 #undef PW

@@ -1105,3 +1105,18 @@ alias and excluded. Multiple conflict clauses use the same destination.
 Computed assignments and RETURNING markers keep the text fallback.
 Nested and compound SELECT statements remain outside this inference.
 Legacy mode and execution are unchanged.
+
+Windows x64 alpha.278 passed all 11 SELECT UPSERT cases directly and
+through the Driver Manager in Auto and Legacy. The stored total was 11
+after insertion, 35 after update and 35 after the skipped update.
+DSN checks and the full ATTRIBUTES suite passed.
+
+### Compound SELECT parameter metadata — alpha.279
+
+ParameterMetadata=Auto resolves top-level SELECT arms separated by UNION,
+UNION ALL, INTERSECT and EXCEPT independently. Parameter numbering follows
+the whole statement. Each arm of INSERT or REPLACE SELECT uses the same
+destination column order, including implicit writable columns. Source
+aliases and join lookup state are local to each arm. Unsupported nested
+queries retain the fallback. The existing limits of 512 tokens and 256
+markers apply to the entire query. Legacy mode and execution are unchanged.

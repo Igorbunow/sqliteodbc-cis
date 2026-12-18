@@ -3064,7 +3064,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO copies SELECT ?+1,?,CAST(? AS INTEGER)', (fallback, label, (4, 10, 0, 2))),
                             ('INSERT INTO copies SELECT ?,?,? RETURNING id,?', (integer, label, price, fallback)),
                             ('INSERT INTO edit_prices(code,units,amount) SELECT ?,?,?', (vl, vi, vp)),
-                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,?', (fallback,) * 6),
+                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,?', (integer, label, price) * 2),
                             ('INSERT INTO copies SELECT ?,id,(SELECT ?) FROM prices', (fallback,) * 2),
                             ('INSERT INTO copies SELECT * FROM prices WHERE qty=?', (integer,))]
                         for idx, (query, types) in enumerate(copy_cases):
@@ -3147,6 +3147,65 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS select upsert execution', route, 11, 35, 35)
+                        compound_cases = [
+                            ('REPLACE INTO copies SELECT ?,id,? FROM prices WHERE qty=? UNION ALL '
+                             'SELECT ?,code,? FROM merge_rows WHERE id=?', (integer, price, integer) * 2),
+                            ('INSERT INTO merge_rows SELECT ?,id,? FROM prices WHERE qty=? UNION ALL '
+                             'SELECT ?,id,? FROM price_view WHERE qty=? ON CONFLICT(id) DO UPDATE SET code=?',
+                             (integer, price, integer, integer, price, vi, label)),
+                            ('SELECT id FROM copies WHERE id=? UNION SELECT id FROM prices WHERE qty IN (SELECT ?)',
+                             (fallback, fallback)),
+                            (' UNION ALL '.join(['SELECT qty FROM prices WHERE id=?',
+                                                'SELECT id FROM copies WHERE id=?'] * 20), (label, integer) * 20),
+                            ('SELECT id FROM prices x WHERE x.id=? UNION ALL SELECT id FROM copies x WHERE x.id=?',
+                             (label, integer)),
+                            ('SELECT id FROM copies WHERE total=? UNION SELECT id FROM prices WHERE qty=?',
+                             (price, integer)),
+                            ('SELECT qty FROM prices WHERE cost=? INTERSECT SELECT id FROM copies WHERE code=?',
+                             (price, label)),
+                            ('SELECT id FROM copies WHERE id=? EXCEPT SELECT qty FROM price_view WHERE cost=?',
+                             (integer, vp)),
+                            ('SELECT 1 UNION ALL SELECT qty FROM prices WHERE id=? UNION ALL SELECT 2 LIMIT ? OFFSET ?',
+                             (label, page, page)),
+                            ('SELECT ? UNION SELECT CAST(? AS INTEGER) UNION SELECT ?',
+                             (fallback, (4, 10, 0, 2), fallback)),
+                            ("SELECT 'UNION ?' AS [except] UNION /* ? */ ALL SELECT id FROM prices WHERE cost=?", (price,)),
+                            (joined + 'WHERE qty=? UNION ALL SELECT id FROM copies WHERE code=?', (integer, label)),
+                            ('INSERT INTO copies(code,total,id) SELECT ?,?,? UNION SELECT ?,?,?',
+                             (label, price, integer) * 2),
+                            ('INSERT INTO copies SELECT ?,id,cost FROM prices WHERE qty=? UNION ALL '
+                             'SELECT ?,id,? FROM price_view WHERE id=?', (integer, integer, integer, price, vl)),
+                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,? RETURNING id,?',
+                             (integer, label, price) * 2 + (fallback,)),
+                            ('SELECT id FROM prices WHERE qty IN (SELECT ? UNION SELECT ?) UNION SELECT id FROM copies WHERE id=?',
+                             (fallback,) * 3)]
+                        for idx, (query, types) in enumerate(compound_cases):
+                            log('Compound case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS compound metadata', route, 'Legacy' if legacy else 'Auto', len(compound_cases))
+                        query = ('INSERT INTO copies SELECT ?,id,? FROM prices WHERE qty=? '
+                                 'UNION ALL SELECT ?,id,? FROM prices WHERE qty=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, integer) * 2
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args in [(301, 51, 53, 302, 62, 54), (303, 73, 54, 304, 84, 53)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        sql(db, 'SELECT count(*) FROM copies WHERE id>=301', 4)
+                        sql(db, "SELECT count(*) FROM copies WHERE (id,code,total) IN "
+                                "(VALUES (301,'a_b',51),(302,'axb',62),(303,'axb',73),(304,'a_b',84))", 4)
+                        log('PASS compound execution', route, 301, 304)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
