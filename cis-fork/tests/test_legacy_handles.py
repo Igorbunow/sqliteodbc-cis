@@ -2815,6 +2815,61 @@ def exercise(lib, driver, version, log):
                         ok(free_st, stmt, 3)
                         check(1, fallback if legacy else vp)
                         log('PASS view execution', route, actual.value)
+                        sql(db, 'CREATE TEMP VIEW edit_prices(code, units, amount, doubled) '
+                                'AS SELECT id,qty,cost,qty*2 FROM prices')
+                        sql(db, 'CREATE TEMP TRIGGER add_price INSTEAD OF INSERT ON edit_prices '
+                                'BEGIN INSERT INTO prices VALUES(new.code,new.amount,new.units); END')
+                        sql(db, 'CREATE TEMP TRIGGER change_price INSTEAD OF UPDATE ON edit_prices '
+                                'BEGIN UPDATE prices SET cost=new.amount,qty=new.units WHERE id=old.code; END')
+                        sql(db, 'CREATE TEMP TRIGGER remove_price INSTEAD OF DELETE ON edit_prices '
+                                'BEGIN DELETE FROM prices WHERE id=old.code; END')
+                        writes = [
+                            ('INSERT INTO edit_prices(amount,code,units) VALUES(?,?,?)', (vp, vl, vi)),
+                            ('INSERT INTO temp.edit_prices VALUES(?,?,?,?)', (vl, vi, vp, fallback)),
+                            ('INSERT INTO edit_prices(code,units) VALUES(?,?),(?,?)', (vl, vi, vl, vi)),
+                            ('UPDATE temp.edit_prices SET amount=?,units=? WHERE code=?', (vp, vi, vl)),
+                            ('UPDATE edit_prices AS e SET units=? WHERE e.amount BETWEEN ? AND ?', (vi, vp, vp)),
+                            ('UPDATE edit_prices SET doubled=? WHERE units=?', (fallback, vi)),
+                            ('DELETE FROM temp.edit_prices WHERE code=? AND amount=?', (vl, vp)),
+                            ('DELETE FROM edit_prices WHERE units IN (?,?)', (vi, vi))]
+                        for idx, (query, types) in enumerate(writes):
+                            log('View write case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS view write metadata', route, 'Legacy' if legacy else 'Auto', len(writes))
+                        for query, item, number, count in [
+                                ("INSERT INTO edit_prices(code,amount,units) VALUES('new',?,42)", vp, 23, 1),
+                                ("UPDATE edit_prices SET amount=? WHERE code='new'", vp, 37, 1),
+                                ("DELETE FROM edit_prices WHERE units=?", vi, 42, 0)]:
+                            ok(prepare, stmt, wide(query), -3)
+                            check(1, fallback if legacy else item)
+                            key.value, key_len.value = number, 4
+                            ok(bind, stmt, 1, 1, 4, 4, 10, 0, C.byref(key), 4, C.byref(key_len))
+                            check(1, (4, 10, 0, 2))
+                            ok(fn('SQLExecute', P), stmt)
+                            affected = L(999)
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == -1, f'Indirect count {affected.value}')
+                            ok(free_st, stmt, 0)
+                            ok(free_st, stmt, 3)
+                            check(1, fallback if legacy else item)
+                            sql(db, "SELECT count(*) FROM prices WHERE id='new'", count)
+                            if count:
+                                sql(db, "SELECT cost FROM prices WHERE id='new' AND qty=42", number)
+                        sql(db, "SELECT count(*) FROM prices WHERE id='probe' AND qty=17 AND cost=31", 1)
+
+                        for query, rc, rows in [
+                                ("DELETE FROM edit_prices WHERE units=42", 100, 0),
+                                ("UPDATE edit_prices SET amount=99 WHERE code='missing'", 100, 0),
+                                ("UPDATE prices SET cost=32 WHERE id='probe'", 0, 1)]:
+                            ok(prepare, stmt, wide(query), -3)
+                            result = fn('SQLExecute', P)(stmt)
+                            require(result == rc, f'{query} rc={result}')
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == rows, f'{query} count={affected.value}')
+                            ok(free_st, stmt, 0)
+                        log('PASS view triggers', route, 'insert update delete')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

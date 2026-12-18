@@ -77,6 +77,7 @@ static struct dl_sqlite3_funcs {
 		     void (*p4)(void *));
     int (*busy_handler)(sqlite3 *p0, int (*p2)(void *, int), void *p3);
     int (*changes)(sqlite3 *p0);
+    int (*total_changes)(sqlite3 *p0);
     int (*close)(sqlite3 *p0);
     const void * (*column_blob)(sqlite3_stmt *p0, int p1);
     int (*column_bytes)(sqlite3_stmt *p0, int p1);
@@ -165,6 +166,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_bind_text	      dls_funcs.bind_text
 #define sqlite3_busy_handler	      dls_funcs.busy_handler
 #define sqlite3_changes		      dls_funcs.changes
+#define sqlite3_total_changes		      dls_funcs.total_changes
 #define sqlite3_close		      dls_funcs.close
 #define sqlite3_column_blob	      dls_funcs.column_blob
 #define sqlite3_column_bytes	      dls_funcs.column_bytes
@@ -10520,6 +10522,10 @@ infer_parameters(STMT *s)
                  !PW(i,"(") && !PW(i,",") && !PW(i,"join") && i < n)
             alias = t[i++].text;
         if (PW(i,",") || PW(i,"join")) goto done;
+        /* Named write targets follow the same lookup rules as SELECT. */
+        sources[0].schema = schema;
+        sources[0].table = table;
+        source_count = 1;
         if (insert) {
             if (PW(i,"(")) {
                 start = ++i;
@@ -10535,12 +10541,17 @@ infer_parameters(STMT *s)
             if (!cols) {
                 /* VALUES follows writable column order. SELECT * also
                  * includes VIRTUAL and STORED generated columns. */
+                int known_table;
                 char *sql = schema ? sqlite3_mprintf("PRAGMA %Q.table_info(%Q)", schema, table)
                                    : sqlite3_mprintf("PRAGMA table_info(%Q)", table);
                 if (!sql) goto done;
                 k = sqlite3_prepare_v2(d->sqlite, sql, -1, &layout, NULL);
                 sqlite3_free(sql);
                 if (k != SQLITE_OK || !layout) goto done;
+                /* table_info does not distinguish views from nullable
+                 * tables. A trigger may impose its own input constraints. */
+                known_table = sqlite3_table_column_metadata(d->sqlite, schema,
+                    table, NULL, NULL, NULL, NULL, NULL, NULL) == SQLITE_OK;
                 /* At least one expression token and one separator per
                  * position. Cache once for all rows of this statement. */
                 targets = xmalloc((n / 2) * sizeof(*targets));
@@ -10551,6 +10562,7 @@ infer_parameters(STMT *s)
                     int nn = sqlite3_column_int(layout, 3);
                     if (target_count >= n / 2) goto done;
                     param_decl(s, targets + target_count++, decl,
+                               !known_table ? SQL_NULLABLE_UNKNOWN :
                                nn ? SQL_NO_NULLS : SQL_NULLABLE);
                 }
                 if (k != SQLITE_DONE || !target_count) goto done;
@@ -10563,7 +10575,7 @@ infer_parameters(STMT *s)
     for (i = j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
         ParamSource *source = source_count ? sources : NULL;
-        int nn = 0, join_on = source_count > 1 && !depth && PW(i,"on");
+        int join_on = source_count > 1 && !depth && PW(i,"on");
         /* Output expressions are not assignments or predicates. Keep
          * their markers at the text fallback without losing prior types. */
         if (!depth && !PW(0,"select") && PW(i,"returning")) {
@@ -10634,9 +10646,6 @@ infer_parameters(STMT *s)
         }
         if (column && source)
             param_source_decl(s, source, column, records + j);
-        else if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
-                &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
-            param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
         ++j;
     }
     if (depth || j != markers) goto done;
@@ -26116,7 +26125,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     STMT *s;
     DBC *d;
     char *errp = NULL;
-    int rc, i, ncols = 0, nrows = 0;
+    int rc, i, ncols = 0, nrows = 0, before;
     STMT *source = NULL;
     int deleting = 0;
     int append;
@@ -26210,6 +26219,7 @@ converted:
         if (ret != SQL_SUCCESS) goto cleanup;
     }
 #endif
+    before = s->isselect == 0 ? sqlite3_total_changes(d->sqlite) : 0;
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append);
     if (source && positioned && deleting && rc == SQLITE_OK &&
@@ -26240,8 +26250,15 @@ converted:
 	 * result set, if zero, result is immediately released.
 	 */
 	if (s->isselect != 0 || ncols == 0) {
-	    freeresult(s, -1);
-	    nrows += sqlite3_changes(d->sqlite);
+            int direct = sqlite3_changes(d->sqlite);
+            freeresult(s, -1);
+            /* INSTEAD OF triggers can write several rows per view row.
+             * Detect activity without counting those rows as direct hits.
+             * An unknown count stays unknown across parameter sets. */
+            if (!s->isselect && !direct && before != sqlite3_total_changes(d->sqlite))
+                nrows = -1;
+            else if (nrows >= 0)
+                nrows += direct;
 	    s->nrows = nrows;
 	} else {
 	    s->ncols = ncols;
@@ -29541,6 +29558,7 @@ static struct {
     DLS_ENT(bind_text, dls_error),
     DLS_ENT(busy_handler, dls_error),
     DLS_ENT(changes, dls_0),
+    DLS_ENT(total_changes, dls_0),
     DLS_ENT(close, dls_error),
     DLS_ENT(column_blob, dls_null),
     DLS_ENT(column_bytes, dls_0),

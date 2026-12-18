@@ -998,3 +998,22 @@ full result labels work. View nullability is SQL_NULLABLE_UNKNOWN.
 Expressions without declared types and ambiguous names retain the text
 fallback. Binding takes precedence until SQL_RESET_PARAMS. Legacy and
 write statement inference are unchanged.
+
+Windows x64 alpha.271 passed all 10 view cases in Auto and Legacy both
+directly and through the Driver Manager. Fetch returned 17 for cost 31.
+DSN checks and the full ATTRIBUTES suite passed.
+
+### Parameter types for writes through views — alpha.272
+
+In ParameterMetadata=Auto, simple INSERT VALUES, UPDATE and DELETE on
+views use declared output types for named columns and predicates. An
+INSERT without a column list follows the view's output order. Both forms
+report SQL_NULLABLE_UNKNOWN for view columns. Untyped expressions retain
+the text fallback. The driver does not infer constraints from trigger
+bodies or enable writes on read-only views. Legacy type inference is unchanged.
+
+For non-returning DML in either mode, zero direct changes accompanied
+by a change in SQLite's connection total now signal success with
+SQLRowCount = -1 (unknown). Trigger side effects cannot establish the
+number of view rows affected. With no changes ODBC 3 still reports
+SQL_NO_DATA. Positive direct counts continue to exclude trigger work.
