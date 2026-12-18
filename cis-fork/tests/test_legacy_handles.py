@@ -2137,6 +2137,51 @@ def exercise(lib, driver, version, log):
                                     ok(free_st, st, 1)
                                 verify(original, index, 0)
                                 sql(original, f'SELECT count(*) FROM target WHERE id={base+2}', 0)
+
+                # A stale but valid connection-string path must never rescue
+                # an invalid forced DSN. Retry on the very same HDBC.
+                absent = Path(folder) / 'absent.db'
+                cases = ['nocreate', 'readonly']
+                if registered:
+                    cases.extend(['empty', 'missing-key'])
+                handle = P()
+                ok(alloc_db, env, C.byref(handle))
+                try:
+                    for index in range(2):
+                        for case in cases:
+                            protected = int(case == 'readonly')
+                            flags = f'NoCreat={1-protected};ReadOnly={protected};'
+                            if registered:
+                                subkey = ODBC_INI + chr(92) + name
+                                access = winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY
+                                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, access) as key:
+                                    for field, value in (('ForceDSNDatabase', 1), ('ReadOnly', protected),
+                                                         ('NoCreat', 1-protected)):
+                                        winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
+                                    if case == 'missing-key':
+                                        winreg.DeleteValue(key, 'Database')
+                                    else:
+                                        value = '' if case == 'empty' else str(absent)
+                                        winreg.SetValueEx(key, 'Database', 0, winreg.REG_SZ, value)
+                                settings = f'DSN={name};Database={paths[1-index]};ReadOnly=0;'
+                            else:
+                                settings = driver + f'Database={absent};' + flags
+                            log('Missing path', route, index, case)
+                            rc = connect(handle, None, wide(settings), -3, None, 0, None, 0)
+                            require(rc == -1 and not absent.exists(), f'Unexpected open {case}: {rc}')
+                            diagnostic(2, handle, '08001' if case in ('empty', 'missing-key') else 'HY000')
+                            if registered:
+                                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, access) as key:
+                                    winreg.SetValueEx(key, 'Database', 0, winreg.REG_SZ, str(paths[index]))
+                            else:
+                                settings = driver + f'Database={paths[index]};' + flags
+                            ok(connect, handle, None, wide(settings), -3, None, 0, None, 0)
+                            try:
+                                verify(handle, index, protected)
+                            finally:
+                                ok(disconnect, handle)
+                finally:
+                    ok(free_db, handle)
             for i, path in enumerate(paths):
                 check = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
                 try:
@@ -2147,6 +2192,7 @@ def exercise(lib, driver, version, log):
             log('PASS file routing', route, 'registered' if registered else 'explicit', expected)
             log("PASS access policy", route, "registered" if registered else "explicit", written)
             log("PASS live routing", route, "registered" if registered else "explicit")
+            log("PASS missing path", route, "registered" if registered else "explicit")
 
     def batches():
         more = fn('SQLMoreResults', P)

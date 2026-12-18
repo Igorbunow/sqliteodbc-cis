@@ -676,3 +676,13 @@ writing. The existing reader must retain protection and see the new
 committed row. Both directions are verified independently with Python
 SQLite after commit or rollback. Only the Windows manager route edits
 a temporary DSN. Other routes use explicit paths.
+
+Windows x64 acceptance at 47e02bf confirmed that editing the temporary
+DSN left three live connections on their original files and access modes.
+Independent SQLite reads confirmed both final key sets.
+
+The missing-path regression checks that NoCreat and ReadOnly prevent
+creation and allow retry on the same HDBC after path repair. The Windows
+Driver Manager case also supplies a valid stale Database value with
+ForceDSNDatabase enabled. Empty and absent DSN paths must return 08001.
+After repair, the original connection string must open the restored target.
