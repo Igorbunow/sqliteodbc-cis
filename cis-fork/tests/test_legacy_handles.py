@@ -718,6 +718,63 @@ def exercise(lib, driver, version, log):
                                 context + ' restart after NULL')
                     ok(free_st, st, 0)
                 log('PASS stream recovery', route, 'step' if 'StepAPI=1' in connection else 'static')
+                scroll = fn('SQLFetchScroll', P, S, L)
+                position = fn('SQLSetPos', P, C.c_size_t, U, U)
+                stepped = 'StepAPI=1' in connection
+                samples = ('abcdef', 'GHIJKL', 'mnopqr', 'STUVWX', 'yz0123')
+                for code, codec, term in ((1, 'utf-8', 1), (-8, 'utf-16le', 2), (-2, 'ascii', 0)):
+                    expr = 'CAST(x AS BLOB)' if code == -2 else 'x'
+                    literals = ','.join(f"({i},'{v}')" for i, v in enumerate(samples))
+                    query = f'WITH t(i,x) AS (VALUES {literals}) SELECT {expr} FROM t ORDER BY i'
+
+                    def fragment(index, offset=0):
+                        expected = samples[index][offset:].encode(codec)
+                        size = len(samples[index][:2].encode(codec))
+                        buf = C.create_string_buffer(16)
+                        rc = data(st, 1, code, buf, size+term, C.byref(length))
+                        require(rc == int(len(expected) > size) and length.value == len(expected)
+                                and buf.raw[:size+term] == expected[:size]+bytes(term),
+                                f'{route} C={code} row={index} offset={offset} rc={rc} '
+                                f'length={length.value} value={buf.raw.hex()}')
+                        if rc:
+                            diagnostic(3, st, '01004')
+
+                    ok(prepare, st, wide(query), -3)
+                    ok(repeat, st)
+                    for index in range(len(samples)):
+                        ok(fetch, st)
+                        fragment(index)
+                    ok(free_st, st, 0)
+                    ok(repeat, st)
+                    ok(fetch, st)
+                    fragment(0)
+                    fragment(0, 2)
+                    if not stepped:
+                        for orientation, distance, index in (
+                                (5, 4, 3), (4, 0, 2), (6, 0, 2), (3, 0, 4), (2, 0, 0)):
+                            ok(scroll, st, orientation, distance)
+                            fragment(index)
+                    ok(free_st, st, 0)
+                    if not stepped:
+                        ok(flag, st, 27, 3, 0)
+                        ok(repeat, st)
+                        ok(fetch, st)
+                        for slot in (3, 1, 2, 2):
+                            ok(position, st, slot, 0, 0)
+                            fragment(slot-1)
+                        ok(fetch, st)
+                        require(count.value == 2, 'Expected short final rowset')
+                        ok(position, st, 2, 0, 0)
+                        fragment(4)
+                        require(position(st, 3, 0, 0) == -1, 'Position beyond final rowset')
+                        diagnostic(3, st, 'HY107')
+                        fragment(4, 2)
+                        fragment(4, 4)
+                        ok(position, st, 1, 0, 0)
+                        fragment(3)
+                        ok(free_st, st, 0)
+                        ok(flag, st, 27, 1, 0)
+                log('PASS stream movement', route, 'step' if stepped else 'static')
                 for raw in (b'A\x80B', b'\xc0\x80', b'\xe0\x80\x80', b'\xed\xa0\x80',
                             b'\xf4\x90\x80\x80', b'\xf0\x90\x80', b'\x80'*8):
                     ok(execute, st, wide(f"SELECT CAST(X'{raw.hex()}' AS TEXT)"), -3)

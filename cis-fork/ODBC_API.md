@@ -527,3 +527,12 @@ Stream recovery tests interrupt SQLGetData reads with HY090, 22018,
 22003 and 22002. Narrow, wide and binary reads check continuation, byte
 counts, completed streams, retry with a NULL indicator, restart after
 a successful column switch and a fresh position on the next row.
+
+Windows x64 alpha.254 with tests 157e80b passed stream recovery directly
+and through the Driver Manager on both cursor paths. All ten memory
+deltas were zero.
+
+Stream movement tests interrupt narrow, wide and BLOB reads with fetch,
+close and re-execution. Static cursors also cover five scroll orientations,
+repositioning within a rowset and continuation after HY107 on a short
+final rowset.
