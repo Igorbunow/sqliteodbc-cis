@@ -3208,7 +3208,7 @@ def exercise(lib, driver, version, log):
                         log('PASS compound execution', route, 301, 304)
                         nested_cases = [
                             ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT id FROM prices WHERE id=?',
-                             (fallback, fallback)),
+                             (price, vi)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
                              'SELECT id FROM prices WHERE id=?)', (fallback, fallback)),
                             ('SELECT ' + '(SELECT ' * 20 + 'qty FROM prices WHERE id=?' + ')' * 20, (label,)),
@@ -3393,6 +3393,96 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS outer column execution', route, 301, 302, 'empty')
+                        cte_cases = [
+                            ('WITH later AS (SELECT id FROM src WHERE qty=?), src AS '
+                             '(SELECT id,qty FROM prices WHERE cost=?) SELECT id FROM later WHERE id=?', (vi, price, vl)),
+                            ('WITH "a""b" AS (SELECT qty AS "q.id" FROM prices) -- ?\n'
+                             'SELECT * FROM "a""b" WHERE "q.id"=?', (vi,)),
+                            ('WITH x AS (SELECT id,cost FROM prices) SELECT * FROM x JOIN copies USING(id) '
+                             'WHERE id=? AND cost=? AND total=?', (fallback, vp, price)),
+                            ('WITH x AS (SELECT qty AS id FROM prices WHERE id=?) SELECT * FROM x WHERE id IN '
+                             '(SELECT id FROM copies WHERE total=?) AND id=?', (label, price, vi)),
+                            ('WITH x AS (SELECT id FROM prices WHERE qty=?) SELECT * FROM x WHERE id IN (' +
+                             ','.join(['?'] * 100) + ')', (integer,) + (vl,) * 100),
+                            ('WITH x(v) AS (VALUES (?)) SELECT * FROM x WHERE v=?', (fallback, fallback)),
+                            ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT * FROM prices WHERE id=?',
+                             (price, vi)),
+                            ('WITH x AS (SELECT id,qty,cost FROM prices WHERE id LIKE ?) SELECT qty FROM x WHERE cost=?',
+                             (label, vp)),
+                            ('WITH x(k,v) AS (SELECT qty,cost FROM prices WHERE qty=?) SELECT * FROM x WHERE k=? AND v=?',
+                             (integer, vi, vp)),
+                            ('WITH [q q] AS (SELECT [item name] AS [label.x] FROM [other db].[p q] WHERE id=?) '
+                             'SELECT * FROM [q q] q WHERE q.[label.x]=?', (integer, vl)),
+                            ('WITH x AS (SELECT id,qty FROM prices WHERE cost=?), y AS (SELECT id FROM x WHERE qty=?) '
+                             'SELECT id FROM y WHERE id=?', (price, vi, vl)),
+                            ('WITH prices AS (SELECT id FROM copies WHERE id=?) SELECT p.id FROM prices p '
+                             'JOIN temp.prices r ON r.qty=p.id WHERE r.id=? AND p.id=?', (integer, label, vi)),
+                            ('WITH x AS (SELECT qty,cost FROM prices WHERE id=?) SELECT * FROM x JOIN copies '
+                             'ON qty=id WHERE cost=? AND code=?', (label, vp, label)),
+                            ('WITH x AS (SELECT qty+1 AS id, cost FROM prices) SELECT * FROM x WHERE id=? AND cost=?',
+                             (fallback, vp)),
+                            ('WITH x AS MATERIALIZED (SELECT id FROM copies WHERE total>?) SELECT * FROM x WHERE id IN (?,?)',
+                             (price, vi, vi)),
+                            ('WITH x AS NOT MATERIALIZED (SELECT qty FROM prices WHERE id=?) SELECT * FROM x LIMIT ? OFFSET ?',
+                             (label, page, page)),
+                            ('WITH x AS (SELECT id FROM copies WHERE total=?) SELECT * FROM x WHERE id=? '
+                             'UNION ALL SELECT qty FROM prices WHERE id=?', (price, vi, label)),
+                            ('WITH x AS (SELECT id FROM copies WHERE total=?) SELECT * FROM prices WHERE EXISTS '
+                             '(SELECT 1 FROM x WHERE x.id=? AND prices.qty=?)', (price, vi, integer)),
+                            ('WITH x AS (SELECT id,qty FROM prices WHERE cost=?) INSERT INTO copies '
+                             'SELECT ?,id,? FROM x WHERE qty=?', (price, integer, price, vi)),
+                            ('WITH x AS (SELECT id FROM prices WHERE qty=?) UPDATE copies SET total=? WHERE code IN '
+                             '(SELECT id FROM x WHERE id=?)', (integer, price, vl)),
+                            ('WITH x AS (SELECT id FROM copies WHERE code=?) DELETE FROM prices WHERE qty IN '
+                             '(SELECT id FROM x WHERE id=?)', (label, vi)),
+                            ('WITH RECURSIVE x(n) AS (SELECT ? UNION ALL SELECT n+1 FROM x WHERE n<?) SELECT n FROM x',
+                             (fallback, fallback))]
+                        for idx, (query, types) in enumerate(cte_cases):
+                            if idx in (0, 8):
+                                sql(db, 'PRAGMA short_column_names=' + ('OFF' if idx else 'ON'))
+                                sql(db, 'PRAGMA full_column_names=' + ('ON' if idx else 'OFF'))
+                            log('CTE case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS CTE metadata', route, 'Legacy' if legacy else 'Auto', len(cte_cases))
+                        query = ('WITH prices AS (SELECT id,total FROM copies WHERE id>?) '
+                                 'SELECT id FROM prices WHERE total=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, vp)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for low, total, want in [(300, 51, 301), (301, 62, 302), (302, 62, None)]:
+                            values[0].value, values[1].value = low, total
+                            ok(fn('SQLExecute', P), stmt)
+                            if want is not None:
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, 'Wrong CTE row')
+                            require(fetch(stmt) == 100, 'Unexpected CTE row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS CTE execution', route, 301, 302, 'empty')
+                        query = ('WITH chosen AS (SELECT id FROM copies WHERE total=?) '
+                                 'UPDATE copies SET total=? WHERE id IN (SELECT id FROM chosen WHERE id=?)')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, price, vi)
+                        values = [I(v) for v in (51, 91, 301)]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                        sql(db, 'SELECT total FROM copies WHERE id=301', 51)
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        sql(db, 'SELECT total FROM copies WHERE id=301', 91)
+                        sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        sql(db, 'SELECT count(*) FROM copies WHERE total=91', 1)
+                        log('PASS CTE update', route, 91, 62)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

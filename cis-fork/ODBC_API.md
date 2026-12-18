@@ -1161,3 +1161,19 @@ sources. An untyped local match, ambiguity or incomplete metadata stops
 lookup. A possible local output alias also retains the text fallback.
 Derived source lists and WITH clauses remain conservative. Legacy mode
 and query execution are unchanged.
+
+Windows x64 alpha.282 passed all 22 unqualified correlation cases directly
+and through the Driver Manager in Auto and Legacy. Repeated execution
+returned keys 301, 302 and then no row. DSN and full ATTRIBUTES passed.
+
+### Common table expressions — alpha.283
+
+ParameterMetadata=Auto supports leading WITH clauses with SELECT bodies.
+Each body and the main SELECT, INSERT, REPLACE, UPDATE or DELETE retain
+statement-wide marker ordinals. The driver prepares a read-only projection
+once per referenced CTE during inference without stepping it. Direct output
+columns use SQLite's declared types with SQL_NULLABLE_UNKNOWN. Explicit
+schema qualifiers still address physical tables. Computed columns without
+a declared type, WITH RECURSIVE, VALUES bodies and nested WITH retain the
+text fallback.
+Legacy mode and execution are unchanged.

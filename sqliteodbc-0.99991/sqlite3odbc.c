@@ -10202,7 +10202,15 @@ typedef struct {
 } ParamOuter;
 
 typedef struct {
+    const char *name;
+    int prefix, inspected;
+    sqlite3_stmt *projection;
+} ParamCte;
+
+typedef struct {
     char text[PARAM_NAME_SIZE];
+    int offset;
+    ParamCte *cte;
     ParamOuter *outer;
     int quoted;
     int column; /* Token index, zero when no direct column matches. */
@@ -10250,6 +10258,7 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
 #define PW(i,w) param_word(t + (i), w)
 typedef struct {
     const char *schema, *table, *owner;
+    ParamCte *cte;
     char **layout;
     int rows, fields;
 } ParamSource;
@@ -10289,6 +10298,7 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
             i += 2;
         }
         if (i >= n || !t[i].text[0]) return 0;
+        if (!src->schema) src->cte = t[i].cte;
         src->owner = src->table = t[i++].text;
         if (PW(i,"(")) return 0;
         if (PW(i,"as")) {
@@ -10509,6 +10519,46 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* Prepare only the WITH prefix and a read-only projection. The last
+ * label tells us whether SQLite prefixes star expansions with aliases.
+ * Never step this statement or fall through to a same-named table. */
+static int
+param_cte_decl(STMT *s, ParamCte *cte, const char *column, CISREC *record)
+{
+    int i, last, qualified;
+    const char *probe;
+    if (!cte->inspected) {
+        char *sql = sqlite3_mprintf("%.*s\nSELECT * FROM \"%w\" AS q "
+            "CROSS JOIN (SELECT 1 AS x) AS p LIMIT 0",
+            cte->prefix, (char *)s->query, cte->name);
+        cte->inspected = 1;
+        if (!sql) return -1;
+        sqlite3_prepare_v2(((DBC *)s->dbc)->sqlite, sql, -1, &cte->projection, NULL);
+        sqlite3_free(sql);
+    }
+    if (!cte->projection) return -1;
+    last = sqlite3_column_count(cte->projection) - 1;
+    if (last < 1) return -1;
+    probe = sqlite3_column_name(cte->projection, last);
+    if (!probe) return -1;
+    qualified = !strcmp(probe, "p.x");
+    if (!qualified && strcmp(probe, "x")) return -1;
+    for (i = 0; i < last; ++i) {
+        const char *name = sqlite3_column_name(cte->projection, i);
+        if (!name) return -1;
+        if (qualified) {
+            if (strncmp(name, "q.", 2)) return -1;
+            name += 2;
+        }
+        if (!strcasecmp(name, column)) {
+            param_decl(s, record, sqlite3_column_decltype(cte->projection, i),
+                       SQL_NULLABLE_UNKNOWN);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Views have no table_column_metadata. Cache their declared output names
  * and types for this prepare only. Result labels depend on column naming
  * pragmas, and a view need not preserve its base columns' nullability.
@@ -10521,6 +10571,7 @@ param_source_decl(STMT *s, ParamSource *src, const char *column, CISREC *record)
     const char *decl = NULL;
     int i, nn = 0;
 
+    if (src->cte) return param_cte_decl(s, src->cte, column, record);
     if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
             column, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK) {
         param_decl(s, record, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
@@ -10595,6 +10646,7 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
 
     for (i = 0; i < count; ++i) {
         ParamSource *src = sources + i;
+        if (src->cte) return;
         sqlite3_stmt *info = NULL;
         char *sql = src->schema ?
             sqlite3_mprintf("PRAGMA %Q.table_xinfo(%Q)", src->schema, src->table) :
@@ -10899,7 +10951,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
-            if (!owner && t[i].outer && PW(0,"select") && param_row_name(t+pos)) {
+            if (!owner && t[i].outer && (PW(0,"select") || (select_at && !write_side)) &&
+                param_row_name(t+pos)) {
                 ParamOuter *ref = t[i].outer;
                 memcpy(ref->column, t[pos].text, sizeof(ref->column));
                 param_outer_column(s, t, n, sources, source_count, ref, records + j++);
@@ -11019,14 +11072,14 @@ param_scope(STMT *s, ParamToken *t, int n, CISREC *local, CISREC *records)
  * Hide finished bodies, retaining only unresolved markers at
  * their original positions so compound arms see their own references. */
 static int
-param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
+param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records, int main_at)
 {
     int opens[512], depth = 0, i, first, ok = 0;
     CISREC *local = NULL;
     ParamOuter *refs = NULL;
     int k, resolved;
 
-    for (i = 0; i < n; ++i) {
+    for (i = main_at ? 1 : 0; i < n; ++i) {
         if (PW(i,"(")) {
             if (depth == (int)array_size(opens)) goto invalid;
             opens[depth++] = i;
@@ -11056,7 +11109,7 @@ param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     }
     if (depth) goto invalid;
     if (!local) return param_infer_query(s, t, n, markers, records);
-    ok |= param_scope(s, t, n, local, records);
+    ok |= param_scope(s, t + main_at, n - main_at, local, records);
     xfree(refs);
     xfree(local);
     return ok;
@@ -11065,6 +11118,55 @@ invalid:
     if (refs) xfree(refs);
     if (local) xfree(local);
     return 0;
+}
+
+/* Register every CTE before looking up any source, including forward
+ * references. Each body and the main statement retain global ordinals. */
+static int
+param_with(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
+{
+    int i = 1, j, k, depth, count = 0, ok = 0;
+    ParamCte *ctes;
+    if (PW(i,"recursive")) return 0;
+    ctes = xmalloc((n / 5 + 1) * sizeof(*ctes));
+    if (!ctes) return 0;
+    do {
+        if (i >= n || !t[i].text[0]) goto done;
+        ctes[count].name = t[i++].text;
+        if (PW(i,"(")) {
+            while (i < n && !PW(i,")")) ++i;
+            ++i;
+        }
+        if (!PW(i,"as")) goto done;
+        ++i;
+        if (PW(i,"not")) ++i;
+        if (PW(i,"materialized")) ++i;
+        if (!PW(i,"(") || !PW(i+1,"select")) goto done;
+        ++count;
+        depth = 1;
+        while (++i < n) {
+            if (PW(i,"(")) ++depth;
+            if (PW(i,")") && !--depth) break;
+        }
+        if (++i >= n) goto done;
+        if (!PW(i,",")) break;
+        ++i;
+    } while (i < n);
+    if (i >= n || !(PW(i,"select") || PW(i,"insert") || PW(i,"replace") ||
+                    PW(i,"update") || PW(i,"delete"))) goto done;
+    for (j = 0; j < count; ++j) {
+        ctes[j].prefix = t[i].offset;
+        ctes[j].inspected = 0;
+        ctes[j].projection = NULL;
+        for (k = 1; k < n; ++k)
+            if (!strcasecmp(ctes[j].name, t[k].text)) t[k].cte = ctes+j;
+    }
+    ok = param_scopes(s, t, n, markers, records, i);
+    for (j = 0; j < count; ++j)
+        if (ctes[j].projection) sqlite3_finalize(ctes[j].projection);
+done:
+    xfree(ctes);
+    return ok;
 }
 
 static void
@@ -11085,6 +11187,7 @@ infer_parameters(STMT *s)
     while (*(p = sql_skip_trivia(p))) {
         char *end = sql_token_end(p), *a = p;
         if (n == capacity - 8) goto done;
+        t[n].offset = (int)(p - (char *)s->query);
         if (end != p) {
             char quote = *p;
             t[n].quoted = 1;
@@ -11111,7 +11214,8 @@ infer_parameters(STMT *s)
     records = xmalloc(markers * sizeof(*records));
     if (!records) goto done;
     memset(records, 0, markers * sizeof(*records));
-    if (param_scopes(s, t, n, markers, records)) {
+    if (PW(0,"with") ? param_with(s, t, n, markers, records) :
+        param_scopes(s, t, n, markers, records, 0)) {
         s->inferred = records;
         records = NULL;
     }
