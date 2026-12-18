@@ -579,3 +579,12 @@ reopens each file after both connections close. Of the initial key 1,
 batch key 2, skipped key 8 and follow-up key 4, commit retains 1,2,4,
 rollback retains 1 and rollback to the savepoint followed by commit
 retains 1,4.
+
+Windows x64 alpha.254 with tests 4cd6074 passed all 24 visibility
+scenarios. All ten memory deltas were zero.
+
+The writer contention suite holds a write transaction on one connection
+and expects HY000 with native SQLITE_BUSY (5) from the second connection
+at SQLExecDirectW and SQLMoreResults. It retries on the same statement
+after the owner commits or rolls back and checks exact keys on both
+connections and after reopening the file. The batch tail must not run.

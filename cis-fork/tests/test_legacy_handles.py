@@ -1561,6 +1561,53 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                         log('PASS batch visibility', route, journal, step, action, expected)
 
+                for rollback in (0, 1):
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / 'contention.db'
+                        settings = (f'Database={path};JournalMode={journal};Timeout=100;'
+                                    f'MultiStatements=1;StepAPI={step};')
+                        context = f'{route} {journal} step={step} rollback={rollback}'
+                        with opened(settings) as owner:
+                            sql(owner, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                            sql(owner, 'INSERT INTO changes VALUES(1)')
+                            with opened(settings) as peer:
+                                for db in (owner, peer):
+                                    sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                ok(attr, owner, 102, None, 0)
+                                sql(owner, 'INSERT INTO changes VALUES(2)')
+                                st = P()
+                                ok(alloc_st, peer, C.byref(st))
+                                try:
+                                    record = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+                                    insert = 'INSERT INTO changes VALUES(4)'
+                                    for prefix in ('', 'SELECT 1; '):
+                                        batch = prefix + insert + '; INSERT INTO changes VALUES(8)'
+                                        rc = execute(st, wide(batch), -3)
+                                        if prefix:
+                                            require(rc == 0 and fetch(st) == 0, context + ' initial read')
+                                            rc = more(st)
+                                        require(rc == -1, f'{context} blocked write rc={rc}')
+                                        state, native, msg = C.create_string_buffer(12), I(), C.create_string_buffer(512)
+                                        ok(record, 3, st, 1, state, C.byref(native), msg, 256, None)
+                                        actual = state.raw[:10].decode('utf-16le')
+                                        require(actual == 'HY000' and native.value == 5,
+                                                f'{context} {prefix} {actual} native={native.value}')
+                                        ok(free_st, st, 0)
+                                        keys(peer, '1')
+                                        keys(owner, '1,2')
+                                    ok(transact, None, owner, rollback)
+                                    ok(attr, owner, 102, P(1), 0)
+                                    keys(peer, '1' if rollback else '1,2')
+                                    ok(execute, st, wide(insert), -3)
+                                finally:
+                                    ok(free_st, st, 1)
+                                expected = '1,4' if rollback else '1,2,4'
+                                keys(peer, expected)
+                                keys(owner, expected)
+                        with opened(settings) as reopened:
+                            keys(reopened, expected)
+                        log('PASS writer contention', context, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
