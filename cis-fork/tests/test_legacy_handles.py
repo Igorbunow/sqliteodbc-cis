@@ -626,7 +626,8 @@ def exercise(lib, driver, version, log):
                             ('t', -2, None, 0, 3), ('b', -2, None, 0, 3)):
                         expected = text.encode(codec) if codec else source
                         context = f'{route} cap={cap} {expr} C={code}'
-                        query = wide(f'SELECT {expr} FROM capped')
+                        original = expected
+                        query = wide(f"SELECT {expr},'Z' FROM capped")
                         buf = C.create_string_buffer(40)
                         ok(column, st, 1, code, buf, len(buf), C.byref(length))
                         ok(execute, st, query, -3)
@@ -639,6 +640,17 @@ def exercise(lib, driver, version, log):
                         ok(execute, st, query, -3)
                         ok(fetch, st)
                         while True:
+                            if expected:
+                                # Neither repeated length probes nor a terminator-only
+                                # text buffer may consume any part of the next scalar.
+                                for size in ((0, 0, term) if term else (0, 0)):
+                                    C.memset(buf, 165, len(buf))
+                                    length.value = -99
+                                    rc = data(st, 1, code, buf, size, C.byref(length))
+                                    require(rc == 1 and length.value == len(expected)
+                                            and buf.raw == bytes(size) + b'\xa5'*(len(buf)-size),
+                                            f'{context} probe {size} rc={rc} n={length.value} {buf.raw.hex()}')
+                                    diagnostic(3, st, '01004')
                             C.memset(buf, 165, len(buf))
                             rc = data(st, 1, code, buf, capacity, C.byref(length))
                             part = expected[:capacity-term]
@@ -655,8 +667,18 @@ def exercise(lib, driver, version, log):
                             diagnostic(3, st, '01004')
                             expected = expected[len(part):]
                         require(data(st, 1, code, buf, capacity, C.byref(length)) == 100, context + ' EOF')
+                        require(data(st, 1, code, buf, capacity, C.byref(length)) == 100,
+                                context + ' repeated EOF')
+                        marker = "Z".encode(codec or "ascii")
+                        for index, wanted in ((2, marker), (1, original)):
+                            C.memset(buf, 165, len(buf))
+                            rc = data(st, index, code, buf, len(buf), C.byref(length))
+                            require(rc == 0 and length.value == len(wanted)
+                                    and buf.raw.startswith(wanted + bytes(term)),
+                                    f'{context} restart column {index} rc={rc} n={length.value}')
                         ok(free_st, st, 0)
                 log('PASS capped chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
+                log('PASS length probes', route, 'step' if 'StepAPI=1' in connection else 'static')
                 for raw in (b'A\x80B', b'\xc0\x80', b'\xe0\x80\x80', b'\xed\xa0\x80',
                             b'\xf4\x90\x80\x80', b'\xf0\x90\x80', b'\x80'*8):
                     ok(execute, st, wide(f"SELECT CAST(X'{raw.hex()}' AS TEXT)"), -3)

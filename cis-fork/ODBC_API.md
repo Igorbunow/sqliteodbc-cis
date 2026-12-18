@@ -509,3 +509,12 @@ The capped chunk suite tests SQL_ATTR_MAX_LENGTH at every byte boundary
 of a UTF-8 string with an embedded NUL, above its length and reset to zero.
 It compares bound and incremental reads as UTF-8, UTF-16 and raw bytes
 from TEXT and verifies binary BLOB reads against the same input.
+
+Windows x64 alpha.254 with tests e0f9504 passed all thirteen length
+settings directly and through the Driver Manager on both cursor paths.
+All ten memory deltas were zero.
+
+The length probe suite checks zero-byte SQLGetData calls before each
+nonempty chunk, text buffers with room only for a terminator, repeated
+SQL_NO_DATA and restarting a completed column after reading a distinct
+column. It checks remaining byte counts and guard bytes on each probe.
