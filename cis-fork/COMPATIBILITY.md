@@ -2947,3 +2947,12 @@ copied. A buffer too small for the next pair and terminator returns an
 empty terminated chunk with 01004 and leaves the position unchanged.
 Use at least six bytes for UTF-16 chunks to ensure progress. Indicators
 report the remaining bytes before the call, excluding the terminator.
+
+### UTF-8 result boundaries (alpha.254)
+
+SQL_C_CHAR text in UTF-8 mode (OEMCP=0) retains complete UTF-8 characters
+when truncated by SQLBindCol or SQLGetData. If the next character cannot
+fit with its terminator, SQLGetData returns an empty terminated chunk
+with 01004 and leaves the offset unchanged. Use at least five bytes to
+ensure progress. Invalid byte sequences retain bytewise behavior.
+Windows code-page conversion and SQL_C_BINARY reads are unchanged.

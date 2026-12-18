@@ -494,3 +494,10 @@ were zero.
 
 Alpha.253 checks UTF-16 surrogate pairs in bound and incremental reads,
 odd capacities, retry with a larger buffer, indicators and end of data.
+
+Windows x64 alpha.253 passed UTF-16 chunks directly and through the
+Driver Manager on both cursors. All ten memory deltas were zero.
+
+Alpha.254 checks UTF-8 two-, three- and four-byte characters in bound
+and incremental reads, remaining lengths, retries and bytewise progress
+on malformed sequences.

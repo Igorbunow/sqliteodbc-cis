@@ -579,6 +579,47 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 0)
                 ok(free_st, st, 2)
             log('PASS UTF16 chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
+            if 'OEMCP=0;' in connection:
+                for point in (0x416, 0x20ac, 0x1f642):
+                    raw = chr(point).encode('utf-8')
+                    query = f"SELECT 'A'||char({point})||'B'"
+                    ok(execute, st, wide(query), -3)
+                    ok(fetch, st)
+                    for capacity, remaining, payload, rc in (
+                            (len(raw)+1, len(raw)+2, b'A', 1),
+                            (len(raw), len(raw)+1, b'', 1),
+                            (len(raw)+1, len(raw)+1, raw, 1), (2, 1, b'B', 0)):
+                        buf = C.create_string_buffer(12)
+                        C.memset(buf, 165, len(buf))
+                        result = data(st, 1, 1, buf, capacity, C.byref(length))
+                        require(result == rc and length.value == remaining and buf.value == payload
+                                and buf.raw[capacity:] == b'\xa5'*(12-capacity),
+                                f'UTF8 {point} size={capacity} rc={result} n={length.value} {buf.raw.hex()}')
+                        if rc:
+                            diagnostic(3, st, '01004')
+                    require(data(st, 1, 1, buf, 12, C.byref(length)) == 100, 'UTF8 end')
+                    ok(free_st, st, 0)
+                    for capacity in range(2, len(raw)+4):
+                        buf = C.create_string_buffer(capacity)
+                        ok(column, st, 1, 1, buf, capacity, C.byref(length))
+                        ok(execute, st, wide(query), -3)
+                        result = fetch(st)
+                        full = b'A'+raw+b'B'
+                        prefix = full[:capacity-1].decode('utf-8', 'ignore').encode('utf-8')
+                        require(result == int(capacity <= len(full)) and buf.value == prefix
+                                and length.value == len(full), f'UTF8 bound {capacity} {buf.raw.hex()}')
+                        ok(free_st, st, 0)
+                        ok(free_st, st, 2)
+                log('PASS UTF8 chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
+                for raw in (b'A\x80B', b'\xc0\x80', b'\xe0\x80\x80', b'\xed\xa0\x80',
+                            b'\xf4\x90\x80\x80', b'\xf0\x90\x80', b'\x80'*8):
+                    ok(execute, st, wide(f"SELECT CAST(X'{raw.hex()}' AS TEXT)"), -3)
+                    ok(fetch, st)
+                    for i, value in enumerate(raw):
+                        result = data(st, 1, 1, buf, 2, C.byref(length))
+                        require(result == int(i+1 < len(raw)) and buf.raw[0] == value,
+                                f'Malformed UTF8 {raw} offset={i}')
+                    ok(free_st, st, 0)
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
@@ -2133,8 +2174,8 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 1)
 
         if version == 3:
-            floating_decimals(driver + "Database=:memory:;", False)
-            floating_decimals(driver + "Database=:memory:;StepAPI=1;ExactBinaryDecimal=1;", True)
+            floating_decimals(driver + "Database=:memory:;OEMCP=0;", False)
+            floating_decimals(driver + "Database=:memory:;OEMCP=0;StepAPI=1;ExactBinaryDecimal=1;", True)
             if not driver:
                 floating_decimals("Database=:memory:;eXaCtBiNaRyDeCiMaL=1;", True)
                 floating_decimals("Database=:memory:;ExactBinaryDecimalX=1;", False)

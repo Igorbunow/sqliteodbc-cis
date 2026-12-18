@@ -19986,6 +19986,28 @@ mkbindcols(STMT *s, int ncols)
     return SQL_SUCCESS;
 }
 
+/* Back up only for a valid UTF-8 scalar spanning the cut. Malformed
+ * byte sequences must not stall incremental reads. */
+static int
+utf8_chunk_bytes(const unsigned char *src, int size, int cut)
+{
+    int start = cut, n, i, value;
+    if (cut <= 0 || cut >= size || (src[cut] & 0xc0) != 0x80) return cut;
+    while (start && cut - start < 3 && (src[start] & 0xc0) == 0x80) --start;
+    src += start;
+    if (*src < 0xc2 || *src > 0xf4) return cut;
+    n = *src < 0xe0 ? 2 : *src < 0xf0 ? 3 : 4;
+    if (n <= cut - start || n > size - start) return cut;
+    value = *src & (0x7f >> n);
+    for (i = 1; i < n; ++i) {
+        if ((src[i] & 0xc0) != 0x80) return cut;
+        value = value * 64 + (src[i] & 63);
+    }
+    if ((n == 3 && value < 0x800) || (n == 4 && value < 0x10000) ||
+        (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return cut;
+    return start;
+}
+
 #ifdef WCHARSUPPORT
 /* Decode exactly the selected byte span, including embedded NULs. Keep the
  * caller's buffer untouched until the whole span has been validated. */
@@ -20678,6 +20700,10 @@ converr:
                     }
                 }
 #endif
+                if (type == SQL_C_CHAR && src == *data && len > 1 && len - 1 < dlen) {
+                    zlen = utf8_chunk_bytes((const unsigned char *)src + offs, dlen, len - 1);
+                    len = zlen + 1;
+                }
                 memcpy(val, src + offs, min(len - doz, dlen));
 	    }
 	    if (valnull || len < 1) {
