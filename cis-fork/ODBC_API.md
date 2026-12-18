@@ -597,3 +597,12 @@ autocommit on. In DELETE mode they check HY000 with native SQLITE_BUSY,
 manual mode retention and a successful retry or rollback after the reader
 ends its transaction. In WAL mode they check that the reader retains its
 old snapshot across commit. All paths verify keys after reopening the file.
+
+Windows x64 alpha.254 with tests ccc2bb9 passed all 36 active reader
+scenarios. All ten memory deltas were zero.
+
+The read upgrade suite compares a live writer, a peer that rolled back
+and a peer that committed after a WAL snapshot began. It checks prepared
+writes through SQLExecute and SQLMoreResults. A conflict must preserve
+the original read view. After rollback the same prepared statement must
+work on a fresh transaction. Keys are checked from the peer and on reopen.

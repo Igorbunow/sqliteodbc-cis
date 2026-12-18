@@ -1664,6 +1664,67 @@ def exercise(lib, driver, version, log):
                                 keys(reopened, expected)
                             log('PASS active reader', context, expected)
 
+                # Distinguish a live writer from a WAL snapshot that has
+                # already become stale. A rolled-back peer is the control.
+                cases = ('busy', 'released', 'stale') if journal == 'WAL' else ('busy', 'released')
+                repeat = fn('SQLExecute', P)
+                prepare = fn('SQLPrepareW', P, P, I)
+                for case in cases:
+                    for batch in (0, 1):
+                        with tempfile.TemporaryDirectory() as folder:
+                            path = Path(folder) / 'upgrade.db'
+                            settings = (f'Database={path};JournalMode={journal};Timeout=100;'
+                                        f'MultiStatements=1;StepAPI={step};')
+                            context = f'{route} {journal} step={step} {case} batch={batch}'
+                            with opened(settings) as peer:
+                                sql(peer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                                sql(peer, 'INSERT INTO changes VALUES(1)')
+                                with opened(settings) as reader:
+                                    for db in (peer, reader):
+                                        sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                        ok(attr, db, 102, None, 0)
+                                    keys(reader, '1')
+                                    sql(peer, 'INSERT INTO changes VALUES(2)')
+                                    if case != 'busy':
+                                        ok(end, 2, peer, int(case == 'released'))
+                                    st = P()
+                                    ok(alloc_st, reader, C.byref(st))
+                                    try:
+                                        query = ('SELECT 1; ' if batch else '') + 'INSERT INTO changes VALUES(4)'
+                                        ok(prepare, st, wide(query), -3)
+
+                                        def attempt():
+                                            rc = repeat(st)
+                                            if batch:
+                                                require(rc == 0 and fetch(st) == 0, context + ' batch read')
+                                                return more(st)
+                                            return rc
+
+                                        if case != 'released':
+                                            require(attempt() == -1, context + ' unexpected write')
+                                            state, native, msg = C.create_string_buffer(12), I(), C.create_string_buffer(512)
+                                            ok(record, 3, st, 1, state, C.byref(native), msg, 256, None)
+                                            actual = state.raw[:10].decode('utf-16le')
+                                            require(actual == 'HY000' and native.value & 255 == 5,
+                                                    f'{context} {actual} native={native.value}')
+                                            ok(free_st, st, 0)
+                                            keys(reader, '1')
+                                            if case == 'busy':
+                                                ok(end, 2, peer, 1)
+                                            ok(end, 2, reader, 1)
+                                            keys(reader, '1,2' if case == 'stale' else '1')
+                                        require(attempt() == 0, context + ' write failed')
+                                        ok(free_st, st, 0)
+                                    finally:
+                                        ok(free_st, st, 1)
+                                    ok(end, 2, reader, 0)
+                                    expected = '1,2,4' if case == 'stale' else '1,4'
+                                    keys(peer, expected)
+                                    ok(end, 2, peer, 1)
+                            with opened(settings) as reopened:
+                                keys(reopened, expected)
+                            log('PASS read upgrade', context, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
