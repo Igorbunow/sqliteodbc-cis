@@ -256,6 +256,45 @@ def exercise(lib, driver, version, log):
                 require(n.value == 19 and raw.raw == packed, f'REAL numeric {number}: {raw.raw.hex()}')
                 ok(free_st, st, 0)
             log('PASS REAL numeric', route, int(exact))
+            # Check text on both sides of each conversion: SQLExecute
+            # converts numeric parameters, SQLGetData converts VARCHAR.
+            for code, kind, precision, cases in (
+                    (7, C.c_float, 7, (
+                        ('7e-46', None), ('8e-46', 2**-149),
+                        ('1.17549435e-38', 2**-126),
+                        ('3.4028235e38', (2**24-1)*2**104),
+                        ('3.4028236e38', None))),
+                    (8, C.c_double, 15, (
+                        ('2e-324', None), ('3e-324', 2**-1074),
+                        ('2.2250738585072014e-308', 2**-1022),
+                        ('1.7976931348623157e308', sys.float_info.max),
+                        ('1.7976931348623159e308', None)))):
+                for digits, expected in cases + (('0e-9999', 0), ('1e9999', None),
+                                                  ('1e-9999', None), ('1.25', 1.25)):
+                    for sign in (1, -1):
+                        literal = ('-' if sign < 0 else '') + digits
+                        src = C.create_string_buffer(literal.encode('ascii'))
+                        for target in (code, 12):
+                            context = f'{route} SQL={target} C={code} {literal}'
+                            ok(bind, st, 1, 1, 1, target, 64 if target == 12 else precision,
+                               0, src, len(src), None)
+                            rc = repeat(st)
+                            if target == code and expected is None:
+                                require(rc == -1, f'{context} execute rc={rc}')
+                                diagnostic(3, st, '22003')
+                                continue
+                            require(rc == 0, f'{context} execute rc={rc}')
+                            ok(fetch, st)
+                            out, n = kind(42), L()
+                            rc = data(st, 1, code, C.byref(out), C.sizeof(out), C.byref(n))
+                            if expected is None:
+                                require(rc == -1 and out.value == 42, f'{context} read rc={rc} got {out.value}')
+                                diagnostic(3, st, '22003')
+                            else:
+                                require(rc == 0 and n.value == C.sizeof(out) and out.value == sign*expected,
+                                        f'{context} read rc={rc} got {out.value}')
+                            ok(free_st, st, 0)
+                log('PASS floating limits', route, code, int(exact))
             # Halfway between adjacent binary32 values. The last decimal
             # digit must survive until the one rounding to single precision.
             midpoint = '1.000000059604644775390625'

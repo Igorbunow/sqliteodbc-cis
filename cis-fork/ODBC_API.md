@@ -441,3 +441,13 @@ The follow-up on the same DLL checks SQL_C_FLOAT reads from SQLite
 INTEGER and TEXT via SQLBindCol and SQLGetData. Each cursor reads 470
 values per storage class, covering both tie directions, adjacent integers
 and signed 64-bit endpoints. Expected values use integer arithmetic.
+
+Windows x64 alpha.252 with tests 802e272 passed INTEGER and TEXT reads
+into SQL_C_FLOAT on static and stepped cursors, both directly and through
+the Driver Manager. All ten memory deltas were zero.
+
+The floating limits suite checks positive and negative decimal strings
+at execution (SQL_REAL and SQL_DOUBLE) and on retrieval from VARCHAR
+(SQL_C_FLOAT and SQL_C_DOUBLE). It covers subnormals, minimum normal and
+maximum finite values, 22003 on overflow or nonzero underflow to zero,
+unchanged output on error and reuse of the statement after errors.
