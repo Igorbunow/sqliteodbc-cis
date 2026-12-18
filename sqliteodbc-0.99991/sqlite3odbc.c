@@ -8468,7 +8468,7 @@ integer_parameter(STMT *s, BINDPARM *p, int bits)
     sqlite_int64 value;
     sqlite_int64 high = (sqlite_int64)(((sqlite_uint64)1 << (bits - 1)) - 1);
     int text = p->s3type == SQLITE_TEXT;
-    int character_input = text && p->type != SQL_C_NUMERIC;
+    int character_input = text && p->type != SQL_C_NUMERIC && !interval_type(p->type);
 
     if (text) {
         SQLLEN length;
@@ -8659,7 +8659,7 @@ setupparam(STMT *s, char *sql, int pnum)
     BINDPARM *p;
     FIXED_INPUT aligned;
     void *input;
-    int width;
+    int width, numeric_precision, numeric_scale;
 
     if (!s->bindparms || pnum < 0 || pnum >= s->nbindparms) {
 	goto error;
@@ -8681,26 +8681,52 @@ setupparam(STMT *s, char *sql, int pnum)
         memcpy(&aligned, input, width);
         input = &aligned;
     }
+    numeric_precision = p->app_precision;
+    numeric_scale = p->app_scale;
     if (interval_type(type)) {
         int precision = p->app_precision;
-        int target = type;
+        int target = type, numeric = 0;
         if (interval_type(p->stype)) {
             target = p->stype;
             if (p->scale < precision) precision = p->scale;
         } else if (!desc_character(p->stype)) {
-            setstat(s, -1, "unsupported interval conversion", "07006");
-            return SQL_ERROR;
+            switch (p->stype) {
+            case SQL_TINYINT: case SQL_SMALLINT: case SQL_INTEGER:
+#ifdef SQL_BIGINT
+            case SQL_BIGINT:
+#endif
+            case SQL_NUMERIC: case SQL_DECIMAL:
+                numeric = type <= SQL_C_INTERVAL_SECOND;
+                break;
+            }
+            if (!numeric) {
+                setstat(s, -1, "unsupported interval conversion", "07006");
+                return SQL_ERROR;
+            }
         }
         if (write_interval(s, type, &aligned.interval, p->app_leading, precision, target,
                            p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
-        p->s3type = SQLITE_TEXT;
-        p->s3size = (int)strlen(p->strbuf);
-        p->s3val = p->strbuf;
-        if (desc_character(p->stype) && p->coldef && p->coldef < (SQLULEN)p->s3size) {
-            setstat(s, -1, "interval text too long", "22001");
-            return SQL_ERROR;
+        if (!numeric) {
+            p->s3type = SQLITE_TEXT;
+            p->s3size = (int)strlen(p->strbuf);
+            p->s3val = p->strbuf;
+            if (desc_character(p->stype) && p->coldef && p->coldef < (SQLULEN)p->s3size) {
+                setstat(s, -1, "interval text too long", "22001");
+                return SQL_ERROR;
+            }
+            return SQL_SUCCESS;
         }
-        return SQL_SUCCESS;
+        /* A single field has at most ten whole and nine fractional
+         * digits. Keep the APD intact for repeated and array execution. */
+        {
+            SQLLEN bytes;
+            numeric_precision = 19;
+            numeric_scale = interval_seconds(type) ? 9 : 0;
+            if (convert_number(s, p->strbuf, -1, SQL_C_NUMERIC, &aligned.numeric,
+                               &bytes, -1, numeric_precision, numeric_scale) != SQL_SUCCESS)
+                return SQL_ERROR;
+            type = SQL_C_NUMERIC;
+        }
     }
     if (interval_type(p->stype) && type != SQL_C_CHAR && type != SQL_C_WCHAR) {
         setstat(s, -1, "unsupported interval conversion", "07006");
@@ -8709,7 +8735,7 @@ setupparam(STMT *s, char *sql, int pnum)
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
     case SQL_C_NUMERIC:
-        if (numeric_input(s, &aligned.numeric, p->app_precision, p->app_scale,
+        if (numeric_input(s, &aligned.numeric, numeric_precision, numeric_scale,
                           p->stype, p->coldef, p->scale, p->strbuf) != SQL_SUCCESS)
             return SQL_ERROR;
         p->s3type = SQLITE_TEXT;

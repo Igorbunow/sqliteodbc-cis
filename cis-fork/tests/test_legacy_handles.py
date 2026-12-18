@@ -2069,15 +2069,17 @@ def exercise(lib, driver, version, log):
             ok(free_st, st, 0)
             ok(free_st, st, 3)
             log('PASS interval input', route)
-            def convert(source, parts, target, expect, scale=0):
-                raw = C.create_string_buffer(packed(source, 1, parts))
+            def convert(source, parts, target, expect, scale=0, sign=1, digits=32):
+                raw = C.create_string_buffer(packed(source, sign, parts))
                 length.value = size
                 ok(prepare, st, wide('SELECT ?'), -3)
-                ok(bind, st, 1, 1, source, target, 32, scale, raw, size, C.byref(length))
-                if parts[0] > 99:
+                ok(bind, st, 1, 1, source, target, digits, scale, raw, size, C.byref(length))
+                if source == 106 and len(parts) == 5:
+                    ok(field, apd, 1, 1005, P(9), 0)
+                if max(parts[:4]) > 99:
                     ok(field, apd, 1, 26, P(10), 0)
                 rc = repeat(st)
-                if expect in ('22015', '07006'):
+                if isinstance(expect, str):
                     require(rc == -1, f'Interval {source}->{target} expected {expect}, got {rc}')
                     diagnostic(3, st, expect)
                 else:
@@ -2109,6 +2111,60 @@ def exercise(lib, driver, version, log):
             convert(110, (49710, 6, 28, 16), 106, '22015')
             convert(101, (4294967295,), 102, '22015')
             log('PASS interval conversions', route, 20)
+            for source in range(101, 107):
+                parts = (0,) * (source - (101 if source < 103 else 103)) + (42,)
+                for target in (-6, 5, 4, -5, 2, 3):
+                    convert(source, parts, target, b'-42')
+            convert(101, (128,), -6, b'-128')
+            convert(101, (129,), -6, '22003')
+            convert(102, (0, 32768), 5, b'-32768')
+            convert(102, (0, 32769), 5, '22003')
+            convert(103, (2147483648,), 4, b'-2147483648')
+            convert(103, (2147483649,), 4, '22003')
+            convert(104, (0, 4294967295), -5, b'4294967295', sign=0)
+            convert(105, (0, 0, 128), -6, '22003', sign=0)
+            seconds = (0, 0, 0, 12, 123456789)
+            convert(106, seconds, 4, b'-12')
+            convert(106, seconds, 3, b'-12.123456789', 9)
+            convert(106, seconds, 2, b'12.123', 3, sign=0)
+            convert(106, seconds, 3, '22003', 3, digits=4)
+            convert(106, seconds, 3, b'-12.123456789000', 12)
+            convert(107, (2, 3), 4, '07006')
+            convert(110, (1, 2, 3, 4), 3, '07006')
+            convert(103, (1,), 8, '07006')
+            log('PASS interval numeric', route, 52)
+            sql(db, 'CREATE TABLE totals(v TEXT)')
+            ok(prepare, st, wide('INSERT INTO totals VALUES(?)'), -3)
+            raw = C.create_string_buffer(packed(106, 1, seconds) + bytes(size))
+            lengths = (L * 2)(size, -1)
+            ok(setting, st, 22, P(2), 0)
+            ok(bind, st, 1, 1, 106, 3, 19, 9, raw, size, lengths)
+            ok(field, apd, 1, 1005, P(9), 0)
+            ok(field, apd, 1, 26, P(10), 0)
+            ok(repeat, st)
+            maximum = packed(106, 0, (0, 0, 0, 4294967295, 999999999))
+            raw[:size] = maximum
+            ok(repeat, st)
+            ok(free_st, st, 3)
+            ok(setting, st, 22, P(1), 0)
+            sql(db, "SELECT count(*) FROM totals WHERE v='-12.123456789'", 1)
+            sql(db, "SELECT count(*) FROM totals WHERE v='4294967295.999999999'", 1)
+            sql(db, 'SELECT count(*) FROM totals WHERE v IS NULL', 2)
+            request = fn('SQLParamData', P, P)
+            put = fn('SQLPutData', P, P, L)
+            token = P()
+            length.value = -2
+            ok(bind, st, 1, 1, 106, -5, 19, 0, raw, size, C.byref(length))
+            ok(field, apd, 1, 1005, P(9), 0)
+            ok(field, apd, 1, 26, P(10), 0)
+            require(repeat(st) == 99, 'Deferred seconds')
+            require(request(st, C.byref(token)) == 99 and token.value == C.addressof(raw),
+                    'Deferred seconds token')
+            ok(put, st, raw, size)
+            ok(request, st, C.byref(token))
+            ok(free_st, st, 3)
+            sql(db, "SELECT count(*) FROM totals WHERE v='4294967295'", 1)
+            log('PASS interval numeric transfer', route)
             values = C.create_string_buffer(full + packed(110, 0, (0, 1, 2, 3, 0)) + bytes(size))
             lengths = (L * 3)(size, size, -1)
             ok(setting, st, 22, P(3), 0)

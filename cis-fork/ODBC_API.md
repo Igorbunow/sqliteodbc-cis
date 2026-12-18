@@ -835,3 +835,17 @@ whole seconds and preserves fractional seconds separately. A remainder,
 lost fractional digits or a leading field above 4294967295 returns
 22015. Mixing the two families returns 07006. Text results still require
 the caller to choose the corresponding C qualifier when reading them.
+
+Windows x64 alpha.261 passed all 20 conversion cases and the full
+ATTRIBUTES run directly and through the Windows driver manager.
+
+### Single-field interval parameters as exact numbers — alpha.262
+
+SQLBindParameter accepts C year, month, day, hour, minute and second
+intervals for SQL_TINYINT, SQL_SMALLINT, SQL_INTEGER, SQL_BIGINT,
+SQL_DECIMAL and SQL_NUMERIC. Each value retains its original unit.
+Conversion uses decimal digits throughout, with up to nine fractional
+digits for seconds. Excess fractional digits are truncated toward zero.
+Overflow returns 22003. Multi-field intervals and approximate numeric
+targets return 07006. Use TEXT affinity to retain the exact decimal
+representation when SQLite would otherwise apply numeric affinity.
