@@ -11291,18 +11291,45 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return type;
 }
 
+/* Later commands may depend on earlier DDL. Use only explicit casts
+ * and top-level SELECT pagination, without preparing any later SQL. */
+static void
+param_batch_pages(STMT *s, ParamToken *t, int first_end, int n, CISREC *syntax)
+{
+    int j, depth = 0, read_select = 0, limit = 0;
+    for (j = first_end; j < n; ++j) {
+        int pos;
+        if (t[j].offset == -1) {
+            read_select = PW(j+1,"select");
+            depth = limit = 0;
+            continue;
+        }
+        if (!read_select) continue;
+        if (PW(j,"(")) ++depth;
+        if (PW(j,")")) --depth;
+        if (depth) continue;
+        if (PW(j,"limit")) limit = 1;
+        else if (limit && (PW(j,",") || PW(j,"offset"))) limit = 0;
+        else continue;
+        pos = param_page_marker(t, j+1, n);
+        if (pos) param_decl(s, syntax + t[pos].ordinal, "BIGINT", SQL_NO_NULLS);
+    }
+}
+
 static void
 infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     int batch = s->prepared_batch != NULL;
     int expected = batch ? s->batch_total : s->nparams;
-    char *sql = batch ? s->prepared_batch : (char *)s->query;
+    /* Use the driver's translated SQL for the command already prepared.
+     * Projection offsets must refer to the same text as param_cte_decl. */
+    char *sql = (char *)s->query;
     char *p = sql;
     ParamToken *t;
-    CISREC *records = NULL, *casts = NULL;
+    CISREC *records = NULL, *syntax = NULL;
     ParamCte *ctes = NULL;
-    int n = 0, j, markers = 0, used = 0;
+    int n = 0, j, markers = 0, used = 0, first_end = -1;
 
     if (d->legacy_params || expected <= 0 || expected > PARAM_MARKER_LIMIT || !p) return;
     int capacity = (batch ? 512 : (int)min(strlen(p), 512)) + 8;
@@ -11315,8 +11342,16 @@ infer_parameters(STMT *s)
         if (!*p) {
             /* submit_sql retains a double-NUL-terminated command list.
              * A separator prevents matches spanning two commands. */
-            if (!batch || !p[1]) break;
+            if (!batch) break;
+            if (first_end < 0) {
+                if (markers != s->nparams) goto done;
+                first_end = n;
+                sql = s->prepared_batch;
+                p = sql + strlen(sql);
+            }
+            if (!p[1]) break;
             if (n == capacity - 8) goto done;
+            t[n].offset = -1;
             t[n++].text[0] = ';';
             ++p;
             continue;
@@ -11347,7 +11382,7 @@ infer_parameters(STMT *s)
         }
         ++n;
     }
-    if (markers != expected) goto done;
+    if (markers != expected || (batch && first_end < 0)) goto done;
     /* Save explicit types by statement ordinal even if a source cannot
      * be resolved or a RETURNING clause is skipped by the scope pass. */
     for (j = 0; j < n; ++j) {
@@ -11355,23 +11390,23 @@ infer_parameters(STMT *s)
         const char *decl;
         if (!PW(j,"?")) continue;
         decl = param_cast_decl(t, j, n, type, sizeof(type));
-        if (!decl) continue;
-        if (!casts) {
-            casts = xmalloc(markers * sizeof(*casts));
-            if (!casts) goto done;
-            memset(casts, 0, markers * sizeof(*casts));
+        if (!decl && !batch) continue;
+        if (!syntax) {
+            syntax = xmalloc(markers * sizeof(*syntax));
+            if (!syntax) goto done;
+            memset(syntax, 0, markers * sizeof(*syntax));
         }
-        param_decl(s, casts + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
+        if (decl) param_decl(s, syntax + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
     }
-    /* Later commands can depend on earlier DDL. Never probe a batch
-     * source at prepare time, even when a table already exists. */
     if (batch) {
-        s->inferred = casts;
-        casts = NULL;
-        goto done;
+        param_batch_pages(s, t, first_end, n, syntax);
+        /* Isolate the prepared command with the usual lookahead padding. */
+        n = first_end;
+        memset(t + n, 0, 8 * sizeof(*t));
+        if (!s->nparams) goto syntax_only;
     }
     records = xmalloc(markers * sizeof(*records));
-    if (!records) goto done;
+    if (!records) goto syntax_only;
     memset(records, 0, markers * sizeof(*records));
     for (j = 0; j < n; ++j) {
         int derived = j >= 2 && PW(j-1,"(") &&
@@ -11380,26 +11415,27 @@ infer_parameters(STMT *s)
         if (!PW(j,"with") && !derived) continue;
         if (!ctes) {
             ctes = xmalloc(n * sizeof(*ctes));
-            if (!ctes) goto done;
+            if (!ctes) goto syntax_only;
             memset(ctes, 0, n * sizeof(*ctes));
         }
         /* Register the whole subquery before its own WITH list. */
-        if (derived && !param_query_source(t, n, j, ctes, &used, 1)) goto done;
-        if (PW(j,"with") && !param_query_source(t, n, j, ctes, &used, 0)) goto done;
+        if (derived && !param_query_source(t, n, j, ctes, &used, 1)) goto syntax_only;
+        if (PW(j,"with") && !param_query_source(t, n, j, ctes, &used, 0)) goto syntax_only;
     }
-    if (param_scopes(s, t, n, markers, records, t[0].main_at)) {
-        if (casts) {
+    if (param_scopes(s, t, n, s->nparams, records, t[0].main_at)) {
+        if (syntax) {
             for (j = 0; j < markers; ++j)
-                if (casts[j].type) records[j] = casts[j];
+                if (syntax[j].type) records[j] = syntax[j];
         }
         s->inferred = records;
         records = NULL;
-    } else {
-        s->inferred = casts;
-        casts = NULL;
+        goto done;
     }
+syntax_only:
+    s->inferred = syntax;
+    syntax = NULL;
 done:
-    if (casts) xfree(casts);
+    if (syntax) xfree(syntax);
     for (j = 0; j < used; ++j)
         if (ctes[j].projection) sqlite3_finalize(ctes[j].projection);
     if (ctes) xfree(ctes);

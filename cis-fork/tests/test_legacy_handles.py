@@ -3861,7 +3861,7 @@ def exercise(lib, driver, version, log):
                                 ('SELECT 1; CREATE TEMP TABLE later(v INTEGER); '
                                  'INSERT INTO later VALUES(CAST(? AS INTEGER)); SELECT v FROM later', (vi,)),
                                 ('SELECT 1; UPDATE copies SET total=? RETURNING CAST(? AS INTEGER)', (fallback, vi)),
-                                ('SELECT id FROM copies WHERE total=?; SELECT CAST(? AS INTEGER)', (fallback, vi)),
+                                ('SELECT id FROM copies WHERE total=?; SELECT CAST(? AS INTEGER)', (price, vi)),
                                 ('SELECT CAST(? AS INTEGER); SELECT 2; SELECT 3', (vi,)),
                                 ('SELECT 1; SELECT CAST(? AS VARCHAR(40)); SELECT CAST(? AS INTEGER)', (vl, vi))]
                             for idx, (query, types) in enumerate(batch_casts):
@@ -3908,6 +3908,89 @@ def exercise(lib, driver, version, log):
                             ok(prepare, stmt, wide('SELECT ?'), -3)
                             check(1, fallback)
                             log('PASS batch cast execution', route, '7/73 8/96')
+                            batch_sources = [
+                                ('SELECT id FROM copies WHERE total=?; SELECT id FROM copies WHERE total=?',
+                                 (price, fallback)),
+                                ('SELECT id FROM prices WHERE id=? LIMIT ?; SELECT ? LIMIT ? OFFSET ?',
+                                 (label, page, fallback, page, page)),
+                                ('INSERT INTO copies VALUES(?,?,?); SELECT CAST(? AS INTEGER) LIMIT ?,?',
+                                 (integer, label, price, vi, page, page)),
+                                ('UPDATE copies SET total=? WHERE id=?; DELETE FROM copies WHERE id=?',
+                                 (price, integer, fallback)),
+                                ('DELETE FROM copies WHERE id=? RETURNING CAST(? AS INTEGER); SELECT ? LIMIT (?)',
+                                 (integer, vi, fallback, page)),
+                                ('WITH x AS (SELECT id FROM prices WHERE qty=?) SELECT * FROM x WHERE id=?; '
+                                 'SELECT CAST(? AS VARCHAR(40)) LIMIT ?', (integer, vl, vl, page)),
+                                ('SELECT d.id FROM (SELECT id FROM copies WHERE total=?) d WHERE d.id=?; '
+                                 'SELECT ? LIMIT 2 OFFSET ?', (price, vi, fallback, page)),
+                                ('SELECT id FROM copies WHERE code=? UNION ALL SELECT id FROM copies WHERE total=?; '
+                                 'SELECT 1 UNION ALL SELECT 2 LIMIT ?', (label, price, page)),
+                                ('SELECT id FROM copies WHERE id=?; SELECT 1 LIMIT ?+1 OFFSET ?', (integer, fallback, page)),
+                                ('SELECT 1; SELECT ? LIMIT ((?)) OFFSET (?); SELECT ? LIMIT ?',
+                                 (fallback, page, page, fallback, page)),
+                                ("; /* ? */ SELECT id FROM copies WHERE id=?; -- ?;\n SELECT 'LIMIT ?' LIMIT ?",
+                                 (integer, page)),
+                                ('SELECT 1; CREATE TEMP TABLE later(v INTEGER); SELECT v FROM later WHERE v=? LIMIT ?',
+                                 (fallback, page)),
+                                ('SELECT 1; SELECT (SELECT 1 LIMIT ?) LIMIT ?', (fallback, page)),
+                                ('SELECT 1; SELECT 1 LIMIT CAST(? AS INTEGER) OFFSET ?', (vi, page)),
+                                ('SELECT 1; SELECT 1 LIMIT ?,?+1; SELECT ?', (page, fallback, fallback)),
+                                ('SELECT * FROM json_each(?); SELECT CAST(? AS INTEGER) LIMIT ?', (fallback, vi, page))]
+                            for idx, (query, types) in enumerate(batch_sources):
+                                log('Batch source case', route, legacy, idx)
+                                ok(prepare, stmt, wide(query), -3)
+                                for number, item in enumerate(types, 1):
+                                    check(number, fallback if legacy else item)
+                            log('PASS batch source metadata', route, 'Legacy' if legacy else 'Auto', len(batch_sources))
+                            sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='later'", 0)
+                            query = ('SELECT total FROM copies WHERE id=?; '
+                                     'SELECT id FROM copies WHERE id IN (301,302) ORDER BY id LIMIT ? OFFSET ?')
+                            ok(prepare, stmt, wide(query), -3)
+                            expected = (integer, page, page)
+                            for args, want in [((301, 1, 1), (91, 302)), ((302, 1, 0), (62, 301))]:
+                                for number, item in enumerate(expected, 1):
+                                    check(number, fallback if legacy else item)
+                                    values[number-1].value = args[number-1]
+                                    ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                    check(number, (4, 10, 0, 2))
+                                ok(fn('SQLExecute', P), stmt)
+                                for pos, result in enumerate(want):
+                                    if pos:
+                                        ok(more, stmt)
+                                    ok(fetch, stmt)
+                                    ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                    require(actual.value == result, f'Batch source {actual.value} expected {result}')
+                                    require(fetch(stmt) == 100, 'Unexpected extra batch source row')
+                                require(more(stmt) == 100, 'Unexpected extra batch source result')
+                                ok(free_st, stmt, 3)
+                                for number, item in enumerate(expected, 1):
+                                    check(number, fallback if legacy else item)
+                            log('PASS batch source execution', route, '91/302 62/301')
+                            query = ('SELECT 1; CREATE TEMP TABLE batch_later(v INTEGER); '
+                                     'INSERT INTO batch_later VALUES(?); SELECT v FROM batch_later LIMIT ?')
+                            ok(prepare, stmt, wide(query), -3)
+                            check(1, fallback)
+                            check(2, fallback if legacy else page)
+                            sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='batch_later'", 0)
+                            for number, value in enumerate((47, 1), 1):
+                                values[number-1].value = value
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='batch_later'", 0)
+                            ok(more, stmt)
+                            sql(db, 'SELECT count(*) FROM batch_later', 0)
+                            ok(more, stmt)
+                            sql(db, 'SELECT count(*) FROM batch_later WHERE v=47', 1)
+                            ok(more, stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(actual.value == 47, 'Wrong deferred table value')
+                            require(more(stmt) == 100, 'Unexpected extra DDL result')
+                            ok(free_st, stmt, 3)
+                            check(1, fallback)
+                            check(2, fallback if legacy else page)
+                            log('PASS batch deferred table', route, 'absent empty 47')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
