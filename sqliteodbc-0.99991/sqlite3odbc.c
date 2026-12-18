@@ -10216,6 +10216,7 @@ typedef struct {
     int values_body;
     ParamOuter *outer;
     int quoted;
+    int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
     int source; /* One-based unique source, -1 for multiple matches. */
     int target; /* One-based INSERT SELECT position for a bare marker. */
@@ -10543,9 +10544,31 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* Pair CASE and END within the current arm after subqueries have
+ * been isolated. Use unmatched CASE tokens as a temporary stack.
+ * SQLite also accepts END as an identifier. If the tokens do not
+ * balance, keep the conservative stop at each nested expression. */
+static void
+param_case_pairs(ParamToken *t, int n)
+{
+    int i, top = -1;
+    for (i = 0; i < n; ++i) {
+        if (PW(i,"case")) {
+            t[i].case_end = top;
+            top = i;
+        } else if (PW(i,"end")) {
+            int open = top;
+            if (open < 0) break;
+            top = t[open].case_end;
+            t[open].case_end = i;
+        }
+    }
+    if (top >= 0 || i < n)
+        for (i = 0; i < n; ++i) t[i].case_end = 0;
+}
+
 /* CASE column WHEN marker compares each label with the same column.
- * Stop at nested CASE rather than borrowing its labels. Each nested
- * expression is visited independently by the statement scan. */
+ * Nested expressions are visited independently by the statement scan. */
 static void
 param_case_labels(ParamToken *t, int i, int n)
 {
@@ -10553,7 +10576,12 @@ param_case_labels(ParamToken *t, int i, int n)
     if (PW(i,"when")) return;
     i = param_operand(t, i, n, 0, &column);
     if (!i || PW(column,"?") || !PW(i,"when")) return;
-    for (; i < n && !PW(i,"end") && !PW(i,"case") && !PW(i,"else"); ++i) {
+    for (; i < n && !PW(i,"end") && !PW(i,"else"); ++i) {
+        if (PW(i,"case")) {
+            if (!t[i].case_end) break;
+            i = t[i].case_end;
+            continue;
+        }
         if (!PW(i,"when")) continue;
         end = param_operand(t, i+1, n, 0, &marker);
         if (end && PW(marker,"?") && PW(end,"then"))
@@ -10567,11 +10595,17 @@ static void
 param_case_test(ParamToken *t, int i, int n)
 {
     int end = i;
-    while (end < n && !PW(end,"then") && !PW(end,"case")) ++end;
-    if (end == n || !PW(end,"then")) return;
+    for (; end < n && !PW(end,"then"); ++end) {
+        if (!PW(end,"case")) continue;
+        if (!t[end].case_end) return;
+        end = t[end].case_end;
+    }
+    if (end == n) return;
     param_predicate(t, i, end);
-    for (; i < end; ++i)
-        if (PW(i,"and") || PW(i,"or")) param_predicate(t, i+1, end);
+    for (; i < end; ++i) {
+        if (PW(i,"case")) i = t[i].case_end;
+        else if (PW(i,"and") || PW(i,"or")) param_predicate(t, i+1, end);
+    }
 }
 
 /* Prepare only the WITH prefix and a read-only projection. The last
@@ -10958,6 +10992,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         /* Read predicates belong only to SELECT sources. */
         insert = 0;
     }
+    param_case_pairs(t, n);
     for (i = select_at, j = k = 0; i < n; ++i) {
         const char *column = NULL;
         int write_side = select_at && conflict != NO_CONFLICT;

@@ -3207,6 +3207,10 @@ def exercise(lib, driver, version, log):
                                 "(VALUES (301,'a_b',51),(302,'axb',62),(303,'axb',73),(304,'a_b',84))", 4)
                         log('PASS compound execution', route, 301, 304)
                         nested_cases = [
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
                             ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT id FROM prices WHERE id=?',
                              (price, vi)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
@@ -3554,6 +3558,10 @@ def exercise(lib, driver, version, log):
                             check(number, fallback if legacy else item)
                         log('PASS recursive execution', route, '4-6 8-9 empty')
                         nested_cases = [
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
                              'SELECT id FROM prices WHERE id=?)', (integer, fallback)),
                             ('SELECT * FROM prices WHERE id=? AND EXISTS (WITH prices AS (SELECT id FROM copies '
@@ -4437,6 +4445,75 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS update case execution', route, '73 84 84 91 unchanged 62 19')
+                        nested_cases = [
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
+                            ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
+                            ('SELECT CASE id WHEN ? THEN CASE qty WHEN ? THEN 1 END WHEN ? THEN 2 END FROM prices',
+                             (label, integer, label)),
+                            ('SELECT CASE cost WHEN ? THEN CASE WHEN id=? THEN ? ELSE ? END WHEN ? THEN 1 END FROM prices',
+                             (price, label, fallback, fallback, price)),
+                            ('SELECT CASE qty WHEN ? THEN CASE id WHEN ? THEN CASE cost WHEN ? THEN 1 END '
+                             'WHEN ? THEN 2 END WHEN ? THEN 3 END FROM prices', (integer, label, price, label, integer)),
+                            ('SELECT CASE qty WHEN CASE id WHEN ? THEN ? END THEN 1 WHEN ? THEN 2 END FROM prices',
+                             (label, fallback, integer)),
+                            ('SELECT CASE id WHEN ? THEN CASE WHEN ? THEN ? END WHEN ? THEN ? END FROM prices',
+                             (label, fallback, fallback, label, fallback)),
+                            ('SELECT CASE WHEN id=? AND CASE qty WHEN ? THEN 1 ELSE 0 END THEN 2 END FROM prices',
+                             (label, integer)),
+                            ('SELECT CASE WHEN CASE qty WHEN ? THEN 0 ELSE 1 END OR cost=? THEN 1 END FROM prices',
+                             (integer, price)),
+                            ('SELECT CASE WHEN CASE WHEN id=? THEN ? END AND (qty,cost)=(?,?) THEN 1 END FROM prices',
+                             (label, fallback, integer, price)),
+                            ('SELECT CASE id WHEN ? THEN coalesce(CASE qty WHEN ? THEN 1 END,0) '
+                             'WHEN ((?)) THEN 2 END FROM prices', (label, integer, label)),
+                            ('SELECT CASE id WHEN ? THEN CASE cost WHEN ? THEN 1 END + CASE qty WHEN ? THEN 2 END '
+                             'WHEN ? THEN 3 END FROM prices', (label, price, integer, label)),
+                            ('SELECT CASE p.id WHEN ? THEN CASE c.id WHEN ? THEN 1 END WHEN ? THEN 2 END '
+                             'FROM prices p JOIN copies c ON c.total=?', (label, integer, label, price)),
+                            ('SELECT CASE qty WHEN ? THEN CASE cost WHEN ? THEN 1 END WHEN ? THEN 2 END FROM price_view',
+                             (vi, vp, vi)),
+                            ('SELECT CASE qty WHEN ? THEN CASE id WHEN ? THEN 1 END WHEN ?+1 THEN 2 END FROM prices',
+                             (integer, label, fallback)),
+                            ('SELECT CASE cost WHEN ? THEN CASE id WHEN ? THEN 1 END WHEN CAST(? AS INTEGER) THEN 2 END '
+                             'FROM prices', (price, label, vi)),
+                            ('SELECT CASE qty WHEN ? THEN CASE cost WHEN ? THEN 1 END ELSE ? END, '
+                             'CASE id WHEN ? THEN 1 END FROM prices', (integer, price, fallback, label)),
+                            ("SELECT CASE qty WHEN ? THEN CASE id WHEN ? THEN 'END CASE' END /* END */ "
+                             "WHEN ? THEN 'WHEN' END FROM prices", (integer, label, integer)),
+                            ('UPDATE copies AS c SET total=CASE p.id WHEN ? THEN CASE c.id WHEN ? THEN ? END '
+                             'WHEN ? THEN ? END FROM prices p WHERE c.id=?', (label, integer, fallback, label, fallback, integer)),
+                            ('SELECT CASE qty WHEN ? THEN CASE WHEN id=? THEN ? ELSE ? END WHEN ? THEN 1 END '
+                             'FROM prices WHERE cost=? LIMIT ?', (integer, label, fallback, fallback, integer, price, page))]
+                        for idx, (query, types) in enumerate(nested_cases):
+                            log('Nested case expression', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nested case metadata', route, 'Legacy' if legacy else 'Auto', len(nested_cases))
+                        query = ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 11 ELSE 12 END '
+                                 'WHEN ? THEN 13 ELSE 14 END FROM copies WHERE id=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, integer, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((301, 91, 302, 301), 11), ((301, 92, 302, 301), 12),
+                                           ((301, 91, 302, 302), 13), ((301, 91, 303, 302), 14)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(length.value == 4 and actual.value == want, f'Nested CASE got {actual.value}')
+                            require(fetch(stmt) == 100, 'Extra nested CASE row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nested case execution', route, '11 12 13 14')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

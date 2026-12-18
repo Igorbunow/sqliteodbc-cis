@@ -1459,3 +1459,19 @@ read columns need a unique match. The left side of each assignment,
 including a row target, still resolves exclusively against the updated
 table. THEN and ELSE markers retain the fallback unless independently
 typed. Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.301 (d0602ba) passed on 2026-12-18.
+All 20 cases passed directly and through the Windows Driver Manager in
+Auto and Legacy. The four updates produced 73, 84, 84 and 91. Control
+and source values stayed at 62 and 19. The installed DLL matched the
+manifest. DSN and ATTRIBUTES tests passed.
+
+### Nested CASE parameter metadata — alpha.302
+
+ParameterMetadata=Auto resumes matching outer WHEN labels after nested
+CASE expressions. It also recognizes predicates on either side of a
+nested CASE in a searched WHEN condition. Inner comparisons use their
+own columns. If an unquoted identifier such as end prevents reliable
+CASE pairing, outer label inference stops at the nested expression.
+Quote the identifier as [end] to avoid ambiguity. Legacy mode and SQL
+execution are unchanged.
