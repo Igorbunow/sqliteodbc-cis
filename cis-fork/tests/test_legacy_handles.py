@@ -2323,6 +2323,63 @@ def exercise(lib, driver, version, log):
                 finally:
                     ok(free_st, st, 1)
                 log('PASS commented escapes', route, len(cases), markers.value)
+                literals = [
+                    ("'326' YEAR(4)", '326'), ("'326' MONTH(3)", '326'),
+                    ("'3261' DAY(4)", '3261'), ("'25' HOUR", '25'),
+                    ("'61' MINUTE", '61'), ("'62.123456' SECOND", '62.123456'),
+                    ("'2-06' YEAR TO MONTH", '2-06'), ("'3 04' DAY TO HOUR", '3 04'),
+                    ("'3 04:05' DAY TO MINUTE", '3 04:05'),
+                    ("-'163 12:39:59.163' DAY(3) TO SECOND(3)", '-163 12:39:59.163'),
+                    ("'25:04' HOUR TO MINUTE", '25:04'),
+                    ("'25:04:05.01' HOUR TO SECOND(2)", '25:04:05.01'),
+                    ("'61:02.000001' MINUTE TO SECOND", '61:02.000001'),
+                    ("+ '4294967295.123456789' SECOND(10,9)", '4294967295.123456789'),
+                    ("/* ? */ - /* } */ '2 03:04:05' dAy /* ? */ TO SeConD(0)", '-2 03:04:05')]
+                for literal, expected in literals:
+                    query = "SELECT {InTeRvAl " + literal + "} = '" + expected + "'"
+                    ok(native, db, wide(query), -3, out, 2048, C.byref(length))
+                    translated = out.raw[:2 * length.value].decode('utf-16le')
+                    require(translated == f"SELECT '{expected}' = '{expected}'",
+                            f'Interval translation {literal}: {translated}')
+                    sql(db, query, 1)
+                    sql(db, translated, 1)
+                sql(db, "SELECT {fn LENGTH({interval -'2-06' YEAR TO MONTH})}", 5)
+                log('PASS interval literals', route, len(literals))
+                st = P()
+                ok(alloc_st, db, C.byref(st))
+                try:
+                    query = "SELECT {fn LENGTH({interval /* ? */ -'2-06' YEAR TO MONTH})} + ?"
+                    ok(prepare, st, wide(query), -3)
+                    ok(count, st, C.byref(markers))
+                    require(markers.value == 1, 'Interval marker count')
+                    value.value, size.value = 12, 4
+                    ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size))
+                    ok(run, st)
+                    ok(fetch, st)
+                    ok(data, st, 1, 4, C.byref(result), 4, C.byref(size))
+                    require(result.value == 17, 'Prepared interval result')
+                    log('PASS prepared interval', route)
+                finally:
+                    ok(free_st, st, 1)
+                if not driver:
+                    invalid = ["'223' YEAR", "'223.16' SECOND(3,1)", "'22.1234567' SECOND",
+                               "'3-12' YEAR TO MONTH", "'1 24' DAY TO HOUR",
+                               "'1:60' MINUTE TO SECOND", "'1:000' HOUR TO MINUTE",
+                               "'1' YEAR TO DAY", "'1' DAY TO DAY", "'1' SECOND TO YEAR",
+                               "'1' HOUR(2,1)", "'1' DAY(0)", "'1' SECOND(2,10)",
+                               "'4294967296' DAY(10)", "'1.0' SECOND(2,0)", "'-1' YEAR",
+                               "'1' DAY extra", "? DAY", "'1' DAY(2", "'1' DAY TO",
+                               "'1' DAYTOHOUR", "'1' MONTH TO YEAR", "'1' DAY(1234567890123)"]
+                    for bad in invalid:
+                        query = 'SELECT {interval ' + bad + '}'
+                        require(native(db, wide(query), -3, out, 2048, C.byref(length)) == -1,
+                                f'Invalid interval accepted: {bad}')
+                        diagnostic(2, db, 'HY000')
+                    query = "SELECT {fn LENGTH({interval '1-12' YEAR TO MONTH})}"
+                    require(native(db, wide(query), -3, out, 2048, C.byref(length)) == -1,
+                            'Invalid nested interval accepted')
+                    diagnostic(2, db, 'HY000')
+                    log('PASS malformed interval literals', route, len(invalid) + 1)
                 if not driver:
                     for bad in ("{d /* ? */ ?}", "{t '12:00' extra}", "{ts 'unclosed}",
                                 "{fn YEAR({d '2024-01-01' extra})}", "{escape /* ? */ !}",

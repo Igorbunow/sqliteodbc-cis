@@ -3421,6 +3421,113 @@ extra_sql(const char *tail)
     return *p != 0;
 }
 
+/* Shared field order for ODBC interval literals and bound values. */
+static const unsigned interval_limit[] = {0, 12, 0, 24, 60, 60};
+static const char interval_separator[] = " -  ::";
+
+static int
+interval_field(char **cursor)
+{
+    static const char *names[] = {"year", "month", "day", "hour", "minute", "second"};
+    char *p = sql_skip_trivia(*cursor);
+    int i;
+    for (i = 0; i < 6; ++i) {
+        size_t n = strlen(names[i]);
+        if (!strncasecmp(p, names[i], n)) {
+            char *next = sql_skip_trivia(p + n);
+            if (next == p + n && *next != '(' && *next != '}') return -1;
+            *cursor = next;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int
+interval_precision(char **cursor, int maxval)
+{
+    char *p = sql_skip_trivia(*cursor);
+    int n = 0;
+    if (*p < '0' || *p > '9') return -1;
+    do {
+        n = n * 10 + (*p++ - '0');
+        if (n > maxval) return -1;
+    } while (*p >= '0' && *p <= '9');
+    *cursor = sql_skip_trivia(p);
+    return n;
+}
+
+/* Unlike bound text, literals put the sign outside the quotes and
+ * enforce digit counts even for zeros. Copy only validated digits and
+ * separators, preserving the supplied fractional scale. */
+static char *
+interval_literal(char *p, char **output)
+{
+    char *value, *end, *s, *out = *output;
+    int first, last, i, negative, leading = 2, fraction = 6;
+
+    p = sql_skip_trivia(p);
+    negative = *p == '-';
+    if (negative || *p == '+') p = sql_skip_trivia(p + 1);
+    if (*p != '\'') return NULL;
+    value = ++p;
+    end = strchr(value, '\'');
+    if (!end) return NULL;
+    p = end + 1;
+    first = last = interval_field(&p);
+    if (first < 0) return NULL;
+    if (*p == '(') {
+        ++p;
+        leading = interval_precision(&p, 10);
+        if (leading < 1) return NULL;
+        if (*p == ',' && first == 5) {
+            ++p;
+            fraction = interval_precision(&p, 9);
+            if (fraction < 0) return NULL;
+        }
+        if (*p != ')') return NULL;
+        p = sql_skip_trivia(p + 1);
+    }
+    if (!strncasecmp(p, "to", 2)) {
+        p += 2;
+        if (sql_skip_trivia(p) == p) return NULL;
+        last = interval_field(&p);
+        if (last <= first || (first < 2 && last != 1)) return NULL;
+        if (last == 5 && *p == '(') {
+            ++p;
+            fraction = interval_precision(&p, 9);
+            if (fraction < 0 || *p != ')') return NULL;
+            p = sql_skip_trivia(p + 1);
+        }
+    }
+    if (*p != '}') return NULL;
+    s = value;
+    for (i = first; i <= last; ++i) {
+        unsigned n = 0;
+        int digits = 0, width = i == first ? leading : 2;
+        if (i != first && *s++ != interval_separator[i]) return NULL;
+        while (*s >= '0' && *s <= '9') {
+            unsigned digit = *s++ - '0';
+            if (++digits > width || n > (4294967295U - digit) / 10) return NULL;
+            n = n * 10 + digit;
+        }
+        if (!digits || (i != first && n >= interval_limit[i])) return NULL;
+    }
+    if (last == 5 && *s == '.') {
+        char *start = ++s;
+        while (*s >= '0' && *s <= '9') ++s;
+        if (s == start || s - start > fraction) return NULL;
+    }
+    if (s != end) return NULL;
+    *out++ = '\'';
+    if (negative) *out++ = '-';
+    memcpy(out, value, end - value);
+    out += end - value;
+    *out++ = '\'';
+    *output = out;
+    return p;
+}
+
 /**
  * Fixup query string with optional parameter markers.
  * @param sql original query string
@@ -3509,6 +3616,16 @@ errout:
                 char *end = sql_skip_trivia(q + 1), *start;
                 int temporal = !strncasecmp(end, "ts", 2) ? 2 :
                     (*end == 'd' || *end == 'D' || *end == 't' || *end == 'T');
+                if (!strncasecmp(end, "interval", 8)) {
+                    char *close = interval_literal(end + 8, &p);
+                    if (!close) {
+                        freep(&out);
+                        if (errmsg) *errmsg = "invalid ODBC interval literal";
+                        goto errout;
+                    }
+                    q = close;
+                    break;
+                }
 #ifdef SQL_C_GUID
                 if (!strncasecmp(end, "guid", 4) &&
                     (sql_skip_trivia(end + 4) != end + 4 || end[4] == '\'' || end[4] == '}' || !end[4])) {
@@ -3579,6 +3696,7 @@ guid_error:
                             freep(&nsql);
                             if (nerr && (!strcmp(nerr, "invalid ODBC GUID literal") ||
                                          !strcmp(nerr, "invalid ODBC temporal literal") ||
+                                         !strcmp(nerr, "invalid ODBC interval literal") ||
                                          !strcmp(nerr, "invalid ODBC LIKE escape clause"))) {
                                 freep(&out);
                                 if (errmsg) *errmsg = nerr;
@@ -7870,8 +7988,6 @@ valid_calendar_day(int year, int month, int day)
 
 /* Canonical SQLite representation is signed text. No calendar-dependent
  * conversion between year/month and day/time intervals is implied. */
-static const unsigned interval_limit[] = {0, 12, 0, 24, 60, 60};
-static const char interval_separator[] = " -  ::";
 static const SQLUINTEGER interval_power[] = {
     1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000
 };

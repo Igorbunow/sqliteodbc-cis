@@ -215,6 +215,7 @@ def main():
 typedef uint32_t SQLUINTEGER;
 typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLGUID;
 """ + function(src, "parse_guid") + function(src, "format_guid")
+    intervals = 'static char *sql_skip_trivia(char *);\n' + src[src.index('/* Shared field order for ODBC interval'):src.index('/**\n * Fixup query string')]
     routines = '\n'.join(function(src,n) for n in
                          ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
@@ -225,7 +226,7 @@ typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLG
         for w in (False,True):
             c = Path(tmp)/'harness.c'
             exe = Path(tmp)/'harness'
-            c.write_text(PREAMBLE+locks+guid+routines+'\n'+(wide if w else '')+'\n'+api+TEST)
+            c.write_text(PREAMBLE+locks+guid+intervals+routines+'\n'+(wide if w else '')+'\n'+api+TEST)
             cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-g']
             if w: cmd += ['-DWINTERFACE']
             if args.sanitize: cmd += ['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']

@@ -864,3 +864,20 @@ fractions, up to the requested DecimalDigits (0–9). Trailing fractional
 zeros may be discarded. Overflow or nonzero digit loss returns 22015.
 Approximate numbers and multi-field targets return 07006. SQLite receives
 canonical interval text. Use TEXT affinity to preserve it exactly.
+
+Windows x64 alpha.263 passed all 70 numeric-to-interval cases, array
+and deferred transfer checks and the full ATTRIBUTES run directly
+and through the Windows driver manager.
+
+### ODBC interval literals — alpha.264
+
+SQLNativeSql and the statement scanner translate all 13 ODBC interval
+qualifiers to validated SQLite text literals. For example,
+`{INTERVAL -'163 12:39:59.163' DAY(3) TO SECOND(3)}` becomes
+`'-163 12:39:59.163'`. The sign precedes the quoted input. The default
+leading and fractional precisions are 2 and 6. The leading field supports
+1–10 digits up to 4294967295 and fractional seconds support 0–9 digits.
+The scanner checks digit counts including zeros, trailing field ranges
+and separators. It preserves the supplied digits. Statement NOSCAN
+leaves escapes untouched. SQLite receives text without unit metadata
+or native interval arithmetic.

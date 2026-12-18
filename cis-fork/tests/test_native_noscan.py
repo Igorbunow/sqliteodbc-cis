@@ -66,6 +66,9 @@ int main(void) {
         parser(scalar,1,scalar,1,1,explicit_len);
         parser(date,0,"SELECT '2026-12-15'",0,1,explicit_len);
         parser(date,1,date,0,1,explicit_len);
+        const char *interval="SELECT {interval /* ? */ -'1 02' DAY TO HOUR}, ?";
+        parser(interval,0,"SELECT '-1 02', ?",1,1,explicit_len);
+        parser(interval,1,interval,1,1,explicit_len);
         for (int flag=0; flag<2; ++flag) {
             parser(ordinary,flag,ordinary,1,1,explicit_len);
             parser("SELECT ?; /* ? */ -- ?",flag,"SELECT ?; /* ? */ -- ?",1,1,explicit_len);
@@ -91,11 +94,12 @@ def main():
     src=SOURCE.read_text()
     preamble=PREAMBLE.replace('int *ov3, version, ilike, naterr, diag_consumed;',
                              'int *ov3, version, ilike, naterr, diag_consumed;\n    size_t noscan;')
+    intervals = 'static char *sql_skip_trivia(char *);\n' + src[src.index('/* Shared field order for ODBC interval'):src.index('/**\n * Fixup query string')]
     routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql',
                                                     'drvsetstmtnoscan','drvsetdbcnoscan'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
-        c.write_text(preamble+MOCK+routines+CASES)
+        c.write_text(preamble+MOCK+intervals+routines+CASES)
         cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror','-g']
         if args.sanitize: cmd+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','-fno-pie','-no-pie']
         subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)
