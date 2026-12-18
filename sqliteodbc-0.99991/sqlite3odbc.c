@@ -11292,6 +11292,36 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return type;
 }
 
+/* Only a complete ROWS or GROUPS offset counts discrete items. RANGE
+ * can take a fractional distance. Keep an explicit CAST authoritative. */
+static int
+param_frame_marker(ParamToken *t, int i, int n)
+{
+    int left = i - 1, right = i + 1, depth = 0;
+    while (left >= 0 && PW(left,"(") && PW(right,")")) {
+        --left;
+        ++right;
+    }
+    if (left < 0 || right >= n ||
+        !(PW(right,"preceding") || PW(right,"following"))) return 0;
+    if (!(PW(right+1,")") || PW(right+1,"and") || PW(right+1,"exclude"))) return 0;
+    if (PW(left,"and")) {
+        /* Skip the first bound, including any parenthesized expression.
+         * A sibling window or a different statement cannot supply its unit. */
+        if (!left || !(PW(left-1,"preceding") || PW(left-1,"following") ||
+                       (left >= 2 && PW(left-2,"current") && PW(left-1,"row")))) return 0;
+        while (--left >= 0) {
+            if (PW(left,";")) return 0;
+            if (PW(left,")")) ++depth;
+            if (PW(left,"(") && --depth < 0) return 0;
+            if (!depth && PW(left,"between")) break;
+        }
+        if (left < 0) return 0;
+    }
+    if (PW(left,"between")) --left;
+    return left >= 0 && (PW(left,"rows") || PW(left,"groups"));
+}
+
 /* Keep independent SELECT and LIMIT state at each parenthesis depth.
  * Later commands may depend on earlier DDL, so inspect only syntax.
  * The tokenizer bounds the stack even for an unprepared SQL tail. */
@@ -11409,13 +11439,15 @@ infer_parameters(STMT *s)
         const char *decl;
         if (!PW(j,"?")) continue;
         decl = param_cast_decl(t, j, n, type, sizeof(type));
-        if (!decl && !batch) continue;
+        int frame = !decl && param_frame_marker(t, j, n);
+        if (!decl && !frame && !batch) continue;
         if (!syntax) {
             syntax = xmalloc(markers * sizeof(*syntax));
             if (!syntax) goto done;
             memset(syntax, 0, markers * sizeof(*syntax));
         }
         if (decl) param_decl(s, syntax + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
+        else if (frame) param_decl(s, syntax + t[j].ordinal, "BIGINT", SQL_NO_NULLS);
     }
     if (batch) {
         param_batch_pages(s, t, first_end, n, syntax);

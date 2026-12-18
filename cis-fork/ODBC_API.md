@@ -1318,3 +1318,19 @@ An inner limit does not affect outer markers or RETURNING expressions.
 Computed operands retain the text fallback unless explicitly cast.
 Later commands still use syntax alone and remain deferred. Legacy mode
 and the inference budget of 512 tokens and 256 markers are unchanged.
+
+Windows x64 acceptance for alpha.292 (c881655) passed on 2026-12-18.
+All 24 batch pagination cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. The original 47 remained and the two
+runs added 302 and 301. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Window frame offsets — alpha.293
+
+ParameterMetadata=Auto reports BIGINT with SQL_NO_NULLS for bare markers
+that supply a complete ROWS or GROUPS offset before PRECEDING or FOLLOWING.
+This includes named windows and deferred commands. An explicit CAST takes
+priority. Computed offsets and bare RANGE markers retain the text fallback
+because RANGE permits fractional distances. See the [SQLite frame boundary
+rules](https://www.sqlite.org/windowfunctions.html#frame_boundaries).
+Binding, execution and Legacy mode are unchanged.

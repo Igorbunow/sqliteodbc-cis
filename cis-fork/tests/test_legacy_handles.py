@@ -3847,6 +3847,92 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS cast scope execution', route, '73/17 96/29')
+                        frame_cases = [
+                            ('SELECT ? preceding, ? following', (fallback, fallback)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN (1+?) PRECEDING AND (?) FOLLOWING)',
+                             (fallback, page)),
+                            ('SELECT count(*) OVER (ORDER BY 1 RANGE BETWEEN CURRENT ROW AND (?) FOLLOWING), '
+                             'count(*) OVER (GROUPS BETWEEN CURRENT ROW AND ? FOLLOWING)', (fallback, page)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN 1 PRECEDING AND CAST(? AS INTEGER) FOLLOWING)', (vi,)),
+                            ('SELECT sum(qty) OVER (ORDER BY qty ROWS ? PRECEDING) FROM prices', (page,)),
+                            ('SELECT sum(qty) OVER (ORDER BY qty GROUPS ((?)) PRECEDING) FROM prices', (page,)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ? PRECEDING AND ? FOLLOWING)', (page, page)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ? PRECEDING AND ? PRECEDING)', (page, page)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ? FOLLOWING AND ? FOLLOWING)', (page, page)),
+                            ('SELECT count(*) OVER (GROUPS BETWEEN UNBOUNDED PRECEDING AND ? FOLLOWING)', (page,)),
+                            ('SELECT sum(qty) OVER w FROM prices WHERE id=? WINDOW w AS '
+                             '(ORDER BY qty GROUPS BETWEEN CURRENT ROW AND (?) FOLLOWING) LIMIT ?', (label, page, page)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ? PRECEDING AND CURRENT ROW EXCLUDE CURRENT ROW)',
+                             (page,)),
+                            ('SELECT count(*) OVER (GROUPS BETWEEN ? PRECEDING AND ? FOLLOWING EXCLUDE TIES)',
+                             (page, page)),
+                            ('SELECT sum(qty) FILTER(WHERE cost>?) OVER (PARTITION BY id ORDER BY qty '
+                             'ROWS BETWEEN ? PRECEDING AND ? FOLLOWING) FROM prices WHERE id=?',
+                             (price, page, page, label)),
+                            ('SELECT sum(?) OVER (ORDER BY ? ROWS ? PRECEDING),?', (fallback, fallback, page, fallback)),
+                            ('SELECT count(*) OVER (ORDER BY 1 RANGE BETWEEN ? PRECEDING AND ? FOLLOWING)',
+                             (fallback, fallback)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ?+1 PRECEDING AND ? FOLLOWING)', (fallback, page)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN ? PRECEDING AND (?)+1 FOLLOWING)', (page, fallback)),
+                            ('SELECT count(*) OVER (ROWS BETWEEN CAST(? AS INTEGER) PRECEDING AND ? FOLLOWING)', (vi, page)),
+                            ('SELECT count(*) OVER (ROWS /* ? */ BETWEEN (?) PRECEDING AND ((?)) FOLLOWING)',
+                             (page, page)),
+                            ('SELECT ? AS preceding, ? AS [following], ? AS [rows]', (fallback, fallback, fallback)),
+                            ("SELECT 'ROWS ? PRECEDING', ? /* GROUPS ? FOLLOWING */", (fallback,)),
+                            ('SELECT (SELECT count(*) OVER (ROWS ? PRECEDING)) FROM copies WHERE total=?', (page, price)),
+                            ('WITH x AS (SELECT count(*) OVER (ROWS ? PRECEDING) n FROM copies WHERE id=?) '
+                             'SELECT n FROM x LIMIT ?', (page, integer, page))]
+                        for idx, (query, types) in enumerate(frame_cases):
+                            log('Window frame case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS window frame metadata', route, 'Legacy' if legacy else 'Auto', len(frame_cases))
+                        frame_data = 'WITH v(k,x) AS (VALUES(1,2),(1,3),(2,5),(3,7)) '
+                        query = (frame_data + 'SELECT sum(x) OVER (ORDER BY k,x ROWS BETWEEN ? PRECEDING AND ? FOLLOWING),'
+                                 'sum(x) OVER (ORDER BY k GROUPS BETWEEN ? PRECEDING AND ? FOLLOWING) '
+                                 'FROM v ORDER BY k,x')
+                        ok(prepare, stmt, wide(query), -3)
+                        values = [I() for _ in range(4)]
+                        length = L(4)
+                        for number, value in enumerate(values, 1):
+                            check(number, fallback if legacy else page)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, rows, groups in [((1, 0), [2, 5, 8, 12], [5, 5, 10, 12]),
+                                                   ((0, 1), [5, 8, 12, 7], [10, 10, 12, 7])]:
+                            for value, arg in zip(values, args * 2):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            for pair in zip(rows, groups):
+                                ok(fetch, stmt)
+                                for number, want in enumerate(pair, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(actual.value == want, f'Window frame {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Unexpected extra window row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 5):
+                            check(number, fallback if legacy else page)
+                        log('PASS window frame execution', route, 'ROWS GROUPS')
+                        query = (frame_data + 'SELECT sum(x) OVER (ORDER BY k RANGE ? PRECEDING) '
+                                 'FROM v ORDER BY k,x')
+                        ok(prepare, stmt, wide(query), -3)
+                        check(1, fallback)
+                        distance = C.c_double()
+                        ok(bind, stmt, 1, 1, 8, 8, 0, 0, C.byref(distance), 8, None)
+                        for amount, totals in [(0.5, [5, 5, 5, 7]), (1.5, [5, 5, 10, 12])]:
+                            distance.value = amount
+                            ok(fn('SQLExecute', P), stmt)
+                            for want in totals:
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, f'RANGE returned {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Unexpected extra RANGE row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        check(1, fallback)
+                        log('PASS window frame range', route, '0.5 1.5')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
@@ -4060,6 +4146,23 @@ def exercise(lib, driver, version, log):
                                     check(number, fallback if legacy else page)
                             sql(db, 'SELECT count(*) FROM batch_later WHERE v=47', 1)
                             log('PASS batch page execution', route, '47 302 301')
+                            query = ('SELECT 1; ' + frame_data + 'SELECT sum(x) OVER (ORDER BY k GROUPS '
+                                     'BETWEEN ? PRECEDING AND ? FOLLOWING) FROM v ORDER BY k,x LIMIT ? OFFSET ?')
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, arg in enumerate((1, 0, 1, 2), 1):
+                                check(number, fallback if legacy else page)
+                                values[number-1].value = arg
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(more, stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(actual.value == 10, f'Deferred GROUPS result {actual.value}')
+                            require(fetch(stmt) == 100, 'Unexpected extra GROUPS row')
+                            require(more(stmt) == 100, 'Unexpected extra GROUPS result')
+                            ok(free_st, stmt, 3)
+                            log('PASS window frame batch', route, 10)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
