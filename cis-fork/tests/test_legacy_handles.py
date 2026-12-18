@@ -1782,6 +1782,79 @@ def exercise(lib, driver, version, log):
                                     99 if policy == 'REPLACE' and not rollback else 10)
                             log('PASS conflict policy', context, expected)
 
+                # A batch can finish successfully with two deferred violations.
+                # Repairing only one must not make the next commit succeed.
+                for method in ('end', 'transact', 'auto'):
+                    for action in ('repair', 'rollback', 'savepoint'):
+                        with tempfile.TemporaryDirectory() as folder:
+                            path = Path(folder) / 'deferred.db'
+                            settings = (f'Database={path};JournalMode={journal};FKSupport=1;'
+                                        f'MultiStatements=1;StepAPI={step};')
+                            context = f'{route} {journal} step={step} {method} {action}'
+                            with opened(settings) as writer:
+                                sql(writer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                                sql(writer, 'CREATE TABLE child(ref INTEGER REFERENCES changes(id) '
+                                    'DEFERRABLE INITIALLY DEFERRED)')
+                                with opened(settings) as peer:
+                                    for db in (writer, peer):
+                                        sql(db, 'PRAGMA foreign_keys', 1)
+                                        sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                    ok(attr, writer, 102, None, 0)
+                                    sql(writer, 'INSERT INTO changes VALUES(1)')
+                                    sql(writer, 'SAVEPOINT before_children')
+                                    st = P()
+                                    ok(alloc_st, writer, C.byref(st))
+                                    try:
+                                        query = 'INSERT INTO child VALUES(2); INSERT INTO child VALUES(3)'
+                                        ok(prepare, st, wide(query), -3)
+                                        ok(repeat, st)
+                                        ok(more, st)
+                                        require(more(st) == 100, context + ' batch end')
+                                    finally:
+                                        ok(free_st, st, 1)
+
+                                    def finish():
+                                        if method == 'auto':
+                                            return attr(writer, 102, P(1), 0)
+                                        if method == 'end':
+                                            return end(2, writer, 0)
+                                        return transact(None, writer, 0)
+
+                                    for missing in (2, 1):
+                                        sql(writer, 'SELECT count(*) FROM pragma_foreign_key_check', missing)
+                                        require(finish() == -1, context + ' premature commit')
+                                        state, native, msg = C.create_string_buffer(12), I(), C.create_string_buffer(512)
+                                        ok(record, 2, writer, 1, state, C.byref(native), msg, 256, None)
+                                        actual = state.raw[:10].decode('utf-16le')
+                                        require(actual == 'HY000' and (native.value & 255) == 19,
+                                                f'{context} {actual} native={native.value}')
+                                        mode = C.c_uint32(99)
+                                        ok(get_mode, writer, 102, C.byref(mode), 4, None)
+                                        require(mode.value == 0, context + ' manual mode lost')
+                                        keys(peer, '')
+                                        sql(peer, 'SELECT count(*) FROM child', 0)
+                                        sql(writer, 'SELECT count(*) FROM child', 2)
+                                        if missing == 2:
+                                            sql(writer, 'INSERT INTO changes VALUES(2)')
+                                    if action == 'rollback':
+                                        ok(end, 2, writer, 1)
+                                    else:
+                                        if action == 'repair':
+                                            sql(writer, 'INSERT INTO changes VALUES(3)')
+                                        else:
+                                            sql(writer, 'ROLLBACK TO before_children')
+                                            sql(writer, 'RELEASE before_children')
+                                        require(finish() == 0, context + ' final commit')
+                                    expected = {'repair': '1,2,3', 'rollback': '', 'savepoint': '1'}[action]
+                                    children = 2 if action == 'repair' else 0
+                                    keys(peer, expected)
+                                    sql(peer, 'SELECT count(*) FROM child', children)
+                            with opened(settings) as reopened:
+                                keys(reopened, expected)
+                                sql(reopened, 'SELECT count(*) FROM child', children)
+                                sql(reopened, 'SELECT count(*) FROM pragma_foreign_key_check', 0)
+                            log('PASS deferred keys', context, children)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)

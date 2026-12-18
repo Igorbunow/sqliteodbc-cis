@@ -616,3 +616,12 @@ ABORT, FAIL, IGNORE and REPLACE using retained keys and the original
 row value. A subsequent write must stay private in manual mode even
 after SQLite rolls back the transaction. Commit and rollback are checked
 from another connection and after reopening the file.
+
+Windows x64 alpha.254 with tests a3a3e6c passed all 212 concurrency
+and conflict scenarios. All ten memory deltas were zero.
+
+The deferred key suite creates two missing parents in a prepared batch.
+Commit must fail both before and after repairing the first reference.
+It checks manual mode, diagnostics, isolation and recovery via full
+repair, rollback or rollback to a savepoint. Each reopened database
+must have the expected rows and no foreign key violations.
