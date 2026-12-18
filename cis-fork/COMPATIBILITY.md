@@ -2938,3 +2938,12 @@ Signed and unsigned 64-bit integers now round directly to binary32 for
 SQL_REAL. An intermediate binary64 conversion could move a value onto
 a midpoint and select the wrong neighbor. SQL_FLOAT and SQL_DOUBLE keep
 their binary64 conversion.
+
+### UTF-16 result boundaries (alpha.253)
+
+SQL_C_WCHAR text returned by SQLBindCol and SQLGetData no longer ends
+with half a surrogate pair. SQLGetData advances only by the payload bytes
+copied. A buffer too small for the next pair and terminator returns an
+empty terminated chunk with 01004 and leaves the position unchanged.
+Use at least six bytes for UTF-16 chunks to ensure progress. Indicators
+report the remaining bytes before the call, excluding the terminator.

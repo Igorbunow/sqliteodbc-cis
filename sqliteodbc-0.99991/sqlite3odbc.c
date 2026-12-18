@@ -20667,6 +20667,16 @@ converr:
                 const char *src = *data;
 #ifdef WCHARSUPPORT
                 src = type == SQL_C_WCHAR ? (char *) ucdata : (char *) cdata;
+                /* Reserve the terminator and defer a split UTF-16 pair.
+                 * The continuation offset must advance by the bytes copied. */
+                if (type == SQL_C_WCHAR && sizeof(SQLWCHAR) == 2 &&
+                    len > doz && len - doz < dlen) {
+                    SQLWCHAR last = ucdata[(offs + len - doz) / 2 - 1];
+                    if (last >= 0xd800 && last <= 0xdbff) {
+                        len -= doz;
+                        zlen = len - 1;
+                    }
+                }
 #endif
                 memcpy(val, src + offs, min(len - doz, dlen));
 	    }

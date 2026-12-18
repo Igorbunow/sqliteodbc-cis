@@ -547,6 +547,38 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 0)
                 ok(free_st, st, 2)
             log('PASS mixed warnings', route, 'step' if 'StepAPI=1' in connection else 'static')
+            # Keep each UTF-16 chunk independently decodable.
+            ok(flag, st, 27, 1, 0)
+            pair = chr(0x1f642)
+            query = "SELECT 'A'||char(128578)||'B'"
+            ok(execute, st, wide(query), -3)
+            ok(fetch, st)
+            for capacity, remaining, payload, rc in (
+                    (7, 8, 'A', 1), (4, 6, '', 1), (6, 6, pair, 1), (4, 2, 'B', 0)):
+                buf, length = C.create_string_buffer(12), L()
+                C.memset(buf, 165, 12)
+                result = data(st, 1, -8, buf, capacity, C.byref(length))
+                prefix = (payload + '\0').encode('utf-16le')
+                require(result == rc and length.value == remaining and buf.raw.startswith(prefix)
+                        and buf.raw[capacity:] == b'\xa5'*(12-capacity),
+                        f'UTF16 chunk {capacity} rc={result} length={length.value} {buf.raw.hex()}')
+                if rc:
+                    diagnostic(3, st, '01004')
+            require(data(st, 1, -8, buf, 12, C.byref(length)) == 100, 'UTF16 end')
+            ok(free_st, st, 0)
+            for capacity, payload in ((6, 'A'), (8, 'A'+pair), (10, 'A'+pair+'B')):
+                buf = C.create_string_buffer(12)
+                ok(column, st, 1, -8, buf, capacity, C.byref(length))
+                ok(execute, st, wide(query), -3)
+                result = fetch(st)
+                require(result == int(capacity < 10) and length.value == 8
+                        and buf.raw.startswith((payload+'\0').encode('utf-16le')),
+                        f'UTF16 bound {capacity} rc={result} length={length.value} {buf.raw.hex()}')
+                if result:
+                    diagnostic(3, st, '01004')
+                ok(free_st, st, 0)
+                ok(free_st, st, 2)
+            log('PASS UTF16 chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:

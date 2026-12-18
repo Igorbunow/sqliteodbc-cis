@@ -487,3 +487,10 @@ The mixed warning test combines text truncation (01004), fractional
 truncation (01S07), malformed integers (22018) and missing indicators
 for NULL (22002). It checks record order, row status, byte lengths,
 terminated prefixes and recovery for narrow and wide bindings.
+
+Windows x64 alpha.252 with tests d3a4d68 passed mixed warnings directly
+and through the Driver Manager on both cursors. All ten memory deltas
+were zero.
+
+Alpha.253 checks UTF-16 surrogate pairs in bound and incremental reads,
+odd capacities, retry with a larger buffer, indicators and end of data.
