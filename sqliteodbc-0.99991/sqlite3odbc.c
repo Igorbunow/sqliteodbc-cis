@@ -10586,6 +10586,23 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
     }
 }
 
+/* LIMIT count OFFSET skip and LIMIT skip,count use the same integer
+ * domain. Only infer a whole operand, allowing redundant parentheses. */
+static int
+param_page_marker(ParamToken *t, int i, int n)
+{
+    int start = i, marker;
+    while (i < n && PW(i,"(")) ++i;
+    if (!PW(i,"?")) return 0;
+    marker = i++;
+    while (start < marker) {
+        if (!PW(i,")")) return 0;
+        ++start;
+        ++i;
+    }
+    return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset")) ? marker : 0;
+}
+
 static void
 infer_parameters(STMT *s)
 {
@@ -10600,7 +10617,7 @@ infer_parameters(STMT *s)
     int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
     CISREC *records = NULL, *targets = NULL;
-    int target_count = 0;
+    int target_count = 0, in_limit = 0, page_marker = 0;
 
     if (d->legacy_params || s->nparams <= 0 || s->nparams > (int)array_size(pending) ||
         s->batch_total || s->prepared_batch || !p) return;
@@ -10741,10 +10758,23 @@ infer_parameters(STMT *s)
             param_predicate(t, i+1, n);
         if ((PW(i,"join") && source_count < 2) || (i && PW(i,"select")) || PW(i,"union") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
+        if (!depth && PW(0,"select")) {
+            if (PW(i,"limit")) {
+                in_limit = 1;
+                page_marker = param_page_marker(t, i+1, n);
+            } else if (in_limit && (PW(i,",") || PW(i,"offset"))) {
+                in_limit = 0;
+                page_marker = param_page_marker(t, i+1, n);
+            }
+        }
         if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
         if (PW(i,")") && --depth < 0) goto done;
         if (depth == 1 && PW(i,",")) ++k;
         if (!PW(i,"?")) continue;
+        if (i == page_marker && page_marker) {
+            param_decl(s, records + j++, "BIGINT", SQL_NO_NULLS);
+            continue;
+        }
         if (i >= 2 && PW(i-2,"cast") && PW(i-1,"(") && PW(i+1,"as")) {
             char type[160];
             if (PW(i+3,")")) decl = t[i+2].text;

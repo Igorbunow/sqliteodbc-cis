@@ -2483,6 +2483,7 @@ def exercise(lib, driver, version, log):
         field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
         bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
         integer, price, label = (4, 10, 0, 0), (3, 10, 2, 1), (-9, 40, 0, 1)
+        page = (-5, 19, 0, 0)
         fallback = (-10, 65536, 0, 2)
 
         def check(index, expected):
@@ -2539,7 +2540,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM [order lines] WHERE ? IS NOT [item name] OR price IS NOT ?',
                              (label, price)),
                             ('SELECT * FROM [order lines] WHERE [item name] NOT LIKE ? LIMIT ?',
-                             (label, fallback)),
+                             (label, page)),
                             ('SELECT * FROM [order lines] WHERE (id IN (?) OR ? >= price) ORDER BY id',
                              (integer, price)),
                             ('SELECT * FROM [order lines] WHERE ? = id + 1', (fallback,)),
@@ -2995,6 +2996,49 @@ def exercise(lib, driver, version, log):
                         ok(free_st, stmt, 3)
                         check(1, fallback if legacy else label)
                         log('PASS search execution', route, 53, 54)
+                        page_cases = [
+                            ('SELECT * FROM prices LIMIT ?', (page,)),
+                            ('SELECT * FROM prices LIMIT ? OFFSET ?', (page, page)),
+                            ('SELECT * FROM prices LIMIT ?, ?', (page, page)),
+                            ('SELECT * FROM prices LIMIT 2 OFFSET ((?))', (page,)),
+                            ('SELECT * FROM prices LIMIT (?) /* gap */ , 3', (page,)),
+                            ('SELECT ? LIMIT ? OFFSET ?', (fallback, page, page)),
+                            ('SELECT * FROM prices WHERE cost=? ORDER BY qty LIMIT ? OFFSET ?', (price, page, page)),
+                            (joined + 'WHERE qty=? ORDER BY p.id LIMIT ?,?', (integer, page, page)),
+                            ('SELECT * FROM price_view WHERE id=? LIMIT -1 OFFSET ?', (vl, page)),
+                            ('SELECT * FROM prices LIMIT ?+1 OFFSET ?', (fallback, page)),
+                            ('SELECT * FROM prices LIMIT ? OFFSET (?+1)', (page, fallback)),
+                            ('SELECT * FROM prices LIMIT max(?,?) OFFSET ?', (fallback, fallback, page)),
+                            ('SELECT * FROM prices LIMIT CAST(? AS INTEGER) OFFSET ?', ((4, 10, 0, 2), page)),
+                            ('SELECT qty AS "limit", ? AS "offset" FROM prices ORDER BY qty, ?', (fallback, fallback)),
+                            ("SELECT 'LIMIT ?' FROM prices WHERE id=? /* OFFSET ? */ LIMIT ?", (label, page))]
+                        for idx, (query, types) in enumerate(page_cases):
+                            log('Page case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS page metadata', route, 'Legacy' if legacy else 'Auto', len(page_cases))
+                        for clause, comma in [('LIMIT ? OFFSET ?', False), ('LIMIT ?, ?', True)]:
+                            ok(prepare, stmt, wide('SELECT qty FROM prices ORDER BY qty ' + clause), -3)
+                            limit, offset, size = C.c_int64(), C.c_int64(), L(8)
+                            for number, value in enumerate((offset, limit) if comma else (limit, offset), 1):
+                                check(number, fallback if legacy else page)
+                                ok(bind, stmt, number, 1, -25, -5, 19, 0, C.byref(value), 8, C.byref(size))
+                                check(number, (-5, 19, 0, 2))
+                            for count, skip, want in [(1, 1, [53]), (1, 1 << 32, []), (0, 0, []),
+                                                      (-1, 1, [53, 54]), (1, -1, [19])]:
+                                limit.value, offset.value = count, skip
+                                ok(fn('SQLExecute', P), stmt)
+                                for qty in want:
+                                    ok(fetch, stmt)
+                                    ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                    require(actual.value == qty, f'Page expected {qty}, got {actual.value}')
+                                require(fetch(stmt) == 100, 'Unexpected extra page row')
+                                ok(free_st, stmt, 0)
+                            ok(free_st, stmt, 3)
+                            for number in (1, 2):
+                                check(number, fallback if legacy else page)
+                        log('PASS page execution', route, 2, 5)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

@@ -912,8 +912,8 @@ ParameterMetadata=Auto extends SQLDescribeParam and IPD inference to
 comparisons with the marker on either side, IS and IS NOT, marker-only
 IN lists and BETWEEN bounds, including negated forms. LIKE and NOT LIKE
 require the column on the left. The scanner recognizes grouped conditions,
-aliases and trailing GROUP BY, ORDER BY and LIMIT clauses. A LIMIT marker
-itself keeps the text fallback.
+aliases and trailing GROUP BY, ORDER BY and LIMIT clauses. Before alpha.276 a LIMIT marker
+itself kept the text fallback.
 
 The matcher checks the entire list or range before assigning column
 metadata. Mixed expressions, joins and subqueries retain conservative
@@ -1062,3 +1062,17 @@ column's metadata. LIKE accepts a literal or parameterized ESCAPE clause.
 A separate escape marker keeps the text fallback, as do computed patterns
 and reverse pattern matches. This changes only inference. Legacy mode
 and SQLite matching rules remain unchanged.
+
+Windows x64 alpha.275 passed all 18 search cases directly and through
+the Driver Manager in Auto and Legacy. Escaped LIKE returned 53 and
+the updated pattern returned 54. DSN and full ATTRIBUTES checks passed.
+
+### SELECT pagination parameter metadata — alpha.276
+
+ParameterMetadata=Auto reports SQL_BIGINT (precision 19, scale 0,
+SQL_NO_NULLS) for standalone markers in top-level SELECT LIMIT and
+OFFSET operands, including parenthesized markers and LIMIT skip,count.
+The two syntaxes keep SQLite's original argument order. Each operand
+is inferred independently. Computed operands retain the text fallback
+unless an explicit CAST supplies a type. Binding overrides inference
+until SQL_RESET_PARAMS. Legacy mode and execution are unchanged.
