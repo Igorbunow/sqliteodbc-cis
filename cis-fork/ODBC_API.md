@@ -427,3 +427,9 @@ through the Driver Manager in both modes. All ten memory deltas were zero.
 
 Alpha.251 checks whole floating-point inputs to six text types, narrow
 fields, the unsigned 64-bit boundary and the 38-digit formatting limit.
+
+Windows x64 alpha.251 (d340df2) passed whole text checks directly and
+through the Driver Manager in both modes. All ten memory deltas were zero.
+
+Alpha.252 checks signed and unsigned BIGINT parameters at and around
+two adjacent binary32 midpoints, including negative signed values.

@@ -2931,3 +2931,10 @@ digits through 38 digits when the field fits. This can change the spelling
 of existing values such as FLOAT 2147483520 (formerly 2147483500).
 Narrower fields retain round-trip formatting and return 22001 if it cannot
 fit. SQLite column affinity may still convert the bound text on storage.
+
+### BIGINT parameters bound to SQL_REAL (alpha.252)
+
+Signed and unsigned 64-bit integers now round directly to binary32 for
+SQL_REAL. An intermediate binary64 conversion could move a value onto
+a midpoint and select the wrong neighbor. SQL_FLOAT and SQL_DOUBLE keep
+their binary64 conversion.

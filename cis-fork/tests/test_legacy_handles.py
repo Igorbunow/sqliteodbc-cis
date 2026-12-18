@@ -177,6 +177,25 @@ def exercise(lib, driver, version, log):
             check_text(7, 1.401298464324817e-45, 12, 8, '1e-45')
             log('PASS floating text', route, int(exact))
             ok(prepare, st, wide('SELECT ?'), -3)
+            for code, kind, power in ((-25, C.c_int64, 62), (-27, C.c_uint64, 63)):
+                base, step = 1 << power, 1 << (power-23)
+                for sign in ((1, -1) if code == -25 else (1,)):
+                    for index in (0, 1):
+                        lower = base + index*step
+                        for delta in (-1, 0, 1):
+                            src = kind(sign*(lower + step//2 + delta))
+                            upper = delta > 0 or (delta == 0 and index == 1)
+                            expected = sign*(lower + (step if upper else 0))
+                            ok(bind, st, 1, 1, code, 7, 7, 0, C.byref(src), 8, None)
+                            ok(repeat, st)
+                            ok(fetch, st)
+                            out, size = C.c_double(), L()
+                            ok(data, st, 1, 8, C.byref(out), 8, C.byref(size))
+                            require(out.value == expected and size.value == 8,
+                                    f'REAL {src.value} expected {expected} got {out.value}')
+                            ok(free_st, st, 0)
+            log('PASS BIGINT REAL', route, int(exact))
+            ok(prepare, st, wide('SELECT ?'), -3)
             for number in (1.0000000000000002, 1.2345678901234567, sys.float_info.max, 5e-324):
                 source = C.c_double(number)
                 ok(bind, st, 1, 1, 8, 8, 0, 0, C.byref(source), 8, None)

@@ -8210,7 +8210,10 @@ floating_parameter(STMT *s, BINDPARM *p)
         rc = numeric_result(s, p->s3val, p->s3size, type, out, &length, 1);
     } else {
         double number;
-        if (p->s3type == SQLITE_INTEGER)
+        /* Round BIGINT directly to binary32 before widening for SQLite. */
+        if (p->s3type == SQLITE_INTEGER && type == SQL_C_FLOAT)
+            number = p->s3size == sizeof(int) ? (float)p->s3ival : (float)p->s3lival;
+        else if (p->s3type == SQLITE_INTEGER)
             number = p->s3size == sizeof(int) ? p->s3ival : (double)p->s3lival;
         else if (p->s3type == SQLITE_FLOAT)
             number = p->s3dval;
@@ -8668,7 +8671,8 @@ setupparam(STMT *s, char *sql, int pnum)
         if (p->stype == SQL_REAL || p->stype == SQL_FLOAT || p->stype == SQL_DOUBLE) {
             p->s3type = SQLITE_FLOAT;
             p->s3size = sizeof(double);
-            p->s3dval = (double)*(sqlite_uint64 *)input;
+            p->s3dval = p->stype == SQL_REAL ? (float)*(sqlite_uint64 *)input
+                                            : (double)*(sqlite_uint64 *)input;
             break;
         }
         if (*((sqlite_uint64 *) input) > (sqlite_uint64) 9223372036854775807LL) {
