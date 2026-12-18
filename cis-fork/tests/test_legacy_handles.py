@@ -1579,6 +1579,40 @@ def exercise(lib, driver, version, log):
                 advance(100)
                 run('DELETE FROM stream_log')
             log('PASS interrupted results', route, setting)
+            # Compare immediate reuse with an explicit SQL_CLOSE control.
+            # A manager can retain cursor state after SQLMoreResults fails.
+            for api in (execute, prepare):
+                for explicit_close in (True, False):
+                    run('INSERT INTO stream_log VALUES(1)')
+                    run("SELECT 'abcdef'; INSERT INTO stream_log VALUES(1); "
+                        "INSERT INTO stream_log VALUES(2)")
+                    chunk(1, 'abcdef', True)
+                    advance(-1)
+                    diagnostic(3, st, '23000')
+                    if explicit_close:
+                        ok(free_st, st, 0)
+                    query = wide('SELECT count(*) FROM stream_log')
+                    rc = api(st, query, -3)
+                    context = (route, setting, api.__name__, 'close' if explicit_close else 'immediate')
+                    if rc == -1 and driver and not explicit_close:
+                        record = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+                        state, message = C.create_string_buffer(12), C.create_string_buffer(512)
+                        ok(record, 3, st, 1, state, None, message, 256, None)
+                        actual = state.raw[:10].decode('utf-16le')
+                        log('Reuse after 23000', *context, actual,
+                            message.raw.decode('utf-16le').split(chr(0), 1)[0])
+                        require(actual in ('24000', 'HY010'), f'Unexpected reuse diagnostic {actual}')
+                        ok(free_st, st, 0)
+                        rc = api(st, query, -3)
+                    else:
+                        log('Reuse after 23000', *context, 'rc', rc)
+                    require(rc == 0, f'{context} reuse rc={rc}')
+                    if api is prepare:
+                        ok(repeat, st)
+                    value(1)
+                    advance(100)
+                    run('DELETE FROM stream_log')
+            log('PASS batch reuse', route, setting)
 
         for setting in ('', 'MultiStatements=1;', 'MultiStatements=1;StepAPI=1;'):
             ok(alloc_db, env, C.byref(db))

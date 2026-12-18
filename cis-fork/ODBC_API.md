@@ -547,3 +547,15 @@ a duplicate key stops later writes. After 23000 the direct route checks
 SQL_NO_DATA. The manager route uses SQLFreeStmt(SQL_CLOSE) before reuse.
 On the local unixODBC run immediate SQLExecDirectW without that close
 returned 24000. Windows behavior without a close was not tested.
+
+Windows x64 alpha.254 with tests a71696f passed interrupted results
+directly and through the Driver Manager with StepAPI off and on.
+All ten memory deltas were zero.
+
+The follow-up compares SQLExecDirectW and SQLPrepareW immediately after
+SQLMoreResults reports 23000 and after SQLFreeStmt(SQL_CLOSE). Direct
+reuse must succeed. For immediate manager reuse the test logs the first
+diagnostic and retries after close only for 24000 or HY010. Each case
+requires exactly one stored row. On Debian both immediate calls succeeded
+directly and returned 24000 through unixODBC. Explicit close worked
+on both routes.
