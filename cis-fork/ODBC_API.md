@@ -1148,3 +1148,16 @@ keeps its own sources. A local alias shadows the outer alias even when
 the local column lacks a declared type. Unqualified outer references,
 unsupported derived sources and computed operands retain the fallback.
 Legacy mode and execution are unchanged.
+
+Windows x64 alpha.281 passed all 20 qualified correlation cases directly
+and through the Driver Manager in Auto and Legacy. Repeated execution
+returned keys 301, 302 and then no row. DSN and full ATTRIBUTES passed.
+
+### Unqualified correlated parameters — alpha.282
+
+ParameterMetadata=Auto searches enclosing query scopes for an unqualified
+predicate column only after confirming its absence from the current
+sources. An untyped local match, ambiguity or incomplete metadata stops
+lookup. A possible local output alias also retains the text fallback.
+Derived source lists and WITH clauses remain conservative. Legacy mode
+and query execution are unchanged.

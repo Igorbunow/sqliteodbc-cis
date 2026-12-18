@@ -3277,7 +3277,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM local_ids c WHERE EXISTS '
                              '(SELECT 1 WHERE c.id=?))', (fallback,)),
                             ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices WHERE total=?)',
-                             (fallback,)),
+                             (price,)),
                             ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices WHERE c.id BETWEEN ? AND ? '
                              'AND c.code LIKE ?)', (integer, integer, label)),
                             ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices p WHERE c.id=? AND p.id=?)',
@@ -3333,6 +3333,66 @@ def exercise(lib, driver, version, log):
                         for number in (1, 2):
                             check(number, fallback if legacy else integer)
                         log('PASS correlated execution', route, 301, 302, 'empty')
+                        outer_cases = [
+                            ("SELECT * FROM copies WHERE EXISTS (SELECT qty AS 'total' FROM prices WHERE total=?)",
+                             (fallback,)),
+                            ("SELECT * FROM copies WHERE EXISTS (SELECT qty 'total' FROM prices WHERE total=?)",
+                             (fallback,)),
+                            ("SELECT * FROM copies WHERE EXISTS (SELECT 'literal' FROM prices WHERE total=?)",
+                             (price,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE cost=? '
+                             'AND EXISTS (SELECT 1 FROM pair WHERE total=?))', (price, price)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE total=? AND qty=?)',
+                             (price, integer)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 WHERE ?=code)', (label,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE id=?)', (label,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM local_ids WHERE id=?)', (fallback,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty AS total FROM prices WHERE total=?)', (fallback,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty total FROM prices WHERE total=?)', (fallback,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE EXISTS '
+                             '(SELECT 1 FROM pair WHERE id=? AND total=? AND b=?))', (label, price, (4, 10, 0, 1))),
+                            (joined + 'WHERE EXISTS (SELECT 1 FROM pair WHERE qty=? AND price=?)', (integer, price)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices q JOIN parts p ON p.id=q.qty '
+                             'WHERE total=? AND price=?)', (price, price)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM parts JOIN prices USING(id) WHERE id=?)',
+                             (fallback,)),
+                            ('SELECT * FROM price_view WHERE EXISTS (SELECT 1 FROM pair WHERE qty=? AND cost=?)', (vi, vp)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE total BETWEEN ? AND ? '
+                             'AND code IN (?,?))', (price, price, label, label)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE (code,total)=(?,?))', (label, price)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE total+1=?)', (fallback,)),
+                            ('SELECT id FROM copies WHERE EXISTS (SELECT 1 WHERE id=?) UNION ALL '
+                             'SELECT id FROM prices WHERE EXISTS (SELECT 1 WHERE id=?)', (integer, label)),
+                            ('UPDATE copies SET total=? WHERE EXISTS (SELECT 1 FROM prices WHERE code=?)', (price, label)),
+                            ('DELETE FROM copies WHERE EXISTS (SELECT 1 FROM pair WHERE id=?)', (integer,)),
+                            ('SELECT * FROM (SELECT total FROM copies) x WHERE EXISTS (SELECT 1 WHERE total=?)', (fallback,))]
+                        for idx, (query, types) in enumerate(outer_cases):
+                            log('Outer column case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS outer column metadata', route, 'Legacy' if legacy else 'Auto', len(outer_cases))
+                        query = ('SELECT c.id FROM copies c WHERE EXISTS '
+                                 '(SELECT 1 FROM prices p WHERE p.id=code AND total=? AND qty=?)')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for amount, qty, want in [(51, 53, 301), (62, 54, 302), (51, 54, None)]:
+                            values[0].value, values[1].value = amount, qty
+                            ok(fn('SQLExecute', P), stmt)
+                            if want is not None:
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, 'Wrong unqualified outer key')
+                            require(fetch(stmt) == 100, 'Unexpected unqualified outer row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS outer column execution', route, 301, 302, 'empty')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

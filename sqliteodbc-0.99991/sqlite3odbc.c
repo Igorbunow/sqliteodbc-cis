@@ -10511,8 +10511,10 @@ param_predicate(ParamToken *t, int i, int n)
 
 /* Views have no table_column_metadata. Cache their declared output names
  * and types for this prepare only. Result labels depend on column naming
- * pragmas, and a view need not preserve its base columns' nullability. */
-static void
+ * pragmas, and a view need not preserve its base columns' nullability.
+ * Return 1 for a name match even without a type, 0 for a confirmed
+ * absence and -1 if the source could not be inspected. */
+static int
 param_source_decl(STMT *s, ParamSource *src, const char *column, CISREC *record)
 {
     DBC *d = s->dbc;
@@ -10522,27 +10524,63 @@ param_source_decl(STMT *s, ParamSource *src, const char *column, CISREC *record)
     if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
             column, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK) {
         param_decl(s, record, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
-        return;
+        return 1;
     }
     if (!src->layout) {
         char *sql = src->schema ?
             sqlite3_mprintf("PRAGMA %Q.table_xinfo(%Q)", src->schema, src->table) :
             sqlite3_mprintf("PRAGMA table_xinfo(%Q)", src->table);
         int rc;
-        if (!sql) return;
+        if (!sql) return -1;
         rc = sqlite3_get_table(d->sqlite, sql, &src->layout, &src->rows,
                                &src->fields, NULL);
         sqlite3_free(sql);
-        if (rc != SQLITE_OK) return;
+        if (rc != SQLITE_OK) return -1;
     }
-    if (!src->layout || src->fields < 3) return;
+    if (!src->layout || src->fields < 3 || !src->rows) return -1;
     for (i = 1; i <= src->rows; ++i) {
         char **row = src->layout + i * src->fields;
         if (row[1] && !strcasecmp(row[1], column)) {
             param_decl(s, record, row[2], SQL_NULLABLE_UNKNOWN);
-            return;
+            return 1;
         }
     }
+    return 0;
+}
+
+/* Search one scope at a time. A local name, ambiguity or incomplete
+ * metadata prevents an outer column from supplying a guessed type. */
+static void
+param_outer_column(STMT *s, ParamToken *t, int n, ParamSource *sources,
+                   int count, ParamOuter *ref, CISREC *record)
+{
+    CISREC candidate = {0};
+    int i, matches = 0;
+    for (i = 0; i < count; ++i) {
+        int found = param_source_decl(s, sources + i, ref->column, &candidate);
+        if (found < 0) goto stop;
+        matches += found;
+        if (matches > 1) goto stop;
+    }
+    if (matches) {
+        *record = candidate;
+        goto stop;
+    }
+    /* SQLite permits explicit and implicit output aliases in WHERE.
+     * Conservatively stop if the projection mentions the missing name. */
+    if (PW(0,"select")) {
+        for (i = 1; i < n && !PW(i,"where"); ++i) {
+            if (PW(i,"from") && !PW(i-1,"distinct")) break;
+            if (!strcasecmp(t[i].text, ref->column)) goto stop;
+            /* Single-quoted tokens have no stored spelling. After an
+             * expression or AS they can name an output column. */
+            if (t[i].quoted && !t[i].text[0] && i > 1 && !PW(i-1,",") &&
+                !PW(i-1,"distinct") && !PW(i-1,"all")) goto stop;
+        }
+        return;
+    }
+stop:
+    ref->column[0] = 0;
 }
 
 /* Resolve unqualified predicates only after counting matching names in
@@ -10814,10 +10852,14 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (PW(i,")") && --depth < 0) goto done;
         if (depth == 1 && PW(i,",")) ++k;
         if (!PW(i,"?")) continue;
-        /* An inner marker can only bind to its named owner. Stop at
-         * the nearest matching alias even if the type is unknown. */
-        if (t[i].outer && t[i].outer->owner[0]) {
+        /* A retained marker belongs to an inner query. */
+        if (t[i].outer && t[i].outer->column[0]) {
             ParamOuter *ref = t[i].outer;
+            if (!ref->owner[0]) {
+                param_outer_column(s, t, n, write_side ? &destination : sources,
+                                   write_side ? 1 : source_count, ref, records + j++);
+                continue;
+            }
             if (joined) {
                 source = param_named_source(sources, source_count, ref->owner);
             } else if (!table || strcasecmp(ref->owner, alias ? alias : table)) {
@@ -10825,7 +10867,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             }
             if (source) {
                 param_source_decl(s, source, ref->column, records + j);
-                ref->owner[0] = 0;
+                ref->column[0] = 0;
             }
             ++j;
             continue;
@@ -10857,6 +10899,12 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
+            if (!owner && t[i].outer && PW(0,"select") && param_row_name(t+pos)) {
+                ParamOuter *ref = t[i].outer;
+                memcpy(ref->column, t[pos].text, sizeof(ref->column));
+                param_outer_column(s, t, n, sources, source_count, ref, records + j++);
+                continue;
+            }
             if (joined && !owner) {
                 pending[j] = pos;
                 unqualified = 1;
@@ -10968,7 +11016,7 @@ param_scope(STMT *s, ParamToken *t, int n, CISREC *local, CISREC *records)
 }
 
 /* Visit parenthesized SELECTs inside out, without recursive stack growth.
- * Hide finished bodies, retaining only unresolved qualified markers at
+ * Hide finished bodies, retaining only unresolved markers at
  * their original positions so compound arms see their own references. */
 static int
 param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
@@ -10998,7 +11046,7 @@ param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             resolved = param_scope(s, t + first, i - first, local, records);
             ok |= resolved;
             for (k = first; k < i; ++k) {
-                if (resolved && t[k].outer && t[k].outer->owner[0]) continue;
+                if (resolved && t[k].outer && t[k].outer->column[0]) continue;
                 memset(t + k, 0, sizeof(*t));
             }
         } else if (PW(i,"with")) {
