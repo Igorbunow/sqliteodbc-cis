@@ -460,3 +460,12 @@ infinite SQLite REAL results, and 22018 for malformed narrow and wide
 text including embedded NULs. It verifies SQL_NULL_DATA takes precedence
 over a NaN payload, reuse after errors and unchanged result buffers on
 failed numeric conversions.
+
+Windows x64 alpha.252 with tests d098307 passed special number and
+infinite REAL checks directly and through the Driver Manager. All ten
+memory deltas were zero.
+
+The mixed rowset test binds FLOAT and DOUBLE by row and by column on
+static and stepped cursors. It checks row statuses, fetched counts, NULL
+indicators, valid neighbors, 22018 and 22003, an entire failed rowset,
+and continuation through a short final rowset to end of data.

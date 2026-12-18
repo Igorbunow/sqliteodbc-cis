@@ -427,6 +427,49 @@ def exercise(lib, driver, version, log):
                     diagnostic(3, st, '22003')
                     ok(free_st, st, 0)
             log('PASS infinite REAL', route, 'step' if 'StepAPI=1' in connection else 'static')
+            # Mixed rowsets must preserve valid neighbors and advance past errors.
+            status, count = (U * 4)(), C.c_size_t()
+            ok(flag, st, 27, 4, 0)
+            ok(flag, st, 25, status, 0)
+            ok(flag, st, 26, C.byref(count), 0)
+            for code, kind in ((7, C.c_float), (8, C.c_double)):
+                class Row(C.Structure):
+                    _fields_ = [('value', kind), ('length', L)]
+
+                for stride in (0, C.sizeof(Row)):
+                    rows = (Row * 4)()
+                    values, lengths = (kind * 4)(), (L * 4)()
+                    ok(flag, st, 5, stride, 0)
+                    ok(column, st, 1, code, C.byref(rows) if stride else values, C.sizeof(kind),
+                       C.byref(rows, Row.length.offset) if stride else lengths)
+                    sql = ("WITH t(i,x) AS (VALUES (1,'1.25'),(2,'bad'),(3,NULL),(4,'-2.5'),"
+                           "(5,'1e999'),(6,'3.5'),(7,'-1e999'),(8,'4'),(9,'bad'),(10,'bad'),(11,'bad'),(12,'bad'),(13,'5'),(14,NULL)) "
+                           "SELECT x FROM t ORDER BY i")
+                    ok(execute, st, wide(sql), -3)
+                    for batch, (states, expected, error) in enumerate((
+                            ([0, 5, 0, 0], [1.25, None, None, -2.5], '22018'),
+                            ([5, 0, 5, 0], [None, 3.5, None, 4], '22003'),
+                            ([5, 5, 5, 5], [None]*4, '22018'),
+                            ([0, 0, 3, 3], [5, None], None))):
+                        rc = fetch(st)
+                        context = f'{route} C={code} stride={stride} batch={batch}'
+                        require(rc == (-1 if states == [5]*4 else int(bool(error))) and count.value == len(expected)
+                                and list(status) == states,
+                                f'{context} rc={rc} count={count.value} status={list(status)}')
+                        if error:
+                            diagnostic(3, st, error)
+                        for i, want in enumerate(expected):
+                            if states[i] == 5:
+                                continue
+                            value = rows[i].value if stride else values[i]
+                            length = rows[i].length if stride else lengths[i]
+                            require(length == -1 if want is None else
+                                    length == C.sizeof(kind) and value == want,
+                                    f'{context} slot={i} value={value} length={length}')
+                    require(fetch(st) == 100 and count.value == 0, 'Mixed rowset EOF')
+                    ok(free_st, st, 0)
+                    ok(free_st, st, 2)
+            log('PASS mixed rowsets', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
