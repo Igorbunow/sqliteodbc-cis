@@ -751,3 +751,28 @@ to A with counted input and SQL_NTS. Each open verifies the file marker,
 ReadOnly and the reported output length. Counted inputs exclude a malformed
 suffix. Windows adds Cyrillic filenames when the current ANSI code page
 can round-trip them. Completed strings are never logged.
+
+### Parameter metadata — alpha.257
+
+Windows x64 alpha.256 passed 12 ANSI replay cases on CP1251. Inventory
+confirmed 79 exports, 74 supported IDs out of 78 and 178 information
+types out of 179. SQL_XOPEN_CLI_YEAR returned HYC00 on this manager.
+
+ParameterMetadata=Auto (default) snapshots unbound parameter metadata
+at SQLPrepare for single statements on builds with full column metadata.
+SQLDescribeParam and IPD share the result. Bindings override inference
+until SQL_RESET_PARAMS. Reprepare after schema changes. SQL execution,
+value conversion and SQLite storage are unaffected.
+
+Supported contexts include simple INSERT VALUES with explicit or positional
+columns, UPDATE assignments, single-table WHERE comparisons with the column
+on the left, and CAST(? AS type). Quoted names, schema qualifiers, aliases
+and repeated VALUES groups are supported. Explicit DECIMAL and NUMERIC
+precision up to 38 with a valid scale is retained. Nullability follows the
+declared NOT NULL flag. Casts have unknown nullability.
+
+Unresolved markers, joins, nested SELECTs, batches and complex expressions
+retain text fallback. Inference is bounded to 256 markers, 512 tokens and
+127 bytes per identifier. ParameterMetadata=Legacy disables inference.
+Set Compatibility > Legacy parameter metadata for older clients. A string
+option overrides the saved DSN and the completed string reports the mode.

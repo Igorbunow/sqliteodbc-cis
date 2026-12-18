@@ -1960,6 +1960,98 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def parameter_types():
+        prepare = fn('SQLPrepareW', P, P, I)
+        describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        integer, price, label = (4, 10, 0, 0), (3, 10, 2, 1), (-9, 40, 0, 1)
+        fallback = (-10, 65536, 0, 2)
+
+        def check(index, expected):
+            fields = S(), C.c_size_t(), S(), S()
+            ok(describe, stmt, index, *(C.byref(v) for v in fields))
+            actual = tuple(v.value for v in fields)
+            require(actual == expected, f'Parameter {index}: {actual} expected {expected}')
+            for code, value in zip((2, 1003, 1006, 1008), fields):
+                value.value = 99
+                ok(field, ipd, index, code, C.byref(value), 0, None)
+            actual = tuple(v.value for v in fields)
+            require(actual == expected, f'IPD {index}: {actual} expected {expected}')
+
+        def run(settings, legacy):
+            nonlocal stmt, ipd
+            db, stmt, ipd = P(), P(), P()
+            ok(alloc_db, env, C.byref(db))
+            try:
+                out = C.create_string_buffer(8192)
+                ok(connect, db, None, wide(settings), -3, out, 4096, None, 0)
+                try:
+                    result = out.raw.decode('utf-16le').split('\0', 1)[0]
+                    require('ParameterMetadata=' + ('Legacy' if legacy else 'Auto') + ';' in result,
+                            'Completed parameter metadata mode')
+                    sql(db, 'CREATE TEMP TABLE "order lines"(id INTEGER NOT NULL, '
+                            'price DECIMAL(10,2), "item name" VARCHAR(40))')
+                    ok(alloc_st, db, C.byref(stmt))
+                    try:
+                        ok(get, stmt, 10013, C.byref(ipd), C.sizeof(P), None)
+                        cases = [
+                            ('INSERT INTO "order lines" VALUES(?,?,?)', (integer, price, label)),
+                            ('INSERT INTO [order lines](price,id) VALUES(?,?),(?,?)',
+                             (price, integer, price, integer)),
+                            ('UPDATE temp."order lines" AS x SET price=? WHERE x.id=?', (price, integer)),
+                            ('DELETE FROM "order lines" WHERE id >= ? AND price <> ?', (integer, price)),
+                            ("SELECT '?' FROM [order lines] t WHERE t.[item name] LIKE /* ? */ ?", (label,)),
+                            ('SELECT CAST(? AS INTEGER), CAST(? AS DECIMAL(12,3))',
+                             ((4, 10, 0, 2), (3, 12, 3, 2))),
+                            ('SELECT ?', (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE id + 1 = ?', (fallback,)),
+                            ('SELECT * FROM [order lines] a JOIN [order lines] b ON a.id=b.id WHERE a.id=?',
+                             (fallback,)),
+                            ('SELECT * FROM [order lines] WHERE id=?', (integer,))]
+                        for idx, (query, types) in enumerate(cases):
+                            log('Parameter case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        value, length = I(1), L(4)
+                        ok(bind, stmt, 1, 1, 4, 5, 5, 0, C.byref(value), 4, C.byref(length))
+                        check(1, (5, 5, 0, 2))
+                        ok(free_st, stmt, 3)
+                        check(1, fallback if legacy else integer)
+                        sql(db, 'SELECT count(*) FROM [order lines]', 0)
+                    finally:
+                        ok(free_st, stmt, 1)
+                finally:
+                    ok(disconnect, db)
+            finally:
+                ok(free_db, db)
+
+        stmt = ipd = None
+        for option in ('', 'Legacy', 'Auto'):
+            run(driver + 'Database=:memory:;' + (f'ParameterMetadata={option};' if option else ''),
+                option == 'Legacy')
+        log('PASS parameter metadata', route)
+        if driver and sys.platform == 'win32':
+            import winreg
+            import tempfile
+            import sqlite3
+            from test_windows_odbc import ODBC_INI, user_dsn
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)') as key:
+                dll = winreg.QueryValueEx(key, 'Driver')[0]
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / 'metadata.db'
+                sqlite3.connect(path).close()
+                with user_dsn(winreg, path, dll, 0, 0, 0) as name:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + name,
+                                        0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+                        winreg.SetValueEx(key, 'ParameterMetadata', 0, winreg.REG_SZ, 'Legacy')
+                    run(f'DSN={name};', True)
+                    run(f'DSN={name};ParameterMetadata=Auto;', False)
+            log('PASS parameter metadata DSN')
+
     def ansi_replay():
         import sqlite3
         import tempfile
@@ -3434,6 +3526,7 @@ def exercise(lib, driver, version, log):
             dynamic_headers()
             batches()
             batch_visibility()
+            parameter_types()
             quoted_connections()
             if driver:
                 ansi_replay()

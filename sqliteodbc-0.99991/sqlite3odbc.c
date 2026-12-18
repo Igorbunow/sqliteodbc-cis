@@ -4755,6 +4755,12 @@ getbool(char *string)
     return 0;
 }
 static int
+legacy_metadata(const char *value)
+{
+    return !strcasecmp(value, "Legacy");
+}
+
+static int
 multi_enabled(const char *value)
 {
     return !strcmp(value, "1") || !strcasecmp(value, "yes") || !strcasecmp(value, "true");
@@ -9774,6 +9780,203 @@ parameter_metadata(CISREC *r, const BINDPARM *p)
     r->bytes = r->size > limit / unit ? SQL_NO_TOTAL : (SQLLEN)(r->size * unit);
 }
 
+#ifdef FULL_METADATA
+static int fk_word_byte(unsigned char);
+
+/* Only infer a marker whose immediate SQL context is unambiguous. Never
+ * step the user's statement. Unknown expressions retain the text fallback. */
+typedef struct {
+    char text[128];
+    int quoted;
+} ParamToken;
+
+static int
+param_word(ParamToken *t, const char *word)
+{
+    return !t->quoted && !strcasecmp(t->text, word);
+}
+
+static void
+param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
+{
+    BINDPARM b;
+    int size, scale, type;
+    const char *args;
+    if (!decl || !*decl) return;
+    memset(&b, 0, sizeof(b));
+    type = mapsqltype(decl, NULL, *s->ov3, s->nowchar[0] || s->nowchar[1], s->dobigint);
+    getmd(decl, type, &size, &scale);
+    if (!strncasecmp(decl, "decimal", 7) || !strncasecmp(decl, "numeric", 7)) {
+        args = decl + 7;
+        while (ISSPACE(*args)) ++args;
+        scale = 0;
+        if (*args != '(' || sscanf(args, "( %d , %d", &size, &scale) < 1 ||
+            size < 1 || size > 38 || scale < 0 || scale > size) return;
+        type = !strncasecmp(decl, "decimal", 7) ? SQL_DECIMAL : SQL_NUMERIC;
+        b.scale = scale;
+    } else if (type == SQL_TYPE_TIMESTAMP || type == SQL_TYPE_TIME) {
+        b.scale = scale;
+    } else if (type == SQL_BIGINT) size = 19;
+    else if (type == SQL_SMALLINT) size = 5;
+    else if (type == SQL_TINYINT) size = 3;
+    if (size <= 0) return;
+    b.stype = type;
+    b.coldef = size;
+    parameter_metadata(record, &b);
+    record->nullable = nullable;
+}
+
+static void
+infer_parameters(STMT *s)
+{
+    DBC *d = s->dbc;
+    ParamToken *t;
+    char *p = (char *)s->query;
+    const char *schema = NULL, *table = NULL, *alias = NULL;
+    int op, where = 0;
+    int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
+    sqlite3_stmt *layout = NULL;
+    CISREC *records = NULL;
+
+    if (d->legacy_params || s->nparams <= 0 || s->nparams > 256 ||
+        s->batch_total || s->prepared_batch || !p) return;
+    int capacity = (int)min(strlen(p), 512) + 8;
+    t = xmalloc(capacity * sizeof(*t));
+    if (!t) return;
+    memset(t, 0, capacity * sizeof(*t));
+    while (*(p = sql_skip_trivia(p))) {
+        char *end = sql_token_end(p), *a = p;
+        if (n == capacity - 8) goto done;
+        if (end != p) {
+            char quote = *p;
+            t[n].quoted = 1;
+            p = end;
+            if (quote == '\'') { ++n; continue; }
+            if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) goto done;
+            ++a;
+            --end;
+        } else {
+            if (*p == '?' && p[1] >= '0' && p[1] <= '9') goto done;
+            if (*p == '?') ++markers;
+            if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
+            else ++p;
+            end = p;
+        }
+        if (end - a >= (int)sizeof(t[n].text)) goto done;
+        for (j = 0; a < end; ++a) {
+            if (t[n].quoted && a + 1 < end && *a == a[1] && (*a == '"' || *a == 96)) ++a;
+            t[n].text[j++] = *a;
+        }
+        ++n;
+    }
+#define PW(i,w) param_word(t + (i), w)
+    if (markers != s->nparams) goto done;
+    insert = PW(0,"insert") || PW(0,"replace");
+    if (insert || PW(0,"delete") || PW(0,"update")) {
+        i = 1;
+        if (PW(i,"or")) i += 2;
+        if (insert && PW(i,"into")) ++i;
+        if (PW(0,"delete") && PW(i,"from")) ++i;
+    } else if (PW(0,"select")) {
+        for (i = 1; i < n && !PW(i,"from"); ++i)
+            if (PW(i,"select")) goto done;
+        ++i;
+    } else goto done;
+    if (i < n) {
+        if (PW(i,"(")) goto done;
+        if (PW(i+1,".")) { schema = t[i].text; i += 2; }
+        table = t[i++].text;
+        if (PW(i,"as")) { alias = t[i+1].text; i += 2; }
+        else if (!PW(i,"where") && !PW(i,"set") && !PW(i,"values") &&
+                 !PW(i,"(") && !PW(i,",") && !PW(i,"join") && i < n)
+            alias = t[i++].text;
+        if (PW(i,",") || PW(i,"join")) goto done;
+        if (insert) {
+            if (PW(i,"(")) {
+                start = ++i;
+                while (i < n && !PW(i,")")) {
+                    ++cols;
+                    if (!PW(i+1,",")) { ++i; break; }
+                    i += 2;
+                }
+                if (!PW(i,")")) goto done;
+                ++i;
+            }
+            if (!PW(i,"values")) goto done;
+            if (!cols) {
+                char *sql = schema ? sqlite3_mprintf("SELECT * FROM \"%w\".\"%w\" LIMIT 0", schema, table)
+                                   : sqlite3_mprintf("SELECT * FROM \"%w\" LIMIT 0", table);
+                if (!sql) goto done;
+                k = sqlite3_prepare_v2(d->sqlite, sql, -1, &layout, NULL);
+                sqlite3_free(sql);
+                if (k != SQLITE_OK || !layout) goto done;
+            }
+        }
+    }
+    records = xmalloc(markers * sizeof(*records));
+    if (!records) goto done;
+    memset(records, 0, markers * sizeof(*records));
+    for (i = j = k = 0; i < n; ++i) {
+        const char *column = NULL, *decl = NULL;
+        int nn = 0;
+        if (!depth && (PW(i,"where") || PW(i,"set"))) where = 1;
+        if (PW(i,"join") || (i && PW(i,"select")) || PW(i,"union") ||
+            PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
+        if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
+        if (PW(i,")") && --depth < 0) goto done;
+        if (depth == 1 && PW(i,",")) ++k;
+        if (!PW(i,"?")) continue;
+        op = i-1;
+        if (op > 0 && PW(op,"=") && (PW(op-1,"!") || PW(op-1,"<") ||
+            PW(op-1,">") || PW(op-1,"="))) --op;
+        if (op > 0 && PW(op,">") && PW(op-1,"<")) --op;
+        if (i >= 2 && PW(i-2,"cast") && PW(i-1,"(") && PW(i+1,"as")) {
+            char type[160];
+            if (PW(i+3,")")) decl = t[i+2].text;
+            else if (PW(i+3,"(") && PW(i+5,")") && PW(i+6,")")) {
+                snprintf(type, sizeof(type), "%.127s(%.9s)", t[i+2].text, t[i+4].text);
+                decl = type;
+            } else if (PW(i+3,"(") && PW(i+5,",") && PW(i+7,")") && i+8 < n && PW(i+8,")")) {
+                snprintf(type, sizeof(type), "%.127s(%.9s,%.9s)", t[i+2].text, t[i+4].text, t[i+6].text);
+                decl = type;
+            }
+            param_decl(s, records + j++, decl, SQL_NULLABLE_UNKNOWN);
+            continue;
+        }
+        if (insert && table && depth == 1 && i && (PW(i-1,"(") || PW(i-1,",")) &&
+            (PW(i+1,",") || PW(i+1,")"))) {
+            if (k < cols) column = t[start+2*k].text;
+            else if (layout && k < sqlite3_column_count(layout)) column = sqlite3_column_name(layout, k);
+        } else if (!insert && where && table && op >= 2 &&
+                   (PW(op,"=") || PW(op,"<") || PW(op,">") || PW(op,"!") || PW(op,"like")) &&
+                   (i+1 == n || PW(i+1,",") || PW(i+1,";") || PW(i+1,")") ||
+                    PW(i+1,"and") || PW(i+1,"or") || PW(i+1,"where") || PW(i+1,"order"))) {
+            int a = op-1;
+            column = t[a].text;
+            if (a >= 2 && PW(a-1,".")) {
+                if (strcasecmp(t[a-2].text, alias ? alias : table)) column = NULL;
+                a -= 2;
+            }
+            if (!a || !(PW(a-1,"where") || PW(a-1,"set") || PW(a-1,"and") ||
+                        PW(a-1,"or") || PW(a-1,",") || PW(a-1,"("))) column = NULL;
+        }
+        if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
+                &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
+            param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
+        ++j;
+    }
+    if (depth || j != markers) goto done;
+    s->inferred = records;
+    records = NULL;
+done:
+    if (layout) sqlite3_finalize(layout);
+    if (records) xfree(records);
+    xfree(t);
+#undef PW
+}
+#endif
+
+
 static CISREC
 desc_read(CISDESC *d, int i)
 {
@@ -9839,6 +10042,8 @@ desc_read(CISDESC *d, int i)
             r.octets = p->lenp0;
         }
     } else if (d->kind == 3) {
+        if (s->inferred && i >= 0 && i < s->nparams && s->inferred[i].type)
+            return s->inferred[i];
         /* SQLite exposes no declared type for an unbound marker. Keep
          * the historical SQLDescribeParam text fallback in the IPD. */
 #ifdef SQL_LONGVARCHAR
@@ -18614,6 +18819,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[1040];
     char seconds[32];
     char exactdec[32] = "";
+    char metadata_mode[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
     char loadext[SQL_MAX_MESSAGE_LENGTH], attas[SQL_MAX_MESSAGE_LENGTH];
@@ -18680,6 +18886,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
+    getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
     getdsnattr(buf, "syncpragma", spflag, sizeof (spflag));
@@ -18733,6 +18940,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "database", "", dbname, sizeof(dbname), ODBC_INI);
 #endif
     SQLGetPrivateProfileString(buf, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
 			       sflag, sizeof (sflag), ODBC_INI);
@@ -18808,6 +19016,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #endif
     SetTraceFile(d, tracef);
     d->exact_binary_decimal = multi_enabled(exactdec);
+    d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
     d->shortnames = getbool(snflag);
@@ -19018,6 +19227,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
     char seconds[32];
     char exactdec[32] = "";
+    char metadata_mode[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
     char tracef[SQL_MAX_MESSAGE_LENGTH], loadext[SQL_MAX_MESSAGE_LENGTH];
@@ -19106,14 +19316,18 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
+    getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !exactdec[0])
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
+    if (dsn[0] && !metadata_mode[0])
+        SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
 #endif
     d->exact_binary_decimal = multi_enabled(exactdec);
+    d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !sflag[0]) {
@@ -19273,6 +19487,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"StepAPI", sflag},
             {"MultiStatements", d->multi_sql ? "1" : "0"},
             {"ExactBinaryDecimal", d->exact_binary_decimal ? "1" : "0"},
+            {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
             {"SyncPragma", spflag},
@@ -19361,6 +19576,7 @@ freestmt(SQLHSTMT stmt)
     s3stmt_drop(s);
     freeresult(s, 1);
     release_batch_inputs(s);
+    freep(&s->inferred);
     freep(&s->query);
     if (s->batch != s->prepared_batch) freep(&s->batch);
     freep(&s->prepared_batch);
@@ -24540,6 +24756,7 @@ clear_preparation(STMT *s)
     s3stmt_end(s);
     s3stmt_drop(s);
     freeresult(s, -1);
+    freep(&s->inferred);
     freep(&s->query);
     s->prepared_function = SQL_DIAG_UNKNOWN_STATEMENT;
     s->batch_pending_count = 0;
@@ -25544,6 +25761,9 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
     xfree(storage);
 single:
     rc = drvprepare(s, query, length, direct);
+#ifdef FULL_METADATA
+    if (!direct && SQL_SUCCEEDED(rc)) infer_parameters(s);
+#endif
     if (direct && rc == SQL_SUCCESS) rc = drvexecute(s, 1);
     return rc;
 }
@@ -25993,7 +26213,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_DSN_DATABASE       27
 #define KEY_MULTI_SQL          28
 #define KEY_EXACT_DECIMAL      29
-#define NUMOFKEYS              30
+#define KEY_PARAM_METADATA     30
+#define NUMOFKEYS              31
 
 typedef struct {
     BOOL supplied;
@@ -26026,6 +26247,7 @@ static struct {
     { "Driver", KEY_DRIVER },
     { "StepAPI", KEY_STEPAPI },
     { "ExactBinaryDecimal", KEY_EXACT_DECIMAL },
+    { "ParameterMetadata", KEY_PARAM_METADATA },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
     { "NoTXN", KEY_NOTXN },
@@ -26288,6 +26510,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_EXACT_DECIMAL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ExactBinaryDecimal",
                              multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
+                             legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
     if ((parent || setupdlg->attr[KEY_MULTI_SQL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "MultiStatements",
                              multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0")) return FALSE;
@@ -26441,6 +26666,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_EXACT_DECIMAL].supplied)
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", setupdlg->attr[KEY_EXACT_DECIMAL].attr,
                                    sizeof(setupdlg->attr[KEY_EXACT_DECIMAL].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
+        SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
+                                   sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_MULTI_SQL].supplied)
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", setupdlg->attr[KEY_MULTI_SQL].attr,
                                    sizeof(setupdlg->attr[KEY_MULTI_SQL].attr), ODBC_INI);
@@ -26966,6 +27194,7 @@ static const struct {
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
+    { IDC_PARAM_METADATA, PAGE_COMPAT, "Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
     { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },
@@ -27141,6 +27370,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
+        CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -27292,6 +27522,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -27447,6 +27678,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
+        CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
 		       getbool(setupdlg->attr[KEY_STEPAPI].attr) ?
@@ -27539,6 +27771,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_STEPAPI) == BST_CHECKED) ?
@@ -27737,6 +27970,7 @@ retry:
             {"StepAPI", setupdlg->attr[KEY_STEPAPI].attr},
             {"MultiStatements", multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0"},
             {"ExactBinaryDecimal", multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0"},
+            {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
             {"SyncPragma", setupdlg->attr[KEY_SYNCP].attr},
@@ -27788,6 +28022,7 @@ retry:
         }
     }
     d->exact_binary_decimal = multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr);
+    d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
     d->shortnames = getbool(setupdlg->attr[KEY_SHORTNAM].attr);

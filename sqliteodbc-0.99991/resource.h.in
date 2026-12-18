@@ -46,6 +46,7 @@
 #define IDC_ADVISORY_RO                  456
 #define IDC_DSN_DATABASE                 457
 #define IDC_MULTI_SQL                    458
+#define IDC_PARAM_METADATA               460
 #define IDC_EXACT_DECIMAL                459
 #define IDC_EXT_NOTE                     442
 #define IDC_TRACETEXT                    443

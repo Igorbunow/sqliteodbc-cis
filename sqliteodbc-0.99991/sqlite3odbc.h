@@ -125,6 +125,7 @@ typedef struct dbc {
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
+    int legacy_params; /**< Disable automatic parameter type inference */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
@@ -339,6 +340,7 @@ typedef struct stmt {
     int nbindcols;		/**< Number of entries in bindcols */
     int nbindparms;		/**< Number bound parameters */
     BINDPARM *bindparms;	/**< Array of bound parameters */
+    CISREC *inferred; /**< Unbound IPD defaults for this preparation */
     int nparams;		/**< Number of parameters in query */
     int auto_ipd;               /**< Populate unbound IPD records on next prepare */
     int prepared_ipd_count;     /**< Automatic records from the last successful prepare */
