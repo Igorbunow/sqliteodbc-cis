@@ -1960,6 +1960,68 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def ansi_replay():
+        import sqlite3
+        import tempfile
+
+        ansi = fn('SQLDriverConnectA', P, P, P, S, P, S, P, U)
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        encoding = 'mbcs' if sys.platform == 'win32' else 'utf-8'
+        handle = P()
+
+        def open_checked(text, api, counted, marker):
+            narrow = api == 'A'
+            codec = encoding if narrow else 'utf-16le'
+            unit = 1 if narrow else 2
+            raw = text.encode(codec)
+            require(raw.decode(codec) == text, 'Path cannot round-trip through the active code page')
+            # A counted call must stop before the malformed suffix.
+            buf = C.create_string_buffer(raw + ('Database={' if counted else '').encode(codec)
+                                         + bytes(unit))
+            out, length = C.create_string_buffer(4096 * unit), S()
+            size = len(raw) // unit if counted else -3
+            ok(ansi if narrow else connect, handle, None, buf, size, out, 4096, C.byref(length), 0)
+            try:
+                sql(handle, 'SELECT id FROM target', marker)
+                mode = C.create_string_buffer(8)
+                ok(info, handle, 25, mode, 8, None)
+                require(mode.raw[:2] == b'Y\0', 'ANSI replay lost ReadOnly')
+                result = out.raw.decode(codec).split('\0', 1)[0]
+                require(len(result.encode(codec)) == length.value * unit,
+                        f'{api} output length {length.value} for marker {marker}')
+                return result
+            finally:
+                ok(disconnect, handle)
+
+        with tempfile.TemporaryDirectory() as folder:
+            names = ['test};ReadOnly=0;A.db']
+            sample = 'База};ReadOnly=0;Б.db'
+            if sys.platform == 'win32':
+                log('ANSI code page', C.windll.kernel32.GetACP())
+                if sample.encode(encoding, 'replace').decode(encoding) == sample:
+                    names.append(sample)
+            ok(alloc_db, env, C.byref(handle))
+            try:
+                for marker, name in enumerate(names, 1):
+                    path = Path(folder) / name
+                    fixture = sqlite3.connect(path)
+                    try:
+                        fixture.execute('CREATE TABLE target(id INTEGER PRIMARY KEY)')
+                        fixture.execute('INSERT INTO target VALUES (?)', (marker,))
+                        fixture.commit()
+                    finally:
+                        fixture.close()
+                    value = '{' + str(path).replace('}', '}}') + '}'
+                    settings = driver + 'NoCreat={1};Database=' + value + ';ReadOnly={1};'
+                    for counted in (False, True):
+                        for first, second in ('AA', 'AW', 'WA'):
+                            log('ANSI replay', marker, first, second, counted)
+                            saved = open_checked(settings, first, counted, marker)
+                            open_checked(saved, second, not counted, marker)
+                log('PASS ANSI replay manager', len(names) * 6)
+            finally:
+                ok(free_db, handle)
+
     def quoted_connections():
         import sqlite3
         import tempfile
@@ -3373,6 +3435,8 @@ def exercise(lib, driver, version, log):
             batches()
             batch_visibility()
             quoted_connections()
+            if driver:
+                ansi_replay()
             redirected_files()
             redirected_files("Unicode", ("東", "西"))
             # Same high surrogate, different low surrogates.

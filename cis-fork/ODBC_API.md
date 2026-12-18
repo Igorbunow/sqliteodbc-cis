@@ -744,3 +744,10 @@ writes. The follow-up captures the completed string for each replay,
 restores the original DSN path and clears both stored policies. Reopening
 that second string must preserve the effective path and explicit ReadOnly
 value it returned. Protected replays must still reject inserts with 25006.
+
+Windows x64 acceptance 2bb337d confirmed both direct and all ten registered
+second-string replays. The manager follow-up covers A to A, A to W and W
+to A with counted input and SQL_NTS. Each open verifies the file marker,
+ReadOnly and the reported output length. Counted inputs exclude a malformed
+suffix. Windows adds Cyrillic filenames when the current ANSI code page
+can round-trip them. Completed strings are never logged.
