@@ -2573,6 +2573,60 @@ def exercise(lib, driver, version, log):
                         ok(free_st, stmt, 3)
                         check(1, fallback if legacy else integer)
                         sql(db, 'SELECT count(*) FROM [order lines]', 0)
+                        sql(db, 'CREATE TEMP TABLE parts('
+                                'v TEXT GENERATED ALWAYS AS (id + 1) VIRTUAL, '
+                                'id INTEGER NOT NULL, '
+                                's INTEGER AS (id * 2) STORED, '
+                                'price DECIMAL(10,2), "item name" VARCHAR(40))')
+                        sql(db, 'CREATE TABLE IF NOT EXISTS main.parts(price DECIMAL(10,2), '
+                                'g TEXT AS (price), id INTEGER NOT NULL)')
+                        sql(db, "ATTACH ':memory:' AS [other db]")
+                        sql(db, 'CREATE TABLE [other db].[p q]("item name" VARCHAR(40), '
+                                'g INTEGER AS (length("item name")), id INTEGER NOT NULL)')
+                        layout_cases = [
+                            ('INSERT INTO parts VALUES(?,?,?)', (integer, price, label)),
+                            ('REPLACE INTO temp.parts VALUES(?,?,?),(?,?,?)', (integer, price, label) * 2),
+                            ('INSERT OR IGNORE INTO parts VALUES(1,?,?),(?,2,?)',
+                             (price, label, integer, label)),
+                            ('INSERT INTO temp.parts([item name],price,id) VALUES(?,?,?)',
+                             (label, price, integer)),
+                            ('INSERT INTO main.parts VALUES(?,?)', (price, integer)),
+                            ('INSERT INTO [other db].[p q] VALUES(?,?)', (label, integer)),
+                            ('INSERT INTO parts VALUES(?,coalesce(?,0),?)', (integer, fallback, label)),
+                            ('INSERT INTO parts VALUES(?,?,?) RETURNING s', (integer, price, label)),
+                            ('INSERT INTO parts VALUES(?,?,?) RETURNING coalesce(?,s)',
+                             (integer, price, label, fallback)),
+                            ('UPDATE parts SET price=? WHERE id=? RETURNING ?',
+                             (price, integer, fallback)),
+                            ('DELETE FROM parts WHERE id IN (?,?) RETURNING v', (integer, integer))]
+                        for idx, (query, types) in enumerate(layout_cases):
+                            log('Layout case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        sql(db, 'SELECT count(*) FROM temp.parts', 0)
+                        sql(db, 'SELECT count(*) FROM main.parts', 0)
+                        sql(db, 'SELECT count(*) FROM [other db].[p q]', 0)
+                        log('PASS layout metadata', route, 'Legacy' if legacy else 'Auto', len(layout_cases))
+                        # Execute once after the metadata-only checks. The first
+                        # writable position must be id despite the leading v.
+                        query = "INSERT INTO parts VALUES(?,12.50,'probe') RETURNING s"
+                        ok(prepare, stmt, wide(query), -3)
+                        check(1, fallback if legacy else integer)
+                        value, length = I(17), L(4)
+                        ok(bind, stmt, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length))
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(fetch, stmt)
+                        actual = I()
+                        ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                        require(actual.value == 34, f'Generated RETURNING value {actual.value}')
+                        require(fetch(stmt) == 100, 'Unexpected second RETURNING row')
+                        ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        sql(db, "SELECT count(*) FROM temp.parts WHERE id=17 AND v='18' AND s=34 "
+                                "AND price=12.5 AND [item name]='probe'", 1)
+                        sql(db, 'SELECT count(*) FROM main.parts', 0)
+                        log('PASS generated insert', route, actual.value)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

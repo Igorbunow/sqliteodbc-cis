@@ -919,3 +919,20 @@ The matcher checks the entire list or range before assigning column
 metadata. Mixed expressions, joins and subqueries retain conservative
 fallbacks. The 512-token limit, explicit binding precedence and Legacy
 mode are unchanged. The driver does not execute the query to infer types.
+
+Windows x64 alpha.266 passed all 32 parameter metadata queries directly
+and through the manager, including Auto, Legacy and DSN overrides.
+The full ATTRIBUTES run passed.
+
+### Generated columns and RETURNING — alpha.267
+
+For positional INSERT and REPLACE, ParameterMetadata=Auto reads
+PRAGMA table_info once during inference. Parameter positions skip
+VIRTUAL and STORED generated columns and follow the writable column
+order across repeated VALUES groups. An explicit column list still
+determines its own order. The driver reads schema metadata without
+executing the prepared DML.
+
+A top-level RETURNING clause now preserves inferred types for earlier
+assignments, VALUES and predicates. Markers inside RETURNING retain the
+text fallback. ParameterMetadata=Legacy remains unchanged.

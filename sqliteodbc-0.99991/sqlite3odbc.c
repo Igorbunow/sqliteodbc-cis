@@ -10243,7 +10243,7 @@ param_boundary(ParamToken *t, int i, int n)
 {
     return i == n || PW(i,",") || PW(i,";") || PW(i,")") ||
            PW(i,"and") || PW(i,"or") || PW(i,"where") ||
-           PW(i,"order") || PW(i,"group") || PW(i,"limit");
+           PW(i,"order") || PW(i,"group") || PW(i,"limit") || PW(i,"returning");
 }
 
 static void
@@ -10318,7 +10318,8 @@ infer_parameters(STMT *s)
     int where = 0, assignments = 0;
     int n = 0, i, j, k, depth = 0, markers = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
-    CISREC *records = NULL;
+    CISREC *records = NULL, *targets = NULL;
+    int target_count = 0;
 
     if (d->legacy_params || s->nparams <= 0 || s->nparams > 256 ||
         s->batch_total || s->prepared_batch || !p) return;
@@ -10385,12 +10386,27 @@ infer_parameters(STMT *s)
             }
             if (!PW(i,"values")) goto done;
             if (!cols) {
-                char *sql = schema ? sqlite3_mprintf("SELECT * FROM \"%w\".\"%w\" LIMIT 0", schema, table)
-                                   : sqlite3_mprintf("SELECT * FROM \"%w\" LIMIT 0", table);
+                /* VALUES follows writable column order. SELECT * also
+                 * includes VIRTUAL and STORED generated columns. */
+                char *sql = schema ? sqlite3_mprintf("PRAGMA %Q.table_info(%Q)", schema, table)
+                                   : sqlite3_mprintf("PRAGMA table_info(%Q)", table);
                 if (!sql) goto done;
                 k = sqlite3_prepare_v2(d->sqlite, sql, -1, &layout, NULL);
                 sqlite3_free(sql);
                 if (k != SQLITE_OK || !layout) goto done;
+                /* At least one expression token and one separator per
+                 * position. Cache once for all rows of this statement. */
+                targets = xmalloc((n / 2) * sizeof(*targets));
+                if (!targets) goto done;
+                memset(targets, 0, (n / 2) * sizeof(*targets));
+                while ((k = sqlite3_step(layout)) == SQLITE_ROW) {
+                    const char *decl = (const char *)sqlite3_column_text(layout, 2);
+                    int nn = sqlite3_column_int(layout, 3);
+                    if (target_count >= n / 2) goto done;
+                    param_decl(s, targets + target_count++, decl,
+                               nn ? SQL_NO_NULLS : SQL_NULLABLE);
+                }
+                if (k != SQLITE_DONE || !target_count) goto done;
             }
         }
     }
@@ -10400,6 +10416,12 @@ infer_parameters(STMT *s)
     for (i = j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
         int nn = 0;
+        /* Output expressions are not assignments or predicates. Keep
+         * their markers at the text fallback without losing prior types. */
+        if (!depth && !PW(0,"select") && PW(i,"returning")) {
+            j = markers;
+            break;
+        }
         if (!depth && (PW(i,"where") || PW(i,"set"))) {
             where = 1;
             assignments = PW(i,"set");
@@ -10430,7 +10452,7 @@ infer_parameters(STMT *s)
         if (insert && table && depth == 1 && i && (PW(i-1,"(") || PW(i-1,",")) &&
             (PW(i+1,",") || PW(i+1,")"))) {
             if (k < cols) column = t[start+2*k].text;
-            else if (layout && k < sqlite3_column_count(layout)) column = sqlite3_column_name(layout, k);
+            else if (k < target_count) records[j] = targets[k];
         } else if (!insert) {
             column = t[i].column;
         }
@@ -10444,6 +10466,7 @@ infer_parameters(STMT *s)
     records = NULL;
 done:
     if (layout) sqlite3_finalize(layout);
+    if (targets) xfree(targets);
     if (records) xfree(records);
     xfree(t);
 #undef PW
