@@ -469,3 +469,12 @@ The mixed rowset test binds FLOAT and DOUBLE by row and by column on
 static and stepped cursors. It checks row statuses, fetched counts, NULL
 indicators, valid neighbors, 22018 and 22003, an entire failed rowset,
 and continuation through a short final rowset to end of data.
+
+Windows x64 alpha.252 with tests 3032932 passed mixed rowsets on both
+cursor paths directly and through the Driver Manager. All ten memory
+deltas were zero.
+
+The row diagnostics suite checks three records on partial success and
+four on failure, including SQLSTATE, row and column, forward and reverse
+retrieval, end of records and clearing on successful fetch. It compares
+ANSI and Unicode SQLSTATE through the Driver Manager.

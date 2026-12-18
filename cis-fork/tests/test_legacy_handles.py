@@ -470,6 +470,51 @@ def exercise(lib, driver, version, log):
                     ok(free_st, st, 0)
                     ok(free_st, st, 2)
             log('PASS mixed rowsets', route, 'step' if 'StepAPI=1' in connection else 'static')
+            # Read every record in both directions without consuming it.
+            field = fn('SQLGetDiagFieldW', S, P, S, S, P, S, P)
+            record = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+            ansi = fn('SQLGetDiagRec', S, P, S, P, P, P, S, P) if driver else None
+
+            def verify_records(expected):
+                total = I(-1)
+                ok(field, 3, st, 0, 2, C.byref(total), 0, None)
+                require(total.value == len(expected), f'{route} records={total.value} expected {expected}')
+                state, msg = C.create_string_buffer(12), C.create_string_buffer(512)
+                for order in (range(1, len(expected)+1), range(len(expected), 0, -1)):
+                    for index in order:
+                        row, col = L(-1), I(-1)
+                        ok(record, 3, st, index, state, None, msg, 256, None)
+                        ok(field, 3, st, index, -1248, C.byref(row), 0, None)
+                        ok(field, 3, st, index, -1247, C.byref(col), 0, None)
+                        actual = (state.raw[:10].decode('utf-16le'), row.value, col.value)
+                        if ansi:
+                            ok(ansi, 3, st, index, state, None, msg, 256, None)
+                            require(state.value.decode('ascii') == actual[0], 'ANSI and Unicode SQLSTATE differ')
+                        require(actual == expected[index-1],
+                                f'{route} record {index} got {actual} expected {expected[index-1]}')
+                require(record(3, st, len(expected)+1, state, None, msg, 256, None) == 100,
+                        'Unexpected extra fetch diagnostic')
+
+            ok(flag, st, 5, 0, 0)
+            left, right = (C.c_float * 4)(), (C.c_double * 4)()
+            lens1, lens2 = (L * 4)(), (L * 4)()
+            ok(column, st, 1, 7, left, 4, lens1)
+            ok(column, st, 2, 8, right, 8, lens2)
+            query = ("WITH t(i,x,y) AS (VALUES (1,'1','bad'),(2,'1e99','2'),"
+                     "(3,'3','4'),(4,'4','1e999'),(5,'bad','5'),(6,'6','bad'),"
+                     "(7,'1e99','7'),(8,'8','1e999'),(9,'9','10')) "
+                     "SELECT x,y FROM t ORDER BY i")
+            ok(execute, st, wide(query), -3)
+            require(fetch(st) == 1 and list(status) == [5, 5, 0, 5], 'Partial fetch diagnostics')
+            verify_records([('22018', 1, 2), ('22003', 2, 1), ('22003', 4, 2)])
+            require(fetch(st) == -1 and list(status) == [5]*4, 'Failed fetch diagnostics')
+            verify_records([('22018', 1, 1), ('22018', 2, 2), ('22003', 3, 1), ('22003', 4, 2)])
+            require(fetch(st) == 0 and count.value == 1 and left[0] == 9 and right[0] == 10,
+                    'Successful fetch after diagnostics')
+            verify_records([])
+            ok(free_st, st, 0)
+            ok(free_st, st, 2)
+            log('PASS row diagnostics', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
