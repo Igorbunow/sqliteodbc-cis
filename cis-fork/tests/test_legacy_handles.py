@@ -2053,6 +2053,16 @@ def exercise(lib, driver, version, log):
                     value = str(files[index]).replace('}', '}}')
                     return driver + 'NoCreat=1;Database={' + value + '};ReadOnly=0;'
 
+                def rejected_write(marker):
+                    st = P()
+                    ok(alloc_st, handle, C.byref(st))
+                    try:
+                        rc = execute(st, wide(f'INSERT INTO target VALUES({marker})'), -3)
+                        require(rc == -1, 'Replay bypassed ReadOnly')
+                        diagnostic(3, st, '25006')
+                    finally:
+                        ok(free_st, st, 1)
+
                 expected = [[3], [4]]
                 with registration as dsn:
                     for source in range(2):
@@ -2078,21 +2088,36 @@ def exercise(lib, driver, version, log):
                             target = other if force else source
                             marker = 100 + source * 10 + turn
                             log('Cached replay', route, source, force, protected, marker)
-                            ok(connect, handle, None, wide(cached), -3, None, 0, None, 0)
+                            ok(connect, handle, None, wide(cached), -3, out, 4096, C.byref(length), 0)
                             try:
                                 sql(handle, 'SELECT min(id) FROM target', target + 3)
+                                completed = out.raw.decode('utf-16le').split('\0', 1)[0]
+                                require(len(completed.encode('utf-16le')) == 2 * length.value,
+                                        'Completed replay length mismatch')
+                                if registered:
+                                    require(f'DSN={dsn};' in completed, 'Replay lost DSN')
                                 if protected:
-                                    st = P()
-                                    ok(alloc_st, handle, C.byref(st))
-                                    try:
-                                        rc = execute(st, wide(f'INSERT INTO target VALUES({marker})'), -3)
-                                        require(rc == -1, 'Cached options bypassed DSN ReadOnly')
-                                        diagnostic(3, st, '25006')
-                                    finally:
-                                        ok(free_st, st, 1)
+                                    rejected_write(marker)
                                 else:
                                     sql(handle, f'INSERT INTO target VALUES({marker})')
                                     expected[target].append(marker)
+                            finally:
+                                ok(disconnect, handle)
+                            # Remove both policies and move the DSN back. The
+                            # new string must retain the effective path and mode.
+                            select_file(source, 0, 0)
+                            log('Completed replay', route, source, target, protected, marker)
+                            ok(connect, handle, None, wide(completed), -3, None, 0, None, 0)
+                            try:
+                                sql(handle, 'SELECT min(id) FROM target', target + 3)
+                                mode = C.create_string_buffer(8)
+                                ok(info, handle, 25, mode, 8, None)
+                                require(mode.raw[:2] == (b'Y\0' if protected else b'N\0'),
+                                        'Completed replay changed access')
+                                if protected:
+                                    rejected_write(marker + 100)
+                                else:
+                                    sql(handle, f'SELECT count(*) FROM target WHERE id={marker}', 1)
                             finally:
                                 ok(disconnect, handle)
                 for path, keys in zip(files, expected):
@@ -2103,6 +2128,8 @@ def exercise(lib, driver, version, log):
                     finally:
                         reader.close()
                 log('PASS cached replay', route, 'registered' if registered else 'explicit', expected)
+                log('PASS completed replay', route, 'registered' if registered else 'explicit',
+                    len(policies) * len(files))
             finally:
                 ok(free_db, handle)
 

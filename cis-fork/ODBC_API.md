@@ -738,3 +738,9 @@ Windows manager route the temporary DSN changes to the other database.
 ForceDSNDatabase selects the new path when enabled and the cached path
 when disabled. Stored ReadOnly must block writes on either path. After
 both directions, independent reads expect [3,100,104,111] and [4,101,110,114].
+
+Windows x64 acceptance 847e9f4 confirmed both key sets and four blocked
+writes. The follow-up captures the completed string for each replay,
+restores the original DSN path and clears both stored policies. Reopening
+that second string must preserve the effective path and explicit ReadOnly
+value it returned. Protected replays must still reject inserts with 25006.
