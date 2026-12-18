@@ -730,3 +730,11 @@ prefix. The reported length excludes the terminator. A short output buffer
 returns 01004 and leaves the connection open. Treat completed strings as
 sensitive because they can include PWD. The routing test reopens four
 private files from the returned strings without logging those strings.
+
+Windows x64 acceptance 0f8466d passed four quoted reconnects per route,
+the browse sequence, malformed values and short output. The follow-up
+reuses the unchanged completed string after opening another file. On the
+Windows manager route the temporary DSN changes to the other database.
+ForceDSNDatabase selects the new path when enabled and the cached path
+when disabled. Stored ReadOnly must block writes on either path. After
+both directions, independent reads expect [3,100,104,111] and [4,101,110,114].

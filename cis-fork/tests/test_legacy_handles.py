@@ -1976,12 +1976,15 @@ def exercise(lib, driver, version, log):
         with tempfile.TemporaryDirectory() as folder:
             handle, length = P(), S()
             out = C.create_string_buffer(8192)
+            files = []
             ok(alloc_db, env, C.byref(handle))
             try:
                 for key, name in enumerate(('plain.db', 'part;A.db', 'part}A.db',
                                             'База 東};ReadOnly=0;{A.db'), 1):
                     log('Quoted path', route, key)
                     path = Path(folder) / name
+                    if key >= 3:
+                        files.append(path)
                     fixture = sqlite3.connect(path)
                     try:
                         fixture.execute('CREATE TABLE target(id INTEGER PRIMARY KEY)')
@@ -2026,6 +2029,80 @@ def exercise(lib, driver, version, log):
                         ok(disconnect, handle)
                     log('PASS quoted browse and boundaries', route)
                 log('PASS quoted reconnect', route, key)
+                # Replay the actual completed string after changing the DSN.
+                # Keep the original string intact across all policy changes.
+                from contextlib import nullcontext
+                registered = sys.platform == 'win32' and bool(driver)
+                registration = nullcontext()
+                if registered:
+                    import winreg
+                    from test_windows_odbc import ODBC_INI, user_dsn
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                        r'SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)') as key:
+                        dll = winreg.QueryValueEx(key, 'Driver')[0]
+                    registration = user_dsn(winreg, files[0], dll, 0, 0, 0)
+
+                def select_file(index, force, protected):
+                    if registered:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + dsn,
+                                            0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+                            for field, setting in (('Database', files[index]), ('ReadOnly', protected),
+                                                   ('ForceDSNDatabase', force)):
+                                winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(setting))
+                        return f'DSN={dsn};'
+                    value = str(files[index]).replace('}', '}}')
+                    return driver + 'NoCreat=1;Database={' + value + '};ReadOnly=0;'
+
+                expected = [[3], [4]]
+                with registration as dsn:
+                    for source in range(2):
+                        initial = select_file(source, 0, 0)
+                        ok(connect, handle, None, wide(initial), -3, out, 4096, C.byref(length), 0)
+                        try:
+                            sql(handle, 'SELECT min(id) FROM target', source + 3)
+                            cached = out.raw.decode('utf-16le').split('\0', 1)[0]
+                            if registered:
+                                require(f'DSN={dsn};' in cached, 'Returned string lost DSN')
+                        finally:
+                            ok(disconnect, handle)
+                        other = 1 - source
+                        fresh = select_file(other, 0, 0)
+                        ok(connect, handle, None, wide(fresh), -3, None, 0, None, 0)
+                        try:
+                            sql(handle, 'SELECT min(id) FROM target', other + 3)
+                        finally:
+                            ok(disconnect, handle)
+                        policies = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)] if registered else [(0, 0)]
+                        for turn, (force, protected) in enumerate(policies):
+                            select_file(other, force, protected)
+                            target = other if force else source
+                            marker = 100 + source * 10 + turn
+                            log('Cached replay', route, source, force, protected, marker)
+                            ok(connect, handle, None, wide(cached), -3, None, 0, None, 0)
+                            try:
+                                sql(handle, 'SELECT min(id) FROM target', target + 3)
+                                if protected:
+                                    st = P()
+                                    ok(alloc_st, handle, C.byref(st))
+                                    try:
+                                        rc = execute(st, wide(f'INSERT INTO target VALUES({marker})'), -3)
+                                        require(rc == -1, 'Cached options bypassed DSN ReadOnly')
+                                        diagnostic(3, st, '25006')
+                                    finally:
+                                        ok(free_st, st, 1)
+                                else:
+                                    sql(handle, f'INSERT INTO target VALUES({marker})')
+                                    expected[target].append(marker)
+                            finally:
+                                ok(disconnect, handle)
+                for path, keys in zip(files, expected):
+                    reader = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+                    try:
+                        actual = [row[0] for row in reader.execute('SELECT id FROM target ORDER BY id')]
+                        require(actual == keys, f'Cached replay expected {keys}, got {actual}')
+                    finally:
+                        reader.close()
+                log('PASS cached replay', route, 'registered' if registered else 'explicit', expected)
             finally:
                 ok(free_db, handle)
 
