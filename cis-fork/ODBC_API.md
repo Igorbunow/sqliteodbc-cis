@@ -568,3 +568,14 @@ The batch transaction suite checks the exact keys after commit, rollback
 and rollback to a savepoint following a duplicate key in SQLMoreResults.
 It verifies a write before the batch, a successful batch prefix, a skipped
 tail and a new write on the same statement after SQL_CLOSE.
+
+Windows x64 alpha.254 with tests 03ef390 passed all twelve batch
+transaction scenarios. All ten memory deltas were zero.
+
+The visibility suite uses two connections to a private temporary file,
+verifies DELETE and WAL journal modes, and compares the exact keys seen
+by the writer and reader before and after transaction completion. It
+reopens each file after both connections close. Of the initial key 1,
+batch key 2, skipped key 8 and follow-up key 4, commit retains 1,2,4,
+rollback retains 1 and rollback to the savepoint followed by commit
+retains 1,4.

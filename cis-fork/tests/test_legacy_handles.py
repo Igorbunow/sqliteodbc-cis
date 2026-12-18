@@ -1493,6 +1493,74 @@ def exercise(lib, driver, version, log):
                 disconnect(owner)
                 free_db(owner)
 
+    def batch_visibility():
+        import tempfile
+        from contextlib import contextmanager
+
+        more = fn('SQLMoreResults', P)
+
+        @contextmanager
+        def opened(settings):
+            db = P()
+            ok(alloc_db, env, C.byref(db))
+            try:
+                ok(connect, db, None, wide(driver + settings), -3, None, 0, None, 0)
+                try:
+                    yield db
+                finally:
+                    ok(disconnect, db)
+            finally:
+                ok(free_db, db)
+
+        def keys(db, expected):
+            # Exact set comparison for unique positive keys, including the skipped tail.
+            sql(db, "SELECT coalesce(group_concat(id),'')='" + expected +
+                "' FROM (SELECT id FROM changes ORDER BY id)", 1)
+
+        for journal in ('DELETE', 'WAL'):
+            for step in (0, 1):
+                for action, expected in (('commit', '1,2,4'), ('rollback', '1'), ('savepoint', '1,4')):
+                    with tempfile.TemporaryDirectory() as folder:
+                        path = Path(folder) / 'visibility.db'
+                        settings = (f'Database={path};JournalMode={journal};Timeout=2000;'
+                                    f'MultiStatements=1;StepAPI={step};')
+                        with opened(settings) as writer:
+                            sql(writer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                            sql(writer, 'INSERT INTO changes VALUES(1)')
+                            with opened(settings) as reader:
+                                for db in (writer, reader):
+                                    sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                keys(reader, '1')
+                                ok(attr, writer, 102, None, 0)
+                                if action == 'savepoint':
+                                    sql(writer, 'SAVEPOINT batch_start')
+                                st = P()
+                                ok(alloc_st, writer, C.byref(st))
+                                try:
+                                    query = ('INSERT INTO changes VALUES(2); INSERT INTO changes VALUES(1); '
+                                             'INSERT INTO changes VALUES(8)')
+                                    ok(execute, st, wide(query), -3)
+                                    keys(reader, '1')
+                                    require(more(st) == -1, 'Expected duplicate key')
+                                    diagnostic(3, st, '23000')
+                                    ok(free_st, st, 0)
+                                finally:
+                                    ok(free_st, st, 1)
+                                keys(writer, '1,2')
+                                keys(reader, '1')
+                                if action == 'savepoint':
+                                    sql(writer, 'ROLLBACK TO batch_start')
+                                    sql(writer, 'RELEASE batch_start')
+                                sql(writer, 'INSERT INTO changes VALUES(4)')
+                                keys(writer, '1,4' if action == 'savepoint' else '1,2,4')
+                                keys(reader, '1')
+                                ok(transact, None, writer, int(action == 'rollback'))
+                                keys(reader, expected)
+                                ok(attr, writer, 102, P(1), 0)
+                        with opened(settings) as reopened:
+                            keys(reopened, expected)
+                        log('PASS batch visibility', route, journal, step, action, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
@@ -2473,6 +2541,7 @@ def exercise(lib, driver, version, log):
             numeric_writes()
             dynamic_headers()
             batches()
+            batch_visibility()
             asynchronous()
         for mode in ("Standard", "Main"):
             db = P()
