@@ -10834,7 +10834,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     int select_at = 0, update_from = 0, value_marker = 0;
     int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
-    int where = 0, assignments = 0, filter_depth = 0;
+    int where = 0, assignments = 0, assignment_eq = 0, filter_depth = 0;
     enum { NO_CONFLICT, CONFLICT_TARGET, CONFLICT_UPDATE } conflict = NO_CONFLICT;
     int i, j, k, depth = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
@@ -11005,10 +11005,15 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             where = 1;
             assignments = PW(i,"set");
         }
-        /* UPDATE FROM resolves SET targets differently from read
-         * operands. Do not apply that shortcut to a CASE test. */
+        /* In UPDATE FROM only the left side of each SET assignment
+         * belongs exclusively to the target. A CASE on the right reads
+         * all sources. Ignore commas inside row targets and functions. */
+        if (assignments && update_from && !depth) {
+            if (PW(i,"set") || PW(i,",")) assignment_eq = 0;
+            else if (!assignment_eq && PW(i,"=")) assignment_eq = i;
+        }
         if ((!insert || conflict == CONFLICT_UPDATE) && conflict != CONFLICT_TARGET &&
-            !(assignments && update_from) && (table || PW(0,"select"))) {
+            (table || PW(0,"select"))) {
             if (PW(i,"case")) param_case_labels(t, i+1, n);
             if (PW(i,"when")) param_case_test(t, i+1, n);
         }
@@ -11069,7 +11074,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
-            if (update_from && assignments && !owner) {
+            if (update_from && assignments && !owner && pos < assignment_eq) {
                 param_source_decl(s, sources, t[pos].text, records + j++);
                 continue;
             }

@@ -1445,3 +1445,17 @@ inherit the test column type. A nested CASE starts its own analysis and
 stops further label inference from the outer simple CASE. SET expressions
 in UPDATE FROM are excluded from this inference because their read
 sources may differ from the write target. Legacy and execution are unchanged.
+
+Windows x64 acceptance for alpha.300 (45d9088) passed on 2026-12-18.
+All 24 CASE tests passed directly and through the Windows Driver Manager
+in Auto and Legacy. Repeated executions returned (7, 4), (2, 5) and (3, 4).
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### CASE in UPDATE FROM assignments — alpha.301
+
+ParameterMetadata=Auto resolves CASE tests on the right of each SET
+assignment against the update target and FROM sources. Unqualified
+read columns need a unique match. The left side of each assignment,
+including a row target, still resolves exclusively against the updated
+table. THEN and ELSE markers retain the fallback unless independently
+typed. Legacy mode and SQL execution are unchanged.

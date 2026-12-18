@@ -4367,6 +4367,76 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS case execution', route, '7 4, 2 5, 3 4')
+                        update_cases = [
+                            ('UPDATE copies SET total=CASE WHEN qty=? THEN ? ELSE total END FROM prices',
+                             (integer, fallback)),
+                            ('UPDATE copies SET code=CASE cost WHEN ? THEN ? WHEN ? THEN code END FROM prices',
+                             (price, fallback, price)),
+                            ('UPDATE copies AS c SET total=CASE c.id WHEN ? THEN ? END FROM prices p WHERE p.id=?',
+                             (integer, fallback, label)),
+                            ('UPDATE copies AS c SET total=CASE WHEN p.id=? AND c.id=? THEN ? END FROM prices p',
+                             (label, integer, fallback)),
+                            ('UPDATE copies SET total=CASE WHEN ?<cost OR code LIKE ? THEN 1 END FROM prices',
+                             (price, label)),
+                            ('UPDATE copies SET total=CASE WHEN qty BETWEEN ? AND ? THEN ? END FROM prices',
+                             (integer, integer, fallback)),
+                            ('UPDATE copies SET code=CASE WHEN (qty,cost) IN (VALUES (?,?)) THEN ? END FROM prices',
+                             (integer, price, fallback)),
+                            ('UPDATE copies SET code=CASE WHEN (code,qty)=(?,?) THEN ? END FROM prices',
+                             (label, integer, fallback)),
+                            ('UPDATE copies SET id=?,code=CASE WHEN cost=? THEN ? END,total=? FROM prices',
+                             (integer, price, fallback, price)),
+                            ('UPDATE copies SET total=CASE WHEN qty=? THEN ? END,(id,code)=(?,?) FROM prices',
+                             (integer, fallback, integer, label)),
+                            ('UPDATE copies SET code=CASE WHEN qty=? THEN CASE cost WHEN ? THEN ? END END FROM prices',
+                             (integer, price, fallback)),
+                            ('UPDATE copies SET total=CASE WHEN qty=? THEN ? END FROM price_view', (vi, fallback)),
+                            ('UPDATE copies SET code=CASE q.[item name] WHEN ? THEN ? END FROM [other db].[p q] q',
+                             (label, fallback)),
+                            ('UPDATE copies SET total=CASE WHEN qty=? THEN ? END FROM (SELECT qty FROM prices) p',
+                             (vi, fallback)),
+                            ('WITH x AS (SELECT cost FROM prices) UPDATE copies SET code=CASE cost WHEN ? THEN ? END '
+                             'FROM x WHERE copies.id=?', (vp, fallback, integer)),
+                            ('UPDATE copies AS c SET total=CASE WHEN d.code=? THEN ? END FROM copies d WHERE c.id=?',
+                             (label, fallback, integer)),
+                            ('UPDATE copies AS c SET total=CASE WHEN p.id=? THEN ? END FROM prices p '
+                             'JOIN parts r ON r.id=p.qty AND r.id=? WHERE c.id=?', (label, fallback, integer, integer)),
+                            ('UPDATE copies SET total=CASE WHEN qty+1=? THEN ? END FROM prices WHERE code=?',
+                             (fallback, fallback, label)),
+                            ('UPDATE copies SET code=CASE cost WHEN ?+1 THEN ? END FROM prices', (fallback, fallback)),
+                            ('UPDATE copies SET total=CASE WHEN qty=? THEN CAST(? AS INTEGER) ELSE ? END FROM prices',
+                             (integer, vi, fallback))]
+                        for idx, (query, types) in enumerate(update_cases):
+                            log('Update case expression', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS update case metadata', route, 'Legacy' if legacy else 'Auto', len(update_cases))
+                        query = ("UPDATE copies AS c SET total=CASE WHEN qty=? AND c.id=? THEN ? ELSE ? END "
+                                 "FROM prices p WHERE p.id='probe' AND c.id=?")
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, integer, fallback, fallback, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want, count in [((19, 301, 73, 84, 301), 73, 1), ((18, 301, 73, 84, 301), 84, 1),
+                                                  ((19, 301, 90, 88, 404), 84, 0), ((19, 301, 91, 88, 301), 91, 1)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            rc = fn('SQLExecute', P)(stmt)
+                            require(rc == (0 if count else 100), f'UPDATE CASE rc={rc}')
+                            affected = L(-1)
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == count, f'UPDATE CASE rows={affected.value}')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT total FROM copies WHERE id=301', want)
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                            sql(db, "SELECT qty FROM prices WHERE id='probe'", 19)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS update case execution', route, '73 84 84 91 unchanged 62 19')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
