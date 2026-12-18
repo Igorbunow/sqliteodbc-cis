@@ -32,6 +32,9 @@ typedef DATE_STRUCT SQL_DATE_STRUCT;
 typedef TIME_STRUCT SQL_TIME_STRUCT;
 typedef TIMESTAMP_STRUCT SQL_TIMESTAMP_STRUCT;
 #define SQL_C_DEFAULT 99
+#define SQL_C_INTERVAL_YEAR 101
+#define SQL_C_INTERVAL_MINUTE_TO_SECOND 113
+typedef struct { unsigned char bytes[28]; } SQL_INTERVAL_STRUCT;
 #define SQL_PARAM_INPUT 1
 #define SQL_PARAM_INPUT_OUTPUT 2
 #define SQL_PARAM_OUTPUT 4
@@ -99,10 +102,10 @@ typedef struct { unsigned char precision; signed char scale; unsigned char sign,
 #define xfree free
 #define max(a,b) ((a)>(b)?(a):(b))
 typedef struct {int type,nosign;} COL;
-typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale;} BINDCOL;
+typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale,leading;} BINDCOL;
 typedef struct {
     int type,stype,coldef,scale,max,offs,len,bound,need;
-    SQLSMALLINT app_precision,app_scale;
+    SQLSMALLINT app_precision,app_scale,app_leading;
     SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;
 } BINDPARM;
@@ -158,6 +161,8 @@ int main(void) {
     assert(cis_default_transfer_size(SQL_DOUBLE,0,0,54)==8);
     assert(cis_default_transfer_size(SQL_INTEGER,1,0,10)==4);
     assert(cis_default_transfer_size(SQL_VARCHAR,0,0,64)==64);
+    assert(mapdeftype(SQL_C_DEFAULT,107,0,0)==107);
+    assert(cis_ctype_size(110)==sizeof(SQL_INTERVAL_STRUCT));
     assert(mapdeftype(SQL_C_DEFAULT,SQL_REAL,0,0)==SQL_C_FLOAT);
     assert(mapdeftype(SQL_C_DEFAULT,SQL_FLOAT,0,0)==SQL_C_DOUBLE);
     assert(mapdeftype(SQL_C_DEFAULT,SQL_DECIMAL,0,0)==SQL_C_CHAR);
@@ -202,11 +207,12 @@ def main():
     ap.add_argument('--sanitize',action='store_true')
     args=ap.parse_args()
     src=SOURCE.read_text()
+    shapes=src[src.index("/* ODBC 3 concise interval codes"):src.index("/**\n * Map SQL_C_DEFAULT")]
     routines='\n'.join(function(src,n) for n in ('freep','mapdeftype','cis_ctype_size',
         'cis_result_ctype','cis_bound_width','cis_default_transfer_size','drvbindcol','drvbindparam'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
-        c.write_text(PREAMBLE+routines+TEST)
+        c.write_text(PREAMBLE+shapes+routines+TEST)
         for wide in (False,True):
             cmd=[os.environ.get('CC','cc'),'-std=c99','-Wall','-Wextra','-Werror',
                  '-Wno-unused-parameter','-Wno-sign-compare','-g']

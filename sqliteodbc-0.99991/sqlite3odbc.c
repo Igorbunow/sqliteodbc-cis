@@ -2922,6 +2922,32 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
     }
 }
 
+/* ODBC 3 concise interval codes are 100 + SQL_IS_*. The leading field
+ * is unbounded by the next larger unit; only trailing fields carry limits. */
+typedef struct {
+    int first, last;
+    const char *name;
+} IntervalShape;
+
+static const IntervalShape interval_shapes[] = {
+    {0,0,"year"}, {1,1,"month"}, {2,2,"day"}, {3,3,"hour"},
+    {4,4,"minute"}, {5,5,"second"}, {0,1,"year to month"},
+    {2,3,"day to hour"}, {2,4,"day to minute"}, {2,5,"day to second"},
+    {3,4,"hour to minute"}, {3,5,"hour to second"}, {4,5,"minute to second"}
+};
+
+static int
+interval_type(int type)
+{
+    return type >= SQL_C_INTERVAL_YEAR && type <= SQL_C_INTERVAL_MINUTE_TO_SECOND;
+}
+
+static int
+interval_seconds(int type)
+{
+    return interval_type(type) && interval_shapes[type - SQL_C_INTERVAL_YEAR].last == 5;
+}
+
 /**
  * Map SQL_C_DEFAULT to proper C type.
  * @param type input C type
@@ -2937,6 +2963,7 @@ mapdeftype(int type, int stype, int nosign, int nowchar)
 #ifndef WINTERFACE
     (void) nowchar;
 #endif
+    if (type == SQL_C_DEFAULT && interval_type(stype)) return stype;
     if (type == SQL_C_DEFAULT) {
 	switch (stype) {
 	case SQL_INTEGER:
@@ -3022,6 +3049,7 @@ mapdeftype(int type, int stype, int nosign, int nowchar)
 static int
 cis_ctype_size(int type)
 {
+    if (interval_type(type)) return sizeof(SQL_INTERVAL_STRUCT);
     switch (type) {
     case SQL_C_NUMERIC: return sizeof(SQL_NUMERIC_STRUCT);
 #ifdef SQL_C_GUID
@@ -7840,6 +7868,126 @@ valid_calendar_day(int year, int month, int day)
            day >= 1 && day <= days[month - 1] + (month == 2 && leap);
 }
 
+/* Canonical SQLite representation is signed text. No calendar-dependent
+ * conversion between year/month and day/time intervals is implied. */
+static const unsigned interval_limit[] = {0, 12, 0, 24, 60, 60};
+static const char interval_separator[] = " -  ::";
+static const SQLUINTEGER interval_power[] = {
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000
+};
+
+static SQLRETURN
+interval_range(STMT *s)
+{
+    setstat(s, -1, "interval field out of range", "22015");
+    return SQL_ERROR;
+}
+
+static SQLRETURN
+read_interval(STMT *s, int type, const char *p, size_t bytes,
+              int leading, int precision, void *dest)
+{
+    const IntervalShape *shape = interval_shapes + (type - SQL_C_INTERVAL_YEAR);
+    const char *end = p + bytes;
+    SQL_INTERVAL_STRUCT v;
+    SQLUINTEGER fields[6] = {0}, fraction = 0;
+    int i, digits = 0, loss = 0;
+    if (leading < 1 || leading > 10 || precision < 0 || precision > 9)
+        return interval_range(s);
+    memset(&v, 0, sizeof(v));
+    v.interval_type = (SQLINTERVAL)(type - 100);
+    while (p < end && ISSPACE(*p)) ++p;
+    if (p < end && (*p == '-' || *p == '+')) v.interval_sign = *p++ == '-';
+    for (i = shape->first; i <= shape->last; ++i) {
+        SQLUINTEGER n = 0;
+        if (i != shape->first && (p == end || *p++ != interval_separator[i])) goto invalid;
+        if (p == end || *p < '0' || *p > '9') goto invalid;
+        while (p < end && *p >= '0' && *p <= '9') {
+            unsigned digit = *p++ - '0';
+            if (n > (4294967295U - digit) / 10) return interval_range(s);
+            n = n * 10 + digit;
+        }
+        if (i == shape->first ? (leading < 10 && n >= interval_power[leading])
+                              : n >= interval_limit[i]) return interval_range(s);
+        fields[i] = n;
+    }
+    if (shape->last == 5 && p < end && *p == '.') {
+        ++p;
+        if (p == end || *p < '0' || *p > '9') goto invalid;
+        while (p < end && *p >= '0' && *p <= '9') {
+            unsigned digit = *p++ - '0';
+            if (digits < precision) fraction = fraction * 10 + digit, ++digits;
+            else if (digit) loss = 1;
+        }
+    }
+    while (p < end && ISSPACE(*p)) ++p;
+    if (p != end) goto invalid;
+    if (shape->last < 2) {
+        v.intval.year_month.year = fields[0];
+        v.intval.year_month.month = fields[1];
+    } else {
+        v.intval.day_second.day = fields[2];
+        v.intval.day_second.hour = fields[3];
+        v.intval.day_second.minute = fields[4];
+        v.intval.day_second.second = fields[5];
+        v.intval.day_second.fraction = fraction * interval_power[9-digits];
+    }
+    memcpy(dest, &v, sizeof(v));
+    if (loss) {
+        setstat(s, -1, "fractional interval truncation", "01S07");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    return SQL_SUCCESS;
+invalid:
+    setstat(s, -1, "invalid interval text", "22018");
+    return SQL_ERROR;
+}
+
+/* Use the bound C type, never the input structure's interval_type.
+ * The longest value fits in 31 bytes including the terminator. */
+static SQLRETURN
+write_interval(STMT *s, int type, const SQL_INTERVAL_STRUCT *v,
+               int leading, int precision, char *out)
+{
+    const IntervalShape *shape = interval_shapes + (type - SQL_C_INTERVAL_YEAR);
+    SQLUINTEGER fields[6] = {0};
+    char *p = out;
+    int i;
+    if (leading < 1 || leading > 10 || precision < 0 || precision > 9 ||
+        (v->interval_sign != 0 && v->interval_sign != 1)) return interval_range(s);
+    if (shape->last < 2) {
+        fields[0] = v->intval.year_month.year;
+        fields[1] = v->intval.year_month.month;
+    } else {
+        fields[2] = v->intval.day_second.day;
+        fields[3] = v->intval.day_second.hour;
+        fields[4] = v->intval.day_second.minute;
+        fields[5] = v->intval.day_second.second;
+    }
+    if (v->interval_sign) *p++ = '-';
+    for (i = shape->first; i <= shape->last; ++i) {
+        if (i == shape->first) {
+            if (leading < 10 && fields[i] >= interval_power[leading]) return interval_range(s);
+            p += sprintf(p, "%u", (unsigned)fields[i]);
+        } else {
+            if (fields[i] >= interval_limit[i]) return interval_range(s);
+            *p++ = interval_separator[i];
+            p += sprintf(p, "%02u", (unsigned)fields[i]);
+        }
+    }
+    if (shape->last == 5) {
+        SQLUINTEGER f = v->intval.day_second.fraction;
+        if (f >= 1000000000U || f % interval_power[9-precision]) return interval_range(s);
+        if (f) {
+            p += sprintf(p, ".%09u", (unsigned)f);
+            while (p[-1] == '0') *--p = 0;
+        }
+    }
+    return SQL_SUCCESS;
+}
+
+static int desc_character(int);
+
 /* Row-wise bindings may point into packed application records. */
 typedef union {
     SQLSMALLINT small_value;
@@ -7856,6 +8004,7 @@ typedef union {
     DATE_STRUCT date;
     TIME_STRUCT time;
     TIMESTAMP_STRUCT stamp;
+    SQL_INTERVAL_STRUCT interval;
     SQL_NUMERIC_STRUCT numeric;
 #ifdef SQL_C_GUID
     SQLGUID guid;
@@ -8501,6 +8650,29 @@ setupparam(STMT *s, char *sql, int pnum)
         memcpy(&aligned, input, width);
         input = &aligned;
     }
+    if (interval_type(type)) {
+        int precision = p->app_precision;
+        if (interval_type(p->stype) && p->stype == type) {
+            if (p->scale < precision) precision = p->scale;
+        } else if (!desc_character(p->stype)) {
+            setstat(s, -1, "unsupported interval conversion", "07006");
+            return SQL_ERROR;
+        }
+        if (write_interval(s, type, &aligned.interval, p->app_leading, precision,
+                           p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
+        p->s3type = SQLITE_TEXT;
+        p->s3size = (int)strlen(p->strbuf);
+        p->s3val = p->strbuf;
+        if (desc_character(p->stype) && p->coldef && p->coldef < (SQLULEN)p->s3size) {
+            setstat(s, -1, "interval text too long", "22001");
+            return SQL_ERROR;
+        }
+        return SQL_SUCCESS;
+    }
+    if (interval_type(p->stype) && type != SQL_C_CHAR && type != SQL_C_WCHAR) {
+        setstat(s, -1, "unsupported interval conversion", "07006");
+        return SQL_ERROR;
+    }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
     case SQL_C_NUMERIC:
@@ -8869,6 +9041,18 @@ setupparam(STMT *s, char *sql, int pnum)
         p->s3size = (int)strlen(p->strbuf);
         return SQL_SUCCESS;
     }
+    if (interval_type(p->stype) && p->s3type != SQLITE_NULL) {
+        size_t bytes = p->s3size < 0 ? strlen(p->s3val) : (size_t)p->s3size;
+        SQLRETURN rc = read_interval(s, p->stype, p->s3val, bytes, 10,
+                                     p->scale, &aligned.interval);
+        if (rc == SQL_SUCCESS_WITH_INFO) return interval_range(s);
+        if (rc == SQL_ERROR || write_interval(s, p->stype, &aligned.interval, 10,
+                                             p->scale, p->strbuf) != SQL_SUCCESS)
+            return SQL_ERROR;
+        p->s3val = p->strbuf;
+        p->s3size = (int)strlen(p->strbuf);
+        return SQL_SUCCESS;
+    }
     if (p->s3type == SQLITE_INTEGER && integer_text_target(p->stype)) {
         sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
         /* Unsigned subtraction also handles the minimum signed BIGINT. */
@@ -9037,7 +9221,8 @@ outofmem:
     p->stype = ptype;
     p->coldef = coldef;
     p->scale = scale;
-    p->app_precision = buftype == SQL_C_NUMERIC ? 38 : 0;
+    p->app_precision = buftype == SQL_C_NUMERIC ? 38 : interval_seconds(buftype) ? 6 : 0;
+    p->app_leading = interval_type(buftype) ? 2 : 0;
     p->app_scale = 0;
     p->max = buflen;
     p->lenp = p->lenp0 = len;
@@ -9314,7 +9499,7 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     if (dtype) *dtype = record.type;
     if (size) *size = record.size;
     if (decdigits) {
-        *decdigits = (record.type == SQL_TYPE_TIME || record.type == SQL_TYPE_TIMESTAMP)
+        *decdigits = (record.type == SQL_TYPE_TIME || record.type == SQL_TYPE_TIMESTAMP || interval_type(record.type))
                      ? record.prec : record.scale;
     }
     if (nullable) *nullable = record.nullable;
@@ -9479,6 +9664,7 @@ desc_radix(int type)
 static const char *
 desc_parameter_name(int type)
 {
+    if (interval_type(type)) return interval_shapes[type - SQL_C_INTERVAL_YEAR].name;
     switch (type) {
     case SQL_CHAR: return "char";
     case SQL_VARCHAR: return "varchar";
@@ -9723,6 +9909,12 @@ parameter_metadata(CISREC *r, const BINDPARM *p)
     r->type = p->stype;
     r->size = p->coldef;
     r->bytes = r->prec = r->scale = 0;
+    if (interval_type(r->type)) {
+        r->prec = interval_seconds(r->type) ? p->scale : 0;
+        r->leading = 10;
+        r->bytes = sizeof(SQL_INTERVAL_STRUCT);
+        return;
+    }
     switch (r->type) {
 #ifdef SQL_WCHAR
     case SQL_WCHAR: case SQL_WVARCHAR: case SQL_WLONGVARCHAR:
@@ -9985,7 +10177,8 @@ desc_read(CISDESC *d, int i)
         BINDCOL *b = s->bindcols + i;
         r.pending_datetime = 0;
         r.type = b->type;
-        if (b->type == SQL_C_NUMERIC) { r.prec = b->precision; r.scale = b->scale; }
+        r.leading = b->leading;
+        if (b->type == SQL_C_NUMERIC || interval_type(b->type)) { r.prec = b->precision; r.scale = b->scale; }
         r.data = b->valp;
         r.bytes = b->max;
         r.ind = b->indp;
@@ -9997,7 +10190,8 @@ desc_read(CISDESC *d, int i)
         } else {
             r.pending_datetime = 0;
             r.type = p->type;
-            if (p->type == SQL_C_NUMERIC) {
+            r.leading = p->app_leading;
+            if (p->type == SQL_C_NUMERIC || interval_type(p->type)) {
                 r.prec = p->app_precision;
                 r.scale = p->app_scale;
             }
@@ -10091,12 +10285,14 @@ desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
                 p ? p->scale : 0, r->data, r->bytes, r->octets);
             if (rc == SQL_SUCCESS) {
                 tmp.bindparms[i].indp = r->ind;
+                tmp.bindparms[i].app_leading = r->leading;
                 tmp.bindparms[i].app_precision = r->prec;
                 tmp.bindparms[i].app_scale = r->scale;
             }
         } else {
             rc = drvbindcol(&tmp, i+1, r->type, r->data, r->bytes, NULL);
             if (rc == SQL_SUCCESS) {
+                tmp.bindcols[i].leading = r->leading;
                 tmp.bindcols[i].precision = r->prec;
                 tmp.bindcols[i].scale = r->scale;
                 tmp.bindcols[i].lenp = r->octets;
@@ -10473,17 +10669,36 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             r.type = num;
             if (r.type == SQL_C_NUMERIC) { r.prec = 38; r.scale = 0; }
             r.data = NULL;
-            r.pending_datetime = num == SQL_DATETIME;
+            r.pending_datetime = num == SQL_INTERVAL ? 2 : num == SQL_DATETIME;
             break;
         case SQL_DESC_CONCISE_TYPE:
             r.type = num;
             if (r.type == SQL_C_NUMERIC) { r.prec = 38; r.scale = 0; }
             r.data = NULL;
             r.pending_datetime = 0;
+            if (interval_type(r.type)) {
+                r.leading = 2;
+                r.prec = interval_seconds(r.type) ? 6 : 0;
+                r.bytes = sizeof(SQL_INTERVAL_STRUCT);
+            }
             if (desc_datetime(r.type))
                 r.prec = r.type == SQL_TYPE_TIMESTAMP ? 6 : 0;
             break;
+        case SQL_DESC_DATETIME_INTERVAL_PRECISION:
+            if (num < 1 || num > 10) return desc_error(d,"HY104","invalid interval precision");
+            r.leading = num;
+            break;
         case SQL_DESC_DATETIME_INTERVAL_CODE:
+            if (r.pending_datetime == 2 || interval_type(r.type)) {
+                if (num < 1 || num > 13) return desc_error(d,"HY021","invalid interval subtype");
+                r.type = 100 + num;
+                r.leading = 2;
+                r.prec = interval_seconds(r.type) ? 6 : 0;
+                r.bytes = sizeof(SQL_INTERVAL_STRUCT);
+                r.pending_datetime = 0;
+                r.data = NULL;
+                break;
+            }
             if ((!r.pending_datetime && !desc_datetime(r.type)) ||
                 num < SQL_CODE_DATE || num > SQL_CODE_TIMESTAMP)
                 return desc_error(d,"HY021","invalid datetime subtype");
@@ -10503,7 +10718,11 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             if (num < 0) return desc_error(d,"HY090","invalid length");
             r.bytes = num; break;
         case SQL_DESC_LENGTH: r.size = num; break;
-        case SQL_DESC_PRECISION: r.prec = num; break;
+        case SQL_DESC_PRECISION:
+            if (interval_type(r.type) && (num < 0 || num > (interval_seconds(r.type) ? 9 : 0)))
+                return desc_error(d,"HY104","invalid seconds precision");
+            r.prec = num;
+            break;
         case SQL_DESC_SCALE: r.scale = num; break;
         default: return desc_error(d,"HY091","unsupported descriptor field");
         }
@@ -10570,8 +10789,9 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
         }
     }
     switch (field) {
-    case SQL_DESC_TYPE: CIS_DESC_OUT(SQLSMALLINT,desc_datetime(r.type) ? SQL_DATETIME : r.type);
-    case SQL_DESC_DATETIME_INTERVAL_CODE: CIS_DESC_OUT(SQLSMALLINT,desc_datetime(r.type));
+    case SQL_DESC_TYPE: CIS_DESC_OUT(SQLSMALLINT,interval_type(r.type) ? SQL_INTERVAL : desc_datetime(r.type) ? SQL_DATETIME : r.type);
+    case SQL_DESC_DATETIME_INTERVAL_PRECISION: CIS_DESC_OUT(SQLINTEGER,r.leading);
+    case SQL_DESC_DATETIME_INTERVAL_CODE: CIS_DESC_OUT(SQLSMALLINT,interval_type(r.type) ? r.type - 100 : desc_datetime(r.type));
     case SQL_DESC_CONCISE_TYPE: CIS_DESC_OUT(SQLSMALLINT,r.type);
     case SQL_DESC_DATA_PTR: CIS_DESC_OUT(SQLPOINTER,r.data);
     case SQL_DESC_INDICATOR_PTR: CIS_DESC_OUT(SQLPOINTER,r.ind);
@@ -10609,8 +10829,8 @@ desc_record(CISDESC *d, int n, SQLPOINTER name, SQLSMALLINT cap,
     if (cap < 0) return desc_error(d,"HY090","invalid length");
     if (n > desc_count(d)) return SQL_NO_DATA;
     r = desc_read(d,n-1);
-    if (type) *type = desc_datetime(r.type) ? SQL_DATETIME : r.type;
-    if (sub) *sub = desc_datetime(r.type);
+    if (type) *type = interval_type(r.type) ? SQL_INTERVAL : desc_datetime(r.type) ? SQL_DATETIME : r.type;
+    if (sub) *sub = interval_type(r.type) ? r.type - 100 : desc_datetime(r.type);
     if (bytes) *bytes = r.bytes;
     if (prec) *prec = r.prec;
     if (scale) *scale = r.scale;
@@ -10722,11 +10942,15 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (recno < 0 || (!recno && !desc_bookmark(d))) rc = desc_error(d,"07009","invalid record number");
     else if (len < 0) rc = desc_error(d,"HY090","invalid length");
+    else if (type == SQL_INTERVAL && (subtype < 1 || subtype > 13))
+        rc = desc_error(d,"HY021","invalid interval subtype");
     else if (type == SQL_DATETIME && (subtype < SQL_CODE_DATE || subtype > SQL_CODE_TIMESTAMP))
         rc = desc_error(d,"HY021","invalid datetime subtype");
     else {
         CISREC temp = {0}, *r = &temp;
-        r->type = type == SQL_DATETIME ? SQL_TYPE_DATE + subtype - SQL_CODE_DATE : type;
+        r->type = type == SQL_INTERVAL ? 100 + subtype :
+                  type == SQL_DATETIME ? SQL_TYPE_DATE + subtype - SQL_CODE_DATE : type;
+        if (interval_type(r->type)) r->leading = 2;
         r->bytes = len;
         r->prec = prec;
         r->scale = scale;
@@ -15452,6 +15676,12 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     if (fixed) {
         memcpy(&aligned, dp, fixed);
         dp = &aligned;
+    }
+    if (interval_type(type)) {
+        if (write_interval(s, type, &aligned.interval, b->leading, b->precision,
+                           strbuf) != SQL_SUCCESS) return SQL_ERROR;
+        rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
+        goto bound;
     }
     if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
     /* The array stride is SQLLEN, but SQLite receives a single int-sized value. */
@@ -20553,7 +20783,8 @@ static SQLRETURN
 getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	   SQLPOINTER val, SQLINTEGER len, SQLLEN *lenp, int partial)
 {
-    char **data, valdummy[sizeof(SQL_NUMERIC_STRUCT)];
+    char **data, valdummy[sizeof(FIXED_INPUT)];
+    int leading = 2;
     SQLLEN dummy = 0;
     SQLLEN *output = lenp;
     int valnull = 0;
@@ -20578,7 +20809,9 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	*lenp = SQL_NULL_DATA;
 	goto done;
     }
-    if (!partial && type == SQL_C_NUMERIC) {
+    if (interval_type(type)) precision = interval_seconds(type) ? 6 : 0;
+    if (!partial && (type == SQL_C_NUMERIC || interval_type(type))) {
+        leading = s->bindcols[col].leading;
         precision = s->bindcols[col].precision;
         scale = s->bindcols[col].scale;
     } else if (type == SQL_ARD_TYPE) {
@@ -20590,6 +20823,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         }
         r = desc_read(ard, col);
         type = r.type;
+        leading = r.leading;
         precision = r.prec;
         scale = r.scale;
     }
@@ -20612,6 +20846,19 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
     if (!val) {
 	valnull = 1;
 	val = (SQLPOINTER) valdummy;
+    }
+    if (interval_type(type)) {
+        if (!*data) {
+            *lenp = SQL_NULL_DATA;
+            sret = SQL_SUCCESS;
+        } else {
+            size_t bytes = s->cellbytes && s->cellbytes[data - s->rows] ?
+                           (size_t)s->cellbytes[data - s->rows] : strlen(*data);
+            sret = read_interval(s, type, *data, bytes, leading, precision, val);
+            if (sret == SQL_ERROR) return sret;
+            *lenp = sizeof(SQL_INTERVAL_STRUCT);
+        }
+        goto done;
     }
     if (*data == NULL) {
 	*lenp = SQL_NULL_DATA;
@@ -21154,7 +21401,8 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     --col;
     /* DEFAULT is intentionally resolved when accessing a row, because
      * SQLBindCol may precede SQLPrepare or survive a new result set. */
-    switch (type) {
+    if (interval_type(type)) sz = sizeof(SQL_INTERVAL_STRUCT);
+    else switch (type) {
 #ifdef SQL_C_GUID
     case SQL_C_GUID:
         sz = sizeof(SQLGUID);
@@ -21255,7 +21503,8 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	    return SQL_ERROR;
 	}
 	s->bindcols[col].type = type;
-        s->bindcols[col].precision = type == SQL_C_NUMERIC ? 38 : 0;
+        s->bindcols[col].leading = interval_type(type) ? 2 : 0;
+        s->bindcols[col].precision = type == SQL_C_NUMERIC ? 38 : interval_seconds(type) ? 6 : 0;
         s->bindcols[col].scale = 0;
 	s->bindcols[col].max = (sz == 0) ? max : sz;
 	s->bindcols[col].indp = s->bindcols[col].lenp = lenp;

@@ -1960,6 +1960,143 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def intervals():
+        import struct
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        column = fn('SQLBindCol', P, U, S, P, L, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        repeat = fn('SQLExecute', P)
+        setting = fn('SQLSetStmtAttrW', P, I, P, I)
+        attribute = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        field = fn('SQLSetDescFieldW', P, S, S, P, I)
+        getfield = fn('SQLGetDescFieldW', P, S, S, P, I, P)
+        db, st, ard, apd = P(), P(), P(), P()
+        size, length = 28, L(28)
+        out = C.create_string_buffer(30)
+        samples = [
+            ('12', (12, 0)), ('13', (0, 13)), ('14', (14, 0, 0, 0)),
+            ('25', (0, 25, 0, 0)), ('61', (0, 0, 61, 0)),
+            ('62.123456', (0, 0, 0, 62, 123456000)), ('2-06', (2, 6)),
+            ('3 04', (3, 4)), ('3 04:05', (3, 4, 5)),
+            ('3 04:05:06.12', (3, 4, 5, 6, 120000000)),
+            ('25:04', (0, 25, 4)), ('25:04:05.01', (0, 25, 4, 5, 10000000)),
+            ('61:02.000001', (0, 0, 61, 2, 1000))]
+
+        def packed(code, sign, parts):
+            return struct.pack('=ih2x5I', code - 100, sign, *(parts + (0,) * (5 - len(parts))))
+
+        def read(expr, code, expected, state=None):
+            ok(execute, st, wide('SELECT ' + expr), -3)
+            ok(fetch, st)
+            C.memset(out, 165, 30)
+            rc = data(st, 1, code, C.byref(out, 1), size, C.byref(length))
+            want = 1 if state == '01S07' else -1 if state else 0
+            require(rc == want, f'Interval {code} {expr} rc={rc} expected {want}')
+            if state:
+                diagnostic(3, st, state)
+            if expected is not None:
+                require(length.value == size and out.raw[1:29] == expected,
+                        f'Interval {code} {expr} {length.value} {out.raw.hex()}')
+            elif state:
+                require(out.raw == bytes([165])*30, 'Interval error overwrote output')
+            else:
+                require(length.value == -1, 'Interval NULL')
+            require(out.raw[0] == out.raw[-1] == 165, 'Interval guard')
+            ok(free_st, st, 0)
+
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            ok(alloc_st, db, C.byref(st))
+            ok(attribute, st, 10010, C.byref(ard), C.sizeof(P), None)
+            ok(attribute, st, 10011, C.byref(apd), C.sizeof(P), None)
+            for code, (sample, parts) in enumerate(samples, 101):
+                log('Interval type', route, code)
+                raw = packed(code, 1, parts)
+                read("'-" + sample + "'", code, raw)
+                read('NULL', code, None)
+                value = C.create_string_buffer(raw)
+                # Input type is selected by the APD even if the tag differs.
+                value[0] = 0
+                length.value = size
+                ok(prepare, st, wide('SELECT ?'), -3)
+                ok(bind, st, 1, 1, code, 12, 64, 0, value, 0, C.byref(length))
+                ok(repeat, st)
+                ok(fetch, st)
+                text = C.create_string_buffer(64)
+                ok(data, st, 1, 1, text, 64, None)
+                require(text.value == ('-' + sample).encode(), f'Canonical {code} {text.value}')
+                ok(free_st, st, 0)
+                ok(column, st, 1, code, C.byref(out, 1), size, C.byref(length))
+                ok(repeat, st)
+                ok(fetch, st)
+                require(length.value == size and out.raw[1:29] == raw, f'Bound interval {code}')
+                ok(free_st, st, 0)
+                ok(free_st, st, 2)
+                ok(free_st, st, 3)
+            log('PASS interval round trips', route, len(samples))
+            for sample, code in [('1-12', 107), ('1 24', 108), ('1:60', 113), ('100', 103)]:
+                read(repr(sample), code, None, '22015')
+            read("'1:2x'", 113, None, '22018')
+            read("'2.123456789'", 106, packed(106, 0, (0, 0, 0, 2, 123456000)), '01S07')
+            ok(field, ard, 1, 2, P(110), 0)
+            for key, cls, expected in [(1002, S, 10), (1007, S, 10), (1005, S, 6), (26, I, 2)]:
+                got = cls()
+                ok(getfield, ard, 1, key, C.byref(got), 0, None)
+                require(got.value == expected, f'Interval descriptor {key}: {got.value}')
+            ok(field, ard, 1, 26, P(10), 0)
+            ok(field, ard, 1, 1005, P(9), 0)
+            full = packed(110, 1, (4294967295, 23, 59, 59, 123456789))
+            read("'-4294967295 23:59:59.123456789'", -99, full)
+            read("'4294967296 00:00:00'", -99, None, '22015')
+            log('PASS interval precision', route)
+            sql(db, 'CREATE TABLE durations(id INTEGER PRIMARY KEY, v TEXT)')
+            ok(prepare, st, wide('INSERT INTO durations(v) VALUES(?)'), -3)
+            bad = C.create_string_buffer(packed(107, 0, (3, 12)))
+            length.value = size
+            ok(bind, st, 1, 1, 107, 12, 64, 0, bad, size, C.byref(length))
+            require(repeat(st) == -1, 'Invalid trailing month accepted')
+            diagnostic(3, st, '22015')
+            sql(db, 'SELECT count(*) FROM durations', 0)
+            ok(free_st, st, 3)
+            ok(prepare, st, wide('SELECT ?'), -3)
+            valid = C.create_string_buffer(packed(107, 0, (3, 11)))
+            ok(bind, st, 1, 1, 99, 107, 2, 0, valid, size, C.byref(length))
+            ok(repeat, st)
+            ok(fetch, st)
+            ok(data, st, 1, 1, text, 64, None)
+            require(text.value == b'3-11', 'Default C interval')
+            ok(free_st, st, 0)
+            ok(free_st, st, 3)
+            log('PASS interval input', route)
+            values = C.create_string_buffer(full + packed(110, 0, (0, 1, 2, 3, 0)) + bytes(size))
+            lengths = (L * 3)(size, size, -1)
+            ok(setting, st, 22, P(3), 0)
+            ok(prepare, st, wide('INSERT INTO durations(v) VALUES(?)'), -3)
+            ok(bind, st, 1, 1, 110, 12, 64, 0, values, size, lengths)
+            ok(field, apd, 1, 26, P(10), 0)
+            ok(field, apd, 1, 1005, P(9), 0)
+            ok(repeat, st)
+            ok(free_st, st, 3)
+            ok(setting, st, 22, P(1), 0)
+            sql(db, "SELECT count(*) FROM durations WHERE v='-4294967295 23:59:59.123456789'", 1)
+            sql(db, 'SELECT count(*) FROM durations WHERE v IS NULL', 1)
+            ok(setting, st, 27, P(3), 0)
+            rows = C.create_string_buffer(86)
+            ok(column, st, 1, 110, C.byref(rows, 1), size, lengths)
+            ok(field, ard, 1, 26, P(10), 0)
+            ok(field, ard, 1, 1005, P(9), 0)
+            ok(execute, st, wide('SELECT v FROM durations ORDER BY id'), -3)
+            ok(fetch, st)
+            require(rows.raw[1:57] == values.raw[:56] and list(lengths) == [28, 28, -1],
+                    'Interval arrays')
+            log('PASS interval arrays', route)
+        finally:
+            if st: free_st(st, 1)
+            if db:
+                disconnect(db)
+                free_db(db)
+
     def commented_escapes():
         native = fn('SQLNativeSqlW', P, P, I, P, I, P)
         prepare = fn('SQLPrepareW', P, P, I)
@@ -3592,6 +3729,7 @@ def exercise(lib, driver, version, log):
             dynamic_headers()
             batches()
             batch_visibility()
+            intervals()
             commented_escapes()
             parameter_types()
             quoted_connections()

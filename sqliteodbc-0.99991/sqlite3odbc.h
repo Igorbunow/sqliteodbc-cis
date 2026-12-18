@@ -219,7 +219,7 @@ typedef struct {
     SQLLEN *indp;       /**< NULL indicator, may alias lenp */
     SQLPOINTER valp;	/**< Value buffer */
     int index;		/**< Index of column in result */
-    SQLSMALLINT precision, scale; /* SQL_C_NUMERIC binding */
+    SQLSMALLINT precision, scale, leading; /* Numeric and interval binding */
     int offs;		/**< Byte offset for SQLGetData() */
 } BINDCOL;
 
@@ -235,7 +235,7 @@ typedef struct {
     int type, stype;	/**< ODBC and SQL types */
     SQLULEN coldef;
     int scale;	/**< from SQLBindParameter() */
-    SQLSMALLINT app_precision, app_scale; /**< APD SQL_C_NUMERIC fields */
+    SQLSMALLINT app_precision, app_scale, app_leading; /**< APD numeric and interval fields */
     SQLLEN max;		/**< Max. size size of parameter buffer */
     SQLLEN *lenp;	/**< Actual size of parameter buffer */
     SQLLEN *lenp0;	/**< Actual size of parameter buffer, initial value */
@@ -276,7 +276,7 @@ typedef struct {
  */
 
 typedef struct {
-    SQLSMALLINT type, prec, scale, nullable;
+    SQLSMALLINT type, prec, scale, nullable, leading;
     int pending_datetime; /* SQL_DATETIME shares its value with SQL_C_DATE. */
     SQLLEN bytes;
     SQLULEN size;

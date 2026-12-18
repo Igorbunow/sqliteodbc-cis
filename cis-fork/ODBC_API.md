@@ -802,3 +802,23 @@ token supplies the literal. Date and time escapes reject missing quotes,
 missing closing braces and extra tokens, including inside scalar escapes.
 This checks syntax, not calendar validity. Outer join escapes accept a
 comment immediately after OJ. NOSCAN retains the original input.
+
+Windows x64 alpha.259 passed 15 expressions, one parameter and six
+malformed cases directly and through the driver manager.
+
+### C interval conversions — alpha.260
+
+SQLGetData, SQLBindCol and SQLBindParameter support all 13 ODBC 3
+SQL_C_INTERVAL_* qualifiers. Use a TEXT column to preserve the signed
+canonical representation (for example -2-06 or -12 03:04:05.123456789).
+Bind a character SQL target or the matching interval qualifier. The
+bound C type selects the fields on input. SQL_C_DEFAULT follows an
+explicit interval parameter type. SQLite supplies no native interval
+arithmetic. The driver does not infer units or convert months to days.
+
+The default leading precision is two digits and fractional seconds
+default to six digits. Set SQL_DESC_DATETIME_INTERVAL_PRECISION (1–10,
+limited to 4294967295) and SQL_DESC_PRECISION (0–9 for seconds) on the
+ARD or APD after binding. Use SQL_ARD_TYPE to apply ARD precision in
+SQLGetData. Nonzero fractional loss on read returns 01S07. Invalid text
+returns 22018. Excess field values and lossy interval writes return 22015.
