@@ -3710,6 +3710,74 @@ def exercise(lib, driver, version, log):
                         query = ('SELECT id FROM copies WHERE id>? GROUP BY id,total '
                                  'HAVING count(*) FILTER (WHERE total=?)>0 AND id=?')
                         check_repeated_source('aggregate', query, (integer, price, integer))
+                        update_sources = [
+                            ('UPDATE copies SET total=? FROM prices WHERE prices.id=? AND copies.id=?',
+                             (price, label, integer)),
+                            ('UPDATE copies AS c SET id=?,code=? FROM prices AS p WHERE c.total=? AND p.cost=?',
+                             (integer, label, price, price)),
+                            ('UPDATE copies SET (code,total)=(?,?) FROM prices WHERE qty=? AND code=?',
+                             (label, price, integer, label)),
+                            ('UPDATE OR IGNORE prices AS p SET id=? FROM copies c WHERE c.id=? AND p.id=?',
+                             (label, integer, label)),
+                            ('UPDATE copies AS c SET total=? FROM copies AS d WHERE d.code=? AND c.id=?',
+                             (price, label, integer)),
+                            ('UPDATE copies SET total=? FROM price_view AS p WHERE p.cost=? AND p.qty=?',
+                             (price, vp, vi)),
+                            ('UPDATE copies SET total=? FROM [other db].[p q] AS q WHERE q.[item name]=?',
+                             (price, label)),
+                            ('UPDATE copies AS c SET total=? FROM prices p JOIN parts r ON r.id=p.qty AND r.id=? '
+                             'WHERE p.id=? AND c.id=?', (price, integer, label, integer)),
+                            ('UPDATE copies AS c SET code=? FROM prices p, parts r WHERE p.cost=? AND r.id=?',
+                             (label, price, integer)),
+                            ('UPDATE copies SET total=? FROM (SELECT id,qty FROM prices WHERE cost=?) p '
+                             'WHERE p.id=? AND qty=?', (price, price, vl, vi)),
+                            ('WITH x AS (SELECT id,qty FROM prices WHERE cost=?) UPDATE copies AS c SET total=? '
+                             'FROM x WHERE x.id=? AND qty=? AND c.code=?', (price, price, vl, vi, label)),
+                            ('UPDATE copies AS c SET total=? FROM prices p WHERE (p.id,c.id) IN (VALUES (?,?))',
+                             (price, label, integer)),
+                            ('UPDATE copies SET total=total+? FROM prices WHERE prices.qty BETWEEN ? AND ?',
+                             (fallback, integer, integer)),
+                            ('UPDATE copies SET total=? FROM prices WHERE prices.id LIKE ? RETURNING total,?',
+                             (price, label, fallback)),
+                            ('UPDATE copies SET total=? FROM prices p WHERE p.qty IS DISTINCT FROM ?',
+                             (price, integer)),
+                            ('UPDATE copies SET total=? WHERE id IS NOT DISTINCT FROM ?', (price, integer)),
+                            ('UPDATE copies SET total=? FROM prices p WHERE EXISTS (SELECT 1 WHERE p.qty=?)',
+                             (price, integer)),
+                            ('UPDATE copies AS c SET total=(SELECT cost FROM prices WHERE id=?) '
+                             'FROM copies AS d WHERE d.code=? AND c.id=?', (label, label, integer))]
+                        for idx, (query, types) in enumerate(update_sources):
+                            log('Update source case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS update source metadata', route, 'Legacy' if legacy else 'Auto', len(update_sources))
+                        query = ('UPDATE copies AS c SET total=? FROM copies AS d '
+                                 'WHERE c.id=? AND d.id=? AND d.total=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer, integer, price)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, want, count in [((71, 301, 302, 62), 71, 1), ((88, 301, 302, 63), 71, 0),
+                                           ((91, 301, 302, 62), 91, 1)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            rc = fn('SQLExecute', P)(stmt)
+                            require(rc == (0 if count else 100), f'Update source rc={rc} expected count {count}')
+                            affected = L(-1)
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == count, f'Update source rows {affected.value} expected {count}')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT total FROM copies WHERE id=301', want)
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS update source execution', route, 71, 71, 91, 'source 62')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

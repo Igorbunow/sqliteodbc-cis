@@ -1238,3 +1238,17 @@ WINDOW, ORDER BY and LIMIT end the preceding predicate. IS DISTINCT FROM
 and IS NOT DISTINCT FROM in a projection no longer hide the source list.
 Computed operands such as COUNT(*) and untyped aggregate aliases retain
 the text fallback. Legacy mode and query execution are unchanged.
+
+Windows x64 acceptance for alpha.287 (f0109be) passed on 2026-12-18.
+All 24 aggregate cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. Re-execution returned 301, 302 and no rows.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### UPDATE FROM — alpha.288
+
+ParameterMetadata=Auto uses the target declaration for direct SET markers
+and row assignments in UPDATE FROM. Simple ON and WHERE predicates can
+reference the target or named sources, including joins, views, CTEs and
+derived tables. Use distinct aliases for self-joins. Unresolved source
+columns and computed operands retain the text fallback. Legacy mode and
+execution are unchanged.

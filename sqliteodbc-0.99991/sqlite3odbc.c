@@ -10782,7 +10782,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     DBC *d = s->dbc;
     int ok = 0;
     ParamSource sources[64] = {0}, destination = {0};
-    int select_at = 0;
+    int select_at = 0, update_from = 0;
     int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0, filter_depth = 0;
@@ -10828,7 +10828,27 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         /* Named write targets follow the same lookup rules as SELECT. */
         sources[0].schema = schema;
         sources[0].table = table;
+        sources[0].owner = alias ? alias : table;
         source_count = 1;
+        if (PW(0,"update")) {
+            /* The target owns SET columns even when a read source has
+             * the same column. Keep both visible in WHERE subqueries. */
+            int level = 0;
+            for (j = i; j < n; ++j) {
+                if (PW(j,"(")) ++level;
+                if (PW(j,")") && --level < 0) goto done;
+                if (level) continue;
+                if (PW(j,"where") || PW(j,"returning")) break;
+                if (PW(j,"from") && !PW(j-1,"distinct")) {
+                    int count = param_sources(t, j+1, n, sources+1, array_size(sources)-1);
+                    if (!count || param_named_source(sources+1, count, sources[0].owner))
+                        goto done;
+                    source_count += count;
+                    update_from = j;
+                    break;
+                }
+            }
+        }
         if (insert) {
             if (PW(i,"(")) {
                 start = ++i;
@@ -10930,6 +10950,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (read_select && !depth && (PW(i,"group") || PW(i,"order") ||
             PW(i,"limit") || (PW(i,"window") && PW(i+2,"as"))))
             where = 0;
+        if (update_from && i == update_from) where = assignments = 0;
         if (join_on || having ||
             (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set")))) {
             where = 1;
@@ -10939,7 +10960,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             (table || PW(0,"select")) && i+1 < n &&
             (join_on || having || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
-            param_predicate(t, i+1, n);
+            param_predicate(t, i+1, assignments && update_from ? update_from : n);
         if ((PW(i,"join") && source_count < 2) || (i != select_at && PW(i,"select")) ||
             PW(i,"union") || PW(i,"except") || PW(i,"intersect") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
@@ -11003,7 +11024,12 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
-            if (!owner && t[i].outer && (PW(0,"select") || (select_at && !write_side)) &&
+            if (update_from && assignments && !owner) {
+                param_source_decl(s, sources, t[pos].text, records + j++);
+                continue;
+            }
+            if (!owner && t[i].outer &&
+                (PW(0,"select") || update_from || (select_at && !write_side)) &&
                 param_row_name(t+pos)) {
                 ParamOuter *ref = t[i].outer;
                 memcpy(ref->column, t[pos].text, sizeof(ref->column));
