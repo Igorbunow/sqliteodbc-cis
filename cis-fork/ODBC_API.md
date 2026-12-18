@@ -790,3 +790,15 @@ The translator can consume comments in the replaced syntax. Comments
 outside the escape and quoted data remain intact. Question marks inside
 comments do not create parameter markers. SQL_ATTR_NOSCAN still bypasses
 escape translation.
+
+Windows x64 alpha.258 passed all eight commented scalar expressions
+and prepared marker counting directly and through the driver manager.
+
+### Literal escape boundaries — alpha.259
+
+The translator skips SQL comments after the opening brace and around
+date, time, timestamp, GUID and LIKE escape literals. Only the quoted
+token supplies the literal. Date and time escapes reject missing quotes,
+missing closing braces and extra tokens, including inside scalar escapes.
+This checks syntax, not calendar validity. Outer join escapes accept a
+comment immediately after OJ. NOSCAN retains the original input.

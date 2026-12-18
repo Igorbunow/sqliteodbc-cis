@@ -3477,24 +3477,21 @@ errout:
 	     * {oj ...}, {fn ...} etc.
 	     */
 	    if (!noscan) {
-		int ojfn = 0, brc = 0;
-		char *end = q + 1, *start;
-
-		while (*end && ISSPACE(*end)) {
-		    ++end;
-		}
+		int brc = 0;
+                char *end = sql_skip_trivia(q + 1), *start;
+                int temporal = !strncasecmp(end, "ts", 2) ? 2 :
+                    (*end == 'd' || *end == 'D' || *end == 't' || *end == 'T');
 #ifdef SQL_C_GUID
                 if (!strncasecmp(end, "guid", 4) &&
-                    (ISSPACE(end[4]) || end[4] == '\'' || end[4] == '}' || !end[4])) {
+                    (sql_skip_trivia(end + 4) != end + 4 || end[4] == '\'' || end[4] == '}' || !end[4])) {
                     SQLGUID value;
                     char *literal = end + 4, *close;
 
-                    while (ISSPACE(*literal)) ++literal;
+                    literal = sql_skip_trivia(literal);
                     if (*literal != '\'') goto guid_error;
                     close = strchr(++literal, '\'');
                     if (!close || !parse_guid(literal, close - literal, &value)) goto guid_error;
-                    ++close;
-                    while (ISSPACE(*close)) ++close;
+                    close = sql_skip_trivia(close + 1);
                     if (*close != '}') goto guid_error;
                     *p++ = '\'';
                     format_guid(p, &value);
@@ -3508,58 +3505,32 @@ guid_error:
                     goto errout;
                 }
 #endif
-		/* Unlike {fn ...}, LIKE's escape keyword is SQL syntax. */
-		if (strncasecmp(end, "escape", 6) == 0 &&
-		    (ISSPACE(end[6]) || end[6] == '\'' ||
-		     end[6] == '}' || end[6] == '\0')) {
-		    char *literal, *after;
+                /* Only the quoted token belongs to a literal escape. Comments
+                 * on either side can contain quotes, braces and markers. */
+                if (temporal || !strncasecmp(end, "escape", 6)) {
+                    char *keyword_end = end + (temporal ? temporal : 6);
+                    char *literal = sql_skip_trivia(keyword_end);
 
-		    end += 6;
-		    while (*end && ISSPACE(*end)) {
-			++end;
-		    }
-		    literal = end;
-		    if (*end != '\'') {
-			goto escape_error;
-		    }
-		    ++end;
-		    while (*end) {
-			if (*end == '\'') {
-			    if (end[1] != '\'') {
-				break;
-			    }
-			    ++end;
-			}
-			++end;
-		    }
-		    if (!*end) {
-			goto escape_error;
-		    }
-		    after = end + 1;
-		    while (*after && ISSPACE(*after)) {
-			++after;
-		    }
-		    if (*after != '}') {
-			goto escape_error;
-		    }
-		    memcpy(p, " ESCAPE ", 8);
-		    p += 8;
-		    while (literal <= end) {
-			*p++ = *literal++;
-		    }
-		    q = after;
-		    break;
-	escape_error:
-		    freep(&out);
-		    if (errmsg) {
-			*errmsg = "invalid ODBC LIKE escape clause";
-		    }
-		    goto errout;
-		}
-		if (*end != 'd' && *end != 'D' &&
-		    *end != 't' && *end != 'T') {
-		    ojfn = 1;
-		}
+                    if (literal != keyword_end || !*literal || *literal == '}' ||
+                        *literal == '\'') {
+                        char *after = sql_token_end(literal);
+                        char *close = sql_skip_trivia(after);
+                        if (*literal != '\'' || *close != '}') {
+                            freep(&out);
+                            if (errmsg) *errmsg = temporal ? "invalid ODBC temporal literal" :
+                                                             "invalid ODBC LIKE escape clause";
+                            goto errout;
+                        }
+                        if (!temporal) {
+                            memcpy(p, " ESCAPE ", 8);
+                            p += 8;
+                        }
+                        memcpy(p, literal, after - literal);
+                        p += after - literal;
+                        q = close;
+                        break;
+                    }
+                }
 		start = end;
 		while (*end) {
                     char *after_token = sql_token_end(end);
@@ -3578,7 +3549,9 @@ guid_error:
                             if (*end != '{') continue;
                         } else {
                             freep(&nsql);
-                            if (nerr && !strcmp(nerr, "invalid ODBC GUID literal")) {
+                            if (nerr && (!strcmp(nerr, "invalid ODBC GUID literal") ||
+                                         !strcmp(nerr, "invalid ODBC temporal literal") ||
+                                         !strcmp(nerr, "invalid ODBC LIKE escape clause"))) {
                                 freep(&out);
                                 if (errmsg) *errmsg = nerr;
                                 goto errout;
@@ -3595,100 +3568,81 @@ guid_error:
 		    ++end;
 		}
 		if (*end == '}') {
-		    char *end2 = end - 1;
+                    /* Only map complete function names in an FN escape.
+                     * Each replacement fits in the original escape. */
+                    if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
+                        sql_skip_trivia(start + 2) != start + 2) {
+                        static const struct {
+                            const char *odbc, *native;
+                        } names[] = {
+                            { "LOG", "ln" },
+                            { "DATABASE", "cis_db" }, { "USER", "cis_user" },
+                            { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
+                            { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
+                            { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
+                            { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
+                            { "OCTET_LENGTH", "cis_octets" },
+                            { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
+                            { "CONCAT", "cis_cat" },
+                            { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
+                            { "MOD", "cis_m" }, { "COT", "cis_c" },
+                            { "ATAN2", "cis_at2" },
+                            { "NOW", "cis_now" }, { "CURDATE", "cis_cd" },
+                            { "CURTIME", "cis_ct" }, { "CURRENT_DATE", "cis_cd" },
+                            { "CURRENT_TIME", "cis_time" }, { "CURRENT_TIMESTAMP", "cis_stamp" },
+                            { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
+                            { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
+                            { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
+                            { "WEEK", "cis_w" }, { "DAYNAME", "cis_dn" },
+                            { "MONTHNAME", "cis_mn" }, { "HOUR", "cis_h" },
+                            { "MINUTE", "cis_min" }, { "SECOND", "cis_s" },
+                            { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
+                            { "RAND", "cis_ra" },
+                            { "UCASE", "upper" }, { "LCASE", "lower" },
+                            { "SUBSTRING", "substr" },
+                            { "CHAR_LENGTH", "length" },
+                            { "CHARACTER_LENGTH", "length" }
+                        };
+                        char *name = start + 2;
+                        int k;
 
-		    if (ojfn) {
-                        /* Only map complete function names in an FN escape.
-                         * Each replacement fits in the original escape. */
-                        if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
-                            sql_skip_trivia(start + 2) != start + 2) {
-                            static const struct {
-                                const char *odbc, *native;
-                            } names[] = {
-                                { "LOG", "ln" },
-                                { "DATABASE", "cis_db" }, { "USER", "cis_user" },
-                                { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
-                                { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
-                                { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
-                                { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
-                                { "OCTET_LENGTH", "cis_octets" },
-                                { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
-                                { "CONCAT", "cis_cat" },
-                                { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
-                                { "MOD", "cis_m" }, { "COT", "cis_c" },
-                                { "ATAN2", "cis_at2" },
-                                { "NOW", "cis_now" }, { "CURDATE", "cis_cd" },
-                                { "CURTIME", "cis_ct" }, { "CURRENT_DATE", "cis_cd" },
-                                { "CURRENT_TIME", "cis_time" }, { "CURRENT_TIMESTAMP", "cis_stamp" },
-                                { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
-                                { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
-                                { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
-                                { "WEEK", "cis_w" }, { "DAYNAME", "cis_dn" },
-                                { "MONTHNAME", "cis_mn" }, { "HOUR", "cis_h" },
-                                { "MINUTE", "cis_min" }, { "SECOND", "cis_s" },
-                                { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
-                                { "RAND", "cis_ra" },
-                                { "UCASE", "upper" }, { "LCASE", "lower" },
-                                { "SUBSTRING", "substr" },
-                                { "CHAR_LENGTH", "length" },
-                                { "CHARACTER_LENGTH", "length" }
-                            };
-                            char *name = start + 2;
-                            int k;
+                        char *function = sql_skip_trivia(name);
+                        while (name < function) *p++ = *name++;
+                        start = temporal_prefix(name, end, &p);
+                        if (start == name) start = position_prefix(name, end, &p);
+                        if (start == name) start = convert_prefix(name, end, &p);
+                        for (k = 0; start == name && k < (int) array_size(names); ++k) {
+                            size_t len = strlen(names[k].odbc);
+                            char *paren;
 
-                            char *function = sql_skip_trivia(name);
-                            while (name < function) *p++ = *name++;
-                            start = temporal_prefix(name, end, &p);
-                            if (start == name) start = position_prefix(name, end, &p);
-                            if (start == name) start = convert_prefix(name, end, &p);
-                            for (k = 0; start == name && k < (int) array_size(names); ++k) {
-                                size_t len = strlen(names[k].odbc);
-                                char *paren;
-
-                                if ((size_t)(end - name) < len ||
-                                    strncasecmp(name, names[k].odbc, len)) continue;
-                                paren = sql_skip_trivia(name + len);
-                                if (paren == end && !strncmp(names[k].odbc, "CURRENT_", 8)) {
-                                    len = strlen(names[k].native);
-                                    memcpy(p, names[k].native, len);
-                                    p += len;
-                                    *p++ = '(';
-                                    *p++ = ')';
-                                    start = end;
-                                    break;
-                                }
-                                if (paren == end || *paren != '(') continue;
-                                start += len;
+                            if ((size_t)(end - name) < len ||
+                                strncasecmp(name, names[k].odbc, len)) continue;
+                            paren = sql_skip_trivia(name + len);
+                            if (paren == end && !strncmp(names[k].odbc, "CURRENT_", 8)) {
                                 len = strlen(names[k].native);
                                 memcpy(p, names[k].native, len);
                                 p += len;
+                                *p++ = '(';
+                                *p++ = ')';
+                                start = end;
                                 break;
                             }
-                        } else {
-                            while (start < end && !ISSPACE(*start)) ++start;
+                            if (paren == end || *paren != '(') continue;
+                            start += len;
+                            len = strlen(names[k].native);
+                            memcpy(p, names[k].native, len);
+                            p += len;
+                            break;
                         }
-			while (start < end) {
-			    *p++ = *start;
-			    ++start;
-			}
-			q = end;
-			break;
-		    } else {
-			while (start < end2 && *start != '\'') {
-			    ++start;
-			}
-			while (end2 > start && *end2 != '\'') {
-			    --end2;
-			}
-			if (*start == '\'' && *end2 == '\'') {
-			    while (start <= end2) {
-				*p++ = *start;
-				++start;
-			    }
-			    q = end;
-			    break;
-			}
-		    }
+                    } else if (end - start > 2 && !strncasecmp(start, "oj", 2) &&
+                               sql_skip_trivia(start + 2) != start + 2) {
+                        start += 2;
+                    } else {
+                        while (start < end && !ISSPACE(*start)) ++start;
+                    }
+                    while (start < end) *p++ = *start++;
+                    q = end;
+                    break;
 		}
 	    }
 	    /* FALL THROUGH */

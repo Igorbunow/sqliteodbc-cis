@@ -1979,6 +1979,15 @@ def exercise(lib, driver, version, log):
                     ("{fn CONVERT /* ? */ ('12', /* x */ SQL_INTEGER /* } */)} = 12", 'cis_cv'),
                     ("{fn EXTRACT /* ? */ (YEAR /* x */ FROM '2024-02-29')} = 2024", 'cis_y'),
                     ("{fn TIMESTAMPDIFF(/* x */ SQL_TSI_DAY /* y */, '2024-02-28', '2024-03-01')} = 2", 'cis_dif'),
+                    ("{d /* 'wrong' ? */ '2024-02-29' /* 'wrong' */} = '2024-02-29'", "'2024-02-29'"),
+                    ("{ /* ? */ t -- 'wrong'\n '12:34:56' /* } */} = '12:34:56'", "'12:34:56'"),
+                    ("{fn YEAR({ts/* ' */'2024-02-29 12:34:56'/* ' */})} = 2024", 'cis_y'),
+                    ("{guid/* ? */'FEDCBA98-7654-ABCD-9876-0123456789AB'/* } */} = "
+                     "'fedcba98-7654-abcd-9876-0123456789ab'", 'fedcba98'),
+                    ("'a%b' LIKE 'a!%b' {escape/* ? */'!' -- }\n}", 'ESCAPE'),
+                    ("{ /* } */ fn UCASE('test')} = 'TEST'", 'upper'),
+                    ("count(*) FROM {oj/* ? */ (SELECT 1 AS x) a LEFT JOIN "
+                     "(SELECT 2 AS x) b ON a.x=b.x} WHERE b.x IS NULL", 'LEFT JOIN'),
                     ("{fn/* ? */UCASE('/*abc*/')} = '/*ABC*/'", 'upper')]
                 for index, (expression, target) in enumerate(cases):
                     query = 'SELECT ' + expression + ' /* {fn UCASE(?)} */'
@@ -2004,6 +2013,14 @@ def exercise(lib, driver, version, log):
                 finally:
                     ok(free_st, st, 1)
                 log('PASS commented escapes', route, len(cases), markers.value)
+                if not driver:
+                    for bad in ("{d /* ? */ ?}", "{t '12:00' extra}", "{ts 'unclosed}",
+                                "{fn YEAR({d '2024-01-01' extra})}", "{escape /* ? */ !}",
+                                "{guid /* ? */ 'bad'}"):
+                        rc = native(db, wide('SELECT ' + bad), -3, out, 2048, C.byref(length))
+                        require(rc == -1, f'Accepted malformed escape {bad}')
+                        diagnostic(2, db, 'HY000')
+                    log('PASS malformed literal escapes', route, 6)
             finally:
                 ok(disconnect, db)
         finally:

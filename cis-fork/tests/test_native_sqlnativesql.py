@@ -146,6 +146,8 @@ int main(void) {
     translate(&d,"SELECT UCASE(?)","SELECT UCASE(?)");
     translate(&d,"SELECT {fn UCASE /* ? */ (?)}","SELECT  upper /* ? */ (?)");
     translate(&d,"SELECT {fn CONVERT(coalesce(?,1), /* ? */ SQL_INTEGER)}","SELECT  cis_cv(coalesce(?,1),'4')");
+    translate(&d,"SELECT {d /* 'wrong' ? */ '2024-02-29' /* 'wrong' */}","SELECT '2024-02-29'");
+    translate(&d,"SELECT {ts/* ? */'2024-02-29 12:34:56'/* } */}","SELECT '2024-02-29 12:34:56'");
     translate(&d,"SELECT {d '2026-12-14'}","SELECT '2026-12-14'");
     translate(&d,"SELECT 'a%b' LIKE 'a!%b' {escape '!'}",
                   "SELECT 'a%b' LIKE 'a!%b'  ESCAPE '!'");
