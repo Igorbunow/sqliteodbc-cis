@@ -2909,6 +2909,51 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS row value update', route, 19, 44)
+                        ranges = [
+                            ('SELECT * FROM prices WHERE (id,cost) BETWEEN (?,?) AND (?,?)', (label, price) * 2),
+                            ('SELECT * FROM prices p WHERE (p.qty,p.id,p.cost) NOT BETWEEN (?,?,?) AND (?,?,?)',
+                             (integer, label, price) * 2),
+                            ('SELECT * FROM prices WHERE (qty,id) IN (VALUES (?,?),(?,?),(?,?))', (integer, label) * 3),
+                            ('SELECT * FROM prices WHERE (qty,cost) NOT IN ((?,?),(?,?))', (integer, price) * 2),
+                            ('SELECT * FROM price_view WHERE (qty,cost) NOT IN (VALUES (?,?))', (vi, vp)),
+                            ('SELECT * FROM [other db].[p q] WHERE ([item name],id) BETWEEN (?,?) AND (?,?)',
+                             (label, integer) * 2),
+                            (joined + 'WHERE (qty,price) IN (VALUES (?,?),(?,?))', (integer, price) * 2),
+                            (joined + 'WHERE (p.id,q.cost) BETWEEN (?,?) AND (?,?) AND qty=?', (integer, price) * 2 + (integer,)),
+                            ('SELECT * FROM parts JOIN prices USING(id) WHERE (id,cost) IN (VALUES (?,?),(?,?))',
+                             (fallback, price) * 2),
+                            ('UPDATE prices SET cost=? WHERE (qty,id) NOT IN (VALUES (?,?),(?,?))', (price,) + (integer, label) * 2),
+                            ('DELETE FROM prices WHERE (qty,id) BETWEEN (?,?) AND (?,?)', (integer, label) * 2),
+                            ('SELECT * FROM prices WHERE (qty,id) IN (VALUES (?,?),(?,upper(?))) AND cost=?',
+                             (fallback,) * 4 + (price,)),
+                            ('SELECT * FROM prices WHERE (qty,id) BETWEEN (?,?) AND (?+1,?)', (fallback,) * 4),
+                            ('SELECT * FROM prices WHERE (qty,id) IN (VALUES ' + ','.join(['(?,?)'] * 60) + ')',
+                             (integer, label) * 60)]
+                        for idx, (query, types) in enumerate(ranges):
+                            log('Row range case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS row range metadata', route, 'Legacy' if legacy else 'Auto', len(ranges))
+                        query = 'SELECT qty FROM prices WHERE (qty,cost) IN (VALUES (?,?),(?,?))'
+                        ok(prepare, stmt, wide(query), -3)
+                        values = [I(v) for v in (19, 45, 19, 44)]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(fetch, stmt)
+                        ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                        require(actual.value == 19 and fetch(stmt) == 100, 'Wrong row list result')
+                        ok(free_st, stmt, 0)
+                        values[3].value = 43
+                        ok(fn('SQLExecute', P), stmt)
+                        require(fetch(stmt) == 100, 'Stale second tuple')
+                        ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS row list execution', route, 19, 'then empty')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

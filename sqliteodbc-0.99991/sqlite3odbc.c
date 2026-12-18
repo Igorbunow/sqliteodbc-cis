@@ -10333,6 +10333,51 @@ param_row_name(ParamToken *t)
            !param_word(t, "current_date") && !param_word(t, "current_timestamp"));
 }
 
+/* Each bound or list member must be a complete marker row. Delay all
+ * assignments until the final member and predicate boundary are known. */
+static int
+param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
+{
+    int starts[128], rows = 0, j, k, range;
+
+    if (PW(i,"not")) ++i;
+    range = PW(i,"between");
+    if (range) {
+        ++i;
+    } else if (PW(i,"in") && PW(i+1,"(")) {
+        i += 2;
+        if (PW(i,"values")) ++i;
+    } else return 0;
+
+    for (;;) {
+        if (rows == (int)array_size(starts) || !PW(i,"(")) return 0;
+        starts[rows++] = ++i;
+        for (j = 0; j < width; ++j) {
+            if (i >= n || !PW(i,"?")) return 0;
+            ++i;
+            if (j + 1 < width) {
+                if (!PW(i,",")) return 0;
+                ++i;
+            }
+        }
+        if (!PW(i,")")) return 0;
+        ++i;
+        if (range) {
+            if (rows == 2) break;
+            if (!PW(i,"and")) return 0;
+        } else if (PW(i,")")) {
+            ++i;
+            break;
+        } else if (!PW(i,",")) return 0;
+        ++i;
+    }
+    if (!param_boundary(t, i, n)) return 0;
+    for (k = 0; k < rows; ++k)
+        for (j = 0; j < width; ++j)
+            t[starts[k] + 2*j].column = columns[j];
+    return 1;
+}
+
 /* Accept only a flat list of column references opposite a flat list of
  * markers. Save column positions until both lists and the boundary match. */
 static int
@@ -10368,8 +10413,11 @@ param_row_predicate(ParamToken *t, int i, int n)
         ++i;
         if (!side) {
             count = j;
+            if (count < 2) return 0;
+            if (!reverse && (PW(i,"in") || PW(i,"between") || PW(i,"not")))
+                return param_row_list(t, i, n, columns, count);
             i = param_comparison(t, i);
-            if (count < 2 || !i) return 0;
+            if (!i) return 0;
         } else if (count != j || !param_boundary(t, i, n)) return 0;
     }
     for (j = 0; j < count; ++j) t[first + 2*j].column = columns[j];
@@ -10490,8 +10538,9 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
             seen = 1;
             for (j = 0; j < markers; ++j) {
                 int pos = pending[j];
-                /* All markers of an IN list or BETWEEN share one token. */
-                if (!pos || (j && pos == pending[j-1])) continue;
+                /* A tuple can reuse a column token at nonadjacent markers.
+                 * Count distinct sources, not occurrences within a source. */
+                if (!pos || t[pos].source == i+1 || t[pos].source < 0) continue;
                 if (!strcasecmp(name, t[pos].text))
                     t[pos].source = t[pos].source ? -1 : i+1;
             }

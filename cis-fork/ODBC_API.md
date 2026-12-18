@@ -1033,3 +1033,17 @@ comparisons also recognize IS DISTINCT FROM and IS NOT DISTINCT FROM.
 The driver checks both lists before assigning any types. Mixed lists
 with literals or computed expressions do not use positional inference.
 Explicit bindings still take precedence. Legacy mode is unchanged.
+
+Windows x64 alpha.273 passed all 16 row value cases in Auto and Legacy,
+directly and through the Driver Manager. The two-column UPDATE stored
+quantity 19 and cost 44. DSN checks and the full ATTRIBUTES suite passed.
+
+### Row value ranges and membership — alpha.274
+
+ParameterMetadata=Auto pairs each column of a flat row with the matching
+markers of both BETWEEN bounds or every IN list member. NOT BETWEEN,
+NOT IN and IN (VALUES ...) follow the same rules. Each row must contain
+only markers and have the same width as the column list. Mixed expressions
+retain the fallback. Repeated unqualified references count once per
+joined source. A name shared by two sources still requires qualification
+for inference. Legacy mode and query execution are unchanged.
