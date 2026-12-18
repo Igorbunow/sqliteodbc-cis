@@ -10284,7 +10284,7 @@ param_boundary(ParamToken *t, int i, int n)
            (PW(i,"on") && PW(i+1,"conflict"));
 }
 
-/* Collect plain SELECT sources before matching ON and WHERE predicates.
+/* Collect SELECT sources before matching ON and WHERE predicates.
  * Never resolve a qualifier through an ambiguous or nested table list. */
 static int
 param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
@@ -10293,17 +10293,26 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
 
     while (i < n) {
         ParamSource *src;
-        if (count == limit || PW(i,"(")) return 0;
+        if (count == limit) return 0;
         src = sources + count;
-        src->schema = NULL;
-        if (PW(i+1,".")) {
-            src->schema = t[i].text;
-            i += 2;
+        if (PW(i,"(")) {
+            /* Only a previously isolated query can be a derived source.
+             * The closing token survives copying and compound-arm slicing. */
+            if (!t[i].cte || t[i].cte->name) return 0;
+            src->cte = t[i].cte;
+            src->owner = src->table = "";
+            while (i < n && !PW(i,")")) ++i;
+            if (i++ >= n) return 0;
+        } else {
+            if (PW(i+1,".")) {
+                src->schema = t[i].text;
+                i += 2;
+            }
+            if (i >= n || !t[i].text[0]) return 0;
+            if (!src->schema) src->cte = t[i].cte;
+            src->owner = src->table = t[i++].text;
+            if (PW(i,"(")) return 0;
         }
-        if (i >= n || !t[i].text[0]) return 0;
-        if (!src->schema) src->cte = t[i].cte;
-        src->owner = src->table = t[i++].text;
-        if (PW(i,"(")) return 0;
         if (PW(i,"as")) {
             if (++i >= n) return 0;
             src->owner = t[i++].text;
@@ -10537,8 +10546,13 @@ param_cte_decl(STMT *s, ParamCte *cte, const char *column, CISREC *record)
         cte->inspected = 1;
         /* Recreate lexical visibility without including enclosing predicates
          * or DML. Each inner WITH may shadow an outer source. */
-        sql = sqlite3_mprintf("%.*s\nSELECT * FROM \"%w\" AS q",
-            cte->prefix - cte->start, query + cte->start, cte->name);
+        if (cte->name) {
+            sql = sqlite3_mprintf("%.*s\nSELECT * FROM \"%w\" AS q",
+                cte->prefix - cte->start, query + cte->start, cte->name);
+        } else {
+            sql = sqlite3_mprintf("SELECT * FROM (%.*s\n) AS q",
+                cte->prefix - cte->start, query + cte->start);
+        }
         while (sql && scope->parent) {
             scope = scope->parent;
             sql = sqlite3_mprintf("%.*s\nSELECT * FROM (%z) AS q",
@@ -11139,10 +11153,10 @@ invalid:
     return 0;
 }
 
-/* Index WITH lists outside in. Inner bindings replace outer names only
+/* Index WITH lists and derived tables outside in. Inner bindings replace outer names only
  * through their own closing parenthesis. Keep the token budget shared. */
 static int
-param_with(ParamToken *t, int n, int start, ParamCte *ctes, int *used)
+param_query_source(ParamToken *t, int n, int start, ParamCte *ctes, int *used, int derived_source)
 {
     int i = start + 1, j, k, depth, end, base = *used;
     ParamCte *parent = NULL;
@@ -11154,10 +11168,19 @@ param_with(ParamToken *t, int n, int start, ParamCte *ctes, int *used)
     }
     if (start && end == n) return 0;
     for (j = base - 1; j >= 0; --j)
-        if (ctes[j].end > start) {
+        if (ctes[j].name && ctes[j].end > start) {
             parent = ctes + j;
             break;
         }
+    if (derived_source) {
+        ParamCte *derived = ctes + (*used)++;
+        derived->parent = parent;
+        derived->start = t[start].offset;
+        derived->prefix = t[end].offset;
+        t[start-1].cte = derived;
+        if (PW(start,"values")) t[start].values_body = 1;
+        return 1;
+    }
     if (PW(i,"recursive")) ++i;
     do {
         if (i >= end || !t[i].text[0]) return 0;
@@ -11243,13 +11266,18 @@ infer_parameters(STMT *s)
     if (!records) goto done;
     memset(records, 0, markers * sizeof(*records));
     for (j = 0; j < n; ++j) {
-        if (!PW(j,"with")) continue;
+        int derived = j >= 2 && PW(j-1,"(") &&
+            (PW(j-2,"from") || PW(j-2,"join") || PW(j-2,",")) &&
+            (PW(j,"select") || PW(j,"values") || PW(j,"with"));
+        if (!PW(j,"with") && !derived) continue;
         if (!ctes) {
             ctes = xmalloc(n * sizeof(*ctes));
             if (!ctes) goto done;
             memset(ctes, 0, n * sizeof(*ctes));
         }
-        if (!param_with(t, n, j, ctes, &used)) goto done;
+        /* Register the whole subquery before its own WITH list. */
+        if (derived && !param_query_source(t, n, j, ctes, &used, 1)) goto done;
+        if (PW(j,"with") && !param_query_source(t, n, j, ctes, &used, 0)) goto done;
     }
     if (param_scopes(s, t, n, markers, records, t[0].main_at)) {
         s->inferred = records;

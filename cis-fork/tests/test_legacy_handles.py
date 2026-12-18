@@ -2716,7 +2716,7 @@ def exercise(lib, driver, version, log):
                              'WHERE r.[item name]=? AND q.cost=?', (integer, integer, label, price)),
                             ('SELECT * FROM parts p JOIN prices q USING(id) WHERE id=?', (fallback,)),
                             ('SELECT * FROM parts p JOIN (SELECT * FROM prices) q ON q.qty=p.id '
-                             'WHERE p.id=?', (fallback,)),
+                             'WHERE p.id=?', (integer,)),
                             ('SELECT * FROM parts p, prices q WHERE p.id=?', (integer,)),
                             (joined + 'WHERE p.id=? AND q.id IN (SELECT ?)', (integer, fallback))]
                         for idx, (query, types) in enumerate(join_cases):
@@ -3232,7 +3232,7 @@ def exercise(lib, driver, version, log):
                              'OR code IN (SELECT id FROM prices WHERE qty=?)', (label, integer)),
                             ('SELECT * FROM prices WHERE qty=(SELECT qty FROM price_view WHERE cost=? LIMIT ?) '
                              'AND cost=?', (vp, page, price)),
-                            ('SELECT * FROM (SELECT id FROM prices WHERE qty=?) x WHERE x.id=?', (integer, fallback)),
+                            ('SELECT * FROM (SELECT id FROM prices WHERE qty=?) x WHERE x.id=?', (integer, vl)),
                             ('UPDATE copies SET total=(SELECT cost FROM prices WHERE id=?) WHERE id=?', (label, integer)),
                             ('DELETE FROM copies WHERE code IN (SELECT id FROM prices WHERE qty=?) AND total<?',
                              (integer, price)),
@@ -3365,7 +3365,7 @@ def exercise(lib, driver, version, log):
                              'SELECT id FROM prices WHERE EXISTS (SELECT 1 WHERE id=?)', (integer, label)),
                             ('UPDATE copies SET total=? WHERE EXISTS (SELECT 1 FROM prices WHERE code=?)', (price, label)),
                             ('DELETE FROM copies WHERE EXISTS (SELECT 1 FROM pair WHERE id=?)', (integer,)),
-                            ('SELECT * FROM (SELECT total FROM copies) x WHERE EXISTS (SELECT 1 WHERE total=?)', (fallback,))]
+                            ('SELECT * FROM (SELECT total FROM copies) x WHERE EXISTS (SELECT 1 WHERE total=?)', (vp,))]
                         for idx, (query, types) in enumerate(outer_cases):
                             log('Outer column case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -3592,29 +3592,73 @@ def exercise(lib, driver, version, log):
                             for number, item in enumerate(types, 1):
                                 check(number, fallback if legacy else item)
                         log('PASS nested WITH metadata', route, 'Legacy' if legacy else 'Auto', len(nested_cases))
+                        def check_repeated_source(kind, query, expected):
+                            ok(prepare, stmt, wide(query), -3)
+                            values = [I() for _ in expected]
+                            length = L(4)
+                            for number, item in enumerate(expected, 1):
+                                check(number, fallback if legacy else item)
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            for args, want in [((300, 91, 301), 301), ((301, 62, 302), 302), ((302, 62, 302), None)]:
+                                for value, arg in zip(values, args):
+                                    value.value = arg
+                                ok(fn('SQLExecute', P), stmt)
+                                if want is not None:
+                                    ok(fetch, stmt)
+                                    ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                    require(actual.value == want, f'Wrong {kind} row')
+                                require(fetch(stmt) == 100, f'Unexpected {kind} row')
+                                ok(free_st, stmt, 0)
+                            ok(free_st, stmt, 3)
+                            for number, item in enumerate(expected, 1):
+                                check(number, fallback if legacy else item)
+                            log(f'PASS {kind} execution', route, 301, 302, 'empty')
+
                         query = ('WITH x AS (SELECT id FROM copies WHERE id>?) SELECT id FROM x WHERE id IN '
                                  '(WITH x AS (SELECT id FROM copies WHERE total=?) SELECT id FROM x WHERE id=?)')
-                        ok(prepare, stmt, wide(query), -3)
-                        expected = (integer, price, vi)
-                        values = [I() for _ in expected]
-                        length = L(4)
-                        for number, item in enumerate(expected, 1):
-                            check(number, fallback if legacy else item)
-                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
-                        for args, want in [((300, 91, 301), 301), ((301, 62, 302), 302), ((302, 62, 302), None)]:
-                            for value, arg in zip(values, args):
-                                value.value = arg
-                            ok(fn('SQLExecute', P), stmt)
-                            if want is not None:
-                                ok(fetch, stmt)
-                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
-                                require(actual.value == want, 'Wrong nested WITH row')
-                            require(fetch(stmt) == 100, 'Unexpected nested WITH row')
-                            ok(free_st, stmt, 0)
-                        ok(free_st, stmt, 3)
-                        for number, item in enumerate(expected, 1):
-                            check(number, fallback if legacy else item)
-                        log('PASS nested WITH execution', route, 301, 302, 'empty')
+                        check_repeated_source('nested WITH', query, (integer, price, vi))
+                        derived_cases = [
+                            ('SELECT * FROM (SELECT id FROM prices WHERE qty=?) x WHERE x.id=?', (integer, vl)),
+                            ('SELECT * FROM (SELECT total AS cost FROM copies) WHERE cost BETWEEN ? AND ?', (vp, vp)),
+                            ('SELECT * FROM (SELECT id AS [part no] FROM copies WHERE code=?) AS [q x] '
+                             'WHERE [q x].[part no]=? LIMIT ?', (label, vi, page)),
+                            ('SELECT * FROM (SELECT id, total FROM copies) d JOIN prices p ON p.qty=d.id '
+                             'AND d.total=? WHERE p.id=? AND d.id=?', (vp, label, vi)),
+                            ('SELECT * FROM prices p JOIN (SELECT id,total FROM copies WHERE code=?) d '
+                             'ON d.id=p.qty WHERE total=? AND qty=?', (label, vp, integer)),
+                            ('SELECT * FROM (SELECT id FROM copies) x, (SELECT id FROM prices) y '
+                             'WHERE x.id=? AND y.id=?', (vi, vl)),
+                            ('SELECT * FROM (SELECT id FROM copies) x JOIN (SELECT id FROM prices) y '
+                             'USING(id) WHERE id=?', (fallback,)),
+                            ('SELECT * FROM (SELECT id+1 AS id FROM copies WHERE code=?) prices WHERE id=?',
+                             (label, fallback)),
+                            ('SELECT * FROM (SELECT id FROM copies) d WHERE EXISTS (SELECT 1 WHERE d.id=?)', (vi,)),
+                            ('SELECT * FROM (SELECT z.id FROM (SELECT id FROM copies WHERE total=?) z '
+                             'WHERE z.id=?) x WHERE x.id=?', (price, vi, vi)),
+                            ('WITH x AS (SELECT id FROM prices WHERE qty=?) SELECT * FROM (SELECT id FROM x '
+                             'WHERE id=?) d WHERE d.id=?', (integer, vl, vl)),
+                            ('SELECT * FROM (WITH x AS (SELECT id FROM copies WHERE total=?) SELECT id FROM x '
+                             'WHERE id=?) d WHERE d.id=?', (price, vi, vi)),
+                            ('SELECT * FROM (SELECT id FROM copies WHERE total=? UNION ALL SELECT id FROM copies '
+                             'WHERE code=?) x WHERE id=?', (price, label, vi)),
+                            ('SELECT * FROM (VALUES (CAST(? AS INTEGER)),(?)) x WHERE x.column1=? LIMIT ?',
+                             (vi, fallback, fallback, page)),
+                            ('INSERT INTO copies SELECT ?,?,? FROM (SELECT qty FROM prices WHERE id=?) d '
+                             'WHERE d.qty=?', (integer, label, price, label, vi)),
+                            ('SELECT * FROM (SELECT id,total FROM copies) d WHERE (d.id,d.total) IN (VALUES (?,?))',
+                             (vi, vp))]
+                        for names in (0, 1):
+                            sql(db, f'PRAGMA short_column_names={1-names}')
+                            sql(db, f'PRAGMA full_column_names={names}')
+                            for idx, (query, types) in enumerate(derived_cases):
+                                log('Derived case', route, legacy, names, idx)
+                                ok(prepare, stmt, wide(query), -3)
+                                for number, item in enumerate(types, 1):
+                                    check(number, fallback if legacy else item)
+                        log('PASS derived metadata', route, 'Legacy' if legacy else 'Auto', len(derived_cases) * 2)
+                        query = ('SELECT d.id FROM (SELECT id,total FROM copies WHERE id>?) AS d '
+                                 'WHERE d.total=? AND d.id=?')
+                        check_repeated_source('derived', query, (integer, vp, vi))
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

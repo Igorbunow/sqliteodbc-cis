@@ -1208,3 +1208,18 @@ projection with the enclosing WITH lists to obtain declared column types.
 The driver does not step that projection. Missing declarations or unresolved
 projections retain the text fallback. Marker ordinals still follow SQL text
 order across scopes. The existing 512-token budget and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.285 (e526ab2) passed on 2026-12-18.
+All 14 nested WITH cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. Re-execution returned 301, 302 and no rows.
+The verified DLL passed the DSN check and the full ATTRIBUTES suite.
+
+### Derived tables — alpha.286
+
+ParameterMetadata=Auto resolves predicates against subqueries in FROM,
+JOIN and comma-separated source lists. A read-only projection of the
+original subquery and any enclosing WITH lists supplies SQLite output
+names and declared types without executing the subquery. The driver
+reports unknown nullability for these outputs. A missing declaration,
+ambiguous unqualified name or failed projection retains the text fallback.
+Inner markers keep their positions. Legacy mode is unchanged.
