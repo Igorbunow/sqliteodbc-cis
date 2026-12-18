@@ -10544,6 +10544,24 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* END can name a column or alias where an operand or name is
+ * required. A dot after a numeric literal may be its decimal point. */
+static int
+param_end_name(ParamToken *t, int i)
+{
+    int p = i - 1;
+    if (p < 0 || PW(i+1,".")) return 1;
+    if (PW(p,".")) return p && param_row_name(t+p-1);
+    if (PW(p,"by") && p && (PW(p-1,"order") || PW(p-1,"group"))) return 1;
+    if (!t[p].quoted && t[p].text[0] && !t[p].text[1] &&
+        strchr("(,=<>+-*/%|&~", t[p].text[0])) return 1;
+    return PW(p,"select") || PW(p,"as") || PW(p,"from") || PW(p,"join") ||
+           PW(p,"where") || PW(p,"on") || PW(p,"having") || PW(p,"set") ||
+           PW(p,"case") || PW(p,"when") || PW(p,"then") || PW(p,"else") ||
+           PW(p,"and") || PW(p,"or") || PW(p,"not") || PW(p,"is") ||
+           PW(p,"between") || PW(p,"distinct") || PW(p,"all");
+}
+
 /* Pair CASE and END within the current arm after subqueries have
  * been isolated. Use unmatched CASE tokens as a temporary stack.
  * SQLite also accepts END as an identifier. If the tokens do not
@@ -10556,7 +10574,7 @@ param_case_pairs(ParamToken *t, int n)
         if (PW(i,"case")) {
             t[i].case_end = top;
             top = i;
-        } else if (PW(i,"end")) {
+        } else if (PW(i,"end") && !param_end_name(t, i)) {
             int open = top;
             if (open < 0) break;
             top = t[open].case_end;
@@ -10572,11 +10590,12 @@ param_case_pairs(ParamToken *t, int n)
 static void
 param_case_labels(ParamToken *t, int i, int n)
 {
-    int column, marker, end;
+    int column, marker, end, close = t[i-1].case_end;
     if (PW(i,"when")) return;
     i = param_operand(t, i, n, 0, &column);
     if (!i || PW(column,"?") || !PW(i,"when")) return;
-    for (; i < n && !PW(i,"end") && !PW(i,"else"); ++i) {
+    for (; i < n && !PW(i,"else"); ++i) {
+        if (close ? i == close : PW(i,"end")) break;
         if (PW(i,"case")) {
             if (!t[i].case_end) break;
             i = t[i].case_end;

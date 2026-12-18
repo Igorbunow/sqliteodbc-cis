@@ -3210,7 +3210,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
                              'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
-                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, integer)),
                             ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT id FROM prices WHERE id=?',
                              (price, vi)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
@@ -3561,7 +3561,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
                              'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
-                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, integer)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
                              'SELECT id FROM prices WHERE id=?)', (integer, fallback)),
                             ('SELECT * FROM prices WHERE id=? AND EXISTS (WITH prices AS (SELECT id FROM copies '
@@ -4449,7 +4449,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
                              'id AS [end] FROM copies ORDER BY [end]', (integer, price, integer)),
                             ('SELECT CASE id WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END, '
-                             'id AS [end] FROM copies ORDER BY end', (integer, price, fallback)),
+                             'id AS [end] FROM copies ORDER BY end', (integer, price, integer)),
                             ('SELECT CASE id WHEN ? THEN CASE qty WHEN ? THEN 1 END WHEN ? THEN 2 END FROM prices',
                              (label, integer, label)),
                             ('SELECT CASE cost WHEN ? THEN CASE WHEN id=? THEN ? ELSE ? END WHEN ? THEN 1 END FROM prices',
@@ -4514,6 +4514,64 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS nested case execution', route, '11 12 13 14')
+                        sql(db, 'CREATE TEMP TABLE endings([end] INTEGER NOT NULL, code VARCHAR(40), total DECIMAL(10,2))')
+                        sql(db, "INSERT INTO endings VALUES(41,'test',82)")
+                        nested = 'CASE code WHEN ? THEN CASE total WHEN ? THEN 1 END WHEN ? THEN 2 END'
+                        types3 = (label, price, label)
+                        end_cases = [
+                            ('SELECT ' + nested + ' FROM endings ORDER BY end', types3),
+                            ('SELECT end,' + nested + ' FROM endings', types3),
+                            ('SELECT ' + nested + ',end FROM endings', types3),
+                            ('SELECT ' + nested + ' AS end FROM endings', types3),
+                            ('SELECT ' + nested + ' FROM endings AS end WHERE end.code=?', types3 + (label,)),
+                            ('SELECT ' + nested + ' FROM endings WHERE end=?', types3 + (integer,)),
+                            ('SELECT ' + nested + ' FROM endings WHERE ?=end', types3 + (integer,)),
+                            ('SELECT ' + nested + ' FROM endings GROUP BY end', types3),
+                            ('SELECT CASE end WHEN ? THEN CASE code WHEN ? THEN 1 END WHEN ? THEN 2 END FROM endings',
+                             (integer, label, integer)),
+                            ('SELECT CASE code WHEN ? THEN end WHEN ? THEN 2 END FROM endings', (label, label)),
+                            ('SELECT CASE code WHEN ? THEN e.end WHEN ? THEN 2 END FROM endings e', (label, label)),
+                            ('SELECT CASE code WHEN ? THEN (end) WHEN ? THEN 2 END FROM endings', (label, label)),
+                            ('SELECT CASE code WHEN ? THEN coalesce(total,end) WHEN ? THEN 2 END FROM endings', (label, label)),
+                            ('SELECT CASE code WHEN ? THEN 1+end WHEN ? THEN 2 END FROM endings', (label, label)),
+                            ('SELECT CASE code WHEN ? THEN CASE total WHEN ? THEN end ELSE end END WHEN ? THEN 2 END '
+                             'FROM endings', types3),
+                            ('SELECT CASE code WHEN ? THEN CASE WHEN end=? THEN 1 END WHEN ? THEN 2 END FROM endings',
+                             (label, integer, label)),
+                            ('SELECT CASE code WHEN ? THEN CASE end WHEN ? THEN end END WHEN ? THEN 2 END FROM endings',
+                             (label, integer, label)),
+                            ('SELECT CASE code WHEN ? THEN CASE total WHEN ? THEN [end] END WHEN ? THEN 2 END '
+                             'FROM endings ORDER BY "end"', types3),
+                            ('UPDATE endings SET end=' + nested + ' WHERE end=?', types3 + (integer,)),
+                            ('SELECT ' + nested + ' FROM endings WHERE code=? AND end=?', types3 + (label, integer))]
+                        for idx, (query, types) in enumerate(end_cases):
+                            log('End identifier', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS end identifier metadata', route, 'Legacy' if legacy else 'Auto', len(end_cases))
+                        query = ('SELECT CASE end WHEN ? THEN CASE total WHEN ? THEN end ELSE 42 END '
+                                 'WHEN ? THEN 43 ELSE 44 END FROM endings ORDER BY end')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((41, 82, 40), 41), ((41, 83, 40), 42),
+                                           ((40, 82, 41), 43), ((40, 82, 39), 44)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(length.value == 4 and actual.value == want, f'End identifier got {actual.value}')
+                            require(fetch(stmt) == 100, 'Extra end identifier row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS end identifier execution', route, '41 42 43 44')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

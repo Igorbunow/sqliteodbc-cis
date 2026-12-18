@@ -1475,3 +1475,19 @@ own columns. If an unquoted identifier such as end prevents reliable
 CASE pairing, outer label inference stops at the nested expression.
 Quote the identifier as [end] to avoid ambiguity. Legacy mode and SQL
 execution are unchanged.
+
+Windows x64 acceptance for alpha.302 (f294ce3) passed on 2026-12-18.
+All 20 nested CASE tests passed directly and through the Windows Driver
+Manager in Auto and Legacy, including the expected ORDER BY end fallback.
+Repeated executions returned 11, 12, 13 and 14. The installed DLL matched
+the manifest. DSN and ATTRIBUTES tests passed.
+
+### Unquoted end identifiers in CASE metadata — alpha.303
+
+ParameterMetadata=Auto distinguishes the closing END of a CASE expression
+from an unquoted end in common identifier positions, including ORDER BY,
+GROUP BY, AS aliases, qualified references and result operands. The outer
+CASE resumes at the matching boundary. The alpha.302 ORDER BY end example
+now retains the integer type. If the remaining CASE and END tokens cannot
+be paired, inference still stops at a nested CASE. Quoting [end] remains
+available for ambiguous SQL. Legacy mode and execution are unchanged.
