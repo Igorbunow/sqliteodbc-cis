@@ -19,6 +19,12 @@ The Debian transfer directory `/media/test/note/` is `C:\333\` on the
 Windows x64 acceptance station. Prepare and verify files on Debian. The
 operator runs installation and acceptance commands on Windows.
 
+On 2026-12-18 the operator confirmed standing authorization to transfer
+verified local Windows builds, installers, manifests, acceptance scripts
+and instructions to the directories below on this share. Until revoked,
+perform this handoff without requesting per-build confirmation from the
+operator. Verify the copied files against the local checksums.
+
 | Directory | Purpose |
 | --- | --- |
 | `tests/` | Python acceptance scripts and their dependencies from the candidate's exact source commit, plus operator-returned logs. Use a candidate-specific subdirectory for new script sets. |
