@@ -1960,7 +1960,7 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
-    def redirected_files():
+    def redirected_files(unicode_paths=False):
         import sqlite3
         import tempfile
         from contextlib import nullcontext
@@ -1976,6 +1976,13 @@ def exercise(lib, driver, version, log):
 
         with tempfile.TemporaryDirectory() as folder:
             paths = [Path(folder) / f'route {i}.db' for i in range(2)]
+            if unicode_paths:
+                # Only the directory distinguishes the two databases.
+                paths = [Path(folder) / ("База " + suffix) / "Компоненты.db"
+                         for suffix in ("東", "西")]
+                for path in paths:
+                    path.parent.mkdir()
+                log("Unicode routing", route, "registered" if registered else "explicit")
             expected = [[], []]
             for i, path in enumerate(paths):
                 fixture = sqlite3.connect(path)
@@ -2208,6 +2215,8 @@ def exercise(lib, driver, version, log):
             log("PASS missing path", route, "registered" if registered else "explicit")
             if registered:
                 log("PASS SQLConnectW path recovery", route, len(cases) * len(paths))
+            if unicode_paths:
+                log("PASS Unicode routing", route, "registered" if registered else "explicit")
 
     def batches():
         more = fn('SQLMoreResults', P)
@@ -3191,6 +3200,7 @@ def exercise(lib, driver, version, log):
             batches()
             batch_visibility()
             redirected_files()
+            redirected_files(unicode_paths=True)
             asynchronous()
         for mode in ("Standard", "Main"):
             db = P()

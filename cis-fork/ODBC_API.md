@@ -699,3 +699,8 @@ alpha.254 diagnostic difference. From alpha.255, SQLConnectW and
 SQLDriverConnectW both report 08001 for a missing or empty stored
 Database with ForceDSNDatabase enabled. Failure to decode the path
 remains distinct from an empty value.
+
+Windows x64 acceptance at 656c416 confirmed 08001 through both APIs
+and all eight reconnect cases. The routing suite now repeats the same
+checks with identical Cyrillic filenames under two directories differing
+only by one CJK character. Independent SQLite reads verify both key sets.
