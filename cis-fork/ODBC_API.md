@@ -1047,3 +1047,18 @@ only markers and have the same width as the column list. Mixed expressions
 retain the fallback. Repeated unqualified references count once per
 joined source. A name shared by two sources still requires qualification
 for inference. Legacy mode and query execution are unchanged.
+
+Windows x64 alpha.274 passed all 14 range and list cases directly and
+through the Driver Manager in Auto and Legacy. Changing the second pair
+changed the result from quantity 19 to an empty selection. DSN checks
+and the full ATTRIBUTES suite passed.
+
+### Search parameter metadata — alpha.275
+
+ParameterMetadata=Auto preserves the column type across COLLATE on
+scalar comparisons, IN lists and BETWEEN bounds. LIKE and GLOB patterns
+on the right of a direct column, including negated forms, use that
+column's metadata. LIKE accepts a literal or parameterized ESCAPE clause.
+A separate escape marker keeps the text fallback, as do computed patterns
+and reverse pattern matches. This changes only inference. Legacy mode
+and SQLite matching rules remain unchanged.

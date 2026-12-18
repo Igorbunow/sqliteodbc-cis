@@ -10424,10 +10424,18 @@ param_row_predicate(ParamToken *t, int i, int n)
     return 1;
 }
 
+/* COLLATE changes comparison rules without changing the operand type. */
+static int
+param_collations(ParamToken *t, int i, int n)
+{
+    while (i+1 < n && PW(i,"collate") && param_row_name(t+i+1)) i += 2;
+    return i;
+}
+
 static void
 param_predicate(ParamToken *t, int i, int n)
 {
-    int marker, reverse, first, j, column = 0;
+    int marker, reverse, first, j, like, column = 0;
 
     while (i < n && (PW(i,"(") || PW(i,"not"))) {
         if (PW(i,"(") && param_row_predicate(t, i, n)) return;
@@ -10439,29 +10447,40 @@ param_predicate(ParamToken *t, int i, int n)
     if (!reverse) {
         if (PW(i+1,".")) i += 2;
         column = i++;
-        if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") || PW(i+1,"like"))) ++i;
+        i = param_collations(t, i, n);
+        if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") ||
+                            PW(i+1,"like") || PW(i+1,"glob"))) ++i;
         if (PW(i,"in") && PW(i+1,"(")) {
             first = i + 2;
-            for (j = first; j < n && PW(j,"?"); j += 2) {
-                if (PW(j+1,")")) {
-                    if (!param_boundary(t, j+2, n)) return;
-                    for (; first <= j; first += 2) t[first].column = column;
+            j = first;
+            while (PW(j,"?")) {
+                j = param_collations(t, j+1, n);
+                if (PW(j,")")) {
+                    if (!param_boundary(t, j+1, n)) return;
+                    /* Assign only after the entire list has matched. */
+                    for (; first < j; ++first)
+                        if (PW(first,"?")) t[first].column = column;
                     return;
                 }
-                if (!PW(j+1,",")) return;
+                if (!PW(j,",")) return;
+                ++j;
             }
             return;
         }
-        if (PW(i,"between") && PW(i+1,"?") && PW(i+2,"and") && PW(i+3,"?") &&
-            param_boundary(t, i+4, n)) {
-            t[i+1].column = t[i+3].column = column;
+        if (PW(i,"between") && PW(i+1,"?")) {
+            first = i+1;
+            j = param_collations(t, first+1, n);
+            if (PW(j,"and") && PW(j+1,"?") &&
+                param_boundary(t, param_collations(t, j+2, n), n))
+                t[first].column = t[j+1].column = column;
             return;
         }
     } else {
-        ++i;
+        i = param_collations(t, i+1, n);
     }
 
-    if (!reverse && PW(i,"like")) ++i;
+    like = !reverse && PW(i,"like");
+    if (like || (!reverse && PW(i,"glob"))) ++i;
     else if (!(i = param_comparison(t, i))) return;
 
     if (reverse) {
@@ -10472,6 +10491,12 @@ param_predicate(ParamToken *t, int i, int n)
         if (!PW(i,"?")) return;
         marker = i++;
     }
+    i = param_collations(t, i, n);
+    /* A literal or bound escape character is separate from the pattern.
+     * The tokenizer retains single-quoted literals as empty quoted tokens. */
+    if (like && PW(i,"escape") && (PW(i+1,"?") ||
+            (t[i+1].quoted && !t[i+1].text[0])))
+        i = param_collations(t, i+2, n);
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 

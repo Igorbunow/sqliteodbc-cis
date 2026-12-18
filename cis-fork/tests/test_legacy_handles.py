@@ -2954,6 +2954,47 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS row list execution', route, 19, 'then empty')
+                        search_cases = [
+                            ('SELECT * FROM prices WHERE id COLLATE NOCASE = ?', (label,)),
+                            ('SELECT * FROM prices WHERE ? COLLATE NOCASE = id COLLATE BINARY', (label,)),
+                            ('SELECT * FROM prices WHERE id = ? COLLATE "NOCASE"', (label,)),
+                            ("SELECT * FROM prices WHERE id LIKE ? ESCAPE '!'", (label,)),
+                            ("SELECT * FROM prices WHERE id NOT LIKE ? {escape '!'}", (label,)),
+                            ('SELECT * FROM prices WHERE id LIKE ? ESCAPE ? AND qty=?', (label, fallback, integer)),
+                            ('SELECT * FROM prices WHERE id GLOB ?', (label,)),
+                            ('SELECT * FROM price_view v WHERE v.id NOT GLOB ? COLLATE BINARY', (vl,)),
+                            ('SELECT * FROM [other db].[p q] WHERE [item name] COLLATE [NOCASE] LIKE ?', (label,)),
+                            (joined + "WHERE p.[item name] COLLATE NOCASE NOT LIKE ? ESCAPE '!' AND q.qty=?", (label, integer)),
+                            (joined + 'WHERE [item name] GLOB ? AND cost=?', (label, price)),
+                            ('SELECT * FROM prices WHERE id COLLATE NOCASE IN (?,? COLLATE BINARY,?)', (label,) * 3),
+                            ('SELECT * FROM prices WHERE id COLLATE NOCASE NOT BETWEEN ? COLLATE NOCASE AND ?', (label,) * 2),
+                            ('UPDATE prices SET cost=? WHERE id COLLATE RTRIM = ?', (price, label)),
+                            ('DELETE FROM prices WHERE id NOT GLOB ?', (label,)),
+                            ("SELECT * FROM prices WHERE id LIKE ? || '%' ESCAPE '!'", (fallback,)),
+                            ('SELECT * FROM prices WHERE ? GLOB id OR upper(id) COLLATE NOCASE=?', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE id COLLATE NOCASE IN (?,upper(?)) AND qty=?', (fallback, fallback, integer))]
+                        for idx, (query, types) in enumerate(search_cases):
+                            log('Search case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS search metadata', route, 'Legacy' if legacy else 'Auto', len(search_cases))
+                        sql(db, "INSERT INTO prices VALUES('a_b',7,53),('axb',8,54)")
+                        query = "SELECT qty FROM prices WHERE id COLLATE NOCASE LIKE ? {escape '!'}"
+                        ok(prepare, stmt, wide(query), -3)
+                        check(1, fallback if legacy else label)
+                        pattern, size = C.create_string_buffer(b'a!_b'), L(4)
+                        ok(bind, stmt, 1, 1, 1, 12, 20, 0, pattern, 5, C.byref(size))
+                        check(1, (12, 20, 0, 2))
+                        for pattern.value, size.value, want in [(b'a!_b', 4, 53), (b'axb', 3, 54)]:
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(actual.value == want and fetch(stmt) == 100, 'Wrong escaped LIKE result')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        check(1, fallback if legacy else label)
+                        log('PASS search execution', route, 53, 54)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
