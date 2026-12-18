@@ -10197,6 +10197,7 @@ typedef struct {
     char text[128];
     int quoted;
     int column; /* Token index, zero when no direct column matches. */
+    int source; /* One-based unique source, -1 for multiple matches. */
 } ParamToken;
 
 static int
@@ -10292,10 +10293,9 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
             if (PW(i,"(")) ++depth;
             if (PW(i,")") && --depth < 0) return 0;
             if (depth) continue;
-            if (PW(i,",")) return 0;
             if (PW(i,"where") || PW(i,"group") || PW(i,"order") ||
                 PW(i,"limit") || PW(i,";")) return count;
-            if (PW(i,"join")) {
+            if (PW(i,"join") || PW(i,",")) {
                 if (++i == n) return 0;
                 break;
             }
@@ -10359,13 +10359,65 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* Resolve unqualified predicates only after counting matching names in
+ * every source. Include views and generated columns even if no declared
+ * type is available. An incomplete scan leaves the text fallback intact. */
+static void
+param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
+                     const int *pending, int markers, CISREC *records)
+{
+    DBC *d = s->dbc;
+    int i, j;
+
+    for (i = 0; i < count; ++i) {
+        ParamSource *src = sources + i;
+        sqlite3_stmt *info = NULL;
+        char *sql = src->schema ?
+            sqlite3_mprintf("PRAGMA %Q.table_xinfo(%Q)", src->schema, src->table) :
+            sqlite3_mprintf("PRAGMA table_xinfo(%Q)", src->table);
+        int rc, seen = 0;
+        if (!sql) return;
+        rc = sqlite3_prepare_v2(d->sqlite, sql, -1, &info, NULL);
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK || !info) return;
+        while ((rc = sqlite3_step(info)) == SQLITE_ROW) {
+            const char *name = (const char *)sqlite3_column_text(info, 1);
+            if (!name) break;
+            seen = 1;
+            for (j = 0; j < markers; ++j) {
+                int pos = pending[j];
+                /* All markers of an IN list or BETWEEN share one token. */
+                if (!pos || (j && pos == pending[j-1])) continue;
+                if (!strcasecmp(name, t[pos].text))
+                    t[pos].source = t[pos].source ? -1 : i+1;
+            }
+        }
+        sqlite3_finalize(info);
+        if (!seen || rc != SQLITE_DONE) return;
+    }
+    for (j = 0; j < markers; ++j) {
+        int pos = pending[j], nn = 0;
+        const char *decl = NULL;
+        ParamSource *src;
+        if (!pos || t[pos].source <= 0) continue;
+        if (j && pos == pending[j-1]) {
+            records[j] = records[j-1];
+            continue;
+        }
+        src = sources + t[pos].source - 1;
+        if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
+                t[pos].text, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
+            param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
+    }
+}
+
 static void
 infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     ParamToken *t;
     ParamSource sources[64];
-    int source_count = 0;
+    int source_count = 0, pending[256] = {0}, unqualified = 0;
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0;
@@ -10375,7 +10427,7 @@ infer_parameters(STMT *s)
     CISREC *records = NULL, *targets = NULL;
     int target_count = 0;
 
-    if (d->legacy_params || s->nparams <= 0 || s->nparams > 256 ||
+    if (d->legacy_params || s->nparams <= 0 || s->nparams > (int)array_size(pending) ||
         s->batch_total || s->prepared_batch || !p) return;
     int capacity = (int)min(strlen(p), 512) + 8;
     t = xmalloc(capacity * sizeof(*t));
@@ -10529,9 +10581,12 @@ infer_parameters(STMT *s)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
-            if (source_count > 1) {
+            if (source_count > 1 && !owner) {
+                pending[j] = pos;
+                unqualified = 1;
+            } else if (source_count > 1) {
                 int index;
-                for (index = 0; owner && index < source_count; ++index) {
+                for (index = 0; index < source_count; ++index) {
                     if (strcasecmp(owner, sources[index].owner)) continue;
                     db = sources[index].schema;
                     relation = sources[index].table;
@@ -10549,6 +10604,8 @@ infer_parameters(STMT *s)
         ++j;
     }
     if (depth || j != markers) goto done;
+    if (unqualified)
+        param_unique_columns(s, t, sources, source_count, pending, markers, records);
     s->inferred = records;
     records = NULL;
 done:

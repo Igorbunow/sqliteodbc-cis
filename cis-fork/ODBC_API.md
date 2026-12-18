@@ -968,3 +968,18 @@ Unqualified join columns keep the text fallback, as do comma joins,
 nested SELECTs, derived tables and ambiguous source lists. The scanner
 tracks up to 64 sources within the existing token and marker limits.
 Legacy mode and query execution are unchanged.
+
+Windows x64 alpha.269 passed 13 join cases in Auto and Legacy, repeated
+execution with changed keys, DSN overrides and the full ATTRIBUTES run.
+
+### Unqualified join columns — alpha.270
+
+ParameterMetadata=Auto now resolves an unqualified predicate column when
+its name occurs in exactly one joined source and SQLite supplies the
+declared metadata. Comma joins follow the same rules as explicit joins.
+The driver reads table_xinfo once per source only when an unqualified
+marker needs resolution. Names from views and generated columns count
+towards ambiguity. A shared name keeps the text fallback even with
+USING or NATURAL JOIN. An incomplete schema scan also leaves unqualified
+parameters at the fallback. Qualify a column to select a particular
+source explicitly. Legacy mode remains unchanged.

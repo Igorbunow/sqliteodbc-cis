@@ -2702,7 +2702,7 @@ def exercise(lib, driver, version, log):
                             (joined + 'WHERE p.id=? AND q.id=?', (integer, label)),
                             (joined + 'WHERE ? <= q.cost AND p.id IN (?,?)', (price, integer, integer)),
                             (joined + 'AND q.qty=? WHERE p.price BETWEEN ? AND ?', (integer, price, price)),
-                            (joined + 'WHERE cost=? AND p.id=?', (fallback, integer)),
+                            (joined + 'WHERE cost=? AND p.id=?', (price, integer)),
                             (joined + 'WHERE q.qty+1=? AND q.id LIKE ?', (fallback, label)),
                             ('SELECT * FROM parts LEFT OUTER JOIN prices ON prices.qty=? '
                              'WHERE parts.id=? AND prices.id=?', (integer, integer, label)),
@@ -2716,7 +2716,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM parts p JOIN prices q USING(id) WHERE id=?', (fallback,)),
                             ('SELECT * FROM parts p JOIN (SELECT * FROM prices) q ON q.qty=p.id '
                              'WHERE p.id=?', (fallback,)),
-                            ('SELECT * FROM parts p, prices q WHERE p.id=?', (fallback,)),
+                            ('SELECT * FROM parts p, prices q WHERE p.id=?', (integer,)),
                             (joined + 'WHERE p.id=? AND q.id IN (SELECT ?)', (fallback, fallback))]
                         for idx, (query, types) in enumerate(join_cases):
                             log('Join case', route, legacy, idx)
@@ -2724,7 +2724,36 @@ def exercise(lib, driver, version, log):
                             for number, item in enumerate(types, 1):
                                 check(number, fallback if legacy else item)
                         log('PASS join metadata', route, 'Legacy' if legacy else 'Auto', len(join_cases))
-                        query = joined + 'AND q.qty=? WHERE q.id=?'
+                        sql(db, 'CREATE TEMP VIEW price_view AS SELECT id,qty,cost FROM prices')
+                        unique_cases = [
+                            (joined + 'WHERE cost=? AND qty=?', (price, integer)),
+                            (joined + 'WHERE ? <= COST AND [item name] LIKE ?', (price, label)),
+                            (joined + 'AND qty=? WHERE price BETWEEN ? AND ?', (integer, price, price)),
+                            (joined + 'WHERE cost IN (?,?,?) AND qty IS NOT ?',
+                             (price, price, price, integer)),
+                            ('SELECT * FROM parts p JOIN prices q USING(id) WHERE id=? AND cost=?',
+                             (fallback, price)),
+                            ('SELECT * FROM parts NATURAL JOIN prices WHERE id=? AND qty=?',
+                             (fallback, integer)),
+                            ('SELECT * FROM parts a JOIN parts b USING(id) WHERE id=? AND b.id=?',
+                             (fallback, integer)),
+                            ('SELECT * FROM parts p LEFT JOIN prices q ON qty=? WHERE s=?',
+                             (integer, (4, 10, 0, 1))),
+                            ('SELECT * FROM [other db].[p q] r, temp.prices q WHERE qty=? AND [item name]=?',
+                             (integer, label)),
+                            ('SELECT * FROM parts p JOIN price_view q USING(id) WHERE id=? AND price=?',
+                             (fallback, price)),
+                            (joined + 'WHERE cost+1=? OR price=?', (fallback, price)),
+                            (joined + 'JOIN [other db].[p q] r ON r.id=p.id WHERE qty=? AND r.id=?',
+                             (integer, integer)),
+                            (joined + 'WHERE qty IN (' + ','.join(['?'] * 100) + ')', (integer,) * 100)]
+                        for idx, (query, types) in enumerate(unique_cases):
+                            log('Unique join case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS unique join metadata', route, 'Legacy' if legacy else 'Auto', len(unique_cases))
+                        query = joined + 'AND qty=? WHERE q.id=?'
                         ok(prepare, stmt, wide(query), -3)
                         check(1, fallback if legacy else integer)
                         check(2, fallback if legacy else label)
