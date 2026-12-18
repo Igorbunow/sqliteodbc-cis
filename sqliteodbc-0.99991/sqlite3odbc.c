@@ -10201,6 +10201,7 @@ typedef struct {
     int column; /* Token index, zero when no direct column matches. */
     int source; /* One-based unique source, -1 for multiple matches. */
     int target; /* One-based INSERT SELECT position for a bare marker. */
+    int ordinal; /* Original zero-based marker index across SELECT scopes. */
 } ParamToken;
 
 static int
@@ -10908,6 +10909,72 @@ done:
     return ok;
 }
 
+/* Resolve an isolated scope and publish only complete results. An outer
+ * source list containing a derived table can fail independently of the
+ * predicates inside that table. */
+static int
+param_scope(STMT *s, ParamToken *t, int n, CISREC *local, CISREC *records)
+{
+    ParamToken *copy;
+    int i, j = 0;
+
+    for (i = 0; i < n; ++i)
+        if (PW(i,"?")) ++j;
+    if (!j) return 0;
+    copy = xmalloc((n + 8) * sizeof(*copy));
+    if (!copy) return 0;
+    memcpy(copy, t, n * sizeof(*copy));
+    memset(copy + n, 0, 8 * sizeof(*copy));
+    memset(local, 0, j * sizeof(*local));
+    if (!param_infer_query(s, copy, n, j, local)) {
+        xfree(copy);
+        return 0;
+    }
+    xfree(copy);
+    for (i = j = 0; i < n; ++i)
+        if (PW(i,"?")) records[t[i].ordinal] = local[j++];
+    return 1;
+}
+
+/* Visit parenthesized SELECTs inside out, without recursive stack growth.
+ * Hide each finished body from enclosing lookups. Its parentheses remain
+ * so it cannot become a bare marker, source name or INSERT position. */
+static int
+param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
+{
+    int opens[512], depth = 0, i, first, ok = 0;
+    CISREC *local = NULL;
+
+    for (i = 0; i < n; ++i) {
+        if (PW(i,"(")) {
+            if (depth == (int)array_size(opens)) goto invalid;
+            opens[depth++] = i;
+        } else if (PW(i,")")) {
+            if (!depth) goto invalid;
+            first = opens[--depth] + 1;
+            if (!PW(first,"select")) continue;
+            if (!local) {
+                local = xmalloc(markers * sizeof(*local));
+                if (!local) return 0;
+            }
+            ok |= param_scope(s, t + first, i - first, local, records);
+            memset(t + first, 0, (i - first) * sizeof(*t));
+        } else if (PW(i,"with")) {
+            /* CTE names can shadow physical tables. */
+            goto invalid;
+        }
+    }
+    if (depth) goto invalid;
+    if (!local) return param_infer_query(s, t, n, markers, records);
+    ok |= param_scope(s, t, n, local, records);
+    xfree(local);
+    return ok;
+
+invalid:
+    if (local) xfree(local);
+    return 0;
+}
+
 static void
 infer_parameters(STMT *s)
 {
@@ -10936,7 +11003,7 @@ infer_parameters(STMT *s)
             --end;
         } else {
             if (*p == '?' && p[1] >= '0' && p[1] <= '9') goto done;
-            if (*p == '?') ++markers;
+            if (*p == '?') t[n].ordinal = markers++;
             if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
             else ++p;
             end = p;
@@ -10952,7 +11019,7 @@ infer_parameters(STMT *s)
     records = xmalloc(markers * sizeof(*records));
     if (!records) goto done;
     memset(records, 0, markers * sizeof(*records));
-    if (param_infer_query(s, t, n, markers, records)) {
+    if (param_scopes(s, t, n, markers, records)) {
         s->inferred = records;
         records = NULL;
     }

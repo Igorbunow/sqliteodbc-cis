@@ -2718,7 +2718,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM parts p JOIN (SELECT * FROM prices) q ON q.qty=p.id '
                              'WHERE p.id=?', (fallback,)),
                             ('SELECT * FROM parts p, prices q WHERE p.id=?', (integer,)),
-                            (joined + 'WHERE p.id=? AND q.id IN (SELECT ?)', (fallback, fallback))]
+                            (joined + 'WHERE p.id=? AND q.id IN (SELECT ?)', (integer, fallback))]
                         for idx, (query, types) in enumerate(join_cases):
                             log('Join case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -3065,7 +3065,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO copies SELECT ?,?,? RETURNING id,?', (integer, label, price, fallback)),
                             ('INSERT INTO edit_prices(code,units,amount) SELECT ?,?,?', (vl, vi, vp)),
                             ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,?', (integer, label, price) * 2),
-                            ('INSERT INTO copies SELECT ?,id,(SELECT ?) FROM prices', (fallback,) * 2),
+                            ('INSERT INTO copies SELECT ?,id,(SELECT ?) FROM prices', (integer, fallback)),
                             ('INSERT INTO copies SELECT * FROM prices WHERE qty=?', (integer,))]
                         for idx, (query, types) in enumerate(copy_cases):
                             log('Insert select case', route, legacy, idx)
@@ -3119,7 +3119,7 @@ def exercise(lib, driver, version, log):
                             (merge + 'ON CONFLICT(id) DO UPDATE SET code=? WHERE excluded.id IN (?,?)',
                              (integer, price, integer, label, integer, integer)),
                             ('INSERT INTO merge_rows SELECT ?,id,(SELECT ?) FROM prices WHERE qty=? ' + upsert,
-                             (fallback,) * 5)]
+                             (integer, fallback, integer, price, price))]
                         for idx, (query, types) in enumerate(merge_cases):
                             log('Select upsert case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -3154,7 +3154,7 @@ def exercise(lib, driver, version, log):
                              'SELECT ?,id,? FROM price_view WHERE qty=? ON CONFLICT(id) DO UPDATE SET code=?',
                              (integer, price, integer, integer, price, vi, label)),
                             ('SELECT id FROM copies WHERE id=? UNION SELECT id FROM prices WHERE qty IN (SELECT ?)',
-                             (fallback, fallback)),
+                             (integer, fallback)),
                             (' UNION ALL '.join(['SELECT qty FROM prices WHERE id=?',
                                                 'SELECT id FROM copies WHERE id=?'] * 20), (label, integer) * 20),
                             ('SELECT id FROM prices x WHERE x.id=? UNION ALL SELECT id FROM copies x WHERE x.id=?',
@@ -3178,7 +3178,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,? RETURNING id,?',
                              (integer, label, price) * 2 + (fallback,)),
                             ('SELECT id FROM prices WHERE qty IN (SELECT ? UNION SELECT ?) UNION SELECT id FROM copies WHERE id=?',
-                             (fallback,) * 3)]
+                             (fallback, fallback, integer))]
                         for idx, (query, types) in enumerate(compound_cases):
                             log('Compound case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -3206,6 +3206,70 @@ def exercise(lib, driver, version, log):
                         sql(db, "SELECT count(*) FROM copies WHERE (id,code,total) IN "
                                 "(VALUES (301,'a_b',51),(302,'axb',62),(303,'axb',73),(304,'a_b',84))", 4)
                         log('PASS compound execution', route, 301, 304)
+                        nested_cases = [
+                            ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT id FROM prices WHERE id=?',
+                             (fallback, fallback)),
+                            ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
+                             'SELECT id FROM prices WHERE id=?)', (fallback, fallback)),
+                            ('SELECT ' + '(SELECT ' * 20 + 'qty FROM prices WHERE id=?' + ')' * 20, (label,)),
+                            ('SELECT (SELECT qty FROM prices WHERE id=?) UNION ALL '
+                             'SELECT (SELECT id FROM copies WHERE total=?) LIMIT ?', (label, price, page)),
+                            ('SELECT id FROM prices WHERE qty IN (SELECT id FROM copies WHERE total=?) AND id=?',
+                             (price, label)),
+                            ('SELECT id FROM copies x WHERE x.id=? AND EXISTS '
+                             '(SELECT 1 FROM prices x WHERE x.id=? AND x.cost=?)', (integer, label, price)),
+                            ('SELECT (SELECT cost FROM prices WHERE qty=?) FROM copies WHERE code=? LIMIT ?',
+                             (integer, label, page)),
+                            ('SELECT * FROM copies c WHERE NOT EXISTS '
+                             '(SELECT 1 FROM prices p WHERE p.id=c.code AND p.cost>? AND c.id=?) AND c.total=?',
+                             (price, fallback, price)),
+                            ('SELECT * FROM copies WHERE id=? AND code IN (SELECT id FROM prices WHERE cost=? '
+                             'AND qty IN (SELECT id FROM merge_rows WHERE code=?)) AND total=?',
+                             (integer, price, label, price)),
+                            ('SELECT * FROM copies WHERE id IN (SELECT qty FROM prices WHERE id=? '
+                             'UNION ALL SELECT id FROM merge_rows WHERE total=?) AND code=?', (label, price, label)),
+                            ('SELECT * FROM copies WHERE id IN (SELECT qty FROM prices WHERE id=?) '
+                             'OR code IN (SELECT id FROM prices WHERE qty=?)', (label, integer)),
+                            ('SELECT * FROM prices WHERE qty=(SELECT qty FROM price_view WHERE cost=? LIMIT ?) '
+                             'AND cost=?', (vp, page, price)),
+                            ('SELECT * FROM (SELECT id FROM prices WHERE qty=?) x WHERE x.id=?', (integer, fallback)),
+                            ('UPDATE copies SET total=(SELECT cost FROM prices WHERE id=?) WHERE id=?', (label, integer)),
+                            ('DELETE FROM copies WHERE code IN (SELECT id FROM prices WHERE qty=?) AND total<?',
+                             (integer, price)),
+                            ('INSERT INTO copies VALUES(?,(SELECT id FROM prices WHERE cost=?),?)',
+                             (integer, price, price)),
+                            ('INSERT INTO copies SELECT ?,(SELECT id FROM prices WHERE qty=?),? FROM prices WHERE id=?',
+                             (integer, integer, price, label)),
+                            ('SELECT * FROM prices WHERE qty IN (SELECT ?)', (fallback,)),
+                            ("SELECT '(SELECT ?)' FROM prices WHERE cost=? AND EXISTS (SELECT 1)", (price,)),
+                            ('SELECT * FROM copies WHERE code IN (SELECT q.id FROM prices q JOIN parts p '
+                             'ON q.qty=p.id WHERE p.price=? AND qty=?) AND id=?', (price, integer, integer))]
+                        for idx, (query, types) in enumerate(nested_cases):
+                            log('Nested case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nested metadata', route, 'Legacy' if legacy else 'Auto', len(nested_cases))
+                        query = ('SELECT c.id FROM copies c WHERE c.id>? AND EXISTS '
+                                 '(SELECT 1 FROM prices p WHERE p.id=c.code AND p.qty=?) AND c.total<?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, integer, price)
+                        values = [I(v) for v in (300, 53, 70)]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for qty, want in [(53, 301), (54, 302)]:
+                            values[1].value = qty
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                            require(actual.value == want and fetch(stmt) == 100, 'Nested row mismatch')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nested execution', route, 301, 302)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

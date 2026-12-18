@@ -1120,3 +1120,18 @@ destination column order, including implicit writable columns. Source
 aliases and join lookup state are local to each arm. Unsupported nested
 queries retain the fallback. The existing limits of 512 tokens and 256
 markers apply to the entire query. Legacy mode and execution are unchanged.
+
+Windows x64 alpha.279 passed all 16 compound cases directly and through
+the Driver Manager in Auto and Legacy. Two executions inserted the four
+expected rows (301 through 304). DSN and full ATTRIBUTES checks passed.
+
+### Nested SELECT parameter metadata — alpha.280
+
+ParameterMetadata=Auto resolves local predicates in parenthesized SELECTs
+independently, including IN, EXISTS, scalar subqueries and compound arms.
+Parameters retain their original statement ordinals. A derived table can
+supply metadata for its inner filters even when the outer source list is
+unsupported. References to enclosing aliases, bare SELECT markers and
+unresolved derived columns keep the text fallback. WITH clauses remain
+outside inference to avoid resolving CTE names as physical tables.
+Legacy mode and execution are unchanged.
