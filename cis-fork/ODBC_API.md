@@ -1269,3 +1269,20 @@ the marker alone. Bare RETURNING markers retain the text fallback.
 Leading zeros in type arguments are removed before applying the nine
 significant digit limit. Binding still overrides inferred types and
 resetting bindings restores them. Legacy and execution are unchanged.
+
+Windows x64 acceptance for alpha.289 (9db6ad8) passed on 2026-12-18.
+All 24 cast cases passed directly and through the Windows Driver Manager
+in Auto and Legacy. RETURNING produced 73/17 and 96/29. The installed DLL
+matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Prepared batch casts — alpha.290
+
+With MultiStatements=1 and ParameterMetadata=Auto, SQLDescribeParam and
+the IPD use explicit CAST types across the entire prepared batch. Marker
+numbers follow command order. Binding overrides the inferred defaults.
+They survive SQLMoreResults and early close, reappear after SQL_RESET_PARAMS
+and are discarded on reprepare. Later commands can depend on earlier DDL,
+so metadata inference never prepares them or probes their tables. Bare
+batch markers keep the text fallback. The 512-token and 256-marker inference
+limits apply to the whole batch, counting one separator between commands.
+Execution limits, the MultiStatements default and Legacy mode are unchanged.

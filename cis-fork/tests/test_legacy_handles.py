@@ -3847,6 +3847,67 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS cast scope execution', route, '73/17 96/29')
+                        if 'MultiStatements=1;' in settings:
+                            batch_casts = [
+                                ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
+                                ('SELECT 1; SELECT CAST((?) AS VARCHAR(40)),?', (vl, fallback)),
+                                ('SELECT ?,CAST(? AS INTEGER); SELECT ?; SELECT CAST(? AS VARCHAR(40))',
+                                 (fallback, vi, fallback, vl)),
+                                ("SELECT '?;'; /* ?; */ SELECT CAST(? AS INTEGER); -- ?;\n SELECT ?", (vi, fallback)),
+                                ('; SELECT CAST(? AS INTEGER); ; SELECT CAST(? AS DECIMAL(10,2)); ;', (vi, vp)),
+                                ('SELECT CAST(?+1 AS INTEGER); SELECT CAST(((?)) AS INTEGER)', (fallback, vi)),
+                                ('SELECT ?; SELECT CAST(? AS DECIMAL(39,2)); SELECT CAST(? AS INTEGER)',
+                                 (fallback, fallback, vi)),
+                                ('SELECT 1; CREATE TEMP TABLE later(v INTEGER); '
+                                 'INSERT INTO later VALUES(CAST(? AS INTEGER)); SELECT v FROM later', (vi,)),
+                                ('SELECT 1; UPDATE copies SET total=? RETURNING CAST(? AS INTEGER)', (fallback, vi)),
+                                ('SELECT id FROM copies WHERE total=?; SELECT CAST(? AS INTEGER)', (fallback, vi)),
+                                ('SELECT CAST(? AS INTEGER); SELECT 2; SELECT 3', (vi,)),
+                                ('SELECT 1; SELECT CAST(? AS VARCHAR(40)); SELECT CAST(? AS INTEGER)', (vl, vi))]
+                            for idx, (query, types) in enumerate(batch_casts):
+                                log('Batch cast case', route, legacy, idx)
+                                ok(prepare, stmt, wide(query), -3)
+                                for number, item in enumerate(types, 1):
+                                    check(number, fallback if legacy else item)
+                            log('PASS batch cast metadata', route, 'Legacy' if legacy else 'Auto', len(batch_casts))
+                            sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='later'", 0)
+                            more = fn('SQLMoreResults', P)
+                            query = ('SELECT CAST(? AS INTEGER); UPDATE copies SET total=CAST(? AS DECIMAL(10,2)) '
+                                     'WHERE id=301; SELECT total+CAST(? AS INTEGER) FROM copies WHERE id=301')
+                            ok(prepare, stmt, wide(query), -3)
+                            expected = (vi, vp, vi)
+                            values = [I() for _ in expected]
+                            length = L(4)
+                            for args, before in [((6, 88, 1), 91), ((7, 71, 2), 91), ((8, 91, 5), 71)]:
+                                for number, item in enumerate(expected, 1):
+                                    check(number, fallback if legacy else item)
+                                    values[number-1].value = args[number-1]
+                                    ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                    check(number, (4, 10, 0, 2))
+                                ok(fn('SQLExecute', P), stmt)
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == args[0], 'Wrong first batch value')
+                                sql(db, 'SELECT total FROM copies WHERE id=301', before)
+                                if args[0] == 6:
+                                    ok(free_st, stmt, 0)
+                                    sql(db, 'SELECT total FROM copies WHERE id=301', before)
+                                    ok(free_st, stmt, 3)
+                                    log('PASS batch cast close', route, before)
+                                    continue
+                                ok(more, stmt)
+                                sql(db, 'SELECT total FROM copies WHERE id=301', args[1])
+                                ok(more, stmt)
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == args[1] + args[2], 'Wrong final batch value')
+                                require(more(stmt) == 100, 'Unexpected extra batch result')
+                                ok(free_st, stmt, 3)
+                                for number, item in enumerate(expected, 1):
+                                    check(number, fallback if legacy else item)
+                            ok(prepare, stmt, wide('SELECT ?'), -3)
+                            check(1, fallback)
+                            log('PASS batch cast execution', route, '7/73 8/96')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
@@ -3856,7 +3917,7 @@ def exercise(lib, driver, version, log):
 
         stmt = ipd = None
         for option in ('', 'Legacy', 'Auto'):
-            run(driver + 'Database=:memory:;' + (f'ParameterMetadata={option};' if option else ''),
+            run(driver + 'Database=:memory:;' + (f'ParameterMetadata={option};MultiStatements=1;' if option else ''),
                 option == 'Legacy')
         log('PASS parameter metadata', route)
         if driver and sys.platform == 'win32':

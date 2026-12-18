@@ -11295,22 +11295,36 @@ static void
 infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
-    char *p = (char *)s->query;
+    int batch = s->prepared_batch != NULL;
+    int expected = batch ? s->batch_total : s->nparams;
+    char *sql = batch ? s->prepared_batch : (char *)s->query;
+    char *p = sql;
     ParamToken *t;
     CISREC *records = NULL, *casts = NULL;
     ParamCte *ctes = NULL;
     int n = 0, j, markers = 0, used = 0;
 
-    if (d->legacy_params || s->nparams <= 0 || s->nparams > PARAM_MARKER_LIMIT ||
-        s->batch_total || s->prepared_batch || !p) return;
-    int capacity = (int)min(strlen(p), 512) + 8;
+    if (d->legacy_params || expected <= 0 || expected > PARAM_MARKER_LIMIT || !p) return;
+    int capacity = (batch ? 512 : (int)min(strlen(p), 512)) + 8;
     t = xmalloc(capacity * sizeof(*t));
     if (!t) return;
     memset(t, 0, capacity * sizeof(*t));
-    while (*(p = sql_skip_trivia(p))) {
-        char *end = sql_token_end(p), *a = p;
+    for (;;) {
+        char *end, *a;
+        p = sql_skip_trivia(p);
+        if (!*p) {
+            /* submit_sql retains a double-NUL-terminated command list.
+             * A separator prevents matches spanning two commands. */
+            if (!batch || !p[1]) break;
+            if (n == capacity - 8) goto done;
+            t[n++].text[0] = ';';
+            ++p;
+            continue;
+        }
         if (n == capacity - 8) goto done;
-        t[n].offset = (int)(p - (char *)s->query);
+        a = p;
+        end = sql_token_end(p);
+        t[n].offset = (int)(p - sql);
         if (end != p) {
             char quote = *p;
             t[n].quoted = 1;
@@ -11333,10 +11347,7 @@ infer_parameters(STMT *s)
         }
         ++n;
     }
-    if (markers != s->nparams) goto done;
-    records = xmalloc(markers * sizeof(*records));
-    if (!records) goto done;
-    memset(records, 0, markers * sizeof(*records));
+    if (markers != expected) goto done;
     /* Save explicit types by statement ordinal even if a source cannot
      * be resolved or a RETURNING clause is skipped by the scope pass. */
     for (j = 0; j < n; ++j) {
@@ -11352,6 +11363,16 @@ infer_parameters(STMT *s)
         }
         param_decl(s, casts + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
     }
+    /* Later commands can depend on earlier DDL. Never probe a batch
+     * source at prepare time, even when a table already exists. */
+    if (batch) {
+        s->inferred = casts;
+        casts = NULL;
+        goto done;
+    }
+    records = xmalloc(markers * sizeof(*records));
+    if (!records) goto done;
+    memset(records, 0, markers * sizeof(*records));
     for (j = 0; j < n; ++j) {
         int derived = j >= 2 && PW(j-1,"(") &&
             (PW(j-2,"from") || PW(j-2,"join") || PW(j-2,",")) &&
@@ -11456,7 +11477,8 @@ desc_read(CISDESC *d, int i)
             r.octets = p->lenp0;
         }
     } else if (d->kind == 3) {
-        if (s->inferred && i >= 0 && i < s->nparams && s->inferred[i].type)
+        if (s->inferred && i >= 0 &&
+            i < (s->prepared_batch ? s->batch_total : s->nparams) && s->inferred[i].type)
             return s->inferred[i];
         /* SQLite exposes no declared type for an unbound marker. Keep
          * the historical SQLDescribeParam text fallback in the IPD. */
@@ -12218,6 +12240,18 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     DESC_LEAVE();
 }
 
+/* The command list and its inferred defaults share one lifetime.
+ * Closing an individual result only calls clear_preparation(). */
+static void
+discard_prepared_batch(STMT *s)
+{
+    if (s->prepared_batch) {
+        freep(&s->inferred);
+        freep(&s->prepared_batch);
+    }
+    s->batch_total = 0;
+}
+
 /**
  * Setup empty result set from constant column specification.
  * @param stmt statement handle
@@ -12249,8 +12283,7 @@ noconn:
 	goto noconn;
     }
     if (s->batch || s->prepared_batch) clear_preparation(s);
-    freep(&s->prepared_batch);
-    s->batch_total = 0;
+    discard_prepared_batch(s);
     s3stmt_end_if(s);
     freeresult(s, 0);
     if (colspec3 && *s->ov3) {
@@ -26225,7 +26258,8 @@ clear_preparation(STMT *s)
     s3stmt_end(s);
     s3stmt_drop(s);
     freeresult(s, -1);
-    freep(&s->inferred);
+    /* Preparing the next batch command must retain the global IPD. */
+    if (!s->prepared_batch) freep(&s->inferred);
     freep(&s->query);
     s->prepared_function = SQL_DIAG_UNKNOWN_STATEMENT;
     s->batch_pending_count = 0;
@@ -27231,6 +27265,9 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
             s->prepared_batch = storage;
             s->batch_total = markers;
             s->prepared_ipd_count = s->auto_ipd ? markers : 0;
+#ifdef FULL_METADATA
+            infer_parameters(s);
+#endif
         }
         else xfree(storage);
         return rc;
@@ -27250,8 +27287,7 @@ valid_sql_input(STMT *s, const void *query, SQLINTEGER length)
 {
     if (s->prepared_batch) {
         clear_preparation(s);
-        freep(&s->prepared_batch);
-        s->batch_total = 0;
+        discard_prepared_batch(s);
     }
     if (query && (length > 0 || length == SQL_NTS)) return 1;
     clear_preparation(s);
@@ -27460,8 +27496,8 @@ async_worker(void *arg)
         /* Cancellation before dispatch must also discard queued writes. */
         if (job->request.kind == CALL_PREPARE || job->request.kind == CALL_DIRECT) {
             clear_preparation(s);
-            freep(&s->prepared_batch);
-            s->batch_total = s->prepared_ipd_count = 0;
+            discard_prepared_batch(s);
+            s->prepared_ipd_count = 0;
         } else if (s->batch) clear_preparation(s);
         rc = SQL_ERROR;
     } else rc = statement_body(s, &job->request);
