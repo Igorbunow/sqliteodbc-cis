@@ -3483,6 +3483,76 @@ def exercise(lib, driver, version, log):
                         sql(db, 'SELECT total FROM copies WHERE id=302', 62)
                         sql(db, 'SELECT count(*) FROM copies WHERE total=91', 1)
                         log('PASS CTE update', route, 91, 62)
+                        walk = ('WITH RECURSIVE walk(n) AS (SELECT qty FROM prices WHERE id=? '
+                                'UNION ALL SELECT n+1 FROM walk WHERE n<?) ')
+                        seed = ('WITH RECURSIVE seq(n) AS (VALUES(CAST(? AS INTEGER)) '
+                                'UNION ALL SELECT n+1 FROM seq WHERE n<CAST(? AS INTEGER)) ')
+                        recursive_cases = [
+                            ('WITH x AS (SELECT id FROM prices WHERE (qty,cost) IN (VALUES (?,?),(?,?))) '
+                             'SELECT * FROM x WHERE id=?', (integer, price, integer, price, vl)),
+                            ('WITH x(v) AS (VALUES (?)) SELECT * FROM prices WHERE (qty,cost) IN (VALUES (?,?))',
+                             (fallback, integer, price)),
+                            ('VALUES (CAST(? AS INTEGER),?),(?,CAST(? AS DECIMAL(10,2)))',
+                             (vi, fallback, fallback, vp)),
+                            ('WITH a(v) AS (VALUES (?)), b(w) AS (VALUES (CAST(? AS INTEGER))) '
+                             'SELECT qty FROM prices WHERE id=? AND qty IN (SELECT w FROM b)', (fallback, vi, label)),
+                            ('WITH x(v) AS (VALUES (CAST(? AS INTEGER)),(?)) SELECT v FROM x LIMIT ?',
+                             (vi, fallback, page)),
+                            ('WITH x(v) AS (VALUES (?), (?)) SELECT qty FROM prices WHERE qty=? LIMIT ?',
+                             (fallback, fallback, integer, page)),
+                            ('WITH x(v) AS (VALUES (CAST(? AS DECIMAL(10,2)))) SELECT * FROM x WHERE v=?',
+                             (vp, fallback)),
+                            ('WITH prices(id) AS (VALUES (?)) SELECT * FROM prices WHERE id=? LIMIT ?',
+                             (fallback, fallback, page)),
+                            ('WITH x(v) AS (VALUES (?)), y AS (SELECT id FROM prices WHERE cost=?) '
+                             'SELECT id FROM y WHERE id=?', (fallback, price, vl)),
+                            ('WITH x(v) AS (VALUES (?)) UPDATE copies SET total=? WHERE id=?',
+                             (fallback, price, integer)),
+                            ('WITH x(v) AS (VALUES (?)) INSERT INTO copies SELECT ?,?,? FROM x',
+                             (fallback, integer, label, price)),
+                            ('WITH RECURSIVE x AS (SELECT id FROM copies WHERE total=?) SELECT * FROM x WHERE id=?',
+                             (price, vi)),
+                            (walk + 'SELECT n FROM walk WHERE n>=? LIMIT ?', (label, fallback, fallback, page)),
+                            (walk + 'SELECT n FROM walk UNION ALL SELECT id FROM copies WHERE code=?', (label, fallback, label)),
+                            (seed + 'SELECT n FROM seq ORDER BY n LIMIT ? OFFSET ?', (vi, vi, page, page)),
+                            ('WITH RECURSIVE prices(id) AS (VALUES (?) UNION ALL SELECT id+1 FROM prices WHERE id<?) '
+                             'SELECT id FROM prices WHERE id=? LIMIT ?', (fallback, fallback, fallback, page)),
+                            ('WITH RECURSIVE x(n) AS (VALUES (1) UNION SELECT n+1 FROM x WHERE n<4 LIMIT ?) '
+                             'SELECT id FROM copies WHERE total=?', (page, price)),
+                            ('WITH RECURSIVE x(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM x WHERE n<3), '
+                             'y AS (SELECT id FROM prices WHERE cost=?) SELECT * FROM y WHERE id=?', (price, vl)),
+                            ('WITH x(v) AS (VALUES ((SELECT qty FROM prices WHERE id=?))) '
+                             'SELECT * FROM copies WHERE total=?', (label, price)),
+                            ('WITH x AS (SELECT qty FROM prices WHERE cost=? UNION ALL VALUES (CAST(? AS INTEGER))) '
+                             'SELECT * FROM x LIMIT ?', (price, vi, page))]
+                        for idx, (query, types) in enumerate(recursive_cases):
+                            log('Recursive case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS recursive metadata', route, 'Legacy' if legacy else 'Auto', len(recursive_cases))
+                        ok(prepare, stmt, wide(seed + 'SELECT n FROM seq ORDER BY n LIMIT ? OFFSET ?'), -3)
+                        expected = (vi, vi, page, page)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, want in [((3, 7, 3, 1), [4, 5, 6]), ((8, 9, 4, 0), [8, 9]), ((1, 2, 1, 2), [])]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            for number in want:
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == number, f'Recursive value {actual.value} expected {number}')
+                            require(fetch(stmt) == 100, 'Unexpected extra recursive row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS recursive execution', route, '4-6 8-9 empty')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

@@ -10766,6 +10766,10 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (PW(i,"or")) i += 2;
         if (insert && PW(i,"into")) ++i;
         if (PW(0,"delete") && PW(i,"from")) ++i;
+    } else if (PW(0,"values")) {
+        /* Standalone VALUES has no implicit destination. Keep bare
+         * markers untyped while allowing explicit CAST metadata. */
+        i = n;
     } else if (PW(0,"select")) {
         for (i = 1; i < n && !PW(i,"from"); ++i)
             if (PW(i,"select")) goto done;
@@ -11005,7 +11009,7 @@ param_infer_query(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (PW(i,"(")) ++depth;
         if (PW(i,")") && --depth < 0) goto done;
         if (depth) continue;
-        if (prefix < 0 && PW(i,"select")) prefix = i;
+        if (prefix < 0 && (PW(i,"select") || (!i && PW(i,"values")))) prefix = i;
         if (i < n && !PW(i,"union") && !PW(i,"intersect") && !PW(i,"except"))
             continue;
         if (!arm) {
@@ -11032,7 +11036,7 @@ param_infer_query(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         }
         next = i + 1;
         if (PW(i,"union") && PW(next,"all")) ++next;
-        if (!PW(next,"select")) goto done;
+        if (!PW(next,"select") && (prefix || !PW(next,"values"))) goto done;
         start = next;
         i = next - 1;
     }
@@ -11086,7 +11090,9 @@ param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records, int ma
         } else if (PW(i,")")) {
             if (!depth) goto invalid;
             first = opens[--depth] + 1;
-            if (!PW(first,"select")) continue;
+            /* IN (VALUES ...) belongs to the enclosing row predicate. */
+            if (!PW(first,"select") &&
+                !(i < main_at && !depth && PW(first,"values"))) continue;
             if (!local) {
                 local = xmalloc(markers * sizeof(*local));
                 if (!local) return 0;
@@ -11127,7 +11133,9 @@ param_with(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
 {
     int i = 1, j, k, depth, count = 0, ok = 0;
     ParamCte *ctes;
-    if (PW(i,"recursive")) return 0;
+    /* The read-only projection is prepared but never stepped, even
+     * for a recursive source. SQLite supplies any declared seed types. */
+    if (PW(i,"recursive")) ++i;
     ctes = xmalloc((n / 5 + 1) * sizeof(*ctes));
     if (!ctes) return 0;
     do {
@@ -11141,7 +11149,7 @@ param_with(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         ++i;
         if (PW(i,"not")) ++i;
         if (PW(i,"materialized")) ++i;
-        if (!PW(i,"(") || !PW(i+1,"select")) goto done;
+        if (!PW(i,"(") || !(PW(i+1,"select") || PW(i+1,"values"))) goto done;
         ++count;
         depth = 1;
         while (++i < n) {
@@ -11152,7 +11160,7 @@ param_with(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (!PW(i,",")) break;
         ++i;
     } while (i < n);
-    if (i >= n || !(PW(i,"select") || PW(i,"insert") || PW(i,"replace") ||
+    if (i >= n || !(PW(i,"select") || PW(i,"values") || PW(i,"insert") || PW(i,"replace") ||
                     PW(i,"update") || PW(i,"delete"))) goto done;
     for (j = 0; j < count; ++j) {
         ctes[j].prefix = t[i].offset;

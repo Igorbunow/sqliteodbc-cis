@@ -1177,3 +1177,19 @@ schema qualifiers still address physical tables. Computed columns without
 a declared type, WITH RECURSIVE, VALUES bodies and nested WITH retain the
 text fallback.
 Legacy mode and execution are unchanged.
+
+Windows x64 alpha.283 passed all 22 CTE cases directly and through the
+Driver Manager in Auto and Legacy. Repeated execution returned 301, 302
+and no row. UPDATE stored 91 and left 62 unchanged. DSN and full
+ATTRIBUTES checks passed.
+
+### Recursive CTEs and VALUES — alpha.284
+
+ParameterMetadata=Auto recognizes leading WITH RECURSIVE and CTE bodies
+starting with VALUES. Explicit CAST markers in VALUES retain the specified
+type. Bare VALUES markers and output columns without a SQLite declaration
+keep the text fallback, including computed recursive columns such as n+1
+when SQLite supplies no declaration. Parameters in the initial term, recursive terms
+and main statement retain statement-wide ordinals. Inference prepares
+the CTE projection without running the recursive query. Nested WITH
+remains outside inference. Legacy mode and execution are unchanged.
