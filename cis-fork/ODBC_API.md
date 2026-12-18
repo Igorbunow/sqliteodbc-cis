@@ -822,3 +822,16 @@ limited to 4294967295) and SQL_DESC_PRECISION (0–9 for seconds) on the
 ARD or APD after binding. Use SQL_ARD_TYPE to apply ARD precision in
 SQLGetData. Nonzero fractional loss on read returns 01S07. Invalid text
 returns 22018. Excess field values and lossy interval writes return 22015.
+
+Windows x64 alpha.260 passed all 13 round trips, precision, input and
+array checks directly and through the Windows driver manager.
+
+### Exact interval parameter conversions — alpha.261
+
+SQLBindParameter now accepts different C and SQL interval qualifiers
+within the year-month or day-time family. For example, 25 hours becomes
+1 01 for DAY TO HOUR. The driver keeps the sign, uses whole months or
+whole seconds and preserves fractional seconds separately. A remainder,
+lost fractional digits or a leading field above 4294967295 returns
+22015. Mixing the two families returns 07006. Text results still require
+the caller to choose the corresponding C qualifier when reading them.

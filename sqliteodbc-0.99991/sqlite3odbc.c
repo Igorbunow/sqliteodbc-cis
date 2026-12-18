@@ -7943,14 +7943,39 @@ invalid:
     return SQL_ERROR;
 }
 
+/* Use months or whole seconds. Even UINT32_MAX days fits in 64 bits.
+ * Keep nanoseconds separate so there is no floating-point rounding. */
+static SQLRETURN
+convert_interval(STMT *s, const IntervalShape *from, const IntervalShape *to,
+                 SQLUINTEGER *fields, SQLUINTEGER fraction)
+{
+    static const unsigned unit[] = {12, 1, 86400, 3600, 60, 1};
+    sqlite_uint64 total = 0;
+    int i;
+    if ((from->first < 2) != (to->first < 2)) {
+        setstat(s, -1, "incompatible interval families", "07006");
+        return SQL_ERROR;
+    }
+    for (i = from->first; i <= from->last; ++i)
+        total += (sqlite_uint64)fields[i] * unit[i];
+    if (total % unit[to->last] || (fraction && to->last != 5) ||
+        total / unit[to->first] > 4294967295U)
+        return interval_range(s);
+    for (i = to->first; i <= to->last; ++i) {
+        fields[i] = (SQLUINTEGER)(total / unit[i]);
+        total %= unit[i];
+    }
+    return SQL_SUCCESS;
+}
+
 /* Use the bound C type, never the input structure's interval_type.
  * The longest value fits in 31 bytes including the terminator. */
 static SQLRETURN
 write_interval(STMT *s, int type, const SQL_INTERVAL_STRUCT *v,
-               int leading, int precision, char *out)
+               int leading, int precision, int target, char *out)
 {
     const IntervalShape *shape = interval_shapes + (type - SQL_C_INTERVAL_YEAR);
-    SQLUINTEGER fields[6] = {0};
+    SQLUINTEGER fields[6] = {0}, fraction = 0;
     char *p = out;
     int i;
     if (leading < 1 || leading > 10 || precision < 0 || precision > 9 ||
@@ -7964,24 +7989,30 @@ write_interval(STMT *s, int type, const SQL_INTERVAL_STRUCT *v,
         fields[4] = v->intval.day_second.minute;
         fields[5] = v->intval.day_second.second;
     }
-    if (v->interval_sign) *p++ = '-';
-    for (i = shape->first; i <= shape->last; ++i) {
-        if (i == shape->first) {
-            if (leading < 10 && fields[i] >= interval_power[leading]) return interval_range(s);
-            p += sprintf(p, "%u", (unsigned)fields[i]);
-        } else {
-            if (fields[i] >= interval_limit[i]) return interval_range(s);
-            *p++ = interval_separator[i];
-            p += sprintf(p, "%02u", (unsigned)fields[i]);
-        }
-    }
+    if (leading < 10 && fields[shape->first] >= interval_power[leading])
+        return interval_range(s);
+    for (i = shape->first + 1; i <= shape->last; ++i)
+        if (fields[i] >= interval_limit[i]) return interval_range(s);
     if (shape->last == 5) {
-        SQLUINTEGER f = v->intval.day_second.fraction;
-        if (f >= 1000000000U || f % interval_power[9-precision]) return interval_range(s);
-        if (f) {
-            p += sprintf(p, ".%09u", (unsigned)f);
-            while (p[-1] == '0') *--p = 0;
-        }
+        fraction = v->intval.day_second.fraction;
+        if (fraction >= 1000000000U || fraction % interval_power[9-precision])
+            return interval_range(s);
+    }
+    if (target != type) {
+        const IntervalShape *to = interval_shapes + (target - SQL_C_INTERVAL_YEAR);
+        if (convert_interval(s, shape, to, fields, fraction) != SQL_SUCCESS)
+            return SQL_ERROR;
+        shape = to;
+    }
+    if (v->interval_sign) *p++ = '-';
+    p += sprintf(p, "%u", (unsigned)fields[shape->first]);
+    for (i = shape->first + 1; i <= shape->last; ++i) {
+        *p++ = interval_separator[i];
+        p += sprintf(p, "%02u", (unsigned)fields[i]);
+    }
+    if (fraction) {
+        p += sprintf(p, ".%09u", (unsigned)fraction);
+        while (p[-1] == '0') *--p = 0;
     }
     return SQL_SUCCESS;
 }
@@ -8652,13 +8683,15 @@ setupparam(STMT *s, char *sql, int pnum)
     }
     if (interval_type(type)) {
         int precision = p->app_precision;
-        if (interval_type(p->stype) && p->stype == type) {
+        int target = type;
+        if (interval_type(p->stype)) {
+            target = p->stype;
             if (p->scale < precision) precision = p->scale;
         } else if (!desc_character(p->stype)) {
             setstat(s, -1, "unsupported interval conversion", "07006");
             return SQL_ERROR;
         }
-        if (write_interval(s, type, &aligned.interval, p->app_leading, precision,
+        if (write_interval(s, type, &aligned.interval, p->app_leading, precision, target,
                            p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
         p->s3type = SQLITE_TEXT;
         p->s3size = (int)strlen(p->strbuf);
@@ -9047,7 +9080,7 @@ setupparam(STMT *s, char *sql, int pnum)
                                      p->scale, &aligned.interval);
         if (rc == SQL_SUCCESS_WITH_INFO) return interval_range(s);
         if (rc == SQL_ERROR || write_interval(s, p->stype, &aligned.interval, 10,
-                                             p->scale, p->strbuf) != SQL_SUCCESS)
+                                             p->scale, p->stype, p->strbuf) != SQL_SUCCESS)
             return SQL_ERROR;
         p->s3val = p->strbuf;
         p->s3size = (int)strlen(p->strbuf);
@@ -15678,7 +15711,7 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
         dp = &aligned;
     }
     if (interval_type(type)) {
-        if (write_interval(s, type, &aligned.interval, b->leading, b->precision,
+        if (write_interval(s, type, &aligned.interval, b->leading, b->precision, type,
                            strbuf) != SQL_SUCCESS) return SQL_ERROR;
         rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
         goto bound;
