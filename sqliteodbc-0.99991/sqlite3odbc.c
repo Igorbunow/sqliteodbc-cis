@@ -10280,7 +10280,8 @@ param_boundary(ParamToken *t, int i, int n)
 {
     return i == n || param_join_word(t,i) || PW(i,",") || PW(i,";") || PW(i,")") ||
            PW(i,"and") || PW(i,"or") || PW(i,"where") ||
-           PW(i,"order") || PW(i,"group") || PW(i,"limit") || PW(i,"returning") ||
+           PW(i,"order") || PW(i,"group") || PW(i,"having") ||
+           (PW(i,"window") && PW(i+2,"as")) || PW(i,"limit") || PW(i,"returning") ||
            (PW(i,"on") && PW(i+1,"conflict"));
 }
 
@@ -10328,8 +10329,9 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
             if (PW(i,"(")) ++depth;
             if (PW(i,")") && --depth < 0) return 0;
             if (depth) continue;
-            if (PW(i,"where") || PW(i,"group") || PW(i,"order") ||
-                PW(i,"limit") || PW(i,"returning") || PW(i,";")) return count;
+            if (PW(i,"where") || PW(i,"group") || PW(i,"order") || PW(i,"having") ||
+                (PW(i,"window") && PW(i+2,"as")) || PW(i,"limit") ||
+                PW(i,"returning") || PW(i,";")) return count;
             if (PW(i,"join") || PW(i,",")) {
                 if (++i == n) return 0;
                 break;
@@ -10783,7 +10785,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     int select_at = 0;
     int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
-    int where = 0, assignments = 0;
+    int where = 0, assignments = 0, filter_depth = 0;
     enum { NO_CONFLICT, CONFLICT_TARGET, CONFLICT_UPDATE } conflict = NO_CONFLICT;
     int i, j, k, depth = 0, insert, start = 0, cols = 0;
     sqlite3_stmt *layout = NULL;
@@ -10801,8 +10803,11 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
          * markers untyped while allowing explicit CAST metadata. */
         i = n;
     } else if (PW(0,"select")) {
-        for (i = 1; i < n && !PW(i,"from"); ++i)
+        /* IS [NOT] DISTINCT FROM in a projection is not a source list. */
+        for (i = 1; i < n; ++i) {
+            if (PW(i,"from") && !PW(i-1,"distinct")) break;
             if (PW(i,"select")) goto done;
+        }
         ++i;
     } else goto done;
     if (i < n && PW(0,"select")) {
@@ -10890,6 +10895,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         int joined = !write_side && source_count > 1;
         ParamSource *source = write_side ? &destination : (source_count ? sources : NULL);
         int join_on = joined && !depth && PW(i,"on");
+        int read_select = !write_side && (select_at || PW(0,"select"));
+        int having = read_select && !depth && PW(i,"having");
         /* Output expressions are not assignments or predicates. Keep
          * their markers at the text fallback without losing prior types. */
         if (!depth && !PW(0,"select") && PW(i,"returning")) {
@@ -10914,18 +10921,29 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (!depth && conflict == CONFLICT_TARGET && PW(i,"do") &&
             PW(i+1,"update") && PW(i+2,"set"))
             conflict = CONFLICT_UPDATE;
-        if (join_on || (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set")))) {
+        /* A FILTER predicate lives only inside its own parentheses.
+         * Preserve any enclosing HAVING or WHERE while visiting it. */
+        if (read_select && depth && i >= 3 && PW(i,"where") &&
+            PW(i-1,"(") && PW(i-2,"filter") && PW(i-3,")"))
+            filter_depth = depth;
+        if (filter_depth && depth == filter_depth && PW(i,")")) filter_depth = 0;
+        if (read_select && !depth && (PW(i,"group") || PW(i,"order") ||
+            PW(i,"limit") || (PW(i,"window") && PW(i+2,"as"))))
+            where = 0;
+        if (join_on || having ||
+            (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set")))) {
             where = 1;
             assignments = PW(i,"set");
         }
-        if ((!insert || conflict == CONFLICT_UPDATE) && where && (table || PW(0,"select")) && i+1 < n &&
-            (join_on || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
+        if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
+            (table || PW(0,"select")) && i+1 < n &&
+            (join_on || having || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
             param_predicate(t, i+1, n);
         if ((PW(i,"join") && source_count < 2) || (i != select_at && PW(i,"select")) ||
             PW(i,"union") || PW(i,"except") || PW(i,"intersect") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
-        if (!depth && !write_side && (select_at || PW(0,"select"))) {
+        if (!depth && read_select) {
             if (PW(i,"limit")) {
                 in_limit = 1;
                 page_marker = param_page_marker(t, i+1, n);

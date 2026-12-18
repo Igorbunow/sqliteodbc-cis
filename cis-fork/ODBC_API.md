@@ -1223,3 +1223,18 @@ names and declared types without executing the subquery. The driver
 reports unknown nullability for these outputs. A missing declaration,
 ambiguous unqualified name or failed projection retains the text fallback.
 Inner markers keep their positions. Legacy mode is unchanged.
+
+Windows x64 acceptance for alpha.286 (b628fcc) passed on 2026-12-18.
+All 32 derived-table checks passed directly and through the Windows Driver
+Manager in Auto and Legacy. Re-execution returned 301, 302 and no rows.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Aggregate predicates — alpha.287
+
+ParameterMetadata=Auto uses declared source column types for simple
+predicates in HAVING and aggregate FILTER (WHERE ...) clauses, including
+window aggregates. FILTER is confined to its parentheses. GROUP BY,
+WINDOW, ORDER BY and LIMIT end the preceding predicate. IS DISTINCT FROM
+and IS NOT DISTINCT FROM in a projection no longer hide the source list.
+Computed operands such as COUNT(*) and untyped aggregate aliases retain
+the text fallback. Legacy mode and query execution are unchanged.

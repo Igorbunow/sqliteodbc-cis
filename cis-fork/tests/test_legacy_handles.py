@@ -3659,6 +3659,57 @@ def exercise(lib, driver, version, log):
                         query = ('SELECT d.id FROM (SELECT id,total FROM copies WHERE id>?) AS d '
                                  'WHERE d.total=? AND d.id=?')
                         check_repeated_source('derived', query, (integer, vp, vi))
+                        aggregate_cases = [
+                            ('SELECT count(*) FILTER(WHERE qty=?), 1 AND id=? FROM prices', (integer, fallback)),
+                            ('SELECT id FROM prices GROUP BY id HAVING id=? ORDER BY 1 AND id=?', (label, fallback)),
+                            ('SELECT count(*) FILTER(WHERE qty IS NOT DISTINCT FROM ?) FROM prices '
+                             'GROUP BY cost HAVING cost=?', (integer, price)),
+                            ('SELECT sum(qty) FILTER(WHERE cost BETWEEN ? AND ?) OVER w FROM prices '
+                             'WINDOW w AS (ORDER BY qty), v AS (ORDER BY cost)', (price, price)),
+                            ('SELECT id,count(*) FROM prices GROUP BY id HAVING id=?', (label,)),
+                            ('SELECT qty FROM prices WHERE id=? GROUP BY qty HAVING ?<=qty LIMIT ?', (label, integer, page)),
+                            ('SELECT cost,count(*) FROM prices GROUP BY cost HAVING cost BETWEEN ? AND ? '
+                             'ORDER BY cost LIMIT ? OFFSET ?', (price, price, page, page)),
+                            ('SELECT count(*) FROM prices HAVING count(*)>?', (fallback,)),
+                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (fallback,)),
+                            ('SELECT qty,count(*) FROM prices GROUP BY qty HAVING qty+1=? OR qty IN (?,?)',
+                             (fallback, integer, integer)),
+                            ('SELECT p.id,count(*) FROM prices p JOIN copies c ON p.qty=c.id '
+                             'GROUP BY p.id HAVING p.id LIKE ? AND sum(c.total)>?', (label, fallback)),
+                            ('SELECT id FROM (SELECT id FROM copies WHERE total=?) d GROUP BY id HAVING id=?',
+                             (price, vi)),
+                            ('SELECT count(*) FILTER (WHERE qty=?) FROM prices', (integer,)),
+                            ('SELECT sum(cost) FILTER (WHERE id=? AND qty>?) FROM prices WHERE cost>?',
+                             (label, integer, price)),
+                            ('SELECT count(*) FILTER(WHERE qty IS DISTINCT FROM ?) FROM prices WHERE id=?',
+                             (integer, label)),
+                            ('SELECT count(*) FILTER (WHERE qty=?), sum(qty) FILTER (WHERE cost<? OR id=?) '
+                             'FROM prices GROUP BY id HAVING id=?', (integer, price, label, label)),
+                            ('SELECT count(*) FILTER (WHERE qty+1=? OR id=?) FROM prices HAVING count(*)>?',
+                             (fallback, label, fallback)),
+                            ('SELECT count(*) FILTER (WHERE qty>?) OVER w FROM prices WHERE cost=? '
+                             'WINDOW w AS (ORDER BY id)', (integer, price)),
+                            ('SELECT qty FROM prices GROUP BY qty HAVING sum(cost) FILTER (WHERE id=?)>? AND qty=?',
+                             (label, fallback, integer)),
+                            ('SELECT count(*) FILTER (WHERE (qty,cost) IN (VALUES (?,?))) FROM prices',
+                             (integer, price)),
+                            ('SELECT count(*) FILTER (WHERE p.id=? AND c.total>?) FROM prices p '
+                             'JOIN copies c ON p.qty=c.id WHERE c.code=?', (label, price, label)),
+                            ('WITH x AS (SELECT id,total FROM copies WHERE code=?) SELECT count(*) FILTER '
+                             '(WHERE total>?) FROM x GROUP BY id HAVING id=?', (label, vp, vi)),
+                            ('SELECT id FROM copies GROUP BY id HAVING id=? UNION ALL SELECT qty FROM prices '
+                             'GROUP BY qty HAVING qty=? LIMIT ?', (integer, integer, page)),
+                            ('INSERT INTO copies SELECT ?,?,sum(cost) FILTER(WHERE qty>?) FROM prices '
+                             'GROUP BY id HAVING id=?', (integer, label, integer, label))]
+                        for idx, (query, types) in enumerate(aggregate_cases):
+                            log('Aggregate case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS aggregate metadata', route, 'Legacy' if legacy else 'Auto', len(aggregate_cases))
+                        query = ('SELECT id FROM copies WHERE id>? GROUP BY id,total '
+                                 'HAVING count(*) FILTER (WHERE total=?)>0 AND id=?')
+                        check_repeated_source('aggregate', query, (integer, price, integer))
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
