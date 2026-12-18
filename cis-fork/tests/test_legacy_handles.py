@@ -2870,6 +2870,45 @@ def exercise(lib, driver, version, log):
                             require(affected.value == rows, f'{query} count={affected.value}')
                             ok(free_st, stmt, 0)
                         log('PASS view triggers', route, 'insert update delete')
+                        row_cases = [
+                            ('SELECT * FROM prices WHERE (id,cost)=(?,?)', (label, price)),
+                            ('SELECT * FROM prices p WHERE (?, ?, ?) <= (p.qty,p.id,p.cost)', (integer, label, price)),
+                            ('SELECT * FROM prices WHERE NOT ((cost,qty) <> (?,?))', (price, integer)),
+                            ('SELECT * FROM prices WHERE (qty,id) IS NOT DISTINCT FROM (?,?)', (integer, label)),
+                            ('SELECT * FROM prices WHERE cost IS DISTINCT FROM ? AND ? IS NOT DISTINCT FROM id', (price, label)),
+                            ('SELECT * FROM price_view WHERE (qty,cost) IS (?,?)', (vi, vp)),
+                            ('SELECT * FROM [other db].[p q] WHERE ([item name],id) >= (?,?)', (label, integer)),
+                            (joined + 'WHERE (p.id,q.cost,qty) > (?,?,?)', (integer, price, integer)),
+                            ('SELECT * FROM parts p JOIN prices q ON (q.id,p.price)=(?,?) WHERE p.id=?', (label, price, integer)),
+                            ('UPDATE prices SET (qty,cost)=(?,?) WHERE (id,qty)=(?,?)', (integer, price, label, integer)),
+                            ('DELETE FROM prices WHERE (id,qty) != (?,?)', (label, integer)),
+                            ('SELECT * FROM prices WHERE (qty,1)=(?,?)', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE (NULL,id) IS (?,?)', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE (qty+1,id)=(?,?) AND cost=?', (fallback, fallback, price)),
+                            ('SELECT * FROM prices WHERE (qty,id)=(?,upper(?))', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE (?,?)=(qty,cost+1)', (fallback, fallback))]
+                        for idx, (query, types) in enumerate(row_cases):
+                            log('Row value case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS row value metadata', route, 'Legacy' if legacy else 'Auto', len(row_cases))
+                        query = 'UPDATE prices SET (qty,cost)=(?,?) WHERE (qty,cost)=(?,?)'
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, integer, price)
+                        values = [I(v) for v in (19, 44, 17, 32)]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(free_st, stmt, 0)
+                        sql(db, "SELECT count(*) FROM prices WHERE id='probe' AND qty=19 AND cost=44", 1)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS row value update', route, 19, 44)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

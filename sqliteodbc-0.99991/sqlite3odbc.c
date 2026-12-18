@@ -10308,12 +10308,83 @@ param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
     return count;
 }
 
+/* Return the first token after a scalar or row comparison operator. */
+static int
+param_comparison(ParamToken *t, int i)
+{
+    if (PW(i,"is")) {
+        ++i;
+        if (PW(i,"not")) ++i;
+        if (PW(i,"distinct") && PW(i+1,"from")) i += 2;
+    } else if (PW(i,"=") || PW(i,"<") || PW(i,">") || PW(i,"!")) {
+        if (PW(i+1,"=") || (PW(i,"<") && PW(i+1,">"))) ++i;
+        ++i;
+    } else return 0;
+    return i;
+}
+
+static int
+param_row_name(ParamToken *t)
+{
+    unsigned char c = t->text[0];
+    return t->quoted || (fk_word_byte(c) && !(c >= '0' && c <= '9') &&
+           c != '$' && !param_word(t, "null") && !param_word(t, "true") &&
+           !param_word(t, "false") && !param_word(t, "current_time") &&
+           !param_word(t, "current_date") && !param_word(t, "current_timestamp"));
+}
+
+/* Accept only a flat list of column references opposite a flat list of
+ * markers. Save column positions until both lists and the boundary match. */
+static int
+param_row_predicate(ParamToken *t, int i, int n)
+{
+    int columns[256], first = 0, count = 0, side, j;
+    int reverse = PW(i+1,"?");
+
+    for (side = 0; side < 2; ++side) {
+        int markers = side != reverse;
+        if (!PW(i,"(")) return 0;
+        ++i;
+        if (markers) first = i;
+        j = 0;
+        for (;;) {
+            if (j == (int)array_size(columns) || i >= n) return 0;
+            if (markers) {
+                if (!PW(i,"?")) return 0;
+            } else {
+                if (!param_row_name(t+i)) return 0;
+                if (PW(i+1,".")) {
+                    i += 2;
+                    if (i >= n || !param_row_name(t+i)) return 0;
+                }
+                columns[j] = i;
+            }
+            ++j;
+            ++i;
+            if (PW(i,")")) break;
+            if (!PW(i,",")) return 0;
+            ++i;
+        }
+        ++i;
+        if (!side) {
+            count = j;
+            i = param_comparison(t, i);
+            if (count < 2 || !i) return 0;
+        } else if (count != j || !param_boundary(t, i, n)) return 0;
+    }
+    for (j = 0; j < count; ++j) t[first + 2*j].column = columns[j];
+    return 1;
+}
+
 static void
 param_predicate(ParamToken *t, int i, int n)
 {
     int marker, reverse, first, j, column = 0;
 
-    while (i < n && (PW(i,"(") || PW(i,"not"))) ++i;
+    while (i < n && (PW(i,"(") || PW(i,"not"))) {
+        if (PW(i,"(") && param_row_predicate(t, i, n)) return;
+        ++i;
+    }
     if (i >= n) return;
     marker = i;
     reverse = PW(i,"?");
@@ -10342,15 +10413,8 @@ param_predicate(ParamToken *t, int i, int n)
         ++i;
     }
 
-    if (PW(i,"is")) {
-        ++i;
-        if (PW(i,"not")) ++i;
-    } else if (PW(i,"=") || PW(i,"<") || PW(i,">") || PW(i,"!")) {
-        if (PW(i+1,"=") || (PW(i,"<") && PW(i+1,">"))) ++i;
-        ++i;
-    } else if (!reverse && PW(i,"like")) {
-        ++i;
-    } else return;
+    if (!reverse && PW(i,"like")) ++i;
+    else if (!(i = param_comparison(t, i))) return;
 
     if (reverse) {
         if (PW(i+1,".")) i += 2;

@@ -1017,3 +1017,19 @@ by a change in SQLite's connection total now signal success with
 SQLRowCount = -1 (unknown). Trigger side effects cannot establish the
 number of view rows affected. With no changes ODBC 3 still reports
 SQL_NO_DATA. Positive direct counts continue to exclude trigger work.
+
+Windows x64 alpha.272 passed all eight view write cases in Auto and
+Legacy, directly and through the Driver Manager. INSERT, UPDATE and
+DELETE changed the backing table as expected. Zero-match checks, DSN
+overrides and the full ATTRIBUTES suite passed.
+
+### Row value parameter metadata — alpha.273
+
+ParameterMetadata=Auto pairs a flat list of column references with an
+equally sized list of markers in row comparisons, in either order, and
+in UPDATE SET (a,b) = (?,?). The existing column lookup rules apply to
+each pair, including joins, views and quoted names. Scalar and row
+comparisons also recognize IS DISTINCT FROM and IS NOT DISTINCT FROM.
+The driver checks both lists before assigning any types. Mixed lists
+with literals or computed expressions do not use positional inference.
+Explicit bindings still take precedence. Legacy mode is unchanged.
