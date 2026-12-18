@@ -10732,15 +10732,9 @@ param_unique_columns(STMT *s, ParamToken *t, ParamSource *sources, int count,
 static int
 param_page_marker(ParamToken *t, int i, int n)
 {
-    int start = i, marker;
-    while (i < n && PW(i,"(")) ++i;
-    if (!PW(i,"?")) return 0;
-    marker = i++;
-    while (start < marker) {
-        if (!PW(i,")")) return 0;
-        ++start;
-        ++i;
-    }
+    int marker;
+    i = param_operand(t, i, n, 0, &marker);
+    if (!i || !PW(marker,"?")) return 0;
     return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset") ||
             PW(i,")") || PW(i,"returning") ||
             (PW(i,"on") && PW(i+1,"conflict"))) ? marker : 0;
@@ -11287,18 +11281,28 @@ param_cast_digits(const char *p)
     return len && len <= 9 && strspn(p, "0123456789") == len ? p : NULL;
 }
 
+/* CAST and frame inference start at the marker. Find its immediate
+ * neighbors after removing paired parentheses and postfix collations. */
+static void
+param_marker_bounds(ParamToken *t, int i, int n, int *left, int *right)
+{
+    int l = i - 1, r = param_collations(t, i+1, n);
+    while (l >= 0 && r < n && PW(l,"(") && PW(r,")")) {
+        --l;
+        r = param_collations(t, r+1, n);
+    }
+    *left = l;
+    *right = r;
+}
+
 /* A cast describes its input marker only when that marker is the whole
- * operand. Match redundant parentheses in pairs. The tokenizer reserves
- * eight lookahead tokens, including at the end of the statement. */
+ * operand. The tokenizer reserves eight lookahead tokens. */
 static const char *
 param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
 {
     const char *width, *scale;
-    int left = i - 1, right = i + 1;
-    while (left >= 0 && PW(left,"(") && PW(right,")")) {
-        --left;
-        ++right;
-    }
+    int left, right;
+    param_marker_bounds(t, i, n, &left, &right);
     if (left < 1 || !PW(left-1,"cast") || !PW(left,"(") || !PW(right,"as"))
         return NULL;
     i = right + 1;
@@ -11352,13 +11356,9 @@ param_function_arguments(ParamToken *t, int i, int n, unsigned char *hints)
         else if (!depth && (PW(i,",") || PW(i,")"))) {
             if (start == i || arg > functions[f].maxargs) return;
             if (arg >= functions[f].first && arg <= functions[f].last) {
-                int end = i;
-                while (start < end && PW(start,"(") && PW(end-1,")")) {
-                    ++start;
-                    --end;
-                }
-                if (start + 1 == end && PW(start,"?"))
-                    ordinals[count++] = t[start].ordinal;
+                int marker;
+                if (param_operand(t, start, i, 0, &marker) == i && PW(marker,"?"))
+                    ordinals[count++] = t[marker].ordinal;
             }
             if (PW(i,")")) {
                 if (arg < functions[f].minargs ||
@@ -11377,11 +11377,8 @@ param_function_arguments(ParamToken *t, int i, int n, unsigned char *hints)
 static int
 param_frame_marker(ParamToken *t, int i, int n)
 {
-    int left = i - 1, right = i + 1, depth = 0;
-    while (left >= 0 && PW(left,"(") && PW(right,")")) {
-        --left;
-        ++right;
-    }
+    int left, right, depth = 0;
+    param_marker_bounds(t, i, n, &left, &right);
     if (left < 0 || right >= n ||
         !(PW(right,"preceding") || PW(right,"following"))) return 0;
     if (!(PW(right+1,")") || PW(right+1,"and") || PW(right+1,"exclude"))) return 0;

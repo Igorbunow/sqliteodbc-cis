@@ -4240,6 +4240,71 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS row wrapper execution', route, 'rows 1 0 1 totals 76 76 91 unchanged 62')
+                        collated = [
+                            ('SELECT CAST(? COLLATE BINARY AS INTEGER)', (vi,)),
+                            ('SELECT CAST(((?) COLLATE NOCASE) AS DECIMAL(10,2))', (vp,)),
+                            ('SELECT CAST((? COLLATE "binary") COLLATE NOCASE AS VARCHAR(40))', (vl,)),
+                            ('SELECT CAST(? COLLATE BINARY + 1 AS INTEGER)', (fallback,)),
+                            ('SELECT CAST(abs(? COLLATE BINARY) AS INTEGER)', (fallback,)),
+                            ('SELECT substr(?,? COLLATE BINARY,(? COLLATE NOCASE))', (fallback, offset_type, offset_type)),
+                            ('SELECT round(1,(?) COLLATE BINARY),char(? COLLATE NOCASE,?)', (vi, vi, vi)),
+                            ('SELECT zeroblob(((? COLLATE NOCASE))),randomblob(? COLLATE BINARY)', (offset_type,) * 2),
+                            ('SELECT char((? COLLATE BINARY)+1,abs(? COLLATE BINARY))', (fallback, fallback)),
+                            ('SELECT substr(?,CAST(? COLLATE BINARY AS INTEGER),?)', (fallback, vi, offset_type)),
+                            ('SELECT lag(id,? COLLATE BINARY,?) OVER () FROM copies', (offset_type, fallback)),
+                            ('SELECT ntile((?) COLLATE NOCASE) OVER () FROM copies', (page,)),
+                            ('SELECT sum(id) OVER (ROWS (? COLLATE BINARY) PRECEDING) FROM copies', (page,)),
+                            ('SELECT sum(id) OVER (ORDER BY id GROUPS BETWEEN ? COLLATE BINARY PRECEDING '
+                             'AND ((?) COLLATE NOCASE) FOLLOWING) FROM copies', (page, page)),
+                            ('SELECT sum(id) OVER (ORDER BY id RANGE ? COLLATE BINARY PRECEDING) FROM copies', (fallback,)),
+                            ('SELECT sum(id) OVER (ROWS (? COLLATE BINARY)+1 PRECEDING) FROM copies', (fallback,)),
+                            ('SELECT * FROM copies LIMIT ? COLLATE BINARY OFFSET (? COLLATE NOCASE)', (page, page)),
+                            ('SELECT * FROM copies LIMIT ((?) COLLATE BINARY),? COLLATE NOCASE', (page, page)),
+                            ('SELECT * FROM copies LIMIT ? COLLATE BINARY+1 OFFSET ? COLLATE BINARY', (fallback, page)),
+                            ('SELECT * FROM copies LIMIT CAST(? COLLATE NOCASE AS INTEGER)', (vi,)),
+                            ('SELECT (SELECT id FROM copies LIMIT (? COLLATE BINARY)) LIMIT ? COLLATE NOCASE', (page, page)),
+                            ('SELECT id FROM copies WHERE total=? LIMIT (? COLLATE BINARY)', (price, page)),
+                            ('SELECT char(?,(? COLLATE NOCASE) COLLATE BINARY),? COLLATE NOCASE', (vi, vi, fallback)),
+                            ('SELECT ? COLLATE NOCASE,abs(? COLLATE BINARY)', (fallback, fallback))]
+                        for idx, (query, types) in enumerate(collated):
+                            log('Collated case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS collated metadata', route, 'Legacy' if legacy else 'Auto', len(collated))
+                        query = ('SELECT id, length(zeroblob(? COLLATE BINARY)), CAST((? COLLATE NOCASE) AS INTEGER), '
+                                 'sum(id) OVER (ORDER BY id ROWS (? COLLATE BINARY) PRECEDING) '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id LIMIT ? COLLATE BINARY OFFSET (?) COLLATE NOCASE')
+                        expected = (offset_type, vi, page, page, page)
+                        for batch in ([False, True] if 'MultiStatements=1;' in settings else [False]):
+                            ok(prepare, stmt, wide(('SELECT 1; ' if batch else '') + query), -3)
+                            values = [I() for _ in expected]
+                            for number, item in enumerate(expected, 1):
+                                check(number, fallback if legacy else item)
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                check(number, vi)
+                            for args, want in [((6, 41, 0, 1, 0), (301, 6, 41, 301)),
+                                               ((9, 53, 1, 1, 1), (302, 9, 53, 603))]:
+                                for value, arg in zip(values, args):
+                                    value.value = arg
+                                ok(fn('SQLExecute', P), stmt)
+                                if batch:
+                                    ok(fetch, stmt)
+                                    ok(fn('SQLMoreResults', P), stmt)
+                                ok(fetch, stmt)
+                                for number, result in enumerate(want, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Collated column {number} got {actual.value} expected {result}')
+                                require(fetch(stmt) == 100, 'Extra collated row')
+                                if batch:
+                                    require(fn('SQLMoreResults', P)(stmt) == 100, 'Extra collated result')
+                                else:
+                                    ok(free_st, stmt, 0)
+                            ok(free_st, stmt, 3)
+                            for number, item in enumerate(expected, 1):
+                                check(number, fallback if legacy else item)
+                            log('PASS collated execution', route, 'batch' if batch else 'single', '301 603')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

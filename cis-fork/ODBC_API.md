@@ -1414,3 +1414,18 @@ multi-column UPDATE assignments. Members map by position in either
 comparison direction. An expression such as abs(?) prevents the entire
 row comparison or list from supplying column types. Explicit casts still
 apply independently. Legacy mode and execution are unchanged.
+
+Windows x64 acceptance for alpha.298 (799f697) passed on 2026-12-18.
+All 22 cases passed directly and through the Windows Driver Manager in
+Auto and Legacy. The updates affected 1, 0 and 1 rows with totals 76, 76
+and 91. The control row retained 62. The installed DLL matched the
+manifest. DSN and ATTRIBUTES tests passed.
+
+### Collated parameter operands — alpha.299
+
+ParameterMetadata=Auto retains the inferred type of a marker with postfix
+COLLATE inside CAST, supported scalar and window function arguments,
+ROWS and GROUPS bounds, LIMIT and OFFSET. This includes nested parentheses
+and deferred batch commands. COLLATE alone supplies no type. Computed
+arguments and RANGE distances retain the fallback unless separately typed.
+Legacy mode and SQL execution are unchanged.
