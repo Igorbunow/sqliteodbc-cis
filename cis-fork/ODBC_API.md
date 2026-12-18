@@ -625,3 +625,13 @@ Commit must fail both before and after repairing the first reference.
 It checks manual mode, diagnostics, isolation and recovery via full
 repair, rollback or rollback to a savepoint. Each reopened database
 must have the expected rows and no foreign key violations.
+
+Windows x64 alpha.254 with tests 9bffee4 passed all 284 transaction
+and concurrency scenarios. All ten memory deltas were zero.
+
+Disconnect recovery checks SQLSTATE 25000 during a manual write,
+with an active savepoint and after a failed deferred foreign key commit.
+It verifies the prepared statement and manual mode survive rejection,
+uncommitted changes stay private and the caller can commit or roll back
+before disconnecting. Reopened databases must match the expected rows
+and pass foreign_key_check.

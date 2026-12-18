@@ -1855,6 +1855,59 @@ def exercise(lib, driver, version, log):
                                 sql(reopened, 'SELECT count(*) FROM pragma_foreign_key_check', 0)
                             log('PASS deferred keys', context, children)
 
+                # A rejected disconnect must not commit, roll back or invalidate
+                # an existing statement on the connection.
+                for case in ('write', 'savepoint', 'deferred'):
+                    for rollback in (0, 1):
+                        with tempfile.TemporaryDirectory() as folder:
+                            path = Path(folder) / 'disconnect.db'
+                            settings = (f'Database={path};JournalMode={journal};FKSupport=1;'
+                                        f'Timeout=500;StepAPI={step};')
+                            context = f'{route} {journal} step={step} {case} rollback={rollback}'
+                            with opened(settings) as writer:
+                                sql(writer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                                sql(writer, 'CREATE TABLE child(ref INTEGER REFERENCES changes(id) '
+                                    'DEFERRABLE INITIALLY DEFERRED)')
+                                sql(writer, 'INSERT INTO changes VALUES(1)')
+                                with opened(settings) as peer:
+                                    sql(peer, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                    ok(attr, writer, 102, None, 0)
+                                    sql(writer, 'INSERT INTO changes VALUES(2)')
+                                    if case == 'savepoint':
+                                        sql(writer, 'SAVEPOINT keep_two')
+                                        sql(writer, 'INSERT INTO changes VALUES(3)')
+                                    if case == 'deferred':
+                                        sql(writer, 'INSERT INTO child VALUES(4)')
+                                        require(end(2, writer, 0) == -1, context + ' premature commit')
+                                        diagnostic(2, writer, 'HY000')
+                                    st = P()
+                                    ok(alloc_st, writer, C.byref(st))
+                                    try:
+                                        ok(prepare, st, wide('INSERT INTO changes VALUES(4)'), -3)
+                                        require(disconnect(writer) == -1, context + ' disconnect accepted')
+                                        diagnostic(2, writer, '25000')
+                                        mode = C.c_uint32(99)
+                                        ok(get_mode, writer, 102, C.byref(mode), 4, None)
+                                        require(mode.value == 0, context + ' manual mode lost')
+                                        keys(peer, '1')
+                                        keys(writer, '1,2,3' if case == 'savepoint' else '1,2')
+                                        if case == 'savepoint':
+                                            sql(writer, 'ROLLBACK TO keep_two')
+                                            sql(writer, 'RELEASE keep_two')
+                                        ok(repeat, st)
+                                    finally:
+                                        ok(free_st, st, 1)
+                                    keys(writer, '1,2,4')
+                                    keys(peer, '1')
+                                    ok(end, 2, writer, rollback)
+                                    expected = '1' if rollback else '1,2,4'
+                                    keys(peer, expected)
+                            with opened(settings) as reopened:
+                                keys(reopened, expected)
+                                sql(reopened, 'SELECT count(*) FROM child', int(case == 'deferred' and not rollback))
+                                sql(reopened, 'SELECT count(*) FROM pragma_foreign_key_check', 0)
+                            log('PASS disconnect recovery', context, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
