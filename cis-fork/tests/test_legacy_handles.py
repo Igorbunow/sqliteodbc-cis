@@ -1960,6 +1960,55 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def commented_escapes():
+        native = fn('SQLNativeSqlW', P, P, I, P, I, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        count = fn('SQLNumParams', P, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        run = fn('SQLExecute', P)
+        db = P()
+        ok(alloc_db, env, C.byref(db))
+        try:
+            ok(connect, db, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+            try:
+                cases = [
+                    ("{fn UCASE /* ? } */ ('ab')} = 'AB'", 'upper'),
+                    ("{fn /* ? */ LCASE('ABC')} = 'abc'", 'lower'),
+                    ("{fn CONCAT('X', {fn UCASE -- ?\n ('y')})} = 'XY'", 'upper'),
+                    ("{fn POSITION /* ? */ ('b' IN 'abc')} = 2", 'cis_loc'),
+                    ("{fn CONVERT /* ? */ ('12', /* x */ SQL_INTEGER /* } */)} = 12", 'cis_cv'),
+                    ("{fn EXTRACT /* ? */ (YEAR /* x */ FROM '2024-02-29')} = 2024", 'cis_y'),
+                    ("{fn TIMESTAMPDIFF(/* x */ SQL_TSI_DAY /* y */, '2024-02-28', '2024-03-01')} = 2", 'cis_dif'),
+                    ("{fn/* ? */UCASE('/*abc*/')} = '/*ABC*/'", 'upper')]
+                for index, (expression, target) in enumerate(cases):
+                    query = 'SELECT ' + expression + ' /* {fn UCASE(?)} */'
+                    out, length = C.create_string_buffer(4096), I()
+                    ok(native, db, wide(query), -3, out, 2048, C.byref(length))
+                    translated = out.raw[:2 * length.value].decode('utf-16le')
+                    require(target in translated and translated.endswith(' /* {fn UCASE(?)} */'),
+                            f'Native escape {index}: {translated}')
+                    sql(db, translated, 1)
+                    sql(db, query, 1)
+                st, markers, value, size = P(), S(), I(12), L(4)
+                ok(alloc_st, db, C.byref(st))
+                try:
+                    ok(prepare, st, wide('SELECT {fn CONVERT(?, /* ? */ SQL_INTEGER)}'), -3)
+                    ok(count, st, C.byref(markers))
+                    require(markers.value == 1, 'Marker inside comment counted')
+                    ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(size))
+                    ok(run, st)
+                    ok(fetch, st)
+                    result = I()
+                    ok(data, st, 1, 4, C.byref(result), 4, C.byref(size))
+                    require(result.value == 12, 'Prepared conversion')
+                finally:
+                    ok(free_st, st, 1)
+                log('PASS commented escapes', route, len(cases), markers.value)
+            finally:
+                ok(disconnect, db)
+        finally:
+            ok(free_db, db)
+
     def parameter_types():
         prepare = fn('SQLPrepareW', P, P, I)
         describe = fn('SQLDescribeParam', P, U, P, P, P, P)
@@ -3526,6 +3575,7 @@ def exercise(lib, driver, version, log):
             dynamic_headers()
             batches()
             batch_visibility()
+            commented_escapes()
             parameter_types()
             quoted_connections()
             if driver:

@@ -50,6 +50,8 @@ typedef void *SQLHDBC, *SQLPOINTER;
 #define xfree(p) free(p)
 #define HDBC_LOCK(h) ((void)(h))
 #define HDBC_UNLOCK(h) ((void)(h))
+/* Isolated synchronous translator harness has no worker or connection mutex. */
+#define CHECK_ASYNC(h,d) ((void)(h))
 typedef struct {
     void *sqlite;
     int *ov3, version, ilike, naterr, diag_consumed;
@@ -142,6 +144,8 @@ int main(void) {
     translate(&d,"SELECT {fn CHAR_LENGTH(?)}","SELECT  length(?)");
     translate(&d,"SELECT {fn UCASE_extra(?)}","SELECT  UCASE_extra(?)");
     translate(&d,"SELECT UCASE(?)","SELECT UCASE(?)");
+    translate(&d,"SELECT {fn UCASE /* ? */ (?)}","SELECT  upper /* ? */ (?)");
+    translate(&d,"SELECT {fn CONVERT(coalesce(?,1), /* ? */ SQL_INTEGER)}","SELECT  cis_cv(coalesce(?,1),'4')");
     translate(&d,"SELECT {d '2026-12-14'}","SELECT '2026-12-14'");
     translate(&d,"SELECT 'a%b' LIKE 'a!%b' {escape '!'}",
                   "SELECT 'a%b' LIKE 'a!%b'  ESCAPE '!'");
@@ -210,7 +214,7 @@ typedef uint32_t SQLUINTEGER;
 typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLGUID;
 """ + function(src, "parse_guid") + function(src, "format_guid")
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','sql_token_end','sql_skip_trivia','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c','valid_wide_units','wide_text_length'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')

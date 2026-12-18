@@ -776,3 +776,17 @@ retain text fallback. Inference is bounded to 256 markers, 512 tokens and
 127 bytes per identifier. ParameterMetadata=Legacy disables inference.
 Set Compatibility > Legacy parameter metadata for older clients. A string
 option overrides the saved DSN and the completed string reports the mode.
+
+Windows x64 alpha.257 passed 80 metadata cases across both routes,
+including DSN override and reset. The operator confirmed the new checkbox
+and tooltip.
+
+### Comments in ODBC scalar escapes — alpha.258
+
+SQLNativeSql, SQLPrepare and SQLExecDirect now recognize SQL comments
+between FN and the function name, before the opening parenthesis and
+around CONVERT target types, EXTRACT fields and timestamp units.
+The translator can consume comments in the replaced syntax. Comments
+outside the escape and quoted data remain intact. Question marks inside
+comments do not create parameter markers. SQL_ATTR_NOSCAN still bypasses
+escape translation.

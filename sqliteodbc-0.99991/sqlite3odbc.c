@@ -3170,8 +3170,11 @@ static int parse_guid(const char *, size_t, void *);
 static void format_guid(char *, const SQLGUID *);
 #endif
 
-/* Match the final type token from the right. The expression may contain
- * quoted commas, nested function calls or already translated escapes. */
+static char *sql_skip_trivia(char *);
+static char *sql_token_end(char *);
+
+/* Find the type after the outer comma, ignoring nested calls, quoted
+ * commas and comments. Copy the source expression verbatim. */
 static char *
 convert_prefix(char *name, char *end, char **out)
 {
@@ -3191,24 +3194,33 @@ convert_prefix(char *name, char *end, char **out)
         { "DATE", 'd' }, { "TIME", 't' }, { "TIMESTAMP", 's' },
         { "TYPE_DATE", 'd' }, { "TYPE_TIME", 't' }, { "TYPE_TIMESTAMP", 's' }
     };
-    char *open, *last = end;
-    int i;
+    char *open, *p, *type;
+    int i, depth = 0;
 
     if (end - name < 15 || strncasecmp(name, "CONVERT", 7)) return name;
-    open = name + 7;
-    while (open < end && ISSPACE(*open)) ++open;
+    open = sql_skip_trivia(name + 7);
     if (open == end || *open != '(') return name;
-    while (last > open && ISSPACE(last[-1])) --last;
-    if (last == open || *--last != ')') return name;
-    while (last > open && ISSPACE(last[-1])) --last;
+    for (p = open + 1; p < end;) {
+        char *next = sql_token_end(p);
+        if (next != p) {
+            p = next;
+            continue;
+        }
+        if (*p == '(') ++depth;
+        if (*p == ')' && --depth < 0) return name;
+        if (!depth && *p == ',') break;
+        ++p;
+    }
+    if (p >= end) return name;
+    type = sql_skip_trivia(++p);
+    if (end - type < 5 || strncasecmp(type, "SQL_", 4)) return name;
+    type += 4;
     for (i = 0; i < (int)array_size(types); ++i) {
         size_t n = strlen(types[i].type);
-        char *p;
-        if ((size_t)(last - open) < n + 6) continue;
-        p = last - n - 4;
-        if (strncasecmp(p, "SQL_", 4) || strncasecmp(p + 4, types[i].type, n)) continue;
-        while (p > open && ISSPACE(p[-1])) --p;
-        if (p == open || p[-1] != ',') continue;
+        char *close;
+        if ((size_t)(end - type) <= n || strncasecmp(type, types[i].type, n)) continue;
+        close = sql_skip_trivia(type + n);
+        if (*close != ')' || sql_skip_trivia(close + 1) != end) continue;
         memcpy(*out, "cis_cv", 6);
         *out += 6;
         memcpy(*out, open, p - open);
@@ -3230,8 +3242,7 @@ position_prefix(char *name, char *end, char **out)
     char *open, *s;
     int depth = 0, quote = 0;
     if (end - name < 9 || strncasecmp(name, "POSITION", 8)) return name;
-    open = name + 8;
-    while (open < end && ISSPACE(*open)) ++open;
+    open = sql_skip_trivia(name + 8);
     if (open == end || *open != '(') return name;
     for (s = open + 1; s < end; ++s) {
         if (quote) {
@@ -3291,16 +3302,16 @@ temporal_prefix(char *name, char *end, char **out)
         int add = !strncasecmp(name + 9, "ADD", 3);
         if (!add && strncasecmp(name + 9, "DIFF", 4)) return name;
         s = name + (add ? 12 : 13);
-        while (s < end && ISSPACE(*s)) ++s;
+        s = sql_skip_trivia(s);
         if (s == end || *s++ != '(') return name;
-        while (s < end && ISSPACE(*s)) ++s;
+        s = sql_skip_trivia(s);
         if (end - s < 8 || strncasecmp(s, "SQL_TSI_", 8)) return name;
         s += 8;
         for (i = 0; i < (int)array_size(units); ++i) {
             size_t n = strlen(units[i]);
             if ((size_t)(end - s) <= n || strncasecmp(s, units[i], n)) continue;
             s += n;
-            while (s < end && ISSPACE(*s)) ++s;
+            s = sql_skip_trivia(s);
             if (s == end || *s != ',') return name;
             memcpy(*out, add ? "cis_add(" : "cis_dif(", 8);
             *out += 8;
@@ -3311,19 +3322,19 @@ temporal_prefix(char *name, char *end, char **out)
     }
     if (end - name < 8 || strncasecmp(name, "EXTRACT", 7)) return name;
     s = name + 7;
-    while (s < end && ISSPACE(*s)) ++s;
+    s = sql_skip_trivia(s);
     if (s == end || *s++ != '(') return name;
-    while (s < end && ISSPACE(*s)) ++s;
+    s = sql_skip_trivia(s);
     for (i = 0; i < (int)array_size(fields); ++i) {
         size_t n = strlen(fields[i].field);
         if ((size_t)(end - s) <= n || strncasecmp(s, fields[i].field, n) ||
-            !ISSPACE(s[n])) continue;
+            sql_skip_trivia(s + n) == s + n) continue;
         s += n;
-        while (s < end && ISSPACE(*s)) ++s;
+        s = sql_skip_trivia(s);
         if (end - s <= 4 || strncasecmp(s, "FROM", 4) ||
-            !(ISSPACE(s[4]) || strchr("(?'\"[", s[4]))) return name;
+            !(sql_skip_trivia(s + 4) != s + 4 || strchr("(?'\"[", s[4]))) return name;
         s += 4;
-        while (s < end && ISSPACE(*s)) ++s;
+        s = sql_skip_trivia(s);
         n = strlen(fields[i].target);
         memcpy(*out, fields[i].target, n);
         *out += n;
@@ -3590,7 +3601,7 @@ guid_error:
                         /* Only map complete function names in an FN escape.
                          * Each replacement fits in the original escape. */
                         if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
-                            ISSPACE(start[2])) {
+                            sql_skip_trivia(start + 2) != start + 2) {
                             static const struct {
                                 const char *odbc, *native;
                             } names[] = {
@@ -3625,7 +3636,8 @@ guid_error:
                             char *name = start + 2;
                             int k;
 
-                            while (name < end && ISSPACE(*name)) *p++ = *name++;
+                            char *function = sql_skip_trivia(name);
+                            while (name < function) *p++ = *name++;
                             start = temporal_prefix(name, end, &p);
                             if (start == name) start = position_prefix(name, end, &p);
                             if (start == name) start = convert_prefix(name, end, &p);
@@ -3635,8 +3647,7 @@ guid_error:
 
                                 if ((size_t)(end - name) < len ||
                                     strncasecmp(name, names[k].odbc, len)) continue;
-                                paren = name + len;
-                                while (paren < end && ISSPACE(*paren)) ++paren;
+                                paren = sql_skip_trivia(name + len);
                                 if (paren == end && !strncmp(names[k].odbc, "CURRENT_", 8)) {
                                     len = strlen(names[k].native);
                                     memcpy(p, names[k].native, len);

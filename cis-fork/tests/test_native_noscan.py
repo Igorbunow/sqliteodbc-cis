@@ -91,7 +91,7 @@ def main():
     src=SOURCE.read_text()
     preamble=PREAMBLE.replace('int *ov3, version, ilike, naterr, diag_consumed;',
                              'int *ov3, version, ilike, naterr, diag_consumed;\n    size_t noscan;')
-    routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','temporal_prefix','position_prefix','convert_prefix','sql_token_end','sql_skip_trivia','fixupsql',
+    routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql',
                                                     'drvsetstmtnoscan','drvsetdbcnoscan'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
