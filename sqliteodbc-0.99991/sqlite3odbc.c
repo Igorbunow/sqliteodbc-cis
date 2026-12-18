@@ -10250,7 +10250,7 @@ static void
 param_predicate(ParamToken *t, int i, int n, const char *owner)
 {
     int marker, reverse, first, j;
-    const char *column;
+    const char *column = NULL;
 
     while (i < n && (PW(i,"(") || PW(i,"not"))) ++i;
     if (i >= n) return;
