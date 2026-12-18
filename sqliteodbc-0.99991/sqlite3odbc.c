@@ -11292,41 +11292,59 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return type;
 }
 
-/* Find a bare integer argument of a built-in window function. Nested
- * commas belong to inner expressions. Require OVER and the correct arity
- * before assigning a type to any marker, including in a deferred command. */
-static int
-param_window_argument(ParamToken *t, int i, int n, int *nullable)
-{
-    int arg = 1, start = i + 2, depth = 0, marker = 0;
-    int offset = PW(i,"lag") || PW(i,"lead");
-    int wanted = PW(i,"ntile") ? 1 : 2;
+enum { PARAM_INT_ARG = 1, PARAM_BIG_ARG, PARAM_REQUIRED_BIG_ARG };
 
-    if (!offset && wanted == 2 && !PW(i,"nth_value")) return 0;
+/* Collect only complete marker operands. Validate arity and OVER before
+ * publishing hints, including for a command that is still deferred. */
+static void
+param_function_arguments(ParamToken *t, int i, int n, unsigned char *hints)
+{
+    static const struct {
+        const char *name;
+        int minargs, maxargs, first, last, window, hint;
+    } functions[] = {
+        { "lag",       2, 3, 2, 2, 1, PARAM_BIG_ARG },
+        { "lead",      2, 3, 2, 2, 1, PARAM_BIG_ARG },
+        { "nth_value", 2, 2, 2, 2, 1, PARAM_REQUIRED_BIG_ARG },
+        { "ntile",     1, 1, 1, 1, 1, PARAM_REQUIRED_BIG_ARG },
+        { "substr",    2, 3, 2, 3, 0, PARAM_BIG_ARG },
+        { "substring", 2, 3, 2, 3, 0, PARAM_BIG_ARG },
+        { "round",     2, 2, 2, 2, 0, PARAM_INT_ARG },
+        { "zeroblob",  1, 1, 1, 1, 0, PARAM_BIG_ARG },
+        { "randomblob",1, 1, 1, 1, 0, PARAM_BIG_ARG },
+        { "char", 1, PARAM_TOKEN_LIMIT, 1, PARAM_TOKEN_LIMIT, 0, PARAM_INT_ARG }
+    };
+    int arg = 1, start = i + 2, depth = 0, count = 0;
+    int ordinals[PARAM_MARKER_LIMIT];
+    size_t f;
+
+    for (f = 0; f < array_size(functions); ++f)
+        if (PW(i,functions[f].name)) break;
+    if (f == array_size(functions)) return;
     for (i = start; i < n && !PW(i,";"); ++i) {
         if (PW(i,"(")) ++depth;
         else if (PW(i,")") && depth) --depth;
         else if (!depth && (PW(i,",") || PW(i,")"))) {
-            if (arg == wanted) {
+            if (start == i || arg > functions[f].maxargs) return;
+            if (arg >= functions[f].first && arg <= functions[f].last) {
                 int end = i;
                 while (start < end && PW(start,"(") && PW(end-1,")")) {
                     ++start;
                     --end;
                 }
-                if (start + 1 != end || !PW(start,"?")) return 0;
-                marker = start;
+                if (start + 1 == end && PW(start,"?"))
+                    ordinals[count++] = t[start].ordinal;
             }
             if (PW(i,")")) {
-                if (!PW(i+1,"over") || (arg != wanted && !(offset && arg == 3)))
-                    return 0;
-                *nullable = offset ? SQL_NULLABLE_UNKNOWN : SQL_NO_NULLS;
-                return marker;
+                if (arg < functions[f].minargs ||
+                    functions[f].window != !!PW(i+1,"over")) return;
+                while (count) hints[ordinals[--count]] = functions[f].hint;
+                return;
             }
             start = i + 1;
             ++arg;
         }
     }
-    return 0;
 }
 
 /* Only a complete ROWS or GROUPS offset counts discrete items. RANGE
@@ -11470,28 +11488,29 @@ infer_parameters(STMT *s)
     }
     if (markers != expected || (batch && first_end < 0)) goto done;
     /* Save schema-independent types by ordinal before hiding subqueries. */
+    unsigned char hints[PARAM_MARKER_LIMIT] = {0};
     for (j = 0; j < n; ++j) {
         char type[160];
-        const char *decl = NULL;
-        int pos = j, nullable = SQL_NULLABLE_UNKNOWN;
-        if (PW(j,"?")) {
-            decl = param_cast_decl(t, j, n, type, sizeof(type));
-            if (!decl && param_frame_marker(t, j, n)) {
-                decl = "BIGINT";
-                nullable = SQL_NO_NULLS;
-            }
-            if (!decl && !batch) continue;
-        } else if (PW(j+1,"(")) {
-            pos = param_window_argument(t, j, n, &nullable);
-            if (!pos) continue;
-            decl = "BIGINT";
-        } else continue;
+        const char *decl;
+        int hint, nullable = SQL_NULLABLE_UNKNOWN;
+        if (!PW(j,"?")) {
+            if (PW(j+1,"(")) param_function_arguments(t, j, n, hints);
+            continue;
+        }
+        decl = param_cast_decl(t, j, n, type, sizeof(type));
+        hint = hints[t[j].ordinal];
+        if (!decl && param_frame_marker(t, j, n)) hint = PARAM_REQUIRED_BIG_ARG;
+        if (!decl && hint) {
+            decl = hint == PARAM_INT_ARG ? "INTEGER" : "BIGINT";
+            if (hint == PARAM_REQUIRED_BIG_ARG) nullable = SQL_NO_NULLS;
+        }
+        if (!decl && !batch) continue;
         if (!syntax) {
             syntax = xmalloc(markers * sizeof(*syntax));
             if (!syntax) goto done;
             memset(syntax, 0, markers * sizeof(*syntax));
         }
-        if (decl) param_decl(s, syntax + t[pos].ordinal, decl, nullable);
+        if (decl) param_decl(s, syntax + t[j].ordinal, decl, nullable);
     }
     if (batch) {
         param_batch_pages(s, t, first_end, n, syntax);

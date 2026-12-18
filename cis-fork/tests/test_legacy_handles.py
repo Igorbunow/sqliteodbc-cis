@@ -3949,7 +3949,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT lag(coalesce(?,?),((?)),?) OVER w FROM prices WHERE id=? '
                              'WINDOW w AS (ORDER BY qty)', (fallback, fallback, offset_type, fallback, label)),
                             ('SELECT LEAD(round(?,?), /* ? */ (?) , coalesce(?,?)) OVER ()',
-                             (fallback, fallback, offset_type, fallback, fallback)),
+                             (fallback, vi, offset_type, fallback, fallback)),
                             ('SELECT ntile((?)) OVER (),nth_value(1,((?))) OVER ()', (page, page)),
                             ('SELECT lag(1,?+1) OVER (),lead(1,(?)+1) OVER ()', (fallback, fallback)),
                             ('SELECT ntile(abs(?)) OVER (),nth_value(1,coalesce(?,1)) OVER ()', (fallback, fallback)),
@@ -4004,6 +4004,66 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS window argument execution', route, 'lag lead nth_value ntile')
+                        scalar_args = [
+                            ('SELECT substr(?,?,?)', (fallback, offset_type, offset_type)),
+                            ('SELECT substring(?,?)', (fallback, offset_type)),
+                            ('SELECT substr(id,?,?) FROM prices WHERE qty=?', (offset_type, offset_type, integer)),
+                            ('SELECT round(?,?),round(?)', (fallback, vi, fallback)),
+                            ('SELECT length(zeroblob(?)),length(randomblob(?))', (offset_type, offset_type)),
+                            ('SELECT char(?, ?, 65, (?))', (vi, vi, vi)),
+                            ('SELECT substr(char(?,?),?,?)', (vi, vi, offset_type, offset_type)),
+                            ('SELECT substr(zeroblob(?),((?)),?)', (offset_type,) * 3),
+                            ('SELECT substr(?,?+1,?)', (fallback, fallback, offset_type)),
+                            ('SELECT substring(?,?,(?)*2)', (fallback, offset_type, fallback)),
+                            ('SELECT round(coalesce(?,?),?)', (fallback, fallback, vi)),
+                            ('SELECT char(?+1,?,abs(?))', (fallback, vi, fallback)),
+                            ('SELECT randomblob(?+1),zeroblob(coalesce(?,1))', (fallback, fallback)),
+                            ('SELECT substr(?,CAST(? AS INTEGER),CAST(? AS DECIMAL(10,2)))', (fallback, vi, vp)),
+                            ('SELECT substr(?,abs(?),coalesce(?,?))', (fallback,) * 4),
+                            ("SELECT 'round(?,?)',? AS [char] /* randomblob(?) */", (fallback,)),
+                            ('SELECT substr((SELECT code FROM copies WHERE id=?),?,?)', (integer, offset_type, offset_type)),
+                            ('SELECT round(cost,?) FROM prices WHERE id=? LIMIT ?', (vi, label, page)),
+                            ('SELECT lag(substr(id,?,?),?,?) OVER () FROM prices',
+                             (offset_type, offset_type, offset_type, fallback)),
+                            ('WITH x AS (SELECT substr(id,?) FROM prices WHERE cost=?) SELECT * FROM x LIMIT ?',
+                             (offset_type, price, page)),
+                            ('UPDATE copies SET total=? WHERE id=? RETURNING substr(code,?,?)',
+                             (price, integer, offset_type, offset_type)),
+                            ('SELECT char(?),round(1,?) UNION ALL SELECT char(?),round(2,?)', (vi,) * 4),
+                            ('SELECT substr(?,?,?),?,char(?)', (fallback, offset_type, offset_type, fallback, vi)),
+                            ('SELECT length(?),abs(?),coalesce(?,?)', (fallback,) * 4)]
+                        for idx, (query, types) in enumerate(scalar_args):
+                            log('Scalar argument case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS scalar argument metadata', route, 'Legacy' if legacy else 'Auto', len(scalar_args))
+                        query = ("SELECT unicode(substr('AЖ中Z',?,?)), length(substring(x'01020304',?,?)), "
+                                 "round(123.456,?)=?,length(zeroblob(?)),length(randomblob(?)),unicode(char(?))")
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (offset_type,) * 4 + (vi, fallback, offset_type, offset_type, vi)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, want in [((2, 1, 1, 3, 0, 123, 4, 7, 1046), (1046, 3, 1, 4, 7, 1046)),
+                                           ((-2, 1, 4, -2, 1, 123, 0, 2, 20013), (20013, 2, 0, 0, 2, 20013))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'Scalar column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Unexpected extra scalar row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS scalar argument execution', route, '1046 20013')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
@@ -4251,6 +4311,22 @@ def exercise(lib, driver, version, log):
                             require(more(stmt) == 100, 'Unexpected extra window batch result')
                             ok(free_st, stmt, 3)
                             log('PASS window argument batch', route, 7)
+                            query = ('SELECT 1; SELECT unicode(substr(char(65,?),?,?)),length(zeroblob(?))')
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate((vi, offset_type, offset_type, offset_type), 1):
+                                check(number, fallback if legacy else item)
+                                values[number-1].value = (1046, 2, 1, 8)[number-1]
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            ok(more, stmt)
+                            ok(fetch, stmt)
+                            for number, want in enumerate((1046, 8), 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, f'Deferred scalar result {actual.value}')
+                            require(more(stmt) == 100, 'Unexpected extra scalar batch result')
+                            ok(free_st, stmt, 3)
+                            log('PASS scalar argument batch', route, '1046 8')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

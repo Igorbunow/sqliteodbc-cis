@@ -1351,3 +1351,20 @@ The driver checks argument position, arity and OVER before assigning a type.
 Parenthesized markers and deferred commands are supported. Value arguments,
 defaults and computed expressions retain their fallback unless explicitly
 cast. Binding, execution and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.294 (4b5137d) passed on 2026-12-18.
+All 24 window argument cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. The three sets of window results
+matched and the deferred query returned 7. The installed DLL matched
+the manifest. DSN and ATTRIBUTES tests passed.
+
+### Scalar function arguments — alpha.295
+
+ParameterMetadata=Auto reports BIGINT for direct position and length
+markers in substr and substring and byte counts in zeroblob and randomblob.
+The precision argument of round and the code points in char use INTEGER.
+These hints use SQL_NULLABLE_UNKNOWN and assume the standard [SQLite core
+functions](https://www.sqlite.org/lang_corefunc.html). The driver checks
+argument count and position even in deferred commands. Input values and
+computed operands retain the fallback unless explicitly cast. Bindings
+override the defaults. Legacy mode and execution are unchanged.
