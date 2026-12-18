@@ -2174,7 +2174,7 @@ def exercise(lib, driver, version, log):
                                 # Retry by DSN alone without clearing the failed HDBC.
                                 rc = by_name(handle, wide(name), -3, None, 0, None, 0)
                                 require(rc == -1 and not absent.exists(), f"SQLConnectW {case}: {rc}")
-                                state = "HY090" if case in ("empty", "missing-key") else "HY000"
+                                state = "08001" if case in ("empty", "missing-key") else "HY000"
                                 diagnostic(2, handle, state)
                                 log("SQLConnectW rejected", case, index, state)
                             if registered:

@@ -18653,9 +18653,12 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "timeout", "100000",
 			       busy, sizeof (busy), ODBC_INI);
 #if defined(_WIN32) || defined(_WIN64)
-    if (!read_database_path(buf, dbname, sizeof(dbname)) ||
-        (!*dbname && dsn_policy(buf, "ForceDSNDatabase"))) {
+    if (!read_database_path(buf, dbname, sizeof(dbname))) {
         setstatd(d, -1, "cannot read database path", "HY090");
+        return SQL_ERROR;
+    }
+    if (!*dbname && dsn_policy(buf, "ForceDSNDatabase")) {
+        setstatd(d, -1, "missing or invalid forced DSN database path", "08001");
         return SQL_ERROR;
     }
     isu = 1;

@@ -693,3 +693,9 @@ SQLConnectW on the same HDBC before and after repairing the temporary DSN.
 For empty or missing Database values, alpha.254 currently reports HY090
 via SQLConnectW and 08001 via SQLDriverConnectW. This is a baseline for
 comparison, not a requirement for applications to distinguish these cases.
+
+Windows x64 run 6ff44b4 confirmed all eight reconnect cases and the
+alpha.254 diagnostic difference. From alpha.255, SQLConnectW and
+SQLDriverConnectW both report 08001 for a missing or empty stored
+Database with ForceDSNDatabase enabled. Failure to decode the path
+remains distinct from an empty value.
