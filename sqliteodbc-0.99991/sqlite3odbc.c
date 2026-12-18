@@ -10601,7 +10601,8 @@ param_page_marker(ParamToken *t, int i, int n)
         ++start;
         ++i;
     }
-    return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset")) ? marker : 0;
+    return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset") ||
+            (PW(i,"on") && PW(i+1,"conflict"))) ? marker : 0;
 }
 
 /* Map bare SELECT items before resolving the read side of an INSERT.
@@ -10620,7 +10621,8 @@ param_insert_projection(ParamToken *t, int i, int n)
         if (depth) continue;
         if (i < n && !PW(i,",") && !PW(i,";") && !PW(i,"returning") &&
             !PW(i,"where") && !PW(i,"group") && !PW(i,"order") &&
-            !PW(i,"limit") && !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
+            !PW(i,"limit") && !(PW(i,"on") && PW(i+1,"conflict")) &&
+            !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
         if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
         if (pos && PW(first,"?") &&
             (i == first+1 || (i == first+3 && PW(first+1,"as"))))
@@ -10757,6 +10759,7 @@ infer_parameters(STMT *s)
     }
     if (select_at) {
         destination = sources[0];
+        destination.owner = alias ? alias : table;
         memset(&sources[0], 0, sizeof(sources[0]));
         source_count = 0;
         table = alias = NULL;
@@ -10775,8 +10778,10 @@ infer_parameters(STMT *s)
     memset(records, 0, markers * sizeof(*records));
     for (i = select_at, j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
-        ParamSource *source = source_count ? sources : NULL;
-        int join_on = source_count > 1 && !depth && PW(i,"on");
+        int write_side = select_at && conflict != NO_CONFLICT;
+        int joined = !write_side && source_count > 1;
+        ParamSource *source = write_side ? &destination : (source_count ? sources : NULL);
+        int join_on = joined && !depth && PW(i,"on");
         /* Output expressions are not assignments or predicates. Keep
          * their markers at the text fallback without losing prior types. */
         if (!depth && !PW(0,"select") && PW(i,"returning")) {
@@ -10785,7 +10790,14 @@ infer_parameters(STMT *s)
         }
         /* Each UPSERT clause ends the preceding VALUES or UPDATE
          * context. Index expressions are not insert positions. */
-        if (!depth && insert && PW(i,"on") && PW(i+1,"conflict")) {
+        if (!depth && (insert || select_at) && PW(i,"on") && PW(i+1,"conflict")) {
+            /* Keep the read sources for deferred join resolution, but
+             * resolve SET, its WHERE and excluded against the target. */
+            if (select_at) {
+                table = destination.table;
+                alias = destination.owner;
+                in_limit = page_marker = 0;
+            }
             conflict = CONFLICT_TARGET;
             where = assignments = 0;
             ++i;
@@ -10805,7 +10817,7 @@ infer_parameters(STMT *s)
         if ((PW(i,"join") && source_count < 2) || (i != select_at && PW(i,"select")) ||
             PW(i,"union") || PW(i,"except") || PW(i,"intersect") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
-        if (!depth && (select_at || PW(0,"select"))) {
+        if (!depth && !write_side && (select_at || PW(0,"select"))) {
             if (PW(i,"limit")) {
                 in_limit = 1;
                 page_marker = param_page_marker(t, i+1, n);
@@ -10845,10 +10857,10 @@ infer_parameters(STMT *s)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
-            if (source_count > 1 && !owner) {
+            if (joined && !owner) {
                 pending[j] = pos;
                 unqualified = 1;
-            } else if (source_count > 1) {
+            } else if (joined) {
                 int index;
                 for (index = 0; index < source_count; ++index) {
                     if (strcasecmp(owner, sources[index].owner)) continue;

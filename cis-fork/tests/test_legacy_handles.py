@@ -3046,7 +3046,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO copies SELECT pair.*,? FROM pair WHERE a=?', (fallback, (4, 10, 0, 1))),
                             ('INSERT INTO copies SELECT ?,pair.* FROM pair', (integer,)),
                             ('INSERT INTO copies SELECT ?,id,? FROM prices WHERE qty=? ON CONFLICT DO NOTHING',
-                             (fallback,) * 3),
+                             (integer, price, integer)),
                             ('INSERT INTO copies SELECT ALL ?,id,? FROM prices ORDER BY qty LIMIT ?,?',
                              (integer, price, page, page)),
                             ('INSERT INTO copies SELECT ?,?,?', (integer, label, price)),
@@ -3094,6 +3094,59 @@ def exercise(lib, driver, version, log):
                         sql(db, "SELECT count(*) FROM copies WHERE id=101 AND code='a_b' AND total=23 AND twice=202", 1)
                         sql(db, "SELECT count(*) FROM copies WHERE id=102 AND code='axb' AND total=37 AND twice=204", 1)
                         log('PASS insert select execution', route, 101, 102)
+                        sql(db, 'CREATE TEMP TABLE merge_rows(id INTEGER NOT NULL UNIQUE, '
+                                'code VARCHAR(40) UNIQUE, total DECIMAL(10,2))')
+                        merge = 'INSERT INTO merge_rows SELECT ?,id,? FROM prices WHERE qty=? '
+                        upsert = 'ON CONFLICT(id) DO UPDATE SET total=? WHERE excluded.total>?'
+                        merge_cases = [
+                            (merge + upsert, (integer, price, integer, price, price)),
+                            (merge + 'ON CONFLICT DO NOTHING', (integer, price, integer)),
+                            (merge + 'LIMIT ? OFFSET ? ' + upsert, (integer, price, integer, page, page, price, price)),
+                            ('INSERT INTO merge_rows SELECT ?,?,? ' + upsert, (integer, label, price, price, price)),
+                            ('INSERT INTO merge_rows AS dst(code,total,id) SELECT ?,cost,? FROM prices WHERE id=? '
+                             'ON CONFLICT(code) DO UPDATE SET total=? WHERE dst.id=? AND excluded.code=?',
+                             (label, integer, label, price, integer, label)),
+                            ('INSERT INTO merge_rows SELECT ?,q.id,? FROM parts p JOIN prices q ON p.id=? '
+                             'WHERE qty=? ON CONFLICT(id) DO UPDATE SET code=?,total=? WHERE id=?',
+                             (integer, price, integer, integer, label, price, integer)),
+                            ('INSERT INTO merge_rows SELECT ?,id,cost FROM price_view WHERE qty=? '
+                             'ON CONFLICT(id) DO UPDATE SET (total,code)=(?,?) WHERE excluded.id=?',
+                             (integer, vi, price, label, integer)),
+                            (merge + 'ON CONFLICT(code) DO NOTHING ON CONFLICT(id) DO UPDATE SET code=?',
+                             (integer, price, integer, label)),
+                            (merge + 'ON CONFLICT(id) DO UPDATE SET total=total+? WHERE code LIKE ? RETURNING id,?',
+                             (integer, price, integer, fallback, label, fallback)),
+                            (merge + 'ON CONFLICT(id) DO UPDATE SET code=? WHERE excluded.id IN (?,?)',
+                             (integer, price, integer, label, integer, integer)),
+                            ('INSERT INTO merge_rows SELECT ?,id,(SELECT ?) FROM prices WHERE qty=? ' + upsert,
+                             (fallback,) * 5)]
+                        for idx, (query, types) in enumerate(merge_cases):
+                            log('Select upsert case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS select upsert metadata', route, 'Legacy' if legacy else 'Auto', len(merge_cases))
+                        ok(prepare, stmt, wide(merge + upsert), -3)
+                        expected = merge_cases[0][1]
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, rc, total in [((201, 11, 53, 99, 0), 0, 11),
+                                                ((201, 22, 54, 35, 20), 0, 35),
+                                                ((201, 12, 54, 88, 20), 100, 35)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            result = fn('SQLExecute', P)(stmt)
+                            require(result == rc, f'Select upsert rc={result}, expected {rc}')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT count(*) FROM merge_rows', 1)
+                            sql(db, "SELECT total FROM merge_rows WHERE id=201 AND code='a_b'", total)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS select upsert execution', route, 11, 35, 35)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

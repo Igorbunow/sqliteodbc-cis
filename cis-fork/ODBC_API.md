@@ -1091,3 +1091,17 @@ A star expansion stops positional mapping for later items. Computed items
 keep the fallback unless a CAST supplies a type. Nested and compound SELECT
 statements and INSERT SELECT with UPSERT remain outside this inference.
 Legacy mode and execution are unchanged.
+
+Windows x64 alpha.277 passed all 18 INSERT SELECT cases directly and
+through the Driver Manager in Auto and Legacy. Both inserted rows (101
+and 102), generated values, DSN checks and full ATTRIBUTES passed.
+
+### INSERT SELECT with UPSERT — alpha.278
+
+ParameterMetadata=Auto retains source predicates, join metadata and
+pagination across ON CONFLICT DO NOTHING and DO UPDATE. Direct markers
+in SET and its WHERE clause use the destination, including the target
+alias and excluded. Multiple conflict clauses use the same destination.
+Computed assignments and RETURNING markers keep the text fallback.
+Nested and compound SELECT statements remain outside this inference.
+Legacy mode and execution are unchanged.
