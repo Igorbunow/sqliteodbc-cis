@@ -1613,6 +1613,37 @@ def exercise(lib, driver, version, log):
                     advance(100)
                     run('DELETE FROM stream_log')
             log('PASS batch reuse', route, setting)
+            # Closing an errored batch must leave the transaction to the caller.
+            for action in ('commit', 'rollback', 'savepoint'):
+                ok(attr, db, 102, None, 0)
+                run('INSERT INTO stream_log VALUES(1)')
+                if action == 'savepoint':
+                    run('SAVEPOINT before_batch')
+                run("INSERT INTO stream_log VALUES(2); SELECT 'abcdef'; "
+                    "INSERT INTO stream_log VALUES(1); INSERT INTO stream_log VALUES(8)")
+                count(1)
+                advance()
+                chunk(1, 'abcdef', True)
+                advance(-1)
+                diagnostic(3, st, '23000')
+                ok(free_st, st, 0)
+                sql(db, 'SELECT sum(id) FROM stream_log', 3)
+                if action == 'savepoint':
+                    run('ROLLBACK TO before_batch')
+                    run('RELEASE before_batch')
+                    sql(db, 'SELECT sum(id) FROM stream_log', 1)
+                run('INSERT INTO stream_log VALUES(4)')
+                count(1)
+                ok(transact, None, db, 1 if action == 'rollback' else 0)
+                ok(attr, db, 102, P(1), 0)
+                expected = {'commit': '1,2,4', 'rollback': '', 'savepoint': '1,4'}[action]
+                run("SELECT coalesce(group_concat(id), '') FROM "
+                    "(SELECT id FROM stream_log ORDER BY id)")
+                chunk(1, expected)
+                advance(100)
+                if expected:
+                    run('DELETE FROM stream_log')
+                log('PASS batch transaction', route, setting, action)
 
         for setting in ('', 'MultiStatements=1;', 'MultiStatements=1;StepAPI=1;'):
             ok(alloc_db, env, C.byref(db))

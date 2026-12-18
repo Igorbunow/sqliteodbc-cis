@@ -559,3 +559,12 @@ diagnostic and retries after close only for 24000 or HY010. Each case
 requires exactly one stored row. On Debian both immediate calls succeeded
 directly and returned 24000 through unixODBC. Explicit close worked
 on both routes.
+
+Windows x64 alpha.254 with tests 77a0abc matched the unixODBC results
+for SQLExecDirectW and SQLPrepareW with StepAPI off and on. All ten
+memory deltas were zero.
+
+The batch transaction suite checks the exact keys after commit, rollback
+and rollback to a savepoint following a duplicate key in SQLMoreResults.
+It verifies a write before the batch, a successful batch prefix, a skipped
+tail and a new write on the same statement after SQL_CLOSE.

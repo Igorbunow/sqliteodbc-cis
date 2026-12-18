@@ -2956,3 +2956,12 @@ fit with its terminator, SQLGetData returns an empty terminated chunk
 with 01004 and leaves the offset unchanged. Use at least five bytes to
 ensure progress. Invalid byte sequences retain bytewise behavior.
 Windows code-page conversion and SQL_C_BINARY reads are unchanged.
+
+### Reusing a statement after a batch constraint error (alpha.254)
+
+After SQLMoreResults returns 23000 for a duplicate key following a partial
+read, call SQLFreeStmt(hstmt, SQL_CLOSE) before SQLExecDirectW or SQLPrepareW.
+Both the Microsoft Windows x64 Driver Manager and unixODBC returned 24000
+on immediate reuse in this scenario. Both accepted reuse after SQL_CLOSE.
+Direct calls to the driver succeeded either way. This was observed with
+MultiStatements enabled and StepAPI both off and on.
