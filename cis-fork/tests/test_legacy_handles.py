@@ -1960,6 +1960,75 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def quoted_connections():
+        import sqlite3
+        import tempfile
+
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        browse = fn('SQLBrowseConnectW', P, P, S, P, S, P)
+
+        def check_target(key):
+            sql(handle, 'SELECT id FROM target', key)
+            mode = C.create_string_buffer(8)
+            ok(info, handle, 25, mode, 8, None)
+            require(mode.raw[:2] == b'Y\0', 'Quoted ReadOnly lost')
+
+        with tempfile.TemporaryDirectory() as folder:
+            handle, length = P(), S()
+            out = C.create_string_buffer(8192)
+            ok(alloc_db, env, C.byref(handle))
+            try:
+                for key, name in enumerate(('plain.db', 'part;A.db', 'part}A.db',
+                                            'База 東};ReadOnly=0;{A.db'), 1):
+                    log('Quoted path', route, key)
+                    path = Path(folder) / name
+                    fixture = sqlite3.connect(path)
+                    try:
+                        fixture.execute('CREATE TABLE target(id INTEGER PRIMARY KEY)')
+                        fixture.execute('INSERT INTO target VALUES (?)', (key,))
+                        fixture.commit()
+                    finally:
+                        fixture.close()
+                    value = '{' + str(path).replace('}', '}}') + '}'
+                    settings = driver + 'NoCreat={1};Database=' + value + ';ReadOnly={1};'
+                    ok(connect, handle, None, wide(settings), -3, out, 4096, C.byref(length), 0)
+                    try:
+                        check_target(key)
+                        result = out.raw.decode('utf-16le').split('\0', 1)[0]
+                        require(len(result.encode('utf-16le')) == 2 * length.value, 'Wrong output length')
+                        if key > 1:
+                            require('Database=' + value + ';' in result, 'Missing path quoting')
+                    finally:
+                        ok(disconnect, handle)
+                    ok(connect, handle, None, wide(result), -3, None, 0, None, 0)
+                    try:
+                        check_target(key)
+                    finally:
+                        ok(disconnect, handle)
+                if not driver:
+                    rc = connect(handle, None, wide(settings), -3, out, 8, C.byref(length), 0)
+                    require(rc == 1 and length.value > 8 and out.raw[14:16] == b'\0\0',
+                            'Short connection buffer')
+                    diagnostic(2, handle, '01004')
+                    ok(disconnect, handle)
+                    for bad in (value[:-1], value + 'extra'):
+                        rc = connect(handle, None, wide('NoCreat=1;Database=' + bad), -3,
+                                     None, 0, None, 0)
+                        require(rc == -1, 'Malformed value accepted')
+                        diagnostic(2, handle, 'HY090')
+                    rc = browse(handle, wide('ReadOnly={1};Database=?;'), -3, out, 4096, None)
+                    require(rc == 99, f'Browse expected SQL_NEED_DATA, got {rc}')
+                    ok(browse, handle, wide('Database=' + value + ';NoCreat={1}'), -3,
+                       out, 4096, C.byref(length))
+                    try:
+                        check_target(key)
+                    finally:
+                        ok(disconnect, handle)
+                    log('PASS quoted browse and boundaries', route)
+                log('PASS quoted reconnect', route, key)
+            finally:
+                ok(free_db, handle)
+
     def redirected_files(label=None, suffixes=None):
         import sqlite3
         import tempfile
@@ -3199,6 +3268,7 @@ def exercise(lib, driver, version, log):
             dynamic_headers()
             batches()
             batch_visibility()
+            quoted_connections()
             redirected_files()
             redirected_files("Unicode", ("東", "西"))
             # Same high surrogate, different low surrogates.

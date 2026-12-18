@@ -711,3 +711,22 @@ UTF-16 high surrogate) and U+00E9 versus U+0065 U+0301 (NFC versus NFD).
 The latter test needs a temporary filesystem that preserves both names
 as separate directories. Directory creation precedes all driver calls
 for the pair.
+
+Windows x64 acceptance b87746e verified all four pairs of paths on
+both routes, including supplementary characters and NFC versus NFD.
+
+### Braced connection values (alpha.256)
+
+SQLDriverConnect and SQLBrowseConnect recognize braces at the start of a
+value. Inside them, a semicolon is data and two closing braces decode to
+one. For example, `Database={C:\Data\A}};B.db};ReadOnly={1};` opens
+`C:\Data\A};B.db` read-only. A missing terminator or non-whitespace
+text between the closing brace and separator is rejected with HY090.
+Use raw paths in the DSN dialog and ConfigDSN's NUL-separated list.
+
+Completed connection strings quote emitted values containing semicolons,
+braces or surrounding spaces. Reuse the complete result, never a truncated
+prefix. The reported length excludes the terminator. A short output buffer
+returns 01004 and leaves the connection open. Treat completed strings as
+sensitive because they can include PWD. The routing test reopens four
+private files from the returned strings without logging those strings.
