@@ -654,3 +654,14 @@ SQLConnectW and SQLDriverConnectW. It compares explicit stale paths with
 ForceDSNDatabase off and on and checks that ReadOnly=0 cannot override
 stored protection. Other routes use explicit paths as controls. Python
 SQLite verifies both files independently after disconnect.
+
+Windows x64 alpha.254 with tests bc2b23b passed all 340 previous scenarios.
+Both explicit paths and temporary DSN routing produced keys 1,10,12,17
+and 2,11,13,15,16 in the two files. All ten memory deltas were zero.
+
+The Windows manager access policy suite combines stored AdvisoryAccessMode,
+stored ReadOnly, explicit ReadOnly and pre-connect SQL_ATTR_ACCESS_MODE.
+It supplies a stale path while ForceDSNDatabase is enabled. Each case
+checks the selected file, SQL_DATA_SOURCE_READ_ONLY and an actual insert.
+Only keys 100,108,109 should be added to the second file. Explicit-path
+controls outside the registered DSN route expect only key 100.

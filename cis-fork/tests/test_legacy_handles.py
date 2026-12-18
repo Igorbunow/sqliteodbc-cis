@@ -2030,6 +2030,48 @@ def exercise(lib, driver, version, log):
                                 ok(free_st, st, 1)
                         finally:
                             ok(disconnect, db)
+                    # A stored advisory policy may ignore an application hint,
+                    # but must never relax explicit or stored file protection.
+                    import itertools
+                    info = fn('SQLGetInfoW', P, U, P, S, P)
+                    options = itertools.product((0, 1) if registered else (0,),
+                                                (0, 1) if registered else (0,), (0, 1), (0, 1))
+                    written = []
+                    for turn, (advisory, stored, explicit, hint) in enumerate(options):
+                        if registered:
+                            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + name,
+                                                0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+                                for field, value in (('Database', paths[1]), ('ForceDSNDatabase', 1),
+                                                     ('AdvisoryAccessMode', advisory), ('ReadOnly', stored)):
+                                    winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
+                            settings = f'DSN={name};Database={paths[0]};ReadOnly={explicit};'
+                        else:
+                            settings = driver + f'Database={paths[1]};ReadOnly={explicit};'
+                        protected = bool(stored or explicit or (hint and not advisory))
+                        context = f'{route} advisory={advisory} stored={stored} explicit={explicit} hint={hint}'
+                        log('Access policy', context, 'expected read-only', protected)
+                        ok(attr, db, 101, P(hint), 0)
+                        ok(connect, db, None, wide(settings), -3, None, 0, None, 0)
+                        try:
+                            sql(db, 'SELECT min(id) FROM target', 2)
+                            mode = C.create_string_buffer(8)
+                            ok(info, db, 25, mode, 8, None)
+                            require(mode.raw[:2] == ('Y' if protected else 'N').encode('utf-16le'),
+                                    context + ' effective mode')
+                            st = P()
+                            ok(alloc_st, db, C.byref(st))
+                            try:
+                                rc = execute(st, wide(f'INSERT INTO target VALUES({100+turn})'), -3)
+                                require(rc == (-1 if protected else 0), f'{context} write rc={rc}')
+                                if protected:
+                                    diagnostic(3, st, '25006')
+                                else:
+                                    written.append(100+turn)
+                            finally:
+                                ok(free_st, st, 1)
+                        finally:
+                            ok(disconnect, db)
+                    expected[1].extend(written)
                 finally:
                     ok(free_db, db)
             for i, path in enumerate(paths):
@@ -2040,6 +2082,7 @@ def exercise(lib, driver, version, log):
                 finally:
                     check.close()
             log('PASS file routing', route, 'registered' if registered else 'explicit', expected)
+            log("PASS access policy", route, "registered" if registered else "explicit", written)
 
     def batches():
         more = fn('SQLMoreResults', P)
