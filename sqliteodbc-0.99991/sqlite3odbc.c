@@ -10732,6 +10732,7 @@ param_page_marker(ParamToken *t, int i, int n)
         ++i;
     }
     return (i == n || PW(i,";") || PW(i,",") || PW(i,"offset") ||
+            PW(i,")") || PW(i,"returning") ||
             (PW(i,"on") && PW(i+1,"conflict"))) ? marker : 0;
 }
 
@@ -10764,7 +10765,7 @@ param_insert_projection(ParamToken *t, int i, int n)
     return n;
 }
 
-enum { PARAM_MARKER_LIMIT = 256 };
+enum { PARAM_MARKER_LIMIT = 256, PARAM_TOKEN_LIMIT = 512 };
 
 static ParamSource *
 param_named_source(ParamSource *sources, int count, const char *owner)
@@ -11139,7 +11140,7 @@ param_scope(STMT *s, ParamToken *t, int n, CISREC *local, CISREC *records)
 static int
 param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records, int main_at)
 {
-    int opens[512], depth = 0, i, first, ok = 0;
+    int opens[PARAM_TOKEN_LIMIT], depth = 0, i, first, ok = 0;
     CISREC *local = NULL;
     ParamOuter *refs = NULL;
     int k, resolved, body;
@@ -11291,25 +11292,43 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return type;
 }
 
-/* Later commands may depend on earlier DDL. Use only explicit casts
- * and top-level SELECT pagination, without preparing any later SQL. */
+/* Keep independent SELECT and LIMIT state at each parenthesis depth.
+ * Later commands may depend on earlier DDL, so inspect only syntax.
+ * The tokenizer bounds the stack even for an unprepared SQL tail. */
 static void
 param_batch_pages(STMT *s, ParamToken *t, int first_end, int n, CISREC *syntax)
 {
-    int j, depth = 0, read_select = 0, limit = 0;
+    enum { NO_SELECT, IN_SELECT, IN_LIMIT };
+    unsigned char state[PARAM_TOKEN_LIMIT + 1];
+    int j, depth = 0, scan = 0;
+
     for (j = first_end; j < n; ++j) {
         int pos;
         if (t[j].offset == -1) {
-            read_select = PW(j+1,"select");
-            depth = limit = 0;
+            scan = PW(j+1,"select") || PW(j+1,"with") || PW(j+1,"values") ||
+                   PW(j+1,"insert") || PW(j+1,"replace") ||
+                   PW(j+1,"update") || PW(j+1,"delete");
+            depth = 0;
+            state[0] = NO_SELECT;
             continue;
         }
-        if (!read_select) continue;
-        if (PW(j,"(")) ++depth;
-        if (PW(j,")")) --depth;
-        if (depth) continue;
-        if (PW(j,"limit")) limit = 1;
-        else if (limit && (PW(j,",") || PW(j,"offset"))) limit = 0;
+        if (!scan) continue;
+        if (PW(j,"(")) {
+            state[++depth] = NO_SELECT;
+            continue;
+        }
+        if (PW(j,")")) {
+            if (depth) --depth;
+            else scan = 0;
+            continue;
+        }
+        if (PW(j,"select")) state[depth] = IN_SELECT;
+        if (PW(j,"returning") || (PW(j,"on") && PW(j+1,"conflict")))
+            state[depth] = NO_SELECT;
+        if (state[depth] == IN_SELECT && PW(j,"limit"))
+            state[depth] = IN_LIMIT;
+        else if (state[depth] == IN_LIMIT && (PW(j,",") || PW(j,"offset")))
+            state[depth] = IN_SELECT;
         else continue;
         pos = param_page_marker(t, j+1, n);
         if (pos) param_decl(s, syntax + t[pos].ordinal, "BIGINT", SQL_NO_NULLS);
@@ -11332,7 +11351,7 @@ infer_parameters(STMT *s)
     int n = 0, j, markers = 0, used = 0, first_end = -1;
 
     if (d->legacy_params || expected <= 0 || expected > PARAM_MARKER_LIMIT || !p) return;
-    int capacity = (batch ? 512 : (int)min(strlen(p), 512)) + 8;
+    int capacity = (batch ? PARAM_TOKEN_LIMIT : (int)min(strlen(p), PARAM_TOKEN_LIMIT)) + 8;
     t = xmalloc(capacity * sizeof(*t));
     if (!t) return;
     memset(t, 0, capacity * sizeof(*t));

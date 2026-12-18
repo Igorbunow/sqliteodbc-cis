@@ -1302,3 +1302,19 @@ SELECT, bare top-level LIMIT and OFFSET markers, including LIMIT skip,count,
 report BIGINT. Nested limits and schema-dependent markers in later commands
 retain the text fallback. The driver does not prepare later commands to
 obtain metadata. The existing batch inference limits and Legacy mode apply.
+
+Windows x64 acceptance for alpha.291 (c44acf2) passed on 2026-12-18.
+All 16 batch source cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. Runs returned 91/302 and 62/301. The deferred
+table was absent, then empty, then contained 47. The installed DLL matched
+the manifest. DSN and ATTRIBUTES tests passed.
+
+### Nested pagination in prepared batches — alpha.292
+
+With MultiStatements=1 and ParameterMetadata=Auto, later commands track
+each SELECT independently. Bare LIMIT and OFFSET markers report BIGINT
+in subqueries, CTEs and INSERT SELECT, including the skip,count syntax.
+An inner limit does not affect outer markers or RETURNING expressions.
+Computed operands retain the text fallback unless explicitly cast.
+Later commands still use syntax alone and remain deferred. Legacy mode
+and the inference budget of 512 tokens and 256 markers are unchanged.

@@ -3932,7 +3932,7 @@ def exercise(lib, driver, version, log):
                                  (integer, page)),
                                 ('SELECT 1; CREATE TEMP TABLE later(v INTEGER); SELECT v FROM later WHERE v=? LIMIT ?',
                                  (fallback, page)),
-                                ('SELECT 1; SELECT (SELECT 1 LIMIT ?) LIMIT ?', (fallback, page)),
+                                ('SELECT 1; SELECT (SELECT 1 LIMIT ?) LIMIT ?', (page, page)),
                                 ('SELECT 1; SELECT 1 LIMIT CAST(? AS INTEGER) OFFSET ?', (vi, page)),
                                 ('SELECT 1; SELECT 1 LIMIT ?,?+1; SELECT ?', (page, fallback, fallback)),
                                 ('SELECT * FROM json_each(?); SELECT CAST(? AS INTEGER) LIMIT ?', (fallback, vi, page))]
@@ -3991,6 +3991,75 @@ def exercise(lib, driver, version, log):
                             check(1, fallback)
                             check(2, fallback if legacy else page)
                             log('PASS batch deferred table', route, 'absent empty 47')
+                            batch_pages = [
+                                ('SELECT -1' + '+1' * 252 + ' LIMIT ?', (page,)),
+                                ('SELECT -1' + '+1' * 253 + ' LIMIT ?', (fallback,)),
+                                ('SELECT 1 LIMIT (SELECT 1 LIMIT ?)+? OFFSET (?)', (page, fallback, page)),
+                                ('INSERT INTO batch_later SELECT id FROM copies LIMIT ? RETURNING v,?,?',
+                                 (page, fallback, fallback)),
+                                ('SELECT (SELECT 1 LIMIT ?) LIMIT ?', (page, page)),
+                                ('SELECT (SELECT ? LIMIT ? OFFSET ?), (SELECT ? LIMIT ?,?)',
+                                 (fallback, page, page, fallback, page, page)),
+                                ('SELECT * FROM (SELECT id FROM copies LIMIT ((?))) x LIMIT ? OFFSET ?',
+                                 (page, page, page)),
+                                ('WITH x AS (SELECT id FROM copies LIMIT ?) SELECT id FROM x LIMIT ?,?',
+                                 (page, page, page)),
+                                ('WITH x AS (SELECT ? LIMIT ?), y AS (SELECT * FROM x LIMIT ?) '
+                                 'SELECT * FROM y LIMIT ? OFFSET ?', (fallback, page, page, page, page)),
+                                ('WITH RECURSIVE x(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM x LIMIT ?) '
+                                 'SELECT n FROM x LIMIT ?', (page, page)),
+                                ('INSERT INTO batch_later SELECT id FROM copies ORDER BY id LIMIT ? OFFSET ?',
+                                 (page, page)),
+                                ('INSERT INTO batch_later SELECT id FROM copies LIMIT ? RETURNING v,?', (page, fallback)),
+                                ('REPLACE INTO batch_later SELECT id FROM copies LIMIT ?,?', (page, page)),
+                                ('UPDATE copies SET total=(SELECT qty FROM prices LIMIT ?) WHERE id=?', (page, fallback)),
+                                ('DELETE FROM copies WHERE id IN (SELECT id FROM copies LIMIT ? OFFSET ?)',
+                                 (page, page)),
+                                ('VALUES ((SELECT ? LIMIT ?)), ((SELECT 1 LIMIT ?))', (fallback, page, page)),
+                                ('SELECT 1 LIMIT (SELECT ? LIMIT ?) OFFSET ?', (fallback, page, page)),
+                                ('SELECT (SELECT 1 LIMIT ?+1) LIMIT (?)+1 OFFSET ?', (fallback, fallback, page)),
+                                ('SELECT (SELECT ? LIMIT CAST(? AS INTEGER)) LIMIT CAST(? AS DECIMAL(10,2))',
+                                 (fallback, vi, vp)),
+                                ("SELECT 'LIMIT ?' AS [limit], ? /* LIMIT ? */ LIMIT ?; SELECT ?", (fallback, page, fallback)),
+                                ('SELECT (SELECT 1 LIMIT ?), ? AS [offset]; SELECT ?,?', (page, fallback, fallback, fallback)),
+                                ('SELECT 1 LIMIT coalesce(?,2) OFFSET (?); SELECT 1 LIMIT ?',
+                                 (fallback, page, page)),
+                                ('SELECT 1 LIMIT (SELECT 1 LIMIT ?), (SELECT ? LIMIT ?)', (page, fallback, page)),
+                                ('SELECT ' + '(SELECT ' * 12 + '1' + ' LIMIT ?)' * 12 + ' LIMIT ?', (page,) * 13)]
+                            for idx, (query, types) in enumerate(batch_pages):
+                                log('Batch page case', route, legacy, idx)
+                                ok(prepare, stmt, wide('SELECT 1; ' + query), -3)
+                                for number, item in enumerate(types, 1):
+                                    check(number, fallback if legacy else item)
+                            log('PASS batch page metadata', route, 'Legacy' if legacy else 'Auto', len(batch_pages))
+                            query = ('SELECT 1; WITH x AS (SELECT id FROM copies WHERE id IN (301,302) '
+                                     'ORDER BY id LIMIT ? OFFSET ?) INSERT INTO batch_later SELECT id FROM x ORDER BY id LIMIT ?; '
+                                     'SELECT v FROM batch_later ORDER BY rowid DESC LIMIT ?')
+                            ok(prepare, stmt, wide(query), -3)
+                            values = [I() for _ in range(4)]
+                            length = L(4)
+                            for args, want, count in [((1, 1, 1, 1), 302, 1), ((2, 0, 1, 1), 301, 2)]:
+                                for number, arg in enumerate(args, 1):
+                                    check(number, fallback if legacy else page)
+                                    values[number-1].value = arg
+                                    ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                    check(number, (4, 10, 0, 2))
+                                ok(fn('SQLExecute', P), stmt)
+                                ok(fetch, stmt)
+                                sql(db, 'SELECT count(*) FROM batch_later', count)
+                                ok(more, stmt)
+                                sql(db, 'SELECT count(*) FROM batch_later', count+1)
+                                ok(more, stmt)
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, f'Batch page {actual.value} expected {want}')
+                                require(fetch(stmt) == 100, 'Unexpected second page row')
+                                require(more(stmt) == 100, 'Unexpected extra page result')
+                                ok(free_st, stmt, 3)
+                                for number in range(1, 5):
+                                    check(number, fallback if legacy else page)
+                            sql(db, 'SELECT count(*) FROM batch_later WHERE v=47', 1)
+                            log('PASS batch page execution', route, '47 302 301')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
