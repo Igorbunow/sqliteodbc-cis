@@ -10910,15 +10910,15 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         insert = 0;
     }
     for (i = select_at, j = k = 0; i < n; ++i) {
-        const char *column = NULL, *decl = NULL;
+        const char *column = NULL;
         int write_side = select_at && conflict != NO_CONFLICT;
         int joined = !write_side && source_count > 1;
         ParamSource *source = write_side ? &destination : (source_count ? sources : NULL);
         int join_on = joined && !depth && PW(i,"on");
         int read_select = !write_side && (select_at || PW(0,"select"));
         int having = read_select && !depth && PW(i,"having");
-        /* Output expressions are not assignments or predicates. Keep
-         * their markers at the text fallback without losing prior types. */
+        /* RETURNING is not an assignment. Explicit casts are collected
+         * separately, before the scope pass hides nested expressions. */
         if (!depth && !PW(0,"select") && PW(i,"returning")) {
             j = markers;
             break;
@@ -10999,19 +10999,6 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         }
         if (i == page_marker && page_marker) {
             param_decl(s, records + j++, "BIGINT", SQL_NO_NULLS);
-            continue;
-        }
-        if (i >= 2 && PW(i-2,"cast") && PW(i-1,"(") && PW(i+1,"as")) {
-            char type[160];
-            if (PW(i+3,")")) decl = t[i+2].text;
-            else if (PW(i+3,"(") && PW(i+5,")") && PW(i+6,")")) {
-                snprintf(type, sizeof(type), "%.127s(%.9s)", t[i+2].text, t[i+4].text);
-                decl = type;
-            } else if (PW(i+3,"(") && PW(i+5,",") && PW(i+7,")") && i+8 < n && PW(i+8,")")) {
-                snprintf(type, sizeof(type), "%.127s(%.9s,%.9s)", t[i+2].text, t[i+4].text, t[i+6].text);
-                decl = type;
-            }
-            param_decl(s, records + j++, decl, SQL_NULLABLE_UNKNOWN);
             continue;
         }
         if (t[i].target || (insert && conflict == NO_CONFLICT && table &&
@@ -11263,13 +11250,54 @@ param_query_source(ParamToken *t, int n, int start, ParamCte *ctes, int *used, i
     return 1;
 }
 
+/* Normalize before formatting so long spellings never change a size
+ * or scale by truncation. Keep the existing nine significant digit cap. */
+static const char *
+param_cast_digits(const char *p)
+{
+    size_t len;
+    while (p[0] == '0' && p[1]) ++p;
+    len = strlen(p);
+    return len && len <= 9 && strspn(p, "0123456789") == len ? p : NULL;
+}
+
+/* A cast describes its input marker only when that marker is the whole
+ * operand. Match redundant parentheses in pairs. The tokenizer reserves
+ * eight lookahead tokens, including at the end of the statement. */
+static const char *
+param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
+{
+    const char *width, *scale;
+    int left = i - 1, right = i + 1;
+    while (left >= 0 && PW(left,"(") && PW(right,")")) {
+        --left;
+        ++right;
+    }
+    if (left < 1 || !PW(left-1,"cast") || !PW(left,"(") || !PW(right,"as"))
+        return NULL;
+    i = right + 1;
+    if (i >= n || !t[i].text[0]) return NULL;
+    if (PW(i+1,")")) return t[i].text;
+    if (!PW(i+1,"(")) return NULL;
+    width = param_cast_digits(t[i+2].text);
+    if (!width) return NULL;
+    if (PW(i+3,")") && PW(i+4,")")) {
+        snprintf(type, size, "%.127s(%.9s)", t[i].text, width);
+    } else if (PW(i+3,",") && PW(i+5,")") && PW(i+6,")")) {
+        scale = param_cast_digits(t[i+4].text);
+        if (!scale) return NULL;
+        snprintf(type, size, "%.127s(%.9s,%.9s)", t[i].text, width, scale);
+    } else return NULL;
+    return type;
+}
+
 static void
 infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     char *p = (char *)s->query;
     ParamToken *t;
-    CISREC *records = NULL;
+    CISREC *records = NULL, *casts = NULL;
     ParamCte *ctes = NULL;
     int n = 0, j, markers = 0, used = 0;
 
@@ -11309,6 +11337,21 @@ infer_parameters(STMT *s)
     records = xmalloc(markers * sizeof(*records));
     if (!records) goto done;
     memset(records, 0, markers * sizeof(*records));
+    /* Save explicit types by statement ordinal even if a source cannot
+     * be resolved or a RETURNING clause is skipped by the scope pass. */
+    for (j = 0; j < n; ++j) {
+        char type[160];
+        const char *decl;
+        if (!PW(j,"?")) continue;
+        decl = param_cast_decl(t, j, n, type, sizeof(type));
+        if (!decl) continue;
+        if (!casts) {
+            casts = xmalloc(markers * sizeof(*casts));
+            if (!casts) goto done;
+            memset(casts, 0, markers * sizeof(*casts));
+        }
+        param_decl(s, casts + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
+    }
     for (j = 0; j < n; ++j) {
         int derived = j >= 2 && PW(j-1,"(") &&
             (PW(j-2,"from") || PW(j-2,"join") || PW(j-2,",")) &&
@@ -11324,10 +11367,18 @@ infer_parameters(STMT *s)
         if (PW(j,"with") && !param_query_source(t, n, j, ctes, &used, 0)) goto done;
     }
     if (param_scopes(s, t, n, markers, records, t[0].main_at)) {
+        if (casts) {
+            for (j = 0; j < markers; ++j)
+                if (casts[j].type) records[j] = casts[j];
+        }
         s->inferred = records;
         records = NULL;
+    } else {
+        s->inferred = casts;
+        casts = NULL;
     }
 done:
+    if (casts) xfree(casts);
     for (j = 0; j < used; ++j)
         if (ctes[j].projection) sqlite3_finalize(ctes[j].projection);
     if (ctes) xfree(ctes);

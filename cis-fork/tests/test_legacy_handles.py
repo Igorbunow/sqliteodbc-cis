@@ -3778,6 +3778,75 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS update source execution', route, 71, 71, 91, 'source 62')
+                        cast_cases = [
+                            ('SELECT CAST(? AS DECIMAL(10,0000000002))', (vp,)),
+                            ('SELECT CAST(? AS DECIMAL(0000000010,2))', (vp,)),
+                            ('SELECT CAST(? AS VARCHAR(0000000040))', (vl,)),
+                            ('SELECT CAST(? AS DECIMAL(10,1000000000))', (fallback,)),
+                            ('UPDATE copies SET total=? WHERE id=? RETURNING CAST(? AS INTEGER),?',
+                             (price, integer, vi, fallback)),
+                            ('DELETE FROM copies WHERE code=? RETURNING CAST(? AS DECIMAL(10,2))', (label, vp)),
+                            ('INSERT INTO copies VALUES(?,?,?) RETURNING ?,CAST(? AS VARCHAR(40)),?',
+                             (integer, label, price, fallback, vl, fallback)),
+                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,? RETURNING CAST(? AS INTEGER)',
+                             (integer, label, price, integer, label, price, vi)),
+                            ('UPDATE copies SET total=? FROM prices p WHERE p.id=? RETURNING CAST((?) AS INTEGER)',
+                             (price, label, vi)),
+                            ('WITH x AS (SELECT id FROM copies WHERE total=?) DELETE FROM copies WHERE id IN '
+                             '(SELECT id FROM x WHERE id=?) RETURNING coalesce(CAST(? AS VARCHAR(40)),code)',
+                             (price, vi, vl)),
+                            ('UPDATE copies SET total=? RETURNING (SELECT CAST(? AS INTEGER)),CAST(? AS DECIMAL(12,3))',
+                             (price, vi, (3, 12, 3, 2))),
+                            ('SELECT CAST(((?)) AS INTEGER),CAST((?) AS VARCHAR(40))', (vi, vl)),
+                            ('SELECT CAST( /* ? */ ( ? ) AS DECIMAL(10, 2)),?', (vp, fallback)),
+                            ('SELECT CAST(CAST(? AS INTEGER) AS DECIMAL(10,2))', (vi,)),
+                            ('SELECT CAST((?+1) AS INTEGER),CAST(? || ? AS VARCHAR(40))',
+                             (fallback, fallback, fallback)),
+                            ('SELECT CAST((?) + 1 AS INTEGER),CAST(coalesce(?,0) AS INTEGER)', (fallback, fallback)),
+                            ('SELECT CAST(? AS DECIMAL(39,2)),CAST(? AS DECIMAL(3,5))', (fallback, fallback)),
+                            ("SELECT 'CAST(? AS INTEGER)',? /* CAST(? AS INTEGER) */", (fallback,)),
+                            ('SELECT CAST(? AS INTEGER),? FROM json_each(?)', (vi, fallback, fallback)),
+                            ('SELECT CAST((?) AS INTEGER) FROM prices WHERE id=? LIMIT ?', (vi, label, page)),
+                            ('VALUES(CAST((?) AS INTEGER),?),(?,CAST(((?)) AS DECIMAL(10,2)))',
+                             (vi, fallback, fallback, vp)),
+                            ('SELECT (SELECT CAST((?) AS VARCHAR(40)) FROM copies WHERE total=?) '
+                             'FROM prices WHERE qty=?', (vl, price, integer)),
+                            ('UPDATE copies SET total=? RETURNING CAST(total+? AS INTEGER),CAST(? AS INTEGER)',
+                             (price, fallback, vi)),
+                            ('UPDATE copies SET total=? RETURNING CAST((?) AS INTEGER)+CAST(? AS DECIMAL(10,2))',
+                             (price, vi, vp))]
+                        for idx, (query, types) in enumerate(cast_cases):
+                            log('Cast scope case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS cast scope metadata', route, 'Legacy' if legacy else 'Auto', len(cast_cases))
+                        query = ('UPDATE copies SET total=? WHERE id=? '
+                                 'RETURNING total+CAST((?) AS INTEGER),CAST(? AS INTEGER)')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer, vi, vi)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, want in [((70, 301, 3, 17), (73, 17)), ((91, 301, 5, 29), (96, 29))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == result, f'CAST returned {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Unexpected extra CAST row')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT total FROM copies WHERE id=301', args[0])
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS cast scope execution', route, '73/17 96/29')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

@@ -1252,3 +1252,20 @@ reference the target or named sources, including joins, views, CTEs and
 derived tables. Use distinct aliases for self-joins. Unresolved source
 columns and computed operands retain the text fallback. Legacy mode and
 execution are unchanged.
+
+Windows x64 acceptance for alpha.288 (16cc1df) passed on 2026-12-18.
+All 18 UPDATE FROM cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. Row counts were 1, 0 and 1. Target values
+were 71, 71 and 91. The source stayed at 62. The installed DLL matched
+the manifest. DSN and ATTRIBUTES tests passed.
+
+### Explicit casts across scopes — alpha.289
+
+ParameterMetadata=Auto recognizes direct CAST operands by statement
+ordinal before resolving sources. This includes RETURNING, redundant
+parentheses around a marker and table-valued sources that cannot supply
+column metadata. CAST(? + 1 AS INTEGER) does not specify the type of
+the marker alone. Bare RETURNING markers retain the text fallback.
+Leading zeros in type arguments are removed before applying the nine
+significant digit limit. Binding still overrides inferred types and
+resetting bindings restores them. Legacy and execution are unchanged.
