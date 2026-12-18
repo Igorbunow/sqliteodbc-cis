@@ -451,3 +451,12 @@ at execution (SQL_REAL and SQL_DOUBLE) and on retrieval from VARCHAR
 (SQL_C_FLOAT and SQL_C_DOUBLE). It covers subnormals, minimum normal and
 maximum finite values, 22003 on overflow or nonzero underflow to zero,
 unchanged output on error and reuse of the statement after errors.
+
+Windows x64 alpha.252 with tests 2dae7bc passed floating limits directly
+and through the Driver Manager in both modes. All ten memory deltas were zero.
+
+The special number suite checks 22003 for nonfinite binary inputs and
+infinite SQLite REAL results, and 22018 for malformed narrow and wide
+text including embedded NULs. It verifies SQL_NULL_DATA takes precedence
+over a NaN payload, reuse after errors and unchanged result buffers on
+failed numeric conversions.

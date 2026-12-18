@@ -315,6 +315,50 @@ def exercise(lib, driver, version, log):
                     require(n.value == 4 and out.value == want,
                             f'SQL type {target} input {literal}: expected {want}, got {out.value}')
                     ok(free_st, st, 0)
+            for code, kind in ((7, C.c_float), (8, C.c_double)):
+                for target in (7, 8, 3, 12):
+                    src, length = kind(), L(C.sizeof(kind))
+                    ok(bind, st, 1, 1, code, target, 15, 2 if target == 3 else 0,
+                       C.byref(src), C.sizeof(src), C.byref(length))
+                    for value in (float('inf'), -float('inf'), float('nan')):
+                        src.value = value
+                        require(repeat(st) == -1, f'Accepted {value} C={code} SQL={target}')
+                        diagnostic(3, st, '22003')
+                    # NULL must take precedence over the NaN still in the buffer.
+                    length.value = -1
+                    ok(repeat, st)
+                    ok(fetch, st)
+                    result, size = kind(42), L()
+                    ok(data, st, 1, code, C.byref(result), C.sizeof(result), C.byref(size))
+                    require(size.value == -1, 'Expected SQL_NULL_DATA')
+                    ok(free_st, st, 0)
+                    length.value, src.value = C.sizeof(src), 1.25
+                    ok(repeat, st)
+                    ok(fetch, st)
+                    ok(data, st, 1, code, C.byref(result), C.sizeof(result), C.byref(size))
+                    require(result.value == 1.25 and size.value == C.sizeof(result),
+                            f'Reuse after NaN C={code} SQL={target}')
+                    ok(free_st, st, 0)
+                for raw in (b'NaN', b'Inf', b'-Infinity', b'1,25', b'0x1p2',
+                            b'1e+', b'1.2.3', b'1\x002', b'  ', b'.'):
+                    for ctype, src, count in ((1, C.create_string_buffer(raw), len(raw)),
+                                              (-8, wide(raw.decode('ascii')), 2*len(raw))):
+                        length = L(count)
+                        for target in (code, 12):
+                            context = f'{raw!r} C={ctype} SQL={target} result={code}'
+                            ok(bind, st, 1, 1, ctype, target, 15, 0, src, C.sizeof(src), C.byref(length))
+                            if target == code:
+                                require(repeat(st) == -1, 'Accepted parameter ' + context)
+                            else:
+                                ok(repeat, st)
+                                ok(fetch, st)
+                                result, size = kind(42), L()
+                                rc = data(st, 1, code, C.byref(result), C.sizeof(result), C.byref(size))
+                                require(rc == -1 and result.value == 42, 'Invalid read ' + context)
+                            diagnostic(3, st, '22018')
+                            if target == 12:
+                                ok(free_st, st, 0)
+                log('PASS special numbers', route, code, int(exact))
             # Exercise mixed storage classes and repeated bound fetches.
             ok(free_st, st, 3)
             column = fn('SQLBindCol', P, U, S, P, L, P)
@@ -372,6 +416,17 @@ def exercise(lib, driver, version, log):
                 require(fetch(st) == 100, 'Extra integer rows')
                 ok(free_st, st, 0)
             log('PASS integer FLOAT', route, 'step' if 'StepAPI=1' in connection else 'static')
+            ok(free_st, st, 2)
+            for literal in ('1e999', '-1e999'):
+                for code, kind in ((7, C.c_float), (8, C.c_double), (-25, C.c_int64)):
+                    ok(execute, st, wide('SELECT ' + literal), -3)
+                    ok(fetch, st)
+                    result, size = kind(42), L()
+                    rc = data(st, 1, code, C.byref(result), C.sizeof(result), C.byref(size))
+                    require(rc == -1 and result.value == 42, f'Infinite REAL {literal} C={code}')
+                    diagnostic(3, st, '22003')
+                    ok(free_st, st, 0)
+            log('PASS infinite REAL', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
