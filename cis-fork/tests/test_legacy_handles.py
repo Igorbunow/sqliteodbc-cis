@@ -611,6 +611,52 @@ def exercise(lib, driver, version, log):
                         ok(free_st, st, 0)
                         ok(free_st, st, 2)
                 log('PASS UTF8 chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
+                # The cap counts source bytes before text conversion. Binary
+                # retrieval retains every byte, including partial characters.
+                raw = (pair + '\0' + chr(0x416) + chr(0x20ac) + 'Z').encode('utf-8')
+                ok(execute, st, wide('CREATE TABLE capped(t TEXT, b BLOB)'), -3)
+                blob = f"X'{raw.hex()}'"
+                ok(execute, st, wide(f'INSERT INTO capped VALUES(CAST({blob} AS TEXT),{blob})'), -3)
+                for cap in [*range(1, len(raw)+2), 0]:
+                    ok(flag, st, 3, cap, 0)
+                    source = raw[:cap] if cap else raw
+                    text = source.decode('utf-8', 'ignore')
+                    for expr, code, codec, term, capacity in (
+                            ('t', 1, 'utf-8', 1, 5), ('t', -8, 'utf-16le', 2, 6),
+                            ('t', -2, None, 0, 3), ('b', -2, None, 0, 3)):
+                        expected = text.encode(codec) if codec else source
+                        context = f'{route} cap={cap} {expr} C={code}'
+                        query = wide(f'SELECT {expr} FROM capped')
+                        buf = C.create_string_buffer(40)
+                        ok(column, st, 1, code, buf, len(buf), C.byref(length))
+                        ok(execute, st, query, -3)
+                        rc = fetch(st)
+                        require(rc == 0 and length.value == len(expected)
+                                and buf.raw.startswith(expected + bytes(term)),
+                                f'{context} bound rc={rc} n={length.value} {buf.raw.hex()}')
+                        ok(free_st, st, 0)
+                        ok(free_st, st, 2)
+                        ok(execute, st, query, -3)
+                        ok(fetch, st)
+                        while True:
+                            C.memset(buf, 165, len(buf))
+                            rc = data(st, 1, code, buf, capacity, C.byref(length))
+                            part = expected[:capacity-term]
+                            if codec:
+                                part = part.decode(codec, 'ignore').encode(codec)
+                            more = len(part) < len(expected)
+                            require(rc == int(more) and length.value == len(expected)
+                                    and buf.raw.startswith(part + bytes(term))
+                                    and buf.raw[capacity:] == b'\xa5'*(len(buf)-capacity),
+                                    f'{context} chunk rc={rc} n={length.value} {buf.raw.hex()}')
+                            if not more:
+                                break
+                            require(part, context + ' no progress')
+                            diagnostic(3, st, '01004')
+                            expected = expected[len(part):]
+                        require(data(st, 1, code, buf, capacity, C.byref(length)) == 100, context + ' EOF')
+                        ok(free_st, st, 0)
+                log('PASS capped chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
                 for raw in (b'A\x80B', b'\xc0\x80', b'\xe0\x80\x80', b'\xed\xa0\x80',
                             b'\xf4\x90\x80\x80', b'\xf0\x90\x80', b'\x80'*8):
                     ok(execute, st, wide(f"SELECT CAST(X'{raw.hex()}' AS TEXT)"), -3)

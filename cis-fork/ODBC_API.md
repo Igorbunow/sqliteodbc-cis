@@ -501,3 +501,11 @@ Driver Manager on both cursors. All ten memory deltas were zero.
 Alpha.254 checks UTF-8 two-, three- and four-byte characters in bound
 and incremental reads, remaining lengths, retries and bytewise progress
 on malformed sequences.
+
+Windows x64 alpha.254 (4e70cb1) passed UTF-8 chunks directly and through
+the Driver Manager on both cursor paths. All ten memory deltas were zero.
+
+The capped chunk suite tests SQL_ATTR_MAX_LENGTH at every byte boundary
+of a UTF-8 string with an embedded NUL, above its length and reset to zero.
+It compares bound and incremental reads as UTF-8, UTF-16 and raw bytes
+from TEXT and verifies binary BLOB reads against the same input.
