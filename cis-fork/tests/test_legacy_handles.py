@@ -1608,6 +1608,62 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                         log('PASS writer contention', context, expected)
 
+                # A read transaction outlives its statement. DELETE requires
+                # the reader to finish before commit, WAL retains its snapshot.
+                end = fn('SQLEndTran', S, P, S)
+                get_mode = fn('SQLGetConnectAttrW', P, I, P, I, P)
+                record = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+                for method in ('end', 'transact', 'auto'):
+                    for action in (('retry', 'rollback') if journal == 'DELETE' else ('snapshot',)):
+                        with tempfile.TemporaryDirectory() as folder:
+                            path = Path(folder) / 'reader.db'
+                            settings = f'Database={path};JournalMode={journal};Timeout=100;StepAPI={step};'
+                            context = f'{route} {journal} step={step} {method} {action}'
+                            with opened(settings) as writer:
+                                sql(writer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                                sql(writer, 'INSERT INTO changes VALUES(1)')
+                                with opened(settings) as reader:
+                                    for db in (writer, reader):
+                                        sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                        ok(attr, db, 102, None, 0)
+                                    keys(reader, '1')
+                                    sql(writer, 'INSERT INTO changes VALUES(2)')
+
+                                    def commit():
+                                        if method == 'auto':
+                                            return attr(writer, 102, P(1), 0)
+                                        if method == 'end':
+                                            return end(2, writer, 0)
+                                        return transact(None, writer, 0)
+
+                                    rc = commit()
+                                    if journal == 'DELETE':
+                                        require(rc == -1, f'{context} blocked commit rc={rc}')
+                                        state, native, msg = C.create_string_buffer(12), I(), C.create_string_buffer(512)
+                                        ok(record, 2, writer, 1, state, C.byref(native), msg, 256, None)
+                                        actual = state.raw[:10].decode('utf-16le')
+                                        require(actual == 'HY000' and native.value == 5,
+                                                f'{context} {actual} native={native.value}')
+                                        mode = C.c_uint32(99)
+                                        ok(get_mode, writer, 102, C.byref(mode), 4, None)
+                                        require(mode.value == 0, context + ' lost manual commit mode')
+                                        keys(writer, '1,2')
+                                    else:
+                                        require(rc == 0, f'{context} WAL commit rc={rc}')
+                                    keys(reader, '1')
+                                    ok(end, 2, reader, 1)
+                                    if action == 'retry':
+                                        require(commit() == 0, context + ' commit retry')
+                                    elif action == 'rollback':
+                                        ok(end, 2, writer, 1)
+                                    expected = '1' if action == 'rollback' else '1,2'
+                                    keys(reader, expected)
+                                    ok(end, 2, reader, 1)
+                                    ok(attr, writer, 102, P(1), 0)
+                            with opened(settings) as reopened:
+                                keys(reopened, expected)
+                            log('PASS active reader', context, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)

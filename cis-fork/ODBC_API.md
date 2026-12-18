@@ -588,3 +588,12 @@ and expects HY000 with native SQLITE_BUSY (5) from the second connection
 at SQLExecDirectW and SQLMoreResults. It retries on the same statement
 after the owner commits or rolls back and checks exact keys on both
 connections and after reopening the file. The batch tail must not run.
+
+Windows x64 alpha.254 with tests 1fe6587 passed all 16 writer contention
+and 24 visibility scenarios. All ten memory deltas were zero.
+
+Active reader tests exercise SQLEndTran, SQLTransact and switching
+autocommit on. In DELETE mode they check HY000 with native SQLITE_BUSY,
+manual mode retention and a successful retry or rollback after the reader
+ends its transaction. In WAL mode they check that the reader retains its
+old snapshot across commit. All paths verify keys after reopening the file.
