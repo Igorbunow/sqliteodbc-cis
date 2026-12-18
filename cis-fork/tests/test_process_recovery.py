@@ -1555,7 +1555,8 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                         api.ok(api.bind(st, col, ctype, buf, capacity, C.byref(size)), 3, st, detail)
                     else:
                         api.ok(api.fetch(st), 3, st, detail)
-                    for offset in range(0, len(raw), capacity - term):
+                    offset = 0
+                    while offset < len(raw):
                         buf.raw = b'?' * len(buf)
                         size.value = -99
                         rc = (api.get(st, col, ctype, buf, capacity, C.byref(size))
@@ -1563,11 +1564,16 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                         diag = api.diagnostics(3, st)
                         remaining = len(raw) - offset
                         chunk = raw[offset:offset+capacity-term]
+                        # Expect the longest complete prefix that fits the payload.
+                        chunk = chunk.decode(codec, "ignore").encode(codec)
+                        require(chunk, detail + " no complete character fits")
+                        offset_next = offset + len(chunk)
                         truncated = len(chunk) < remaining
                         info = f'{detail} offset={offset} rc={rc} length={size.value}/{remaining} {diag}'
                         require(rc == int(truncated) and size.value == remaining, info)
                         require(any(d[0] == '01004' for d in diag) == truncated, info)
                         require(buf.raw[:len(chunk)+term] == chunk + bytes(term), info)
+                        offset = offset_next
                         require(buf.raw[capacity:] == guard, info)
                         if method != 'chunks':
                             break
