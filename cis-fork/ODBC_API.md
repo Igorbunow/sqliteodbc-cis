@@ -606,3 +606,13 @@ and a peer that committed after a WAL snapshot began. It checks prepared
 writes through SQLExecute and SQLMoreResults. A conflict must preserve
 the original read view. After rollback the same prepared statement must
 work on a fresh transaction. Keys are checked from the peer and on reopen.
+
+Windows x64 alpha.254 with tests 3980cd1 passed all 116 concurrency
+scenarios. All ten memory deltas were zero.
+
+Conflict policy tests put a duplicate key in the middle of a multi-row
+insert inside a batch. They distinguish ROLLBACK, trigger RAISE(ROLLBACK),
+ABORT, FAIL, IGNORE and REPLACE using retained keys and the original
+row value. A subsequent write must stay private in manual mode even
+after SQLite rolls back the transaction. Commit and rollback are checked
+from another connection and after reopening the file.

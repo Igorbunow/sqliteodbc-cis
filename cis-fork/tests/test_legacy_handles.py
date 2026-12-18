@@ -1725,6 +1725,63 @@ def exercise(lib, driver, version, log):
                                 keys(reopened, expected)
                             log('PASS read upgrade', context, expected)
 
+                # Distinguish rollback of the transaction, the statement,
+                # or neither. The duplicate is deliberately the second row.
+                for policy, retained in (('ROLLBACK', '1'), ('TRIGGER', '1'), ('ABORT', '1,2'),
+                                         ('FAIL', '1,2,3'), ('IGNORE', '1,2,3,4,8'),
+                                         ('REPLACE', '1,2,3,4,8')):
+                    for rollback in (0, 1):
+                        with tempfile.TemporaryDirectory() as folder:
+                            path = Path(folder) / 'conflict.db'
+                            settings = (f'Database={path};JournalMode={journal};Timeout=500;'
+                                        f'MultiStatements=1;StepAPI={step};')
+                            context = f'{route} {journal} step={step} {policy.lower()} rollback={rollback}'
+                            with opened(settings) as writer:
+                                sql(writer, 'CREATE TABLE changes(id INTEGER PRIMARY KEY, v INTEGER DEFAULT 0)')
+                                sql(writer, 'INSERT INTO changes VALUES(1,10)')
+                                if policy == 'TRIGGER':
+                                    sql(writer, 'CREATE TRIGGER stop BEFORE INSERT ON changes WHEN new.id=1 '
+                                        "BEGIN SELECT RAISE(ROLLBACK,'stop'); END")
+                                with opened(settings) as peer:
+                                    sql(peer, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                    ok(attr, writer, 102, None, 0)
+                                    rule = 'ABORT' if policy == 'TRIGGER' else policy
+                                    batch = ('INSERT INTO changes(id) VALUES(2); '
+                                             f'INSERT OR {rule} INTO changes VALUES(3,30),(1,99),(4,40); '
+                                             'INSERT INTO changes(id) VALUES(8)')
+                                    st = P()
+                                    ok(alloc_st, writer, C.byref(st))
+                                    try:
+                                        ok(execute, st, wide(batch), -3)
+                                        rc = more(st)
+                                        if policy in ('IGNORE', 'REPLACE'):
+                                            require(rc == 0, context)
+                                            ok(more, st)
+                                            require(more(st) == 100, context + ' end')
+                                        else:
+                                            require(rc == -1, context)
+                                            diagnostic(3, st, '23000')
+                                            ok(free_st, st, 0)
+                                        mode = C.c_uint32(99)
+                                        ok(get_mode, writer, 102, C.byref(mode), 4, None)
+                                        require(mode.value == 0, context + ' manual mode lost')
+                                        keys(writer, retained)
+                                        keys(peer, '1')
+                                        ok(execute, st, wide('INSERT INTO changes(id) VALUES(9)'), -3)
+                                    finally:
+                                        ok(free_st, st, 1)
+                                    keys(peer, '1')
+                                    sql(peer, 'SELECT v FROM changes WHERE id=1', 10)
+                                    sql(writer, 'SELECT v FROM changes WHERE id=1', 99 if policy == 'REPLACE' else 10)
+                                    ok(end, 2, writer, rollback)
+                                    expected = '1' if rollback else retained + ',9'
+                                    keys(peer, expected)
+                            with opened(settings) as reopened:
+                                keys(reopened, expected)
+                                sql(reopened, 'SELECT v FROM changes WHERE id=1',
+                                    99 if policy == 'REPLACE' and not rollback else 10)
+                            log('PASS conflict policy', context, expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
