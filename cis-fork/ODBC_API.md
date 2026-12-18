@@ -644,3 +644,13 @@ using explicit Database paths. They verify ReadOnly, FKSupport, TEMP
 isolation and recovery after a missing read-only file. Independent
 connections check the exact persisted keys. This covers driver and
 manager reconnects without Capture or changes to a registered DSN.
+
+Windows x64 alpha.254 with tests 47a2077 passed all 340 scenarios,
+including eight file switch sequences. All ten memory deltas were zero.
+
+File routing checks eight connections on one HDBC. Only the Windows
+Driver Manager route changes a temporary user DSN between calls to
+SQLConnectW and SQLDriverConnectW. It compares explicit stale paths with
+ForceDSNDatabase off and on and checks that ReadOnly=0 cannot override
+stored protection. Other routes use explicit paths as controls. Python
+SQLite verifies both files independently after disconnect.

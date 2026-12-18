@@ -1960,6 +1960,87 @@ def exercise(lib, driver, version, log):
                             keys(reopened, expected)
                     log('PASS file switch', route, journal, step)
 
+    def redirected_files():
+        import sqlite3
+        import tempfile
+        from contextlib import nullcontext
+
+        registered = sys.platform == 'win32' and bool(driver)
+        if registered:
+            import winreg
+            from test_windows_odbc import ODBC_INI, user_dsn
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)') as key:
+                dll = winreg.QueryValueEx(key, 'Driver')[0]
+            by_name = fn('SQLConnectW', P, P, S, P, S, P, S)
+
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [Path(folder) / f'route {i}.db' for i in range(2)]
+            expected = [[], []]
+            for i, path in enumerate(paths):
+                fixture = sqlite3.connect(path)
+                try:
+                    fixture.execute('CREATE TABLE target(id INTEGER PRIMARY KEY)')
+                    fixture.execute(f'INSERT INTO target VALUES({i+1})')
+                    fixture.commit()
+                    expected[i].append(i+1)
+                finally:
+                    fixture.close()
+
+            registration = user_dsn(winreg, paths[0], dll, 0, 0, 0) if registered else nullcontext()
+            with registration as name:
+                db = P()
+                ok(alloc_db, env, C.byref(db))
+                try:
+                    # Saved path, forced routing, saved read-only, requested path,
+                    # expected file. Reuse the same HDBC for every reconnect.
+                    cases = ((0, 0, 0, None, 0), (1, 0, 0, None, 1),
+                             (1, 0, 0, 0, 0), (1, 1, 0, 0, 1),
+                             (0, 1, 1, 1, 0), (1, 1, 0, 0, 1),
+                             (0, 0, 0, 1, 1), (0, 0, 0, None, 0))
+                    for turn, (saved, force, readonly, requested, target) in enumerate(cases):
+                        if registered:
+                            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + name,
+                                                0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+                                for field, value in (('Database', paths[saved]), ('ForceDSNDatabase', force),
+                                                     ('ReadOnly', readonly)):
+                                    winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
+                            settings = f'DSN={name};ReadOnly=0;'
+                            if requested is not None:
+                                settings += f'Database={paths[requested]};'
+                        else:
+                            settings = driver + f'Database={paths[target]};ReadOnly={readonly};'
+                        log('File routing', route, turn, saved, force, readonly, requested, target)
+                        if registered and requested is None and turn != 0:
+                            ok(by_name, db, wide(name), -3, None, 0, None, 0)
+                        else:
+                            ok(connect, db, None, wide(settings), -3, None, 0, None, 0)
+                        try:
+                            sql(db, 'SELECT min(id) FROM target', target+1)
+                            st = P()
+                            ok(alloc_st, db, C.byref(st))
+                            try:
+                                rc = execute(st, wide(f'INSERT INTO target VALUES({10+turn})'), -3)
+                                require(rc == (-1 if readonly else 0), f'Routing turn={turn} rc={rc}')
+                                if readonly:
+                                    diagnostic(3, st, '25006')
+                                else:
+                                    expected[target].append(10+turn)
+                            finally:
+                                ok(free_st, st, 1)
+                        finally:
+                            ok(disconnect, db)
+                finally:
+                    ok(free_db, db)
+            for i, path in enumerate(paths):
+                check = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+                try:
+                    actual = [row[0] for row in check.execute('SELECT id FROM target ORDER BY id')]
+                    require(actual == expected[i], f'File {i} expected {expected[i]} got {actual}')
+                finally:
+                    check.close()
+            log('PASS file routing', route, 'registered' if registered else 'explicit', expected)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
@@ -2941,6 +3022,7 @@ def exercise(lib, driver, version, log):
             dynamic_headers()
             batches()
             batch_visibility()
+            redirected_files()
             asynchronous()
         for mode in ("Standard", "Main"):
             db = P()
