@@ -10196,7 +10196,7 @@ static int fk_word_byte(unsigned char);
 typedef struct {
     char text[128];
     int quoted;
-    const char *column;
+    int column; /* Token index, zero when no direct column matches. */
 } ParamToken;
 
 static int
@@ -10236,34 +10236,86 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
 }
 
 #define PW(i,w) param_word(t + (i), w)
+typedef struct {
+    const char *schema, *table, *owner;
+} ParamSource;
+
+static int
+param_join_word(ParamToken *t, int i)
+{
+    return PW(i,"join") || PW(i,"inner") || PW(i,"left") || PW(i,"right") ||
+           PW(i,"full") || PW(i,"cross") || PW(i,"natural") || PW(i,"outer");
+}
+
 /* Match an entire simple predicate before assigning metadata to any
  * marker. The scanner reserves eight zeroed lookahead tokens. */
 static int
 param_boundary(ParamToken *t, int i, int n)
 {
-    return i == n || PW(i,",") || PW(i,";") || PW(i,")") ||
+    return i == n || param_join_word(t,i) || PW(i,",") || PW(i,";") || PW(i,")") ||
            PW(i,"and") || PW(i,"or") || PW(i,"where") ||
            PW(i,"order") || PW(i,"group") || PW(i,"limit") || PW(i,"returning") ||
            (PW(i,"on") && PW(i+1,"conflict"));
 }
 
-static void
-param_predicate(ParamToken *t, int i, int n, const char *owner, int upsert)
+/* Collect plain SELECT sources before matching ON and WHERE predicates.
+ * Never resolve a qualifier through an ambiguous or nested table list. */
+static int
+param_sources(ParamToken *t, int i, int n, ParamSource *sources, int limit)
 {
-    int marker, reverse, first, j;
-    const char *column = NULL;
+    int count = 0, depth = 0, j;
+
+    while (i < n) {
+        ParamSource *src;
+        if (count == limit || PW(i,"(")) return 0;
+        src = sources + count;
+        src->schema = NULL;
+        if (PW(i+1,".")) {
+            src->schema = t[i].text;
+            i += 2;
+        }
+        if (i >= n || !t[i].text[0]) return 0;
+        src->owner = src->table = t[i++].text;
+        if (PW(i,"(")) return 0;
+        if (PW(i,"as")) {
+            if (++i >= n) return 0;
+            src->owner = t[i++].text;
+        } else if (i < n && !param_join_word(t,i) && !PW(i,"on") &&
+                   !PW(i,"using") && !PW(i,"where") && !PW(i,",") &&
+                   !PW(i,"indexed") && !PW(i,"not") && !param_boundary(t,i,n)) {
+            src->owner = t[i++].text;
+        }
+        for (j = 0; j < count; ++j)
+            if (!strcasecmp(src->owner, sources[j].owner)) return 0;
+        ++count;
+        for (; i < n; ++i) {
+            if (PW(i,"(")) ++depth;
+            if (PW(i,")") && --depth < 0) return 0;
+            if (depth) continue;
+            if (PW(i,",")) return 0;
+            if (PW(i,"where") || PW(i,"group") || PW(i,"order") ||
+                PW(i,"limit") || PW(i,";")) return count;
+            if (PW(i,"join")) {
+                if (++i == n) return 0;
+                break;
+            }
+        }
+    }
+    return count;
+}
+
+static void
+param_predicate(ParamToken *t, int i, int n)
+{
+    int marker, reverse, first, j, column = 0;
 
     while (i < n && (PW(i,"(") || PW(i,"not"))) ++i;
     if (i >= n) return;
     marker = i;
     reverse = PW(i,"?");
     if (!reverse) {
-        if (PW(i+1,".")) {
-            if (strcasecmp(t[i].text, owner) &&
-                !(upsert && !strcasecmp(t[i].text, "excluded"))) return;
-            i += 2;
-        }
-        column = t[i++].text;
+        if (PW(i+1,".")) i += 2;
+        column = i++;
         if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") || PW(i+1,"like"))) ++i;
         if (PW(i,"in") && PW(i+1,"(")) {
             first = i + 2;
@@ -10297,13 +10349,9 @@ param_predicate(ParamToken *t, int i, int n, const char *owner, int upsert)
     } else return;
 
     if (reverse) {
-        if (PW(i+1,".")) {
-            if (strcasecmp(t[i].text, owner) &&
-                !(upsert && !strcasecmp(t[i].text, "excluded"))) return;
-            i += 2;
-        }
+        if (PW(i+1,".")) i += 2;
         if (i >= n || PW(i,"?")) return;
-        column = t[i++].text;
+        column = i++;
     } else {
         if (!PW(i,"?")) return;
         marker = i++;
@@ -10316,6 +10364,8 @@ infer_parameters(STMT *s)
 {
     DBC *d = s->dbc;
     ParamToken *t;
+    ParamSource sources[64];
+    int source_count = 0;
     char *p = (char *)s->query;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0;
@@ -10368,7 +10418,13 @@ infer_parameters(STMT *s)
             if (PW(i,"select")) goto done;
         ++i;
     } else goto done;
-    if (i < n) {
+    if (i < n && PW(0,"select")) {
+        source_count = param_sources(t, i, n, sources, array_size(sources));
+        if (!source_count) goto done;
+        schema = sources[0].schema;
+        table = sources[0].table;
+        alias = sources[0].owner;
+    } else if (i < n) {
         if (PW(i,"(")) goto done;
         if (PW(i+1,".")) { schema = t[i].text; i += 2; }
         table = t[i++].text;
@@ -10419,7 +10475,8 @@ infer_parameters(STMT *s)
     memset(records, 0, markers * sizeof(*records));
     for (i = j = k = 0; i < n; ++i) {
         const char *column = NULL, *decl = NULL;
-        int nn = 0;
+        const char *db = schema, *relation = table;
+        int nn = 0, join_on = source_count > 1 && !depth && PW(i,"on");
         /* Output expressions are not assignments or predicates. Keep
          * their markers at the text fallback without losing prior types. */
         if (!depth && !PW(0,"select") && PW(i,"returning")) {
@@ -10437,15 +10494,15 @@ infer_parameters(STMT *s)
         if (!depth && conflict == CONFLICT_TARGET && PW(i,"do") &&
             PW(i+1,"update") && PW(i+2,"set"))
             conflict = CONFLICT_UPDATE;
-        if (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set"))) {
+        if (join_on || (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set")))) {
             where = 1;
             assignments = PW(i,"set");
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && where && table && i+1 < n &&
-            (PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
+            (join_on || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
-            param_predicate(t, i+1, n, alias ? alias : table, conflict == CONFLICT_UPDATE);
-        if (PW(i,"join") || (i && PW(i,"select")) || PW(i,"union") ||
+            param_predicate(t, i+1, n);
+        if ((PW(i,"join") && source_count < 2) || (i && PW(i,"select")) || PW(i,"union") ||
             PW(i,"returning") || PW(i,"conflict") || (PW(i,";") && i+1 < n)) goto done;
         if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
         if (PW(i,")") && --depth < 0) goto done;
@@ -10469,10 +10526,24 @@ infer_parameters(STMT *s)
             (PW(i+1,",") || PW(i+1,")"))) {
             if (k < cols) column = t[start+2*k].text;
             else if (k < target_count) records[j] = targets[k];
-        } else if (!insert || conflict == CONFLICT_UPDATE) {
-            column = t[i].column;
+        } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
+            int pos = t[i].column;
+            const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
+            if (source_count > 1) {
+                int index;
+                for (index = 0; owner && index < source_count; ++index) {
+                    if (strcasecmp(owner, sources[index].owner)) continue;
+                    db = sources[index].schema;
+                    relation = sources[index].table;
+                    column = t[pos].text;
+                    break;
+                }
+            } else if (!owner || !strcasecmp(owner, alias ? alias : table) ||
+                       (conflict == CONFLICT_UPDATE && !strcasecmp(owner, "excluded"))) {
+                column = t[pos].text;
+            }
         }
-        if (column && sqlite3_table_column_metadata(d->sqlite, schema, table, column,
+        if (column && sqlite3_table_column_metadata(d->sqlite, db, relation, column,
                 &decl, NULL, &nn, NULL, NULL) == SQLITE_OK)
             param_decl(s, records + j, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
         ++j;

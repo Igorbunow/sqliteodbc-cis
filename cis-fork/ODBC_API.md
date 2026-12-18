@@ -950,3 +950,21 @@ are supported. Complex expressions without a direct column match keep
 the fallback unless an explicit CAST supplies the type. RETURNING
 markers keep the text fallback. Explicit binding still takes precedence
 until SQL_RESET_PARAMS. Legacy mode and DML execution are unchanged.
+
+Windows x64 alpha.268 passed 11 UPSERT metadata queries in Auto and
+Legacy, update and insert returning 31 and 22, conflict skip and DSN
+override checks on the full ATTRIBUTES run.
+
+### Parameter metadata for explicit SELECT joins — alpha.269
+
+ParameterMetadata=Auto resolves qualified column references in simple
+ON and WHERE predicates against table names or their aliases. This
+includes self-joins, quoted aliases, attached databases and repeated
+column names with distinct declared types. Parameter nullability
+follows the source column declaration. Bindings override the inferred
+type until SQL_RESET_PARAMS.
+
+Unqualified join columns keep the text fallback, as do comma joins,
+nested SELECTs, derived tables and ambiguous source lists. The scanner
+tracks up to 64 sources within the existing token and marker limits.
+Legacy mode and query execution are unchanged.

@@ -2524,7 +2524,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT ?', (fallback,)),
                             ('SELECT * FROM [order lines] WHERE id + 1 = ?', (fallback,)),
                             ('SELECT * FROM [order lines] a JOIN [order lines] b ON a.id=b.id WHERE a.id=?',
-                             (fallback,)),
+                             (integer,)),
                             ('SELECT * FROM [order lines] WHERE id IN (?, /* ? */ ?, ?)',
                              (integer, integer, integer)),
                             ('SELECT * FROM [order lines] x WHERE x.price BETWEEN ? AND ?',
@@ -2695,6 +2695,58 @@ def exercise(lib, driver, version, log):
                         sql(db, "SELECT count(*) FROM temp.parts", 2)
                         sql(db, "SELECT count(*) FROM main.parts", 0)
                         log('PASS upsert execution', route, 31, 22)
+                        sql(db, 'CREATE TEMP TABLE prices(id VARCHAR(40), cost DECIMAL(10,2), qty INTEGER NOT NULL)')
+                        sql(db, "INSERT INTO prices VALUES('probe', 31, 17)")
+                        joined = 'SELECT p.id FROM parts p JOIN prices q ON p.[item name]=q.id '
+                        join_cases = [
+                            (joined + 'WHERE p.id=? AND q.id=?', (integer, label)),
+                            (joined + 'WHERE ? <= q.cost AND p.id IN (?,?)', (price, integer, integer)),
+                            (joined + 'AND q.qty=? WHERE p.price BETWEEN ? AND ?', (integer, price, price)),
+                            (joined + 'WHERE cost=? AND p.id=?', (fallback, integer)),
+                            (joined + 'WHERE q.qty+1=? AND q.id LIKE ?', (fallback, label)),
+                            ('SELECT * FROM parts LEFT OUTER JOIN prices ON prices.qty=? '
+                             'WHERE parts.id=? AND prices.id=?', (integer, integer, label)),
+                            ('SELECT * FROM parts AS [one x] INNER JOIN temp.prices AS "two y" '
+                             'ON [one x].id="two y".qty AND "two y".cost=? WHERE [one x].id=?',
+                             (price, integer)),
+                            ('SELECT * FROM temp.parts a CROSS JOIN main.parts b '
+                             'WHERE a.[item name]=? AND b.price=?', (label, price)),
+                            (joined + 'AND p.id=? LEFT JOIN [other db].[p q] r ON r.id=? '
+                             'WHERE r.[item name]=? AND q.cost=?', (integer, integer, label, price)),
+                            ('SELECT * FROM parts p JOIN prices q USING(id) WHERE id=?', (fallback,)),
+                            ('SELECT * FROM parts p JOIN (SELECT * FROM prices) q ON q.qty=p.id '
+                             'WHERE p.id=?', (fallback,)),
+                            ('SELECT * FROM parts p, prices q WHERE p.id=?', (fallback,)),
+                            (joined + 'WHERE p.id=? AND q.id IN (SELECT ?)', (fallback, fallback))]
+                        for idx, (query, types) in enumerate(join_cases):
+                            log('Join case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS join metadata', route, 'Legacy' if legacy else 'Auto', len(join_cases))
+                        query = joined + 'AND q.qty=? WHERE q.id=?'
+                        ok(prepare, stmt, wide(query), -3)
+                        check(1, fallback if legacy else integer)
+                        check(2, fallback if legacy else label)
+                        key, key_len = I(17), L(4)
+                        name, name_len = C.create_string_buffer(b'probe'), L(5)
+                        ok(bind, stmt, 1, 1, 4, 4, 10, 0, C.byref(key), 4, C.byref(key_len))
+                        ok(bind, stmt, 2, 1, 1, 12, 12, 0, name, 6, C.byref(name_len))
+                        check(2, (12, 12, 0, 2))
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(fetch, stmt)
+                        ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                        require(actual.value == 17, 'Joined row mismatch')
+                        require(fetch(stmt) == 100, 'Unexpected second joined row')
+                        ok(free_st, stmt, 0)
+                        key.value = 18
+                        ok(fn('SQLExecute', P), stmt)
+                        require(fetch(stmt) == 100, 'Joined row returned for changed key')
+                        ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        check(1, fallback if legacy else integer)
+                        check(2, fallback if legacy else label)
+                        log('PASS join execution', route, actual.value)
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
