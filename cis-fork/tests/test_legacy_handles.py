@@ -1520,6 +1520,66 @@ def exercise(lib, driver, version, log):
             ok(rowcount, st, C.byref(n))
             require(n.value == expected, f'Expected row count {expected}, got {n.value}')
 
+        def interrupted_results():
+            repeat = fn('SQLExecute', P)
+            run('CREATE TABLE stream_log(id INTEGER PRIMARY KEY)')
+
+            def chunk(code, text, partial=False):
+                codec = 'utf-16le' if code == -8 else 'ascii'
+                raw = text.encode(codec)
+                term = {-8: 2, 1: 1, -2: 0}[code]
+                capacity = len(raw)//2 + term if partial else len(raw)+term
+                buf, length = C.create_string_buffer(32), L()
+                require(fetch(st) == 0, f'Fetch {text}')
+                rc = data(st, 1, code, buf, capacity, C.byref(length))
+                require(rc == int(partial) and length.value == len(raw)
+                        and buf.raw[:capacity] == raw[:capacity-term] + bytes(term),
+                        f'{route} {setting} {code} {text} rc={rc} n={length.value} {buf.raw.hex()}')
+                if partial:
+                    diagnostic(3, st, '01004')
+                else:
+                    require(data(st, 1, code, buf, capacity, C.byref(length)) == 100, 'Batch EOF')
+
+            for code in (1, -8, -2):
+                def select(text):
+                    return f"SELECT CAST('{text}' AS BLOB)" if code == -2 else f"SELECT '{text}'"
+
+                first = select('abcdef') + ' UNION ALL ' + select('unused')
+                query = '; '.join((first, select('UVWXYZ'), select('123456'),
+                                   'INSERT INTO stream_log DEFAULT VALUES', select('finish')))
+                ok(prepare, st, wide(query), -3)
+                for attempt in range(2):
+                    ok(repeat, st)
+                    chunk(code, 'abcdef', True)
+                    advance()
+                    chunk(code, 'UVWXYZ')
+                    advance()
+                    chunk(code, '123456', True)
+                    if not attempt:
+                        ok(close, st)
+                        continue
+                    advance()
+                    count(1)
+                    advance()
+                    chunk(code, 'finish')
+                    advance(100)
+                run('SELECT count(*) FROM stream_log')
+                value(1)
+                advance(100)
+                run(first + '; INSERT INTO stream_log VALUES(1); INSERT INTO stream_log VALUES(2)')
+                chunk(code, 'abcdef', True)
+                advance(-1)
+                diagnostic(3, st, '23000')
+                if not driver:
+                    advance(100)
+                else:
+                    ok(free_st, st, 0)
+                run('SELECT count(*) FROM stream_log')
+                value(1)
+                advance(100)
+                run('DELETE FROM stream_log')
+            log('PASS interrupted results', route, setting)
+
         for setting in ('', 'MultiStatements=1;', 'MultiStatements=1;StepAPI=1;'):
             ok(alloc_db, env, C.byref(db))
             try:
@@ -1556,6 +1616,7 @@ def exercise(lib, driver, version, log):
                         run("SELECT count(*) FROM t")
                         value(0)
                         advance(100)
+                    interrupted_results()
                     # DDL, close, error and replacement must isolate pending writes.
                     run('CREATE TABLE u(x); INSERT INTO u VALUES(5); SELECT x FROM u')
                     advance()

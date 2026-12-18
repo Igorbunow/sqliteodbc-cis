@@ -536,3 +536,14 @@ Stream movement tests interrupt narrow, wide and BLOB reads with fetch,
 close and re-execution. Static cursors also cover five scroll orientations,
 repositioning within a rowset and continuation after HY107 on a short
 final rowset.
+
+Windows x64 alpha.254 with tests 3b2d07a passed stream movement directly
+and through the Driver Manager on both cursor paths. All ten memory
+deltas were zero.
+
+Interrupted result tests advance past partial text and BLOB reads with
+SQLMoreResults, close and re-execute a prepared batch, and check that
+a duplicate key stops later writes. After 23000 the direct route checks
+SQL_NO_DATA. The manager route uses SQLFreeStmt(SQL_CLOSE) before reuse.
+On the local unixODBC run immediate SQLExecDirectW without that close
+returned 24000. Windows behavior without a close was not tested.
