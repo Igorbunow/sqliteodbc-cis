@@ -1135,3 +1135,16 @@ unsupported. References to enclosing aliases, bare SELECT markers and
 unresolved derived columns keep the text fallback. WITH clauses remain
 outside inference to avoid resolving CTE names as physical tables.
 Legacy mode and execution are unchanged.
+
+Windows x64 alpha.280 passed all 20 nested cases directly and through
+the Driver Manager in Auto and Legacy. Changing the inner EXISTS parameter
+returned keys 301 and 302. DSN checks and full ATTRIBUTES passed.
+
+### Correlated SELECT parameter metadata — alpha.281
+
+ParameterMetadata=Auto resolves explicit table and alias references in
+subquery predicates from the nearest matching scope. Each compound arm
+keeps its own sources. A local alias shadows the outer alias even when
+the local column lacks a declared type. Unqualified outer references,
+unsupported derived sources and computed operands retain the fallback.
+Legacy mode and execution are unchanged.

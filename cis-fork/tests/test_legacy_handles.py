@@ -3222,7 +3222,7 @@ def exercise(lib, driver, version, log):
                              (integer, label, page)),
                             ('SELECT * FROM copies c WHERE NOT EXISTS '
                              '(SELECT 1 FROM prices p WHERE p.id=c.code AND p.cost>? AND c.id=?) AND c.total=?',
-                             (price, fallback, price)),
+                             (price, integer, price)),
                             ('SELECT * FROM copies WHERE id=? AND code IN (SELECT id FROM prices WHERE cost=? '
                              'AND qty IN (SELECT id FROM merge_rows WHERE code=?)) AND total=?',
                              (integer, price, label, price)),
@@ -3270,6 +3270,69 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS nested execution', route, 301, 302)
+                        sql(db, 'CREATE TEMP VIEW local_ids AS SELECT qty+1 AS id FROM prices')
+                        correlated_cases = [
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM local_ids c WHERE c.id=?)',
+                             (fallback,)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM local_ids c WHERE EXISTS '
+                             '(SELECT 1 WHERE c.id=?))', (fallback,)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices WHERE total=?)',
+                             (fallback,)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices WHERE c.id BETWEEN ? AND ? '
+                             'AND c.code LIKE ?)', (integer, integer, label)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices p WHERE c.id=? AND p.id=?)',
+                             (integer, label)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 WHERE ?=c.total)', (price,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE copies.code LIKE ?)', (label,)),
+                            ('SELECT (SELECT 1 WHERE c.id=?) FROM copies c WHERE c.total>?', (integer, price)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices c WHERE c.id=?)', (label,)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices p WHERE EXISTS '
+                             '(SELECT 1 FROM pair z WHERE c.id=? AND p.id=? AND z.a=?))',
+                             (integer, label, (4, 10, 0, 1))),
+                            ('SELECT * FROM copies x WHERE EXISTS (SELECT 1 FROM prices x WHERE EXISTS '
+                             '(SELECT 1 FROM pair z WHERE x.id=?))', (label,)),
+                            (joined + 'WHERE EXISTS (SELECT 1 FROM copies c WHERE p.id=? AND q.id=? AND c.total=?)',
+                             (integer, label, price)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM parts p JOIN prices q ON q.qty=? '
+                             'WHERE c.id=? AND p.price=?)', (integer, integer, price)),
+                            ('SELECT * FROM price_view v WHERE EXISTS (SELECT 1 FROM copies WHERE v.qty=? AND v.cost=?)',
+                             (vi, vp)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 WHERE c.id=? UNION ALL SELECT 2 WHERE c.code=?)',
+                             (integer, label)),
+                            ('SELECT id FROM copies x WHERE EXISTS (SELECT 1 WHERE x.id=?) UNION ALL '
+                             'SELECT id FROM prices x WHERE EXISTS (SELECT 1 WHERE x.id=?)', (integer, label)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 WHERE (c.id,c.code)=(?,?))', (integer, label)),
+                            ('UPDATE copies AS c SET total=? WHERE EXISTS (SELECT 1 FROM prices WHERE c.code=?)',
+                             (price, label)),
+                            ('DELETE FROM copies AS c WHERE EXISTS (SELECT 1 FROM prices p WHERE c.id IN (?,?))',
+                             (integer, integer)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 FROM prices WHERE c.id+1=?)', (fallback,))]
+                        for idx, (query, types) in enumerate(correlated_cases):
+                            log('Correlated case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS correlated metadata', route, 'Legacy' if legacy else 'Auto', len(correlated_cases))
+                        query = ('SELECT c.id FROM copies c WHERE EXISTS '
+                                 '(SELECT 1 FROM prices p WHERE p.id=c.code AND c.id=? AND p.qty=?)')
+                        ok(prepare, stmt, wide(query), -3)
+                        values = [I(), I()]
+                        for number, value in enumerate(values, 1):
+                            check(number, fallback if legacy else integer)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length))
+                        for key, qty in [(301, 53), (302, 54), (301, 54)]:
+                            values[0].value, values[1].value = key, qty
+                            ok(fn('SQLExecute', P), stmt)
+                            if (key, qty) != (301, 54):
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == key, 'Wrong correlated key')
+                            require(fetch(stmt) == 100, 'Unexpected correlated row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in (1, 2):
+                            check(number, fallback if legacy else integer)
+                        log('PASS correlated execution', route, 301, 302, 'empty')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:

@@ -10195,8 +10195,15 @@ static int fk_word_byte(unsigned char);
 
 /* Only infer a marker whose immediate SQL context is unambiguous. Never
  * step the user's statement. Unknown expressions retain the text fallback. */
+/* Copies of a scope share these names by original marker ordinal. */
+enum { PARAM_NAME_SIZE = 128 };
 typedef struct {
-    char text[128];
+    char owner[PARAM_NAME_SIZE], column[PARAM_NAME_SIZE];
+} ParamOuter;
+
+typedef struct {
+    char text[PARAM_NAME_SIZE];
+    ParamOuter *outer;
     int quoted;
     int column; /* Token index, zero when no direct column matches. */
     int source; /* One-based unique source, -1 for multiple matches. */
@@ -10637,6 +10644,15 @@ param_insert_projection(ParamToken *t, int i, int n)
 
 enum { PARAM_MARKER_LIMIT = 256 };
 
+static ParamSource *
+param_named_source(ParamSource *sources, int count, const char *owner)
+{
+    int i;
+    for (i = 0; i < count; ++i)
+        if (!strcasecmp(owner, sources[i].owner)) return sources + i;
+    return NULL;
+}
+
 /* Each SELECT has its own sources, aliases and pending join lookups. */
 static int
 param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
@@ -10778,7 +10794,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             where = 1;
             assignments = PW(i,"set");
         }
-        if ((!insert || conflict == CONFLICT_UPDATE) && where && table && i+1 < n &&
+        if ((!insert || conflict == CONFLICT_UPDATE) && where && (table || PW(0,"select")) && i+1 < n &&
             (join_on || PW(i,"where") || PW(i,"set") || PW(i,"and") || PW(i,"or") ||
              (assignments && !depth && PW(i,","))))
             param_predicate(t, i+1, n);
@@ -10798,6 +10814,22 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         if (PW(i,")") && --depth < 0) goto done;
         if (depth == 1 && PW(i,",")) ++k;
         if (!PW(i,"?")) continue;
+        /* An inner marker can only bind to its named owner. Stop at
+         * the nearest matching alias even if the type is unknown. */
+        if (t[i].outer && t[i].outer->owner[0]) {
+            ParamOuter *ref = t[i].outer;
+            if (joined) {
+                source = param_named_source(sources, source_count, ref->owner);
+            } else if (!table || strcasecmp(ref->owner, alias ? alias : table)) {
+                source = NULL;
+            }
+            if (source) {
+                param_source_decl(s, source, ref->column, records + j);
+                ref->owner[0] = 0;
+            }
+            ++j;
+            continue;
+        }
         if (i == page_marker && page_marker) {
             param_decl(s, records + j++, "BIGINT", SQL_NO_NULLS);
             continue;
@@ -10829,16 +10861,15 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
                 pending[j] = pos;
                 unqualified = 1;
             } else if (joined) {
-                int index;
-                for (index = 0; index < source_count; ++index) {
-                    if (strcasecmp(owner, sources[index].owner)) continue;
-                    source = sources + index;
-                    column = t[pos].text;
-                    break;
-                }
-            } else if (!owner || !strcasecmp(owner, alias ? alias : table) ||
+                source = param_named_source(sources, source_count, owner);
+                if (source) column = t[pos].text;
+            } else if (!owner || (table && !strcasecmp(owner, alias ? alias : table)) ||
                        (conflict == CONFLICT_UPDATE && !strcasecmp(owner, "excluded"))) {
                 column = t[pos].text;
+            }
+            if (owner && !column && t[i].outer && PW(0,"select")) {
+                memcpy(t[i].outer->owner, owner, sizeof(t[i].outer->owner));
+                memcpy(t[i].outer->column, t[pos].text, sizeof(t[i].outer->column));
             }
         }
         if (column && source)
@@ -10937,13 +10968,15 @@ param_scope(STMT *s, ParamToken *t, int n, CISREC *local, CISREC *records)
 }
 
 /* Visit parenthesized SELECTs inside out, without recursive stack growth.
- * Hide each finished body from enclosing lookups. Its parentheses remain
- * so it cannot become a bare marker, source name or INSERT position. */
+ * Hide finished bodies, retaining only unresolved qualified markers at
+ * their original positions so compound arms see their own references. */
 static int
 param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
 {
     int opens[512], depth = 0, i, first, ok = 0;
     CISREC *local = NULL;
+    ParamOuter *refs = NULL;
+    int k, resolved;
 
     for (i = 0; i < n; ++i) {
         if (PW(i,"(")) {
@@ -10956,9 +10989,18 @@ param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (!local) {
                 local = xmalloc(markers * sizeof(*local));
                 if (!local) return 0;
+                refs = xmalloc(markers * sizeof(*refs));
+                if (!refs) goto invalid;
+                memset(refs, 0, markers * sizeof(*refs));
+                for (k = 0; k < n; ++k)
+                    if (PW(k,"?")) t[k].outer = refs + t[k].ordinal;
             }
-            ok |= param_scope(s, t + first, i - first, local, records);
-            memset(t + first, 0, (i - first) * sizeof(*t));
+            resolved = param_scope(s, t + first, i - first, local, records);
+            ok |= resolved;
+            for (k = first; k < i; ++k) {
+                if (resolved && t[k].outer && t[k].outer->owner[0]) continue;
+                memset(t + k, 0, sizeof(*t));
+            }
         } else if (PW(i,"with")) {
             /* CTE names can shadow physical tables. */
             goto invalid;
@@ -10967,10 +11009,12 @@ param_scopes(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     if (depth) goto invalid;
     if (!local) return param_infer_query(s, t, n, markers, records);
     ok |= param_scope(s, t, n, local, records);
+    xfree(refs);
     xfree(local);
     return ok;
 
 invalid:
+    if (refs) xfree(refs);
     if (local) xfree(local);
     return 0;
 }
