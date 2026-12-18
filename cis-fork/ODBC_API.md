@@ -635,3 +635,12 @@ It verifies the prepared statement and manual mode survive rejection,
 uncommitted changes stay private and the caller can commit or roll back
 before disconnecting. Reopened databases must match the expected rows
 and pass foreign_key_check.
+
+Windows x64 alpha.254 with tests 304d323 passed all 332 transaction
+and concurrency scenarios. All ten memory deltas were zero.
+
+File switch tests reuse a single HDBC across two temporary databases
+using explicit Database paths. They verify ReadOnly, FKSupport, TEMP
+isolation and recovery after a missing read-only file. Independent
+connections check the exact persisted keys. This covers driver and
+manager reconnects without Capture or changes to a registered DSN.

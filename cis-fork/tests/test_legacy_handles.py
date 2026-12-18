@@ -1908,6 +1908,58 @@ def exercise(lib, driver, version, log):
                                 sql(reopened, 'SELECT count(*) FROM pragma_foreign_key_check', 0)
                             log('PASS disconnect recovery', context, expected)
 
+                # Reuse one ODBC connection handle across two distinct files.
+                # Check actual writes as well as the advertised access mode.
+                with tempfile.TemporaryDirectory() as folder:
+                    paths = [Path(folder) / name for name in ('first.db', 'second.db')]
+                    for index, path in enumerate(paths):
+                        with opened(f'Database={path};JournalMode={journal};') as seed:
+                            sql(seed, 'CREATE TABLE changes(id INTEGER PRIMARY KEY)')
+                            sql(seed, f'INSERT INTO changes VALUES({index+1})')
+                    handle = P()
+                    ok(alloc_db, env, C.byref(handle))
+                    try:
+                        info = fn('SQLGetInfoW', P, U, P, S, P)
+                        for turn, (index, readonly) in enumerate(((0, 0), (1, 1), (0, 1), (1, 0), (0, 0))):
+                            context = f'{route} {journal} step={step} turn={turn}'
+                            if turn == 3:
+                                missing = Path(folder) / 'missing.db'
+                                rc = connect(handle, None, wide(driver + f'Database={missing};ReadOnly=1;'),
+                                             -3, None, 0, None, 0)
+                                require(rc == -1 and not missing.exists(), context + ' missing file')
+                            settings = (f'Database={paths[index]};ReadOnly={readonly};'
+                                        f'FKSupport={index};StepAPI={step};')
+                            ok(connect, handle, None, wide(driver + settings), -3, None, 0, None, 0)
+                            try:
+                                mode = C.create_string_buffer(8)
+                                ok(info, handle, 25, mode, 8, None)
+                                require(mode.raw[:2] == ('Y' if readonly else 'N').encode('utf-16le'),
+                                        context + ' SQL_DATA_SOURCE_READ_ONLY')
+                                sql(handle, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                                sql(handle, 'PRAGMA foreign_keys', index)
+                                sql(handle, "SELECT count(*) FROM sqlite_temp_master WHERE name='scratch'", 0)
+                                sql(handle, 'CREATE TEMP TABLE scratch(x)')
+                                sql(handle, 'INSERT INTO scratch VALUES(7)')
+                                sql(handle, 'SELECT x FROM scratch', 7)
+                                keys(handle, ('1', '2', '1,10', '2', '1,10')[turn])
+                                st = P()
+                                ok(alloc_st, handle, C.byref(st))
+                                try:
+                                    rc = execute(st, wide(f'INSERT INTO changes VALUES({10+turn})'), -3)
+                                    require(rc == (-1 if readonly else 0), f'{context} write rc={rc}')
+                                    if readonly:
+                                        diagnostic(3, st, '25006')
+                                finally:
+                                    ok(free_st, st, 1)
+                            finally:
+                                ok(disconnect, handle)
+                    finally:
+                        ok(free_db, handle)
+                    for path, expected in zip(paths, ('1,10,14', '2,13')):
+                        with opened(f'Database={path};ReadOnly=1;') as reopened:
+                            keys(reopened, expected)
+                    log('PASS file switch', route, journal, step)
+
     def batches():
         more = fn('SQLMoreResults', P)
         rowcount = fn('SQLRowCount', P, P)
