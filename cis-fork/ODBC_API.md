@@ -433,3 +433,11 @@ through the Driver Manager in both modes. All ten memory deltas were zero.
 
 Alpha.252 checks signed and unsigned BIGINT parameters at and around
 two adjacent binary32 midpoints, including negative signed values.
+
+Windows x64 alpha.252 (f1a4186) passed BIGINT to SQL_REAL checks directly
+and through the Driver Manager. All ten memory deltas were zero.
+
+The follow-up on the same DLL checks SQL_C_FLOAT reads from SQLite
+INTEGER and TEXT via SQLBindCol and SQLGetData. Each cursor reads 470
+values per storage class, covering both tie directions, adjacent integers
+and signed 64-bit endpoints. Expected values use integer arithmetic.

@@ -303,6 +303,36 @@ def exercise(lib, driver, version, log):
             ok(fetch, st)
             require(n.value == -1 and fetch(st) == 100, 'Bound NULL and end of REAL rows')
             log('PASS bound REAL', route, 'step' if 'StepAPI=1' in connection else 'static')
+            ok(free_st, st, 0)
+            ok(free_st, st, 2)
+            ok(column, st, 1, 7, C.byref(out), 4, C.byref(n))
+            # Integer arithmetic keeps the test oracle independent of binary64.
+            rows = []
+            for power in range(24, 63):
+                step = 1 << (power - 23)
+                for index in (0, 1):
+                    lower = (1 << power) + index*step
+                    for delta in (-1, 0, 1):
+                        x = lower + step//2 + delta
+                        upper = delta > 0 or (delta == 0 and index == 1)
+                        for sign in (1, -1):
+                            rows.append((sign*x, sign*(lower + (step if upper else 0))))
+            rows.extend([(-2**63, -2**63), (2**63-1, 2**63)])
+            # Exercise both SQLite INTEGER and its decimal TEXT equivalent.
+            for expr in ('x', 'CAST(x AS TEXT)'):
+                literals = ','.join(f'({i},{v})' for i, (v, _) in enumerate(rows))
+                query = (f'WITH t(i,x) AS (VALUES {literals}) '
+                         f'SELECT {expr},{expr} FROM t ORDER BY i')
+                ok(execute, st, wide(query), -3)
+                for value, expected in rows:
+                    ok(fetch, st)
+                    got, size = C.c_float(), L()
+                    ok(data, st, 2, 7, C.byref(got), 4, C.byref(size))
+                    require(n.value == size.value == 4 and out.value == got.value == expected,
+                            f'{expr} {value} expected {expected} bound {out.value} get {got.value}')
+                require(fetch(st) == 100, 'Extra integer rows')
+                ok(free_st, st, 0)
+            log('PASS integer FLOAT', route, 'step' if 'StepAPI=1' in connection else 'static')
             log('PASS floating reads', route, int(exact))
         finally:
             if st.value:
