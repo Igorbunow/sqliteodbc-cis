@@ -2074,6 +2074,69 @@ def exercise(lib, driver, version, log):
                     expected[1].extend(written)
                 finally:
                     ok(free_db, db)
+                # DSN edits apply on the next open, including when another
+                # connection still owns a transaction on the original file.
+                from contextlib import contextmanager
+
+                @contextmanager
+                def session(index, protected):
+                    if registered:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + chr(92) + name,
+                                            0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as key:
+                            for field, value in (('Database', paths[index]), ('ReadOnly', protected),
+                                                 ('AdvisoryAccessMode', 0), ('ForceDSNDatabase', 1)):
+                                winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
+                        settings = f'DSN={name};Database={paths[1-index]};ReadOnly=0;'
+                    else:
+                        settings = driver + f'Database={paths[index]};ReadOnly={protected};'
+                    handle = P()
+                    ok(alloc_db, env, C.byref(handle))
+                    try:
+                        ok(connect, handle, None, wide(settings), -3, None, 0, None, 0)
+                        try:
+                            yield handle
+                        finally:
+                            ok(disconnect, handle)
+                    finally:
+                        ok(free_db, handle)
+
+                def verify(handle, index, protected):
+                    sql(handle, 'SELECT min(id) FROM target', index+1)
+                    mode = C.create_string_buffer(8)
+                    ok(info, handle, 25, mode, 8, None)
+                    require(mode.raw[:2] == ('Y' if protected else 'N').encode('utf-16le'),
+                            f'Live access changed for file {index}')
+
+                for index in (0, 1):
+                    other = 1-index
+                    base = 200 + index*10
+                    with session(index, 0) as original:
+                        ok(attr, original, 102, None, 0)
+                        sql(original, f'INSERT INTO target VALUES({base})')
+                        with session(other, 1) as locked:
+                            verify(original, index, 0)
+                            verify(locked, other, 1)
+                            sql(original, f'INSERT INTO target VALUES({base+1})')
+                            ok(transact, None, original, index)
+                            ok(attr, original, 102, P(1), 0)
+                            if not index:
+                                expected[index].extend([base, base+1])
+                            with session(other, 0) as writable:
+                                verify(writable, other, 0)
+                                sql(writable, f'INSERT INTO target VALUES({base+2})')
+                                expected[other].append(base+2)
+                                verify(locked, other, 1)
+                                sql(locked, f'SELECT count(*) FROM target WHERE id={base+2}', 1)
+                                st = P()
+                                ok(alloc_st, locked, C.byref(st))
+                                try:
+                                    rc = execute(st, wide(f'INSERT INTO target VALUES({base+3})'), -3)
+                                    require(rc == -1, 'DSN edit relaxed an existing read-only connection')
+                                    diagnostic(3, st, '25006')
+                                finally:
+                                    ok(free_st, st, 1)
+                                verify(original, index, 0)
+                                sql(original, f'SELECT count(*) FROM target WHERE id={base+2}', 0)
             for i, path in enumerate(paths):
                 check = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
                 try:
@@ -2083,6 +2146,7 @@ def exercise(lib, driver, version, log):
                     check.close()
             log('PASS file routing', route, 'registered' if registered else 'explicit', expected)
             log("PASS access policy", route, "registered" if registered else "explicit", written)
+            log("PASS live routing", route, "registered" if registered else "explicit")
 
     def batches():
         more = fn('SQLMoreResults', P)

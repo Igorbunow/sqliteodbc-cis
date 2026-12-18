@@ -665,3 +665,14 @@ It supplies a stale path while ForceDSNDatabase is enabled. Each case
 checks the selected file, SQL_DATA_SOURCE_READ_ONLY and an actual insert.
 Only keys 100,108,109 should be added to the second file. Explicit-path
 controls outside the registered DSN route expect only key 100.
+
+Windows x64 alpha.254 with tests 10b2c9d passed all 16 registered DSN
+access combinations. Only keys 100,108,109 were added to the second file
+by the policy matrix. All ten memory deltas were zero.
+
+Live routing tests keep a transaction open while a second connection
+opens another file read-only. A third connection opens that file for
+writing. The existing reader must retain protection and see the new
+committed row. Both directions are verified independently with Python
+SQLite after commit or rollback. Only the Windows manager route edits
+a temporary DSN. Other routes use explicit paths.
