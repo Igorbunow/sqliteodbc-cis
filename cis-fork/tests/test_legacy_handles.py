@@ -4064,6 +4064,73 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS scalar argument execution', route, '1046 20013')
+                        wrapped = [
+                            ('SELECT * FROM prices WHERE id=(?)', (label,)),
+                            ('SELECT * FROM prices WHERE ((?))=qty', (integer,)),
+                            ('SELECT * FROM prices p WHERE (((p.cost))>=((?)))', (price,)),
+                            ('SELECT * FROM prices p WHERE (?) < ((p.qty)) AND (p.id)=(?)', (integer, label)),
+                            ('SELECT * FROM prices WHERE NOT ((id) IS NOT DISTINCT FROM (?))', (label,)),
+                            ('SELECT * FROM prices WHERE (qty) BETWEEN ((?)) AND (?)', (integer, integer)),
+                            ('SELECT * FROM prices WHERE cost NOT BETWEEN (?) AND ((?))', (price, price)),
+                            ('SELECT * FROM prices WHERE ((id)) IN ((?), ?, ((?)))', (label,) * 3),
+                            ('SELECT * FROM prices WHERE (qty) NOT IN ((?),((?)))', (integer, integer)),
+                            ('SELECT * FROM prices WHERE (id COLLATE NOCASE) LIKE ((?)) ESCAPE ?', (label, fallback)),
+                            ('SELECT * FROM prices WHERE (id) GLOB (? COLLATE BINARY)', (label,)),
+                            ('SELECT * FROM prices WHERE (id) IN ((? COLLATE NOCASE),(?) COLLATE BINARY)', (label, label)),
+                            ('SELECT * FROM prices p JOIN copies c ON (c.id)=(?) WHERE ((p.id))=(?)', (integer, label)),
+                            ('SELECT * FROM copies c WHERE EXISTS (SELECT 1 WHERE ((c.code))=(?))', (label,)),
+                            ('WITH x AS (SELECT id FROM copies WHERE total=(?)) SELECT * FROM x WHERE (id)=(?)',
+                             (price, vi)),
+                            ('UPDATE copies SET total=((?)),code=(?) WHERE (id)=(?)', (price, label, integer)),
+                            ('UPDATE copies AS c SET total=(?) FROM prices p WHERE ((p.id))=(?) AND c.id=(?)',
+                             (price, label, integer)),
+                            ('DELETE FROM copies WHERE ((id) IN ((?), (?)))', (integer, integer)),
+                            ('SELECT * FROM prices WHERE ((qty)+1)=(?) OR ((id))=(?)', (fallback, label)),
+                            ('SELECT * FROM prices WHERE id=(?)||? AND qty=(?)', (fallback, fallback, integer)),
+                            ('SELECT * FROM prices WHERE ((?)+1)=qty OR (?)=(cost+1)', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE id IN ((?),upper(?)) AND qty=(?)', (fallback, fallback, integer)),
+                            ('SELECT * FROM prices WHERE cost BETWEEN (?) AND (?)+1', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE qty=(SELECT ?) AND cost=(CAST(? AS INTEGER))', (fallback, vi)),
+                            ('SELECT * FROM prices WHERE ((qty,id)=(?,?))', (integer, label)),
+                            ('SELECT * FROM prices WHERE ((qty)=(?)) OR NOT ((?)=(id))', (integer, label)),
+                            ('SELECT * FROM prices WHERE (qty)=(?) AND (cost)=(?) AND (id)=(?)', (integer, price, label)),
+                            ('SELECT * FROM copies WHERE ((id))=(/* ? */(?)) LIMIT ?', (integer, page))]
+                        for idx, (query, types) in enumerate(wrapped):
+                            log('Wrapped case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS wrapped metadata', route, 'Legacy' if legacy else 'Auto', len(wrapped))
+                        query = ('SELECT id FROM copies WHERE ((?)) < (id) AND ((total))=(?) '
+                                 'AND (id) IN (((?)))')
+                        check_repeated_source('wrapped', query, (integer, price, integer))
+                        query = ('UPDATE copies SET total=((?)) WHERE ((id) IN ((?), (?))) '
+                                 'AND (total) BETWEEN ((?)) AND (?)')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer, integer, price, price)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, (4, 10, 0, 2))
+                        for args, count, want in [((74, 302, 301, 90, 92), 1, 74),
+                                                  ((83, 301, 302, 90, 92), 0, 74),
+                                                  ((91, 301, 302, 74, 74), 1, 91)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            rc = fn('SQLExecute', P)(stmt)
+                            require(rc == (0 if count else 100), f'Wrapped UPDATE rc={rc} count={count}')
+                            affected = L(-1)
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == count, f'Wrapped UPDATE rows {affected.value}')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT total FROM copies WHERE id=301', want)
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS wrapped update', route, '74 74 91 unchanged 62')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

@@ -1368,3 +1368,20 @@ functions](https://www.sqlite.org/lang_corefunc.html). The driver checks
 argument count and position even in deferred commands. Input values and
 computed operands retain the fallback unless explicitly cast. Bindings
 override the defaults. Legacy mode and execution are unchanged.
+
+Windows x64 acceptance for alpha.295 (2d98b22) passed on 2026-12-18.
+All 24 scalar argument cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned code
+points 1046 and 20013. The deferred query returned 1046 and an eight-byte
+BLOB length. The installed DLL matched the manifest. DSN and ATTRIBUTES
+tests passed.
+
+### Parenthesized predicate operands — alpha.296
+
+ParameterMetadata=Auto recognizes redundant parentheses around a column
+or a marker on either side of simple comparisons, including UPDATE SET
+assignments. IN lists of markers, BETWEEN bounds, LIKE and GLOB patterns
+accept individually wrapped markers and COLLATE clauses. An expression
+such as (?) + 1 remains outside column-based inference. A mixed IN list
+or a partially computed BETWEEN pair does not supply column types to
+individual markers. Explicit casts, Legacy mode and execution are unchanged.

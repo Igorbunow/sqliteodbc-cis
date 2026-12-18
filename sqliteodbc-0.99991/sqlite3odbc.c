@@ -10465,68 +10465,79 @@ param_collations(ParamToken *t, int i, int n)
     return i;
 }
 
+/* Return the token after a single marker or column. Parentheses before
+ * the left operand may also enclose the entire predicate. On the right,
+ * every wrapper must close before the next predicate boundary. */
+static int
+param_operand(ParamToken *t, int i, int n, int left, int *pos)
+{
+    int wraps = 0;
+    while (i < n && (PW(i,"(") || (left && PW(i,"not")))) {
+        if (PW(i,"(")) {
+            if (left && param_row_predicate(t, i, n)) return 0;
+            ++wraps;
+        } else wraps = 0;
+        ++i;
+    }
+    if (i >= n) return 0;
+    if (!PW(i,"?")) {
+        if (PW(i+1,".")) i += 2;
+        if (i >= n || !param_row_name(t+i)) return 0;
+    }
+    *pos = i;
+    i = param_collations(t, i+1, n);
+    while (wraps && i < n && PW(i,")")) {
+        --wraps;
+        i = param_collations(t, i+1, n);
+    }
+    return wraps && !left ? 0 : i;
+}
+
 static void
 param_predicate(ParamToken *t, int i, int n)
 {
-    int marker, reverse, first, j, like, column = 0;
+    int marker, reverse, first, j, like, column, lhs, rhs;
 
-    while (i < n && (PW(i,"(") || PW(i,"not"))) {
-        if (PW(i,"(") && param_row_predicate(t, i, n)) return;
-        ++i;
-    }
-    if (i >= n) return;
-    marker = i;
-    reverse = PW(i,"?");
+    i = param_operand(t, i, n, 1, &lhs);
+    if (!i) return;
+    reverse = PW(lhs,"?");
     if (!reverse) {
-        if (PW(i+1,".")) i += 2;
-        column = i++;
-        i = param_collations(t, i, n);
         if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") ||
                             PW(i+1,"like") || PW(i+1,"glob"))) ++i;
         if (PW(i,"in") && PW(i+1,"(")) {
-            first = i + 2;
-            j = first;
-            while (PW(j,"?")) {
-                j = param_collations(t, j+1, n);
+            first = j = i+2;
+            for (;;) {
+                j = param_operand(t, j, n, 0, &rhs);
+                if (!j || !PW(rhs,"?")) return;
                 if (PW(j,")")) {
                     if (!param_boundary(t, j+1, n)) return;
                     /* Assign only after the entire list has matched. */
                     for (; first < j; ++first)
-                        if (PW(first,"?")) t[first].column = column;
+                        if (PW(first,"?")) t[first].column = lhs;
                     return;
                 }
                 if (!PW(j,",")) return;
                 ++j;
             }
+        }
+        if (PW(i,"between")) {
+            j = param_operand(t, i+1, n, 0, &first);
+            if (!j || !PW(first,"?") || !PW(j,"and")) return;
+            j = param_operand(t, j+1, n, 0, &rhs);
+            if (j && PW(rhs,"?") && param_boundary(t, j, n))
+                t[first].column = t[rhs].column = lhs;
             return;
         }
-        if (PW(i,"between") && PW(i+1,"?")) {
-            first = i+1;
-            j = param_collations(t, first+1, n);
-            if (PW(j,"and") && PW(j+1,"?") &&
-                param_boundary(t, param_collations(t, j+2, n), n))
-                t[first].column = t[j+1].column = column;
-            return;
-        }
-    } else {
-        i = param_collations(t, i+1, n);
     }
-
     like = !reverse && PW(i,"like");
     if (like || (!reverse && PW(i,"glob"))) ++i;
     else if (!(i = param_comparison(t, i))) return;
 
-    if (reverse) {
-        if (PW(i+1,".")) i += 2;
-        if (i >= n || PW(i,"?")) return;
-        column = i++;
-    } else {
-        if (!PW(i,"?")) return;
-        marker = i++;
-    }
-    i = param_collations(t, i, n);
-    /* A literal or bound escape character is separate from the pattern.
-     * The tokenizer retains single-quoted literals as empty quoted tokens. */
+    i = param_operand(t, i, n, 0, &rhs);
+    if (!i || reverse == PW(rhs,"?")) return;
+    marker = reverse ? lhs : rhs;
+    column = reverse ? rhs : lhs;
+    /* A literal or bound escape character is separate from the pattern. */
     if (like && PW(i,"escape") && (PW(i+1,"?") ||
             (t[i+1].quoted && !t[i+1].text[0])))
         i = param_collations(t, i+2, n);
