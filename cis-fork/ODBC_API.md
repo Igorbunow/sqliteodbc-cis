@@ -849,3 +849,18 @@ digits for seconds. Excess fractional digits are truncated toward zero.
 Overflow returns 22003. Multi-field intervals and approximate numeric
 targets return 07006. Use TEXT affinity to retain the exact decimal
 representation when SQLite would otherwise apply numeric affinity.
+
+Windows x64 alpha.262 passed 52 interval-to-number cases, array and
+deferred transfers, and the full ATTRIBUTES run directly and through
+the Windows driver manager.
+
+### Exact numbers as single-field interval parameters — alpha.263
+
+SQLBindParameter accepts signed and unsigned integer C values (including
+64-bit inputs) and SQL_C_NUMERIC for SQL_INTERVAL_YEAR through
+SQL_INTERVAL_SECOND. The target determines the unit. The unsigned
+magnitude of the whole field must fit in 32 bits. Only seconds support
+fractions, up to the requested DecimalDigits (0–9). Trailing fractional
+zeros may be discarded. Overflow or nonzero digit loss returns 22015.
+Approximate numbers and multi-field targets return 07006. SQLite receives
+canonical interval text. Use TEXT affinity to preserve it exactly.

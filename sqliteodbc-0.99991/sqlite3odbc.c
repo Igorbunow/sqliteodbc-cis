@@ -8729,8 +8729,22 @@ setupparam(STMT *s, char *sql, int pnum)
         }
     }
     if (interval_type(p->stype) && type != SQL_C_CHAR && type != SQL_C_WCHAR) {
-        setstat(s, -1, "unsupported interval conversion", "07006");
-        return SQL_ERROR;
+        int exact = 0;
+        switch (type) {
+        case SQL_C_TINYINT: case SQL_C_STINYINT: case SQL_C_UTINYINT:
+        case SQL_C_SHORT: case SQL_C_SSHORT: case SQL_C_USHORT:
+        case SQL_C_LONG: case SQL_C_SLONG: case SQL_C_ULONG:
+#ifdef SQL_BIGINT
+        case SQL_C_SBIGINT: case SQL_C_UBIGINT:
+#endif
+        case SQL_C_NUMERIC:
+            exact = 1;
+            break;
+        }
+        if (!exact || p->stype > SQL_INTERVAL_SECOND) {
+            setstat(s, -1, "unsupported interval conversion", "07006");
+            return SQL_ERROR;
+        }
     }
     if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
@@ -8741,6 +8755,17 @@ setupparam(STMT *s, char *sql, int pnum)
         p->s3type = SQLITE_TEXT;
         p->s3val = p->strbuf;
         p->s3size = (int)strlen(p->strbuf);
+        if (interval_type(p->stype)) {
+            /* An integral value may carry a nonzero APD scale. Only
+             * SECOND can retain significant fractional digits. */
+            char *dot = strchr(p->strbuf, '.');
+            if (dot && p->stype != SQL_INTERVAL_SECOND) {
+                if (dot[1 + strspn(dot + 1, "0")]) return interval_range(s);
+                *dot = 0;
+                p->s3size = (int)(dot - p->strbuf);
+            }
+            break;
+        }
         switch (p->stype) {
         case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
 #ifdef SQL_WCHAR
@@ -8949,6 +8974,8 @@ setupparam(STMT *s, char *sql, int pnum)
 	p->s3lival = *((sqlite_int64 *) input);
 	break;
     case SQL_C_UBIGINT:
+        if (interval_type(p->stype) && *(sqlite_uint64 *)input > 4294967295U)
+            return interval_range(s);
         if (integer_text_target(p->stype))
             return integer_text_parameter(s, p, *(sqlite_uint64 *)input, 0);
         if (p->stype == SQL_REAL || p->stype == SQL_FLOAT || p->stype == SQL_DOUBLE) {
@@ -9098,6 +9125,15 @@ setupparam(STMT *s, char *sql, int pnum)
         p->s3val = p->strbuf;
         p->s3type = SQLITE_TEXT;
         p->s3size = (int)strlen(p->strbuf);
+        return SQL_SUCCESS;
+    }
+    if (interval_type(p->stype) && p->s3type == SQLITE_INTEGER) {
+        sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
+        sqlite_uint64 magnitude = n < 0 ? 0 - (sqlite_uint64)n : (sqlite_uint64)n;
+        if (magnitude > 4294967295U) return interval_range(s);
+        p->s3type = SQLITE_TEXT;
+        p->s3val = p->strbuf;
+        p->s3size = sprintf(p->strbuf, "%s%u", n < 0 ? "-" : "", (unsigned)magnitude);
         return SQL_SUCCESS;
     }
     if (interval_type(p->stype) && p->s3type != SQLITE_NULL) {

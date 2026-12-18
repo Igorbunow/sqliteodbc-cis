@@ -2165,6 +2165,83 @@ def exercise(lib, driver, version, log):
             ok(free_st, st, 3)
             sql(db, "SELECT count(*) FROM totals WHERE v='4294967295'", 1)
             log('PASS interval numeric transfer', route)
+
+            def decimal(value):
+                return C.create_string_buffer(bytes([38, 0, int(value >= 0)]) +
+                                              abs(value).to_bytes(16, 'little'), 19)
+
+            def to_interval(code, raw, target, expected, scale=0, places=0):
+                length.value = C.sizeof(raw)
+                ok(prepare, st, wide('SELECT ?'), -3)
+                ok(bind, st, 1, 1, code, target, 32, places, C.byref(raw),
+                   length.value, C.byref(length))
+                if scale:
+                    ok(field, apd, 1, 1006, scale, 0)
+                rc = repeat(st)
+                label = f'Numeric interval {code}->{target} rc={rc}'
+                if isinstance(expected, str):
+                    require(rc == -1, label)
+                    diagnostic(3, st, expected)
+                else:
+                    require(rc == 0, label)
+                    ok(fetch, st)
+                    ok(data, st, 1, 1, text, 64, None)
+                    require(text.value == expected, f'{label} got {text.value}')
+                    ok(free_st, st, 0)
+                ok(free_st, st, 3)
+
+            for target in range(101, 107):
+                for code, cls in [(-26, C.c_int8), (-28, C.c_uint8), (-15, C.c_int16),
+                                  (-17, C.c_uint16), (-16, C.c_int32), (-18, C.c_uint32),
+                                  (-25, C.c_int64), (-27, C.c_uint64)]:
+                    value = -42 if cls(-1).value == -1 else 42
+                    to_interval(code, cls(value), target, str(value).encode())
+                to_interval(2, decimal(-4200), target, b'-42', 2)
+            to_interval(-18, C.c_uint32(4294967295), 103, b'4294967295')
+            to_interval(-16, C.c_int32(-2147483648), 101, b'-2147483648')
+            to_interval(-25, C.c_int64(-4294967295), 105, b'-4294967295')
+            to_interval(-25, C.c_int64(-2**63), 103, '22015')
+            to_interval(-27, C.c_uint64(2**64-1), 104, '22015')
+            to_interval(2, decimal(4294967296), 103, '22015')
+            to_interval(2, decimal(-123), 102, b'-12300', -2)
+            to_interval(2, decimal(-1), 106, b'-0.000000001', 9, 9)
+            to_interval(2, decimal(4294967295999999999), 106, b'4294967295.999999999', 9, 9)
+            to_interval(2, decimal(1212300), 106, b'12.123', 5, 3)
+            to_interval(2, decimal(1212301), 106, '22015', 5, 3)
+            to_interval(2, decimal(-151), 104, '22015', 1)
+            to_interval(2, decimal(1), 107, '07006')
+            to_interval(-16, C.c_int32(1), 110, '07006')
+            to_interval(7, C.c_float(1), 101, '07006')
+            to_interval(8, C.c_double(1), 106, '07006')
+            log('PASS numeric to interval', route, 70)
+            sql(db, 'CREATE TABLE units(v TEXT)')
+            ok(prepare, st, wide('INSERT INTO units VALUES(?)'), -3)
+            raw = (C.c_int64 * 3)(-4294967295, 0, 7)
+            lengths = (L * 3)(8, -1, 8)
+            ok(setting, st, 22, P(3), 0)
+            ok(bind, st, 1, 1, -25, 103, 32, 0, raw, 8, lengths)
+            ok(repeat, st)
+            ok(free_st, st, 3)
+            ok(setting, st, 22, P(1), 0)
+            sql(db, "SELECT count(*) FROM units WHERE typeof(v)='text' AND v IN ('-4294967295','7')", 2)
+            sql(db, 'SELECT count(*) FROM units WHERE v IS NULL', 1)
+            length.value = -2
+            ok(bind, st, 1, 1, 2, 106, 32, 3, raw, 19, C.byref(length))
+            ok(field, apd, 1, 1006, 5, 0)
+            for value in (1212301, 1212300):
+                require(repeat(st) == 99, 'Deferred numeric interval')
+                require(request(st, C.byref(token)) == 99 and token.value == C.addressof(raw),
+                        'Deferred numeric interval token')
+                ok(put, st, decimal(value), 19)
+                if value == 1212301:
+                    require(request(st, C.byref(token)) == -1, 'Fractional loss accepted')
+                    diagnostic(3, st, '22015')
+                    sql(db, 'SELECT count(*) FROM units', 3)
+                else:
+                    ok(request, st, C.byref(token))
+            ok(free_st, st, 3)
+            sql(db, "SELECT count(*) FROM units WHERE v='12.123'", 1)
+            log('PASS numeric interval transfer', route)
             values = C.create_string_buffer(full + packed(110, 0, (0, 1, 2, 3, 0)) + bytes(size))
             lengths = (L * 3)(size, size, -1)
             ok(setting, st, 22, P(3), 0)
