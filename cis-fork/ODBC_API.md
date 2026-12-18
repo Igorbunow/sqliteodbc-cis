@@ -686,3 +686,10 @@ creation and allow retry on the same HDBC after path repair. The Windows
 Driver Manager case also supplies a valid stale Database value with
 ForceDSNDatabase enabled. Empty and absent DSN paths must return 08001.
 After repair, the original connection string must open the restored target.
+
+Windows x64 tests at 8232d37 passed all eight forced-path failures and
+reconnections through SQLDriverConnectW. The follow-up also retries via
+SQLConnectW on the same HDBC before and after repairing the temporary DSN.
+For empty or missing Database values, alpha.254 currently reports HY090
+via SQLConnectW and 08001 via SQLDriverConnectW. This is a baseline for
+comparison, not a requirement for applications to distinguish these cases.

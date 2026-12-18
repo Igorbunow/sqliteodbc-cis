@@ -2171,10 +2171,23 @@ def exercise(lib, driver, version, log):
                             require(rc == -1 and not absent.exists(), f'Unexpected open {case}: {rc}')
                             diagnostic(2, handle, '08001' if case in ('empty', 'missing-key') else 'HY000')
                             if registered:
+                                # Retry by DSN alone without clearing the failed HDBC.
+                                rc = by_name(handle, wide(name), -3, None, 0, None, 0)
+                                require(rc == -1 and not absent.exists(), f"SQLConnectW {case}: {rc}")
+                                state = "HY090" if case in ("empty", "missing-key") else "HY000"
+                                diagnostic(2, handle, state)
+                                log("SQLConnectW rejected", case, index, state)
+                            if registered:
                                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey, 0, access) as key:
                                     winreg.SetValueEx(key, 'Database', 0, winreg.REG_SZ, str(paths[index]))
                             else:
                                 settings = driver + f'Database={paths[index]};' + flags
+                            if registered:
+                                ok(by_name, handle, wide(name), -3, None, 0, None, 0)
+                                try:
+                                    verify(handle, index, protected)
+                                finally:
+                                    ok(disconnect, handle)
                             ok(connect, handle, None, wide(settings), -3, None, 0, None, 0)
                             try:
                                 verify(handle, index, protected)
@@ -2193,6 +2206,8 @@ def exercise(lib, driver, version, log):
             log("PASS access policy", route, "registered" if registered else "explicit", written)
             log("PASS live routing", route, "registered" if registered else "explicit")
             log("PASS missing path", route, "registered" if registered else "explicit")
+            if registered:
+                log("PASS SQLConnectW path recovery", route, len(cases) * len(paths))
 
     def batches():
         more = fn('SQLMoreResults', P)
