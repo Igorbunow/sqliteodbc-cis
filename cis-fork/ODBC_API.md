@@ -1193,3 +1193,18 @@ when SQLite supplies no declaration. Parameters in the initial term, recursive t
 and main statement retain statement-wide ordinals. Inference prepares
 the CTE projection without running the recursive query. Nested WITH
 remains outside inference. Legacy mode and execution are unchanged.
+
+Windows x64 acceptance for alpha.284 (26aeef7) passed on 2026-12-18.
+All 20 cases passed directly and through the Windows Driver Manager in Auto
+and Legacy. Re-execution returned 4–6, 8–9 and no rows. The DSN test and
+the full ATTRIBUTES suite passed with the verified DLL.
+
+### Nested WITH scopes — alpha.285
+
+ParameterMetadata=Auto resolves WITH lists in parenthesized queries and
+CTE bodies. A local CTE shadows the same outer name only inside its query.
+Sibling subqueries have independent bindings. SQLite prepares a read-only
+projection with the enclosing WITH lists to obtain declared column types.
+The driver does not step that projection. Missing declarations or unresolved
+projections retain the text fallback. Marker ordinals still follow SQL text
+order across scopes. The existing 512-token budget and Legacy mode are unchanged.

@@ -3210,7 +3210,7 @@ def exercise(lib, driver, version, log):
                             ('WITH prices AS (SELECT id FROM copies WHERE total=?) SELECT id FROM prices WHERE id=?',
                              (price, vi)),
                             ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
-                             'SELECT id FROM prices WHERE id=?)', (fallback, fallback)),
+                             'SELECT id FROM prices WHERE id=?)', (integer, fallback)),
                             ('SELECT ' + '(SELECT ' * 20 + 'qty FROM prices WHERE id=?' + ')' * 20, (label,)),
                             ('SELECT (SELECT qty FROM prices WHERE id=?) UNION ALL '
                              'SELECT (SELECT id FROM copies WHERE total=?) LIMIT ?', (label, price, page)),
@@ -3553,6 +3553,68 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS recursive execution', route, '4-6 8-9 empty')
+                        nested_cases = [
+                            ('SELECT * FROM copies WHERE id=? AND EXISTS (WITH prices AS (SELECT 1 AS id) '
+                             'SELECT id FROM prices WHERE id=?)', (integer, fallback)),
+                            ('SELECT * FROM prices WHERE id=? AND EXISTS (WITH prices AS (SELECT id FROM copies '
+                             'WHERE total=?) SELECT * FROM prices WHERE id=?) AND cost=?', (label, price, vi, price)),
+                            ('WITH x AS (SELECT id FROM prices WHERE qty=?) SELECT * FROM x WHERE id=? AND EXISTS '
+                             '(WITH x AS (SELECT id FROM copies WHERE code=?) SELECT * FROM x WHERE id=?) AND id=?',
+                             (integer, vl, label, vi, vl)),
+                            ('WITH x AS (SELECT id FROM copies WHERE code=?) SELECT * FROM x WHERE EXISTS '
+                             '(WITH y AS (SELECT id FROM x WHERE id=?) SELECT * FROM y WHERE id=?)', (label, vi, vi)),
+                            ('WITH x AS (WITH y AS (SELECT id FROM copies WHERE total=?) SELECT id FROM y WHERE id=?) '
+                             'SELECT * FROM x WHERE id=?', (price, vi, vi)),
+                            ('SELECT (WITH x AS (SELECT id FROM prices) SELECT id FROM x WHERE id=?), '
+                             '(WITH x AS (SELECT id FROM copies) SELECT id FROM x WHERE id=?)', (vl, vi)),
+                            ('SELECT (WITH x AS (SELECT id FROM copies) SELECT id FROM x WHERE id=?), '
+                             '(WITH x AS (SELECT id FROM prices) SELECT id FROM x WHERE id=?)', (vi, vl)),
+                            ('SELECT * FROM copies WHERE id IN (WITH x(n) AS (VALUES (CAST(? AS INTEGER)),(?)) '
+                             'SELECT n FROM x LIMIT ?) AND total=?', (vi, fallback, page, price)),
+                            ('SELECT * FROM copies WHERE id IN (' + seed + 'SELECT n FROM seq LIMIT ?) AND code=?',
+                             (vi, vi, page, label)),
+                            ('UPDATE copies SET total=? WHERE id IN (WITH x AS (SELECT id FROM copies WHERE code=?) '
+                             'SELECT id FROM x WHERE id=?)', (price, label, vi)),
+                            ('SELECT (WITH x AS (SELECT id FROM copies WHERE total=?) SELECT id FROM x WHERE id=? '
+                             'UNION ALL SELECT qty FROM prices WHERE cost=? LIMIT ?)', (price, vi, price, page)),
+                            ('SELECT (WITH x AS (SELECT id FROM copies) SELECT (WITH y AS (SELECT id FROM x) '
+                             'SELECT id FROM y WHERE id=?) FROM x WHERE id=?)', (vi, vi)),
+                            ('SELECT (WITH x AS (SELECT id FROM prices WHERE (qty,cost) IN (VALUES (?,?))) '
+                             'SELECT id FROM x WHERE id=?)', (integer, price, vl)),
+                            ('WITH x AS (SELECT id FROM prices) SELECT (WITH y AS (SELECT id FROM x) '
+                             'SELECT id FROM y WHERE id=?) FROM x WHERE id=?', (vl, vl))]
+                        for idx, (query, types) in enumerate(nested_cases):
+                            if idx in (0, 6):
+                                sql(db, 'PRAGMA short_column_names=' + ('OFF' if idx else 'ON'))
+                                sql(db, 'PRAGMA full_column_names=' + ('ON' if idx else 'OFF'))
+                            log('Nested WITH case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nested WITH metadata', route, 'Legacy' if legacy else 'Auto', len(nested_cases))
+                        query = ('WITH x AS (SELECT id FROM copies WHERE id>?) SELECT id FROM x WHERE id IN '
+                                 '(WITH x AS (SELECT id FROM copies WHERE total=?) SELECT id FROM x WHERE id=?)')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, vi)
+                        values = [I() for _ in expected]
+                        length = L(4)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                        for args, want in [((300, 91, 301), 301), ((301, 62, 302), 302), ((302, 62, 302), None)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            if want is not None:
+                                ok(fetch, stmt)
+                                ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                                require(actual.value == want, 'Wrong nested WITH row')
+                            require(fetch(stmt) == 100, 'Unexpected nested WITH row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nested WITH execution', route, 301, 302, 'empty')
                     finally:
                         ok(free_st, stmt, 1)
                 finally:
