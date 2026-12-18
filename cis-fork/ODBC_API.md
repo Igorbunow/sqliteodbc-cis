@@ -1429,3 +1429,19 @@ ROWS and GROUPS bounds, LIMIT and OFFSET. This includes nested parentheses
 and deferred batch commands. COLLATE alone supplies no type. Computed
 arguments and RANGE distances retain the fallback unless separately typed.
 Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.299 (6fc2678) passed on 2026-12-18.
+All 24 cases passed directly and through the Windows Driver Manager in
+Auto and Legacy. Both single and deferred executions returned window
+sums 301 and 603. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### CASE parameter metadata — alpha.300
+
+ParameterMetadata=Auto uses a simple CASE column to type individual
+WHEN markers. Searched CASE tests use the existing predicate rules for
+comparisons, IN, BETWEEN and row values. THEN and ELSE results do not
+inherit the test column type. A nested CASE starts its own analysis and
+stops further label inference from the outer simple CASE. SET expressions
+in UPDATE FROM are excluded from this inference because their read
+sources may differ from the write target. Legacy and execution are unchanged.

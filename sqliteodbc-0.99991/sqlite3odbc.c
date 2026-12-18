@@ -10543,6 +10543,37 @@ param_predicate(ParamToken *t, int i, int n)
     if (param_boundary(t, i, n)) t[marker].column = column;
 }
 
+/* CASE column WHEN marker compares each label with the same column.
+ * Stop at nested CASE rather than borrowing its labels. Each nested
+ * expression is visited independently by the statement scan. */
+static void
+param_case_labels(ParamToken *t, int i, int n)
+{
+    int column, marker, end;
+    if (PW(i,"when")) return;
+    i = param_operand(t, i, n, 0, &column);
+    if (!i || PW(column,"?") || !PW(i,"when")) return;
+    for (; i < n && !PW(i,"end") && !PW(i,"case") && !PW(i,"else"); ++i) {
+        if (!PW(i,"when")) continue;
+        end = param_operand(t, i+1, n, 0, &marker);
+        if (end && PW(marker,"?") && PW(end,"then"))
+            t[marker].column = column;
+    }
+}
+
+/* Limit predicate matching to the test. Result arms do not inherit a
+ * column type from the comparison, even inside an UPDATE assignment. */
+static void
+param_case_test(ParamToken *t, int i, int n)
+{
+    int end = i;
+    while (end < n && !PW(end,"then") && !PW(end,"case")) ++end;
+    if (end == n || !PW(end,"then")) return;
+    param_predicate(t, i, end);
+    for (; i < end; ++i)
+        if (PW(i,"and") || PW(i,"or")) param_predicate(t, i+1, end);
+}
+
 /* Prepare only the WITH prefix and a read-only projection. The last
  * label tells us whether SQLite prefixes star expansions with aliases.
  * Never step this statement or fall through to a same-named table. */
@@ -10973,6 +11004,13 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             (!depth && conflict != CONFLICT_TARGET && (PW(i,"where") || PW(i,"set")))) {
             where = 1;
             assignments = PW(i,"set");
+        }
+        /* UPDATE FROM resolves SET targets differently from read
+         * operands. Do not apply that shortcut to a CASE test. */
+        if ((!insert || conflict == CONFLICT_UPDATE) && conflict != CONFLICT_TARGET &&
+            !(assignments && update_from) && (table || PW(0,"select"))) {
+            if (PW(i,"case")) param_case_labels(t, i+1, n);
+            if (PW(i,"when")) param_case_test(t, i+1, n);
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
             (table || PW(0,"select")) && i+1 < n &&

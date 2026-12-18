@@ -4305,6 +4305,68 @@ def exercise(lib, driver, version, log):
                             for number, item in enumerate(expected, 1):
                                 check(number, fallback if legacy else item)
                             log('PASS collated execution', route, 'batch' if batch else 'single', '301 603')
+                        case_tests = [
+                            ('SELECT CASE WHEN qty=? THEN ? ELSE ? END FROM prices', (integer, fallback, fallback)),
+                            ('SELECT CASE id WHEN ? THEN 1 WHEN (?) THEN ? END FROM prices', (label, label, fallback)),
+                            ('SELECT CASE ((p.cost) COLLATE BINARY) WHEN (? COLLATE BINARY) THEN 1 END FROM prices p',
+                             (price,)),
+                            ('SELECT CASE WHEN ?<cost THEN 1 WHEN (id)=(?) THEN 2 END FROM prices', (price, label)),
+                            ('SELECT CASE WHEN qty=? AND cost>? OR id LIKE ? THEN 1 END FROM prices', (integer, price, label)),
+                            ('SELECT CASE WHEN (qty,id)=((?),?) THEN ? END FROM prices', (integer, label, fallback)),
+                            ('SELECT CASE WHEN cost BETWEEN ? AND ? THEN 1 ELSE 0 END FROM prices', (price, price)),
+                            ('SELECT CASE WHEN id NOT IN ((?),?) THEN 1 END FROM prices', (label, label)),
+                            ('SELECT CASE WHEN qty=? THEN CASE WHEN cost=? THEN ? END ELSE ? END FROM prices',
+                             (integer, price, fallback, fallback)),
+                            ('SELECT CASE WHEN p.id=? THEN c.total ELSE ? END FROM prices p JOIN copies c ON c.id=?',
+                             (label, fallback, integer)),
+                            ('SELECT CASE WHEN qty=? THEN 1 END FROM price_view', (vi,)),
+                            ('WITH x AS (SELECT id,total FROM copies) SELECT CASE id WHEN ? THEN ? END FROM x', (vi, fallback)),
+                            ('SELECT CASE WHEN [item name]=? THEN 1 END FROM [other db].[p q]', (label,)),
+                            ('SELECT count(*) FROM copies WHERE CASE WHEN id=? THEN total ELSE 0 END>?', (integer, fallback)),
+                            ('SELECT id FROM copies ORDER BY CASE WHEN total=? THEN ? ELSE id END LIMIT ?', (price, fallback, page)),
+                            ('UPDATE copies SET total=CASE WHEN id=? THEN ? ELSE total END WHERE code=?', (integer, fallback, label)),
+                            ('DELETE FROM copies WHERE CASE code WHEN ? THEN 1 ELSE 0 END', (label,)),
+                            ('INSERT INTO copies SELECT ?,CASE WHEN qty=? THEN ? ELSE id END,? FROM prices',
+                             (integer, integer, fallback, price)),
+                            ('SELECT CASE qty+1 WHEN ? THEN ? END FROM prices', (fallback, fallback)),
+                            ('SELECT CASE qty WHEN ?+1 THEN ? WHEN ? THEN 2 END FROM prices', (fallback, fallback, integer)),
+                            ('SELECT CASE WHEN cost+1=? THEN ? ELSE CAST(? AS INTEGER) END FROM prices', (fallback, fallback, vi)),
+                            ('SELECT CASE WHEN id=?||? THEN 1 END FROM prices WHERE cost=?', (fallback, fallback, price)),
+                            ('SELECT CASE WHEN ? THEN ? ELSE ? END FROM prices', (fallback,) * 3),
+                            ('SELECT CASE WHEN id=? THEN ? ELSE ? END,CASE cost WHEN ? THEN ? END FROM prices',
+                             (label, fallback, fallback, price, fallback))]
+                        for idx, (query, types) in enumerate(case_tests):
+                            log('Case expression', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS case metadata', route, 'Legacy' if legacy else 'Auto', len(case_tests))
+                        query = ('SELECT CASE id WHEN ? THEN ? WHEN ? THEN 2 ELSE 3 END, '
+                                 'CASE WHEN total BETWEEN ? AND ? THEN 4 ELSE 5 END FROM copies WHERE id=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, fallback, integer, price, price, integer)
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((301, 7, 302, 90, 92, 301), (7, 4)),
+                                           ((301, 8, 302, 90, 92, 302), (2, 5)),
+                                           ((303, 9, 304, 60, 63, 302), (3, 4))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'CASE column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra CASE row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS case execution', route, '7 4, 2 5, 3 4')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
