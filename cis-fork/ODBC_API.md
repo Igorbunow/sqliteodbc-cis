@@ -1385,3 +1385,18 @@ accept individually wrapped markers and COLLATE clauses. An expression
 such as (?) + 1 remains outside column-based inference. A mixed IN list
 or a partially computed BETWEEN pair does not supply column types to
 individual markers. Explicit casts, Legacy mode and execution are unchanged.
+
+Windows x64 acceptance for alpha.296 (8618ede) passed on 2026-12-18.
+All 28 cases passed directly and through the Windows Driver Manager in
+Auto and Legacy. Reads returned 301, 302 and an empty result. Updates
+produced 74, 74 and 91 for row 301 while row 302 retained 62.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Parenthesized INSERT parameters — alpha.297
+
+ParameterMetadata=Auto maps an individual marker with redundant parentheses
+or COLLATE to the destination column in INSERT and REPLACE. This applies
+to each VALUES row and to simple SELECT items, including AS aliases.
+Positions after a star expansion remain unknown. Arithmetic and function
+arguments do not inherit the destination type. Explicit casts, binding
+overrides, Legacy mode and SQL execution are unchanged.

@@ -10747,7 +10747,19 @@ param_page_marker(ParamToken *t, int i, int n)
             (PW(i,"on") && PW(i+1,"conflict"))) ? marker : 0;
 }
 
-/* Map bare SELECT items before resolving the read side of an INSERT.
+/* Accept only a complete marker expression. In VALUES, stop at the
+ * row separator or closing delimiter. SELECT supplies the item end. */
+static int
+param_insert_marker(ParamToken *t, int first, int n, int projection)
+{
+    int pos, end = param_operand(t, first, n, 0, &pos);
+    if (!end || !PW(pos,"?")) return 0;
+    if (projection)
+        return end == n || (end+2 == n && PW(end,"as")) ? pos : 0;
+    return end < n && (PW(end,",") || PW(end,")")) ? pos : 0;
+}
+
+/* Map simple SELECT items before resolving the read side of an INSERT.
  * Commas inside functions do not advance the destination. After a star
  * expansion the following positions are unknown. Return the FROM index
  * or n for a SELECT without a source. */
@@ -10766,9 +10778,10 @@ param_insert_projection(ParamToken *t, int i, int n)
             !PW(i,"limit") && !(PW(i,"on") && PW(i+1,"conflict")) &&
             !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
         if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
-        if (pos && PW(first,"?") &&
-            (i == first+1 || (i == first+3 && PW(first+1,"as"))))
-            t[first].target = pos;
+        if (pos) {
+            int marker = param_insert_marker(t, first, i, 1);
+            if (marker) t[marker].target = pos;
+        }
         if (!PW(i,",")) return PW(i,"from") ? i : n;
         if (pos) ++pos;
         first = i+1;
@@ -10794,7 +10807,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     DBC *d = s->dbc;
     int ok = 0;
     ParamSource sources[64] = {0}, destination = {0};
-    int select_at = 0, update_from = 0;
+    int select_at = 0, update_from = 0, value_marker = 0;
     int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0, filter_depth = 0;
@@ -10987,7 +11000,11 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         }
         if (PW(i,"(")) { if (!depth) k = 0; ++depth; }
         if (PW(i,")") && --depth < 0) goto done;
-        if (depth == 1 && PW(i,",")) ++k;
+        if (insert && conflict == NO_CONFLICT && depth == 1 &&
+            (PW(i,"(") || PW(i,","))) {
+            if (PW(i,",")) ++k;
+            value_marker = param_insert_marker(t, i+1, n, 0);
+        }
         if (!PW(i,"?")) continue;
         /* A retained marker belongs to an inner query. */
         if (t[i].outer && t[i].outer->column[0]) {
@@ -11013,9 +11030,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             param_decl(s, records + j++, "BIGINT", SQL_NO_NULLS);
             continue;
         }
-        if (t[i].target || (insert && conflict == NO_CONFLICT && table &&
-                depth == 1 && i && (PW(i-1,"(") || PW(i-1,",")) &&
-                (PW(i+1,",") || PW(i+1,")")))) {
+        if (t[i].target || (value_marker && i == value_marker)) {
             int pos = t[i].target ? t[i].target - 1 : k;
             if (t[i].target) source = &destination;
             if (pos < cols) column = t[start+2*pos].text;

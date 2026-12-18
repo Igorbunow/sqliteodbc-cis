@@ -4131,6 +4131,58 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS wrapped update', route, '74 74 91 unchanged 62')
+                        inserts = [
+                            ('INSERT INTO copies VALUES((?),((?)),(?))', (integer, label, price)),
+                            ('INSERT INTO copies(total,id) VALUES(((?)),(?))', (price, integer)),
+                            ('REPLACE INTO copies(code,id) VALUES((?),((?)))', (label, integer)),
+                            ('INSERT OR IGNORE INTO temp.copies VALUES((?),?,((?))), (?,(?),?)',
+                             (integer, label, price) * 2),
+                            ('INSERT INTO copies VALUES(1,(? COLLATE NOCASE),((?)))', (label, price)),
+                            ('INSERT INTO copies VALUES((?),((?) COLLATE BINARY),3)', (integer, label)),
+                            ('INSERT INTO copies VALUES((?),upper(?),abs(?))', (integer, fallback, fallback)),
+                            ('INSERT INTO copies VALUES((?)+1,(?)||?,(?))', (fallback, fallback, fallback, price)),
+                            ('INSERT INTO copies VALUES((?),NULL,(CAST(? AS INTEGER)))', (integer, vi)),
+                            ('INSERT INTO copies VALUES((?),coalesce(?,?),((?)))', (integer, fallback, fallback, price)),
+                            ('INSERT INTO copies VALUES((?),NULL,(?)) RETURNING (?)', (integer, price, fallback)),
+                            ('INSERT INTO copies VALUES((?),NULL,(?)) ON CONFLICT DO NOTHING', (integer, price)),
+                            ('INSERT INTO copies SELECT ((?)),(?),((?))', (integer, label, price)),
+                            ('REPLACE INTO copies(total,id) SELECT (?) AS value,((?)) AS n', (price, integer)),
+                            ('INSERT INTO copies SELECT DISTINCT (?),id,(?) FROM prices WHERE qty=(?)',
+                             (integer, price, integer)),
+                            ('INSERT INTO copies SELECT ALL (?),((?) COLLATE NOCASE) AS c,(?) LIMIT ?',
+                             (integer, label, price, page)),
+                            ('INSERT INTO copies SELECT (?),coalesce(?,?),((?))', (integer, fallback, fallback, price)),
+                            ('INSERT INTO copies SELECT abs(?),(?),((?)+1)', (fallback, label, fallback)),
+                            ('INSERT INTO copies SELECT pair.*,(?) FROM pair', (fallback,)),
+                            ('INSERT INTO copies SELECT (?),pair.* FROM pair', (integer,)),
+                            ('INSERT INTO copies SELECT (?),NULL,CAST(? AS INTEGER)', (integer, vi)),
+                            ('INSERT INTO copies SELECT (/* ? */(?)),(?),? FROM prices WHERE cost=(?)',
+                             (integer, label, price, price)),
+                            ('INSERT INTO copies SELECT (?),NULL,(?) RETURNING (?)', (integer, price, fallback)),
+                            ('VALUES ((?),((?)))', (fallback, fallback))]
+                        for idx, (query, types) in enumerate(inserts):
+                            log('Insert wrapper case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS insert wrapper metadata', route, 'Legacy' if legacy else 'Auto', len(inserts))
+                        for form in ['VALUES (((?)),(?))', 'SELECT (?) AS amount,((?)) AS n']:
+                            query = 'INSERT INTO copies(total,id) ' + form
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate((price, integer), 1):
+                                check(number, fallback if legacy else item)
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                check(number, vi)
+                            for key, amount in [(401, 83), (402, 94)]:
+                                values[0].value, values[1].value = amount, key
+                                ok(fn('SQLExecute', P), stmt)
+                                ok(free_st, stmt, 0)
+                                sql(db, f'SELECT total FROM copies WHERE id={key}', amount)
+                            ok(free_st, stmt, 3)
+                            for number, item in enumerate((price, integer), 1):
+                                check(number, fallback if legacy else item)
+                            sql(db, 'DELETE FROM copies WHERE id IN (401,402)')
+                        log('PASS insert wrapper execution', route, 'VALUES SELECT 83 94')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
