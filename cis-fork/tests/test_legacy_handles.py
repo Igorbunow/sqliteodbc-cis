@@ -679,6 +679,45 @@ def exercise(lib, driver, version, log):
                         ok(free_st, st, 0)
                 log('PASS capped chunks', route, 'step' if 'StepAPI=1' in connection else 'static')
                 log('PASS length probes', route, 'step' if 'StepAPI=1' in connection else 'static')
+                # Rejected calls must not consume a pending stream or reopen
+                # a completed one. Fetching another row starts at offset zero.
+                for code, unit, codec in ((1, 1, 'ascii'), (-8, 2, 'utf-16le'), (-2, 1, None)):
+                    query = ("SELECT 'abcdef','bad','999999999999',NULL "
+                             "UNION ALL SELECT 'UVWXYZ','bad','999999999999',NULL")
+                    ok(execute, st, wide(query), -3)
+                    for text in ('abcdef', 'UVWXYZ'):
+                        ok(fetch, st)
+                        raw = text.encode(codec or 'ascii')
+                        term = unit if codec else 0
+                        capacity = 2*unit + term
+                        buf = C.create_string_buffer(32)
+                        context = f'{route} C={code} row={text}'
+                        for part in range(3):
+                            C.memset(buf, 165, len(buf))
+                            rc = data(st, 1, code, buf, capacity, C.byref(length))
+                            start = part*2*unit
+                            require(rc == int(part < 2) and length.value == len(raw)-start
+                                    and buf.raw[:capacity] == raw[start:start+2*unit] + bytes(term),
+                                    f'{context} part={part} rc={rc} n={length.value} {buf.raw.hex()}')
+                            if rc:
+                                diagnostic(3, st, '01004')
+                            for col, target, size, state in ((1, code, -1, 'HY090'),
+                                                             (2, -16, 4, '22018'),
+                                                             (3, -16, 4, '22003'),
+                                                             (4, code, 16, '22002')):
+                                indicator = None if col == 4 else C.byref(length)
+                                rc = data(st, col, target, buf, size, indicator)
+                                require(rc == -1, f'{context} col={col} expected {state} rc={rc}')
+                                diagnostic(3, st, state)
+                        require(data(st, 1, code, buf, 32, C.byref(length)) == 100,
+                                context + ' completed stream reopened')
+                        require(data(st, 4, code, buf, 32, C.byref(length)) == 0 and length.value == -1,
+                                context + ' NULL retry')
+                        require(data(st, 1, code, buf, 32, C.byref(length)) == 0
+                                and length.value == len(raw) and buf.raw[:len(raw)] == raw,
+                                context + ' restart after NULL')
+                    ok(free_st, st, 0)
+                log('PASS stream recovery', route, 'step' if 'StepAPI=1' in connection else 'static')
                 for raw in (b'A\x80B', b'\xc0\x80', b'\xe0\x80\x80', b'\xed\xa0\x80',
                             b'\xf4\x90\x80\x80', b'\xf0\x90\x80', b'\x80'*8):
                     ok(execute, st, wide(f"SELECT CAST(X'{raw.hex()}' AS TEXT)"), -3)

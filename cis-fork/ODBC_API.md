@@ -518,3 +518,12 @@ The length probe suite checks zero-byte SQLGetData calls before each
 nonempty chunk, text buffers with room only for a terminator, repeated
 SQL_NO_DATA and restarting a completed column after reading a distinct
 column. It checks remaining byte counts and guard bytes on each probe.
+
+Windows x64 alpha.254 with tests 71aa56d passed length probes directly
+and through the Driver Manager on both cursor paths. All ten memory
+deltas were zero.
+
+Stream recovery tests interrupt SQLGetData reads with HY090, 22018,
+22003 and 22002. Narrow, wide and binary reads check continuation, byte
+counts, completed streams, retry with a NULL indicator, restart after
+a successful column switch and a fresh position on the next row.
