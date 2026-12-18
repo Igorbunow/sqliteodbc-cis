@@ -11292,6 +11292,43 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return type;
 }
 
+/* Find a bare integer argument of a built-in window function. Nested
+ * commas belong to inner expressions. Require OVER and the correct arity
+ * before assigning a type to any marker, including in a deferred command. */
+static int
+param_window_argument(ParamToken *t, int i, int n, int *nullable)
+{
+    int arg = 1, start = i + 2, depth = 0, marker = 0;
+    int offset = PW(i,"lag") || PW(i,"lead");
+    int wanted = PW(i,"ntile") ? 1 : 2;
+
+    if (!offset && wanted == 2 && !PW(i,"nth_value")) return 0;
+    for (i = start; i < n && !PW(i,";"); ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")") && depth) --depth;
+        else if (!depth && (PW(i,",") || PW(i,")"))) {
+            if (arg == wanted) {
+                int end = i;
+                while (start < end && PW(start,"(") && PW(end-1,")")) {
+                    ++start;
+                    --end;
+                }
+                if (start + 1 != end || !PW(start,"?")) return 0;
+                marker = start;
+            }
+            if (PW(i,")")) {
+                if (!PW(i+1,"over") || (arg != wanted && !(offset && arg == 3)))
+                    return 0;
+                *nullable = offset ? SQL_NULLABLE_UNKNOWN : SQL_NO_NULLS;
+                return marker;
+            }
+            start = i + 1;
+            ++arg;
+        }
+    }
+    return 0;
+}
+
 /* Only a complete ROWS or GROUPS offset counts discrete items. RANGE
  * can take a fractional distance. Keep an explicit CAST authoritative. */
 static int
@@ -11432,22 +11469,29 @@ infer_parameters(STMT *s)
         ++n;
     }
     if (markers != expected || (batch && first_end < 0)) goto done;
-    /* Save explicit types by statement ordinal even if a source cannot
-     * be resolved or a RETURNING clause is skipped by the scope pass. */
+    /* Save schema-independent types by ordinal before hiding subqueries. */
     for (j = 0; j < n; ++j) {
         char type[160];
-        const char *decl;
-        if (!PW(j,"?")) continue;
-        decl = param_cast_decl(t, j, n, type, sizeof(type));
-        int frame = !decl && param_frame_marker(t, j, n);
-        if (!decl && !frame && !batch) continue;
+        const char *decl = NULL;
+        int pos = j, nullable = SQL_NULLABLE_UNKNOWN;
+        if (PW(j,"?")) {
+            decl = param_cast_decl(t, j, n, type, sizeof(type));
+            if (!decl && param_frame_marker(t, j, n)) {
+                decl = "BIGINT";
+                nullable = SQL_NO_NULLS;
+            }
+            if (!decl && !batch) continue;
+        } else if (PW(j+1,"(")) {
+            pos = param_window_argument(t, j, n, &nullable);
+            if (!pos) continue;
+            decl = "BIGINT";
+        } else continue;
         if (!syntax) {
             syntax = xmalloc(markers * sizeof(*syntax));
             if (!syntax) goto done;
             memset(syntax, 0, markers * sizeof(*syntax));
         }
-        if (decl) param_decl(s, syntax + t[j].ordinal, decl, SQL_NULLABLE_UNKNOWN);
-        else if (frame) param_decl(s, syntax + t[j].ordinal, "BIGINT", SQL_NO_NULLS);
+        if (decl) param_decl(s, syntax + t[pos].ordinal, decl, nullable);
     }
     if (batch) {
         param_batch_pages(s, t, first_end, n, syntax);

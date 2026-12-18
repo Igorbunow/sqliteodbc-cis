@@ -1334,3 +1334,20 @@ priority. Computed offsets and bare RANGE markers retain the text fallback
 because RANGE permits fractional distances. See the [SQLite frame boundary
 rules](https://www.sqlite.org/windowfunctions.html#frame_boundaries).
 Binding, execution and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.293 (dee175d) passed on 2026-12-18.
+All 24 window frame cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. ROWS and GROUPS totals matched. RANGE accepted
+0.5 and 1.5 and the deferred result was 10. The installed DLL matched the
+manifest. DSN and ATTRIBUTES tests passed.
+
+### Window function arguments — alpha.294
+
+ParameterMetadata=Auto reports BIGINT for bare offset markers in lag and
+lead, the row number in nth_value and the bucket count in ntile. The
+offsets use SQL_NULLABLE_UNKNOWN. The row and bucket counts use SQL_NO_NULLS.
+See [SQLite built-in window functions](https://www.sqlite.org/windowfunctions.html#built_in_window_functions).
+The driver checks argument position, arity and OVER before assigning a type.
+Parenthesized markers and deferred commands are supported. Value arguments,
+defaults and computed expressions retain their fallback unless explicitly
+cast. Binding, execution and Legacy mode are unchanged.
