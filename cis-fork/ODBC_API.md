@@ -704,3 +704,10 @@ Windows x64 acceptance at 656c416 confirmed 08001 through both APIs
 and all eight reconnect cases. The routing suite now repeats the same
 checks with identical Cyrillic filenames under two directories differing
 only by one CJK character. Independent SQLite reads verify both key sets.
+
+Windows x64 tests at 1cf3398 confirmed both file identities for the CJK
+directory pair. Additional pairs cover U+20000 versus U+20001 (shared
+UTF-16 high surrogate) and U+00E9 versus U+0065 U+0301 (NFC versus NFD).
+The latter test needs a temporary filesystem that preserves both names
+as separate directories. Directory creation precedes all driver calls
+for the pair.
