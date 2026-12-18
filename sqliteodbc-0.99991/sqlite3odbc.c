@@ -994,32 +994,6 @@ uc_strlen(const void *str)
 }
 
 /**
- * Copy UNICODE string like strncpy().
- * @param dest destination area
- * @param src source area
- * @param len length of source area in characters
- * @return pointer to destination area
- */
-
-static SQLWCHAR *
-uc_strncpy(SQLWCHAR *dest, SQLWCHAR *src, int len)
-{
-    int i = 0;
-
-    while (i < len) {
-	if (!src[i]) {
-	    break;
-	}
-	dest[i] = src[i];
-	++i;
-    }
-    if (i < len) {
-	dest[i] = 0;
-    }
-    return dest;
-}
-
-/**
  * Make UNICODE string from UTF8 string into buffer.
  * @param str UTF8 string to be converted
  * @param len length in characters of str or -1
@@ -1367,6 +1341,7 @@ utf_to_wmb(char *str, int len)
 }
 
 #ifdef WINTERFACE
+#if !defined(HAVE_SQLITE3VFS) || !(HAVE_SQLITE3VFS)
 
 /**
  * Convert multibyte, current code page string to UNICODE string,
@@ -1398,6 +1373,7 @@ wmb_to_uc(char *str, int len)
     wstr[nchar] = 0;
     return wstr;
 }
+#endif
 
 /**
  * Convert UNICODE string to multibyte, current code page string,
