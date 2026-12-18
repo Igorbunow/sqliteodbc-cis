@@ -2035,6 +2035,88 @@ def exercise(lib, driver, version, log):
                 ok(free_st, st, 2)
                 ok(free_st, st, 3)
             log('PASS interval round trips', route, len(samples))
+            def quoted(value):
+                return "'" + value.replace("'", "''") + "'"
+
+            names = ['YEAR', 'MONTH', 'DAY', 'HOUR', 'MINUTE', 'SECOND', 'YEAR TO MONTH',
+                     'DAY TO HOUR', 'DAY TO MINUTE', 'DAY TO SECOND', 'HOUR TO MINUTE',
+                     'HOUR TO SECOND', 'MINUTE TO SECOND']
+            for code, (sample, parts) in enumerate(samples, 101):
+                literal = f"INTERVAL -'{sample}' {names[code - 101]}"
+                read(quoted(literal), code, packed(code, 1, parts))
+                read(quoted('{' + literal + '}'), code, packed(code, 1, parts))
+            read(quoted(" interval '25' hour "), 108, packed(108, 0, (1, 1)))
+            read(quoted("INTERVAL -'2-06' YEAR TO MONTH"), 102, packed(102, 1, (0, 30)))
+            read(quoted("INTERVAL '13' MONTH"), 101, packed(101, 0, (1,)), '01S07')
+            read(quoted("INTERVAL -'1 02:03:04' DAY TO SECOND"), 104,
+                 packed(104, 1, (0, 26)), '01S07')
+            read(quoted("INTERVAL '1 02:00:00' DAY TO SECOND"), 104, packed(104, 0, (0, 26)))
+            read(quoted("INTERVAL '5' DAY"), 104, None, '22015')
+            read(quoted("INTERVAL '1' YEAR"), 103, None, '07006')
+            read(quoted("INTERVAL '3.123456789' SECOND(1,9)"), 106,
+                 packed(106, 0, (0, 0, 0, 3, 123456000)), '01S07')
+            for bad in ("INTERVAL '2-12' YEAR TO MONTH", "INTERVAL '1' DAY extra",
+                        "{INTERVAL '1' DAY", "INTERVAL '1' DAY}", "INTERVAL '1' DAY; SELECT 1"):
+                read(quoted(bad), 103, None, '22018')
+            log('PASS qualified interval reads', route, 39)
+
+            def text_parameter(value, target, expected, wide_input):
+                raw = value.encode('utf-16le' if wide_input else 'ascii')
+                buf = C.create_string_buffer(raw, len(raw))
+                length.value = len(raw)
+                ok(prepare, st, wide('SELECT ?'), -3)
+                ok(bind, st, 1, 1, -8 if wide_input else 1, target, 32, 0,
+                   buf, length.value, C.byref(length))
+                rc = repeat(st)
+                if isinstance(expected, str):
+                    require(rc == -1, f'Interval input {value} rc={rc}')
+                    diagnostic(3, st, expected)
+                else:
+                    require(rc == 0, f'Interval input {value} rc={rc}')
+                    ok(fetch, st)
+                    ok(data, st, 1, 1, text, 64, None)
+                    require(text.value == expected, f'Interval input {value}: {text.value}')
+                    ok(free_st, st, 0)
+                ok(free_st, st, 3)
+
+            for utf16 in (False, True):
+                text_parameter("INTERVAL -'25' HOUR", 108, b'-1 01', utf16)
+                text_parameter("{interval '2-03' year to month}", 102, b'27', utf16)
+                text_parameter("INTERVAL '13' MONTH", 101, '22015', utf16)
+                text_parameter("INTERVAL '1' DAY", 101, '07006', utf16)
+                text_parameter("INTERVAL '1' DAY extra", 103, '22018', utf16)
+            log('PASS qualified interval parameters', route, 10)
+            rows = C.create_string_buffer(3 * size)
+            lengths = (L * 3)()
+            ok(setting, st, 27, P(3), 0)
+            ok(column, st, 1, 108, rows, size, lengths)
+            query = "SELECT 'INTERVAL ''25'' HOUR' UNION ALL SELECT NULL UNION ALL SELECT '-2 03'"
+            ok(execute, st, wide(query), -3)
+            ok(fetch, st)
+            require(rows.raw[:size] == packed(108, 0, (1, 1)) and
+                    rows.raw[2*size:] == packed(108, 1, (2, 3)) and
+                    list(lengths) == [size, -1, size], 'Qualified interval rowset')
+            ok(free_st, st, 0)
+            ok(free_st, st, 2)
+            ok(setting, st, 27, P(1), 0)
+            request = fn('SQLParamData', P, P)
+            put = fn('SQLPutData', P, P, L)
+            token = P()
+            length.value = -2
+            ok(prepare, st, wide('SELECT ?'), -3)
+            ok(bind, st, 1, 1, 1, 102, 32, 0, text, 64, C.byref(length))
+            require(repeat(st) == 99, 'Deferred qualified interval')
+            require(request(st, C.byref(token)) == 99 and token.value == C.addressof(text),
+                    'Qualified interval token')
+            for chunk in (b"INTERVAL -'2-", b"03' YEAR TO MONTH"):
+                ok(put, st, C.create_string_buffer(chunk), len(chunk))
+            ok(request, st, C.byref(token))
+            ok(fetch, st)
+            ok(data, st, 1, 1, text, 64, None)
+            require(text.value == b'-27', 'Deferred qualified interval result')
+            ok(free_st, st, 0)
+            ok(free_st, st, 3)
+            log('PASS qualified interval transfer', route)
             for sample, code in [('1-12', 107), ('1 24', 108), ('1:60', 113), ('100', 103)]:
                 read(repr(sample), code, None, '22015')
             read("'1:2x'", 113, None, '22018')
@@ -2048,6 +2130,7 @@ def exercise(lib, driver, version, log):
             ok(field, ard, 1, 1005, P(9), 0)
             full = packed(110, 1, (4294967295, 23, 59, 59, 123456789))
             read("'-4294967295 23:59:59.123456789'", -99, full)
+            read(quoted("{INTERVAL -'4294967295 23:59:59.123456789' DAY(10) TO SECOND(9)}"), -99, full)
             read("'4294967296 00:00:00'", -99, None, '22015')
             log('PASS interval precision', route)
             sql(db, 'CREATE TABLE durations(id INTEGER PRIMARY KEY, v TEXT)')

@@ -881,3 +881,23 @@ The scanner checks digit counts including zeros, trailing field ranges
 and separators. It preserves the supplied digits. Statement NOSCAN
 leaves escapes untouched. SQLite receives text without unit metadata
 or native interval arithmetic.
+
+Windows x64 alpha.264 passed 15 literal translations and prepared
+execution on both routes. The direct driver rejected 24 malformed
+expressions. The complete ATTRIBUTES run passed.
+
+### Qualified interval text — alpha.265
+
+SQLGetData and SQLBindCol accept text such as `INTERVAL -'25' HOUR`
+and `{INTERVAL -'25' HOUR}` as well as plain signed values. The same
+syntax is available to character parameters bound to SQL interval
+targets. The scanner validates the complete literal without executing
+SQL. An explicit source unit enables conversion within a family, e.g.
+25 hours to 1 day and 1 hour. Plain text still uses the target qualifier.
+
+Dropping nonzero trailing fields returns 01S07 on read and 22015 on
+write. Leading overflow returns 22015, incompatible families return
+07006 and malformed qualified text returns 22018. The SQLite text
+written by the driver still contains the value in the requested unit
+without a qualifier. SQL_DATETIME_LITERALS describes native SQL-92
+syntax and remains unchanged.

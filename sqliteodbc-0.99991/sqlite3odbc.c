@@ -3435,7 +3435,7 @@ interval_field(char **cursor)
         size_t n = strlen(names[i]);
         if (!strncasecmp(p, names[i], n)) {
             char *next = sql_skip_trivia(p + n);
-            if (next == p + n && *next != '(' && *next != '}') return -1;
+            if (next == p + n && *next && *next != '(' && *next != '}') return -1;
             *cursor = next;
             return i;
         }
@@ -3461,7 +3461,7 @@ interval_precision(char **cursor, int maxval)
  * enforce digit counts even for zeros. Copy only validated digits and
  * separators, preserving the supplied fractional scale. */
 static char *
-interval_literal(char *p, char **output)
+interval_literal(char *p, char **output, int *bounds, int braced)
 {
     char *value, *end, *s, *out = *output;
     int first, last, i, negative, leading = 2, fraction = 6;
@@ -3500,7 +3500,11 @@ interval_literal(char *p, char **output)
             p = sql_skip_trivia(p + 1);
         }
     }
-    if (*p != '}') return NULL;
+    if (*p != (braced ? '}' : 0)) return NULL;
+    if (bounds) {
+        bounds[0] = first;
+        bounds[1] = last;
+    }
     s = value;
     for (i = first; i <= last; ++i) {
         unsigned n = 0;
@@ -3617,7 +3621,7 @@ errout:
                 int temporal = !strncasecmp(end, "ts", 2) ? 2 :
                     (*end == 'd' || *end == 'D' || *end == 't' || *end == 'T');
                 if (!strncasecmp(end, "interval", 8)) {
-                    char *close = interval_literal(end + 8, &p);
+                    char *close = interval_literal(end + 8, &p, NULL, 1);
                     if (!close) {
                         freep(&out);
                         if (errmsg) *errmsg = "invalid ODBC interval literal";
@@ -7999,11 +8003,42 @@ interval_range(STMT *s)
     return SQL_ERROR;
 }
 
+/* Use months or whole seconds. Even UINT32_MAX days fits in 64 bits.
+ * Keep nanoseconds separate so there is no floating-point rounding. */
+static SQLRETURN
+convert_interval(STMT *s, const IntervalShape *from, const IntervalShape *to,
+                 SQLUINTEGER *fields, SQLUINTEGER fraction, int *loss)
+{
+    static const unsigned unit[] = {12, 1, 86400, 3600, 60, 1};
+    sqlite_uint64 total = 0;
+    int i;
+    if ((from->first < 2) != (to->first < 2)) {
+        setstat(s, -1, "incompatible interval families", "07006");
+        return SQL_ERROR;
+    }
+    for (i = from->first; i <= from->last; ++i)
+        total += (sqlite_uint64)fields[i] * unit[i];
+    if (total / unit[to->first] > 4294967295U) return interval_range(s);
+    if (total % unit[to->last] || (fraction && to->last != 5)) {
+        if (!loss) return interval_range(s);
+        *loss = 1;
+    }
+    memset(fields, 0, 6 * sizeof(*fields));
+    for (i = to->first; i <= to->last; ++i) {
+        fields[i] = (SQLUINTEGER)(total / unit[i]);
+        total %= unit[i];
+    }
+    return SQL_SUCCESS;
+}
+
 static SQLRETURN
 read_interval(STMT *s, int type, const char *p, size_t bytes,
-              int leading, int precision, void *dest)
+              int leading, int precision, void *dest, int parameter)
 {
-    const IntervalShape *shape = interval_shapes + (type - SQL_C_INTERVAL_YEAR);
+    const IntervalShape *target = interval_shapes + (type - SQL_C_INTERVAL_YEAR);
+    const IntervalShape *shape = target;
+    IntervalShape source = {0};
+    char literal[32]; /* quotes, sign, ten leading digits, time and fraction */
     const char *end = p + bytes;
     SQL_INTERVAL_STRUCT v;
     SQLUINTEGER fields[6] = {0}, fraction = 0;
@@ -8013,6 +8048,31 @@ read_interval(STMT *s, int type, const char *p, size_t bytes,
     memset(&v, 0, sizeof(v));
     v.interval_type = (SQLINTERVAL)(type - 100);
     while (p < end && ISSPACE(*p)) ++p;
+    if (p < end && (*p == '{' || *p == 'i' || *p == 'I')) {
+        /* The SQL scanner requires a terminator. A bound buffer can
+         * end exactly at its explicit byte count. Never execute its text. */
+        size_t len = end - p;
+        int bounds[2], braced = *p == '{';
+        char *copy, *start, *close, *out = literal;
+        if (memchr(p, 0, len)) goto invalid;
+        copy = xmalloc(len + 1);
+        if (!copy) return nomem(s);
+        memcpy(copy, p, len);
+        copy[len] = 0;
+        start = braced ? sql_skip_trivia(copy + 1) : copy;
+        close = strncasecmp(start, "interval", 8) ? NULL :
+                interval_literal(start + 8, &out, bounds, braced);
+        if (!close || (braced && *sql_skip_trivia(close + 1))) {
+            xfree(copy);
+            goto invalid;
+        }
+        xfree(copy);
+        source.first = bounds[0];
+        source.last = bounds[1];
+        shape = &source;
+        p = literal + 1;
+        end = out - 1;
+    }
     if (p < end && (*p == '-' || *p == '+')) v.interval_sign = *p++ == '-';
     for (i = shape->first; i <= shape->last; ++i) {
         SQLUINTEGER n = 0;
@@ -8023,8 +8083,7 @@ read_interval(STMT *s, int type, const char *p, size_t bytes,
             if (n > (4294967295U - digit) / 10) return interval_range(s);
             n = n * 10 + digit;
         }
-        if (i == shape->first ? (leading < 10 && n >= interval_power[leading])
-                              : n >= interval_limit[i]) return interval_range(s);
+        if (i != shape->first && n >= interval_limit[i]) return interval_range(s);
         fields[i] = n;
     }
     if (shape->last == 5 && p < end && *p == '.') {
@@ -8038,7 +8097,13 @@ read_interval(STMT *s, int type, const char *p, size_t bytes,
     }
     while (p < end && ISSPACE(*p)) ++p;
     if (p != end) goto invalid;
-    if (shape->last < 2) {
+    if (shape != target && convert_interval(s, shape, target, fields, fraction,
+                                            parameter ? NULL : &loss) != SQL_SUCCESS)
+        return SQL_ERROR;
+    if (leading < 10 && fields[target->first] >= interval_power[leading])
+        return interval_range(s);
+    if (loss && parameter) return interval_range(s);
+    if (target->last < 2) {
         v.intval.year_month.year = fields[0];
         v.intval.year_month.month = fields[1];
     } else {
@@ -8046,42 +8111,18 @@ read_interval(STMT *s, int type, const char *p, size_t bytes,
         v.intval.day_second.hour = fields[3];
         v.intval.day_second.minute = fields[4];
         v.intval.day_second.second = fields[5];
-        v.intval.day_second.fraction = fraction * interval_power[9-digits];
+        if (target->last == 5)
+            v.intval.day_second.fraction = fraction * interval_power[9-digits];
     }
     memcpy(dest, &v, sizeof(v));
     if (loss) {
-        setstat(s, -1, "fractional interval truncation", "01S07");
+        setstat(s, -1, "interval trailing fields truncated", "01S07");
         return SQL_SUCCESS_WITH_INFO;
     }
     return SQL_SUCCESS;
 invalid:
     setstat(s, -1, "invalid interval text", "22018");
     return SQL_ERROR;
-}
-
-/* Use months or whole seconds. Even UINT32_MAX days fits in 64 bits.
- * Keep nanoseconds separate so there is no floating-point rounding. */
-static SQLRETURN
-convert_interval(STMT *s, const IntervalShape *from, const IntervalShape *to,
-                 SQLUINTEGER *fields, SQLUINTEGER fraction)
-{
-    static const unsigned unit[] = {12, 1, 86400, 3600, 60, 1};
-    sqlite_uint64 total = 0;
-    int i;
-    if ((from->first < 2) != (to->first < 2)) {
-        setstat(s, -1, "incompatible interval families", "07006");
-        return SQL_ERROR;
-    }
-    for (i = from->first; i <= from->last; ++i)
-        total += (sqlite_uint64)fields[i] * unit[i];
-    if (total % unit[to->last] || (fraction && to->last != 5) ||
-        total / unit[to->first] > 4294967295U)
-        return interval_range(s);
-    for (i = to->first; i <= to->last; ++i) {
-        fields[i] = (SQLUINTEGER)(total / unit[i]);
-        total %= unit[i];
-    }
-    return SQL_SUCCESS;
 }
 
 /* Use the bound C type, never the input structure's interval_type.
@@ -8116,7 +8157,7 @@ write_interval(STMT *s, int type, const SQL_INTERVAL_STRUCT *v,
     }
     if (target != type) {
         const IntervalShape *to = interval_shapes + (target - SQL_C_INTERVAL_YEAR);
-        if (convert_interval(s, shape, to, fields, fraction) != SQL_SUCCESS)
+        if (convert_interval(s, shape, to, fields, fraction, NULL) != SQL_SUCCESS)
             return SQL_ERROR;
         shape = to;
     }
@@ -9255,8 +9296,7 @@ setupparam(STMT *s, char *sql, int pnum)
     if (interval_type(p->stype) && p->s3type != SQLITE_NULL) {
         size_t bytes = p->s3size < 0 ? strlen(p->s3val) : (size_t)p->s3size;
         SQLRETURN rc = read_interval(s, p->stype, p->s3val, bytes, 10,
-                                     p->scale, &aligned.interval);
-        if (rc == SQL_SUCCESS_WITH_INFO) return interval_range(s);
+                                     p->scale, &aligned.interval, 1);
         if (rc == SQL_ERROR || write_interval(s, p->stype, &aligned.interval, 10,
                                              p->scale, p->stype, p->strbuf) != SQL_SUCCESS)
             return SQL_ERROR;
@@ -21065,7 +21105,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         } else {
             size_t bytes = s->cellbytes && s->cellbytes[data - s->rows] ?
                            (size_t)s->cellbytes[data - s->rows] : strlen(*data);
-            sret = read_interval(s, type, *data, bytes, leading, precision, val);
+            sret = read_interval(s, type, *data, bytes, leading, precision, val, 0);
             if (sret == SQL_ERROR) return sret;
             *lenp = sizeof(SQL_INTERVAL_STRUCT);
         }
