@@ -10366,12 +10366,16 @@ param_row_name(ParamToken *t)
            !param_word(t, "current_date") && !param_word(t, "current_timestamp"));
 }
 
+/* Row members use the scalar-only path (left = 0), which requires
+ * balanced wrappers and never attempts another row comparison. */
+static int param_operand(ParamToken *t, int i, int n, int left, int *pos);
+
 /* Each bound or list member must be a complete marker row. Delay all
  * assignments until the final member and predicate boundary are known. */
 static int
 param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
 {
-    int starts[128], rows = 0, j, k, range;
+    int first = i, rows = 0, j, pos, range;
 
     if (PW(i,"not")) ++i;
     range = PW(i,"between");
@@ -10383,11 +10387,12 @@ param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
     } else return 0;
 
     for (;;) {
-        if (rows == (int)array_size(starts) || !PW(i,"(")) return 0;
-        starts[rows++] = ++i;
+        if (!PW(i,"(")) return 0;
+        ++rows;
+        ++i;
         for (j = 0; j < width; ++j) {
-            if (i >= n || !PW(i,"?")) return 0;
-            ++i;
+            i = param_operand(t, i, n, 0, &pos);
+            if (!i || !PW(pos,"?")) return 0;
             if (j + 1 < width) {
                 if (!PW(i,",")) return 0;
                 ++i;
@@ -10405,9 +10410,9 @@ param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
         ++i;
     }
     if (!param_boundary(t, i, n)) return 0;
-    for (k = 0; k < rows; ++k)
-        for (j = 0; j < width; ++j)
-            t[starts[k] + 2*j].column = columns[j];
+    /* Wrappers and collations make the marker stride variable. */
+    for (j = 0; first < i; ++first)
+        if (PW(first,"?")) t[first].column = columns[j++ % width];
     return 1;
 }
 
@@ -10416,29 +10421,23 @@ param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
 static int
 param_row_predicate(ParamToken *t, int i, int n)
 {
-    int columns[256], first = 0, count = 0, side, j;
-    int reverse = PW(i+1,"?");
+    int columns[256], positions[256], count = 0, side, j, reverse = 0;
 
     for (side = 0; side < 2; ++side) {
-        int markers = side != reverse;
         if (!PW(i,"(")) return 0;
         ++i;
-        if (markers) first = i;
         j = 0;
         for (;;) {
-            if (j == (int)array_size(columns) || i >= n) return 0;
-            if (markers) {
-                if (!PW(i,"?")) return 0;
-            } else {
-                if (!param_row_name(t+i)) return 0;
-                if (PW(i+1,".")) {
-                    i += 2;
-                    if (i >= n || !param_row_name(t+i)) return 0;
-                }
-                columns[j] = i;
-            }
+            int pos, marker;
+            if (j == (int)array_size(columns)) return 0;
+            i = param_operand(t, i, n, 0, &pos);
+            if (!i) return 0;
+            marker = PW(pos,"?");
+            if (!side && !j) reverse = marker;
+            if (marker != (side != reverse)) return 0;
+            if (marker) positions[j] = pos;
+            else columns[j] = pos;
             ++j;
-            ++i;
             if (PW(i,")")) break;
             if (!PW(i,",")) return 0;
             ++i;
@@ -10453,7 +10452,7 @@ param_row_predicate(ParamToken *t, int i, int n)
             if (!i) return 0;
         } else if (count != j || !param_boundary(t, i, n)) return 0;
     }
-    for (j = 0; j < count; ++j) t[first + 2*j].column = columns[j];
+    for (j = 0; j < count; ++j) t[positions[j]].column = columns[j];
     return 1;
 }
 

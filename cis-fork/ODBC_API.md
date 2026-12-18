@@ -1400,3 +1400,17 @@ to each VALUES row and to simple SELECT items, including AS aliases.
 Positions after a star expansion remain unknown. Arithmetic and function
 arguments do not inherit the destination type. Explicit casts, binding
 overrides, Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.297 (f7baaba) passed on 2026-12-18.
+All 24 cases passed directly and through the Windows Driver Manager in
+Auto and Legacy. Repeated VALUES and SELECT inserts stored 83 and 94.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Parenthesized row members — alpha.298
+
+ParameterMetadata=Auto recognizes parentheses and COLLATE on individual
+columns and markers in row comparisons, row IN lists, BETWEEN bounds and
+multi-column UPDATE assignments. Members map by position in either
+comparison direction. An expression such as abs(?) prevents the entire
+row comparison or list from supplying column types. Explicit casts still
+apply independently. Legacy mode and execution are unchanged.

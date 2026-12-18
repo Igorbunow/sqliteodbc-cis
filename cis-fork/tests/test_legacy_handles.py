@@ -4183,6 +4183,63 @@ def exercise(lib, driver, version, log):
                                 check(number, fallback if legacy else item)
                             sql(db, 'DELETE FROM copies WHERE id IN (401,402)')
                         log('PASS insert wrapper execution', route, 'VALUES SELECT 83 94')
+                        row_wrappers = [
+                            ('SELECT * FROM prices WHERE (qty,id)=((?),((?)))', (integer, label)),
+                            ('SELECT * FROM prices WHERE ((qty),((cost)))=(?,?)', (integer, price)),
+                            ('SELECT * FROM prices p WHERE ((?),?,(?))<=((p.qty),p.id,(p.cost))', (integer, label, price)),
+                            ('SELECT * FROM prices WHERE ((id COLLATE NOCASE),cost) IS ((?),(?))', (label, price)),
+                            ('SELECT * FROM prices WHERE (id,qty) IS NOT DISTINCT FROM ((? COLLATE BINARY),?)',
+                             (label, integer)),
+                            ('SELECT * FROM prices WHERE NOT (((?),?)<>((cost),id))', (price, label)),
+                            ('SELECT * FROM prices WHERE ((qty),id) BETWEEN ((?),?) AND (?,(?))', (integer, label) * 2),
+                            ('SELECT * FROM prices WHERE (cost,(qty)) NOT BETWEEN (?,(?)) AND (((?)),?)',
+                             (price, integer) * 2),
+                            ('SELECT * FROM prices WHERE ((id),cost) IN (VALUES ((?),?), (?,((?))))', (label, price) * 2),
+                            ('SELECT * FROM prices WHERE (qty,(cost)) NOT IN (((?),?), (?,(?)))', (integer, price) * 2),
+                            ('SELECT * FROM price_view WHERE ((qty),cost) IN (VALUES ((?),(?)))', (vi, vp)),
+                            ('SELECT * FROM [other db].[p q] WHERE (([item name]),id)>=((?),(?))', (label, integer)),
+                            ('SELECT * FROM prices p JOIN copies c ON ((p.id),c.id)=((?),?) WHERE (c.total)=(?)',
+                             (label, integer, price)),
+                            ('DELETE FROM copies WHERE (id,(code)) IN (VALUES ((?),?), (?,(?)))', (integer, label) * 2),
+                            ('UPDATE copies SET (code,total)=((?),((?))) WHERE ((id),total)=(?,(?))',
+                             (label, price, integer, price)),
+                            ('SELECT * FROM prices WHERE ((qty)+1,id)=((?),?) AND cost=?', (fallback, fallback, price)),
+                            ('SELECT * FROM prices WHERE (id,qty)=((?),abs(?))', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE ((?),?)=((id),cost+1)', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE (id,qty) IN (VALUES ((?),?), (?,(?)+1))', (fallback,) * 4),
+                            ('SELECT * FROM prices WHERE (id,qty) BETWEEN ((?),?) AND (upper(?),(?))', (fallback,) * 4),
+                            ('SELECT * FROM prices WHERE (id,qty)=((?),CAST(? AS INTEGER))', (fallback, vi)),
+                            ('SELECT * FROM prices WHERE ((qty),cost) IN (VALUES ' + ','.join(['((?),?)'] * 50) + ')',
+                             (integer, price) * 50)]
+                        for idx, (query, types) in enumerate(row_wrappers):
+                            log('Row wrapper case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS row wrapper metadata', route, 'Legacy' if legacy else 'Auto', len(row_wrappers))
+                        query = 'UPDATE copies SET (id,total)=((?),((?))) WHERE ((id),total) IN (VALUES ((?),?))'
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price) * 2
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, count in [((403, 76, 301, 91), 1), ((404, 77, 301, 91), 0), ((301, 91, 403, 76), 1)]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            rc = fn('SQLExecute', P)(stmt)
+                            require(rc == (0 if count else 100), f'Row wrapper UPDATE rc={rc}')
+                            affected = L(-1)
+                            ok(fn('SQLRowCount', P, P), stmt, C.byref(affected))
+                            require(affected.value == count, f'Row wrapper count={affected.value}')
+                            ok(free_st, stmt, 0)
+                            key, amount = args[:2] if count else (403, 76)
+                            sql(db, f'SELECT total FROM copies WHERE id={key}', amount)
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS row wrapper execution', route, 'rows 1 0 1 totals 76 76 91 unchanged 62')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
