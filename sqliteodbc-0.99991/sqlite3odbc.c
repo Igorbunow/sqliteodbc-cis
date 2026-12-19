@@ -10564,10 +10564,9 @@ param_value_tail(ParamToken *t, int start, int i, int end)
 /* Match a whole value without recursing into arbitrary SQL. CAST offsets
  * are relative to the outer function when its result is the peer. */
 static int
-param_value_result(ParamToken *t, int start, int end, int extrema)
+param_value_result(ParamToken *t, int start, int i, int end)
 {
-    int i = start+2, wraps = 0, result;
-    if (extrema && (PW(i,"distinct") || PW(i,"all"))) ++i;
+    int wraps = 0, result;
     while (i < end && PW(i,"(")) { ++wraps; ++i; }
     if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
     if (PW(i+1,"(")) {
@@ -10599,6 +10598,35 @@ param_value_result(ParamToken *t, int start, int end, int extrema)
     return !wraps && param_value_tail(t, start, i, end) ? result : 0;
 }
 
+/* NULLIF and planner hints preserve the first value when non-NULL.
+ * For IFNULL and COALESCE require exactly one candidate other than
+ * literal NULL. Only commas at the argument level separate candidates. */
+static int
+param_nullable_result(ParamToken *t, int start, int end)
+{
+    int choice = PW(start,"ifnull") || PW(start,"coalesce");
+    int i, first = start+2, depth = 0, result = 0;
+    for (i = first; i <= end; ++i) {
+        int a, b;
+        if (i < end) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) --depth;
+            if (depth || !PW(i,",")) continue;
+        }
+        if (!choice) return param_value_result(t, start, first, i);
+        a = first;
+        b = i;
+        while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
+        if (b-a != 1 || !PW(a,"null")) {
+            if (result) return 0;
+            result = param_value_result(t, start, first, i);
+            if (!result) return 0;
+        }
+        first = i+1;
+    }
+    return result;
+}
+
 
 /* Infer fixed results and direct column values. Leave argument,
  * filter and frame markers for their own inference. */
@@ -10611,6 +10639,15 @@ param_function_operand(ParamToken *t, int start, int n)
                     PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
     int scalar = 0, result, i;
+    if (PW(start,"nullif") || PW(start,"ifnull") || PW(start,"coalesce") ||
+        PW(start,"likely") || PW(start,"unlikely") || PW(start,"likelihood")) {
+        i = param_after_list(t, start+1, n);
+        if (!i) return 0;
+        result = param_nullable_result(t, start, i-1);
+        if (!result) return 0;
+        t[start].result_type = result;
+        return i;
+    }
     if (extrema || PW(start,"first_value") || PW(start,"last_value") ||
         PW(start,"nth_value") || PW(start,"lag") || PW(start,"lead"))
         result = PARAM_COLUMN_RESULT;
@@ -10631,7 +10668,9 @@ param_function_operand(ParamToken *t, int start, int n)
         return i;
     }
     if (result == PARAM_COLUMN_RESULT) {
-        result = param_value_result(t, start, i-1, extrema);
+        int first = start+2;
+        if (extrema && (PW(first,"distinct") || PW(first,"all"))) ++first;
+        result = param_value_result(t, start, first, i-1);
         if (!result) return 0;
     } else if (!aggregate && !bucket && i != start+3) return 0;
     if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {

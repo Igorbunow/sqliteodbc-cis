@@ -1721,3 +1721,20 @@ DECIMAL with precision 10, scale 2 and unknown nullability. Argument and
 offset markers retain independent metadata. Arithmetic outside the typed
 argument and other defaults retain the fallback. Legacy and explicit
 bindings are unchanged.
+
+Windows x64 acceptance for alpha.317 (af88760) passed on 2026-12-19.
+All 28 nested function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Rows 301 and 302 matched expectations
+and no comparisons matched after changing the parameters. The installed
+DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### NULL handling and planner hints in comparisons — alpha.318
+
+ParameterMetadata=Auto follows the first argument of NULLIF, LIKELY,
+UNLIKELY and LIKELIHOOD when comparing the result with a marker. IFNULL
+and COALESCE require exactly one argument other than literal NULL.
+Supported values include direct columns, complete CAST expressions and
+recognized fixed-type scalar functions. In NULLIF(qty, ?) > ? the first
+marker keeps the column metadata and the second inherits its type with
+unknown nullability. Multiple possible values and unsupported expressions
+retain the fallback. Legacy mode and explicit bindings are unchanged.

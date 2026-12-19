@@ -5503,6 +5503,73 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(types, 1):
                             check(number, fallback if legacy else item)
                         log('PASS nested function execution', route, '301 302 then no matches')
+                        nullable_functions = [
+                            ('SELECT nullif(qty,?)>? FROM prices', (integer, vi)),
+                            ('SELECT ?<=nullif(p.cost,0) FROM prices p', (vp,)),
+                            ('SELECT nullif(id,?) BETWEEN ? AND ? FROM prices', (label, vl, vl)),
+                            ('SELECT nullif(CAST(qty AS DECIMAL(10,2)),?)=? FROM prices', (vp, vp)),
+                            ('SELECT nullif(length(code),?)=? FROM copies', (offset_type, offset_type)),
+                            ('SELECT nullif(total,coalesce(?,?))=? FROM copies', (fallback, fallback, vp)),
+                            ('SELECT nullif(?,qty)=? FROM prices', (integer, fallback)),
+                            ('SELECT nullif(code,?) AS n FROM copies WHERE n=?', (label, vl)),
+                            ('SELECT nullif(code,?) AS id FROM copies WHERE id=?', (label, integer)),
+                            ('SELECT ifnull(id,NULL)=? FROM copies', (vi,)),
+                            ('SELECT ?=ifnull(NULL,total) FROM copies', (vp,)),
+                            ('SELECT coalesce(NULL,code,(NULL)) IN (?,?) FROM copies', (vl, vl)),
+                            ('SELECT coalesce(NULL,((p.cost)),NULL,NULL)=? FROM prices p', (vp,)),
+                            ('SELECT coalesce(CAST(? AS INTEGER),NULL)=?', (vi, vi)),
+                            ('SELECT ifnull(NULL,zeroblob(?))=?', (offset_type, binary_type)),
+                            ('SELECT coalesce(NULL,round(total,?),NULL)=? FROM copies', (vi, double_type)),
+                            ('SELECT likely(qty)=?,unlikely(cost)=? FROM prices', (vi, vp)),
+                            ('SELECT likelihood(id,0.25)=? FROM prices', (vl,)),
+                            ('SELECT likely((code COLLATE NOCASE))=? FROM copies', (vl,)),
+                            ('SELECT unlikely(CAST(total AS INTEGER))=? FROM copies', (vi,)),
+                            ('SELECT likelihood(length(code),0.5)=? FROM copies', (offset_type,)),
+                            ('SELECT (nullif(id,0),ifnull(total,NULL))=(?,?) FROM copies', (vi, vp)),
+                            ('SELECT nullif(id,0)=? FROM prices UNION ALL SELECT likely(id)=? FROM copies', (vl, vi)),
+                            ('SELECT coalesce(NULL,NULL)=?,ifnull(NULL,?)=?', (fallback,) * 3),
+                            ('SELECT coalesce(id,total)=?,ifnull(code,0)=? FROM copies', (fallback, fallback)),
+                            ('SELECT coalesce(NULL,id,NULL+1)=?,ifnull((NULL)+1,total)=? FROM copies',
+                             (fallback, fallback)),
+                            ('SELECT likely(id+1)=?,nullif(total*2,0)=? FROM copies', (fallback, fallback)),
+                            ('SELECT coalesce(NULL,id,?)=?,ifnull(?,total)=? FROM copies', (fallback,) * 4),
+                            ('SELECT nullif(id,0)+1=?,?=unlikely(total)*2 FROM copies', (fallback, fallback)),
+                            ('SELECT CAST(nullif(total,0) AS INTEGER)=?,likely(id)=CAST(? AS DECIMAL(10,2)) '
+                             'FROM copies', (vi, vp))]
+                        for idx, (query, types) in enumerate(nullable_functions):
+                            log('Nullable function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nullable function metadata', route, 'Legacy' if legacy else 'Auto', len(nullable_functions))
+                        query = ('SELECT nullif(id,?) IS ?,ifnull(NULL,id)=?,coalesce(NULL,id,NULL)=?,'
+                                 'likely(id)=?,unlikely(id)=?,likelihood(id,0.25)=? '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        types = (integer,) + (vi,) * 6
+                        params = [I() for _ in types]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else types[number-1])
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for target in (301, 302):
+                            for param in params:
+                                param.value = target
+                            params[1].value = 603 - target
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                for number in range(1, 7):
+                                    want = int(key != target if number == 1 else key == target)
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Nullable function {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra nullable function row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(types, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nullable function execution', route, '301 then 302')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
