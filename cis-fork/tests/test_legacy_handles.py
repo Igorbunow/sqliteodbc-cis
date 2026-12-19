@@ -5708,6 +5708,76 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(types, 1):
                             check(number, fallback if legacy else item)
                         log('PASS case result execution', route, '301 then 302')
+                        nested_choices = [
+                            ('SELECT CASE WHEN qty>? THEN CASE WHEN id=? THEN cost END ELSE cost END>? FROM prices',
+                             (integer, label, vp)),
+                            ('SELECT ?=CASE id WHEN ? THEN code ELSE CASE id WHEN ? THEN code END END FROM copies',
+                             (vl, integer, integer)),
+                            ('SELECT CASE WHEN id>0 THEN ((CASE WHEN id>1 THEN total ELSE total END)) END=? FROM copies',
+                             (vp,)),
+                            ('SELECT CASE WHEN id>0 THEN iif(id=?,code,NULL) ELSE code END=? FROM copies', (integer, vl)),
+                            ('SELECT CASE WHEN id>0 THEN coalesce(total,CAST(? AS DECIMAL(10,2))) END=? FROM copies',
+                             (vp, vp)),
+                            ('SELECT CASE WHEN id>0 THEN ifnull(code,NULL) ELSE if(id>1,code) END=? FROM copies', (vl,)),
+                            ('SELECT iif(id>?,CASE WHEN id=? THEN total END,total)=? FROM copies', (integer, integer, vp)),
+                            ('SELECT if(id>0,ifnull(code,NULL),iif(id<0,NULL,code))=? FROM copies', (vl,)),
+                            ('SELECT coalesce(CASE WHEN id>0 THEN id END,id)=? FROM copies', (vi,)),
+                            ('SELECT ifnull(CASE WHEN id>0 THEN code END,CAST(? AS VARCHAR(40)))=? FROM copies', (vl, vl)),
+                            ('SELECT coalesce(NULL,ifnull(NULL,iif(id>?,total,NULL)))=? FROM copies', (integer, vp)),
+                            ('SELECT CASE WHEN id>0 THEN CASE WHEN id>1 THEN NULL ELSE NULL END ELSE id END=? FROM copies',
+                             (vi,)),
+                            ('SELECT coalesce(iif(id>0,NULL,NULL),code)=? FROM copies', (vl,)),
+                            ('SELECT CASE WHEN id>0 THEN CASE WHEN id>1 THEN length(code) END ELSE instr(code,?) END=? '
+                             'FROM copies', (fallback, offset_type)),
+                            ('SELECT ifnull(iif(id>0,unhex(code),NULL),zeroblob(?))=? FROM copies', (offset_type, binary_type)),
+                            ('SELECT iif(id>0,coalesce(round(total,?),julianday(?)),NULL)=? FROM copies',
+                             (vi, fallback, double_type)),
+                            ('SELECT CASE WHEN p.qty>0 THEN ifnull(p.id,c.code) ELSE c.code END=? '
+                             'FROM prices p JOIN copies c ON p.id=c.code', (vl,)),
+                            ('SELECT CASE WHEN id>0 THEN ifnull(code,NULL) END AS n FROM copies ORDER BY n=?', (vl,)),
+                            ('SELECT ifnull(CASE WHEN id>0 THEN total END,total) BETWEEN ? AND ? FROM copies', (vp, vp)),
+                            ('SELECT coalesce(id,CASE WHEN id>0 THEN code ELSE id END)=? FROM copies', (fallback,)),
+                            ('SELECT CASE WHEN id>0 THEN id ELSE ifnull(id,?) END=? FROM copies', (fallback, fallback)),
+                            ('SELECT ifnull(total,iif(id>0,total,CAST(0 AS DECIMAL(10,3))))=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(code,ifnull(code,CAST(NULL AS VARCHAR(41))))=? FROM copies', (fallback,)),
+                            ('SELECT iif(id>0,id,CASE WHEN id>1 THEN id END+1)=? FROM copies', (fallback,)),
+                            ('SELECT CASE WHEN id>0 THEN ifnull(id,id)*2 ELSE id END=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(iif(id>0,NULL,NULL),NULL)=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(id,ifnull(id,NULL),iif(id>0,code,NULL))=? FROM copies', (fallback,)),
+                            ('SELECT ' + 'ifnull(NULL,' * 32 + 'total' + ')' * 32 + '=? FROM copies', (vp,))]
+                        for idx, (query, types) in enumerate(nested_choices):
+                            log('Nested choice case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nested choice metadata', route, 'Legacy' if legacy else 'Auto', len(nested_choices))
+                        query = ('SELECT CASE WHEN id=? THEN CASE id WHEN ? THEN id END END IS ?,'
+                                 'coalesce(CASE WHEN id=? THEN id END,CAST(0 AS INTEGER))=?,'
+                                 'iif(id=?,ifnull(NULL,id),NULL) IS ? '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        types = (integer, integer, vi, integer, vi, integer, vi)
+                        params = [I() for _ in types]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else types[number-1])
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for target in (301, 302):
+                            for param in params:
+                                param.value = target
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                for number in range(1, 4):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == int(key == target),
+                                            f'Nested choice {number} got {actual.value} for {key} and {target}')
+                            require(fetch(stmt) == 100, 'Extra nested choice row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(types, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nested choice execution', route, '301 then 302')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

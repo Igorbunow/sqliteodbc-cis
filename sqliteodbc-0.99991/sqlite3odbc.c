@@ -11313,57 +11313,75 @@ static void
 param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
                   int count, CISREC *record)
 {
-    int is_case = PW(pos,"case"), conditional, end, i, first, depth = 0, arg = 0;
+    int pending[PARAM_TOKEN_LIMIT], pending_count = 0;
     CISREC common = {0};
     if (t[pos].result_type != PARAM_CHOICE_RESULT) {
         param_single_peer(s, t, pos, n, sources, count, t[pos].result_type, record);
         return;
     }
-    end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
-    if (end <= pos+2 || end >= n) return;
-    conditional = PW(pos,"if") || PW(pos,"iif");
-    first = is_case ? 0 : pos+2;
-    for (i = is_case ? pos+1 : first; i <= end; ++i) {
-        int a, b, result;
-        CISREC candidate = {0};
-        if (is_case) {
-            /* Only THEN and ELSE introduce values. Skip nested CASE
-             * boundaries but keep the full expression for validation. */
-            if (PW(i,"case")) {
-                if (t[i].case_end <= i || t[i].case_end >= end) return;
-                i = t[i].case_end;
+    /* Visit complete nested choices iteratively. All leaves share one
+     * candidate, so a NULL-only subtree is neutral and any mismatch
+     * rejects the entire expression. Each child starts at a later token. */
+    pending[pending_count++] = pos;
+    while (pending_count) {
+        int is_case, conditional, end, i, first, depth = 0, arg = 0;
+        pos = pending[--pending_count];
+        is_case = PW(pos,"case");
+        end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
+        if (end <= pos+2 || end >= n) return;
+        conditional = PW(pos,"if") || PW(pos,"iif");
+        first = is_case ? 0 : pos+2;
+        for (i = is_case ? pos+1 : first; i <= end; ++i) {
+            int a, b, result;
+            CISREC candidate = {0};
+            if (is_case) {
+                /* Only THEN and ELSE introduce values. Skip nested CASE
+                 * boundaries but keep the full expression for validation. */
+                if (PW(i,"case")) {
+                    if (t[i].case_end <= i || t[i].case_end >= end) return;
+                    i = t[i].case_end;
+                    continue;
+                }
+                if (PW(i,"then")) { first = i+1; continue; }
+                if (i < end && !PW(i,"when") && !PW(i,"else")) continue;
+                a = first;
+                b = i;
+                first = PW(i,"else") ? i+1 : 0;
+                if (!a) continue;
+            } else {
+                if (i < end) {
+                    if (PW(i,"(")) ++depth;
+                    else if (PW(i,")")) --depth;
+                    if (depth || !PW(i,",")) continue;
+                }
+                a = first;
+                b = i;
+                first = i+1;
+                ++arg;
+                if (conditional && (arg & 1) && i < end) continue;
+            }
+            while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
+            if (b-a == 1 && PW(a,"null")) continue;
+            if (a < b && (PW(a,"case") || (PW(a+1,"(") &&
+                (PW(a,"if") || PW(a,"iif") || PW(a,"ifnull") || PW(a,"coalesce"))))) {
+                int child;
+                if (param_operand(t, a, b, 0, &child) != b || child != a ||
+                    t[child].result_type != PARAM_CHOICE_RESULT ||
+                    pending_count >= PARAM_TOKEN_LIMIT) return;
+                pending[pending_count++] = child;
                 continue;
             }
-            if (PW(i,"then")) { first = i+1; continue; }
-            if (i < end && !PW(i,"when") && !PW(i,"else")) continue;
-            a = first;
-            b = i;
-            first = PW(i,"else") ? i+1 : 0;
-            if (!a) continue;
-        } else {
-            if (i < end) {
-                if (PW(i,"(")) ++depth;
-                else if (PW(i,")")) --depth;
-                if (depth || !PW(i,",")) continue;
-            }
-            a = first;
-            b = i;
-            first = i+1;
-            ++arg;
-            if (conditional && (arg & 1) && i < end) continue;
+            result = param_value_result(t, pos, a, b);
+            if (!result) return;
+            param_single_peer(s, t, pos, n, sources, count, result, &candidate);
+            if (!candidate.type) return;
+            if (common.type && (candidate.type != common.type ||
+                                candidate.size != common.size ||
+                                candidate.prec != common.prec ||
+                                candidate.scale != common.scale ||
+                                candidate.leading != common.leading)) return;
+            common = candidate;
         }
-        while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
-        if (b-a == 1 && PW(a,"null")) continue;
-        result = param_value_result(t, pos, a, b);
-        if (!result) return;
-        param_single_peer(s, t, pos, n, sources, count, result, &candidate);
-        if (!candidate.type) return;
-        if (common.type && (candidate.type != common.type ||
-                            candidate.size != common.size ||
-                            candidate.prec != common.prec ||
-                            candidate.scale != common.scale ||
-                            candidate.leading != common.leading)) return;
-        common = candidate;
     }
     if (common.type) *record = common;
 }

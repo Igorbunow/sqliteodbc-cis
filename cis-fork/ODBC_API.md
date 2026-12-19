@@ -1773,3 +1773,20 @@ qty metadata and the comparison marker inherits cost metadata with unknown
 nullability. Nested conditions are independent. Nested CASE results,
 unresolved expressions and incompatible branches retain the fallback.
 Explicit bindings and Legacy mode are unchanged.
+
+Both Windows x64 acceptance runs for alpha.320 (5b8714a) passed on
+2026-12-19. All 28 CASE result scenarios passed directly and through the
+Windows Driver Manager in Auto and Legacy. Both executions matched
+expectations for 301 and 302. Both installed DLL hashes matched the
+manifest. DSN and ATTRIBUTES tests passed.
+
+### Nested conditional results — alpha.321
+
+ParameterMetadata=Auto follows complete CASE, IF, IIF, IFNULL and COALESCE
+expressions nested in the result branches of these same constructs. An
+iterative scan checks all possible values within the existing token limit.
+A branch containing only literal NULL results is neutral. At least one
+typed result is required. An unresolved value or any mismatch in ODBC type,
+size, precision or scale retains the fallback for the whole comparison.
+Conditions keep their own parameter metadata. Legacy mode and explicit
+bindings are unchanged.
