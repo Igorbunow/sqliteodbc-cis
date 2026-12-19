@@ -3351,8 +3351,8 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM copies WHERE EXISTS (SELECT 1 WHERE ?=code)', (label,)),
                             ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE id=?)', (label,)),
                             ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM local_ids WHERE id=?)', (fallback,)),
-                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty AS total FROM prices WHERE total=?)', (fallback,)),
-                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty total FROM prices WHERE total=?)', (fallback,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty AS total FROM prices WHERE total=?)', (integer,)),
+                            ('SELECT * FROM copies WHERE EXISTS (SELECT qty total FROM prices WHERE total=?)', (integer,)),
                             ('SELECT * FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE EXISTS '
                              '(SELECT 1 FROM pair WHERE id=? AND total=? AND b=?))', (label, price, (4, 10, 0, 1))),
                             (joined + 'WHERE EXISTS (SELECT 1 FROM pair WHERE qty=? AND price=?)', (integer, price)),
@@ -4864,7 +4864,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT id FROM copies ORDER BY (SELECT qty FROM prices WHERE cost=?),id=?', (price, integer)),
                             ('SELECT id FROM copies ORDER BY CASE WHEN total=? THEN ? END,id=?', (price, fallback, integer)),
                             ('SELECT id FROM prices ORDER BY qty+1=?,? DESC,cost>?+1', (fallback,) * 3),
-                            ('SELECT id AS flag FROM copies ORDER BY flag=?', (fallback,)),
+                            ('SELECT id AS flag FROM copies ORDER BY flag=?', (integer,)),
                             ('SELECT row_number() OVER (ORDER BY id=? DESC,total>?) FROM copies', (integer, price)),
                             ('SELECT count(*) OVER (PARTITION BY qty>? ORDER BY id=? ROWS ? PRECEDING) FROM prices',
                              (integer, label, page)),
@@ -4925,6 +4925,71 @@ def exercise(lib, driver, version, log):
                         ok(free_st, stmt, 3)
                         check(1, fallback if legacy else price)
                         log('PASS grouping execution', route, 'two groups of 1 then one group of 2')
+                        alias_cases = [
+                            ('SELECT qty AS units FROM prices WHERE units=?', (integer,)),
+                            ('SELECT cost amount FROM prices WHERE ?<amount', (price,)),
+                            ('SELECT p.id AS [part name] FROM prices p WHERE [part name] LIKE ?', (label,)),
+                            ('SELECT ((qty)) AS n FROM prices WHERE N BETWEEN ? AND ?', (integer, integer)),
+                            ('SELECT id COLLATE NOCASE AS part FROM prices WHERE part IN (?,?)', (label, label)),
+                            ('SELECT DISTINCT id AS part FROM prices ORDER BY part=? DESC', (label,)),
+                            ('SELECT qty AS n,count(*) FROM prices GROUP BY n HAVING n>? ORDER BY n=?', (integer, integer)),
+                            ('SELECT qty AS n,cost AS v FROM prices WHERE (n,v)=(?,?)', (integer, price)),
+                            ('SELECT id AS qty FROM prices WHERE qty=?', (integer,)),
+                            ('SELECT total AS id FROM copies ORDER BY id=?', (integer,)),
+                            ('SELECT qty+1 AS units FROM prices WHERE units=?', (fallback,)),
+                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (fallback,)),
+                            ('SELECT qty AS n,cost AS n FROM prices WHERE n=?', (fallback,)),
+                            ('SELECT qty+1 AS n,cost AS n FROM prices WHERE n=?', (fallback,)),
+                            ('SELECT p.id AS part,c.id AS num FROM prices p JOIN copies c ON p.qty=c.id '
+                             'WHERE part=? AND num=?', (label, integer)),
+                            ('SELECT p.cost AS code FROM prices p JOIN copies c ON p.qty=c.id WHERE code=?', (label,)),
+                            ('SELECT qty AS n FROM price_view WHERE n=?', (vi,)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT qty AS n FROM x WHERE n=?', (vi,)),
+                            ('SELECT id AS num FROM (SELECT id FROM copies) d WHERE num=?', (vi,)),
+                            ('SELECT [item name] AS part FROM [other db].[p q] WHERE part=?', (label,)),
+                            ('SELECT id AS k FROM prices WHERE k=? UNION ALL SELECT id AS k FROM copies WHERE k=?',
+                             (label, integer)),
+                            ('SELECT qty AS n FROM prices WHERE n=? AND cost=? LIMIT ?', (integer, price, page)),
+                            ('INSERT INTO copies SELECT qty AS n,id,cost FROM prices WHERE n=? RETURNING id=?',
+                             (integer, integer)),
+                            ('SELECT id AS k FROM copies WHERE k+1=? OR k=?', (fallback, integer))]
+                        for idx, (query, types) in enumerate(alias_cases):
+                            log('Alias case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS alias metadata', route, 'Legacy' if legacy else 'Auto', len(alias_cases))
+                        query = ('SELECT id AS num,total AS amount FROM copies WHERE amount>=? '
+                                 'AND num IN (301,302) ORDER BY num=? DESC')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, rows in [((60, 302), [(302, 62), (301, 91)]), ((70, 301), [(301, 91)]), ((92, 301), [])]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in rows:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(row, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Alias column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra alias row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS alias execution', route, '302 301 then 301 then empty')
+                        sql(db, 'SELECT count(*) FROM copies WHERE id IN (301,302) AND EXISTS '
+                                '(SELECT qty AS total FROM prices WHERE total=19)', 2)
+                        sql(db, 'SELECT count(*) FROM copies WHERE id IN (301,302) AND EXISTS '
+                                '(SELECT qty total FROM prices WHERE total=91)', 0)
+                        sql(db, 'SELECT total AS id FROM copies WHERE id IN (301,302) ORDER BY id=302 DESC LIMIT 1', 62)
+                        sql(db, 'SELECT total AS id FROM copies WHERE id=301', 91)
+                        log('PASS alias precedence', route, '2 0 62 91')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

@@ -10216,6 +10216,7 @@ typedef struct {
     int values_body;
     ParamOuter *outer;
     int quoted;
+    int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
     int source; /* One-based unique source, -1 for multiple matches. */
@@ -10927,6 +10928,41 @@ param_result_item(ParamToken *t, int first, int end)
     if (first < end) param_condition(t, first, end);
 }
 
+/* Preserve direct aliases for later clauses in this SELECT arm.
+ * A possible computed alias also blocks duplicate-name inference. */
+static void
+param_result_alias(ParamToken *t, int first, int end)
+{
+    int column, stop;
+    if (end < first+2 || !param_row_name(t+end-1) || PW(end-2,".")) return;
+    stop = end-1;
+    if (PW(stop-1,"as")) --stop;
+    t[end-1].alias_column = -1;
+    if (param_operand(t, first, stop, 0, &column) == stop &&
+        !PW(column,"?") && t[column].text[0])
+        t[end-1].alias_column = column;
+}
+
+/* SQLite resolves unqualified operands against source columns first.
+ * Follow a unique output alias only after confirming its absence from
+ * every source. Leave the normal lookup intact on inspection failure. */
+static int
+param_alias_source(STMT *s, ParamToken *t, int first, int from, int pos,
+                   ParamSource *sources, int count)
+{
+    int i, found = 0;
+    CISREC scratch = {0};
+    for (i = first; i < from; ++i) {
+        if (!t[i].alias_column || strcasecmp(t[i].text, t[pos].text)) continue;
+        if (found || t[i].alias_column < 0) return pos;
+        found = t[i].alias_column;
+    }
+    if (!found) return pos;
+    for (i = 0; i < count; ++i)
+        if (param_source_decl(s, sources+i, t[pos].text, &scratch) != 0) return pos;
+    return found;
+}
+
 /* Comparisons read source columns. Only a standalone marker in INSERT
  * SELECT inherits its destination type. After a star expansion those
  * positions are unknown. Return the FROM index or n without a source. */
@@ -10945,6 +10981,7 @@ param_projection(ParamToken *t, int i, int n, int insert)
             !PW(i,"limit") && !(PW(i,"on") && PW(i+1,"conflict")) &&
             !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
         param_result_item(t, first, i);
+        param_result_alias(t, first, i);
         if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
         if (pos) {
             int marker = param_insert_marker(t, first, i, 1);
@@ -11027,7 +11064,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     DBC *d = s->dbc;
     int ok = 0;
     ParamSource sources[64] = {0}, destination = {0};
-    int select_at = 0, update_from = 0, value_marker = 0;
+    int select_at = 0, update_from = 0, value_marker = 0, from_at = n;
     int source_count = 0, pending[PARAM_MARKER_LIMIT] = {0}, unqualified = 0;
     const char *schema = NULL, *table = NULL, *alias = NULL;
     int where = 0, assignments = 0, assignment_eq = 0, filter_depth = 0;
@@ -11049,7 +11086,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
          * markers untyped while allowing explicit CAST metadata. */
         i = n;
     } else if (PW(0,"select")) {
-        i = param_projection(t, 1, n, 0) + 1;
+        from_at = param_projection(t, 1, n, 0);
+        i = from_at + 1;
     } else goto done;
     if (i < n && PW(0,"select")) {
         source_count = param_sources(t, i, n, sources, array_size(sources));
@@ -11140,7 +11178,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         memset(&sources[0], 0, sizeof(sources[0]));
         source_count = 0;
         table = alias = NULL;
-        i = param_projection(t, select_at+1, n, 1);
+        from_at = i = param_projection(t, select_at+1, n, 1);
         if (i < n) {
             source_count = param_sources(t, i+1, n, sources, array_size(sources));
             if (!source_count) goto done;
@@ -11267,7 +11305,10 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             else if (pos < target_count) records[j] = targets[pos];
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
-            const char *owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
+            const char *owner;
+            if (read_select && pos > from_at && !PW(pos-1,"."))
+                pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
+            owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
             if (update_from && assignments && !owner && pos < assignment_eq) {
                 param_source_decl(s, sources, t[pos].text, records + j++);
                 continue;

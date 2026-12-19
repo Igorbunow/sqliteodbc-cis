@@ -1567,3 +1567,18 @@ ordering can include multiple terms, ASC or DESC and NULLS FIRST or LAST.
 Window frame offsets and LIMIT retain their independent types. A standalone
 sort marker, an unresolved result alias or a computed operand such as id+1
 retains the fallback. Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.308 (45930e4) passed on 2026-12-19.
+All 24 ordering cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. The order changed from 301,302 to 302,301.
+Both grouping and partitioning changed from two singletons to one pair.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Direct SELECT aliases in comparisons — alpha.309
+
+ParameterMetadata=Auto follows a unique explicit or implicit alias of
+a direct column in subsequent comparisons within the same SELECT arm.
+Local source columns take precedence. A local alias can shadow an outer
+column. Computed or duplicate aliases, names written as single-quoted
+strings and uncertain source metadata retain the fallback. Legacy mode
+and SQL execution are unchanged.
