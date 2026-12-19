@@ -15,7 +15,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def exercise(lib, driver, version, log):
+def exercise(lib, driver, version, log, masks_only=False):
     def fn(name, *types):
         f = getattr(lib, name)
         f.argtypes, f.restype = types, S
@@ -75,6 +75,141 @@ def exercise(lib, driver, version, log):
                     'Header byte count or guard')
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
+
+    def function_masks(db, step, prepared):
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        errors = []
+
+        def mask(key, expected):
+            bits, size = (C.c_uint32 * 2)(0, 123456), S()
+            ok(info, db, key, bits, 4, C.byref(size))
+            require(size.value == 4 and bits[1] == 123456, f'Info {key} buffer')
+            if bits[0] != expected:
+                errors.append(f'Info {key}: {bits[0]:#x} expected {expected:#x}')
+
+        def check(expression, predicate):
+            try:
+                sql(db, 'SELECT CASE WHEN (' + expression + ') ' + predicate +
+                    ' THEN 1 ELSE 0 END', 1, prepared=prepared)
+            except AssertionError as exc:
+                errors.append(f'{expression} {predicate}: {exc}')
+
+        # ODBC sqlext.h bit order, starting at the least significant bit.
+        groups = {
+            48: [("CONVERT('42',SQL_INTEGER)", '=42')],
+            49: [('ABS(-3)', '=3'), ('ACOS(1)', '=0'), ('ASIN(0)', '=0'),
+                 ('ATAN(0)', '=0'), ('ATAN2(0,1)', 'BETWEEN 1.57079 AND 1.57080'),
+                 ('CEILING(1.1)', '=2'), ('COS(0)', '=1'),
+                 ('COT(0.7853981633974483)', 'BETWEEN 0.99999 AND 1.00001'),
+                 ('EXP(0)', '=1'), ('FLOOR(-1.2)', '=-2'),
+                 ('LOG(2.718281828459045)', 'BETWEEN 0.99999 AND 1.00001'),
+                 ('MOD(-17,5)', '=-2'), ('SIGN(-2)', '=-1'), ('SIN(0)', '=0'),
+                 ('SQRT(9)', '=3'), ('TAN(0)', '=0'), ('PI()', 'BETWEEN 3.14159 AND 3.14160'),
+                 ('RAND()', 'BETWEEN 0 AND 1'), ('DEGREES(0)', '=0'), ('LOG10(100)', '=2'),
+                 ('POWER(2,3)', '=8'), ('RADIANS(180)', 'BETWEEN 3.14159 AND 3.14160'),
+                 ('ROUND(1.26,1)', '=1.3'), ('TRUNCATE(-1.29,1)', '=-1.2')],
+            50: [("CONCAT('a','b')", "='ab'"), ("INSERT('abc',2,1,'X')", "='aXc'"),
+                 ("LEFT('abc',2)", "='ab'"), ("LTRIM(' x')", "='x'"),
+                 ("LENGTH('abc ')", '=3'), ("LOCATE('b','abc')", '=2'),
+                 ("LCASE('A')", "='a'"), ("REPEAT('ab',2)", "='abab'"),
+                 ("REPLACE('abc','b','X')", "='aXc'"), ("RIGHT('abc',2)", "='bc'"),
+                 ("RTRIM('x ')", "='x'"), ("SUBSTRING('abc',2,1)", "='b'"),
+                 ("UCASE('a')", "='A'"), ("ASCII('A')", '=65'), ('CHAR(65)', "='A'"),
+                 ("DIFFERENCE('Robert','Rupert')", '=4'), ("LOCATE('a','aba',2)", '=3'),
+                 ("SOUNDEX('Robert')", "='R163'"), ('SPACE(2)', "='  '"),
+                 ("BIT_LENGTH('Ж')", '=16'), ("CHAR_LENGTH('Ж')", '=1'),
+                 ("CHARACTER_LENGTH('Ж')", '=1'), ("OCTET_LENGTH('Ж')", '=2'),
+                 ("POSITION('b' IN 'abc')", '=2')],
+            51: [('USER()', "=''"), ('DATABASE()', "=':memory:'"), ('IFNULL(NULL,7)', '=7')],
+            52: [('NOW()', "LIKE '____-__-__ __:__:__%'"), ('CURDATE()', "LIKE '____-__-__'"),
+                 ("DAYOFMONTH('2024-02-29')", '=29'), ("DAYOFWEEK('2024-02-29')", '=5'),
+                 ("DAYOFYEAR('2024-02-29')", '=60'), ("MONTH('2024-02-29')", '=2'),
+                 ("QUARTER('2024-10-01')", '=4'), ("WEEK('2021-01-01')", '=53'),
+                 ("YEAR('2024-02-29')", '=2024'), ('CURTIME()', "LIKE '__:__:__'"),
+                 ("HOUR('12:34:56')", '=12'), ("MINUTE('12:34:56')", '=34'),
+                 ("SECOND('12:34:56')", '=56'),
+                 ("TIMESTAMPADD(SQL_TSI_DAY,1,'2024-02-28')", "LIKE '2024-02-29%'"),
+                 ("TIMESTAMPDIFF(SQL_TSI_DAY,'2024-02-28','2024-03-01')", '=2'),
+                 ("DAYNAME('2024-02-29')", "='Thursday'"), ("MONTHNAME('2024-02-29')", "='February'"),
+                 ('CURRENT_DATE()', "LIKE '____-__-__'"), ('CURRENT_TIME()', "LIKE '__:__:__%'"),
+                 ('CURRENT_TIMESTAMP()', "LIKE '____-__-__ __:__:__%'"),
+                 ("EXTRACT(DAY FROM '2024-02-29')", '=29')],
+        }
+        for key, cases in groups.items():
+            mask(key, (1 << len(cases)) - 1)
+            for call, predicate in cases:
+                check('{fn ' + call + '}', predicate)
+        mask(109, 511)
+        mask(110, 511)
+        for unit, end in zip('FRAC_SECOND SECOND MINUTE HOUR DAY WEEK MONTH QUARTER YEAR'.split(),
+                             ['2024-01-01 00:00:00.000000001', '2024-01-01 00:00:01',
+                              '2024-01-01 00:01:00', '2024-01-01 01:00:00', '2024-01-02 00:00:00',
+                              '2024-01-08 00:00:00', '2024-02-01 00:00:00', '2024-04-01 00:00:00',
+                              '2025-01-01 00:00:00']):
+            check("{fn TIMESTAMPADD(SQL_TSI_" + unit + ",1,'2024-01-01')}", "='" + end + "'")
+            check("{fn TIMESTAMPDIFF(SQL_TSI_" + unit + ",'2024-01-01','" + end + "')}", '=1')
+
+        # Each source is converted first so the test exercises nested escapes.
+        targets = ('CHAR NUMERIC DECIMAL INTEGER SMALLINT FLOAT REAL DOUBLE VARCHAR '
+                   'LONGVARCHAR BINARY VARBINARY BIT TINYINT BIGINT DATE TIME TIMESTAMP '
+                   'LONGVARBINARY INTERVAL_YEAR_MONTH INTERVAL_DAY_TIME WCHAR WLONGVARCHAR '
+                   'WVARCHAR GUID').split()
+        sources = ('BIGINT BINARY BIT CHAR DATE DECIMAL DOUBLE FLOAT INTEGER LONGVARCHAR '
+                   'NUMERIC REAL SMALLINT TIME TIMESTAMP TINYINT VARBINARY VARCHAR '
+                   'LONGVARBINARY WCHAR WLONGVARCHAR WVARCHAR GUID').split()
+        chars = set('CHAR VARCHAR LONGVARCHAR WCHAR WVARCHAR WLONGVARCHAR'.split())
+        blobs = set('BINARY VARBINARY LONGVARBINARY'.split())
+        dates = dict(DATE='2024-02-29', TIME='12:34:56', TIMESTAMP='2024-02-29 12:34:56')
+        numbers = set(sources) - chars - blobs - dates.keys() - {'GUID'}
+        guid = '12345678-1234-5678-9012-123456789012'
+        pairs = 0
+        for key, src in zip([*range(53, 72), 122, 125, 126, 173], sources):
+            if src in chars:
+                allowed = set(sources)
+            elif src in blobs:
+                allowed = blobs
+            elif src in dates:
+                allowed = chars | ({src, 'TIMESTAMP'} if src != 'TIMESTAMP' else dates.keys())
+            elif src == 'GUID':
+                allowed = chars | {'GUID'}
+            else:
+                allowed = chars | numbers
+            mask(key, sum(1 << targets.index(t) for t in allowed))
+            for dst in sorted(allowed):
+                pairs += 1
+                sample = dates.get(src, dates.get(dst, guid if 'GUID' in (src, dst) else '1'))
+                inner = "{fn CONVERT('" + sample + "',SQL_" + src + ')}'
+                expr = '{fn CONVERT(' + inner + ',SQL_' + dst + ')}'
+                if dst in numbers or (src in numbers and dst in chars):
+                    check('CAST(' + expr + ' AS REAL)', '=1')
+                elif dst in blobs:
+                    check('hex(' + expr + ')', "='31'")
+                elif src == 'TIME' and dst == 'TIMESTAMP':
+                    check(expr, "LIKE '____-__-__ 12:34:56'")
+                else:
+                    want = dates.get(dst, sample)
+                    if src == 'DATE' and dst == 'TIMESTAMP':
+                        want = sample + ' 00:00:00'
+                    check(expr, "='" + want + "'")
+        for error in errors:
+            log('Mask mismatch', route, error)
+        require(not errors, f'{len(errors)} SQLGetInfo mismatches')
+        log('PASS function masks', route, f"StepAPI={step}",
+            "SQLPrepare" if prepared else "SQLExecDirect", sum(map(len, groups.values())),
+            'scalar, 18 interval,', pairs, 'conversion cases')
+
+    def run_masks(step):
+        peer = P()
+        ok(alloc_db, env, C.byref(peer))
+        try:
+            ok(connect, peer, None, wide(driver + f'Database=:memory:;StepAPI={step};'), -3, None, 0, None, 0)
+            try:
+                for prepared in (False, True):
+                    function_masks(peer, step, prepared)
+            finally:
+                ok(disconnect, peer)
+        finally:
+            ok(free_db, peer)
 
     def writable_ipd(first, second):
         get = fn('SQLGetStmtAttrW', P, I, P, I, P)
@@ -8776,11 +8911,15 @@ def exercise(lib, driver, version, log):
                 ok(free_env, other)
             log('PASS CP_MATCH', version)
 
-        def sql(db, text, expected=None, read=False):
+        def sql(db, text, expected=None, read=False, prepared=False):
             st = P()
             ok(alloc_st, db, C.byref(st))
             try:
-                ok(execute, st, wide(text), -3)
+                if prepared:
+                    ok(fn("SQLPrepareW", P, P, I), st, wide(text), -3)
+                    ok(fn("SQLExecute", P), st)
+                else:
+                    ok(execute, st, wide(text), -3)
                 if read or expected is not None:
                     ok(fetch, st)
                     out, size = I(), L()
@@ -8790,6 +8929,11 @@ def exercise(lib, driver, version, log):
                     require(out.value == expected and size.value == 4, f'{text} got {out.value}')
             finally:
                 ok(free_st, st, 1)
+
+        if masks_only:
+            run_masks(0)
+            run_masks(1)
+            return
 
         if version == 3:
             floating_decimals(driver + "Database=:memory:;OEMCP=0;", False)
@@ -8839,6 +8983,8 @@ def exercise(lib, driver, version, log):
                 check_options(db, True)
                 check_defaults(db, "active")
         if version == 3:
+            run_masks(0)
+            run_masks(1)
             writable_ipd(dbs[0], dbs[1])
             descriptor_copies(dbs[0], dbs[1], "same environment")
             copy_environments(dbs[0])
@@ -8865,9 +9011,11 @@ def exercise(lib, driver, version, log):
 
 
 def main():
+    masks_only = "--masks-only" in sys.argv
     folder = ROOT / 'logs'
     folder.mkdir(exist_ok=True)
-    path = folder / datetime.now(timezone.utc).strftime('attributes-%Y%m%dT%H%M%S.%fZ.log')
+    prefix = "masks-" if masks_only else "attributes-"
+    path = folder / datetime.now(timezone.utc).strftime(prefix + '%Y%m%dT%H%M%S.%fZ.log')
     print('Log', path)
     with path.open('x', encoding='utf-8') as stream:
         def log(*args):
@@ -8887,15 +9035,16 @@ def main():
                 direct, manager = C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')
                 driver = 'DRIVER={' + name + '};'
             else:
-                direct, manager = C.CDLL(sys.argv[-1]), C.CDLL('libodbc.so.2')
-                driver = 'DRIVER=' + sys.argv[1] + ';'
+                libraries = [arg for arg in sys.argv[1:] if arg != "--masks-only"]
+                direct, manager = C.CDLL(libraries[-1]), C.CDLL('libodbc.so.2')
+                driver = 'DRIVER=' + libraries[0] + ';'
             for lib, prefix in ((direct, ''), (manager, driver)):
-                for version in (2, 3):
-                    exercise(lib, prefix, version, log)
-            log('PASS ATTRIBUTES')
+                for version in ((3,) if masks_only else (2, 3)):
+                    exercise(lib, prefix, version, log, masks_only)
+            log("PASS FUNCTION MASKS" if masks_only else "PASS ATTRIBUTES")
         except Exception:
             traceback.print_exc(file=stream)
-            log('FAIL ATTRIBUTES')
+            log("FAIL FUNCTION MASKS" if masks_only else "FAIL ATTRIBUTES")
             raise
 
 

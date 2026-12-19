@@ -2075,3 +2075,24 @@ Direct and unixODBC runs checked prepared metadata, IRD and IPD copies,
 both descriptor binding orders, text digit loss (22001), decimal 123.45,
 reprepare, rebind and reset. Direct tests cover invalid edits and full-width
 Unicode lengths. Both SQL_C_DEFAULT harness configurations passed.
+
+Windows x64 alpha.335 (22714d3) passed on 2026-12-20. The installed
+DLL matched the package. Direct and manager tests passed IPD copying,
+field edits, decimal conversion, reprepare, rebind, reset and ATTRIBUTES.
+
+## SQLGetInfo function and conversion audit on alpha.335
+
+Run test_legacy_handles.py with --masks-only for a focused ODBC 3 check
+of the bundled build with math functions and GUID support. The full suite
+also includes these checks. No driver update is needed for this audit.
+
+Each configuration checks 30 four-byte masks and a guard word. The
+expected bits follow sqlext.h independently of driver responses. The
+suite executes 73 scalar cases, 18 timestamp interval cases and 339
+nested CONVERT examples for 23 source masks. These are representative
+values in SQLite storage classes, not a proof of every input domain,
+error path or conversion between distinct native storage types.
+
+Direct and unixODBC runs with StepAPI off and on passed both SQLExecDirect
+and SQLPrepare plus SQLExecute (3440 result checks). The complete local
+ATTRIBUTES regression also passed under ASan and UBSan.
