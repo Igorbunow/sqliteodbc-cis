@@ -5148,7 +5148,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE avg(qty) WHEN ? THEN ? END FROM prices', (double_type, fallback)),
                             ('SELECT iif(total(qty)>?, ?, ?) FROM prices', (double_type, fallback, fallback)),
                             ('SELECT avg(qty)+1=?,?=total(qty)*2 FROM prices', (fallback, fallback)),
-                            ('SELECT min(qty)>?,max(qty)<? FROM prices', (fallback, fallback)),
+                            ('SELECT min(qty)>?,max(qty)<? FROM prices', (vi, vi)),
                             ('SELECT CAST(avg(id) AS INTEGER)=?,total(id)=CAST(? AS DECIMAL(10,2)) FROM copies', (vi, vp)),
                             ('SELECT ntile(?) OVER (ORDER BY id)=? FROM copies', (page, offset_type)),
                             ('SELECT ntile(coalesce(?,2)) OVER w AS n FROM copies WINDOW w AS (ORDER BY id) ORDER BY n=?',
@@ -5371,6 +5371,70 @@ def exercise(lib, driver, version, log):
                             ok(free_st, stmt, 0)
                         ok(free_st, stmt, 3)
                         log('PASS function comparison execution', route, len(targets), 'matches then none')
+                        column_functions = [
+                            ('SELECT min(ALL qty)>?,max(DISTINCT qty)<? FROM prices', (vi, vi)),
+                            ('SELECT ?<=max(p.cost) FROM prices p', (vp,)),
+                            ('SELECT min(DISTINCT id) BETWEEN ? AND ? FROM prices', (vl, vl)),
+                            ('SELECT max(total) AS m FROM copies HAVING m>?', (vp,)),
+                            ('SELECT min(code) m FROM copies ORDER BY m=?', (vl,)),
+                            ('SELECT min(code) AS id FROM copies GROUP BY id HAVING id=?', (integer,)),
+                            ('SELECT max(cost) FILTER (WHERE qty>?)=? FROM prices', (integer, vp)),
+                            ('SELECT min(id COLLATE NOCASE)=? FROM prices', (vl,)),
+                            ('SELECT max(p.cost)=?,min(c.id)=? FROM prices p JOIN copies c ON p.id=c.code', (vp, vi)),
+                            ('SELECT max(qty)=? FROM prices p JOIN copies c ON p.id=c.code', (vi,)),
+                            ('SELECT min(cost)=? FROM price_view', (vp,)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT max(qty)=? FROM x', (vi,)),
+                            ('SELECT first_value(code) OVER (ORDER BY id)=? FROM copies', (vl,)),
+                            ('SELECT ?<last_value(total) OVER (ORDER BY id) FROM copies', (vp,)),
+                            ('SELECT nth_value(id,?) OVER w=? FROM copies WINDOW w AS (ORDER BY id)', (page, vi)),
+                            ('SELECT lag(code,?) OVER (ORDER BY id)=? FROM copies', (offset_type, vl)),
+                            ('SELECT lead(total) OVER (ORDER BY id)=? FROM copies', (vp,)),
+                            ('SELECT lag(id) OVER w AS n FROM copies WINDOW w AS (ORDER BY id) ORDER BY n=?', (vi,)),
+                            ('SELECT max(id) FILTER (WHERE total>?) OVER (ORDER BY id ROWS ? PRECEDING)=? FROM copies',
+                             (price, page, vi)),
+                            ('SELECT (min(id),max(cost))=(?,?) FROM prices', (vl, vp)),
+                            ('SELECT min(id)=? FROM prices UNION ALL SELECT max(id)=? FROM copies', (vl, vi)),
+                            ('SELECT min(qty+1)=?,max(abs(qty))=? FROM prices', (fallback, fallback)),
+                            ('SELECT min(qty,cost)=?,max(qty,?)=? FROM prices', (fallback,) * 3),
+                            ('SELECT lag(id,?,code) OVER ()=? FROM copies', (offset_type, fallback)),
+                            ('SELECT lead(?,1) OVER ()=? FROM copies', (fallback, fallback)),
+                            ('SELECT first_value(id+1) OVER ()=?,last_value(1) OVER ()=? FROM copies',
+                             (fallback, fallback)),
+                            ('SELECT sum(qty)=?,min(qty)*2=? FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(max(cost) AS INTEGER)=?,min(qty)=CAST(? AS DECIMAL(10,2)) FROM prices',
+                             (vi, vp))]
+                        for idx, (query, types) in enumerate(column_functions):
+                            log('Column function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS column function metadata', route, 'Legacy' if legacy else 'Auto', len(column_functions))
+                        query = ('SELECT min(id) OVER w=?,max(id) OVER w=?,first_value(id) OVER w=?,'
+                                 'last_value(id) OVER w=?,nth_value(id,2) OVER w=?,'
+                                 'lag(id) OVER w IS ?,lead(id) OVER w IS ? FROM copies WHERE id IN (301,302) '
+                                 'WINDOW w AS (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) '
+                                 'ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I(v) for v in (301, 302, 301, 302, 302, 301, 302)]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for match in (1, 0):
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in (0, 1):
+                                ok(fetch, stmt)
+                                expected = [match] * 5 + [match * row, match * (1-row)]
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Column function {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra column function row')
+                            ok(free_st, stmt, 0)
+                            for param in params:
+                                param.value += 10
+                        ok(free_st, stmt, 3)
+                        log('PASS column function execution', route, '301 302 then no matches')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

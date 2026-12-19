@@ -1685,3 +1685,21 @@ roots, modulo, trigonometry, angle conversion and PI report DOUBLE for
 comparison markers. CEIL, CEILING, FLOOR and TRUNC can preserve integer
 inputs and retain the fallback, as does JSON_EXTRACT. These rules assume
 the standard built-ins. Explicit bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.315 (592dec9) passed on 2026-12-19.
+All 42 function comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy, including the math functions. Seven
+values matched on the first execution and none on the second. The installed
+DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Column types in aggregate and window comparisons — alpha.316
+
+ParameterMetadata=Auto uses the declared type, size and scale of a direct
+column for markers compared with single-argument MIN and MAX, FIRST_VALUE,
+LAST_VALUE, NTH_VALUE, LAG and LEAD. The source must resolve uniquely in
+the local query. Nullability is unknown because an empty group or missing
+window row can produce NULL. FILTER, frame and offset markers retain their
+independent types. Computed inputs, multi-argument MIN and MAX, LAG and
+LEAD with an explicit default, and SUM retain the fallback. This is a
+metadata hint based on the declaration. SQLite values can still have a
+different storage class. Explicit bindings and Legacy mode are unchanged.

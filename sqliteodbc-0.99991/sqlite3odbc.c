@@ -10217,6 +10217,7 @@ typedef struct {
     ParamOuter *outer;
     int quoted;
     int result_type; /* Positive CAST type offset, negative result tag or zero. */
+    int result_column; /* Relative token offset of a value function's source. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10499,7 +10500,7 @@ param_after_list(ParamToken *t, int i, int n)
 }
 
 /* Keep fixed result tags separate from positive CAST offsets. */
-enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3 };
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4 };
 /* Match only built-ins with one non-NULL storage class. In particular
  * SQLite preserves integer inputs to ceil, floor and trunc. */
 static int
@@ -10535,17 +10536,47 @@ param_scalar_result(ParamToken *token)
     return 0;
 }
 
+/* A direct first argument supplies the declared type. Reject scalar
+ * min/max and lag/lead with a default of possibly different type. */
+static int
+param_value_column(ParamToken *t, int start, int end, int extrema)
+{
+    int i = start+2, column, depth = 0;
+    if (extrema && (PW(i,"distinct") || PW(i,"all"))) ++i;
+    if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
+    if (PW(i+1,".")) {
+        i += 2;
+        if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
+    }
+    column = i;
+    i = param_collations(t, i+1, end);
+    if (i == end) return column;
+    if (!PW(i,",") || !(PW(start,"nth_value") || PW(start,"lag") ||
+                        PW(start,"lead"))) return 0;
+    for (++i; i < end; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")")) --depth;
+        else if (!depth && PW(i,",")) return 0;
+    }
+    return column;
+}
 
-/* Only infer functions with a fixed result type. Leave argument,
+
+/* Infer fixed results and direct column values. Leave argument,
  * filter and frame markers for their own inference. */
 static int
 param_function_operand(ParamToken *t, int start, int n)
 {
     int binary_group = PW(start,"jsonb_group_array") || PW(start,"jsonb_group_object");
-    int aggregate = binary_group || PW(start,"count") || PW(start,"avg") || PW(start,"total");
+    int extrema = PW(start,"min") || PW(start,"max");
+    int aggregate = extrema || binary_group || PW(start,"count") ||
+                    PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
     int scalar = 0, result, i;
-    if (binary_group) result = PARAM_BINARY_RESULT;
+    if (extrema || PW(start,"first_value") || PW(start,"last_value") ||
+        PW(start,"nth_value") || PW(start,"lag") || PW(start,"lead"))
+        result = PARAM_COLUMN_RESULT;
+    else if (binary_group) result = PARAM_BINARY_RESULT;
     else if (PW(start,"avg") || PW(start,"total") || PW(start,"percent_rank") ||
         PW(start,"cume_dist")) result = PARAM_DOUBLE_RESULT;
     else if (bucket || PW(start,"count") || PW(start,"row_number") ||
@@ -10561,7 +10592,11 @@ param_function_operand(ParamToken *t, int start, int n)
         t[start].result_type = result;
         return i;
     }
-    if (!aggregate && !bucket && i != start+3) return 0;
+    if (result == PARAM_COLUMN_RESULT) {
+        int col = param_value_column(t, start, i-1, extrema);
+        if (!col) return 0;
+        t[start].result_column = col - start;
+    } else if (!aggregate && !bucket && i != start+3) return 0;
     if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {
         i = param_after_list(t, i+1, n);
         if (!i) return 0;
@@ -11170,10 +11205,31 @@ param_cast_type(ParamToken *t, int i, int n, char *type, int size)
 }
 
 static void
-param_result_peer(STMT *s, ParamToken *t, int pos, int n, CISREC *record)
+param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
+                  int count, CISREC *record)
 {
     char type[160];
-    const char *decl = t[pos].result_type == PARAM_BIGINT_RESULT ? "BIGINT" :
+    const char *decl;
+    if (t[pos].result_type == PARAM_COLUMN_RESULT) {
+        int i, matches = 0, col = pos + t[pos].result_column;
+        const char *owner;
+        CISREC candidate = {0};
+        if (col < 2 || col >= n) return;
+        owner = PW(col-1,".") ? t[col-2].text : NULL;
+        for (i = 0; i < count; ++i) {
+            int found;
+            if (owner && (!sources[i].owner || strcasecmp(owner, sources[i].owner))) continue;
+            found = param_source_decl(s, sources+i, t[col].text, &candidate);
+            if (found < 0 || (found && ++matches > 1)) return;
+        }
+        if (matches) {
+            /* An empty group or a missing window row can produce NULL. */
+            candidate.nullable = SQL_NULLABLE_UNKNOWN;
+            *record = candidate;
+        }
+        return;
+    }
+    decl = t[pos].result_type == PARAM_BIGINT_RESULT ? "BIGINT" :
         t[pos].result_type == PARAM_DOUBLE_RESULT ? "DOUBLE" :
         t[pos].result_type == PARAM_BINARY_RESULT ? "LONGVARBINARY" :
         param_cast_type(t, pos+t[pos].result_type, n, type, sizeof(type));
@@ -11209,7 +11265,7 @@ param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
             column = t[i].outer->column;
             owner = t[i].outer->owner;
         } else if (pos && t[pos].result_type) {
-            param_result_peer(s, t, pos, n, records + j);
+            param_result_peer(s, t, pos, n, target, 1, records + j);
         } else if (pos) {
             column = t[pos].text;
             if (pos >= 2 && PW(pos-1,".")) owner = t[pos-2].text;
@@ -11475,7 +11531,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (read_select && pos > from_at && !t[pos].result_type && !PW(pos-1,"."))
                 pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
             if (t[pos].result_type) {
-                param_result_peer(s, t, pos, n, records + j++);
+                param_result_peer(s, t, pos, n, sources, source_count, records + j++);
                 continue;
             }
             owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
