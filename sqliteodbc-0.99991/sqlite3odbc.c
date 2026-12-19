@@ -10800,15 +10800,26 @@ param_conditional_args(ParamToken *t, int i, int n)
     }
 }
 
-/* NULLIF compares either operand with its peer. In function form
- * LIKE and GLOB take the pattern first. Match the same direction as
- * column LIKE marker and keep the optional escape separate. */
+/* Match a bare marker with the other value in a pair. LAG and LEAD
+ * have an independent offset between the two values. LIKE and GLOB
+ * infer only the pattern from the second argument. */
 static void
 param_comparison_args(ParamToken *t, int fn, int n)
 {
     int a, b, marker, column;
     int i = param_operand(t, fn+2, n, 0, &a);
     if (!i || !PW(i,",")) return;
+    if (PW(fn,"lag") || PW(fn,"lead")) {
+        int depth = 0;
+        for (++i; i < n; ++i) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) {
+                if (!depth) return;
+                --depth;
+            } else if (!depth && PW(i,",")) break;
+        }
+        if (i >= n) return;
+    }
     i = param_operand(t, i+1, n, 0, &b);
     if (!i || (!PW(i,")") && !(PW(fn,"like") && PW(i,",")))) return;
     if (PW(a,"?") == PW(b,"?")) return;
@@ -10816,7 +10827,7 @@ param_comparison_args(ParamToken *t, int fn, int n)
         marker = a;
         column = b;
     } else {
-        if (!PW(fn,"nullif")) return;
+        if (PW(fn,"like") || PW(fn,"glob")) return;
         marker = b;
         column = a;
     }
@@ -11157,7 +11168,9 @@ param_expression(ParamToken *t, int i, int n)
     if (PW(i,"when")) param_case_test(t, i+1, n);
     if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
         param_conditional_args(t, i+2, n);
-    if ((PW(i,"nullif") || PW(i,"like") || PW(i,"glob")) && PW(i+1,"("))
+    if (PW(i+1,"(") && (PW(i,"nullif") || PW(i,"like") || PW(i,"glob") ||
+        PW(i,"min") || PW(i,"max") || PW(i,"coalesce") || PW(i,"ifnull") ||
+        PW(i,"lag") || PW(i,"lead")))
         param_comparison_args(t, i, n);
 }
 

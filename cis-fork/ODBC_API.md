@@ -1840,3 +1840,20 @@ nullability. Literal NULL is neutral. Unknown values and conflicting
 metadata retain the fallback. Offset and NTH_VALUE index markers keep
 their own types. The same iterative scan handles nested conditional and
 value functions. Explicit bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.324 (4508ccb) passed on 2026-12-19.
+All 28 shared value cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Paired function arguments — alpha.325
+
+ParameterMetadata=Auto infers a bare marker from the other value in
+two-argument MIN, MAX, COALESCE and IFNULL. Three-argument LAG and LEAD
+pair the first value with the default, keeping offset metadata independent.
+For LAG(total, ?, ?) the offset retains BIGINT and the default inherits
+the declaration of total. This hint does not change the type of a separate
+comparison marker when the function still has an untyped argument.
+Pairs of bare markers, unsupported expressions and longer value lists
+retain the fallback. Explicit casts, bindings and Legacy mode are unchanged.

@@ -2598,7 +2598,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO parts VALUES(?,coalesce(?,0),?)', (integer, fallback, label)),
                             ('INSERT INTO parts VALUES(?,?,?) RETURNING s', (integer, price, label)),
                             ('INSERT INTO parts VALUES(?,?,?) RETURNING coalesce(?,s)',
-                             (integer, price, label, fallback)),
+                             (integer, price, label, (4, 10, 0, 1))),
                             ('UPDATE parts SET price=? WHERE id=? RETURNING ?',
                              (price, integer, fallback)),
                             ('DELETE FROM parts WHERE id IN (?,?) RETURNING v', (integer, integer))]
@@ -2642,7 +2642,7 @@ def exercise(lib, driver, version, log):
                             (base + ' DO UPDATE SET price=excluded.price WHERE excluded.id IN (?,?)',
                              row + (integer, integer)),
                             (base + '(id) DO UPDATE SET price=coalesce(?,price) WHERE ? < excluded.price',
-                             row + (fallback, price)),
+                             row + (price, price)),
                             (base + '(id) DO UPDATE SET price=price+? WHERE id BETWEEN ? AND ?',
                              row + (fallback, integer, integer)),
                             (base + '(id) DO UPDATE SET price=? ON CONFLICT DO NOTHING',
@@ -3062,7 +3062,7 @@ def exercise(lib, driver, version, log):
                             ('INSERT INTO copies SELECT ?,id,? FROM prices WHERE (qty,cost)=(?,?)',
                              (integer, price, integer, price)),
                             ('INSERT INTO copies SELECT ?,coalesce(?,id),? FROM prices WHERE qty=?',
-                             (integer, fallback, price, integer)),
+                             (integer, label, price, integer)),
                             ('INSERT INTO copies SELECT ?+1,?,CAST(? AS INTEGER)', (fallback, label, (4, 10, 0, 2))),
                             ('INSERT INTO copies SELECT ?,?,? RETURNING id,?', (integer, label, price, fallback)),
                             ('INSERT INTO edit_prices(code,units,amount) SELECT ?,?,?', (vl, vi, vp)),
@@ -3966,7 +3966,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT nth_value(1,?) OVER (ORDER BY 1 ROWS BETWEEN ? PRECEDING AND ? FOLLOWING)',
                              (page, page, page)),
                             ('SELECT lead(qty,?,?) OVER w FROM prices WHERE cost=? WINDOW w AS (ORDER BY qty) '
-                             'LIMIT ? OFFSET ?', (offset_type, fallback, price, page, page)),
+                             'LIMIT ? OFFSET ?', (offset_type, integer, price, page, page)),
                             ('SELECT first_value(?) OVER (), last_value(?) OVER ()', (fallback, fallback)),
                             ("SELECT 'ntile(?) OVER ()', ? AS [lead], ? /* lag(x,?) */", (fallback, fallback)),
                             ('SELECT lag((SELECT id FROM copies WHERE code=?),?) OVER ()', (label, offset_type)),
@@ -4260,7 +4260,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT zeroblob(((? COLLATE NOCASE))),randomblob(? COLLATE BINARY)', (offset_type,) * 2),
                             ('SELECT char((? COLLATE BINARY)+1,abs(? COLLATE BINARY))', (fallback, fallback)),
                             ('SELECT substr(?,CAST(? COLLATE BINARY AS INTEGER),?)', (fallback, vi, offset_type)),
-                            ('SELECT lag(id,? COLLATE BINARY,?) OVER () FROM copies', (offset_type, fallback)),
+                            ('SELECT lag(id,? COLLATE BINARY,?) OVER () FROM copies', (offset_type, integer)),
                             ('SELECT ntile((?) COLLATE NOCASE) OVER () FROM copies', (page,)),
                             ('SELECT sum(id) OVER (ROWS (? COLLATE BINARY) PRECEDING) FROM copies', (page,)),
                             ('SELECT sum(id) OVER (ORDER BY id GROUPS BETWEEN ? COLLATE BINARY PRECEDING '
@@ -4652,7 +4652,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT nullif(qty,CAST(? AS DECIMAL(10,2))),nullif(CAST(? AS INTEGER),id) FROM prices',
                              (vp, vi)),
                             ('SELECT coalesce(nullif(qty,?),?),ifnull(nullif(?,cost),?) FROM prices',
-                             (integer, fallback, price, fallback)),
+                             (integer, vi, price, fallback)),
                             ('SELECT iif(like(?,id),nullif(qty,?),nullif(?,cost)) FROM prices', (label, integer, price)),
                             ('SELECT CASE WHEN glob(?,id) THEN nullif(cost,?) END FROM prices', (label, price)),
                             ('SELECT nullif(p.id,?),nullif(?,c.id) FROM prices p JOIN copies c ON c.total=?',
@@ -4737,7 +4737,7 @@ def exercise(lib, driver, version, log):
                             ('DELETE FROM copies RETURNING *,?,?,CAST(? AS INTEGER)', (fallback, fallback, vi)),
                             ('DELETE FROM copies RETURNING id+?,? AS id,total+? AS total', (fallback,) * 3),
                             ('UPDATE copies SET total=? RETURNING total=?+1,code=?||?', (price,) + (fallback,) * 3),
-                            ('DELETE FROM copies RETURNING nullif(id+1,?),coalesce(?,total)', (fallback, fallback)),
+                            ('DELETE FROM copies RETURNING nullif(id+1,?),coalesce(?,total)', (fallback, price)),
                             ('DELETE FROM copies RETURNING (SELECT qty FROM prices WHERE id=?),id=?', (label, integer)),
                             ('DELETE FROM copies RETURNING (SELECT 1 WHERE copies.total=?),code=?', (price, label)),
                             ('WITH x AS (SELECT qty FROM prices WHERE cost=?) DELETE FROM copies WHERE id IN '
@@ -5026,7 +5026,7 @@ def exercise(lib, driver, version, log):
                             ('DELETE FROM copies WHERE ?=CAST(total AS INTEGER) RETURNING nullif(CAST(id AS DECIMAL(10,2)),?)',
                              (vi, vp)),
                             ('SELECT CAST(CAST(? AS INTEGER) AS DECIMAL(10,2))=?', (vi, vp)),
-                            ('SELECT CAST(coalesce(?,qty) AS INTEGER)=? FROM prices', (fallback, vi)),
+                            ('SELECT CAST(coalesce(?,qty) AS INTEGER)=? FROM prices', (integer, vi)),
                             ('SELECT CAST(qty+? AS INTEGER)=? FROM prices', (fallback, vi)),
                             ('SELECT CAST(qty AS INTEGER)=CAST(? AS DECIMAL(10,2)) FROM prices', (vp,)),
                             ('SELECT CAST(qty AS INTEGER)+1=?,?=CAST(cost AS INTEGER)+1 FROM prices', (fallback, fallback)),
@@ -5071,7 +5071,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT count(*)>? FROM prices', (offset_type,)),
                             ('SELECT ?<=count(id) FROM prices', (offset_type,)),
                             ('SELECT count(DISTINCT qty) BETWEEN ? AND ? FROM prices', (offset_type,) * 2),
-                            ('SELECT count(coalesce(code,?)) IN (?,?) FROM copies', (fallback, offset_type, offset_type)),
+                            ('SELECT count(coalesce(code,?)) IN (?,?) FROM copies', (label, offset_type, offset_type)),
                             ('SELECT count(?)=? FROM copies', (fallback, offset_type)),
                             ('SELECT count(*) AS n FROM copies HAVING n>?', (offset_type,)),
                             ('SELECT count(*) n FROM copies ORDER BY n=?', (offset_type,)),
@@ -5130,7 +5130,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT avg(qty)>? FROM prices', (double_type,)),
                             ('SELECT ?<=total(qty) FROM prices', (double_type,)),
                             ('SELECT avg(DISTINCT qty) BETWEEN ? AND ? FROM prices', (double_type,) * 2),
-                            ('SELECT total(coalesce(qty,?)) IN (?,?) FROM prices', (fallback, double_type, double_type)),
+                            ('SELECT total(coalesce(qty,?)) IN (?,?) FROM prices', (integer, double_type, double_type)),
                             ('SELECT avg(?)=? FROM copies', (fallback, double_type)),
                             ('SELECT avg(total) AS n FROM copies HAVING n>?', (double_type,)),
                             ('SELECT total(total) n FROM copies ORDER BY n=?', (double_type,)),
@@ -5191,7 +5191,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT length(code)>? FROM copies', (offset_type,)),
                             ('SELECT ?<=octet_length(code) FROM copies', (offset_type,)),
                             ("SELECT instr(code,'b') BETWEEN ? AND ? FROM copies", (offset_type,) * 2),
-                            ('SELECT unicode(coalesce(code,?)) IN (?,?) FROM copies', (fallback, offset_type, offset_type)),
+                            ('SELECT unicode(coalesce(code,?)) IN (?,?) FROM copies', (label, offset_type, offset_type)),
                             ('SELECT length(?)=?', (fallback, offset_type)),
                             ('SELECT length(code) AS n FROM copies WHERE n>?', (offset_type,)),
                             ('SELECT round(total,?) n FROM copies ORDER BY n=?', (vi, double_type)),
@@ -5395,7 +5395,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT (min(id),max(cost))=(?,?) FROM prices', (vl, vp)),
                             ('SELECT min(id)=? FROM prices UNION ALL SELECT max(id)=? FROM copies', (vl, vi)),
                             ('SELECT min(qty+1)=?,max(abs(qty))=? FROM prices', (fallback, fallback)),
-                            ('SELECT min(qty,cost)=?,max(qty,?)=? FROM prices', (fallback,) * 3),
+                            ('SELECT min(qty,cost)=?,max(qty,?)=? FROM prices', (fallback, integer, fallback)),
                             ('SELECT lag(id,?,code) OVER ()=? FROM copies', (offset_type, fallback)),
                             ('SELECT lead(?,1) OVER ()=? FROM copies', (fallback, fallback)),
                             ('SELECT first_value(id+1) OVER ()=?,last_value(1) OVER ()=? FROM copies',
@@ -5459,9 +5459,9 @@ def exercise(lib, driver, version, log):
                             ('SELECT min(CAST(id AS INTEGER))=? FROM prices UNION ALL SELECT max(length(code))=? FROM copies',
                              (vi, offset_type)),
                             ('SELECT min(CAST(qty AS INTEGER)+1)=?,max((qty)+1)=? FROM prices', (fallback, fallback)),
-                            ('SELECT min(length(code),id)=?,max(round(id),?)=? FROM copies', (fallback,) * 3),
+                            ('SELECT min(length(code),id)=?,max(round(id),?)=? FROM copies', (fallback, double_type, fallback)),
                             ('SELECT lag(CAST(id AS INTEGER),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
-                            ('SELECT lead(total,1,?) OVER ()=? FROM copies', (fallback, fallback)),
+                            ('SELECT lead(total,1,?) OVER ()=? FROM copies', (price, fallback)),
                             ('SELECT lag(id,1,NULL+1) OVER ()=?,lead(id,1,(NULL)+1) OVER ()=? FROM copies',
                              (fallback, fallback)),
                             ('SELECT min(CAST(id AS DECIMAL(39,2)))=?,max(abs(id))=? FROM copies', (fallback, fallback)),
@@ -5532,7 +5532,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT coalesce(NULL,id,NULL+1)=?,ifnull((NULL)+1,total)=? FROM copies',
                              (fallback, fallback)),
                             ('SELECT likely(id+1)=?,nullif(total*2,0)=? FROM copies', (fallback, fallback)),
-                            ('SELECT coalesce(NULL,id,?)=?,ifnull(?,total)=? FROM copies', (fallback,) * 4),
+                            ('SELECT coalesce(NULL,id,?)=?,ifnull(?,total)=? FROM copies', (fallback, fallback, price, fallback)),
                             ('SELECT nullif(id,0)+1=?,?=unlikely(total)*2 FROM copies', (fallback, fallback)),
                             ('SELECT CAST(nullif(total,0) AS INTEGER)=?,likely(id)=CAST(? AS DECIMAL(10,2)) '
                              'FROM copies', (vi, vp))]
@@ -5737,7 +5737,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE WHEN id>0 THEN ifnull(code,NULL) END AS n FROM copies ORDER BY n=?', (vl,)),
                             ('SELECT ifnull(CASE WHEN id>0 THEN total END,total) BETWEEN ? AND ? FROM copies', (vp, vp)),
                             ('SELECT coalesce(id,CASE WHEN id>0 THEN code ELSE id END)=? FROM copies', (fallback,)),
-                            ('SELECT CASE WHEN id>0 THEN id ELSE ifnull(id,?) END=? FROM copies', (fallback, fallback)),
+                            ('SELECT CASE WHEN id>0 THEN id ELSE ifnull(id,?) END=? FROM copies', (integer, fallback)),
                             ('SELECT ifnull(total,iif(id>0,total,CAST(0 AS DECIMAL(10,3))))=? FROM copies', (fallback,)),
                             ('SELECT coalesce(code,ifnull(code,CAST(NULL AS VARCHAR(41))))=? FROM copies', (fallback,)),
                             ('SELECT iif(id>0,id,CASE WHEN id>1 THEN id END+1)=? FROM copies', (fallback,)),
@@ -5878,7 +5878,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT min(ifnull(total,CAST(0 AS DECIMAL(10,3))))=? FROM copies', (fallback,)),
                             ('SELECT max(CASE WHEN id>0 THEN id END+1)=?,min(coalesce(id,id)*2)=? FROM copies',
                              (fallback, fallback)),
-                            ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (vi, fallback, fallback)),
+                            ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (vi, vi, fallback)),
                             ('SELECT lag(iif(id>0,id,NULL),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
                             ('SELECT max(CASE WHEN id>0 THEN ? ELSE total END)=? FROM copies', (fallback, fallback)),
                             ('SELECT max(CASE WHEN id>0 THEN coalesce(total,NULL) END)=? FROM copies UNION ALL '
@@ -5946,7 +5946,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT max(code,CAST(NULL AS VARCHAR(41)))=? FROM copies', (fallback,)),
                             ('SELECT lag(code,1,CAST(NULL AS VARCHAR(41))) OVER ()=? FROM copies', (fallback,)),
                             ('SELECT lead(total,1,CAST(0 AS DECIMAL(11,2))) OVER ()=? FROM copies', (fallback,)),
-                            ('SELECT lag(id,1,?) OVER ()=?,max(id,?)=? FROM copies', (fallback,) * 4),
+                            ('SELECT lag(id,1,?) OVER ()=?,max(id,?)=? FROM copies', (integer, fallback, integer, fallback)),
                             ('SELECT lead(id,1,id+1) OVER ()=?,min(id,id+1)=? FROM copies', (fallback, fallback)),
                             ('SELECT max(id,id)=? FROM copies UNION ALL SELECT min(id,id)=? FROM prices', (vi, vl))]
                         for idx, (query, types) in enumerate(shared_values):
@@ -5982,6 +5982,78 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 9):
                             check(number, fallback if legacy else vi)
                         log('PASS shared value execution', route, '301 then 302')
+                        peer_arguments = [
+                            ('SELECT lag(total,1,?) OVER (ORDER BY id) FROM copies', (price,)),
+                            ('SELECT lead(code,?,?) OVER w FROM copies WINDOW w AS (ORDER BY id)', (offset_type, label)),
+                            ('SELECT lag(?,1,id) OVER () FROM copies', (integer,)),
+                            ('SELECT lead(?,coalesce(?,1),total) OVER () FROM copies', (price, fallback)),
+                            ('SELECT lag(code,abs(coalesce(?,1)),((?))) OVER () FROM copies', (fallback, label)),
+                            ('SELECT lag(CAST(id AS DECIMAL(10,2)),?,?) OVER () FROM copies', (offset_type, vp)),
+                            ('SELECT lead(length(code),1,?) OVER () FROM copies', (offset_type,)),
+                            ('SELECT lag(iif(id>0,code,NULL),1,?) OVER () FROM copies', (vl,)),
+                            ('SELECT min(id,?),max(?,total) FROM copies', (integer, price)),
+                            ('SELECT min(?,max(total,total)) FROM copies', (vp,)),
+                            ('SELECT max(round(total,?),?) FROM copies', (vi, double_type)),
+                            ('SELECT min(zeroblob(?),?)', (offset_type, binary_type)),
+                            ('SELECT ifnull(?,code),coalesce(total,?) FROM copies', (label, price)),
+                            ('SELECT coalesce(?,p.id),ifnull(c.total,?) FROM prices p JOIN copies c ON p.id=c.code',
+                             (label, price)),
+                            ('SELECT coalesce(CASE WHEN id=? THEN total END,?) FROM copies', (integer, vp)),
+                            ('SELECT ifnull(?,CAST(0 AS INTEGER)),coalesce(?,count(*)) FROM copies', (vi, offset_type)),
+                            ('SELECT min((? COLLATE NOCASE),code COLLATE NOCASE) FROM copies', (label,)),
+                            ('SELECT max(?,qty) FROM price_view', (vi,)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT coalesce(qty,?) FROM x', (vi,)),
+                            ('SELECT min(?,qty) FROM prices UNION ALL SELECT max(code,?) FROM copies', (integer, label)),
+                            ('SELECT lag(?,1,?) OVER (),lead(?,?) OVER ()', (fallback, fallback, fallback, offset_type)),
+                            ('SELECT max(id+1,?),min(?,id*2) FROM copies', (fallback, fallback)),
+                            ('SELECT min(id,?,total),coalesce(?,code,total) FROM copies', (fallback, fallback)),
+                            ('SELECT ifnull(?,?),coalesce(NULL,?)', (fallback,) * 3),
+                            ('SELECT lag(id,1,?+1) OVER (),lead(?,1,id+1) OVER () FROM copies', (fallback, fallback)),
+                            ('SELECT lag(id,1,CAST(? AS DECIMAL(10,2))) OVER () FROM copies', (vp,)),
+                            ('SELECT coalesce(id,CAST(? AS VARCHAR(40))) FROM copies', (vl,)),
+                            ('UPDATE copies SET total=ifnull(?,total) WHERE id=? RETURNING min(id,?)',
+                             (price, integer, integer))]
+                        peer_count = fn("SQLNumParams", P, P)
+                        reported_count = S()
+                        for idx, (query, types) in enumerate(peer_arguments):
+                            log('Peer argument case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types),
+                                    f"Peer case {idx} has {reported_count.value} parameters, expected {len(types)}")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS peer argument metadata', route, 'Legacy' if legacy else 'Auto', len(peer_arguments))
+                        query = ('SELECT lag(id,1,?) OVER w,lead(id,1,?) OVER w,min(id,?),max(?,id),'
+                                 'coalesce(?,id),ifnull(?,id) FROM copies WHERE id IN (301,302) '
+                                 'WINDOW w AS (ORDER BY id) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(6)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else integer)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[4].value, sizes[5].value = (-1, 4) if target == 300 else (4, -1)
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (target if key == 301 else 301, target if key == 302 else 302,
+                                            min(key, target), max(key, target), key if target == 300 else target,
+                                            target if target == 300 else key)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Peer argument {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra peer argument row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 7):
+                            check(number, fallback if legacy else integer)
+                        log('PASS peer argument execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
