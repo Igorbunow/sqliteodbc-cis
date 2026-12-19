@@ -5248,6 +5248,66 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS scalar comparison execution', route, 'six matches then none')
+                        binary_type = (-4, 65536, 0, 2)
+                        binary_cases = [
+                            ('SELECT zeroblob(?)=?', (offset_type, binary_type)),
+                            ('SELECT ?<>randomblob(?)', (binary_type, offset_type)),
+                            ('SELECT unhex(?) BETWEEN ? AND ?', (fallback, binary_type, binary_type)),
+                            ("SELECT unhex('41-00-42','-') IN (?,?)", (binary_type,) * 2),
+                            ('SELECT zeroblob(id) AS b FROM copies WHERE b=?', (binary_type,)),
+                            ('SELECT unhex(code) b FROM copies ORDER BY b=?', (binary_type,)),
+                            ('SELECT zeroblob(1) AS id FROM copies WHERE id=?', (integer,)),
+                            ('SELECT length(zeroblob(?))=?', (offset_type,) * 2),
+                            ('SELECT CAST(zeroblob(3) AS INTEGER)=?,unhex(?)=CAST(? AS DECIMAL(10,2))',
+                             (vi, fallback, vp)),
+                            ('SELECT (zeroblob(1),round(total))=(?,?) FROM copies', (binary_type, double_type)),
+                            ('SELECT CASE zeroblob(1) WHEN ? THEN ? END', (binary_type, fallback)),
+                            ('SELECT zeroblob(1)=? UNION ALL SELECT unhex(?)=?', (binary_type, fallback, binary_type)),
+                            ('SELECT jsonb(?)=?', (fallback, binary_type)),
+                            ('SELECT ?=jsonb_array(1,2)', (binary_type,)),
+                            ("SELECT jsonb_object('a',?)=?", (fallback, binary_type)),
+                            ("SELECT jsonb_set('[]','$[0]',1)=?", (binary_type,)),
+                            ("SELECT jsonb_insert('[]','$[0]',1)=?", (binary_type,)),
+                            ("SELECT jsonb_replace('[1]','$[0]',2)=?", (binary_type,)),
+                            ("SELECT jsonb_remove('[1]','$[0]')=?", (binary_type,)),
+                            ("SELECT jsonb_patch('{}','{}')=?", (binary_type,)),
+                            ('SELECT jsonb_group_array(id)=? FROM copies', (binary_type,)),
+                            ('SELECT jsonb_group_object(id,total) FILTER (WHERE id>?)=? FROM copies',
+                             (integer, binary_type)),
+                            ('SELECT jsonb_group_array(id) OVER (ORDER BY id ROWS ? PRECEDING)=? FROM copies',
+                             (page, binary_type)),
+                            ("SELECT jsonb_extract('[1]','$[0]')=?,hex(zeroblob(1))=?", (fallback, fallback)),
+                            ("SELECT substr(zeroblob(3),1)=?,coalesce(unhex('00'),1)=?", (fallback, fallback)),
+                            ("SELECT zeroblob(1)||zeroblob(2)=?,unhex('FF')+1=?", (fallback, fallback))]
+                        for idx, (query, types) in enumerate(binary_cases):
+                            log('Binary comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS binary comparison metadata', route, 'Legacy' if legacy else 'Auto', len(binary_cases))
+                        ok(prepare, stmt, wide("SELECT unhex('410042')=?,zeroblob(0)=?,?=zeroblob(3)"), -3)
+                        buffers = [C.create_string_buffer(3) for _ in range(3)]
+                        lengths = [L(3), L(0), L(3)]
+                        for number, buf in enumerate(buffers, 1):
+                            check(number, fallback if legacy else binary_type)
+                            ok(bind, stmt, number, 1, -2, -3, 3, 0, buf, 3, C.byref(lengths[number-1]))
+                            check(number, (-3, 3, 0, 2))
+                        for match in (1, 0):
+                            buffers[0].raw = b'A\x00B' if match else b'A\x00C'
+                            lengths[1].value = 0 if match else 1
+                            buffers[2].raw = bytes((0, 0, 1-match))
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number in range(1, 4):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == match,
+                                        f'Binary comparison {number} got {actual.value} expected {match}')
+                            require(fetch(stmt) == 100, 'Extra binary comparison row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 4):
+                            check(number, fallback if legacy else binary_type)
+                        log('PASS binary comparison execution', route, 'three matches then none')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

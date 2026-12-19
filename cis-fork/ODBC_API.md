@@ -1650,3 +1650,21 @@ The comparison marker has unknown nullability. Functions with varying
 result types such as ABS and UNIXEPOCH retain the fallback. Inference
 assumes the standard SQLite implementations of these names. Legacy mode
 and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.313 (b9f3153) passed on 2026-12-19.
+All 28 scalar comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Six values matched on the first execution
+and none on the second. The installed DLL matched the manifest.
+DSN and ATTRIBUTES tests passed.
+
+### Binary function comparisons — alpha.314
+
+ParameterMetadata=Auto infers SQL_LONGVARBINARY (size 65536, unknown
+nullability) for markers compared with ZEROBLOB, RANDOMBLOB, UNHEX,
+JSONB, JSONB_ARRAY, JSONB_OBJECT, JSONB_SET, JSONB_INSERT, JSONB_REPLACE,
+JSONB_REMOVE, JSONB_PATCH, JSONB_GROUP_ARRAY and JSONB_GROUP_OBJECT.
+The size follows the driver default for long binary metadata. It does
+not limit the SQLite result. In ZEROBLOB(?) = ? the length marker
+retains its BIGINT type. JSONB_EXTRACT and SUBSTR retain the fallback
+because their results can have different types. Inference assumes the
+standard SQLite implementations. Legacy and explicit bindings are unchanged.
