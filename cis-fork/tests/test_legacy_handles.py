@@ -4217,7 +4217,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM prices WHERE ((?),?)=((id),cost+1)', (fallback, fallback)),
                             ('SELECT * FROM prices WHERE (id,qty) IN (VALUES ((?),?), (?,(?)+1))', (fallback,) * 4),
                             ('SELECT * FROM prices WHERE (id,qty) BETWEEN ((?),?) AND (upper(?),(?))', (fallback,) * 4),
-                            ('SELECT * FROM prices WHERE (id,qty)=((?),CAST(? AS INTEGER))', (fallback, vi)),
+                            ('SELECT * FROM prices WHERE (id,qty)=((?),CAST(? AS INTEGER))', (label, vi)),
                             ('SELECT * FROM prices WHERE ((qty),cost) IN (VALUES ' + ','.join(['((?),?)'] * 50) + ')',
                              (integer, price) * 50)]
                         for idx, (query, types) in enumerate(row_wrappers):
@@ -6256,6 +6256,72 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 4):
                             check(number, fallback if legacy else vi)
                         log('PASS reverse comparison execution', route, '300 then 303 with NULL')
+                        mixed_rows = [
+                            ('SELECT (id,?)=(?,total) FROM copies', (price, integer)),
+                            ('SELECT (?,code)<>(id,?) FROM copies', (integer, label)),
+                            ('SELECT (id,?,total)<(?,code,?) FROM copies', (label, integer, price)),
+                            ('SELECT (?,code,?)>=(total,?,id) FROM copies', (price, integer, label)),
+                            ('SELECT (id,code) IS (id,?) FROM copies', (label,)),
+                            ('SELECT (id,?) IS NOT (id,code) FROM copies', (label,)),
+                            ('SELECT (id,?) IS DISTINCT FROM (?,code) FROM copies', (label, integer)),
+                            ('SELECT (id,?) IS NOT DISTINCT FROM (?,total) FROM copies', (price, integer)),
+                            ('SELECT (id,?,?)=(?,code,?) FROM copies', (label, fallback, integer, fallback)),
+                            ('SELECT (id,((?)))=(?,code COLLATE NOCASE) FROM copies', (label, integer)),
+                            ('SELECT (length(code),?)=(?,round(total,2)) FROM copies', (double_type, offset_type)),
+                            ('SELECT (?,id)=(CAST(0 AS DECIMAL(10,2)),?) FROM copies', (vp, integer)),
+                            ('SELECT (c.id,?)=(?,p.id) FROM copies c JOIN prices p ON p.qty=c.id', (label, integer)),
+                            ('WITH x AS (SELECT qty,cost FROM prices) SELECT (qty,?)=(?,cost) FROM x', (vp, vi)),
+                            ('SELECT id FROM copies WHERE (code,?)=(?,total) AND id=?', (price, label, integer)),
+                            ('SELECT (id,code) IN ((?,code),(id,?)) FROM copies', (integer, label)),
+                            ('SELECT (id,total) NOT IN (VALUES (id,?),(?,total)) FROM copies', (price, integer)),
+                            ('SELECT (id,total) BETWEEN (?,total) AND (id,?) FROM copies', (integer, price)),
+                            ('SELECT (id,code) NOT BETWEEN (id,?) AND (?,code) FROM copies', (label, integer)),
+                            ('SELECT (id,?) IN (VALUES (?,code)) FROM copies', (label, integer)),
+                            ('SELECT (id,?) IN ((?,code),(?,total)) FROM copies', (fallback, integer, integer)),
+                            ('SELECT (?,code) BETWEEN (total,?) AND (id,?) FROM copies', (fallback, label, label)),
+                            ('SELECT (id,?)=(?,total+1) FROM copies', (fallback, fallback)),
+                            ('SELECT (id,?)=(?+1,total) FROM copies', (fallback, fallback)),
+                            ('SELECT (id,total) IN ((?,total),(id+1,?)) FROM copies', (fallback, fallback)),
+                            ('SELECT (id,total) BETWEEN (?,total) AND (id+1,?) FROM copies', (fallback, fallback)),
+                            ('SELECT (id,?)=(?,code) FROM copies UNION ALL SELECT (?,qty)=(cost,?) FROM prices',
+                             (label, integer, price, integer)),
+                            ('UPDATE copies SET total=? WHERE (id,?)=(?,code) RETURNING (code,?)=(?,total)',
+                             (price, label, integer, price, label))]
+                        for idx, (query, types) in enumerate(mixed_rows):
+                            log('Mixed row case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types), f"Mixed row case {idx} parameter count")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS mixed row metadata', route, 'Legacy' if legacy else 'Auto', len(mixed_rows))
+                        query = ('SELECT (id,?)>(?,id),(id,id) IN ((id,?),(id,id)),'
+                                 '(id,id) BETWEEN (id,?) AND (id,id) FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(4)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else integer)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[2].value = -1 if target == 300 else 4
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (1, 1, 1) if target == 300 else (0, 1, 0)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Mixed row {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra mixed row result')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 5):
+                            check(number, fallback if legacy else integer)
+                        log('PASS mixed row execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

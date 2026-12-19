@@ -10374,30 +10374,55 @@ param_row_name(ParamToken *t)
  * balanced wrappers and never attempts another row comparison. */
 static int param_operand(ParamToken *t, int i, int n, int left, int *pos);
 
-/* Each bound or list member must be a complete marker row. Delay all
- * assignments until the final member and predicate boundary are known. */
-static int
-param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
-{
-    int first = i, rows = 0, j, pos, range;
+enum { PARAM_MARKER_LIMIT = 256, PARAM_TOKEN_LIMIT = 512 };
 
-    if (PW(i,"not")) ++i;
-    range = PW(i,"between");
-    if (range) {
+/* Compare row members by position. A bare marker can occur on either
+ * side. Delay all links until every row and the boundary are valid. */
+static int
+param_row_predicate(ParamToken *t, int i, int n)
+{
+    int left[PARAM_MARKER_LIMIT], width = 0, rows = 0, count = 0;
+    struct { int marker, peer; } links[PARAM_MARKER_LIMIT];
+    int j, pos, range, list, right;
+
+    if (!PW(i,"(")) return 0;
+    ++i;
+    for (;;) {
+        if (width == (int)array_size(left)) return 0;
+        i = param_operand(t, i, n, 0, &pos);
+        if (!i) return 0;
+        left[width++] = pos;
+        if (PW(i,")")) break;
+        if (!PW(i,",")) return 0;
         ++i;
-    } else if (PW(i,"in") && PW(i+1,"(")) {
+    }
+    if (width < 2) return 0;
+    ++i;
+    if (PW(i,"not") && (PW(i+1,"between") || PW(i+1,"in"))) ++i;
+    range = PW(i,"between");
+    list = PW(i,"in") && PW(i+1,"(");
+    if (range) ++i;
+    else if (list) {
         i += 2;
         if (PW(i,"values")) ++i;
-    } else return 0;
+    } else if (!(i = param_comparison(t, i))) return 0;
 
+    right = i;
     for (;;) {
         if (!PW(i,"(")) return 0;
         ++rows;
         ++i;
         for (j = 0; j < width; ++j) {
+            int lhs = left[j];
             i = param_operand(t, i, n, 0, &pos);
-            if (!i || !PW(pos,"?")) return 0;
-            if (j + 1 < width) {
+            if (!i) return 0;
+            if (PW(lhs,"?") != PW(pos,"?") && (rows == 1 || PW(pos,"?"))) {
+                if (count == (int)array_size(links)) return 0;
+                links[count].marker = PW(pos,"?") ? pos : lhs;
+                links[count].peer = PW(pos,"?") ? lhs : pos;
+                ++count;
+            }
+            if (j+1 < width) {
                 if (!PW(i,",")) return 0;
                 ++i;
             }
@@ -10407,56 +10432,19 @@ param_row_list(ParamToken *t, int i, int n, const int *columns, int width)
         if (range) {
             if (rows == 2) break;
             if (!PW(i,"and")) return 0;
-        } else if (PW(i,")")) {
+        } else if (!list) break;
+        else if (PW(i,")")) {
             ++i;
             break;
         } else if (!PW(i,",")) return 0;
         ++i;
     }
     if (!param_boundary(t, i, n)) return 0;
-    /* Wrappers and collations make the marker stride variable. */
-    for (j = 0; first < i; ++first)
-        if (PW(first,"?")) t[first].column = columns[j++ % width];
-    return 1;
-}
-
-/* Accept only a flat list of column references opposite a flat list of
- * markers. Save column positions until both lists and the boundary match. */
-static int
-param_row_predicate(ParamToken *t, int i, int n)
-{
-    int columns[256], positions[256], count = 0, side, j, reverse = 0;
-
-    for (side = 0; side < 2; ++side) {
-        if (!PW(i,"(")) return 0;
-        ++i;
-        j = 0;
-        for (;;) {
-            int pos, marker;
-            if (j == (int)array_size(columns)) return 0;
-            i = param_operand(t, i, n, 0, &pos);
-            if (!i) return 0;
-            marker = PW(pos,"?");
-            if (!side && !j) reverse = marker;
-            if (marker != (side != reverse)) return 0;
-            if (marker) positions[j] = pos;
-            else columns[j] = pos;
-            ++j;
-            if (PW(i,")")) break;
-            if (!PW(i,",")) return 0;
-            ++i;
-        }
-        ++i;
-        if (!side) {
-            count = j;
-            if (count < 2) return 0;
-            if (!reverse && (PW(i,"in") || PW(i,"between") || PW(i,"not")))
-                return param_row_list(t, i, n, columns, count);
-            i = param_comparison(t, i);
-            if (!i) return 0;
-        } else if (count != j || !param_boundary(t, i, n)) return 0;
+    for (j = 0; j < count; ++j) {
+        /* A left marker has no unique peer across multiple rows. */
+        if (rows == 1 || links[j].marker >= right)
+            t[links[j].marker].column = links[j].peer;
     }
-    for (j = 0; j < count; ++j) t[positions[j]].column = columns[j];
     return 1;
 }
 
@@ -11216,8 +11204,6 @@ param_projection(ParamToken *t, int i, int n, int insert)
     }
     return n;
 }
-
-enum { PARAM_MARKER_LIMIT = 256, PARAM_TOKEN_LIMIT = 512 };
 
 static ParamSource *
 param_named_source(ParamSource *sources, int count, const char *owner)

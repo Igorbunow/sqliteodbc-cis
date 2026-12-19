@@ -1909,3 +1909,21 @@ nullability is unknown. For example, CASE ? WHEN id THEN code END
 uses id for the selector, independently of the result type of code.
 Mixed declarations, unsupported operands and unresolved markers keep
 the fallback. Legacy mode and explicit bindings remain unchanged.
+
+Windows x64 acceptance for alpha.328 (624c213) passed on 2026-12-20.
+All 28 reverse comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Mixed row comparison metadata — alpha.329
+
+With ParameterMetadata=Auto, SQLDescribeParam matches bare markers by
+position on either side of a row comparison. For (id, ?) = (?, total)
+the first marker takes its declaration from total and the second from id.
+The same rule applies to a single row in IN. With multiple IN rows or
+BETWEEN bounds, right-hand markers can still use a known left operand.
+Left-hand markers with several peers and marker-to-marker comparisons
+retain the fallback. The driver validates all row widths, operands and
+the predicate boundary before applying any pair. Legacy mode and explicit
+bindings remain unchanged.
