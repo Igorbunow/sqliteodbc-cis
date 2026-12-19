@@ -10500,7 +10500,8 @@ param_after_list(ParamToken *t, int i, int n)
 }
 
 /* Keep fixed result tags separate from positive CAST offsets. */
-enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5,
+       PARAM_CHOICE_SOURCE = -6 };
 /* Match only built-ins with one non-NULL storage class. In particular
  * SQLite preserves integer inputs to ceil, floor and trunc. */
 static int
@@ -10561,6 +10562,12 @@ param_value_tail(ParamToken *t, int start, int i, int end)
     return 1;
 }
 
+static int
+param_choice_function(ParamToken *t, int i)
+{
+    return PW(i,"ifnull") || PW(i,"coalesce") || PW(i,"iif") || PW(i,"if");
+}
+
 /* Match a whole value without recursing into arbitrary SQL. CAST offsets
  * are relative to the outer function when its result is the peer. */
 static int
@@ -10569,7 +10576,19 @@ param_value_result(ParamToken *t, int start, int i, int end)
     int wraps = 0, result;
     while (i < end && PW(i,"(")) { ++wraps; ++i; }
     if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
-    if (PW(i+1,"(")) {
+    if (PW(i,"case") || (PW(i+1,"(") && param_choice_function(t, i))) {
+        int choice = i;
+        if (PW(i,"case")) {
+            if (t[i].case_end <= i || t[i].case_end >= end) return 0;
+            i = t[i].case_end+1;
+        } else {
+            i = param_after_list(t, i+1, end);
+            if (!i) return 0;
+        }
+        t[choice].result_type = PARAM_CHOICE_RESULT;
+        t[start].result_column = choice - start;
+        result = PARAM_CHOICE_SOURCE;
+    } else if (PW(i+1,"(")) {
         if (PW(i,"cast")) {
             int cast = i;
             i = param_cast_operand(t, cast, end);
@@ -10623,7 +10642,7 @@ param_function_operand(ParamToken *t, int start, int n)
                     PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
     int scalar = 0, result, i;
-    if (PW(start,"ifnull") || PW(start,"coalesce") || PW(start,"iif") || PW(start,"if")) {
+    if (param_choice_function(t, start)) {
         i = param_after_list(t, start+1, n);
         if (i) t[start].result_type = PARAM_CHOICE_RESULT;
         return i;
@@ -10705,6 +10724,10 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         *pos = i;
         i = param_function_operand(t, i, n);
         if (!i) return 0;
+        /* Keep the full operand boundary but resolve the inner branches
+         * after source lookup, using the existing iterative choice scan. */
+        if (t[*pos].result_type == PARAM_CHOICE_SOURCE)
+            *pos += t[*pos].result_column;
     } else {
         if (!PW(i,"?")) {
             if (PW(i+1,".")) i += 2;

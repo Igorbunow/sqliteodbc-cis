@@ -1807,3 +1807,20 @@ inherits the declared type, size and scale of total with unknown nullability.
 Markers inside conditions, FILTER, offsets and frame bounds retain independent
 metadata. Unknown or incompatible alternatives keep the fallback. Legacy
 mode and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.322 (1e11231) passed on 2026-12-19.
+All 28 conditional operand cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Conditional arguments of value functions — alpha.323
+
+ParameterMetadata=Auto follows a complete CASE, IF, IIF, IFNULL or COALESCE
+as the first argument of single-argument MIN and MAX, FIRST_VALUE, LAST_VALUE,
+NTH_VALUE, LAG, LEAD, NULLIF and planner hints. For MAX(CASE WHEN qty > ?
+THEN cost END) > ? the condition marker inherits qty metadata and the
+comparison marker inherits cost metadata with unknown nullability.
+Incompatible alternatives, arithmetic around the argument and non-NULL
+LAG or LEAD defaults retain the fallback. Explicit bindings and Legacy
+mode are unchanged.

@@ -5847,6 +5847,78 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(types, 1):
                             check(number, fallback if legacy else item)
                         log('PASS choice operand execution', route, '301 then 302')
+                        choice_arguments = [
+                            ('SELECT max(CASE WHEN qty>? THEN cost END)>? FROM prices', (integer, vp)),
+                            ('SELECT ?<=min(CASE id WHEN ? THEN qty ELSE NULL END) FROM prices', (vi, label)),
+                            ('SELECT min(DISTINCT coalesce(code,CAST(? AS VARCHAR(40))))=? FROM copies', (vl, vl)),
+                            ('SELECT max(ifnull(total,NULL)) AS m FROM copies HAVING m=?', (vp,)),
+                            ('SELECT min(iif(id=?,code,NULL)) FILTER (WHERE total>?)=? FROM copies', (integer, price, vl)),
+                            ('SELECT max(if(id>?,total,id<?,total,NULL)) BETWEEN ? AND ? FROM copies', (integer, integer, vp, vp)),
+                            ('SELECT min(((CASE WHEN id>0 THEN code END) COLLATE NOCASE))=? FROM copies', (vl,)),
+                            ('SELECT max(CASE WHEN qty>0 THEN CAST(? AS DECIMAL(10,2)) ELSE cost END)=? FROM prices',
+                             (vp, vp)),
+                            ('SELECT max(coalesce(length(code),instr(code,?)))=? FROM copies', (fallback, offset_type)),
+                            ('SELECT min(ifnull(round(total,?),julianday(?)))=? FROM copies', (vi, fallback, double_type)),
+                            ('SELECT max(ifnull(unhex(code),zeroblob(?)))=? FROM copies', (offset_type, binary_type)),
+                            ('SELECT first_value(CASE WHEN id=? THEN code END) OVER w=? FROM copies WINDOW w AS (ORDER BY id)',
+                             (integer, vl)),
+                            ('SELECT ?=last_value(coalesce(total,NULL)) OVER (ORDER BY id) FROM copies', (vp,)),
+                            ('SELECT nth_value(iif(id>0,id,NULL),?) OVER (ORDER BY id)=? FROM copies', (page, vi)),
+                            ('SELECT lag(ifnull(code,NULL),?,NULL) OVER (ORDER BY id)=? FROM copies', (offset_type, vl)),
+                            ('SELECT lead(CASE WHEN id>0 THEN total END,1,(NULL)) OVER ()=? FROM copies', (vp,)),
+                            ('SELECT max(ifnull(total,NULL)) OVER (ORDER BY id ROWS ? PRECEDING)=? FROM copies', (page, vp)),
+                            ('SELECT nullif(coalesce(code,NULL),?)=? FROM copies', (vl, vl)),
+                            ('SELECT likely(CASE WHEN id>0 THEN total END)=?,likelihood(ifnull(id,NULL),0.5)=? FROM copies',
+                             (vp, vi)),
+                            ('SELECT coalesce(max(CASE WHEN id>0 THEN total END),min(ifnull(total,NULL)))=? FROM copies',
+                             (vp,)),
+                            ('SELECT max(CASE WHEN p.qty>0 THEN p.id ELSE c.code END)=? FROM prices p JOIN copies c ON p.id=c.code',
+                             (vl,)),
+                            ('SELECT max(iif(id>0,id,code))=?,min(coalesce(id,total))=? FROM copies', (fallback, fallback)),
+                            ('SELECT min(ifnull(total,CAST(0 AS DECIMAL(10,3))))=? FROM copies', (fallback,)),
+                            ('SELECT max(CASE WHEN id>0 THEN id END+1)=?,min(coalesce(id,id)*2)=? FROM copies',
+                             (fallback, fallback)),
+                            ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (fallback,) * 3),
+                            ('SELECT lag(iif(id>0,id,NULL),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
+                            ('SELECT max(CASE WHEN id>0 THEN ? ELSE total END)=? FROM copies', (fallback, fallback)),
+                            ('SELECT max(CASE WHEN id>0 THEN coalesce(total,NULL) END)=? FROM copies UNION ALL '
+                             'SELECT min(ifnull(qty,NULL))=? FROM prices', (vp, vi))]
+                        for idx, (query, types) in enumerate(choice_arguments):
+                            log('Choice argument case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS choice argument metadata', route, 'Legacy' if legacy else 'Auto', len(choice_arguments))
+                        query = ('SELECT max(CASE WHEN id=? THEN id END) OVER () IS ?,'
+                                 'min(iif(id=?,id,NULL)) OVER () IS ?,'
+                                 'lag(coalesce(id,NULL),1,NULL) OVER w IS ?,'
+                                 'lead(ifnull(id,NULL)) OVER w IS ? FROM copies WHERE id IN (301,302) '
+                                 'WINDOW w AS (ORDER BY id) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        types = (integer, vi, integer, vi, vi, vi)
+                        params = [I() for _ in types]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else types[number-1])
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for target in (301, 302):
+                            for param in params:
+                                param.value = target
+                            params[3].value = 603 - target
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (1, 0, key == 302 and target == 301, key == 301 and target == 302)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == int(want),
+                                            f'Choice argument {number} got {actual.value} for {key} and {target}')
+                            require(fetch(stmt) == 100, 'Extra choice argument row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(types, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS choice argument execution', route, '301 then 302')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
