@@ -359,7 +359,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def audit(lib, log, driver=""):
+def audit(lib, log, driver="", baseline=None):
     def fn(name, *args):
         f = getattr(lib, name)
         f.restype, f.argtypes = S, args
@@ -396,6 +396,39 @@ def audit(lib, log, driver=""):
                 state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
                 check(diag(2, dbc, 1, state, None, msg, 512, None), 'Manager CLI year')
                 log('Manager CLI year', rc, state.raw[:10].decode('utf-16le'))
+            # A manager can expose its own APIs and filter driver features.
+            # Record those differences without attributing them to the DLL.
+            def state_for(rc):
+                require(rc == -1, f'Unexpected manager return {rc}')
+                state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
+                check(diag(2, dbc, 1, state, None, msg, 512, None), 'Manager diagnostic')
+                return state.raw[:10].decode('utf-16le')
+
+            flags, statuses = {}, {}
+            for key, name in FUNCTIONS.items():
+                flag = U(99)
+                rc = functions(dbc, int(key), C.byref(flag))
+                if rc in (0, 1):
+                    require(flag.value in (0, 1), f'Manager {name} invalid flag')
+                    flags[key] = flag.value
+                else:
+                    flags[key] = state_for(rc)
+                log('Function', key, name, flags[key], 'manager')
+            for key, name in INFO.items():
+                buf, size = C.create_string_buffer(8192), S(-1)
+                rc = info(dbc, int(key), buf, len(buf), C.byref(size))
+                if rc in (0, 1):
+                    require(0 <= size.value < len(buf), f'Manager {name} length {size.value}')
+                    statuses[key] = 'OK' if rc == 0 else 'WITH_INFO'
+                else:
+                    statuses[key] = state_for(rc)
+                log('Info', key, name, statuses[key], size.value, 'manager')
+            for label, names, direct, observed in (
+                    ('functions', FUNCTIONS, baseline[0], flags),
+                    ('info', INFO, baseline[1], statuses)):
+                differences = [f'{names[k]}={direct[k]}->{v}' for k, v in observed.items()
+                               if direct[k] != v]
+                log('Manager', label, len(observed), 'differences', len(differences), *differences)
             return
         for code in (116, 10021, 10022, 10023, 10024, 10025):
             width = 2 if code == 116 else 4
@@ -421,6 +454,7 @@ def audit(lib, log, driver=""):
         require({i for i in range(4000) if new[i >> 4] & (1 << (i & 15))} == expected, 'bitmap')
         log('PASS FUNCTIONS', len(FUNCTIONS), 'supported', len(expected))
         failures = []
+        statuses = {}
         for key, name in INFO.items():
             buf, size = C.create_string_buffer(8192), S(-1)
             rc = info(dbc, int(key), buf, len(buf), C.byref(size))
@@ -433,9 +467,11 @@ def audit(lib, log, driver=""):
             else:
                 require(rc == 0 and 0 <= size.value < len(buf), f'{name} {rc} {size.value}')
                 status = 'OK'
+            statuses[key] = status
             log('Info', key, name, status, size.value)
         log('Info totals', len(INFO), 'unsupported', len(failures), *failures)
         require(failures == ["SQL_XOPEN_CLI_YEAR"], "Unexpected driver information gap")
+        return {k: int(int(k) in expected) for k in FUNCTIONS}, statuses
     finally:
         if connected:
             check(disconnect(dbc), 'disconnect')
@@ -472,11 +508,11 @@ def main():
             else:
                 log('Local Unicode driver probe')
                 lib = C.CDLL(sys.argv[1])
-            audit(lib, log)
+            baseline = audit(lib, log)
             if sys.platform == "win32":
-                audit(C.WinDLL("odbc32.dll"), log, "DRIVER={SQLite3 ODBC Driver (CIS fork)};")
+                audit(C.WinDLL("odbc32.dll"), log, "DRIVER={SQLite3 ODBC Driver (CIS fork)};", baseline)
             else:
-                audit(C.CDLL("libodbc.so.2"), log, "DRIVER=" + sys.argv[1] + ";")
+                audit(C.CDLL("libodbc.so.2"), log, "DRIVER=" + sys.argv[1] + ";", baseline)
             log('PASS INVENTORY')
         except Exception:
             traceback.print_exc(file=stream)

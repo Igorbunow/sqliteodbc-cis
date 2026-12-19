@@ -187,4 +187,4 @@ The original project is Christian Werner's SQLite ODBC Driver (<http://www.ch-we
 
 ## ODBC API coverage
 
-See the [function inventory and verification backlog](ODBC_API.md).
+See the [ODBC compatibility matrix and remaining work](ODBC_API.md).

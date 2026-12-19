@@ -1,4 +1,54 @@
-# ODBC API inventory — alpha.219 audit of alpha.218
+# ODBC compatibility matrix — alpha.336
+
+The Windows x64 build at 028a061 uses SQLite 3.55.0 and advertises ODBC
+03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
+2026-12-20. The installed SHA-256 matched the local DLL. These results
+cover the listed scenarios. The historical inventory and subsequent
+change records below describe earlier builds.
+
+## Windows x64 acceptance
+
+| Area | Verified on alpha.336 | Scope and limits |
+|---|---|---|
+| Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
+| Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
+| Row operations | Position, refresh, update, delete and four bulk operations on each scrollable cursor | Independent reads check database changes. Writes require an eligible target and usable keys. |
+| Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route | One active async statement per connection. No async connection operations or event notification. |
+| Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
+| Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters, IPD names and separate subtype edits remain outside the writable subset. |
+| SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
+
+## Interface inventory
+
+The alpha.336 Windows PE export table matches all 79 SQL names in
+[test_odbc_inventory.py](tests/test_odbc_inventory.py). The following
+runtime results are from the local Unicode build. Windows manager results
+for the expanded inventory remain pending.
+
+| Probe | Direct driver | unixODBC |
+|---|---|---|
+| SQLGetFunctions | 74 of 78 IDs advertised. Individual answers agree with all 100 legacy slots and 4000 bitmap positions. | 78 individual requests. The four differences are listed below. |
+| SQLDataSources, SQLDrivers, SQLAllocHandleStd | Not advertised | Advertised |
+| SQLCancelHandle | Not advertised | HY095 |
+| SQLGetInfo | 178 of 179 IDs succeed. SQL_XOPEN_CLI_YEAR returns HYC00. | 179 succeed. SQL_XOPEN_CLI_YEAR returns 1994. |
+
+The [CLI year](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
+describes the manager. The inventory compares status codes for information
+types and individual function availability. It does not equate a successful
+return with a correct value. Manager differences are logged for review.
+PASS INVENTORY checks the direct baseline and completion of the probe.
+
+## Remaining work
+
+1. Compare Windows manager differences with the local results on this DLL.
+2. Exercise descriptor subtype edits and IPD consistency across binding
+   orders. Keep unsupported output directions explicit.
+3. Expand cursor checks to fallback queries, partial keys and concurrent
+   changes. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
+4. Treat ODBC 3.8 handle cancellation and notification as a separate
+   interface decision. Keep the advertised version at 03.50.
+
+## Historical alpha.219 audit of alpha.218
 
 For the current [SQLDescribeParam coverage](#sqldescribeparam-coverage), see the consolidated matrix below.
 
@@ -28,7 +78,7 @@ This audit adds no binary changes.
   tests before the probe plus the seven legacy coverage updates. A reference does not prove execution,
   and zero can miss wrappers. This is a coverage triage, not certification.
 
-## Priorities
+## Historical priorities
 
 1. [Legacy handles](tests/test_legacy_handles.py) passed direct and unixODBC
    tests on alpha.220. Windows x64 passed on 20261217T191254Z.
@@ -60,7 +110,7 @@ records its own CLI year separately.
 | 10024 | SQL_DRIVER_AWARE_POOLING_SUPPORTED | Zero, no driver-aware pooling |
 | 10025 | SQL_ASYNC_NOTIFICATION | Zero, unsupported |
 
-## Functions
+## Functions at alpha.218
 
 | ID | Function | Windows export and source | Flag | Assessment | Test files |
 |---:|---|---|---:|---|---:|
