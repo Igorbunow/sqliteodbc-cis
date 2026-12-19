@@ -3669,7 +3669,7 @@ def exercise(lib, driver, version, log):
                         check_repeated_source('derived', query, (integer, vp, vi))
                         aggregate_cases = [
                             ('SELECT count(*) FILTER(WHERE qty=?), 1 AND id=? FROM prices', (integer, label)),
-                            ('SELECT id FROM prices GROUP BY id HAVING id=? ORDER BY 1 AND id=?', (label, fallback)),
+                            ('SELECT id FROM prices GROUP BY id HAVING id=? ORDER BY 1 AND id=?', (label, label)),
                             ('SELECT count(*) FILTER(WHERE qty IS NOT DISTINCT FROM ?) FROM prices '
                              'GROUP BY cost HAVING cost=?', (integer, price)),
                             ('SELECT sum(qty) FILTER(WHERE cost BETWEEN ? AND ?) OVER w FROM prices '
@@ -4841,6 +4841,90 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS projection execution', route, '1 1 0, 0 0 1, 1 1 1')
+                        ordering_cases = [
+                            ('SELECT id FROM copies ORDER BY id=?', (integer,)),
+                            ('SELECT id FROM prices ORDER BY id=? DESC,qty>? ASC', (label, integer)),
+                            ('SELECT id FROM copies ORDER BY ?<total DESC NULLS LAST,id=? NULLS FIRST', (price, integer)),
+                            ('SELECT id FROM prices ORDER BY ((qty)=(?)) ASC NULLS FIRST LIMIT ? OFFSET ?',
+                             (integer, page, page)),
+                            ('SELECT id FROM prices WHERE qty=? ORDER BY id LIKE ? DESC,cost BETWEEN ? AND ?',
+                             (integer, label, price, price)),
+                            ('SELECT id FROM prices ORDER BY (id,qty) IN (VALUES (?,?),(?,?)) DESC', (label, integer) * 2),
+                            ('SELECT id FROM prices ORDER BY 1 AND id=?', (label,)),
+                            ('SELECT id FROM prices ORDER BY 1 AND id+1=?', (fallback,)),
+                            ('SELECT count(*) FROM copies GROUP BY id=?', (integer,)),
+                            ('SELECT count(*) FROM prices GROUP BY qty>?,id GLOB ? HAVING cost>? ORDER BY id=?',
+                             (integer, label, price, label)),
+                            ('SELECT count(*) FROM copies GROUP BY (total BETWEEN ? AND ?) ORDER BY count(*)>? LIMIT ?',
+                             (price, price, fallback, page)),
+                            ('SELECT p.id FROM prices p JOIN copies c ON c.total=? ORDER BY p.id=?,c.id=?',
+                             (price, label, integer)),
+                            ('SELECT qty FROM price_view GROUP BY qty=? ORDER BY cost>? DESC', (vi, vp)),
+                            ('WITH x AS (SELECT qty,id FROM prices) SELECT id FROM x ORDER BY qty=?,id=?', (vi, vl)),
+                            ('SELECT id FROM copies ORDER BY (SELECT qty FROM prices WHERE cost=?),id=?', (price, integer)),
+                            ('SELECT id FROM copies ORDER BY CASE WHEN total=? THEN ? END,id=?', (price, fallback, integer)),
+                            ('SELECT id FROM prices ORDER BY qty+1=?,? DESC,cost>?+1', (fallback,) * 3),
+                            ('SELECT id AS flag FROM copies ORDER BY flag=?', (fallback,)),
+                            ('SELECT row_number() OVER (ORDER BY id=? DESC,total>?) FROM copies', (integer, price)),
+                            ('SELECT count(*) OVER (PARTITION BY qty>? ORDER BY id=? ROWS ? PRECEDING) FROM prices',
+                             (integer, label, page)),
+                            ('SELECT sum(total) OVER w FROM copies WINDOW w AS (PARTITION BY id=? ORDER BY total>? '
+                             'GROUPS BETWEEN ? PRECEDING AND CURRENT ROW) ORDER BY id=?', (integer, price, page, integer)),
+                            ('SELECT count(*) OVER (PARTITION BY id IN (?,?)) FROM prices', (label, label)),
+                            ('SELECT group_concat(id ORDER BY qty=? DESC) FROM prices', (integer,)),
+                            ('INSERT INTO copies SELECT ?,id,cost FROM prices ORDER BY id=? DESC LIMIT ? RETURNING id=?',
+                             (integer, label, page, integer))]
+                        for idx, (query, types) in enumerate(ordering_cases):
+                            log('Ordering case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS ordering metadata', route, 'Legacy' if legacy else 'Auto', len(ordering_cases))
+                        query = ('SELECT id,count(*) OVER (PARTITION BY total>?),row_number() OVER (ORDER BY id=? DESC) '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id=? DESC')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, rows in [((70, 302, 301), [(301, 1, 2), (302, 1, 1)]),
+                                           ((50, 302, 302), [(302, 2, 1), (301, 2, 2)])]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in rows:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(row, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Ordering column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra ordering row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS ordering execution', route, '301 302 then 302 301 partitions 1 2')
+                        query = ('SELECT min(id),count(*) FROM copies WHERE id IN (301,302) '
+                                 'GROUP BY total>? ORDER BY min(id)')
+                        ok(prepare, stmt, wide(query), -3)
+                        check(1, fallback if legacy else price)
+                        ok(bind, stmt, 1, 1, 4, 4, 10, 0, C.byref(values[0]), 4, C.byref(length))
+                        check(1, vi)
+                        for threshold, groups in [(70, [(301, 1), (302, 1)]), (50, [(301, 2)])]:
+                            values[0].value = threshold
+                            ok(fn('SQLExecute', P), stmt)
+                            for group in groups:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(group, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Group column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra group')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        check(1, fallback if legacy else price)
+                        log('PASS grouping execution', route, 'two groups of 1 then one group of 2')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

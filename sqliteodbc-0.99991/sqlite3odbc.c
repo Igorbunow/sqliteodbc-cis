@@ -10886,6 +10886,39 @@ param_insert_marker(ParamToken *t, int first, int n, int projection)
     return end < n && (PW(end,",") || PW(end,")")) ? pos : 0;
 }
 
+/* Split GROUP BY, PARTITION BY and ORDER BY at the clause's own
+ * depth. A closing parenthesis ends a window or aggregate list.
+ * Ordering modifiers belong to the term, not its comparison operand. */
+static void
+param_by_terms(ParamToken *t, int first, int n, int ordering)
+{
+    int i, depth = 0;
+    for (i = first; i <= n; ++i) {
+        int end = i;
+        if (i < n) {
+            if (PW(i,"(")) { ++depth; continue; }
+            if (depth) {
+                if (PW(i,")")) --depth;
+                continue;
+            }
+            if (!PW(i,",") && !PW(i,")") && !PW(i,";") &&
+                !PW(i,"having") && !PW(i,"limit") && !PW(i,"returning") &&
+                !(PW(i,"order") && PW(i+1,"by")) &&
+                !(PW(i,"window") && PW(i+2,"as")) &&
+                !(PW(i,"on") && PW(i+1,"conflict")) &&
+                !(i > first && (PW(i,"rows") || PW(i,"range") || PW(i,"groups"))))
+                continue;
+        }
+        if (ordering && end >= first+3 && PW(end-2,"nulls") &&
+            (PW(end-1,"first") || PW(end-1,"last"))) end -= 2;
+        if (ordering && end > first+1 && (PW(end-1,"asc") || PW(end-1,"desc")))
+            --end;
+        if (end > first) param_condition(t, first, end);
+        if (i == n || !PW(i,",")) break;
+        first = i+1;
+    }
+}
+
 /* SELECT and RETURNING aliases name the output, not the operands. */
 static void
 param_result_item(ParamToken *t, int first, int end)
@@ -11155,6 +11188,9 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             PW(i-1,"(") && PW(i-2,"filter") && PW(i-3,")"))
             filter_depth = depth;
         if (filter_depth && depth == filter_depth && PW(i,")")) filter_depth = 0;
+        if (read_select && PW(i+1,"by") && (PW(i,"order") ||
+            (!depth && PW(i,"group")) || (depth && PW(i,"partition"))))
+            param_by_terms(t, i+2, n, PW(i,"order"));
         if (read_select && !depth && (PW(i,"group") || PW(i,"order") ||
             PW(i,"limit") || (PW(i,"window") && PW(i+2,"as"))))
             where = 0;

@@ -1552,3 +1552,18 @@ independently of any preceding FILTER. In INSERT SELECT, standalone
 markers still inherit destination types where positions are known.
 An AS alias does not change the operand type. Computed operands such
 as id+1 retain the fallback. Legacy and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.307 (736e4fc) passed on 2026-12-19.
+All 28 SELECT comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned (1, 1, 0),
+(0, 0, 1) and (1, 1, 1). The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Ordering and grouping parameter metadata — alpha.308
+
+ParameterMetadata=Auto recognizes comparisons against source columns in
+ORDER BY, GROUP BY and window PARTITION BY terms. Aggregate and window
+ordering can include multiple terms, ASC or DESC and NULLS FIRST or LAST.
+Window frame offsets and LIMIT retain their independent types. A standalone
+sort marker, an unresolved result alias or a computed operand such as id+1
+retains the fallback. Legacy mode and SQL execution are unchanged.
