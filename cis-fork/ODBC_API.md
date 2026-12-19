@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.337
+# ODBC compatibility matrix — alpha.338
 
-The Windows x64 build at 5fa7a26 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 8f80c3e uses SQLite 3.55.0 and advertises ODBC
 03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -8,7 +8,7 @@ change records below describe earlier builds.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.337 | Scope and limits |
+| Area | Verified on alpha.338 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -41,7 +41,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify alpha.338 positional IPD checks on Windows.
+1. Compare ODBC 3.0 and 3.8 applications on the accepted Windows driver.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
@@ -2220,3 +2220,33 @@ through SQLBindParameter remains input-only.
 
 Local ASan/UBSan runs passed the updated ATTRIBUTES suite directly and
 through unixODBC, including the inventory and cursor regression.
+
+Windows x64 alpha.338 passed the inventory and ATTRIBUTES suite on
+2026-12-20. The installed DLL matched the package. Positional IPD checks
+passed directly and through the manager, along with all eight cursor
+configurations and eight function mask checks.
+
+## ODBC 3.8 application probe on alpha.338
+
+Run [test_odbc38_compat.py](tests/test_odbc38_compat.py) against the
+unchanged 03.50 installation. Each process uses a private in-memory database.
+The direct control expects HY024 for SQL_OV_ODBC3_80 and then tests ODBC 3.0
+on a fresh environment. The manager runs request versions 3.0 and 3.8,
+verify prepared Unicode and integer results and check statement reuse after
+HY008. The log distinguishes actual cancellation from fallback to SQLCancel.
+[SQLCompleteAsync](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcompleteasync-function)
+is probed on the 3.8 manager path when exported. A passing probe does not
+certify optional functions or driver conformance.
+
+On the local Unicode build with ASan and UBSan, unixODBC reported 03.52,
+accepted both application modes and returned 01000 on the 3.8 connection.
+Both cancellation calls produced HY008 and the subsequent reads passed.
+SQLCompleteAsync was unavailable. With C type 0x4000 the 3.0 manager
+returned HY003 for all three probes. Direct calls and the 3.8 manager path
+accepted SQLBindParameter, rejected SQLBindCol with HY003 and returned
+SQL_ERROR without a diagnostic for SQLGetData. No unknown binding was
+executed. Windows comparison is pending.
+
+Before changing the advertised version, review C type validation, pooled
+connection reset and legacy application behavior against the
+[Microsoft upgrade guidance](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver).
