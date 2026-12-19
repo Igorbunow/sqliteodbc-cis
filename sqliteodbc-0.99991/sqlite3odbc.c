@@ -10886,14 +10886,21 @@ param_insert_marker(ParamToken *t, int first, int n, int projection)
     return end < n && (PW(end,",") || PW(end,")")) ? pos : 0;
 }
 
-/* Map simple SELECT items before resolving the read side of an INSERT.
- * Commas inside functions do not advance the destination. After a star
- * expansion the following positions are unknown. Return the FROM index
- * or n for a SELECT without a source. */
-static int
-param_insert_projection(ParamToken *t, int i, int n)
+/* SELECT and RETURNING aliases name the output, not the operands. */
+static void
+param_result_item(ParamToken *t, int first, int end)
 {
-    int first, depth = 0, pos = 1;
+    if (end >= first+3 && PW(end-2,"as")) end -= 2;
+    if (first < end) param_condition(t, first, end);
+}
+
+/* Comparisons read source columns. Only a standalone marker in INSERT
+ * SELECT inherits its destination type. After a star expansion those
+ * positions are unknown. Return the FROM index or n without a source. */
+static int
+param_projection(ParamToken *t, int i, int n, int insert)
+{
+    int first, depth = 0, pos = insert;
     if (PW(i,"all") || PW(i,"distinct")) ++i;
     first = i;
     for (; i <= n; ++i) {
@@ -10904,6 +10911,7 @@ param_insert_projection(ParamToken *t, int i, int n)
             !PW(i,"where") && !PW(i,"group") && !PW(i,"order") &&
             !PW(i,"limit") && !(PW(i,"on") && PW(i+1,"conflict")) &&
             !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
+        param_result_item(t, first, i);
         if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
         if (pos) {
             int marker = param_insert_marker(t, first, i, 1);
@@ -10953,10 +10961,7 @@ param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
             if (PW(i,")") && --depth < 0) return -1;
             if (depth || (!PW(i,",") && !PW(i,";"))) continue;
         }
-        if (i > start) {
-            int end = i >= start+3 && PW(i-2,"as") ? i-2 : i;
-            param_condition(t, start, end);
-        }
+        param_result_item(t, start, i);
         start = i+1;
     }
     if (depth) return -1;
@@ -10999,6 +11004,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
     CISREC *targets = NULL;
     int target_count = 0, in_limit = 0, page_marker = 0;
 
+    param_case_pairs(t, n);
     insert = PW(0,"insert") || PW(0,"replace");
     if (insert || PW(0,"delete") || PW(0,"update")) {
         i = 1;
@@ -11010,12 +11016,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
          * markers untyped while allowing explicit CAST metadata. */
         i = n;
     } else if (PW(0,"select")) {
-        /* IS [NOT] DISTINCT FROM in a projection is not a source list. */
-        for (i = 1; i < n; ++i) {
-            if (PW(i,"from") && !PW(i-1,"distinct")) break;
-            if (PW(i,"select")) goto done;
-        }
-        ++i;
+        i = param_projection(t, 1, n, 0) + 1;
     } else goto done;
     if (i < n && PW(0,"select")) {
         source_count = param_sources(t, i, n, sources, array_size(sources));
@@ -11106,7 +11107,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         memset(&sources[0], 0, sizeof(sources[0]));
         source_count = 0;
         table = alias = NULL;
-        i = param_insert_projection(t, select_at+1, n);
+        i = param_projection(t, select_at+1, n, 1);
         if (i < n) {
             source_count = param_sources(t, i+1, n, sources, array_size(sources));
             if (!source_count) goto done;
@@ -11116,7 +11117,6 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         /* Read predicates belong only to SELECT sources. */
         insert = 0;
     }
-    param_case_pairs(t, n);
     for (i = select_at, j = k = 0; i < n; ++i) {
         const char *column = NULL;
         int write_side = select_at && conflict != NO_CONFLICT;

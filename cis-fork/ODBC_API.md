@@ -1536,3 +1536,19 @@ table. INSERT SELECT and UPDATE FROM read sources do not supply types
 for these references. Subqueries retain their own scope. A standalone
 marker or arithmetic operand does not inherit the type of a result
 alias. Explicit casts, Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.306 (20b94cf) passed on 2026-12-19.
+All 24 RETURNING cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. Updates returned (1, -1, 1) and (0, 91, 0),
+stored 72 and 91 and preserved 62 in the control row. The installed
+DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### SELECT result comparisons — alpha.307
+
+ParameterMetadata=Auto resolves simple comparisons, row predicates,
+BETWEEN, IN and pattern matches in SELECT result expressions against
+the read sources. This includes comparisons following AND and OR
+independently of any preceding FILTER. In INSERT SELECT, standalone
+markers still inherit destination types where positions are known.
+An AS alias does not change the operand type. Computed operands such
+as id+1 retain the fallback. Legacy and SQL execution are unchanged.

@@ -3668,7 +3668,7 @@ def exercise(lib, driver, version, log):
                                  'WHERE d.total=? AND d.id=?')
                         check_repeated_source('derived', query, (integer, vp, vi))
                         aggregate_cases = [
-                            ('SELECT count(*) FILTER(WHERE qty=?), 1 AND id=? FROM prices', (integer, fallback)),
+                            ('SELECT count(*) FILTER(WHERE qty=?), 1 AND id=? FROM prices', (integer, label)),
                             ('SELECT id FROM prices GROUP BY id HAVING id=? ORDER BY 1 AND id=?', (label, fallback)),
                             ('SELECT count(*) FILTER(WHERE qty IS NOT DISTINCT FROM ?) FROM prices '
                              'GROUP BY cost HAVING cost=?', (integer, price)),
@@ -4776,6 +4776,71 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS returning execution', route, '1 -1 1, 0 91 0 unchanged 62')
+                        projection_cases = [
+                            ('SELECT 1 AND id=? FROM prices', (label,)),
+                            ('SELECT 1 AND id=? FROM copies', (integer,)),
+                            ('SELECT 1 AND id+1=? FROM copies', (fallback,)),
+                            ('SELECT count(*) FILTER(WHERE qty=?), 1 AND id+1=? FROM prices', (integer, fallback)),
+                            ('SELECT qty=?,cost>? FROM prices', (integer, price)),
+                            ('SELECT ?=id AS matched,?<=qty AS available FROM prices', (label, integer)),
+                            ('SELECT DISTINCT ((qty)=(?)) AS flag FROM prices', (integer,)),
+                            ('SELECT ALL p.id COLLATE NOCASE LIKE ?,p.cost BETWEEN ? AND ? FROM prices p',
+                             (label, price, price)),
+                            ('SELECT qty IS DISTINCT FROM ?,? IS NOT DISTINCT FROM id FROM prices', (integer, label)),
+                            ('SELECT id NOT IN ((?),?),cost=? FROM prices WHERE qty=?', (label, label, price, integer)),
+                            ('SELECT (id,qty)=(?,?),cost<>? AS x FROM prices', (label, integer, price)),
+                            ('SELECT (qty,cost) IN (VALUES (?,?),(?,?)) FROM prices', (integer, price) * 2),
+                            ('SELECT id GLOB ? AND qty>? OR cost=? AS flag FROM prices', (label, integer, price)),
+                            ('SELECT *,qty=?,? AS extra FROM prices', (integer, fallback)),
+                            ('SELECT p.*,p.id=?,c.id=? FROM prices p JOIN copies c ON c.total=?', (label, integer, price)),
+                            ('SELECT qty=?,cost=? FROM price_view', (vi, vp)),
+                            ('WITH x AS (SELECT qty,id FROM prices WHERE cost=?) SELECT id=?,qty=? FROM x',
+                             (price, vl, vi)),
+                            ('SELECT [item name]=?,id=? FROM [other db].[p q]', (label, integer)),
+                            ('SELECT id=? FROM copies UNION ALL SELECT id=? FROM prices LIMIT ?', (integer, label, page)),
+                            ('SELECT (SELECT id=? FROM prices WHERE qty=?),id=? FROM copies', (label, integer, integer)),
+                            ('SELECT (SELECT c.id=?),c.total=? FROM copies c', (integer, price)),
+                            ('INSERT INTO copies SELECT ?,id=?,cost=? FROM prices WHERE qty=?',
+                             (integer, label, price, integer)),
+                            ('INSERT INTO copies SELECT id=? AS flag,?,? FROM prices RETURNING id=?',
+                             (label, label, price, integer)),
+                            ('SELECT qty+1=?,id=?||?,cost=? FROM prices', (fallback, fallback, fallback, price)),
+                            ('SELECT ?,? AS id,qty+? FROM prices', (fallback,) * 3),
+                            ('SELECT ?=?,qty=CAST(? AS DECIMAL(10,2)),id=? FROM prices', (fallback, fallback, vp, label)),
+                            ('SELECT CASE WHEN qty=? THEN ? END,cost=? FROM prices', (integer, fallback, price)),
+                            ('SELECT id=? AS code,total>? AS id FROM copies WHERE id=? LIMIT ?',
+                             (integer, price, integer, page))]
+                        for idx, (query, types) in enumerate(projection_cases):
+                            log('Projection case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS projection metadata', route, 'Legacy' if legacy else 'Auto', len(projection_cases))
+                        query = ('SELECT id=? AS same_id, total BETWEEN ? AND ? AS in_range, ?<total AS above '
+                                 'FROM copies WHERE id=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, price, price, price, integer)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((301, 90, 92, 91, 301), (1, 1, 0)),
+                                           ((301, 90, 92, 61, 302), (0, 0, 1)),
+                                           ((302, 62, 62, 60, 302), (1, 1, 1))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'Projection column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra projection row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS projection execution', route, '1 1 0, 0 0 1, 1 1 1')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
