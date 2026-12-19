@@ -4635,6 +4635,77 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS conditional execution', route, '51 54, 52 55, 53 54')
+                        comparison_cases = [
+                            ('SELECT nullif(qty,?) FROM prices', (integer,)),
+                            ('SELECT nullif(?,cost) FROM prices', (price,)),
+                            ('SELECT NULLIF((p.id COLLATE NOCASE),((?))) FROM prices p', (label,)),
+                            ('SELECT nullif((? COLLATE BINARY),((qty))) FROM prices', (integer,)),
+                            ('SELECT like(?,id),glob(?,id) FROM prices', (label, label)),
+                            ("SELECT LIKE(?,p.id,'!'),glob((?),p.id) FROM prices p", (label, label)),
+                            ('SELECT like(?,id,?) FROM prices', (label, fallback)),
+                            ('SELECT like((?),id COLLATE NOCASE,(?)) FROM prices', (label, fallback)),
+                            ('SELECT like(id,?),glob(id,?) FROM prices', (fallback, fallback)),
+                            ('SELECT like(?,upper(id)),glob(?,id||?) FROM prices', (fallback,) * 3),
+                            ('SELECT nullif(?,?),nullif(qty+1,?),nullif(cost,?+1) FROM prices', (fallback,) * 4),
+                            ('SELECT nullif(abs(?),qty),nullif(?,cost+?) FROM prices', (fallback,) * 3),
+                            ('SELECT nullif(qty,CAST(? AS DECIMAL(10,2))),nullif(CAST(? AS INTEGER),id) FROM prices',
+                             (vp, vi)),
+                            ('SELECT coalesce(nullif(qty,?),?),ifnull(nullif(?,cost),?) FROM prices',
+                             (integer, fallback, price, fallback)),
+                            ('SELECT iif(like(?,id),nullif(qty,?),nullif(?,cost)) FROM prices', (label, integer, price)),
+                            ('SELECT CASE WHEN glob(?,id) THEN nullif(cost,?) END FROM prices', (label, price)),
+                            ('SELECT nullif(p.id,?),nullif(?,c.id) FROM prices p JOIN copies c ON c.total=?',
+                             (label, integer, price)),
+                            ('SELECT nullif(qty,?),nullif(?,cost) FROM price_view', (vi, vp)),
+                            ('WITH x AS (SELECT id,qty FROM prices) SELECT like(?,id),nullif(qty,?) FROM x', (vl, vi)),
+                            ('SELECT glob(?,[item name]),nullif(?,id) FROM [other db].[p q]', (label, integer)),
+                            ('SELECT id FROM prices WHERE like(?,id) AND qty=? ORDER BY nullif(cost,?) LIMIT ?',
+                             (label, integer, price, page)),
+                            ('UPDATE copies SET total=nullif(total,?) WHERE glob(?,code)', (price, label)),
+                            ('UPDATE copies AS c SET total=nullif(qty,?) FROM prices p WHERE like(?,p.id) AND c.id=?',
+                             (integer, label, integer)),
+                            ('INSERT INTO copies SELECT ?,nullif(id,?),nullif(?,cost) FROM prices WHERE qty=?',
+                             (integer, label, price, integer)),
+                            ('DELETE FROM copies WHERE like(?,code) AND nullif(id,?) IS NULL', (label, integer)),
+                            ('SELECT nullif(?,1),like(?,?),glob(?,?)', (fallback,) * 5)]
+                        for idx, (query, types) in enumerate(comparison_cases):
+                            log('Comparison function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS comparison metadata', route, 'Legacy' if legacy else 'Auto', len(comparison_cases))
+                        query = ("SELECT coalesce(nullif(qty,?),-1),coalesce(nullif(?,qty),-2),"
+                                 "like(?,id,'!'),glob(?,id) FROM prices WHERE id='a_b'")
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, integer, label, label)
+                        patterns = [C.create_string_buffer(16) for _ in range(2)]
+                        sizes = [L(), L()]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            if number <= 2:
+                                ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                                check(number, vi)
+                            else:
+                                ok(bind, stmt, number, 1, 1, 12, 15, 0, patterns[number-3], 16, C.byref(sizes[number-3]))
+                                check(number, (12, 15, 0, 2))
+                        for qty, pat, mask, want in [(53, b'a!_b', b'a?b', (-1, -2, 1, 1)),
+                                                     (54, b'axb', b'a*x', (53, 54, 0, 0)),
+                                                     (55, b'a%', b'A*', (53, 55, 1, 0))]:
+                            values[0].value = values[1].value = qty
+                            for buf, size, raw in zip(patterns, sizes, (pat, mask)):
+                                buf.value, size.value = raw, len(raw)
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'Comparison column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra comparison row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS comparison execution', route, '-1 -2 1 1, 53 54 0 0, 53 55 1 0')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

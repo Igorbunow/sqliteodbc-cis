@@ -1506,3 +1506,18 @@ condition/result pairs. Commas within row values, lists and nested calls
 do not advance the argument position. Result and default markers do not
 inherit a condition column type. Explicit casts retain their own types.
 Legacy mode and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.304 (f59d120) passed on 2026-12-19.
+All 24 conditional function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned (51, 54),
+(52, 55) and (53, 54). The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Comparison function parameter metadata — alpha.305
+
+ParameterMetadata=Auto uses the column type for a marker on either side
+of a NULLIF comparison. In like(pattern, column) and glob(pattern, column)
+only the pattern marker inherits the column type, matching the operator
+forms. The optional LIKE escape is independent. Expressions and pairs of
+markers retain the fallback unless independently typed. Legacy mode and
+SQL execution are unchanged.

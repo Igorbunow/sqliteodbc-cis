@@ -10654,6 +10654,29 @@ param_conditional_args(ParamToken *t, int i, int n)
     }
 }
 
+/* NULLIF compares either operand with its peer. In function form
+ * LIKE and GLOB take the pattern first. Match the same direction as
+ * column LIKE marker and keep the optional escape separate. */
+static void
+param_comparison_args(ParamToken *t, int fn, int n)
+{
+    int a, b, marker, column;
+    int i = param_operand(t, fn+2, n, 0, &a);
+    if (!i || !PW(i,",")) return;
+    i = param_operand(t, i+1, n, 0, &b);
+    if (!i || (!PW(i,")") && !(PW(fn,"like") && PW(i,",")))) return;
+    if (PW(a,"?") == PW(b,"?")) return;
+    if (PW(a,"?")) {
+        marker = a;
+        column = b;
+    } else {
+        if (!PW(fn,"nullif")) return;
+        marker = b;
+        column = a;
+    }
+    if (t[column].text[0]) t[marker].column = column;
+}
+
 /* Prepare only the WITH prefix and a read-only projection. The last
  * label tells us whether SQLite prefixes star expansions with aliases.
  * Never step this statement or fall through to a same-named table. */
@@ -11099,6 +11122,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (PW(i,"when")) param_case_test(t, i+1, n);
             if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
                 param_conditional_args(t, i+2, n);
+            if ((PW(i,"nullif") || PW(i,"like") || PW(i,"glob")) && PW(i+1,"("))
+                param_comparison_args(t, i, n);
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
             (table || PW(0,"select")) && i+1 < n &&
