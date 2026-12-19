@@ -10216,7 +10216,7 @@ typedef struct {
     int values_body;
     ParamOuter *outer;
     int quoted;
-    int cast_type; /* Relative offset to the type in a complete CAST operand. */
+    int result_type; /* Positive CAST type offset, negative ODBC type or zero. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10478,14 +10478,50 @@ param_cast_operand(ParamToken *t, int start, int n)
         else if (PW(i,")")) {
             if (--depth) continue;
             if (!type || type >= i) return 0;
-            t[start].cast_type = type - start;
+            t[start].result_type = type - start;
             return i+1;
         } else if (depth == 1 && PW(i,"as")) type = i+1;
     }
     return 0;
 }
 
-/* Return the token after a marker, column or cast. Parentheses before
+/* Skip one balanced argument list without consuming a sibling term. */
+static int
+param_after_list(ParamToken *t, int i, int n)
+{
+    int depth = 0;
+    if (i >= n || !PW(i,"(")) return 0;
+    for (; i < n; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")") && !--depth) return i+1;
+    }
+    return 0;
+}
+
+/* COUNT may be filtered or windowed. Ranking functions require OVER.
+ * Leave argument, filter and frame markers for their own inference. */
+static int
+param_count_operand(ParamToken *t, int start, int n)
+{
+    int count = PW(start,"count");
+    int i = param_after_list(t, start+1, n);
+    if (!i || (!count && i != start+3)) return 0;
+    if (count && i < n && PW(i,"filter") && PW(i+1,"(")) {
+        i = param_after_list(t, i+1, n);
+        if (!i) return 0;
+    }
+    if (i < n && PW(i,"over")) {
+        if (++i >= n) return 0;
+        if (PW(i,"(")) i = param_after_list(t, i, n);
+        else if (param_row_name(t+i)) ++i;
+        else return 0;
+        if (!i) return 0;
+    } else if (!count) return 0;
+    t[start].result_type = SQL_BIGINT;
+    return i;
+}
+
+/* Return the token after a marker, column or typed expression. Parentheses before
  * the left operand may also enclose the entire predicate. On the right,
  * every wrapper must close before the next predicate boundary. */
 static int
@@ -10503,6 +10539,11 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
     if (PW(i,"cast") && PW(i+1,"(")) {
         *pos = i;
         i = param_cast_operand(t, i, n);
+        if (!i) return 0;
+    } else if (PW(i+1,"(") && (PW(i,"count") || PW(i,"row_number") ||
+                               PW(i,"rank") || PW(i,"dense_rank"))) {
+        *pos = i;
+        i = param_count_operand(t, i, n);
         if (!i) return 0;
     } else {
         if (!PW(i,"?")) {
@@ -11074,10 +11115,11 @@ param_cast_type(ParamToken *t, int i, int n, char *type, int size)
 }
 
 static void
-param_cast_peer(STMT *s, ParamToken *t, int pos, int n, CISREC *record)
+param_result_peer(STMT *s, ParamToken *t, int pos, int n, CISREC *record)
 {
     char type[160];
-    const char *decl = param_cast_type(t, pos+t[pos].cast_type, n, type, sizeof(type));
+    const char *decl = t[pos].result_type == SQL_BIGINT ? "BIGINT" :
+        param_cast_type(t, pos+t[pos].result_type, n, type, sizeof(type));
     param_decl(s, record, decl, SQL_NULLABLE_UNKNOWN);
 }
 
@@ -11109,8 +11151,8 @@ param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
         if (t[i].outer && t[i].outer->column[0]) {
             column = t[i].outer->column;
             owner = t[i].outer->owner;
-        } else if (pos && t[pos].cast_type) {
-            param_cast_peer(s, t, pos, n, records + j);
+        } else if (pos && t[pos].result_type) {
+            param_result_peer(s, t, pos, n, records + j);
         } else if (pos) {
             column = t[pos].text;
             if (pos >= 2 && PW(pos-1,".")) owner = t[pos-2].text;
@@ -11373,10 +11415,10 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner;
-            if (read_select && pos > from_at && !t[pos].cast_type && !PW(pos-1,"."))
+            if (read_select && pos > from_at && !t[pos].result_type && !PW(pos-1,"."))
                 pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
-            if (t[pos].cast_type) {
-                param_cast_peer(s, t, pos, n, records + j++);
+            if (t[pos].result_type) {
+                param_result_peer(s, t, pos, n, records + j++);
                 continue;
             }
             owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;

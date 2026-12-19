@@ -1603,3 +1603,18 @@ A direct CAST of the first marker still supplies its own type. Arithmetic
 outside the cast, ambiguous aliases and unsupported precision or scale
 retain the fallback. Binding precedence, Legacy mode and execution are
 unchanged.
+
+Windows x64 acceptance for alpha.310 (73029e9) passed on 2026-12-19.
+All 32 CAST comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned 301 and
+302, then 302, then 303 and 304, then no rows. The installed DLL matched
+the manifest. DSN and ATTRIBUTES tests passed.
+
+### COUNT and ranking comparison metadata — alpha.311
+
+ParameterMetadata=Auto infers BIGINT with unknown nullability for markers
+compared with COUNT, ROW_NUMBER, RANK and DENSE_RANK results. This includes
+direct aliases, FILTER and named or inline windows. Input, filter and frame
+markers retain independent types. Arithmetic on results, SUM and AVG retain
+the fallback. Explicit casts, binding precedence, Legacy and execution are
+unchanged.

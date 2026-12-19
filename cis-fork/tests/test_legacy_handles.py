@@ -2484,6 +2484,7 @@ def exercise(lib, driver, version, log):
         bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
         integer, price, label = (4, 10, 0, 0), (3, 10, 2, 1), (-9, 40, 0, 1)
         page = (-5, 19, 0, 0)
+        offset_type = page[:3] + (2,)
         fallback = (-10, 65536, 0, 2)
 
         def check(index, expected):
@@ -3678,8 +3679,8 @@ def exercise(lib, driver, version, log):
                             ('SELECT qty FROM prices WHERE id=? GROUP BY qty HAVING ?<=qty LIMIT ?', (label, integer, page)),
                             ('SELECT cost,count(*) FROM prices GROUP BY cost HAVING cost BETWEEN ? AND ? '
                              'ORDER BY cost LIMIT ? OFFSET ?', (price, price, page, page)),
-                            ('SELECT count(*) FROM prices HAVING count(*)>?', (fallback,)),
-                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (fallback,)),
+                            ('SELECT count(*) FROM prices HAVING count(*)>?', (offset_type,)),
+                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (offset_type,)),
                             ('SELECT qty,count(*) FROM prices GROUP BY qty HAVING qty+1=? OR qty IN (?,?)',
                              (fallback, integer, integer)),
                             ('SELECT p.id,count(*) FROM prices p JOIN copies c ON p.qty=c.id '
@@ -3694,7 +3695,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT count(*) FILTER (WHERE qty=?), sum(qty) FILTER (WHERE cost<? OR id=?) '
                              'FROM prices GROUP BY id HAVING id=?', (integer, price, label, label)),
                             ('SELECT count(*) FILTER (WHERE qty+1=? OR id=?) FROM prices HAVING count(*)>?',
-                             (fallback, label, fallback)),
+                             (fallback, label, offset_type)),
                             ('SELECT count(*) FILTER (WHERE qty>?) OVER w FROM prices WHERE cost=? '
                              'WINDOW w AS (ORDER BY id)', (integer, price)),
                             ('SELECT qty FROM prices GROUP BY qty HAVING sum(cost) FILTER (WHERE id=?)>? AND qty=?',
@@ -3941,7 +3942,6 @@ def exercise(lib, driver, version, log):
                         ok(free_st, stmt, 3)
                         check(1, fallback)
                         log('PASS window frame range', route, '0.5 1.5')
-                        offset_type = page[:3] + (2,)
                         window_args = [
                             ('SELECT lead(1,?+coalesce(?,1),?) OVER ()', (fallback, fallback, fallback)),
                             ('SELECT nth_value(1,CAST((?) AS INTEGER)) OVER (),ntile((?)+1) OVER ()', (vi, fallback)),
@@ -4856,7 +4856,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT count(*) FROM prices GROUP BY qty>?,id GLOB ? HAVING cost>? ORDER BY id=?',
                              (integer, label, price, label)),
                             ('SELECT count(*) FROM copies GROUP BY (total BETWEEN ? AND ?) ORDER BY count(*)>? LIMIT ?',
-                             (price, price, fallback, page)),
+                             (price, price, offset_type, page)),
                             ('SELECT p.id FROM prices p JOIN copies c ON c.total=? ORDER BY p.id=?,c.id=?',
                              (price, label, integer)),
                             ('SELECT qty FROM price_view GROUP BY qty=? ORDER BY cost>? DESC', (vi, vp)),
@@ -4937,7 +4937,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT id AS qty FROM prices WHERE qty=?', (integer,)),
                             ('SELECT total AS id FROM copies ORDER BY id=?', (integer,)),
                             ('SELECT qty+1 AS units FROM prices WHERE units=?', (fallback,)),
-                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (fallback,)),
+                            ('SELECT count(*) AS hits FROM prices HAVING hits>?', (offset_type,)),
                             ('SELECT qty AS n,cost AS n FROM prices WHERE n=?', (fallback,)),
                             ('SELECT qty+1 AS n,cost AS n FROM prices WHERE n=?', (fallback,)),
                             ('SELECT p.id AS part,c.id AS num FROM prices p JOIN copies c ON p.qty=c.id '
@@ -5066,6 +5066,65 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS cast comparison execution', route, '301 302 then 302 then 303 304 then empty')
+                        count_cases = [
+                            ('SELECT count(*)>? FROM prices', (offset_type,)),
+                            ('SELECT ?<=count(id) FROM prices', (offset_type,)),
+                            ('SELECT count(DISTINCT qty) BETWEEN ? AND ? FROM prices', (offset_type,) * 2),
+                            ('SELECT count(coalesce(code,?)) IN (?,?) FROM copies', (fallback, offset_type, offset_type)),
+                            ('SELECT count(?)=? FROM copies', (fallback, offset_type)),
+                            ('SELECT count(*) AS n FROM copies HAVING n>?', (offset_type,)),
+                            ('SELECT count(*) n FROM copies ORDER BY n=?', (offset_type,)),
+                            ('SELECT count(*) AS id FROM copies GROUP BY id HAVING id=?', (integer,)),
+                            ('SELECT count(*) FILTER (WHERE qty=?)>? FROM prices', (integer, offset_type)),
+                            ('SELECT count(*) FILTER (WHERE cost>?) AS n FROM prices HAVING n=?', (price, offset_type)),
+                            ('SELECT count(*) OVER ()=? FROM copies', (offset_type,)),
+                            ('SELECT count(*) FILTER (WHERE total>?) OVER (ORDER BY id ROWS ? PRECEDING)>? FROM copies',
+                             (price, page, offset_type)),
+                            ('SELECT row_number() OVER (ORDER BY id)<=? FROM copies', (offset_type,)),
+                            ('SELECT ?<rank() OVER (ORDER BY total) FROM copies', (offset_type,)),
+                            ('SELECT dense_rank() OVER w=? FROM prices WINDOW w AS (ORDER BY qty)', (offset_type,)),
+                            ('SELECT row_number() OVER w AS n FROM copies WINDOW w AS (ORDER BY id) ORDER BY n=?',
+                             (offset_type,)),
+                            ('SELECT CASE count(*) WHEN ? THEN ? END FROM copies', (offset_type, fallback)),
+                            ('SELECT iif(count(*)>?, ?, ?) FROM prices', (offset_type, fallback, fallback)),
+                            ('SELECT count(*)+1=?,?=count(*)*2 FROM copies', (fallback, fallback)),
+                            ('SELECT sum(qty)>?,avg(qty)<? FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(count(*) AS INTEGER)=?,count(*)=CAST(? AS DECIMAL(10,2)) FROM copies', (vi, vp)),
+                            ('SELECT count(*) FROM prices WHERE qty>? HAVING count(*)>? LIMIT ?', (integer, offset_type, page)),
+                            ('SELECT id FROM copies WHERE EXISTS (SELECT count(*) FROM prices HAVING count(*)>?)',
+                             (offset_type,)),
+                            ('SELECT count(*)=? FROM copies UNION ALL SELECT count(*)<? FROM prices', (offset_type,) * 2)]
+                        for idx, (query, types) in enumerate(count_cases):
+                            log('Count comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS count comparison metadata', route, 'Legacy' if legacy else 'Auto', len(count_cases))
+                        query = ('SELECT id,count(*) OVER ()>?,row_number() OVER (ORDER BY id)<=?, '
+                                 'rank() OVER w=?,dense_rank() OVER w=? FROM copies WHERE id IN (301,302) '
+                                 'WINDOW w AS (ORDER BY total) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        for number in range(1, 5):
+                            check(number, fallback if legacy else offset_type)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for threshold, rows in [(1, [(301, 1, 1, 0, 0), (302, 1, 0, 1, 1)]),
+                                                (2, [(301, 0, 1, 1, 1), (302, 0, 1, 0, 0)])]:
+                            for value in values:
+                                value.value = threshold
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in rows:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(row, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Count column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra count row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 5):
+                            check(number, fallback if legacy else offset_type)
+                        log('PASS count comparison execution', route, '301 302 thresholds 1 2')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
