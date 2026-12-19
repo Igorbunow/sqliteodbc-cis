@@ -9752,7 +9752,8 @@ SQLDescribeParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT *dtype,
     if (dtype) *dtype = record.type;
     if (size) *size = record.size;
     if (decdigits) {
-        *decdigits = (record.type == SQL_TYPE_TIME || record.type == SQL_TYPE_TIMESTAMP || interval_type(record.type))
+        *decdigits = (record.type == SQL_TYPE_TIME || record.type == SQL_TYPE_TIMESTAMP ||
+                      record.type == SQL_TIME || record.type == SQL_TIMESTAMP || interval_type(record.type))
                      ? record.prec : record.scale;
     }
     if (nullable) *nullable = record.nullable;
@@ -10177,6 +10178,7 @@ parameter_metadata(CISREC *r, const BINDPARM *p)
     case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
     case SQL_BINARY: case SQL_VARBINARY: case SQL_LONGVARBINARY:
         break;
+    case SQL_TIME: case SQL_TIMESTAMP:
     case SQL_TYPE_TIME: case SQL_TYPE_TIMESTAMP:
         r->prec = p->scale;
         return;
@@ -10204,7 +10206,7 @@ typedef struct {
 typedef struct ParamCte {
     const char *name;
     struct ParamCte *parent;
-    int start, prefix, end, inspected;
+    int start, prefix, end, inspected, compound;
     sqlite3_stmt *projection;
 } ParamCte;
 
@@ -10218,6 +10220,7 @@ typedef struct {
     int quoted;
     int result_type; /* Positive CAST type offset, negative result tag or zero. */
     int row_peer; /* Next operand at the same position in an IN list or range. */
+    int projection; /* One-based subquery result ordinal for a row marker. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10250,7 +10253,12 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
             size < 1 || size > 38 || scale < 0 || scale > size) return;
         type = !strncasecmp(decl, "decimal", 7) ? SQL_DECIMAL : SQL_NUMERIC;
         b.scale = scale;
-    } else if (type == SQL_TYPE_TIMESTAMP || type == SQL_TYPE_TIME) {
+    } else if (type == SQL_TYPE_TIME || type == SQL_TIME) {
+        /* TIME(p) specifies fractional precision, not the display width. */
+        if (scale < 0 || scale > 9) return;
+        size = scale ? 9 + scale : 8;
+        b.scale = scale;
+    } else if (type == SQL_TYPE_TIMESTAMP || type == SQL_TIMESTAMP) {
         b.scale = scale;
     } else if (type == SQL_BIGINT) size = 19;
     else if (type == SQL_SMALLINT) size = 5;
@@ -10377,7 +10385,36 @@ static int param_operand(ParamToken *t, int i, int n, int left, int *pos);
 enum { PARAM_MARKER_LIMIT = 256, PARAM_TOKEN_LIMIT = 512 };
 /* Keep fixed result tags separate from positive CAST offsets. */
 enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3,
-       PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
+       PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5, PARAM_QUERY_RESULT = -6 };
+
+static int param_after_list(ParamToken *, int, int);
+
+static int
+param_subquery(ParamToken *t, int i)
+{
+    return PW(i,"(") && t[i].cte && !t[i].cte->name;
+}
+
+/* A literal can complete a row or a range without providing a column
+ * declaration. Preserve its position so the other members still match. */
+static int
+param_member(ParamToken *t, int i, int n, int *pos)
+{
+    int p = i;
+    if (p >= n) return 0;
+    if (PW(p,"null")) {
+        *pos = p;
+        return p+1;
+    }
+    if (PW(p,"+") || PW(p,"-")) ++p;
+    if (p < n && !t[p].quoted && t[p].text[0] >= '0' && t[p].text[0] <= '9') {
+        *pos = p++;
+        if (p+1 < n && PW(p,".") && !t[p+1].quoted &&
+            t[p+1].text[0] >= '0' && t[p+1].text[0] <= '9') p += 2;
+        return p;
+    }
+    return param_operand(t, i, n, 0, pos);
+}
 
 /* Compare row members by position. A bare marker can occur on either
  * side. Delay all links until every row and the boundary are valid. */
@@ -10392,7 +10429,7 @@ param_row_predicate(ParamToken *t, int i, int n)
     ++i;
     for (;;) {
         if (width == (int)array_size(left)) return 0;
-        i = param_operand(t, i, n, 0, &pos);
+        i = param_member(t, i, n, &pos);
         if (!i) return 0;
         left[width++] = pos;
         if (PW(i,")")) break;
@@ -10407,10 +10444,24 @@ param_row_predicate(ParamToken *t, int i, int n)
     list = PW(i,"in") && PW(i+1,"(");
     if (range) ++i;
     else if (list) {
-        i += 2;
-        if (PW(i,"values")) ++i;
+        ++i;
+        if (!param_subquery(t, i)) {
+            ++i;
+            if (PW(i,"values")) ++i;
+        }
     } else if (!(i = param_comparison(t, i))) return 0;
 
+    if (!range && param_subquery(t, i)) {
+        int end = param_after_list(t, i, n);
+        if (!end || !param_boundary(t, end, n)) return 0;
+        t[i].result_type = PARAM_QUERY_RESULT;
+        for (j = 0; j < width; ++j) {
+            if (!PW(left[j],"?")) continue;
+            t[left[j]].column = i;
+            t[left[j]].projection = j+1;
+        }
+        return 1;
+    }
     right = i;
     for (;;) {
         if (!PW(i,"(")) return 0;
@@ -10418,7 +10469,7 @@ param_row_predicate(ParamToken *t, int i, int n)
         ++i;
         for (j = 0; j < width; ++j) {
             int lhs = left[j];
-            i = param_operand(t, i, n, 0, &pos);
+            i = param_member(t, i, n, &pos);
             if (!i) return 0;
             if (PW(lhs,"?") || PW(pos,"?")) {
                 if (count == (int)array_size(links)) return 0;
@@ -10460,7 +10511,9 @@ param_row_predicate(ParamToken *t, int i, int n)
             t[marker].column = op;
             t[peer].row_peer = t[marker].row_peer;
             t[marker].row_peer = peer;
-        } else if (!PW(peer,"?")) t[marker].column = peer;
+        } else if (!PW(peer,"?") && (t[peer].result_type ||
+                   (param_row_name(t+peer) && t[peer].text[0])))
+            t[marker].column = peer;
     }
     return 1;
 }
@@ -10607,13 +10660,24 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
     int wraps = 0;
     while (i < n && (PW(i,"(") || (left && PW(i,"not")))) {
         if (PW(i,"(")) {
+            if (param_subquery(t, i)) break;
             if (left && param_row_predicate(t, i, n)) return 0;
             ++wraps;
         } else wraps = 0;
         ++i;
     }
     if (i >= n) return 0;
-    if (PW(i,"case")) {
+    if (param_subquery(t, i)) {
+        *pos = i;
+        i = param_after_list(t, i, n);
+        if (!i) return 0;
+        t[*pos].result_type = PARAM_QUERY_RESULT;
+    } else if (PW(i,"x") && i+1 < n && t[i+1].quoted == 2 &&
+               t[i+1].offset == t[i].offset+1) {
+        *pos = i;
+        t[i].result_type = PARAM_BINARY_RESULT;
+        i += 2;
+    } else if (PW(i,"case")) {
         if (t[i].case_end <= i || t[i].case_end >= n) return 0;
         *pos = i;
         t[i].result_type = PARAM_CHOICE_RESULT;
@@ -10629,6 +10693,7 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
     } else {
         if (!PW(i,"?")) {
             if (PW(i+1,".")) i += 2;
+            if (i < n && PW(i+1,".")) i += 2; /* schema.table.column */
             if (i >= n || !param_row_name(t+i)) return 0;
         }
         *pos = i++;
@@ -10639,6 +10704,27 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         i = param_collations(t, i+1, n);
     }
     return wraps && !left ? 0 : i;
+}
+
+/* An IN list may mix constants, expressions and bare markers. Only
+ * complete members inherit the left type. Never descend into an item. */
+static void
+param_in_members(ParamToken *t, int lhs, int first, int end)
+{
+    int i, depth = 0;
+    if (first < end && PW(first,"values")) ++first;
+    for (i = first; i <= end; ++i) {
+        int pos;
+        if (i < end) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) --depth;
+            if (depth || !PW(i,",")) continue;
+        }
+        if (first < i && (PW(first,"?") || PW(first,"(")) &&
+            param_operand(t, first, i, 0, &pos) == i && PW(pos,"?"))
+            t[pos].column = lhs;
+        first = i+1;
+    }
 }
 
 static void
@@ -10652,40 +10738,35 @@ param_predicate(ParamToken *t, int i, int n)
     if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") ||
                         (!reverse && (PW(i+1,"like") || PW(i+1,"glob"))))) ++i;
     if (PW(i,"between")) {
-        j = param_operand(t, i+1, n, 0, &first);
+        j = param_member(t, i+1, n, &first);
         if (!j || !PW(j,"and")) return;
-        j = param_operand(t, j+1, n, 0, &rhs);
+        j = param_member(t, j+1, n, &rhs);
         if (!j || !param_boundary(t, j, n)) return;
         if (reverse) {
             t[lhs].column = i;
             t[i].result_type = PARAM_CHOICE_RESULT;
-        } else if (PW(first,"?") && PW(rhs,"?"))
-            t[first].column = t[rhs].column = lhs;
+        } else {
+            if (PW(first,"?")) t[first].column = lhs;
+            if (PW(rhs,"?")) t[rhs].column = lhs;
+        }
+        return;
+    }
+    if (PW(i,"in") && param_subquery(t, i+1)) {
+        j = param_after_list(t, i+1, n);
+        if (reverse && j && param_boundary(t, j, n)) {
+            t[lhs].column = i+1;
+            t[i+1].result_type = PARAM_QUERY_RESULT;
+        }
         return;
     }
     if (PW(i,"in") && PW(i+1,"(")) {
+        j = param_after_list(t, i+1, n);
+        if (!j || !param_boundary(t, j, n)) return;
         if (reverse) {
-            j = param_after_list(t, i+1, n);
-            if (j && param_boundary(t, j, n)) {
-                t[lhs].column = i;
-                t[i].result_type = PARAM_CHOICE_RESULT;
-            }
-            return;
-        }
-        first = j = i+2;
-        for (;;) {
-            j = param_operand(t, j, n, 0, &rhs);
-            if (!j || !PW(rhs,"?")) return;
-            if (PW(j,")")) {
-                if (!param_boundary(t, j+1, n)) return;
-                /* Assign only after the entire list has matched. */
-                for (; first < j; ++first)
-                    if (PW(first,"?")) t[first].column = lhs;
-                return;
-            }
-            if (!PW(j,",")) return;
-            ++j;
-        }
+            t[lhs].column = i;
+            t[i].result_type = PARAM_CHOICE_RESULT;
+        } else param_in_members(t, lhs, i+2, j-1);
+        return;
     }
     like = !reverse && PW(i,"like");
     if (like || (!reverse && PW(i,"glob"))) ++i;
@@ -10822,7 +10903,10 @@ param_case_results(ParamToken *t, int pos, int n)
             i = t[i].case_end;
         } else if (PW(i,"then")) first = i+1;
         else if (i == end || PW(i,"when") || PW(i,"else")) {
-            if (first) param_choice_marker(t, pos, first, i);
+            if (first) {
+                param_condition(t, first, i);
+                param_choice_marker(t, pos, first, i);
+            }
             first = PW(i,"else") ? i+1 : 0;
         }
     }
@@ -10841,9 +10925,8 @@ param_choice_args(ParamToken *t, int fn, int end, int conditional)
             if (depth || !PW(i,",")) continue;
         }
         ++arg;
-        if (conditional && (arg & 1) && i < end)
-            param_condition(t, first, i);
-        else
+        if (conditional) param_condition(t, first, i);
+        if (!conditional || !(arg & 1) || i == end)
             param_choice_marker(t, fn, first, i);
         first = i+1;
     }
@@ -10907,7 +10990,7 @@ param_comparison_args(ParamToken *t, int fn, int n)
  * label tells us whether SQLite prefixes star expansions with aliases.
  * Never step this statement or fall through to a same-named table. */
 static int
-param_cte_decl(STMT *s, ParamCte *cte, const char *column, CISREC *record)
+param_cte_decl(STMT *s, ParamCte *cte, const char *column, int ordinal, CISREC *record)
 {
     int i, last, qualified;
     const char *probe;
@@ -10938,6 +11021,12 @@ param_cte_decl(STMT *s, ParamCte *cte, const char *column, CISREC *record)
     if (!cte->projection) return -1;
     last = sqlite3_column_count(cte->projection) - 1;
     if (last < 1) return -1;
+    if (!column) {
+        if (ordinal < 0 || ordinal >= last) return -1;
+        param_decl(s, record, sqlite3_column_decltype(cte->projection, ordinal),
+                   SQL_NULLABLE_UNKNOWN);
+        return 1;
+    }
     probe = sqlite3_column_name(cte->projection, last);
     if (!probe) return -1;
     qualified = !strcmp(probe, "p.x");
@@ -10973,7 +11062,7 @@ param_source_decl(STMT *s, ParamSource *src, const char *column, CISREC *record)
     const char *decl = NULL;
     int i, nn = 0;
 
-    if (src->cte) return param_cte_decl(s, src->cte, column, record);
+    if (src->cte) return param_cte_decl(s, src->cte, column, 0, record);
     if (sqlite3_table_column_metadata(d->sqlite, src->schema, src->table,
             column, &decl, NULL, &nn, NULL, NULL) == SQLITE_OK) {
         param_decl(s, record, decl, nn ? SQL_NO_NULLS : SQL_NULLABLE);
@@ -11150,6 +11239,15 @@ static void
 param_result_item(ParamToken *t, int first, int end)
 {
     if (end >= first+3 && PW(end-2,"as")) end -= 2;
+    else if (end >= first+4 && param_row_name(t+end-1) && !PW(end-1,"end")) {
+        int pos, rhs;
+        /* Verify a complete operand before accepting an implicit alias.
+         * In "? IS DISTINCT FROM id", id is still the operand. */
+        if (PW(end-2,"?") || PW(end-2,")") ||
+            (PW(first,"?") && (rhs = param_comparison(t, first+1)) != 0 &&
+             param_operand(t, rhs, end-1, 0, &pos) == end-1))
+            --end;
+    }
     if (first < end) param_condition(t, first, end);
 }
 
@@ -11231,6 +11329,10 @@ param_named_source(ParamSource *sources, int count, const char *owner)
 static void
 param_expression(ParamToken *t, int i, int n)
 {
+    /* A comparison can itself be an argument, a grouped expression
+     * or a VALUES item. The predicate parser checks its right edge. */
+    if ((PW(i,"(") || PW(i,",")) && i+1 < n)
+        param_predicate(t, i+1, n);
     if (PW(i,"case")) {
         param_case_labels(t, i+1, n);
         param_case_results(t, i, n);
@@ -11260,28 +11362,52 @@ param_cast_digits(const char *p)
 static const char *
 param_cast_type(ParamToken *t, int i, int n, char *type, int size)
 {
-    const char *width, *scale;
+    const char *width, *scale, *name;
     if (i >= n || !t[i].text[0]) return NULL;
-    if (PW(i+1,")")) return t[i].text;
+    name = t[i].text;
+    if (PW(i,"double") && PW(i+1,"precision")) {
+        name = "DOUBLE";
+        ++i;
+    } else if (PW(i,"unsigned") && PW(i+1,"big") && PW(i+2,"int")) {
+        name = "BIGINT";
+        i += 2;
+    } else if (PW(i,"big") && PW(i+1,"int")) {
+        name = "BIGINT";
+        ++i;
+    } else if ((PW(i,"character") && PW(i+1,"varying")) ||
+               ((PW(i,"native") || PW(i,"varying")) && PW(i+1,"character"))) {
+        name = "VARCHAR";
+        ++i;
+    } else if (PW(i,"national") && PW(i+1,"character") && PW(i+2,"varying")) {
+        name = "VARCHAR";
+        i += 2;
+    }
+    if (i >= n) return NULL;
+    if (PW(i+1,")")) return name;
     if (!PW(i+1,"(")) return NULL;
     width = param_cast_digits(t[i+2].text);
     if (!width) return NULL;
     if (PW(i+3,")") && PW(i+4,")")) {
-        snprintf(type, size, "%.127s(%.9s)", t[i].text, width);
+        snprintf(type, size, "%.127s(%.9s)", name, width);
     } else if (PW(i+3,",") && PW(i+5,")") && PW(i+6,")")) {
         scale = param_cast_digits(t[i+4].text);
         if (!scale) return NULL;
-        snprintf(type, size, "%.127s(%.9s,%.9s)", t[i].text, width, scale);
+        snprintf(type, size, "%.127s(%.9s,%.9s)", name, width, scale);
     } else return NULL;
     return type;
 }
 
 static void
 param_single_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
-                  int count, int result, CISREC *record)
+                  int count, int result, int projection, CISREC *record)
 {
     char type[160];
     const char *decl;
+    if (result == PARAM_QUERY_RESULT) {
+        if (t[pos].cte && !t[pos].cte->compound)
+            param_cte_decl(s, t[pos].cte, NULL, projection ? projection-1 : 0, record);
+        return;
+    }
     if (result == PARAM_COLUMN_RESULT) {
         int i, matches = 0, col = pos;
         const char *owner;
@@ -11319,7 +11445,8 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
     int pending[PARAM_TOKEN_LIMIT], pending_count = 0;
     CISREC common = {0};
     if (t[pos].result_type != PARAM_CHOICE_RESULT) {
-        param_single_peer(s, t, pos, n, sources, count, t[pos].result_type, record);
+        param_single_peer(s, t, pos, n, sources, count, t[pos].result_type,
+                          t[marker].projection, record);
         return;
     }
     /* Visit complete nested choices iteratively. All leaves share one
@@ -11342,10 +11469,11 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
             CISREC candidate = {0};
             int result = t[pos].result_type;
             if (!result) {
-                if (PW(pos,"?") || !t[pos].text[0]) return;
+                if (PW(pos,"null")) continue;
+                if (!param_row_name(t+pos) || !t[pos].text[0]) return;
                 result = PARAM_COLUMN_RESULT;
             }
-            param_single_peer(s, t, pos, n, sources, count, result, &candidate);
+            param_single_peer(s, t, pos, n, sources, count, result, 0, &candidate);
             if (!candidate.type) return;
             if (common.type && (candidate.type != common.type ||
                                 candidate.size != common.size ||
@@ -11360,14 +11488,15 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
             /* The first operand can contain its own AND, for example
              * in a CASE condition. Split only after the whole operand. */
             first = pos+1;
-            split = param_operand(t, first, n, 0, &operand);
+            split = param_member(t, first, n, &operand);
             if (!split || !PW(split,"and")) return;
-            end = param_operand(t, split+1, n, 0, &operand);
+            end = param_member(t, split+1, n, &operand);
             if (!end) return;
         } else {
             end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
             if (end <= pos+2 || end >= n) return;
             first = is_case ? 0 : pos+2;
+            if (PW(pos,"in") && PW(first,"values")) ++first;
             if (is_case && pos == root && !PW(pos+1,"when") &&
                 param_operand(t, pos+1, end, 0, &operand) && operand == marker)
                 labels = 1;
@@ -11421,7 +11550,11 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
                 if (arg == 1 && (PW(pos,"min") || PW(pos,"max")) &&
                     (PW(a,"distinct") || PW(a,"all"))) ++a;
             }
-            while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
+            while (b-a >= 3 && PW(a,"(") && PW(b-1,")") &&
+                   !param_subquery(t, a) && param_after_list(t, a, b) == b) {
+                ++a;
+                --b;
+            }
             if (b-a == 1 && PW(a,"null")) continue;
             /* Require the entire arm to be one comparison operand. Typed
              * functions and casts carry offsets relative to their own token. */
@@ -11671,8 +11804,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (PW(i,"set") || PW(i,",")) assignment_eq = 0;
             else if (!assignment_eq && PW(i,"=")) assignment_eq = i;
         }
-        if ((!insert || conflict == CONFLICT_UPDATE) && conflict != CONFLICT_TARGET &&
-            (table || PW(0,"select"))) {
+        if (conflict != CONFLICT_TARGET &&
+            (table || read_select || PW(0,"values"))) {
             param_expression(t, i, n);
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
@@ -11729,13 +11862,19 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (t[i].target) source = &destination;
             if (pos < cols) column = t[start+2*pos].text;
             else if (pos < target_count) records[j] = targets[pos];
+        } else if (t[i].column && insert && conflict == NO_CONFLICT) {
+            /* A VALUES expression cannot read columns of the destination. */
+            int pos = t[i].column;
+            if (t[pos].result_type)
+                param_result_peer(s, t, pos, n, i, NULL, 0, records+j);
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner;
             if (read_select && pos > from_at && !t[pos].result_type && !PW(pos-1,"."))
                 pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
             if (t[pos].result_type) {
-                param_result_peer(s, t, pos, n, i, sources, source_count, records + j++);
+                param_result_peer(s, t, pos, n, i, write_side ? &destination : sources,
+                                  write_side ? 1 : source_count, records + j++);
                 continue;
             }
             owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
@@ -11936,6 +12075,11 @@ param_query_source(ParamToken *t, int n, int start, ParamCte *ctes, int *used, i
         derived->parent = parent;
         derived->start = t[start].offset;
         derived->prefix = t[end].offset;
+        /* The declaration of the first compound arm cannot establish
+         * the type of every row. Do not guess from it. */
+        for (k = start; k < end; ++k)
+            if (PW(k,"union") || PW(k,"except") || PW(k,"intersect"))
+                derived->compound = 1;
         t[start-1].cte = derived;
         if (PW(start,"values")) t[start].values_body = 1;
         return 1;
@@ -12004,7 +12148,30 @@ param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
     return param_cast_type(t, right+1, n, type, size);
 }
 
-enum { PARAM_INT_ARG = 1, PARAM_BIG_ARG, PARAM_REQUIRED_BIG_ARG };
+enum { PARAM_INT_ARG = 1, PARAM_BIG_ARG, PARAM_REQUIRED_BIG_ARG, PARAM_DOUBLE_ARG };
+
+/* Only direct bitwise operands are integer inputs. Concatenation and
+ * arithmetic bind more tightly. Do not strip a function call as a pair
+ * of grouping parentheses or confuse || with two bitwise operators. */
+static int
+param_bit_argument(ParamToken *t, int i, int n)
+{
+    int l, r, left, right;
+    param_marker_bounds(t, i, n, &l, &r);
+    if (l >= 0 && PW(l,"~")) return 1;
+    left = l >= 0 && (PW(l,"&") || (PW(l,"|") && (!l || !PW(l-1,"|"))) ||
+           (l && ((PW(l,"<") && PW(l-1,"<")) || (PW(l,">") && PW(l-1,">")))));
+    right = r < n && (PW(r,"&") || (PW(r,"|") && !PW(r+1,"|")) ||
+            (PW(r,"<") && PW(r+1,"<")) || (PW(r,">") && PW(r+1,">")));
+    if (left && !(PW(r,"+") || PW(r,"-") || PW(r,"*") || PW(r,"/") ||
+                  PW(r,"%") || (PW(r,"|") && PW(r+1,"|")))) return 1;
+    if (!right || l < 0) return 0;
+    return PW(l,"select") || PW(l,"distinct") || PW(l,"all") || PW(l,"(") ||
+           PW(l,",") || PW(l,"where") || PW(l,"when") || PW(l,"then") ||
+           PW(l,"else") || PW(l,"and") || PW(l,"or") || PW(l,"on") ||
+           PW(l,"by") || PW(l,"having") || PW(l,"returning") ||
+           PW(l,"=") || PW(l,"is") || PW(l,"<") || PW(l,">");
+}
 
 /* Collect only complete marker operands. Validate arity and OVER before
  * publishing hints, including for a command that is still deferred. */
@@ -12021,32 +12188,53 @@ param_function_arguments(ParamToken *t, int i, int n, unsigned char *hints)
         { "ntile",     1, 1, 1, 1, 1, PARAM_REQUIRED_BIG_ARG },
         { "substr",    2, 3, 2, 3, 0, PARAM_BIG_ARG },
         { "substring", 2, 3, 2, 3, 0, PARAM_BIG_ARG },
-        { "round",     2, 2, 2, 2, 0, PARAM_INT_ARG },
+        { "round",     1, 2, 1, 2, 0, PARAM_DOUBLE_ARG },
+        { "json_valid",2, 2, 2, 2, 0, PARAM_INT_ARG },
+        { "sqlite_compileoption_get", 1, 1, 1, 1, 0, PARAM_INT_ARG },
         { "zeroblob",  1, 1, 1, 1, 0, PARAM_BIG_ARG },
         { "randomblob",1, 1, 1, 1, 0, PARAM_BIG_ARG },
         { "char", 1, PARAM_TOKEN_LIMIT, 1, PARAM_TOKEN_LIMIT, 0, PARAM_INT_ARG }
     };
     int arg = 1, start = i + 2, depth = 0, count = 0;
-    int ordinals[PARAM_MARKER_LIMIT];
+    int ordinals[PARAM_MARKER_LIMIT], lo, hi, first, last, window, hint;
+    int precision = -1, round_arg = PW(i,"round");
     size_t f;
 
     for (f = 0; f < array_size(functions); ++f)
         if (PW(i,functions[f].name)) break;
-    if (f == array_size(functions)) return;
+    if (f < array_size(functions)) {
+        lo = functions[f].minargs;
+        hi = functions[f].maxargs;
+        first = functions[f].first;
+        last = functions[f].last;
+        window = functions[f].window;
+        hint = functions[f].hint;
+    } else if ((param_scalar_result(t+i) == PARAM_DOUBLE_RESULT &&
+                !PW(i,"julianday") && !PW(i,"pi")) ||
+               PW(i,"ceil") || PW(i,"ceiling") || PW(i,"floor") || PW(i,"trunc")) {
+        int pair = PW(i,"pow") || PW(i,"power") || PW(i,"mod") || PW(i,"atan2");
+        first = 1;
+        lo = pair ? 2 : 1;
+        hi = last = pair || PW(i,"log") ? 2 : 1;
+        window = 0;
+        hint = PARAM_DOUBLE_ARG;
+    } else return;
     for (i = start; i < n && !PW(i,";"); ++i) {
         if (PW(i,"(")) ++depth;
         else if (PW(i,")") && depth) --depth;
         else if (!depth && (PW(i,",") || PW(i,")"))) {
-            if (start == i || arg > functions[f].maxargs) return;
-            if (arg >= functions[f].first && arg <= functions[f].last) {
+            if (start == i || arg > hi) return;
+            if (arg >= first && arg <= last) {
                 int marker;
-                if (param_operand(t, start, i, 0, &marker) == i && PW(marker,"?"))
-                    ordinals[count++] = t[marker].ordinal;
+                if (param_operand(t, start, i, 0, &marker) == i && PW(marker,"?")) {
+                    if (round_arg && arg == 2) precision = t[marker].ordinal;
+                    else ordinals[count++] = t[marker].ordinal;
+                }
             }
             if (PW(i,")")) {
-                if (arg < functions[f].minargs ||
-                    functions[f].window != !!PW(i+1,"over")) return;
-                while (count) hints[ordinals[--count]] = functions[f].hint;
+                if (arg < lo || window != !!PW(i+1,"over")) return;
+                while (count) hints[ordinals[--count]] = hint;
+                if (precision >= 0) hints[precision] = PARAM_INT_ARG;
                 return;
             }
             start = i + 1;
@@ -12125,6 +12313,45 @@ param_batch_pages(STMT *s, ParamToken *t, int first_end, int n, CISREC *syntax)
     }
 }
 
+/* Deferred SQL may depend on earlier DDL. Work only from isolated
+ * tokens and fixed expression types, without asking SQLite to prepare
+ * or look up a later statement. Keep CAST and argument hints first. */
+static void
+param_batch_expressions(STMT *s, ParamToken *tokens, int first_end, int n,
+                        CISREC *syntax)
+{
+    int first = first_end+1, end;
+    ParamToken *t;
+    if (first >= n) return;
+    t = xmalloc((n-first+8) * sizeof(*t));
+    if (!t) return;
+    for (end = first; end <= n; ++end) {
+        int i, len;
+        if (end < n && tokens[end].offset != -1) continue;
+        len = end-first;
+        memcpy(t, tokens+first, len * sizeof(*t));
+        memset(t+len, 0, 8 * sizeof(*t));
+        first = end+1;
+        if (!len || !(PW(0,"select") || PW(0,"with") || PW(0,"values") ||
+                      PW(0,"insert") || PW(0,"replace") || PW(0,"update") ||
+                      PW(0,"delete"))) continue;
+        param_case_pairs(t, len);
+        for (i = 0; i < len; ++i) {
+            param_expression(t, i, len);
+            if (PW(i,"select") || PW(i,"where") || PW(i,"on") ||
+                PW(i,"and") || PW(i,"or") || PW(i,"having") ||
+                PW(i,"by") || PW(i,"returning"))
+                param_predicate(t, i+1, len);
+        }
+        for (i = 0; i < len; ++i) {
+            int pos = t[i].column;
+            if (PW(i,"?") && pos && t[pos].result_type && !syntax[t[i].ordinal].type)
+                param_result_peer(s, t, pos, len, i, NULL, 0, syntax+t[i].ordinal);
+        }
+    }
+    xfree(t);
+}
+
 static void
 infer_parameters(STMT *s)
 {
@@ -12171,7 +12398,7 @@ infer_parameters(STMT *s)
         t[n].offset = (int)(p - sql);
         if (end != p) {
             char quote = *p;
-            t[n].quoted = 1;
+            t[n].quoted = quote == '\'' ? 2 : 1;
             p = end;
             if (quote == '\'') { ++n; continue; }
             if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) goto done;
@@ -12205,8 +12432,10 @@ infer_parameters(STMT *s)
         decl = param_cast_decl(t, j, n, type, sizeof(type));
         hint = hints[t[j].ordinal];
         if (!decl && param_frame_marker(t, j, n)) hint = PARAM_REQUIRED_BIG_ARG;
+        if (!decl && !hint && param_bit_argument(t, j, n)) hint = PARAM_BIG_ARG;
         if (!decl && hint) {
-            decl = hint == PARAM_INT_ARG ? "INTEGER" : "BIGINT";
+            decl = hint == PARAM_INT_ARG ? "INTEGER" :
+                   hint == PARAM_DOUBLE_ARG ? "DOUBLE" : "BIGINT";
             if (hint == PARAM_REQUIRED_BIG_ARG) nullable = SQL_NO_NULLS;
         }
         if (!decl && !batch) continue;
@@ -12219,6 +12448,7 @@ infer_parameters(STMT *s)
     }
     if (batch) {
         param_batch_pages(s, t, first_end, n, syntax);
+        param_batch_expressions(s, t, first_end, n, syntax);
         /* Isolate the prepared command with the usual lookahead padding. */
         n = first_end;
         memset(t + n, 0, 8 * sizeof(*t));
@@ -12229,8 +12459,8 @@ infer_parameters(STMT *s)
     memset(records, 0, markers * sizeof(*records));
     for (j = 0; j < n; ++j) {
         int derived = j >= 2 && PW(j-1,"(") &&
-            (PW(j-2,"from") || PW(j-2,"join") || PW(j-2,",")) &&
-            (PW(j,"select") || PW(j,"values") || PW(j,"with"));
+            (PW(j,"select") || PW(j,"with") ||
+             (PW(j,"values") && (PW(j-2,"from") || PW(j-2,"join") || PW(j-2,","))));
         if (!PW(j,"with") && !derived) continue;
         if (!ctes) {
             ctes = xmalloc(n * sizeof(*ctes));

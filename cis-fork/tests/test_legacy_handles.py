@@ -2476,6 +2476,70 @@ def exercise(lib, driver, version, log):
         finally:
             ok(free_db, db)
 
+    def parameter_api(db):
+        """Exercise SQLDescribeParam itself on the direct ODBC 2/3 handles."""
+        st = P()
+        prepare = fn('SQLPrepareW', P, P, I)
+        describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        ok(alloc_st, db, C.byref(st))
+        try:
+            def invalid(number, expected):
+                code = S(777)
+                require(describe(st, number, C.byref(code), None, None, None) == -1,
+                        f'Describe accepted index {number}')
+                diagnostic(3, st, expected)
+                require(code.value == 777, 'Describe changed output on error')
+
+            def partial(number, expected):
+                for mask in range(16):
+                    fields = S(777), C.c_size_t(777), S(777), S(777)
+                    args = [C.byref(v) if mask & (1 << i) else None for i, v in enumerate(fields)]
+                    ok(describe, st, number, *args)
+                    got = tuple(v.value for v in fields)
+                    want = tuple(value if args[i] else 777 for i, value in enumerate(expected))
+                    require(got == want, f'ODBC {version} mask {mask} index {number}: {got} expected {want}')
+
+            invalid(1, 'HY010' if version == 3 else 'S1010')
+            ok(prepare, st, wide('SELECT CAST(? AS DATE),CAST(? AS TIME(3)),CAST(? AS TIMESTAMP(6)),'
+                                 'CAST(? AS NUMERIC(19,4))'), -3)
+            state = '07009' if version == 3 else 'S1093'
+            for number in (0, 5, 65535):
+                invalid(number, state)
+            date = 91 if version == 3 else 9
+            partial(1, (date, 10, 0, 2))
+            partial(2, (date+1, 12, 3, 2))
+            partial(3, (date+2, 26, 6, 2))
+            partial(4, (2, 19, 4, 2))
+            value, length = I(17), L(4)
+            ok(bind, st, 4, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length))
+            partial(4, (4, 10, 0, 2))
+            ok(prepare, st, wide('SELECT CAST(? AS BIGINT)'), -3)
+            invalid(4, state)
+            ok(free_st, st, 3)
+            partial(1, (-5, 19, 0, 2))
+            length.value = -2  # SQL_DATA_AT_EXEC
+            token = P()
+            request = fn('SQLParamData', P, P)
+            ok(bind, st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length))
+            require(fn('SQLExecute', P)(st) == 99, 'Expected deferred input')
+            invalid(1, 'HY010' if version == 3 else 'S1010')
+            require(request(st, C.byref(token)) == 99 and token.value == C.addressof(value),
+                    'Deferred token changed after SQLDescribeParam')
+            ok(fn('SQLPutData', P, P, L), st, C.byref(value), 4)
+            invalid(1, 'HY010' if version == 3 else 'S1010')
+            ok(request, st, C.byref(token))
+            ok(fetch, st)
+            received = I()
+            ok(data, st, 1, 4, C.byref(received), 4, C.byref(length))
+            require(received.value == value.value and length.value == 4, 'Wrong deferred input')
+            ok(free_st, st, 0)
+            ok(free_st, st, 3)
+            partial(1, (-5, 19, 0, 2))
+            log('PASS DescribeParam API', route, version, '16 masks, indices, reprepare, deferred input')
+        finally:
+            ok(free_st, st, 1)
+
     def parameter_types():
         prepare = fn('SQLPrepareW', P, P, I)
         describe = fn('SQLDescribeParam', P, U, P, P, P, P)
@@ -2493,7 +2557,8 @@ def exercise(lib, driver, version, log):
             ok(describe, stmt, index, *(C.byref(v) for v in fields))
             actual = tuple(v.value for v in fields)
             require(actual == expected, f'Parameter {index}: {actual} expected {expected}')
-            for code, value in zip((2, 1003, 1006, 1008), fields):
+            digits_field = 1005 if actual[0] in (92, 93) else 1006
+            for code, value in zip((2, 1003, digits_field, 1008), fields):
                 value.value = 99
                 ok(field, ipd, index, code, C.byref(value), 0, None)
             actual = tuple(v.value for v in fields)
@@ -2547,7 +2612,7 @@ def exercise(lib, driver, version, log):
                              (integer, price)),
                             ('SELECT * FROM [order lines] WHERE ? = id + 1', (fallback,)),
                             ('SELECT * FROM [order lines] WHERE price + id IN (?,?)', (fallback, fallback)),
-                            ('SELECT * FROM [order lines] WHERE id IN (?, ? + 1)', (fallback, fallback)),
+                            ('SELECT * FROM [order lines] WHERE id IN (?, ? + 1)', (integer, fallback)),
                             ('SELECT * FROM [order lines] WHERE price BETWEEN ? AND ? + 1',
                              (fallback, fallback)),
                             ('SELECT * FROM [order lines] WHERE id IN (SELECT ?)', (fallback,)),
@@ -2885,8 +2950,8 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM parts p JOIN prices q ON (q.id,p.price)=(?,?) WHERE p.id=?', (label, price, integer)),
                             ('UPDATE prices SET (qty,cost)=(?,?) WHERE (id,qty)=(?,?)', (integer, price, label, integer)),
                             ('DELETE FROM prices WHERE (id,qty) != (?,?)', (label, integer)),
-                            ('SELECT * FROM prices WHERE (qty,1)=(?,?)', (fallback, fallback)),
-                            ('SELECT * FROM prices WHERE (NULL,id) IS (?,?)', (fallback, fallback)),
+                            ('SELECT * FROM prices WHERE (qty,1)=(?,?)', (integer, fallback)),
+                            ('SELECT * FROM prices WHERE (NULL,id) IS (?,?)', (fallback, label)),
                             ('SELECT * FROM prices WHERE (qty+1,id)=(?,?) AND cost=?', (fallback, fallback, price)),
                             ('SELECT * FROM prices WHERE (qty,id)=(?,upper(?))', (fallback, fallback)),
                             ('SELECT * FROM prices WHERE (?,?)=(qty,cost+1)', (fallback, fallback))]
@@ -2975,7 +3040,7 @@ def exercise(lib, driver, version, log):
                             ('DELETE FROM prices WHERE id NOT GLOB ?', (label,)),
                             ("SELECT * FROM prices WHERE id LIKE ? || '%' ESCAPE '!'", (fallback,)),
                             ('SELECT * FROM prices WHERE ? GLOB id OR upper(id) COLLATE NOCASE=?', (fallback, fallback)),
-                            ('SELECT * FROM prices WHERE id COLLATE NOCASE IN (?,upper(?)) AND qty=?', (fallback, fallback, integer))]
+                            ('SELECT * FROM prices WHERE id COLLATE NOCASE IN (?,upper(?)) AND qty=?', (label, fallback, integer))]
                         for idx, (query, types) in enumerate(search_cases):
                             log('Search case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -3958,7 +4023,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT lag(coalesce(?,?),((?)),?) OVER w FROM prices WHERE id=? '
                              'WINDOW w AS (ORDER BY qty)', (fallback, fallback, offset_type, fallback, label)),
                             ('SELECT LEAD(round(?,?), /* ? */ (?) , coalesce(?,?)) OVER ()',
-                             (fallback, vi, offset_type, fallback, fallback)),
+                             (double_type, vi, offset_type, fallback, fallback)),
                             ('SELECT ntile((?)) OVER (),nth_value(1,((?))) OVER ()', (page, page)),
                             ('SELECT lag(1,?+1) OVER (),lead(1,(?)+1) OVER ()', (fallback, fallback)),
                             ('SELECT ntile(abs(?)) OVER (),nth_value(1,coalesce(?,1)) OVER ()', (fallback, fallback)),
@@ -4017,7 +4082,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT substr(?,?,?)', (fallback, offset_type, offset_type)),
                             ('SELECT substring(?,?)', (fallback, offset_type)),
                             ('SELECT substr(id,?,?) FROM prices WHERE qty=?', (offset_type, offset_type, integer)),
-                            ('SELECT round(?,?),round(?)', (fallback, vi, fallback)),
+                            ('SELECT round(?,?),round(?)', (double_type, vi, double_type)),
                             ('SELECT length(zeroblob(?)),length(randomblob(?))', (offset_type, offset_type)),
                             ('SELECT char(?, ?, 65, (?))', (vi, vi, vi)),
                             ('SELECT substr(char(?,?),?,?)', (vi, vi, offset_type, offset_type)),
@@ -4097,7 +4162,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT * FROM prices WHERE ((qty)+1)=(?) OR ((id))=(?)', (fallback, label)),
                             ('SELECT * FROM prices WHERE id=(?)||? AND qty=(?)', (fallback, fallback, integer)),
                             ('SELECT * FROM prices WHERE ((?)+1)=qty OR (?)=(cost+1)', (fallback, fallback)),
-                            ('SELECT * FROM prices WHERE id IN ((?),upper(?)) AND qty=(?)', (fallback, fallback, integer)),
+                            ('SELECT * FROM prices WHERE id IN ((?),upper(?)) AND qty=(?)', (label, fallback, integer)),
                             ('SELECT * FROM prices WHERE cost BETWEEN (?) AND (?)+1', (fallback, fallback)),
                             ('SELECT * FROM prices WHERE qty=(SELECT ?) AND cost=(CAST(? AS INTEGER))', (fallback, vi)),
                             ('SELECT * FROM prices WHERE ((qty,id)=(?,?))', (integer, label)),
@@ -4601,9 +4666,9 @@ def exercise(lib, driver, version, log):
                              (integer, vp, integer)),
                             ('INSERT INTO copies SELECT ?,iif(qty=?, ?,id),? FROM prices', (integer, integer, vl, price)),
                             ('SELECT if(qty+1=?, ?, id=?||?, ?, ?) FROM prices', (fallback,) * 5),
-                            ('SELECT iif(?,qty=?,cost=?) FROM prices', (fallback,) * 3),
+                            ('SELECT iif(?,qty=?,cost=?) FROM prices', (fallback, integer, price)),
                             ('SELECT if(?,CAST(? AS INTEGER),?) FROM prices', (fallback, vi, vi)),
-                            ('SELECT iif(id=?,1,qty=?) FROM prices WHERE cost=? LIMIT ?', (label, fallback, price, page))]
+                            ('SELECT iif(id=?,1,qty=?) FROM prices WHERE cost=? LIMIT ?', (label, integer, price, page))]
                         for idx, (query, types) in enumerate(conditional_cases):
                             log('Conditional function case', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -5030,7 +5095,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CAST(qty+? AS INTEGER)=? FROM prices', (fallback, vi)),
                             ('SELECT CAST(qty AS INTEGER)=CAST(? AS DECIMAL(10,2)) FROM prices', (vp,)),
                             ('SELECT CAST(qty AS INTEGER)+1=?,?=CAST(cost AS INTEGER)+1 FROM prices', (fallback, fallback)),
-                            ('SELECT CAST(qty AS INTEGER) IN (?,abs(?)) FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(qty AS INTEGER) IN (?,abs(?)) FROM prices', (vi, fallback)),
                             ('SELECT CAST(qty AS DECIMAL(39,2))=?,CAST(qty AS DECIMAL(3,5))=? FROM prices', (fallback,) * 2),
                             ('SELECT CAST(qty AS DECIMAL(10,0002))=?,CAST(qty AS VARCHAR(00040))=? FROM prices', (vp, vl))]
                         for idx, (query, types) in enumerate(cast_comparisons):
@@ -5311,7 +5376,7 @@ def exercise(lib, driver, version, log):
                         function_cases = [
                             ('SELECT json_array_length(?)=?', (fallback, offset_type)),
                             ("SELECT ?<json_array_length('[1,2]','$')", (offset_type,)),
-                            ('SELECT json_valid(?,?)=?', (fallback, fallback, offset_type)),
+                            ('SELECT json_valid(?,?)=?', (fallback, vi, offset_type)),
                             ("SELECT json_error_position('{') BETWEEN ? AND ?", (offset_type,) * 2),
                             ('SELECT like(?,id)=? FROM prices', (label, offset_type)),
                             ('SELECT ?=glob(?,code) FROM copies', (offset_type, label)),
@@ -5331,9 +5396,9 @@ def exercise(lib, driver, version, log):
                         if math_enabled:
                             for name in ('ln log log10 log2 exp acos asin atan cos sin tan cosh sinh tanh '
                                          'acosh asinh atanh sqrt radians degrees').split():
-                                function_cases.append((f'SELECT {name}(?)>?', (fallback, double_type)))
+                                function_cases.append((f'SELECT {name}(?)>?', (double_type, double_type)))
                             for name in ('pow', 'power', 'mod', 'atan2', 'log'):
-                                function_cases.append((f'SELECT ?<={name}(?,2)', (double_type, fallback)))
+                                function_cases.append((f'SELECT ?<={name}(?,2)', (double_type, double_type)))
                             function_cases.extend([
                                 ('SELECT pi() BETWEEN ? AND ?', (double_type,) * 2),
                                 ('SELECT sqrt(total) AS root FROM copies ORDER BY root=?', (double_type,)),
@@ -6396,6 +6461,224 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 5):
                             check(number, fallback if legacy else vi)
                         log('PASS row consensus execution', route, '300 then 303 with NULL')
+                        # Cross product of operators, operand order and statement contexts.
+                        extended = []
+                        def scenario(group, query, *types):
+                            extended.append((group, query, types))
+
+                        for name, decl in [('id', integer), ('total', price), ('code', label)]:
+                            for op in ('IN', 'NOT IN'):
+                                for items in ('?,NULL,?', "1,?,2.5,?", "'a',?,CAST(? AS INTEGER),?",
+                                              f'{name},?,coalesce({name},{name}),?'):
+                                    scenario('list', f'SELECT {name} {op} ({items}) FROM copies',
+                                             *((decl, vi, decl) if 'CAST' in items else (decl, decl)))
+                            for op in ('BETWEEN', 'NOT BETWEEN'):
+                                for bounds in ('? AND 10', '-1 AND ?', 'NULL AND ?', "? AND 'z'",
+                                               f'{name} AND ?', f'? AND max({name},{name})'):
+                                    scenario('bounds', f'SELECT {name} {op} {bounds} FROM copies', decl)
+                        for op in ('=', '<>', '<=', '>=', 'IS', 'IS NOT', 'IS DISTINCT FROM', 'IS NOT DISTINCT FROM'):
+                            scenario('row', f'SELECT (id,code,total) {op} (?,NULL,?) FROM copies', integer, price)
+                            scenario('row', f"SELECT (?,code,?) {op} (total,'x',id) FROM copies", price, integer)
+                            scenario('subquery', f'SELECT ? {op} (SELECT total FROM copies WHERE id=?)', vp, integer)
+                            scenario('subquery', f'SELECT (SELECT code FROM copies WHERE total=?) {op} ?', price, vl)
+                            scenario('subquery', f'SELECT (?,?) {op} (SELECT id,total FROM copies WHERE code=?)',
+                                     vi, vp, label)
+                        for op in ('IN', 'NOT IN'):
+                            scenario('subquery', f'SELECT ? {op} (SELECT code FROM copies WHERE id=?)', vl, integer)
+                            scenario('subquery', f'SELECT (?,?) {op} (SELECT total,id FROM copies WHERE code=?)',
+                                     vp, vi, label)
+                            scenario('row', f"SELECT (id,code) {op} ((?,'a'),(42,?)) FROM copies", integer, label)
+                            scenario('row', f'SELECT (?,?) {op} ((id,NULL),(NULL,code)) FROM copies', vi, vl)
+                        scenario('row', 'SELECT (id,total) BETWEEN (0,?) AND (?,200.5) FROM copies', price, integer)
+                        scenario('row', 'SELECT (?,?) IN ((NULL,total),(NULL,total)) FROM copies', fallback, vp)
+                        scenario('row', 'SELECT (?,?) IN ((id,total),(1,total)) FROM copies', fallback, vp)
+                        scenario('list', 'SELECT total IN (round(1,?),?,CAST(? AS INTEGER)) FROM copies', vi, price, vi)
+                        scenario('list', 'SELECT id IN (?,coalesce(?,id),?) FROM copies', integer, integer, integer)
+                        scenario('list', 'SELECT total BETWEEN CAST(? AS INTEGER) AND ? FROM copies', vi, price)
+                        scenario('list', 'SELECT id IN (?,abs(?),?+1) FROM copies', integer, fallback, fallback)
+                        scenario('list', 'SELECT id IN (SELECT ?) FROM copies', fallback)
+                        scenario('list', 'SELECT id IN (VALUES (?),(?)) FROM copies', integer, integer)
+                        scenario('list', 'SELECT ? IN (VALUES (id),(id)) FROM copies', vi)
+                        scenario('list', 'SELECT ? IN (VALUES (id),(total)) FROM copies', fallback)
+                        scenario('list', 'SELECT id IN (VALUES (?),(CAST(? AS INTEGER))) FROM copies', integer, vi)
+                        scenario('list', 'SELECT id NOT IN (?,?,?) + 1 FROM copies', fallback, fallback, fallback)
+                        scenario('subquery', 'WITH x AS (SELECT id,code FROM copies) SELECT (?,?) IN (SELECT * FROM x)', vi, vl)
+                        scenario('subquery', 'SELECT ? IN (SELECT qty FROM price_view)', vi)
+                        scenario('subquery', 'SELECT ? IN (SELECT id FROM copies UNION SELECT code FROM copies)', fallback)
+                        scenario('subquery', 'SELECT ? IN (SELECT id+1 FROM copies)', fallback)
+                        scenario('subquery', 'SELECT (?,?) IN (SELECT code,total+1 FROM copies)', vl, fallback)
+                        scenario('subquery', 'SELECT ?=(SELECT c.id) FROM copies c', fallback)
+                        scenario('subquery', 'SELECT ?=(SELECT total FROM copies WHERE id=? ORDER BY id LIMIT ?)', vp, integer, page)
+                        scenario('subquery', 'SELECT ?=(SELECT qty FROM prices WHERE id=c.code) FROM copies c', fallback)
+                        scenario('subquery', 'SELECT ?=(SELECT id FROM copies)+1', fallback)
+                        scenario('subquery', 'SELECT ? BETWEEN (SELECT id FROM copies) AND (SELECT qty FROM prices)', vi)
+                        scenario('subquery', 'SELECT (SELECT total FROM copies) IN (?,?)', vp, vp)
+                        scenario('subquery', 'SELECT ?=(SELECT qty FROM prices) UNION ALL SELECT ? IN (SELECT id FROM prices)', vi, vl)
+                        scenario('subquery', 'UPDATE copies SET total=? WHERE ? IN (SELECT qty FROM prices) RETURNING id=?',
+                                 price, vi, integer)
+                        for op in ('&', '|', '<<', '>>'):
+                            scenario('bits', f'SELECT ? {op} ?, ((?)) {op} 1, 1 {op} ((?))', *([offset_type] * 4))
+                            scenario('bits', f'SELECT (?+1) {op} ?, ? {op} (?*2)', fallback, offset_type, offset_type, fallback)
+                            scenario('bits', f'SELECT ?+1 {op} ?, ? {op} ?*2', fallback, offset_type, offset_type, fallback)
+                        scenario('bits', 'SELECT ~?,~((?)),~(?+1),? || ?,? < ?', offset_type, offset_type, *([fallback] * 5))
+                        scenario('bits', 'SELECT CAST(? AS INTEGER) & CAST(? AS DECIMAL(10,2))', vi, vp)
+                        scenario('bits', "SELECT '? & ?', ? /* << ? */ ,? <> ?, ? <= ?, ? >= ?", *([fallback] * 7))
+                        scenario('args', 'SELECT round(?),round(?,?),round(?+1,?)', double_type, double_type, vi, fallback, vi)
+                        scenario('args', 'SELECT sqlite_compileoption_get(?), json_valid(?,?)', vi, fallback, vi)
+                        scenario('args', "SELECT x'ABCD'=?,?=X'',X'00' IN (?,?)", *([binary_type] * 4))
+                        scenario('args', "SELECT coalesce(x'00',zeroblob(?))=?,min(?,x'0102')", offset_type, binary_type, binary_type)
+                        if math_enabled:
+                            for name in ('ln log log10 log2 exp acos asin atan cos sin tan cosh sinh tanh '
+                                         'acosh asinh atanh sqrt radians degrees ceil ceiling floor trunc').split():
+                                scenario('math', f'SELECT {name}(?),{name}(((?))),{name}(?+1)', double_type, double_type, fallback)
+                            for name in ('pow', 'power', 'mod', 'atan2', 'log'):
+                                scenario('math', f'SELECT {name}(?,?),{name}(CAST(? AS INTEGER),?)',
+                                         double_type, double_type, vi, double_type)
+                        for expr, decl in [('CAST(1 AS INTEGER)', vi), ('length(1)', offset_type),
+                                           ('round(1)', double_type), ('zeroblob(1)', binary_type)]:
+                            scenario('values', f'VALUES ({expr}=?),(?={expr})', decl, decl)
+                            scenario('values', f'INSERT INTO copies VALUES (?, ?, {expr}=?)', integer, label, decl)
+                            scenario('values', f'INSERT INTO copies SELECT ?,?,coalesce(?,{expr})', integer, label, decl)
+                            scenario('values', f'VALUES (CASE WHEN {expr}=? THEN ? ELSE {expr} END)', decl, decl)
+                            scenario('values', f'WITH x(v) AS (VALUES ({expr}=?)) SELECT * FROM x', decl)
+                            scenario('nested', f'SELECT abs({expr}=?),coalesce(1,?={expr})', decl, decl)
+                            scenario('nested', f'SELECT ({expr}=?) AS matched FROM copies WHERE id=?', decl, integer)
+                            if 'MultiStatements=1;' in settings:
+                                scenario('batch', f'SELECT ?; SELECT {expr}=?; VALUES (?={expr})', fallback, decl, decl)
+                                scenario('batch', f'SELECT 1; SELECT coalesce(?,{expr}),total=? FROM copies', decl, fallback)
+                        scenario('nested', 'SELECT count(id=?) FROM copies WHERE code=?', integer, label)
+                        scenario('nested', 'SELECT coalesce(id=?,total=?),abs(code=?) FROM copies', integer, price, label)
+                        scenario('nested', 'SELECT CASE WHEN id=? THEN total=? ELSE code=? END FROM copies', integer, price, label)
+                        scenario('nested', 'SELECT iif(id=?,total=?,code=?) FROM copies', integer, price, label)
+                        scenario('nested', 'UPDATE copies SET total=(id=?) WHERE code=? RETURNING abs(total=?)', integer, label, price)
+                        scenario('nested', 'SELECT abs(id+1=?),coalesce(1,code=?||code) FROM copies', fallback, fallback)
+                        scenario('nested', 'SELECT total=? matched,code=? [flag] FROM copies', price, label)
+                        scenario('nested', 'SELECT ? IS DISTINCT FROM total matched FROM copies', price)
+                        scenario('nested', 'SELECT id=? AND code=? both_match FROM copies', integer, label)
+                        scenario('nested', 'SELECT ? IN (SELECT ?),CASE WHEN ? THEN ? END', *([fallback] * 4))
+                        scenario('nested', 'SELECT ?, ?, ?, ? FROM copies', *([fallback] * 4))
+                        if 'MultiStatements=1;' in settings:
+                            scenario('batch', 'SELECT 1; SELECT round(?,?),?<<?,json_valid(?,?)',
+                                     double_type, vi, offset_type, offset_type, fallback, vi)
+                            scenario('batch', 'SELECT 1; SELECT ?=(SELECT id FROM copies),?=length(1)', fallback, offset_type)
+                            scenario('batch', 'SELECT 1; SELECT ?=id FROM copies WHERE code=?', fallback, fallback)
+                        # Check column size and decimal digits in both directions, including
+                        # the time precision field that is distinct from numeric scale.
+                        declarations = {
+                            'INTEGER': vi, 'SMALLINT': (5, 5, 0, 2), 'TINYINT': (-6, 3, 0, 2),
+                            'BOOLEAN': (-7, 1, 0, 2), 'BIGINT': offset_type,
+                            'BIG INT': offset_type, 'UNSIGNED BIG INT': offset_type,
+                            'REAL': double_type, 'DOUBLE PRECISION': double_type,
+                            'NUMERIC(38,18)': (2, 38, 18, 2), 'DECIMAL(38,0)': (3, 38, 0, 2),
+                            'DECIMAL(1,1)': (3, 1, 1, 2), 'DECIMAL(39,2)': fallback,
+                            'NUMERIC(4,5)': fallback, 'VARCHAR(40)': vl, 'CHARACTER VARYING(40)': vl,
+                            'NATIVE CHARACTER(40)': vl, 'NATIONAL CHARACTER VARYING(40)': vl,
+                            'VARYING CHARACTER(40)': vl, 'BLOB(30)': (-2, 30, 0, 2),
+                            'VARBINARY(12)': (-3, 12, 0, 2), 'LONGVARBINARY': binary_type,
+                            'DATE': (91, 10, 0, 2), 'TIME': (92, 8, 0, 2),
+                            'TIMESTAMP': (93, 23, 3, 2), 'DATETIME': (93, 23, 3, 2),
+                        }
+                        for digits in range(10):
+                            declarations[f'TIME({digits})'] = (92, 9+digits if digits else 8, digits, 2)
+                            declarations[f'TIMESTAMP({digits})'] = (93, 20+digits if digits else 19, digits, 2)
+                        for declaration, item in declarations.items():
+                            scenario('type', f'SELECT CAST(? AS {declaration}),CAST(1 AS {declaration})=?,'
+                                     f'?=CAST(1 AS {declaration})', item, item, item)
+                            if 'MultiStatements=1;' in settings:
+                                scenario('batch type', f'SELECT 1; SELECT CAST(? AS {declaration}),'
+                                         f'CAST(1 AS {declaration})=?', item, item)
+                        sql(db, 'CREATE TEMP TABLE precision_test(d DATE NOT NULL, t TIME(3), ts TIMESTAMP(6),'
+                                ' amount NUMERIC(19,4), b VARBINARY(12))')
+                        temporal = ((91, 10, 0, 0), (92, 12, 3, 1), (93, 26, 6, 1), (2, 19, 4, 1), (-3, 12, 0, 1))
+                        scenario('table', 'INSERT INTO precision_test VALUES(?,?,?,?,?)', *temporal)
+                        scenario('table', 'INSERT INTO precision_test(t,amount,ts,d,b) VALUES(?,?,?,?,?)',
+                                 *(temporal[num] for num in (1, 3, 2, 0, 4)))
+                        scenario('table', 'UPDATE precision_test SET d=?,t=?,ts=?,amount=? WHERE b=?', *temporal)
+                        scenario('table', 'SELECT (d,t,ts,amount,b)=(?,?,?,?,?) FROM precision_test', *temporal)
+                        scenario('table', 'SELECT * FROM precision_test WHERE d=? AND t=? AND ts=? AND amount=? AND b=?',
+                                 *temporal)
+                        for name, item in [('id', integer), ('code', label), ('total', price)]:
+                            col = f'temp.copies.[{name}]'
+                            scenario('qualified', f'SELECT {col}=?,?={col} FROM temp.copies', item, item)
+                            scenario('qualified', f'SELECT * FROM copies WHERE {col} BETWEEN ? AND ?', item, item)
+                            scenario('qualified', f'SELECT {col} IN (1,?,NULL,?) FROM copies', item, item)
+                            scenario('qualified', f'SELECT coalesce({col},NULL)=? FROM copies', item[:3] + (2,))
+                        scenario('qualified', 'SELECT [other db].[p q].[item name]=? FROM [other db].[p q]', label)
+                        scenario('qualified', 'SELECT (temp.copies.id,temp.copies.total)=(?,?) FROM copies', integer, price)
+                        scenario('qualified', 'SELECT * FROM prices JOIN copies ON temp.prices.qty=? WHERE temp.copies.code=?',
+                                 integer, label)
+                        scenario('guard', 'SELECT abs(?) & 1,length(?) | 2, ? || ? & 1, 1 & ? || ?', *([fallback] * 6))
+                        scenario('guard', "SELECT 'x''01''',? AS [x],? AS [<<],'? << ?'", fallback, fallback)
+                        scenario('guard', 'SELECT id IS DISTINCT FROM code,? IS NOT DISTINCT FROM code FROM copies', label)
+                        scenario('guard', 'SELECT id=? COLLATE BINARY,?=code COLLATE NOCASE FROM copies', integer, label)
+                        scenario('guard', 'SELECT abs(id)=?, (?+id)*2=total FROM copies', fallback, fallback)
+                        scenario('guard', 'SELECT ? IN (SELECT ? UNION ALL SELECT id FROM copies)', fallback, fallback)
+                        scenario('guard', 'SELECT coalesce((SELECT id FROM copies),NULL)=?', vi)
+                        scenario('guard', 'SELECT ? = (SELECT code FROM copies WHERE id IN (SELECT qty FROM prices WHERE cost=?))',
+                                 vl, price)
+                        scenario('guard', 'SELECT ? IN (SELECT id FROM copies WHERE code=? ORDER BY id LIMIT ?)', vi, label, page)
+                        for idx, (group, query, types) in enumerate(extended):
+                            try:
+                                ok(prepare, stmt, wide(query), -3)
+                                ok(peer_count, stmt, C.byref(reported_count))
+                                require(reported_count.value == len(types), f'Extended case {idx} parameter count')
+                                for number, item in enumerate(types, 1):
+                                    check(number, fallback if legacy else item)
+                            except Exception:
+                                log('Extended metadata case', route, legacy, idx, group, query)
+                                raise
+                        log('PASS extended metadata', route, 'Legacy' if legacy else 'Auto', len(extended))
+                        # Prepare once, bind different SQL types, execute twice and
+                        # check that SQL_RESET_PARAMS restores the inferred IPD.
+                        batch_run = 'MultiStatements=1;' in settings
+                        query = ("SELECT CASE WHEN id IN (?,NULL,300) THEN 1 ELSE 0 END,"
+                                 "? IN (SELECT id FROM copies WHERE id=?),? << 1,round(?,?),"
+                                 "json_valid('[]',?),coalesce(?,CAST(0 AS INTEGER)),abs(id=?) "
+                                 "FROM copies WHERE id IN (301,302) ORDER BY id")
+                        expected = (integer, vi, integer, offset_type, double_type, vi, vi, vi, integer)
+                        if batch_run:
+                            query += '; SELECT CAST(302 AS INTEGER)=?,? & 7'
+                            expected += (vi, offset_type)
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in expected]
+                        sizes = [L(4) for _ in params]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(params[number-1]),
+                               4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (301, 302):
+                            args = (target, target, 301, target, target, 0, 1, target, target)
+                            if batch_run:
+                                args += (target, target)
+                            for param, arg in zip(params, args):
+                                param.value = arg
+                            sizes[7].value = -1 if target == 301 else 4
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                want = (key == target, target == 301, target*2, target, 1,
+                                        0 if target == 301 else target, key == target)
+                                for number, value in enumerate(want, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == value,
+                                            f'Extended column {number}: {actual.value} expected {value}')
+                            require(fetch(stmt) == 100, 'Extra extended row')
+                            if batch_run:
+                                more_results = fn('SQLMoreResults', P)
+                                ok(more_results, stmt)
+                                ok(fetch, stmt)
+                                for number, value in enumerate((target == 302, target & 7), 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == value, 'Wrong deferred value')
+                                require(more_results(stmt) == 100, 'Extra extended result')
+                            else:
+                                ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS extended execution', route, 'batch' if batch_run else 'single',
+                            '301 then 302, NULL and reset')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
@@ -8188,6 +8471,8 @@ def exercise(lib, driver, version, log):
                 free_db(db)
                 raise
             dbs.append(db)
+            if not driver and mode == "Standard":
+                parameter_api(db)
             sql(db, 'CREATE TABLE sample(x INTEGER)')
             if not driver:
                 check_strings(db, "main" if sys.platform == "win32" and mode == "Main" else "")

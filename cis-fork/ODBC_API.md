@@ -1,5 +1,7 @@
 # ODBC API inventory — alpha.219 audit of alpha.218
 
+For the current [SQLDescribeParam coverage](#sqldescribeparam-coverage), see the consolidated matrix below.
+
 Baseline commit 6a5ee75, Windows x64 Unicode DLL, driver ODBC 03.50.
 The Windows acceptance run 20261217T183125Z passed 42 recovery scenarios,
 659 cancellation checks (29 direct), and 17010 foreign key checks.
@@ -1945,3 +1947,44 @@ Size, precision and scale must also agree. An unresolved bare marker on
 the right prevents inference for that position. Unsupported row syntax
 still prevents matching the whole predicate. Single-row comparisons,
 explicit bindings and Legacy mode retain their prior behavior.
+
+Windows x64 acceptance for alpha.330 (af6f2f4) passed on 2026-12-20.
+All 28 multi-row cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+## SQLDescribeParam coverage
+
+This section summarizes alpha.331. Earlier alpha entries describe
+the capabilities and limitations at each milestone. The driver captures
+metadata at prepare time and reads it from the implementation parameter
+descriptor (IPD). A binding takes precedence until SQL_RESET_PARAMS.
+Reprepare to pick up schema changes. ParameterMetadata=Legacy disables
+inference. Auto uses the limits described below.
+
+| Context | Auto behavior and limits |
+| --- | --- |
+| Table columns | Resolve INSERT and REPLACE positions, UPDATE targets, comparisons, joins, aliases, catalog-qualified names, views, CTEs, derived tables and correlated references where the source is unambiguous. |
+| Lists and ranges | Direct markers in mixed IN lists, including VALUES, inherit the left type independently. BETWEEN accepts a marker opposite a simple literal, column or supported expression. Computed markers inside a member keep their own context. |
+| Row comparisons | Resolve each known position separately, including rows with literals. NULL supplies no type. Multiple candidate declarations must agree on type, size, precision, scale and leading precision. Unsupported row syntax can invalidate the complete predicate. |
+| Query results | Scalar comparisons and row markers opposite a SELECT can use declared output columns by ordinal. A read-only projection is prepared on demand and never stepped. Its nullability is unknown. Compound projections and queries that cannot be prepared independently retain fallback. SQLite can return no declaration for an expression. |
+| Expression contexts | Compare inside function arguments, CASE branches, grouped expressions, standalone and inserted VALUES, RETURNING, filters, ordering and grouping. Support explicit and implicit output aliases where the operand boundary is clear. |
+| Functions and operators | Standard math arguments and ROUND input use DOUBLE. ROUND precision, JSON_VALID flags and SQLite compile-option indexes use INTEGER. Direct bitwise operands use BIGINT. Binary literal comparisons use LONGVARBINARY. Mixed storage classes, overloaded functions and arithmetic without a unique input type may retain fallback. |
+| Declarations | CAST supports common multiword spellings including DOUBLE PRECISION, BIG INT, UNSIGNED BIG INT and CHARACTER VARYING. Exact DECIMAL and NUMERIC declarations require a valid precision up to 38. TIME(p) has size 8 for p=0 or 9+p otherwise. TIME and TIMESTAMP fractional digits come from IPD precision for ODBC 2 and 3. |
+| Prepared batches | The first prepared command can consult its schema. Later commands use isolated syntax for CAST, pagination, frame and function arguments, bitwise operators and comparisons with known result types. No subsequent command is prepared or executed for inference. |
+| Fallback | Bare markers, unknown inputs, conflicting alternatives and unsupported SQL use the existing long text default. Inference remains bounded to 256 markers, 512 tokens and identifiers of up to 127 bytes. Numbered SQLite placeholders are outside the anonymous ODBC marker contract. Use an explicit CAST or bind the intended SQL type when required. |
+
+The [ODBC function contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldescribeparam-function)
+and [column sizes](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/column-size)
+define the reported fields. The inference rules above are driver choices.
+See [SQLite declared output types](https://www.sqlite.org/c3ref/column_decltype.html)
+for limits on projection metadata. Function hints assume standard built-ins.
+
+The extended suite in [test_legacy_handles.py](tests/test_legacy_handles.py)
+checks SQLNumParams, SQLDescribeParam and IPD fields for 296 cases plus
+57 deferred cases with the bundled math functions. It repeats execution
+with values 301 and 302, NULL, explicit bindings and a reset. Direct
+ODBC 2 and 3 tests cover all 16 output combinations, invalid indices,
+reprepare and SQL_DATA_AT_EXEC. Linux ASan/UBSan passed directly and
+through unixODBC. Windows acceptance is pending.
