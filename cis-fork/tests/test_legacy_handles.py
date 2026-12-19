@@ -1675,6 +1675,51 @@ def exercise(lib, driver, version, log, masks_only=False):
             disconnect(db)
             free_db(db)
 
+    def invalid_c_types(db):
+        """Direct calls expose errors that a manager may intercept first."""
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        column = fn('SQLBindCol', P, U, S, P, L, P)
+        st = P()
+        ok(alloc_st, db, C.byref(st))
+
+        def reject(func, *args):
+            require(func(st, *args) == -1, f'{func.__name__} accepted invalid C type')
+            diagnostic(3, st, 'HY003' if version == 3 else 'S1003')
+
+        try:
+            src, dest, size = I(41), I(-1), L(-1)
+            spare, marker = C.create_string_buffer(b'untouched', 64), L(123)
+            ok(bind, st, 1, 1, 99, 4, 10, 0, C.byref(src), 4, None)
+            ok(column, st, 1, 4, C.byref(dest), 4, C.byref(size))
+            for code in (0, -99, 0x4000, 32767, -32768):
+                reject(bind, 1, 1, code, 4, 10, 0, spare, len(spare), None)
+                reject(column, 1, code, spare, len(spare), C.byref(marker))
+            for name in ('SQLBindParam', 'SQLSetParam'):
+                legacy = fn(name, P, U, S, S, C.c_size_t, S, P, P)
+                reject(legacy, 1, 0x4000, 4, 10, 0, spare, None)
+            ok(execute, st, wide("SELECT ? + 1, 'abcdef', NULL, 77"), -3)
+            ok(fetch, st)
+            require((dest.value, size.value) == (42, 4), 'Failed rebind replaced valid binding')
+
+            part = C.create_string_buffer(4)
+            require(data(st, 2, 1, part, len(part), C.byref(size)) == 1, 'Expected truncation')
+            require(part.value == b'abc', 'First chunk')
+            # Even a failed request on another column must not reset the stream.
+            for col, code in ((2, 0x4000), (3, 32767), (4, -32768)):
+                reject(data, col, code, spare, len(spare), C.byref(marker))
+            require(spare.value == b'untouched' and marker.value == 123, 'Rejected call wrote output')
+            ok(data, st, 2, 1, part, len(part), C.byref(size))
+            require(part.value == b'def', 'Lost continuation after invalid C type')
+            reject(data, 2, 0x4000, spare, len(spare), C.byref(marker))
+            require(data(st, 2, 1, part, len(part), C.byref(size)) == 100, 'Lost end of data')
+            ok(data, st, 3, 1, spare, len(spare), C.byref(marker))
+            require(marker.value == -1, 'NULL retry')
+            ok(data, st, 4, 4, C.byref(dest), 4, C.byref(size))
+            require(dest.value == 77, 'Integer retry')
+            log('PASS invalid C types and binding recovery', route, version)
+        finally:
+            ok(free_st, st, 1)
+
     def asynchronous():
         import time
         change = fn('SQLSetStmtAttrW', P, I, P, I)
@@ -9304,6 +9349,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                 raise
             dbs.append(db)
             if not driver and mode == "Standard":
+                invalid_c_types(db)
                 parameter_api(db)
             sql(db, 'CREATE TABLE sample(x INTEGER)')
             if not driver:

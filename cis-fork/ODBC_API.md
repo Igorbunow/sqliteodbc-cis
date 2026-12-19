@@ -41,7 +41,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Compare ODBC 3.0 and 3.8 applications on the accepted Windows driver.
+1. Verify alpha.339 C type rejection and recovery on Windows, then test pooled connection reset.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
@@ -2245,8 +2245,36 @@ SQLCompleteAsync was unavailable. With C type 0x4000 the 3.0 manager
 returned HY003 for all three probes. Direct calls and the 3.8 manager path
 accepted SQLBindParameter, rejected SQLBindCol with HY003 and returned
 SQL_ERROR without a diagnostic for SQLGetData. No unknown binding was
-executed. Windows comparison is pending.
+executed.
 
 Before changing the advertised version, review C type validation, pooled
 connection reset and legacy application behavior against the
 [Microsoft upgrade guidance](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver).
+
+Windows x64 passed the alpha.338 probe on 2026-12-20 with test revision
+6a83ecb. Manager 03.81.22621.0000 accepted both application modes, with
+01000 at connect for 3.8. SQLCompleteAsync read back 42 in 3.8. SQLCancel
+and SQLCancelHandle both produced HY008 without fallback in both modes,
+even though SQLGetFunctions returned HY095 for SQLCancelHandle. Both modes
+rejected C type 0x4000 with HY003 on all three calls. The direct DLL
+reproduced both defects observed locally. In this revision those negative
+cases were observations only.
+
+## Validate application buffer types — alpha.339
+
+SQLBindParameter, SQLBindParam, SQLSetParam and ordinary SQLBindCol bindings
+now share the driver's fixed and variable C type checks. Reject unknown
+types before growing the binding array or replacing a working binding.
+A null column target retains the previous unbind behavior. SQLGetData
+checks the requested type before consuming any data, including NULL and
+end-of-stream cases. SQL_ARD_TYPE still uses the row descriptor.
+See [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function),
+[SQLGetData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdata-function)
+and [SQLSTATE mappings](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/sqlstate-mappings).
+
+The 3.8 probe now requires HY003 for all nine invalid type checks. The
+direct regression also checks S1003 on ODBC 2, unchanged bindings, output
+buffers, NULL reads and partial text retrieval. Local ASan/UBSan runs passed
+the ANSI and Unicode default C type harness, the Unicode ATTRIBUTES suite
+and the stricter probe. The driver still advertises 03.50. Windows
+acceptance of alpha.339 remains pending.

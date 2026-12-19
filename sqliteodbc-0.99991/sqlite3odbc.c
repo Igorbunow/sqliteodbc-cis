@@ -3102,6 +3102,25 @@ cis_ctype_size(int type)
     }
 }
 
+/* A zero width alone does not distinguish variable data from an unknown
+ * identifier. SQL_ARD_TYPE is a selector for SQLGetData, not a binding. */
+static int
+cis_valid_ctype(int type)
+{
+    return type == SQL_C_DEFAULT || type == SQL_C_CHAR || type == SQL_C_BINARY ||
+#ifdef WCHARSUPPORT
+           type == SQL_C_WCHAR ||
+#endif
+           cis_ctype_size(type) != 0;
+}
+
+static SQLRETURN
+cis_invalid_ctype(STMT *s, int type)
+{
+    setstat(s, -1, "invalid C type %d", *s->ov3 ? "HY003" : "S1003", type);
+    return SQL_ERROR;
+}
+
 /* Resolve a default result binding against the current column metadata.
  * Keep the original SQL_C_DEFAULT binding across preparation/execution. */
 static int
@@ -9509,6 +9528,8 @@ drvbindparam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
         setstat(s, -1, "invalid parameter direction", *s->ov3 ? "HY105" : "S1105");
         return SQL_ERROR;
     }
+    /* Reject before allocating a slot or discarding a previous binding. */
+    if (!cis_valid_ctype(buftype)) return cis_invalid_ctype(s, buftype);
     if (!data && !len) {
 	setstat(s, -1, "invalid buffer", "HY003");
 	return SQL_ERROR;
@@ -23506,10 +23527,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         scale = r.scale;
     }
     type = cis_result_ctype(s, col, type);
-    if (type == SQL_UNKNOWN_TYPE) {
-        setstat(s, -1, "no C type for result column", "HY003");
-        return SQL_ERROR;
-    }
+    if (!cis_valid_ctype(type)) return cis_invalid_ctype(s, type);
 #ifdef WCHARSUPPORT
     if (type == SQL_C_WCHAR && len > 0 && len < (int) sizeof (SQLWCHAR)) {
         setstat(s, -1, "invalid length", "HY090");
@@ -24073,96 +24091,15 @@ drvbindcol(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;
     }
+    /* A null target unbinds the column without using the supplied type. */
+    if (val && !cis_valid_ctype(type)) return cis_invalid_ctype(s, type);
     if (mkbindcols(s, col) != SQL_SUCCESS) {
 	return SQL_ERROR;
     }
     --col;
     /* DEFAULT is intentionally resolved when accessing a row, because
      * SQLBindCol may precede SQLPrepare or survive a new result set. */
-    if (interval_type(type)) sz = sizeof(SQL_INTERVAL_STRUCT);
-    else switch (type) {
-#ifdef SQL_C_GUID
-    case SQL_C_GUID:
-        sz = sizeof(SQLGUID);
-        break;
-#endif
-    case SQL_C_DEFAULT:
-        break;
-    case SQL_C_LONG:
-    case SQL_C_ULONG:
-    case SQL_C_SLONG:
-	sz = sizeof (SQLINTEGER);
-	break;
-    case SQL_C_TINYINT:
-    case SQL_C_UTINYINT:
-    case SQL_C_STINYINT:
-	sz = sizeof (SQLCHAR);
-	break;
-    case SQL_C_SHORT:
-    case SQL_C_USHORT:
-    case SQL_C_SSHORT:
-	sz = sizeof (SQLSMALLINT);
-	break;
-    case SQL_C_NUMERIC:
-        sz = sizeof(SQL_NUMERIC_STRUCT);
-        break;
-    case SQL_C_FLOAT:
-	sz = cis_ctype_size(type);
-	break;
-    case SQL_C_DOUBLE:
-	sz = sizeof (SQLDOUBLE);
-	break;
-    case SQL_C_TIMESTAMP:
-	sz = sizeof (SQL_TIMESTAMP_STRUCT);
-	break;
-    case SQL_C_TIME:
-	sz = sizeof (SQL_TIME_STRUCT);
-	break;
-    case SQL_C_DATE:
-	sz = sizeof (SQL_DATE_STRUCT);
-	break;
-    case SQL_C_CHAR:
-	break;
-#ifdef WCHARSUPPORT
-    case SQL_C_WCHAR:
-	break;
-#endif
-#ifdef SQL_C_TYPE_DATE
-    case SQL_C_TYPE_DATE:
-	sz = sizeof (SQL_DATE_STRUCT);
-	break;
-#endif
-#ifdef SQL_C_TYPE_TIME
-    case SQL_C_TYPE_TIME:
-	sz = sizeof (SQL_TIME_STRUCT);
-	break;
-#endif
-#ifdef SQL_C_TYPE_TIMESTAMP
-    case SQL_C_TYPE_TIMESTAMP:
-	sz = sizeof (SQL_TIMESTAMP_STRUCT);
-	break;
-#endif
-#ifdef SQL_BIT
-    case SQL_C_BIT:
-	sz = sizeof (SQLCHAR);
-	break;
-#endif
-    case SQL_C_BINARY:
-	break;
-#ifdef SQL_BIGINT
-    case SQL_C_SBIGINT:
-    case SQL_C_UBIGINT:
-	sz = sizeof (SQLBIGINT);
-	break;
-#endif
-    default:
-	if (val == NULL) {
-	    /* fall through, unbinding column */
-	    break;
-	}
-	setstat(s, -1, "invalid type %d", "HY003", type);
-	return SQL_ERROR;
-    }
+    sz = cis_ctype_size(type);
     if (val == NULL) {
         if (s->active[0] && col < s->active[0]->count) {
             CISDESC *a = s->active[0];
@@ -25901,6 +25838,12 @@ SQLGetData(SQLHSTMT stmt, SQLUSMALLINT col, SQLSMALLINT type,
     }
     if (!val) {
         setstat(s, -1, "missing output buffer", *s->ov3 ? "HY009" : "S1009");
+        goto done;
+    }
+    /* Validate before touching the stream or returning a cached end marker.
+     * SQL_ARD_TYPE is resolved and checked in getrowdata. */
+    if (type != SQL_ARD_TYPE && !cis_valid_ctype(type)) {
+        ret = cis_invalid_ctype(s, type);
         goto done;
     }
     /* Only consecutive calls for the same column share a stream.

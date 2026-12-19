@@ -1,7 +1,7 @@
 """Compare ODBC 3.0 and 3.8 applications on the installed ODBC 3.50 driver.
 
 On Linux pass the absolute path to a Unicode driver as the only argument.
-Unknown C types and optional manager functions are observations, not pass criteria.
+Unknown C types must fail with HY003. Optional manager functions are logged.
 """
 import ctypes as C
 from contextlib import contextmanager
@@ -53,16 +53,20 @@ def probe(lib, prefix, version):
     by_handle = fn('SQLCancelHandle', S, P) if hasattr(lib, 'SQLCancelHandle') else None
     complete = fn('SQLCompleteAsync', S, P, P) if hasattr(lib, 'SQLCompleteAsync') else None
 
-    def state(kind, handle):
+    def state(kind, handle, connection_warning=False):
         buf, message = C.create_string_buffer(12), C.create_string_buffer(1024)
-        rc = diag(kind, handle, 1, buf, None, message, 512, None)
+        length = S()
+        rc = diag(kind, handle, 1, buf, None, message, 512, C.byref(length))
         if rc == 100:
             return 'no diagnostic record'
+        if connection_warning and rc in (SUCCESS, INFO):
+            text = message.raw[:2 * min(511, max(0, length.value))].decode('utf-16le', 'replace')
+            print('In-memory connection warning', ' '.join(text.split()))
         return buf.raw[:10].decode('utf-16le') if rc in (SUCCESS, INFO) else f'diag={rc}'
 
     def check(rc, kind, handle, label):
         if rc != SUCCESS:
-            status = state(kind, handle) if rc in (ERROR, INFO) else '-'
+            status = state(kind, handle, label == 'connect' and rc == INFO) if rc in (ERROR, INFO) else '-'
             print(label, 'rc', rc, status)
             require(rc == INFO, label)
 
@@ -134,10 +138,13 @@ def probe(lib, prefix, version):
             print('PASS prepared Unicode and integer')
 
         # No execution or fetch with an unknown binding. Use a fresh handle per call.
+        failures = []
+
         def observe(stmt, name, rc):
-            require(rc in (SUCCESS, INFO, ERROR), name)
-            print('Unknown C type 0x4000', name, 'rc', rc,
-                  state(STMT, stmt) if rc != SUCCESS else 'accepted')
+            status = state(STMT, stmt) if rc in (ERROR, INFO) else '-'
+            print('Unknown C type 0x4000', name, 'rc', rc, status)
+            if rc != ERROR or status != 'HY003':
+                failures.append(name)
 
         storage, size = C.create_string_buffer(64), L()
         with handle(STMT, db) as st:
@@ -152,6 +159,8 @@ def probe(lib, prefix, version):
             check(fetch(st), STMT, st, 'C type row')
             observe(st, 'SQLGetData',
                     data(st, 1, DRIVER_C_TYPE_BASE, storage, len(storage), C.byref(size)))
+        require(not failures, f'Expected HY003 for {failures}')
+        print('PASS invalid C types')
 
     def async_checks(db):
         with handle(STMT, db) as st:

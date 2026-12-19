@@ -142,6 +142,18 @@ int main(void) {
     s.bindcols=bindings; s.nbindcols=4;
     SQLBIGINT v[2]={0}; SQLLEN n[2]={7,11};
     SQL_NUMERIC_STRUCT exact;
+    assert(drvbindparam(&s,65535,1,0x4000,SQL_INTEGER,10,0,v,0,n)==SQL_ERROR);
+    assert(!strcmp(s.state,"HY003") && !s.bindparms && !s.nbindparms);
+    assert(drvbindcol(&s,65535,0x4000,v,0,n)==SQL_ERROR);
+    assert(!strcmp(s.state,"HY003"));
+    for (int t=SQL_C_INTERVAL_YEAR; t<=SQL_C_INTERVAL_MINUTE_TO_SECOND; ++t)
+        assert(cis_valid_ctype(t));
+    assert(!cis_valid_ctype(114) && !cis_valid_ctype(-99));
+#ifdef WCHARSUPPORT
+    assert(cis_valid_ctype(SQL_C_WCHAR));
+#else
+    assert(!cis_valid_ctype(SQL_C_WCHAR));
+#endif
     assert(drvbindcol(&s,1,SQL_C_NUMERIC,&exact,0,n)==SQL_SUCCESS);
     assert(bindings[0].max==19 && bindings[0].precision==38 && bindings[0].scale==0);
     assert(drvbindcol(&s,1,SQL_C_DEFAULT,v,0,n)==SQL_SUCCESS);
@@ -210,6 +222,7 @@ def main():
     src=SOURCE.read_text()
     shapes=src[src.index("/* ODBC 3 concise interval codes"):src.index("/**\n * Map SQL_C_DEFAULT")]
     routines='\n'.join(function(src,n) for n in ('freep','mapdeftype','cis_ctype_size',
+        'cis_valid_ctype','cis_invalid_ctype',
         'cis_result_ctype','cis_bound_width','cis_default_transfer_size','drvbindcol','drvbindparam'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
