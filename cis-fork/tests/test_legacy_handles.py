@@ -5878,7 +5878,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT min(ifnull(total,CAST(0 AS DECIMAL(10,3))))=? FROM copies', (fallback,)),
                             ('SELECT max(CASE WHEN id>0 THEN id END+1)=?,min(coalesce(id,id)*2)=? FROM copies',
                              (fallback, fallback)),
-                            ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (fallback,) * 3),
+                            ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (vi, fallback, fallback)),
                             ('SELECT lag(iif(id>0,id,NULL),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
                             ('SELECT max(CASE WHEN id>0 THEN ? ELSE total END)=? FROM copies', (fallback, fallback)),
                             ('SELECT max(CASE WHEN id>0 THEN coalesce(total,NULL) END)=? FROM copies UNION ALL '
@@ -5919,6 +5919,69 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(types, 1):
                             check(number, fallback if legacy else item)
                         log('PASS choice argument execution', route, '301 then 302')
+                        shared_values = [
+                            ('SELECT min(qty,qty)>? FROM prices', (vi,)),
+                            ('SELECT ?<=max(cost,CAST(0 AS DECIMAL(10,2))) FROM prices', (vp,)),
+                            ('SELECT min(code,CAST(? AS VARCHAR(40)),code) BETWEEN ? AND ? FROM copies', (vl, vl, vl)),
+                            ('SELECT max(p.id,c.code)=? FROM prices p JOIN copies c ON p.id=c.code', (vl,)),
+                            ('SELECT min(length(code),instr(code,?))=? FROM copies', (fallback, offset_type)),
+                            ('SELECT max(round(total,?),julianday(?))=? FROM copies', (vi, fallback, double_type)),
+                            ('SELECT max(unhex(code),zeroblob(?))=? FROM copies', (offset_type, binary_type)),
+                            ('SELECT min(ifnull(id,NULL),id)=? FROM copies', (vi,)),
+                            ('SELECT max(CASE WHEN qty>? THEN cost END,cost)=? FROM prices', (integer, vp)),
+                            ('SELECT min(id,max(id,id)) AS n FROM copies ORDER BY n=?', (vi,)),
+                            ('SELECT lag(code,?,code) OVER (ORDER BY id)=? FROM copies', (offset_type, vl)),
+                            ('SELECT ?=lead(total,1,CAST(? AS DECIMAL(10,2))) OVER () FROM copies', (vp, vp)),
+                            ('SELECT lag(id,coalesce(?,1),CAST(0 AS INTEGER)) OVER ()=? FROM copies', (fallback, vi)),
+                            ('SELECT lead(length(code),?,instr(code,?)) OVER ()=? FROM copies',
+                             (offset_type, fallback, offset_type)),
+                            ('SELECT lag(code,1,ifnull(code,NULL)) OVER w=? FROM copies WINDOW w AS (ORDER BY id)', (vl,)),
+                            ('SELECT lag(CASE WHEN id>0 THEN total END,1,total) OVER ()=? FROM copies', (vp,)),
+                            ('SELECT lead(total,1,CASE WHEN id>0 THEN total END) OVER ()=? FROM copies', (vp,)),
+                            ('SELECT coalesce(lag(id,1,id) OVER (),min(id,id))=? FROM copies', (vi,)),
+                            ('SELECT max(nullif(total,?))=? FROM copies', (price, vp)),
+                            ('SELECT nullif(max(total),?)=? FROM copies', (vp, vp)),
+                            ('SELECT max(id,id,code)=?,min(code,id)=? FROM copies', (fallback, fallback)),
+                            ('SELECT min(total,CAST(0 AS DECIMAL(10,3)))=? FROM copies', (fallback,)),
+                            ('SELECT max(code,CAST(NULL AS VARCHAR(41)))=? FROM copies', (fallback,)),
+                            ('SELECT lag(code,1,CAST(NULL AS VARCHAR(41))) OVER ()=? FROM copies', (fallback,)),
+                            ('SELECT lead(total,1,CAST(0 AS DECIMAL(11,2))) OVER ()=? FROM copies', (fallback,)),
+                            ('SELECT lag(id,1,?) OVER ()=?,max(id,?)=? FROM copies', (fallback,) * 4),
+                            ('SELECT lead(id,1,id+1) OVER ()=?,min(id,id+1)=? FROM copies', (fallback, fallback)),
+                            ('SELECT max(id,id)=? FROM copies UNION ALL SELECT min(id,id)=? FROM prices', (vi, vl))]
+                        for idx, (query, types) in enumerate(shared_values):
+                            log('Shared value case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS shared value metadata', route, 'Legacy' if legacy else 'Auto', len(shared_values))
+                        query = ('SELECT min(id,CAST(? AS INTEGER))=?,max(id,CAST(? AS INTEGER))=?,'
+                                 'lag(id,1,CAST(? AS INTEGER)) OVER w=?,lead(id,1,CAST(? AS INTEGER)) OVER w=? '
+                                 'FROM copies WHERE id IN (301,302) WINDOW w AS (ORDER BY id) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(8)]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for target in (301, 302):
+                            for param in params:
+                                param.value = target
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (key >= target, key <= target, key == 301 or target == 301,
+                                            key == 302 or target == 302)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == int(want),
+                                            f'Shared value {number} got {actual.value} for {key} and {target}')
+                            require(fetch(stmt) == 100, 'Extra shared value row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 9):
+                            check(number, fallback if legacy else vi)
+                        log('PASS shared value execution', route, '301 then 302')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

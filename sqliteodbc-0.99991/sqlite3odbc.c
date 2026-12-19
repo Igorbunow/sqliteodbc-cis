@@ -10500,8 +10500,8 @@ param_after_list(ParamToken *t, int i, int n)
 }
 
 /* Keep fixed result tags separate from positive CAST offsets. */
-enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5,
-       PARAM_CHOICE_SOURCE = -6 };
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3,
+       PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
 /* Match only built-ins with one non-NULL storage class. In particular
  * SQLite preserves integer inputs to ceil, floor and trunc. */
 static int
@@ -10537,99 +10537,12 @@ param_scalar_result(ParamToken *token)
     return 0;
 }
 
-/* Only a literal NULL default preserves the first argument's type
- * unconditionally. Commas inside an offset expression are not separators. */
+/* Only the first argument can supply a value for these functions. */
 static int
-param_value_tail(ParamToken *t, int start, int i, int end)
+param_first_only(ParamToken *t, int i)
 {
-    int depth = 0;
-    if (i == end) return 1;
-    if (!PW(i,",") || !(PW(start,"nth_value") || PW(start,"lag") ||
-                        PW(start,"lead"))) return 0;
-    for (++i; i < end; ++i) {
-        if (PW(i,"(")) ++depth;
-        else if (PW(i,")")) --depth;
-        else if (!depth && PW(i,",")) {
-            if (PW(start,"nth_value")) return 0;
-            ++i;
-            while (i < end && PW(i,"(")) { ++depth; ++i; }
-            if (i >= end || !PW(i,"null")) return 0;
-            ++i;
-            while (depth && i < end && PW(i,")")) { --depth; ++i; }
-            return !depth && i == end;
-        }
-    }
-    return 1;
+    return PW(i,"nullif") || PW(i,"likely") || PW(i,"unlikely") || PW(i,"likelihood");
 }
-
-static int
-param_choice_function(ParamToken *t, int i)
-{
-    return PW(i,"ifnull") || PW(i,"coalesce") || PW(i,"iif") || PW(i,"if");
-}
-
-/* Match a whole value without recursing into arbitrary SQL. CAST offsets
- * are relative to the outer function when its result is the peer. */
-static int
-param_value_result(ParamToken *t, int start, int i, int end)
-{
-    int wraps = 0, result;
-    while (i < end && PW(i,"(")) { ++wraps; ++i; }
-    if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
-    if (PW(i,"case") || (PW(i+1,"(") && param_choice_function(t, i))) {
-        int choice = i;
-        if (PW(i,"case")) {
-            if (t[i].case_end <= i || t[i].case_end >= end) return 0;
-            i = t[i].case_end+1;
-        } else {
-            i = param_after_list(t, i+1, end);
-            if (!i) return 0;
-        }
-        t[choice].result_type = PARAM_CHOICE_RESULT;
-        t[start].result_column = choice - start;
-        result = PARAM_CHOICE_SOURCE;
-    } else if (PW(i+1,"(")) {
-        if (PW(i,"cast")) {
-            int cast = i;
-            i = param_cast_operand(t, cast, end);
-            if (!i) return 0;
-            result = cast - start + t[cast].result_type;
-        } else {
-            result = param_scalar_result(t+i);
-            if (!result) return 0;
-            i = param_after_list(t, i+1, end);
-            if (!i) return 0;
-        }
-    } else {
-        if (PW(i+1,".")) {
-            i += 2;
-            if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
-        }
-        t[start].result_column = i - start;
-        result = PARAM_COLUMN_RESULT;
-        ++i;
-    }
-    i = param_collations(t, i, end);
-    while (wraps && i < end && PW(i,")")) {
-        --wraps;
-        i = param_collations(t, i+1, end);
-    }
-    return !wraps && param_value_tail(t, start, i, end) ? result : 0;
-}
-
-/* NULLIF and planner hints preserve the first value when non-NULL. */
-static int
-param_first_result(ParamToken *t, int start, int end)
-{
-    int i, depth = 0;
-    for (i = start+2; i < end; ++i) {
-        if (PW(i,"(")) ++depth;
-        else if (PW(i,")")) --depth;
-        else if (!depth && PW(i,",")) break;
-    }
-    return param_value_result(t, start, start+2, i);
-}
-
 
 /* Infer fixed results and direct column values. Leave argument,
  * filter and frame markers for their own inference. */
@@ -10642,23 +10555,15 @@ param_function_operand(ParamToken *t, int start, int n)
                     PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
     int scalar = 0, result, i;
-    if (param_choice_function(t, start)) {
+    if (PW(start,"ifnull") || PW(start,"coalesce") || PW(start,"iif") ||
+        PW(start,"if") || param_first_only(t, start)) {
         i = param_after_list(t, start+1, n);
         if (i) t[start].result_type = PARAM_CHOICE_RESULT;
         return i;
     }
-    if (PW(start,"nullif") ||
-        PW(start,"likely") || PW(start,"unlikely") || PW(start,"likelihood")) {
-        i = param_after_list(t, start+1, n);
-        if (!i) return 0;
-        result = param_first_result(t, start, i-1);
-        if (!result) return 0;
-        t[start].result_type = result;
-        return i;
-    }
     if (extrema || PW(start,"first_value") || PW(start,"last_value") ||
         PW(start,"nth_value") || PW(start,"lag") || PW(start,"lead"))
-        result = PARAM_COLUMN_RESULT;
+        result = PARAM_CHOICE_RESULT;
     else if (binary_group) result = PARAM_BINARY_RESULT;
     else if (PW(start,"avg") || PW(start,"total") || PW(start,"percent_rank") ||
         PW(start,"cume_dist")) result = PARAM_DOUBLE_RESULT;
@@ -10675,12 +10580,7 @@ param_function_operand(ParamToken *t, int start, int n)
         t[start].result_type = result;
         return i;
     }
-    if (result == PARAM_COLUMN_RESULT) {
-        int first = start+2;
-        if (extrema && (PW(first,"distinct") || PW(first,"all"))) ++first;
-        result = param_value_result(t, start, first, i-1);
-        if (!result) return 0;
-    } else if (!aggregate && !bucket && i != start+3) return 0;
+    if (result != PARAM_CHOICE_RESULT && !aggregate && !bucket && i != start+3) return 0;
     if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {
         i = param_after_list(t, i+1, n);
         if (!i) return 0;
@@ -10724,10 +10624,6 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         *pos = i;
         i = param_function_operand(t, i, n);
         if (!i) return 0;
-        /* Keep the full operand boundary but resolve the inner branches
-         * after source lookup, using the existing iterative choice scan. */
-        if (t[*pos].result_type == PARAM_CHOICE_SOURCE)
-            *pos += t[*pos].result_column;
     } else {
         if (!PW(i,"?")) {
             if (PW(i+1,".")) i += 2;
@@ -11382,6 +11278,12 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
                 first = i+1;
                 ++arg;
                 if (conditional && (arg & 1) && i < end) continue;
+                /* LAG and LEAD may return either the value or the default.
+                 * Offset and NTH_VALUE index markers keep their own types. */
+                if (arg > 1 && param_first_only(t, pos)) continue;
+                if (arg == 2 && (PW(pos,"lag") || PW(pos,"lead") || PW(pos,"nth_value"))) continue;
+                if (arg == 1 && (PW(pos,"min") || PW(pos,"max")) &&
+                    (PW(a,"distinct") || PW(a,"all"))) ++a;
             }
             while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
             if (b-a == 1 && PW(a,"null")) continue;

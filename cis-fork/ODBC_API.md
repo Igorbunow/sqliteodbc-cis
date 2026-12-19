@@ -1824,3 +1824,19 @@ comparison marker inherits cost metadata with unknown nullability.
 Incompatible alternatives, arithmetic around the argument and non-NULL
 LAG or LEAD defaults retain the fallback. Explicit bindings and Legacy
 mode are unchanged.
+
+Windows x64 acceptance for alpha.323 (f238d10) passed on 2026-12-19.
+All 28 conditional argument cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Common types for MIN, MAX and window defaults — alpha.324
+
+ParameterMetadata=Auto checks every value argument of scalar MIN and MAX
+and both the value and explicit default of LAG and LEAD. A comparison
+marker inherits the shared type, size, precision and scale with unknown
+nullability. Literal NULL is neutral. Unknown values and conflicting
+metadata retain the fallback. Offset and NTH_VALUE index markers keep
+their own types. The same iterative scan handles nested conditional and
+value functions. Explicit bindings and Legacy mode are unchanged.
