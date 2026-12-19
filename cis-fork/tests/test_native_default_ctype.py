@@ -105,18 +105,19 @@ typedef struct {int type,nosign;} COL;
 typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale,leading;} BINDCOL;
 typedef struct {
     int type,stype,coldef,scale,max,offs,len,bound,need;
+    int bind_sql_type,bind_size,bind_scale;
     SQLSMALLINT app_precision,app_scale,app_leading;
     SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;
 } BINDPARM;
-typedef struct {void *data;} CISREC;
+typedef struct {void *data; int type;} CISREC;
 typedef struct {BINDCOL bookmark; CISREC *rec; int count;} CISDESC;
 static int desc_busy(CISDESC *d) { (void)d; return 0; }
 typedef struct {
     COL *cols;
     int nowchar[2], ncols, nbindcols, nbindparms, bkmrk, *ov3;
     BINDCOL *bindcols;
-    CISDESC *active[2];
+    CISDESC *active[4];
     BINDPARM *bindparms;
     char state[6];
 } STMT;

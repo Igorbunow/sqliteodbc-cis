@@ -2050,3 +2050,28 @@ Local ASan/UBSan ATTRIBUTES passed directly and through unixODBC. The tests
 copy a two-row ARD and an APD, release the source statement, change the
 input and fetch both values. Direct checks also exercise a prepared IRD,
 HY007, HY016, HY010 in both directions, cancellation and retry.
+
+Windows x64 alpha.334 (f0f4de0) passed on 2026-12-20. The installed
+hash matched and all six descriptor checks and ATTRIBUTES passed.
+
+## Writable input parameter metadata — alpha.335
+
+SQLSetDescRec, SQLSetDescField and SQLCopyDesc can now target the IPD.
+Explicit SQL metadata takes precedence over a binding and inferred types
+in SQLDescribeParam and conversion. Preparing another statement preserves
+the overrides by ordinal. Successful parameter binding replaces the matching
+override. SQL_RESET_PARAMS clears all overrides. APD copies preserve the
+target SQL types. Copying into an IPD retains no source data, indicator,
+length or name pointers. IPD header pointers remain local.
+
+The supported edits include concise SQL type, length, octet length,
+precision, scale and input direction. Use SQLSetDescRec with a subtype
+or a concise type for temporal values. Output parameters, names and
+separate subtype edits are outside this subset. SQL_DESC_COUNT sizes the
+explicit records. Visible count also includes prepared and bound parameters.
+The IRD remains read-only. No DSN change is required.
+
+Direct and unixODBC runs checked prepared metadata, IRD and IPD copies,
+both descriptor binding orders, text digit loss (22001), decimal 123.45,
+reprepare, rebind and reset. Direct tests cover invalid edits and full-width
+Unicode lengths. Both SQL_C_DEFAULT harness configurations passed.

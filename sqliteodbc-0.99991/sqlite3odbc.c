@@ -9550,6 +9550,14 @@ outofmem:
     p->stype = ptype;
     p->coldef = coldef;
     p->scale = scale;
+    p->bind_sql_type = ptype;
+    p->bind_size = coldef;
+    p->bind_scale = scale;
+    if (s->active[3] && pnum < s->active[3]->count) {
+        CISDESC *ipd = s->active[3];
+        memset(ipd->rec + pnum, 0, sizeof(CISREC));
+        while (ipd->count && !ipd->rec[ipd->count-1].type) --ipd->count;
+    }
     p->app_precision = buftype == SQL_C_NUMERIC ? 38 : interval_seconds(buftype) ? 6 : 0;
     p->app_leading = interval_type(buftype) ? 2 : 0;
     p->app_scale = 0;
@@ -9924,7 +9932,7 @@ desc_count(CISDESC *d)
     int n = d->count;
     if (!s) return n;
     if (d->kind == 2) return s->cols ? s->ncols : 0;
-    if (d->kind == 3) n = s->prepared_ipd_count;
+    if (d->kind == 3) n = max(n, s->prepared_ipd_count);
     if (d->kind & 1) {
         int i = s->nbindparms;
         while (i > n && !s->bindparms[i-1].bound) --i;
@@ -12593,7 +12601,8 @@ desc_read(CISDESC *d, int i)
         }
         return r;
     }
-    if (i < d->count) r = d->rec[i];
+    if (d->kind == 3 && i >= 0 && i < d->count && d->rec[i].type) return d->rec[i];
+    if (d->kind != 3 && i < d->count) r = d->rec[i];
     if (!s) return r;
     if (d->kind == 2) {
         COL *c = s->cols + i;
@@ -12694,6 +12703,78 @@ typedef struct descstage {
     struct descstage *next;
 } DESCSTAGE;
 
+/* IPD overrides never own APD pointers. Keep the original SQL binding
+ * available when a copy or a count change removes an override. */
+static void
+ipd_apply(CISDESC *d, int i, BINDPARM *p)
+{
+    CISREC *r = i < d->count ? d->rec + i : NULL;
+    if (!r || !r->type) {
+        p->stype = p->bind_sql_type;
+        p->coldef = p->bind_size;
+        p->scale = p->bind_scale;
+    } else {
+        p->stype = r->type;
+        p->coldef = r->size;
+        p->scale = interval_type(r->type) || desc_datetime(r->type) ? r->prec : r->scale;
+    }
+}
+
+static SQLRETURN
+ipd_validate(CISDESC *d, CISREC *r)
+{
+    if (!*desc_parameter_name(r->type))
+        return desc_error(d, "HY021", "invalid SQL parameter type");
+    if (r->type == SQL_NUMERIC || r->type == SQL_DECIMAL) {
+        if (r->prec < 1 || r->prec > 38 || r->scale > r->prec || r->scale < -128)
+            return desc_error(d, "HY104", "invalid numeric precision or scale");
+        r->size = r->prec;
+    }
+    if ((interval_type(r->type) || desc_datetime(r->type)) &&
+        (r->prec < 0 || r->prec > 9))
+        return desc_error(d, "HY104", "invalid fractional precision");
+    r->data = NULL;
+    r->ind = r->octets = NULL;
+    r->name = NULL;
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
+ipd_update(CISDESC *d, int count, int n, CISREC *record, CISDESC *src)
+{
+    STMT *s = d->owner;
+    CISREC *next;
+    int i;
+
+    if (count < 0 || count > 32767)
+        return desc_error(d, "HY024", "invalid IPD count");
+    if (record && ipd_validate(d, record) != SQL_SUCCESS) return SQL_ERROR;
+    next = count ? xmalloc(count * sizeof(*next)) : NULL;
+    if (count && !next) return desc_error(d, "HY001", "out of memory");
+    if (count) memset(next, 0, count * sizeof(*next));
+    if (src) {
+        for (i = 0; i < count; ++i) {
+            next[i] = desc_read(src, i);
+            if ((next[i].type == SQL_DECIMAL || next[i].type == SQL_NUMERIC) &&
+                !next[i].prec && next[i].size <= 38)
+                next[i].prec = next[i].size ? next[i].size : 38;
+            if (ipd_validate(d, next + i) != SQL_SUCCESS) {
+                freep(&next);
+                return SQL_ERROR;
+            }
+        }
+    } else if (count && d->count) {
+        memcpy(next, d->rec, min(count, d->count) * sizeof(*next));
+    }
+    if (record) next[n-1] = *record;
+    freep(&d->rec);
+    d->rec = next;
+    d->count = count;
+    for (i = 0; i < s->nbindparms; ++i)
+        if (s->bindparms[i].bound) ipd_apply(d, i, s->bindparms + i);
+    return SQL_SUCCESS;
+}
+
 static SQLRETURN
 desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
 {
@@ -12719,9 +12800,10 @@ desc_prepare(CISDESC *d, STMT *s, int role, DESCSTAGE *stage)
         if (role) {
             BINDPARM *p = i < s->nbindparms ? s->bindparms + i : NULL;
             rc = drvbindparam(&tmp, i+1, SQL_PARAM_INPUT, r->type,
-                p && p->stype ? p->stype : SQL_VARCHAR, p ? p->coldef : 0,
-                p ? p->scale : 0, r->data, r->bytes, r->octets);
+                p && p->bind_sql_type ? p->bind_sql_type : SQL_VARCHAR, p ? p->bind_size : 0,
+                p ? p->bind_scale : 0, r->data, r->bytes, r->octets);
             if (rc == SQL_SUCCESS) {
+                ipd_apply(s->active[3], i, tmp.bindparms + i);
                 tmp.bindparms[i].indp = r->ind;
                 tmp.bindparms[i].app_leading = r->leading;
                 tmp.bindparms[i].app_precision = r->prec;
@@ -13089,7 +13171,65 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             if (attr) return drvsetstmtattr(s, attr, v, 0);
         }
     }
-    if (write && d->kind >= 2) return desc_error(d,"HY016","implementation records are read only");
+    if (write && d->kind == 3) {
+        if (field == SQL_DESC_COUNT) {
+            if (num < 0 || num > 32767) return desc_error(d,"HY024","invalid count");
+            return ipd_update(d, num, 0, NULL, NULL);
+        }
+        if (n < 1) return desc_error(d,"07009","invalid parameter number");
+        if (n <= count) r = desc_read(d, n-1);
+        else {
+            memset(&r, 0, sizeof(r));
+            r.type = SQL_VARCHAR;
+            r.nullable = SQL_NULLABLE_UNKNOWN;
+        }
+        switch (field) {
+        case SQL_DESC_PARAMETER_TYPE:
+            if (num != SQL_PARAM_INPUT)
+                return desc_error(d,"HYC00","only input parameters supported");
+            break;
+        case SQL_DESC_TYPE:
+        case SQL_DESC_CONCISE_TYPE:
+            if (num < SHRT_MIN || num > SHRT_MAX || !*desc_parameter_name(num))
+                return desc_error(d,"HY021","invalid SQL parameter type");
+            r.type = num;
+            r.prec = r.scale = 0;
+            r.size = r.bytes = 0;
+            if (num == SQL_NUMERIC || num == SQL_DECIMAL) r.prec = 38;
+            if (interval_type(num)) r.leading = 2;
+            if (interval_seconds(num) || num == SQL_TYPE_TIMESTAMP) r.prec = 6;
+            break;
+        case SQL_DESC_LENGTH:
+            if (num < 0) return desc_error(d,"HY090","invalid length");
+            r.size = num;
+            if (desc_character(r.type) || r.type == SQL_BINARY ||
+                r.type == SQL_VARBINARY || r.type == SQL_LONGVARBINARY)
+            {
+                BINDPARM target = {0};
+                target.stype = r.type;
+                target.coldef = r.size;
+                parameter_metadata(&r, &target);
+            }
+            break;
+        case SQL_DESC_OCTET_LENGTH:
+            if (num < 0) return desc_error(d,"HY090","invalid octet length");
+            r.bytes = num;
+            break;
+        case SQL_DESC_PRECISION:
+            if (num < 0 || num > SHRT_MAX) return desc_error(d,"HY104","invalid precision");
+            r.prec = num;
+            if (desc_radix(r.type)) r.size = num;
+            break;
+        case SQL_DESC_SCALE:
+            if (num < SHRT_MIN || num > SHRT_MAX) return desc_error(d,"HY104","invalid scale");
+            r.scale = num;
+            break;
+        default:
+            return desc_error(d,"HY091","unsupported IPD field");
+        }
+        return ipd_update(d, max(d->count,n), n, &r, NULL);
+    }
+    if (write && d->kind == 2) return desc_error(d,"HY016","implementation records are read only");
     if (write && field == SQL_DESC_COUNT) {
         if (num < 0 || num > 32767) return desc_error(d,"HY024","invalid count");
         return desc_replace(d,d,num,0,NULL);
@@ -13377,7 +13517,7 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
     DESC_ENTER(handle);
     d->msg[0] = 0;
     if (desc_write_busy(d)) rc = desc_error(d, "HY010", "descriptor transfer in progress");
-    else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
+    else if (d->kind == 2) rc = desc_error(d,"HY016","implementation records are read only");
     else if (recno < 0 || (!recno && !desc_bookmark(d))) rc = desc_error(d,"07009","invalid record number");
     else if (len < 0) rc = desc_error(d,"HY090","invalid length");
     else if (type == SQL_INTERVAL && (subtype < 1 || subtype > 13))
@@ -13395,8 +13535,13 @@ SQLSetDescRec(SQLHDESC handle, SQLSMALLINT recno,
         r->data = data;
         r->ind = indicator;
         r->octets = strlen;
-        rc = recno ? desc_replace(d,d,max(recno,desc_count(d)),recno,r)
-                   : desc_set_bookmark(d,r);
+        if (d->kind == 3) {
+            r->nullable = SQL_NULLABLE_UNKNOWN;
+            r->size = desc_radix(r->type) ? prec : len;
+            rc = ipd_update(d, max(d->count,recno), recno, r, NULL);
+        } else
+            rc = recno ? desc_replace(d,d,max(recno,desc_count(d)),recno,r)
+                       : desc_set_bookmark(d,r);
     }
     DESC_LEAVE();
 }
@@ -16121,12 +16266,13 @@ desc_copy_locked(CISDESC *src, CISDESC *d)
     d->msg[0] = 0;
     if (src->dbc->job || desc_write_busy(src) || desc_write_busy(d))
         return desc_error(d, "HY010", "descriptor transfer in progress");
-    if (d->kind >= 2)
+    if (d->kind == 2)
         return desc_error(d, "HY016", "implementation records are read only");
     if (src->kind == 2 && src->owner && !src->owner->query &&
         !src->owner->prepared_batch && !src->owner->cols)
         return desc_error(d, "HY007", "associated statement is not prepared");
     if (src == d) return SQL_SUCCESS;
+    if (d->kind == 3) return ipd_update(d, desc_count(src), 0, NULL, src);
     if (src->kind < 2) return desc_copy_application(d, src);
     return desc_replace(d, src, desc_count(src), 0, NULL);
 }
@@ -22440,6 +22586,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     switch (opt) {
     case SQL_RESET_PARAMS:
         ret = desc_replace(s->active[1], s->active[1], 0, 0, NULL);
+        if (ret == SQL_SUCCESS) ret = ipd_update(s->active[3], 0, 0, NULL, NULL);
         break;
     case SQL_UNBIND:
         ret = desc_replace(s->active[0], s->active[0], 0, 0, NULL);

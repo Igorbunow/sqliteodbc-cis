@@ -76,6 +76,101 @@ def exercise(lib, driver, version, log):
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
 
+    def writable_ipd(first, second):
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        setfield = fn('SQLSetDescFieldW', P, S, S, P, I)
+        field = fn('SQLGetDescFieldW', P, S, S, P, I, P)
+        record = fn('SQLSetDescRec', P, S, S, S, L, S, S, P, P, P)
+        copy = fn('SQLCopyDesc', P, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        describe = fn('SQLDescribeParam', P, U, P, P, P, P)
+        src, dst, ipd, other, ird = P(), P(), P(), P(), P()
+        raw, length = C.create_string_buffer(b'123.456'), L(7)
+
+        def metadata(kind, size, scale):
+            t, n, digits = S(), C.c_size_t(), S()
+            ok(describe, dst, 1, C.byref(t), C.byref(n), C.byref(digits), None)
+            actual = t.value, n.value, digits.value
+            require(actual == (kind, size, scale), f'IPD metadata {actual}')
+            for key, expected in ((2, kind), (1006, scale)):
+                value = S()
+                ok(field, ipd, 1, key, C.byref(value), 0, None)
+                require(value.value == expected, f'IPD field {key}={value.value}')
+
+        try:
+            ok(alloc_st, first, C.byref(src))
+            ok(alloc_st, second, C.byref(dst))
+            ok(get, dst, 10013, C.byref(ipd), 0, None)
+            ok(get, src, 10013, C.byref(other), 0, None)
+            ok(get, src, 10012, C.byref(ird), 0, None)
+            ok(prepare, src, wide('SELECT CAST(1 AS INTEGER)'), -3)
+            ok(prepare, dst, wide('SELECT ?'), -3)
+            ok(bind, dst, 1, 1, 1, 12, 32, 0, raw, len(raw), C.byref(length))
+            ok(copy, ird, ipd)
+            ok(record, other, 1, 3, 0, 0, 8, 3, None, None, None)
+            ok(copy, other, ipd)
+            metadata(3, 8, 3)
+            ok(setfield, ipd, 1, 33, P(1), 0)
+            ok(setfield, ipd, 1, 1005, P(7), 0)
+            ok(setfield, ipd, 1, 1006, P(2), 0)
+            if not driver:
+                for key, value, state in ((1005, 39, 'HY104'), (33, 4, 'HYC00'),
+                                          (2, 999, 'HY021')):
+                    require(setfield(ipd, 1, key, P(value), 0) == -1, 'IPD invalid field')
+                    diagnostic(4, ipd, state)
+            metadata(3, 7, 2)
+            ok(prepare, dst, wide('SELECT ? AS edited'), -3)
+            metadata(3, 7, 2)
+            require(fn("SQLExecute", P)(dst) == -1, "IPD must reject text digit loss")
+            diagnostic(3, dst, "22001")
+            raw.value, length.value = b"123.45", 6
+            ok(fn('SQLExecute', P), dst)
+            ok(fetch, dst)
+            result, size = C.create_string_buffer(64), L()
+            ok(data, dst, 1, 1, result, len(result), C.byref(size))
+            require(result.value == b'123.45', f'IPD decimal conversion {result.value!r}')
+            ok(free_st, dst, 0)
+            ok(bind, dst, 1, 1, 1, 12, 32, 0, raw, len(raw), C.byref(length))
+            metadata(12, 32, 0)
+            ok(setfield, ipd, 1, 2, P(12), 0)
+            ok(setfield, ipd, 1, 1003, P(17), 0)
+            metadata(12, 17, 0)
+            ok(free_st, dst, 3)
+            t = S()
+            ok(describe, dst, 1, C.byref(t), None, None, None)
+            require(t.value != 12, 'IPD override survived reset')
+            # Copying the APD after the IPD must not replace the SQL type.
+            src_apd, dst_apd = P(), P()
+            ok(get, src, 10011, C.byref(src_apd), 0, None)
+            ok(get, dst, 10011, C.byref(dst_apd), 0, None)
+            ok(prepare, src, wide('SELECT ?'), -3)
+            ok(bind, src, 1, 1, 1, 12, 32, 0, raw, len(raw), C.byref(length))
+            ok(record, ipd, 1, 3, 0, 0, 8, 2, None, None, None)
+            ok(copy, src_apd, dst_apd)
+            metadata(3, 8, 2)
+            ok(fn('SQLExecute', P), dst)
+            ok(fetch, dst)
+            result.value = b''
+            ok(data, dst, 1, 1, result, len(result), C.byref(size))
+            require(result.value == b'123.45', 'APD after IPD conversion')
+            ok(free_st, dst, 0)
+            if not driver:
+                ok(setfield, ipd, 1, 2, P(-9), 0)
+                big = (1 << 32) + 19
+                ok(setfield, ipd, 1, 1003, P(big), 0)
+                octets = L()
+                ok(field, ipd, 1, 1013, C.byref(octets), 0, None)
+                require(octets.value == big * 2, 'Full width IPD octets')
+                ok(setfield, ipd, 0, 1001, None, 0)
+                metadata(12, 0, 0)
+            ok(free_st, dst, 3)
+            log('PASS writable IPD', route, 'copy fields decimal 123.45 reprepare rebind reset')
+        finally:
+            for handle in (src, dst):
+                if handle:
+                    ok(free_st, handle, 1)
+
     def descriptor_copies(first, second, scope):
         copy = fn('SQLCopyDesc', P, P)
         get = fn('SQLGetStmtAttrW', P, I, P, I, P)
@@ -8744,6 +8839,7 @@ def exercise(lib, driver, version, log):
                 check_options(db, True)
                 check_defaults(db, "active")
         if version == 3:
+            writable_ipd(dbs[0], dbs[1])
             descriptor_copies(dbs[0], dbs[1], "same environment")
             copy_environments(dbs[0])
         ok(transact, env, dbs[0], 0)
