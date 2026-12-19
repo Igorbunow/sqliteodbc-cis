@@ -10536,29 +10536,67 @@ param_scalar_result(ParamToken *token)
     return 0;
 }
 
-/* A direct first argument supplies the declared type. Reject scalar
- * min/max and lag/lead with a default of possibly different type. */
+/* Only a literal NULL default preserves the first argument's type
+ * unconditionally. Commas inside an offset expression are not separators. */
 static int
-param_value_column(ParamToken *t, int start, int end, int extrema)
+param_value_tail(ParamToken *t, int start, int i, int end)
 {
-    int i = start+2, column, depth = 0;
-    if (extrema && (PW(i,"distinct") || PW(i,"all"))) ++i;
-    if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
-    if (PW(i+1,".")) {
-        i += 2;
-        if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
-    }
-    column = i;
-    i = param_collations(t, i+1, end);
-    if (i == end) return column;
+    int depth = 0;
+    if (i == end) return 1;
     if (!PW(i,",") || !(PW(start,"nth_value") || PW(start,"lag") ||
                         PW(start,"lead"))) return 0;
     for (++i; i < end; ++i) {
         if (PW(i,"(")) ++depth;
         else if (PW(i,")")) --depth;
-        else if (!depth && PW(i,",")) return 0;
+        else if (!depth && PW(i,",")) {
+            if (PW(start,"nth_value")) return 0;
+            ++i;
+            while (i < end && PW(i,"(")) { ++depth; ++i; }
+            if (i >= end || !PW(i,"null")) return 0;
+            ++i;
+            while (depth && i < end && PW(i,")")) { --depth; ++i; }
+            return !depth && i == end;
+        }
     }
-    return column;
+    return 1;
+}
+
+/* Match a whole value without recursing into arbitrary SQL. CAST offsets
+ * are relative to the outer function when its result is the peer. */
+static int
+param_value_result(ParamToken *t, int start, int end, int extrema)
+{
+    int i = start+2, wraps = 0, result;
+    if (extrema && (PW(i,"distinct") || PW(i,"all"))) ++i;
+    while (i < end && PW(i,"(")) { ++wraps; ++i; }
+    if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
+    if (PW(i+1,"(")) {
+        if (PW(i,"cast")) {
+            int cast = i;
+            i = param_cast_operand(t, cast, end);
+            if (!i) return 0;
+            result = cast - start + t[cast].result_type;
+        } else {
+            result = param_scalar_result(t+i);
+            if (!result) return 0;
+            i = param_after_list(t, i+1, end);
+            if (!i) return 0;
+        }
+    } else {
+        if (PW(i+1,".")) {
+            i += 2;
+            if (i >= end || !param_row_name(t+i) || !t[i].text[0]) return 0;
+        }
+        t[start].result_column = i - start;
+        result = PARAM_COLUMN_RESULT;
+        ++i;
+    }
+    i = param_collations(t, i, end);
+    while (wraps && i < end && PW(i,")")) {
+        --wraps;
+        i = param_collations(t, i+1, end);
+    }
+    return !wraps && param_value_tail(t, start, i, end) ? result : 0;
 }
 
 
@@ -10593,9 +10631,8 @@ param_function_operand(ParamToken *t, int start, int n)
         return i;
     }
     if (result == PARAM_COLUMN_RESULT) {
-        int col = param_value_column(t, start, i-1, extrema);
-        if (!col) return 0;
-        t[start].result_column = col - start;
+        result = param_value_result(t, start, i-1, extrema);
+        if (!result) return 0;
     } else if (!aggregate && !bucket && i != start+3) return 0;
     if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {
         i = param_after_list(t, i+1, n);

@@ -1703,3 +1703,21 @@ independent types. Computed inputs, multi-argument MIN and MAX, LAG and
 LEAD with an explicit default, and SUM retain the fallback. This is a
 metadata hint based on the declaration. SQLite values can still have a
 different storage class. Explicit bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.316 (f83c9ea) passed on 2026-12-19.
+All 28 column function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Rows 301 and 302 matched expectations
+and no comparisons matched after changing the parameters. The installed
+DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Nested aggregate and window arguments — alpha.317
+
+ParameterMetadata=Auto follows a complete CAST or a recognized fixed-type
+scalar function as the first argument of single-argument MIN and MAX,
+FIRST_VALUE, LAST_VALUE, NTH_VALUE, LAG and LEAD. Parentheses and COLLATE
+preserve the type. LAG and LEAD also accept an explicit literal NULL default.
+For MIN(CAST(qty AS DECIMAL(10,2))) > ? the comparison marker inherits
+DECIMAL with precision 10, scale 2 and unknown nullability. Argument and
+offset markers retain independent metadata. Arithmetic outside the typed
+argument and other defaults retain the fallback. Legacy and explicit
+bindings are unchanged.

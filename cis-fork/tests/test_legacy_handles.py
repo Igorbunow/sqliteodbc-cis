@@ -5435,6 +5435,74 @@ def exercise(lib, driver, version, log):
                                 param.value += 10
                         ok(free_st, stmt, 3)
                         log('PASS column function execution', route, '301 302 then no matches')
+                        nested_functions = [
+                            ('SELECT min(CAST(qty AS DECIMAL(10,2)))>? FROM prices', (vp,)),
+                            ('SELECT ?<=max(CAST(cost AS INTEGER)) FROM prices', (vi,)),
+                            ('SELECT min(DISTINCT CAST(id AS VARCHAR(40))) BETWEEN ? AND ? FROM prices', (vl, vl)),
+                            ('SELECT max(CAST(? AS INTEGER)) AS m FROM copies HAVING m>?', (vi, vi)),
+                            ('SELECT min(((code COLLATE NOCASE))) m FROM copies ORDER BY m=?', (vl,)),
+                            ('SELECT min(((p.cost)))=? FROM prices p', (vp,)),
+                            ('SELECT max(round(cost,?)) FILTER (WHERE qty>?)=? FROM prices', (vi, integer, double_type)),
+                            ('SELECT min(length(code))=? FROM copies', (offset_type,)),
+                            ('SELECT max(zeroblob(?))=? FROM prices', (offset_type, binary_type)),
+                            ('SELECT first_value(CAST(id AS VARCHAR(40))) OVER (ORDER BY id)=? FROM copies', (vl,)),
+                            ('SELECT ?<last_value(round(total,?)) OVER (ORDER BY id) FROM copies', (double_type, vi)),
+                            ('SELECT nth_value(CAST(id AS DECIMAL(10,2)),?) OVER w=? FROM copies WINDOW w AS (ORDER BY id)',
+                             (page, vp)),
+                            ('SELECT lag(code,?,NULL) OVER (ORDER BY id)=? FROM copies', (offset_type, vl)),
+                            ('SELECT lead((total),1,(NULL)) OVER (ORDER BY id)=? FROM copies', (vp,)),
+                            ('SELECT lag(CAST(id AS INTEGER),1,NULL) OVER w AS n FROM copies '
+                             'WINDOW w AS (ORDER BY id) ORDER BY n=?', (vi,)),
+                            ('SELECT lead(length(code),coalesce(?,1),NULL) OVER ()=? FROM copies', (fallback, offset_type)),
+                            ('SELECT max((CAST(qty AS INTEGER)) COLLATE BINARY)=? FROM prices', (vi,)),
+                            ('SELECT (min(length(code)),max(round(total)))=(?,?) FROM copies', (offset_type, double_type)),
+                            ('SELECT min(CAST(id AS INTEGER))=? FROM prices UNION ALL SELECT max(length(code))=? FROM copies',
+                             (vi, offset_type)),
+                            ('SELECT min(CAST(qty AS INTEGER)+1)=?,max((qty)+1)=? FROM prices', (fallback, fallback)),
+                            ('SELECT min(length(code),id)=?,max(round(id),?)=? FROM copies', (fallback,) * 3),
+                            ('SELECT lag(CAST(id AS INTEGER),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
+                            ('SELECT lead(total,1,?) OVER ()=? FROM copies', (fallback, fallback)),
+                            ('SELECT lag(id,1,NULL+1) OVER ()=?,lead(id,1,(NULL)+1) OVER ()=? FROM copies',
+                             (fallback, fallback)),
+                            ('SELECT min(CAST(id AS DECIMAL(39,2)))=?,max(abs(id))=? FROM copies', (fallback, fallback)),
+                            ('SELECT min(CAST(CAST(id AS INTEGER) AS DECIMAL(10,2)))=? FROM copies', (vp,)),
+                            ('SELECT max((length(code)+1))=?,min((id*2))=? FROM copies', (fallback, fallback)),
+                            ('SELECT CAST(min(length(code)) AS INTEGER)=?,max(round(id))=CAST(? AS DECIMAL(10,2)) '
+                             'FROM copies', (vi, vp))]
+                        for idx, (query, types) in enumerate(nested_functions):
+                            log('Nested function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS nested function metadata', route, 'Legacy' if legacy else 'Auto', len(nested_functions))
+                        query = ('SELECT min(CAST(id AS INTEGER)) OVER w=?,max(length(id)) OVER w=?,'
+                                 'lag((id),1,NULL) OVER w IS ?,lead(CAST(id AS INTEGER),1,NULL) OVER w IS ? '
+                                 'FROM copies WHERE id IN (301,302) WINDOW w AS (ORDER BY id) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        types = (vi, offset_type, vi, vi)
+                        params = [I(v) for v in (301, 3, 301, 302)]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else types[number-1])
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                            check(number, vi)
+                        for match in (1, 0):
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in (0, 1):
+                                ok(fetch, stmt)
+                                expected = [match, match, match * row, match * (1-row)]
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Nested function {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra nested function row')
+                            ok(free_st, stmt, 0)
+                            for param in params:
+                                param.value += 10
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(types, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS nested function execution', route, '301 302 then no matches')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
