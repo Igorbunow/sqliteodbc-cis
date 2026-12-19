@@ -2028,3 +2028,25 @@ boundary still starts a named parameter, including after a UTF-8 BOM.
 Batches still require anonymous question marks. The regression exercises
 four aliases across two results and rejects six parameter forms with
 StepAPI both off and on.
+
+Windows x64 acceptance for alpha.333 (a05cccb) passed on 2026-12-20.
+Installed DLL SHA-256 matched. Dollar identifiers passed on both routes
+with StepAPI off and on. The full ATTRIBUTES run passed.
+
+## SQLCopyDesc across connections — alpha.334
+
+[SQLCopyDesc](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcopydesc-function)
+can copy between connections of this driver, including separate environments.
+Windows acquires both connection locks in address order. Application record
+and header copies preserve the target's statement associations. Data and
+indicator buffers remain application-owned and must outlive their use on
+the target. This does not allow attaching a descriptor from another connection.
+
+An unprepared source IRD reports HY007. A pending data transfer on either
+side reports HY010 on the target. IRD targets remain read-only. IPD targets
+still return HY016 pending separate support for writable IPD metadata.
+
+Local ASan/UBSan ATTRIBUTES passed directly and through unixODBC. The tests
+copy a two-row ARD and an APD, release the source statement, change the
+input and fetch both values. Direct checks also exercise a prepared IRD,
+HY007, HY016, HY010 in both directions, cancellation and retry.

@@ -76,6 +76,88 @@ def exercise(lib, driver, version, log):
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
 
+    def descriptor_copies(first, second, scope):
+        copy = fn('SQLCopyDesc', P, P)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        column = fn('SQLBindCol', P, U, S, P, L, P)
+        src, dst = P(), P()
+        values, lengths = (I * 2)(-1, -1), (L * 2)()
+        number, length = I(41), L(4)
+
+        def desc(stmt, kind):
+            h = P()
+            ok(get, stmt, 10010 + kind, C.byref(h), 0, None)
+            return h
+
+        def rejected(a, b, state):
+            require(copy(a, b) == -1, f'Copy expected {state}')
+            diagnostic(4, b, state)
+
+        try:
+            ok(alloc_st, first, C.byref(src))
+            ok(alloc_st, second, C.byref(dst))
+            ard, apd, ird = [desc(src, k) for k in range(3)]
+            rows, params = desc(dst, 0), desc(dst, 1)
+            ok(fn('SQLSetStmtAttrW', P, I, P, I), src, 27, P(2), 0)
+            ok(column, src, 1, 4, values, 4, lengths)
+            ok(bind, src, 1, 1, 4, 4, 10, 0, C.byref(number), 4, C.byref(length))
+            ok(copy, ard, rows)
+            ok(copy, apd, params)
+            if not driver:
+                rejected(ird, rows, 'HY007')
+                rejected(ard, desc(dst, 2), 'HY016')
+                ok(copy, rows, rows)
+                length.value = -2  # SQL_DATA_AT_EXEC
+                require(execute(src, wide("SELECT ?"), -3) == 99, "Copy needs data")
+                rejected(apd, params, "HY010")
+                rejected(params, apd, "HY010")
+                ok(fn("SQLCancel", P), src)
+                length.value = 4
+                ok(copy, apd, params)
+                log("PASS descriptor diagnostics", scope, "HY007 HY016 HY010 cancel retry")
+                ok(fn('SQLPrepareW', P, P, I), src, wide('SELECT 1'), -3)
+                extra = P()
+                ok(fn('SQLAllocHandle', S, P, P), 4, second, C.byref(extra))
+                try:
+                    ok(copy, ird, extra)
+                    count = S()
+                    ok(fn('SQLGetDescFieldW', P, S, S, P, I, P), extra, 0, 1001,
+                       C.byref(count), 0, None)
+                    require(count.value == 1, 'Prepared IRD record count')
+                finally:
+                    ok(fn('SQLFreeHandle', S, P), 4, extra)
+            ok(free_st, src, 1)
+            src = P()
+            number.value = 42
+            ok(execute, dst, wide('SELECT ? UNION ALL SELECT 73'), -3)
+            ok(fetch, dst)
+            require(list(values) == [42, 73] and list(lengths) == [4, 4],
+                    f'Copy {scope}: {list(values)}, {list(lengths)}')
+            log('PASS descriptor copy', route, scope, 'ARD APD source released')
+        finally:
+            for handle in (src, dst):
+                if handle:
+                    ok(free_st, handle, 1)
+
+    def copy_environments(first):
+        other, peer = P(), P()
+        release = fn('SQLFreeHandle', S, P)
+        ok(fn('SQLAllocHandle', S, P, P), 1, None, C.byref(other))
+        try:
+            ok(set_env, other, 200, P(3), 0)
+            ok(alloc_db, other, C.byref(peer))
+            try:
+                ok(connect, peer, None, wide(driver + 'Database=:memory:;'), -3, None, 0, None, 0)
+                try:
+                    descriptor_copies(first, peer, 'different environments')
+                finally:
+                    ok(disconnect, peer)
+            finally:
+                ok(free_db, peer)
+        finally:
+            ok(release, 1, other)
+
     def floating_decimals(connection, exact):
         bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
         prepare, repeat = fn('SQLPrepareW', P, P, I), fn('SQLExecute', P)
@@ -8661,6 +8743,9 @@ def exercise(lib, driver, version, log):
             if not driver:
                 check_options(db, True)
                 check_defaults(db, "active")
+        if version == 3:
+            descriptor_copies(dbs[0], dbs[1], "same environment")
+            copy_environments(dbs[0])
         ok(transact, env, dbs[0], 0)
         if not driver:
             check_defaults(dbs[0], "connected")

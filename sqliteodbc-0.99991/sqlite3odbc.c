@@ -16112,20 +16112,53 @@ desc_copy_application(CISDESC *d, CISDESC *src)
     return desc_commit(d, &candidate, 1);
 }
 
+/* Both connections are locked. Only the target owns copy diagnostics. */
+static SQLRETURN
+desc_copy_locked(CISDESC *src, CISDESC *d)
+{
+    if (d->dbc->job) return async_conflict(&d->async_rejected);
+    d->async_rejected = 0;
+    d->msg[0] = 0;
+    if (src->dbc->job || desc_write_busy(src) || desc_write_busy(d))
+        return desc_error(d, "HY010", "descriptor transfer in progress");
+    if (d->kind >= 2)
+        return desc_error(d, "HY016", "implementation records are read only");
+    if (src->kind == 2 && src->owner && !src->owner->query &&
+        !src->owner->prepared_batch && !src->owner->cols)
+        return desc_error(d, "HY007", "associated statement is not prepared");
+    if (src == d) return SQL_SUCCESS;
+    if (src->kind < 2) return desc_copy_application(d, src);
+    return desc_replace(d, src, desc_count(src), 0, NULL);
+}
+
 SQLRETURN SQL_API
 SQLCopyDesc(SQLHDESC source, SQLHDESC target)
 {
-    CISDESC *src = (CISDESC *)source;
-    DESC_ENTER(target);
-    d->msg[0] = 0;
-    if (!src) rc = SQL_INVALID_HANDLE;
-    else if (desc_write_busy(d)) rc = desc_error(d, "HY010", "descriptor transfer in progress");
-    else if (d->kind >= 2) rc = desc_error(d,"HY016","implementation records are read only");
-    else if (src->dbc != d->dbc) rc = desc_error(d,"HYC00","cross-connection copy unsupported");
-    else if (src == d) rc = SQL_SUCCESS;
-    else if (src->kind < 2) rc = desc_copy_application(d, src);
-    else rc = desc_replace(d,src,desc_count(src),0,NULL);
-    DESC_LEAVE();
+    CISDESC *src = (CISDESC *)source, *dst = (CISDESC *)target;
+    DBC *first, *second;
+    SQLRETURN rc;
+
+    if (!src || !dst) return SQL_INVALID_HANDLE;
+    first = src->dbc;
+    second = dst->dbc;
+    if (!first || !second || first->magic != DBC_MAGIC || second->magic != DBC_MAGIC)
+        return SQL_INVALID_HANDLE;
+    /* Opposite-direction copies must acquire Windows locks in the same order. */
+    if ((size_t)first > (size_t)second) {
+        DBC *tmp = first;
+        first = second;
+        second = tmp;
+    }
+    HDBC_LOCK(first);
+    if (second != first) {
+        HDBC_LOCK(second);
+    }
+    rc = desc_copy_locked(src, dst);
+    if (second != first) {
+        HDBC_UNLOCK(second);
+    }
+    HDBC_UNLOCK(first);
+    return rc;
 }
 
 /**
