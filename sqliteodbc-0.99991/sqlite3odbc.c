@@ -10500,6 +10500,41 @@ param_after_list(ParamToken *t, int i, int n)
 
 /* Keep fixed result tags separate from positive CAST offsets. */
 enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3 };
+/* Match only built-ins with one non-NULL storage class. In particular
+ * SQLite preserves integer inputs to ceil, floor and trunc. */
+static int
+param_scalar_result(ParamToken *token)
+{
+    static const struct {
+        int type;
+        const char *names[32];
+    } groups[] = {
+        { PARAM_BIGINT_RESULT, {
+            "length", "octet_length", "instr", "unicode", "sign", "random",
+            "changes", "total_changes", "last_insert_rowid", "json_array_length",
+            "json_valid", "json_error_position", "like", "glob", "sqlite_compileoption_used"
+        } },
+        { PARAM_DOUBLE_RESULT, {
+            "round", "julianday", "ln", "log", "log10", "log2", "exp", "pow",
+            "power", "mod", "acos", "asin", "atan", "atan2", "cos", "sin", "tan",
+            "cosh", "sinh", "tanh", "acosh", "asinh", "atanh", "sqrt", "radians",
+            "degrees", "pi"
+        } },
+        { PARAM_BINARY_RESULT, {
+            "zeroblob", "randomblob", "unhex", "jsonb", "jsonb_array", "jsonb_object",
+            "jsonb_set", "jsonb_insert", "jsonb_replace", "jsonb_remove", "jsonb_patch"
+        } }
+    };
+    size_t i, j;
+    for (i = 0; i < sizeof(groups)/sizeof(groups[0]); ++i) {
+        const char *const *names = groups[i].names;
+        for (j = 0; j < sizeof(groups[i].names)/sizeof(*names) && names[j]; ++j) {
+            if (param_word(token, names[j])) return groups[i].type;
+        }
+    }
+    return 0;
+}
+
 
 /* Only infer functions with a fixed result type. Leave argument,
  * filter and frame markers for their own inference. */
@@ -10517,16 +10552,8 @@ param_function_operand(ParamToken *t, int start, int n)
              PW(start,"rank") || PW(start,"dense_rank")) result = PARAM_BIGINT_RESULT;
     else {
         scalar = 1;
-        if (PW(start,"round") || PW(start,"julianday")) result = PARAM_DOUBLE_RESULT;
-        else if (PW(start,"length") || PW(start,"octet_length") || PW(start,"instr") ||
-                 PW(start,"unicode") || PW(start,"sign") || PW(start,"random") ||
-                 PW(start,"changes") || PW(start,"total_changes") ||
-                 PW(start,"last_insert_rowid")) result = PARAM_BIGINT_RESULT;
-        else if (PW(start,"zeroblob") || PW(start,"randomblob") || PW(start,"unhex") ||
-                 PW(start,"jsonb") || PW(start,"jsonb_array") || PW(start,"jsonb_object") ||
-                 PW(start,"jsonb_set") || PW(start,"jsonb_insert") || PW(start,"jsonb_replace") ||
-                 PW(start,"jsonb_remove") || PW(start,"jsonb_patch")) result = PARAM_BINARY_RESULT;
-        else return 0;
+        result = param_scalar_result(t+start);
+        if (!result) return 0;
     }
     i = param_after_list(t, start+1, n);
     if (!i) return 0;

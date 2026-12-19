@@ -5308,6 +5308,69 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 4):
                             check(number, fallback if legacy else binary_type)
                         log('PASS binary comparison execution', route, 'three matches then none')
+                        function_cases = [
+                            ('SELECT json_array_length(?)=?', (fallback, offset_type)),
+                            ("SELECT ?<json_array_length('[1,2]','$')", (offset_type,)),
+                            ('SELECT json_valid(?,?)=?', (fallback, fallback, offset_type)),
+                            ("SELECT json_error_position('{') BETWEEN ? AND ?", (offset_type,) * 2),
+                            ('SELECT like(?,id)=? FROM prices', (label, offset_type)),
+                            ('SELECT ?=glob(?,code) FROM copies', (offset_type, label)),
+                            ("SELECT sqlite_compileoption_used('ENABLE_MATH_FUNCTIONS')=?", (offset_type,)),
+                            ('SELECT json_valid(code) AS v FROM copies WHERE v=?', (offset_type,)),
+                            ("SELECT json_extract('[1]','$[0]')=?,json_type('1')=?", (fallback, fallback)),
+                            ('SELECT json_valid(code)+1=?,?=glob(?,code)*2 FROM copies', (fallback, fallback, label)),
+                            ('SELECT CAST(json_valid(code) AS INTEGER)=? FROM copies', (vi,)),
+                            ('SELECT json_array_length(code)=? FROM copies UNION ALL SELECT like(?,id)=? FROM prices',
+                             (offset_type, label, offset_type))]
+                        ok(prepare, stmt, wide("SELECT sqlite_compileoption_used('ENABLE_MATH_FUNCTIONS')"), -3)
+                        ok(fn('SQLExecute', P), stmt)
+                        ok(fetch, stmt)
+                        ok(data, stmt, 1, 4, C.byref(actual), 4, C.byref(length))
+                        math_enabled = bool(actual.value)
+                        ok(free_st, stmt, 0)
+                        if math_enabled:
+                            for name in ('ln log log10 log2 exp acos asin atan cos sin tan cosh sinh tanh '
+                                         'acosh asinh atanh sqrt radians degrees').split():
+                                function_cases.append((f'SELECT {name}(?)>?', (fallback, double_type)))
+                            for name in ('pow', 'power', 'mod', 'atan2', 'log'):
+                                function_cases.append((f'SELECT ?<={name}(?,2)', (double_type, fallback)))
+                            function_cases.extend([
+                                ('SELECT pi() BETWEEN ? AND ?', (double_type,) * 2),
+                                ('SELECT sqrt(total) AS root FROM copies ORDER BY root=?', (double_type,)),
+                                ('SELECT pow(round(total,?),2)>? FROM copies', (vi, double_type)),
+                                ('SELECT ceil(1)=?,floor(1)=?,trunc(1)=?,ceiling(1)=?', (fallback,) * 4),
+                                ('SELECT (sqrt(id),json_valid(code))=(?,?) FROM copies', (double_type, offset_type))])
+                        for idx, (query, types) in enumerate(function_cases):
+                            log('Function comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS function comparison metadata', route, 'Legacy' if legacy else 'Auto', len(function_cases))
+                        query = ("SELECT json_array_length('[1,2]')=?,json_valid('bad')=?,"
+                                 "like('a%','abc')=?,glob('A*','abc')=?")
+                        targets = [2, 0, 1, 0]
+                        if math_enabled:
+                            query += ',sqrt(2.25)=?,power(2,3)=?,mod(5.5,2)=?'
+                            targets.extend([1.5, 8, 1.5])
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [C.c_double() for _ in targets]
+                        size = L(C.sizeof(C.c_double))
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else offset_type if number <= 4 else double_type)
+                            ok(bind, stmt, number, 1, 8, 8, 15, 0, C.byref(param), size.value, C.byref(size))
+                        for delta in (0, 1):
+                            for param, target in zip(params, targets):
+                                param.value = target + delta
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number in range(1, len(targets)+1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == 1-delta,
+                                        f'Function comparison {number} got {actual.value} for delta {delta}')
+                            require(fetch(stmt) == 100, 'Extra function comparison row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        log('PASS function comparison execution', route, len(targets), 'matches then none')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

@@ -1668,3 +1668,20 @@ not limit the SQLite result. In ZEROBLOB(?) = ? the length marker
 retains its BIGINT type. JSONB_EXTRACT and SUBSTR retain the fallback
 because their results can have different types. Inference assumes the
 standard SQLite implementations. Legacy and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.314 (23efdde) passed on 2026-12-19.
+All 26 binary comparison cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Three binary values matched on the
+first execution and none on the second. The installed DLL matched the
+manifest. DSN and ATTRIBUTES tests passed.
+
+### JSON, pattern and math comparisons — alpha.315
+
+ParameterMetadata=Auto infers BIGINT for comparisons with JSON_ARRAY_LENGTH,
+JSON_VALID, JSON_ERROR_POSITION, LIKE(), GLOB() and SQLITE_COMPILEOPTION_USED.
+In LIKE(?, id) = ? the pattern keeps the column metadata and the comparison
+marker gets BIGINT. The bundled SQLite math functions for logarithms, powers,
+roots, modulo, trigonometry, angle conversion and PI report DOUBLE for
+comparison markers. CEIL, CEILING, FLOOR and TRUNC can preserve integer
+inputs and retain the fallback, as does JSON_EXTRACT. These rules assume
+the standard built-ins. Explicit bindings and Legacy mode are unchanged.
