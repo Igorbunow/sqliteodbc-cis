@@ -1618,3 +1618,18 @@ direct aliases, FILTER and named or inline windows. Input, filter and frame
 markers retain independent types. Arithmetic on results, SUM and AVG retain
 the fallback. Explicit casts, binding precedence, Legacy and execution are
 unchanged.
+
+Windows x64 acceptance for alpha.311 (ba9cdea) passed on 2026-12-19.
+All 24 COUNT and ranking cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Rows 301 and 302 matched both thresholds.
+The installed DLL matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### Numeric aggregate and window comparisons — alpha.312
+
+ParameterMetadata=Auto infers DOUBLE for markers compared with AVG, TOTAL,
+PERCENT_RANK and CUME_DIST results, and BIGINT for NTILE results. Result
+comparisons use unknown nullability. In NTILE(?) OVER (ORDER BY id) > ?
+the bucket count keeps its non-null BIGINT metadata independently of the
+comparison marker. Direct aliases and aggregate FILTER clauses are supported.
+SUM, MIN, MAX and arithmetic on these results retain the fallback because
+their types can depend on data. Legacy and explicit bindings are unchanged.

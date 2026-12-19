@@ -2485,6 +2485,7 @@ def exercise(lib, driver, version, log):
         integer, price, label = (4, 10, 0, 0), (3, 10, 2, 1), (-9, 40, 0, 1)
         page = (-5, 19, 0, 0)
         offset_type = page[:3] + (2,)
+        double_type = (8, 54, 0, 2)
         fallback = (-10, 65536, 0, 2)
 
         def check(index, expected):
@@ -5088,7 +5089,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE count(*) WHEN ? THEN ? END FROM copies', (offset_type, fallback)),
                             ('SELECT iif(count(*)>?, ?, ?) FROM prices', (offset_type, fallback, fallback)),
                             ('SELECT count(*)+1=?,?=count(*)*2 FROM copies', (fallback, fallback)),
-                            ('SELECT sum(qty)>?,avg(qty)<? FROM prices', (fallback, fallback)),
+                            ('SELECT sum(qty)>?,avg(qty)<? FROM prices', (fallback, double_type)),
                             ('SELECT CAST(count(*) AS INTEGER)=?,count(*)=CAST(? AS DECIMAL(10,2)) FROM copies', (vi, vp)),
                             ('SELECT count(*) FROM prices WHERE qty>? HAVING count(*)>? LIMIT ?', (integer, offset_type, page)),
                             ('SELECT id FROM copies WHERE EXISTS (SELECT count(*) FROM prices HAVING count(*)>?)',
@@ -5125,6 +5126,67 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 5):
                             check(number, fallback if legacy else offset_type)
                         log('PASS count comparison execution', route, '301 302 thresholds 1 2')
+                        numeric_cases = [
+                            ('SELECT avg(qty)>? FROM prices', (double_type,)),
+                            ('SELECT ?<=total(qty) FROM prices', (double_type,)),
+                            ('SELECT avg(DISTINCT qty) BETWEEN ? AND ? FROM prices', (double_type,) * 2),
+                            ('SELECT total(coalesce(qty,?)) IN (?,?) FROM prices', (fallback, double_type, double_type)),
+                            ('SELECT avg(?)=? FROM copies', (fallback, double_type)),
+                            ('SELECT avg(total) AS n FROM copies HAVING n>?', (double_type,)),
+                            ('SELECT total(total) n FROM copies ORDER BY n=?', (double_type,)),
+                            ('SELECT avg(total) AS id FROM copies GROUP BY id HAVING id=?', (integer,)),
+                            ('SELECT total(qty) FILTER (WHERE qty=?)>? FROM prices', (integer, double_type)),
+                            ('SELECT avg(qty) FILTER (WHERE cost>?) AS n FROM prices HAVING n=?', (price, double_type)),
+                            ('SELECT avg(total) OVER ()=? FROM copies', (double_type,)),
+                            ('SELECT total(id) FILTER (WHERE total>?) OVER (ORDER BY id ROWS ? PRECEDING)>? FROM copies',
+                             (price, page, double_type)),
+                            ('SELECT percent_rank() OVER (ORDER BY id)<=? FROM copies', (double_type,)),
+                            ('SELECT ?<cume_dist() OVER (ORDER BY total) FROM copies', (double_type,)),
+                            ('SELECT percent_rank() OVER w=? FROM prices WINDOW w AS (ORDER BY qty)', (double_type,)),
+                            ('SELECT cume_dist() OVER w AS n FROM copies WINDOW w AS (ORDER BY id) ORDER BY n=?',
+                             (double_type,)),
+                            ('SELECT CASE avg(qty) WHEN ? THEN ? END FROM prices', (double_type, fallback)),
+                            ('SELECT iif(total(qty)>?, ?, ?) FROM prices', (double_type, fallback, fallback)),
+                            ('SELECT avg(qty)+1=?,?=total(qty)*2 FROM prices', (fallback, fallback)),
+                            ('SELECT min(qty)>?,max(qty)<? FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(avg(id) AS INTEGER)=?,total(id)=CAST(? AS DECIMAL(10,2)) FROM copies', (vi, vp)),
+                            ('SELECT ntile(?) OVER (ORDER BY id)=? FROM copies', (page, offset_type)),
+                            ('SELECT ntile(coalesce(?,2)) OVER w AS n FROM copies WINDOW w AS (ORDER BY id) ORDER BY n=?',
+                             (fallback, offset_type)),
+                            ('SELECT avg(id)=? FROM copies UNION ALL SELECT ntile(2) OVER ()<? FROM prices',
+                             (double_type, offset_type))]
+                        for idx, (query, types) in enumerate(numeric_cases):
+                            log('Numeric comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS numeric comparison metadata', route, 'Legacy' if legacy else 'Auto', len(numeric_cases))
+                        query = ('SELECT id,avg(id) OVER ()>?,total(id) OVER ()>?,percent_rank() OVER w>?, '
+                                 'cume_dist() OVER w>?,ntile(2) OVER w>? FROM copies WHERE id IN (301,302) '
+                                 'WINDOW w AS (ORDER BY id) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        thresholds = (C.c_double * 5)()
+                        size = L(C.sizeof(C.c_double))
+                        for number in range(1, 6):
+                            check(number, fallback if legacy else double_type if number < 5 else offset_type)
+                            ok(bind, stmt, number, 1, 8, 8, 15, 0, C.byref(thresholds, (number-1)*8), 8, C.byref(size))
+                        for limits, rows in [
+                                ((301.25, 602.5, 0.5, 0.25, 1), [(301, 1, 1, 0, 1, 0), (302, 1, 1, 1, 1, 1)]),
+                                ((301.5, 603, 1, 0.5, 2), [(301, 0, 0, 0, 0, 0), (302, 0, 0, 0, 1, 0)])]:
+                            thresholds[:] = limits
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in rows:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(row, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Numeric column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra numeric row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 6):
+                            check(number, fallback if legacy else double_type if number < 5 else offset_type)
+                        log('PASS numeric comparison execution', route, '301 302 fractional and equal thresholds')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

@@ -10216,7 +10216,7 @@ typedef struct {
     int values_body;
     ParamOuter *outer;
     int quoted;
-    int result_type; /* Positive CAST type offset, negative ODBC type or zero. */
+    int result_type; /* Positive CAST type offset, negative result tag or zero. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10498,15 +10498,25 @@ param_after_list(ParamToken *t, int i, int n)
     return 0;
 }
 
-/* COUNT may be filtered or windowed. Ranking functions require OVER.
- * Leave argument, filter and frame markers for their own inference. */
+/* Keep fixed result tags separate from positive CAST offsets. */
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2 };
+
+/* Only infer functions with a fixed numeric result. Leave argument,
+ * filter and frame markers for their own inference. */
 static int
-param_count_operand(ParamToken *t, int start, int n)
+param_numeric_operand(ParamToken *t, int start, int n)
 {
-    int count = PW(start,"count");
-    int i = param_after_list(t, start+1, n);
-    if (!i || (!count && i != start+3)) return 0;
-    if (count && i < n && PW(i,"filter") && PW(i+1,"(")) {
+    int aggregate = PW(start,"count") || PW(start,"avg") || PW(start,"total");
+    int bucket = PW(start,"ntile");
+    int result, i;
+    if (PW(start,"avg") || PW(start,"total") || PW(start,"percent_rank") ||
+        PW(start,"cume_dist")) result = PARAM_DOUBLE_RESULT;
+    else if (bucket || PW(start,"count") || PW(start,"row_number") ||
+             PW(start,"rank") || PW(start,"dense_rank")) result = PARAM_BIGINT_RESULT;
+    else return 0;
+    i = param_after_list(t, start+1, n);
+    if (!i || (!aggregate && !bucket && i != start+3)) return 0;
+    if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {
         i = param_after_list(t, i+1, n);
         if (!i) return 0;
     }
@@ -10516,8 +10526,8 @@ param_count_operand(ParamToken *t, int start, int n)
         else if (param_row_name(t+i)) ++i;
         else return 0;
         if (!i) return 0;
-    } else if (!count) return 0;
-    t[start].result_type = SQL_BIGINT;
+    } else if (!aggregate) return 0;
+    t[start].result_type = result;
     return i;
 }
 
@@ -10540,10 +10550,9 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         *pos = i;
         i = param_cast_operand(t, i, n);
         if (!i) return 0;
-    } else if (PW(i+1,"(") && (PW(i,"count") || PW(i,"row_number") ||
-                               PW(i,"rank") || PW(i,"dense_rank"))) {
+    } else if (PW(i+1,"(")) {
         *pos = i;
-        i = param_count_operand(t, i, n);
+        i = param_numeric_operand(t, i, n);
         if (!i) return 0;
     } else {
         if (!PW(i,"?")) {
@@ -11118,7 +11127,8 @@ static void
 param_result_peer(STMT *s, ParamToken *t, int pos, int n, CISREC *record)
 {
     char type[160];
-    const char *decl = t[pos].result_type == SQL_BIGINT ? "BIGINT" :
+    const char *decl = t[pos].result_type == PARAM_BIGINT_RESULT ? "BIGINT" :
+        t[pos].result_type == PARAM_DOUBLE_RESULT ? "DOUBLE" :
         param_cast_type(t, pos+t[pos].result_type, n, type, sizeof(type));
     param_decl(s, record, decl, SQL_NULLABLE_UNKNOWN);
 }
