@@ -52,8 +52,12 @@ typedef void *SQLHDBC, *SQLPOINTER;
 #define HDBC_UNLOCK(h) ((void)(h))
 /* Isolated synchronous translator harness has no worker or connection mutex. */
 #define CHECK_ASYNC(h,d) ((void)(h))
+/* Trigger boundaries are exercised with the full driver and bundled SQLite. */
+#define SQLITE_NOMEM 7
+static int sqlite3_complete(const char *sql) { return *sql != 0; }
 typedef struct {
     void *sqlite;
+    int multi_sql;
     int *ov3, version, ilike, naterr, diag_consumed;
     char sqlstate[6];
     SQLCHAR logmsg[1024];
@@ -97,6 +101,17 @@ int main(void) {
     SQLINTEGER n=-1;
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
     translate(&d,"SELECT 1","SELECT 1");
+    ascii(in,"CREATE TABLE t(x); SELECT 1");
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR && n==0);
+    assert(!strcmp(d.sqlstate,"HY000") && strstr((char *)d.logmsg,"MultiStatements"));
+    d.multi_sql=1;
+    translate(&d,"SELECT {fn ABS(?)}; -- ?\n SELECT {fn LENGTH(?)}",
+                 "SELECT  ABS(?); -- ?\n SELECT  cis_len(?)");
+    d.multi_sql=0;
+    translate(&d,"{fn USER()}{fn NOW()}", " cis_user() cis_now()");
+    translate(&d,"{fn POSITION('b' IN-- ?\n'abc')}", " cis_loc('b' ,-- ?\n'abc')");
+    ascii(in,"SELECT {fn ABS({fn UCASE('x')})");
+    assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR && n==0);
     translate(&d,"SELECT {guid 'FEDCBA98-7654-ABCD-9876-0123456789AB'}",
                  "SELECT 'fedcba98-7654-abcd-9876-0123456789ab'");
     ascii(in,"SELECT {fn CONVERT({guid 'bad'},SQL_GUID)}");
@@ -217,7 +232,9 @@ typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLG
 """ + function(src, "parse_guid") + function(src, "format_guid")
     intervals = 'static char *sql_skip_trivia(char *);\n' + src[src.index('/* Shared field order for ODBC interval'):src.index('/**\n * Fixup query string')]
     routines = '\n'.join(function(src,n) for n in
-                         ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql','replilike'))
+                         ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia',
+                          'scan_sql_batch','temporal_prefix','position_prefix','convert_prefix',
+                          'sql_like_character','sql_scalar_escape','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c','valid_wide_units','wide_text_length'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')

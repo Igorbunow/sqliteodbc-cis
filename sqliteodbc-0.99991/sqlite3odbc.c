@@ -3270,33 +3270,23 @@ static char *
 position_prefix(char *name, char *end, char **out)
 {
     char *open, *s;
-    int depth = 0, quote = 0;
+    int depth = 0;
     if (end - name < 9 || strncasecmp(name, "POSITION", 8)) return name;
     open = sql_skip_trivia(name + 8);
     if (open == end || *open != '(') return name;
     for (s = open + 1; s < end; ++s) {
-        if (quote) {
-            if (*s == quote) {
-                if (s + 1 < end && s[1] == quote && quote != ']') ++s;
-                else quote = 0;
-            }
-        } else if (*s == 39 || *s == '"' || *s == 96 || *s == '[') {
-            quote = *s == '[' ? ']' : *s;
-        } else if (end - s >= 2 && s[0] == '-' && s[1] == '-') {
-            while (s < end && *s != '\n') ++s;
-            if (s == end) break;
-        } else if (end - s >= 2 && s[0] == '/' && s[1] == '*') {
-            s += 2;
-            while (end - s >= 2 && !(s[0] == '*' && s[1] == '/')) ++s;
-            if (end - s < 2) break;
-            ++s;
-        } else if (*s == '(') ++depth;
+        char *next = sql_token_end(s);
+        if (next != s) {
+            s = next - 1;
+            continue;
+        }
+        if (*s == '(') ++depth;
         else if (*s == ')') {
             if (!depth) break;
             --depth;
         } else if (!depth && end - s > 2 && !strncasecmp(s, "IN", 2) &&
                    (ISSPACE(s[-1]) || strchr(")'\"]`?/", s[-1])) &&
-                   (ISSPACE(s[2]) || strchr("('\"[`?/", s[2]))) {
+                   (sql_skip_trivia(s + 2) != s + 2 || strchr("('\"[`?/", s[2]))) {
             memcpy(*out, "cis_loc", 7);
             *out += 7;
             memcpy(*out, open, s - open);
@@ -3421,6 +3411,175 @@ extra_sql(const char *tail)
     if (!p) return 0;
     while (*(p = sql_skip_trivia(p)) == ';') ++p;
     return *p != 0;
+}
+
+/* Apply the same command boundaries and marker policy to translated and
+ * submitted SQL. Only submission splits its private double-NUL buffer.
+ * SQLNativeSql keeps all comments, separators and original line breaks. */
+static int
+scan_sql_batch(char *storage, int enabled, int *marker_count, char **error)
+{
+    char *first = storage, *p, *part;
+    int split = marker_count != NULL;
+    int markers = 0, unsupported = 0, multiple = 0;
+    size_t bytes = 0;
+
+    while (*(first = sql_skip_trivia(first)) == ';') ++first;
+    if (split && first != storage) bytes = strlen(storage) + 2;
+    part = p = first;
+    while (*p) {
+        char *end = sql_token_end(p);
+        if (end != p) {
+            p = end;
+            continue;
+        }
+        if (*p == '?' && !isdigit((unsigned char)p[1])) ++markers;
+        else if (*p == '?' || *p == ':' || *p == '@' || *p == '$') unsupported = 1;
+        if (*p++ != ';') continue;
+#ifndef SQLITE_DYNLOAD
+        {
+            char saved = *p;
+            int complete;
+            *p = 0;
+            complete = sqlite3_complete(part);
+            *p = saved;
+            if (complete == SQLITE_NOMEM) {
+                *error = NULL;
+                return -1;
+            }
+            if (!complete) continue; /* Inside CREATE TRIGGER. */
+        }
+#endif
+        end = p;
+        while (*(end = sql_skip_trivia(end)) == ';') ++end;
+        if (!*end) {
+            if (split) p[-1] = *p = 0;
+            break;
+        }
+        multiple = 1;
+        if (split) {
+            p[-1] = 0;
+            memset(p, ' ', end - p);
+        }
+        p = end;
+        part = p;
+    }
+    if (multiple && (!enabled || unsupported || markers > 32767)) {
+        *error = unsupported || markers > 32767 ?
+            "use up to 32767 anonymous batch parameters" :
+            "multiple statements require MultiStatements=1";
+        return -1;
+    }
+    if (split) {
+        *marker_count = markers;
+        if (multiple && first != storage)
+            memmove(storage, first, bytes - (first - storage));
+    }
+    return multiple;
+}
+
+/* A quoted apostrophe is doubled. All other LIKE escapes must contain
+ * exactly one UTF-8 character in the driver's internal representation. */
+static int
+sql_like_character(char *literal, char *after)
+{
+    const unsigned char *s = (unsigned char *)literal + 1;
+    int n = (int)(after - literal) - 2, i;
+    if (n < 1 || n > 4) return 0;
+    if (*s == '\'') return n == 2 && s[1] == '\'';
+    if (*s < 0x80) return n == 1;
+    if (*s < 0xc2 || *s > 0xf4 ||
+        n != (*s < 0xe0 ? 2 : *s < 0xf0 ? 3 : 4)) return 0;
+    for (i = 1; i < n; ++i) if ((s[i] & 0xc0) != 0x80) return 0;
+    return !((*s == 0xe0 && s[1] < 0xa0) || (*s == 0xed && s[1] >= 0xa0) ||
+             (*s == 0xf0 && s[1] < 0x90) || (*s == 0xf4 && s[1] >= 0x90));
+}
+
+/* Translate one complete FN body with its nested escapes already resolved.
+ * Leave native SQLite functions available. SQLite checks their arguments. */
+static char *
+sql_scalar_escape(char *body, char *end, char *out)
+{
+    static const struct {
+        const char *odbc, *native;
+    } names[] = {
+        { "LOG", "ln" },
+        { "DATABASE", "cis_db" }, { "USER", "cis_user" },
+        { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
+        { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
+        { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
+        { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
+        { "OCTET_LENGTH", "cis_octets" },
+        { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
+        { "CONCAT", "cis_cat" },
+        { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
+        { "MOD", "cis_m" }, { "COT", "cis_c" },
+        { "ATAN2", "cis_at2" },
+        { "NOW", "cis_now" }, { "CURDATE", "cis_cd" },
+        { "CURTIME", "cis_ct" }, { "CURRENT_DATE", "cis_cd" },
+        { "CURRENT_TIME", "cis_time" }, { "CURRENT_TIMESTAMP", "cis_stamp" },
+        { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
+        { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
+        { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
+        { "WEEK", "cis_w" }, { "DAYNAME", "cis_dn" },
+        { "MONTHNAME", "cis_mn" }, { "HOUR", "cis_h" },
+        { "MINUTE", "cis_min" }, { "SECOND", "cis_s" },
+        { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
+        { "RAND", "cis_ra" },
+        { "UCASE", "upper" }, { "LCASE", "lower" },
+        { "SUBSTRING", "substr" },
+        { "CHAR_LENGTH", "length" },
+        { "CHARACTER_LENGTH", "length" }
+    };
+    char *name = sql_skip_trivia(body), *paren, *p, *start;
+    int depth = 0, k;
+
+    if (name == end) return NULL;
+    paren = sql_token_end(name);
+    if (paren == name) {
+        while (paren < end && ((*paren >= 'a' && *paren <= 'z') ||
+               (*paren >= 'A' && *paren <= 'Z') || *paren == '_' ||
+               (*paren >= '0' && *paren <= '9') || (unsigned char)*paren >= 128 ||
+               *paren == '$')) ++paren;
+    }
+    if (paren == name) return NULL;
+    paren = sql_skip_trivia(paren);
+    if (paren < end) {
+        if (*paren != '(') return NULL;
+        for (p = paren; p < end; ++p) {
+            char *next = sql_token_end(p);
+            if (next != p) {
+                p = next - 1;
+                continue;
+            }
+            if (*p == '(') ++depth;
+            if (*p == ')' && --depth == 0) break;
+        }
+        if (p == end || sql_skip_trivia(p + 1) != end) return NULL;
+    }
+    memcpy(out, body, name - body);
+    out += name - body;
+    start = temporal_prefix(name, end, &out);
+    if (start == name) start = position_prefix(name, end, &out);
+    if (start == name) start = convert_prefix(name, end, &out);
+    for (k = 0; start == name && k < (int)array_size(names); ++k) {
+        size_t len = strlen(names[k].odbc), n;
+        if ((size_t)(end - name) < len || strncasecmp(name, names[k].odbc, len) ||
+            sql_skip_trivia(name + len) != paren) continue;
+        if (paren == end && strncmp(names[k].odbc, "CURRENT_", 8)) return NULL;
+        n = strlen(names[k].native);
+        memcpy(out, names[k].native, n);
+        out += n;
+        if (paren == end) {
+            *out++ = '(';
+            *out++ = ')';
+            return out;
+        }
+        start = name + len;
+    }
+    if (paren == end) return NULL;
+    memcpy(out, start, end - start);
+    return out + (end - start);
 }
 
 /* Shared field order for ODBC interval literals and bound values. */
@@ -3550,38 +3709,32 @@ static char *
 fixupsql(char *sql, int sqlLen, int cte, int *nparam, int *isselect,
 	 char **errmsg, int noscan)
 {
-    char *q = sql, *qz = NULL, *p, *out;
-    int np = 0, isddl = -1, size;
+    char *q = sql, *qz = NULL, *p, *out, *scratch, *frames[64];
+    size_t bytes;
+    int np = 0, size, depth = 0;
 
-    if (errmsg) {
-	*errmsg = NULL;
-    }
-    /* Nested escapes are translated in place. Keep caller input intact. */
-    if (sqlLen == SQL_NTS && !noscan && strchr(sql, '{')) {
-        qz = q = xstrdup(sql);
-        if (!q) return NULL;
+    if (errmsg) *errmsg = NULL;
+    bytes = sqlLen == SQL_NTS ? strlen(sql) : (size_t)sqlLen;
+    if (bytes > (size_t)(INT_MAX / 2 - 1)) {
+        if (errmsg) *errmsg = "SQL text too long";
+        return NULL;
     }
     if (sqlLen != SQL_NTS) {
-	qz = q = xmalloc(sqlLen + 1);
-	if (!qz) {
-	    return NULL;
-	}
-	memcpy(q, sql, sqlLen);
-	q[sqlLen] = '\0';
-	size = sqlLen * 4;
-    } else {
-	size = strlen(sql) * 4;
+        qz = q = xmalloc(bytes + 1);
+        if (!q) return NULL;
+        memcpy(q, sql, bytes);
+        q[bytes] = '\0';
     }
-    size += sizeof (char *) - 1;
-    size &= ~(sizeof (char *) - 1);
-    p = xmalloc(size);
-    if (!p) {
-errout:
-	freep(&qz);
-	return NULL;
+    /* No replacement is longer than its braced source. Reuse one scratch
+     * span for closed frames, independent of the number of siblings. */
+    size = (int)bytes + 1;
+    out = xmalloc(!noscan && strchr(q, '{') ? 2 * size : size);
+    if (!out) {
+        freep(&qz);
+        return NULL;
     }
-    memset(p, 0, size);
-    out = p;
+    p = out;
+    scratch = out + size;
     while (*q) {
         char *next = sql_token_end(q);
         if (next != q) {
@@ -3590,44 +3743,28 @@ errout:
             q = next;
             continue;
         }
-	switch (*q) {
-	case '?':
-	    *p++ = *q;
+        switch (*q) {
+        case '?':
+            *p++ = *q;
             ++np;
-	    break;
-	case ';':
-	    if (isddl < 0) {
-	        isddl = checkddl(sql_skip_trivia(out));
-	    }
-	    if (isddl == 0) {
-                char *qq = sql_skip_trivia(q + 1);
-	        if (*qq && *qq != ';') {
-		    freep(&out);
-		    if (errmsg) {
-		        *errmsg = "only one SQL statement allowed";
-		    }
-		    goto errout;
-	        }
-	    }
-	    *p++ = *q;
-	    break;
-	case '{':
-	    /*
-	     * Deal with escape sequences:
-	     * {d 'YYYY-MM-DD'}, {t ...}, {ts ...}
-	     * {oj ...}, {fn ...} etc.
-	     */
-	    if (!noscan) {
-		int brc = 0;
-                char *end = sql_skip_trivia(q + 1), *start;
+            break;
+        case ';':
+            if (depth) goto malformed;
+            *p++ = *q;
+            break;
+        case '{':
+            if (noscan) {
+                *p++ = *q;
+                break;
+            } else {
+                char *end = sql_skip_trivia(q + 1);
                 int temporal = !strncasecmp(end, "ts", 2) ? 2 :
                     (*end == 'd' || *end == 'D' || *end == 't' || *end == 'T');
                 if (!strncasecmp(end, "interval", 8)) {
                     char *close = interval_literal(end + 8, &p, NULL, 1);
                     if (!close) {
-                        freep(&out);
                         if (errmsg) *errmsg = "invalid ODBC interval literal";
-                        goto errout;
+                        goto fail;
                     }
                     q = close;
                     break;
@@ -3651,9 +3788,8 @@ errout:
                     q = close;
                     break;
 guid_error:
-                    freep(&out);
                     if (errmsg) *errmsg = "invalid ODBC GUID literal";
-                    goto errout;
+                    goto fail;
                 }
 #endif
                 /* Only the quoted token belongs to a literal escape. Comments
@@ -3666,11 +3802,11 @@ guid_error:
                         *literal == '\'') {
                         char *after = sql_token_end(literal);
                         char *close = sql_skip_trivia(after);
-                        if (*literal != '\'' || *close != '}') {
-                            freep(&out);
+                        if (*literal != '\'' || *close != '}' ||
+                            (!temporal && !sql_like_character(literal, after))) {
                             if (errmsg) *errmsg = temporal ? "invalid ODBC temporal literal" :
                                                              "invalid ODBC LIKE escape clause";
-                            goto errout;
+                            goto fail;
                         }
                         if (!temporal) {
                             memcpy(p, " ESCAPE ", 8);
@@ -3682,137 +3818,56 @@ guid_error:
                         break;
                     }
                 }
-		start = end;
-		while (*end) {
-                    char *after_token = sql_token_end(end);
-                    if (after_token != end) {
-                        end = after_token;
-                        continue;
-                    }
-                    if (*end == '{') {
-			char *nerr = 0, *nsql;
-
-			nsql = fixupsql(end, SQL_NTS, cte, 0, 0, &nerr, 0);
-                        if (nsql && !nerr && strlen(nsql) <= strlen(end)) {
-                            strcpy(end, nsql);
-                            freep(&nsql);
-                            /* Scan the first translated token as well. */
-                            if (*end != '{') continue;
-                        } else {
-                            freep(&nsql);
-                            if (nerr && (!strcmp(nerr, "invalid ODBC GUID literal") ||
-                                         !strcmp(nerr, "invalid ODBC temporal literal") ||
-                                         !strcmp(nerr, "invalid ODBC interval literal") ||
-                                         !strcmp(nerr, "invalid ODBC LIKE escape clause"))) {
-                                freep(&out);
-                                if (errmsg) *errmsg = nerr;
-                                goto errout;
-                            }
-                        }
-                        ++brc;
-		    } else if (*end == '}') {
-			if (brc-- <= 0) {
-			    break;
-			}
-                    } else if (*end == '?') {
-			np++;
-		    }
-		    ++end;
-		}
-		if (*end == '}') {
-                    /* Only map complete function names in an FN escape.
-                     * Each replacement fits in the original escape. */
-                    if (end - start > 2 && !strncasecmp(start, "fn", 2) &&
-                        sql_skip_trivia(start + 2) != start + 2) {
-                        static const struct {
-                            const char *odbc, *native;
-                        } names[] = {
-                            { "LOG", "ln" },
-                            { "DATABASE", "cis_db" }, { "USER", "cis_user" },
-                            { "ASCII", "cis_asc" }, { "CHAR", "cis_chr" },
-                            { "SOUNDEX", "cis_sx" }, { "DIFFERENCE", "cis_diff" },
-                            { "LEFT", "cis_l" }, { "RIGHT", "cis_r" },
-                            { "LENGTH", "cis_len" }, { "BIT_LENGTH", "cis_bits" },
-                            { "OCTET_LENGTH", "cis_octets" },
-                            { "LOCATE", "cis_loc" }, { "INSERT", "cis_ins" },
-                            { "CONCAT", "cis_cat" },
-                            { "REPEAT", "cis_rep" }, { "SPACE", "cis_sp" },
-                            { "MOD", "cis_m" }, { "COT", "cis_c" },
-                            { "ATAN2", "cis_at2" },
-                            { "NOW", "cis_now" }, { "CURDATE", "cis_cd" },
-                            { "CURTIME", "cis_ct" }, { "CURRENT_DATE", "cis_cd" },
-                            { "CURRENT_TIME", "cis_time" }, { "CURRENT_TIMESTAMP", "cis_stamp" },
-                            { "YEAR", "cis_y" }, { "MONTH", "cis_mo" },
-                            { "QUARTER", "cis_q" }, { "DAYOFMONTH", "cis_dom" },
-                            { "DAYOFYEAR", "cis_doy" }, { "DAYOFWEEK", "cis_dow" },
-                            { "WEEK", "cis_w" }, { "DAYNAME", "cis_dn" },
-                            { "MONTHNAME", "cis_mn" }, { "HOUR", "cis_h" },
-                            { "MINUTE", "cis_min" }, { "SECOND", "cis_s" },
-                            { "ROUND", "cis_rnd" }, { "TRUNCATE", "cis_trunc" },
-                            { "RAND", "cis_ra" },
-                            { "UCASE", "upper" }, { "LCASE", "lower" },
-                            { "SUBSTRING", "substr" },
-                            { "CHAR_LENGTH", "length" },
-                            { "CHARACTER_LENGTH", "length" }
-                        };
-                        char *name = start + 2;
-                        int k;
-
-                        char *function = sql_skip_trivia(name);
-                        while (name < function) *p++ = *name++;
-                        start = temporal_prefix(name, end, &p);
-                        if (start == name) start = position_prefix(name, end, &p);
-                        if (start == name) start = convert_prefix(name, end, &p);
-                        for (k = 0; start == name && k < (int) array_size(names); ++k) {
-                            size_t len = strlen(names[k].odbc);
-                            char *paren;
-
-                            if ((size_t)(end - name) < len ||
-                                strncasecmp(name, names[k].odbc, len)) continue;
-                            paren = sql_skip_trivia(name + len);
-                            if (paren == end && !strncmp(names[k].odbc, "CURRENT_", 8)) {
-                                len = strlen(names[k].native);
-                                memcpy(p, names[k].native, len);
-                                p += len;
-                                *p++ = '(';
-                                *p++ = ')';
-                                start = end;
-                                break;
-                            }
-                            if (paren == end || *paren != '(') continue;
-                            start += len;
-                            len = strlen(names[k].native);
-                            memcpy(p, names[k].native, len);
-                            p += len;
-                            break;
-                        }
-                    } else if (end - start > 2 && !strncasecmp(start, "oj", 2) &&
-                               sql_skip_trivia(start + 2) != start + 2) {
-                        start += 2;
-                    } else {
-                        while (start < end && !ISSPACE(*start)) ++start;
-                    }
-                    while (start < end) *p++ = *start++;
-                    q = end;
-                    break;
-		}
-	    }
-	    /* FALL THROUGH */
-	default:
-	    *p++ = *q;
-	}
-	++q;
+                if (strncasecmp(end, "fn", 2) && strncasecmp(end, "oj", 2)) {
+                    if (errmsg) *errmsg = "unsupported ODBC escape sequence";
+                    goto fail;
+                }
+                if (sql_skip_trivia(end + 2) == end + 2) goto malformed;
+                if (depth == (int)array_size(frames)) {
+                    if (errmsg) *errmsg = "ODBC escape nesting exceeds 64 levels";
+                    goto fail;
+                }
+                frames[depth++] = p;
+                *p++ = end[0];
+                *p++ = end[1];
+                q = end + 1;
+                break;
+            }
+        case '}':
+            if (noscan) {
+                *p++ = *q;
+                break;
+            } else {
+                char *frame;
+                size_t len;
+                if (!depth) goto malformed;
+                frame = frames[--depth];
+                len = p - (frame + 2);
+                memcpy(scratch, frame + 2, len);
+                scratch[len] = '\0';
+                if (!strncasecmp(frame, "fn", 2)) {
+                    p = sql_scalar_escape(scratch, scratch + len, frame);
+                    if (!p) goto malformed;
+                } else {
+                    if (!*sql_skip_trivia(scratch)) goto malformed;
+                    memcpy(frame, scratch, len);
+                    p = frame + len;
+                }
+                break;
+            }
+        default:
+            *p++ = *q;
+        }
+        ++q;
     }
+    if (depth) goto malformed;
     freep(&qz);
     *p = '\0';
     if (nparam) {
 	*nparam = np;
     }
     if (isselect) {
-	if (isddl < 0) {
-	    isddl = checkddl(sql_skip_trivia(out));
-	}
-	if (isddl > 0) {
+	if (checkddl(sql_skip_trivia(out))) {
 	    *isselect = 2;
 	} else {
             p = sql_skip_trivia(out);
@@ -3832,6 +3887,13 @@ guid_error:
 	}
     }
     return out;
+
+malformed:
+    if (errmsg) *errmsg = "invalid ODBC escape sequence";
+fail:
+    freep(&out);
+    freep(&qz);
+    return NULL;
 }
 
 /**
@@ -16055,7 +16117,7 @@ SQLCopyDesc(SQLHDESC source, SQLHDESC target)
 /**
  * Translate SQL without preparing or executing it.
  * The connection, not a statement, owns SQLNativeSql diagnostics.
- * Work on a private, bounded input: fixupsql uses a writable copy.
+ * Validate command boundaries on the private translation.
  */
 static SQLRETURN
 drvnativesql(SQLHDBC dbc, SQLPOINTER sqlin, SQLINTEGER sqlinLen,
@@ -16121,7 +16183,7 @@ badlen:
         }
 #endif
     }
-    /* fixupsql allocates four times the byte length, rounded up. */
+    /* Keep the existing driver text length limit for both input encodings. */
     if (len > (size_t) (INT_MAX - 8) / 4) goto badlen;
     if (len) {
         translated = fixupsql(text, (int) len, d->version >= 0x030805,
@@ -16130,7 +16192,8 @@ badlen:
         translated = xmalloc(1);
         if (translated) translated[0] = 0;
     }
-    if (!translated) {
+    if (!translated || (strchr(translated, ';') &&
+        scan_sql_batch(translated, d->multi_sql, NULL, &errp) < 0)) {
         if (errp) {
             setstatd(d, -1, "%s", (*d->ov3) ? "HY000" : "S1000", errp);
             goto done;
@@ -28281,8 +28344,8 @@ static SQLRETURN
 submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
 {
     size_t len = length == SQL_NTS ? strlen((char *)query) : (size_t)length;
-    char *storage, *first, *part, *p;
-    int markers = 0, unsupported = 0, multiple = 0;
+    char *storage, *error = NULL;
+    int markers = 0, multiple;
     SQLRETURN rc;
 
     if (!memchr(query, ';', len)) goto single;
@@ -28293,57 +28356,16 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
     }
     memcpy(storage, query, len);
     storage[len] = storage[len + 1] = 0;
-    first = storage;
-    while (*(first = sql_skip_trivia(first)) == ';') ++first;
-    part = p = first;
-    while (*p) {
-        char *end = sql_token_end(p);
-        if (end != p) {
-            p = end;
-            continue;
-        }
-        if (*p == '?' && !isdigit((unsigned char)p[1])) ++markers;
-        else if (*p == '?' || *p == ':' || *p == '@' || *p == '$') unsupported = 1;
-        if (*p++ != ';') continue;
-#ifndef SQLITE_DYNLOAD
-        {
-            char saved = *p;
-            int complete;
-            *p = 0;
-            complete = sqlite3_complete(part);
-            *p = saved;
-            if (complete == SQLITE_NOMEM) {
-                xfree(storage);
-                clear_preparation(s);
-                return nomem(s);
-            }
-            if (!complete) continue; /* Inside CREATE TRIGGER. */
-        }
-#endif
-        end = p;
-        while (*(end = sql_skip_trivia(end)) == ';') ++end;
-        if (!*end) {
-            p[-1] = *p = 0;
-            break;
-        }
-        multiple = 1;
-        p[-1] = 0;
-        memset(p, ' ', end - p);
-        p = end;
-        part = p;
-    }
-    if (multiple && (!((DBC *)s->dbc)->multi_sql || unsupported || markers > 32767)) {
+    multiple = scan_sql_batch(storage, ((DBC *)s->dbc)->multi_sql, &markers, &error);
+    if (multiple < 0) {
         xfree(storage);
         clear_preparation(s);
-        setstat(s, -1, (unsupported || markers > 32767) ? "use up to 32767 anonymous batch parameters" :
-                "multiple statements require MultiStatements=1",
-                *s->ov3 ? "HYC00" : "S1C00");
+        if (!error) return nomem(s);
+        setstat(s, -1, "%s", *s->ov3 ? "HYC00" : "S1C00", error);
         return SQL_ERROR;
     }
     if (multiple) {
-        /* Retain all commands but prepare only the first. Later commands
-         * can depend on schema changes made by earlier commands. */
-        if (first != storage) memmove(storage, first, len + 2 - (first - storage));
+        /* Later commands can depend on schema changes made by earlier commands. */
         if (direct) return batch_step(s, storage, storage, markers);
         rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS, 0);
         if (SQL_SUCCEEDED(rc)) {

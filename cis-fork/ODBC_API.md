@@ -1987,4 +1987,30 @@ checks SQLNumParams, SQLDescribeParam and IPD fields for 296 cases plus
 with values 301 and 302, NULL, explicit bindings and a reset. Direct
 ODBC 2 and 3 tests cover all 16 output combinations, invalid indices,
 reprepare and SQL_DATA_AT_EXEC. Linux ASan/UBSan passed directly and
-through unixODBC. Windows acceptance is pending.
+through unixODBC.
+
+Windows x64 acceptance for alpha.331 (1ccd478) passed on 2026-12-20.
+The installed DLL matched SHA-256. Direct and manager runs passed the
+296-case base and 353-case extended matrix, single and batch execution,
+NULL and reset. Direct ODBC 2 and 3 passed all 16 output masks, invalid
+indices, reprepare and deferred input. DSN and ATTRIBUTES passed.
+
+## SQLNativeSql and escape processing — alpha.332
+
+Translation and statement submission share the batch boundary and
+marker checks. MultiStatements defaults to off. Translation preserves
+separators and comments and does not execute commands. A CREATE TRIGGER
+body stays together with bundled SQLite. SQLNativeSql reports invalid
+escapes and rejected batches on the connection. Statement submission
+reports disabled batches on the statement before processing escapes.
+
+The translator checks nested scalar escapes, quoted text, comments,
+outer joins and single-character LIKE escapes, including supplementary
+characters and doubled apostrophes. The nesting limit is 64. SQLite
+still validates function availability and argument semantics at prepare
+or execution. NOSCAN remains a statement execution option.
+
+Local ASan/UBSan checks passed both native translation configurations,
+NOSCAN and the direct and unixODBC ATTRIBUTES runs. Coverage includes
+14 translation cases, 25 direct rejection cases, marker order, reuse,
+depth 64, width 256 and batch policy with StepAPI on and off.

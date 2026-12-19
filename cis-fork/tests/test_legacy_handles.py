@@ -2353,6 +2353,118 @@ def exercise(lib, driver, version, log):
                 disconnect(db)
                 free_db(db)
 
+    def native_escapes(db):
+        """Compare translation, direct execution and preparation on the same connection."""
+        native = fn('SQLNativeSqlW', P, P, I, P, I, P)
+        prepare = fn('SQLPrepareW', P, P, I)
+        count = fn('SQLNumParams', P, P)
+        bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+        run = fn('SQLExecute', P)
+        length = I()
+
+        def translated(query):
+            raw = query.encode('utf-16le')
+            source = wide(query + ' {bad trailing text}')
+            saved = source.raw
+            units = len(raw) // 2
+            if not driver:
+                ok(native, db, source, units, None, 0, C.byref(length))
+                needed = length.value
+                require(0 <= needed <= units, f'Native length {needed}')
+            output = C.create_string_buffer(len(raw) + 4)
+            ok(native, db, source, units, output, units + 1, C.byref(length))
+            require(source.raw == saved and 0 <= length.value <= units and
+                    output.raw[length.value * 2:][:2] == b'\0\0', 'Native SQL buffers')
+            if not driver:
+                require(length.value == needed, 'Length changed on output')
+            return output.raw[:length.value * 2].decode('utf-16le')
+
+        bad = ['{}', '{ /* empty */ }', '{fn }', '{oj /* empty */}', '{fn ABS(1)',
+               '{fn ABS(1)}}', '1 }', '{fn ABS({fn ABS(1))}', '{fn ABS(1; SELECT 2)}',
+               '{fn ABS(1}', '{fn ABS(1) extra}', '{fn (1)}', '{fn ABS}',
+               '{call p(?)}', '{ ? /* result */ = CALL p(?)}', '{unknown 1}',
+               '{fn ABS({bogus 2})}', "{escape ''}", "{escape 'ab'}", "{escape '🌙!'}",
+               "{escape 'a''b'}", "{fn ABS({d ?})}", "{fn ABS({guid 'oops'})}",
+               "{fn LENGTH({interval '2-12' YEAR TO MONTH})}",
+               '{fn ABS(' * 65 + '1' + ')}' * 65]
+        if not driver:
+            accepted = [item for item in bad
+                        if native(db, wide('SELECT ' + item), -3, None, 0, C.byref(length)) != -1]
+            require(not accepted, f'Invalid native SQL accepted {accepted!r}')
+            st = P()
+            ok(alloc_st, db, C.byref(st))
+            try:
+                for item in bad:
+                    text = wide('SELECT ' + item)
+                    out = C.create_string_buffer(2048)
+                    require(native(db, text, -3, out, 1024, C.byref(length)) == -1 and
+                            length.value == 0, f'Native SQL accepted {item}')
+                    diagnostic(2, db, 'HY000')
+                    for operation in (prepare, execute):
+                        require(operation(st, text, -3) == -1,
+                                f'{operation.__name__} accepted {item}')
+                        # The default batch policy rejects a second statement before scanning.
+                        diagnostic(3, st, 'HYC00' if ';' in item else 'HY000')
+                ok(execute, st, wide('SELECT {fn ABS(-7)}'), -3)
+                ok(fetch, st)
+            finally:
+                ok(free_st, st, 1)
+            log('PASS rejected escapes', route, len(bad), 'native, prepare, execute and reuse')
+
+        cases = [
+            ("{fn CONCAT({fn UCASE('ab')},{fn LCASE('CD')})} = 'ABcd'", 'cis_cat'),
+            ("{fn POSITION('b' IN-- ? } \n {fn LCASE('ABC')})} = 2", 'cis_loc'),
+            ("{fn CONVERT({fn ABS(-23)},SQL_INTEGER)} = 23", 'cis_cv'),
+            ("{fn EXTRACT(DAY FROM {fn TIMESTAMPADD(SQL_TSI_DAY,1,{d '2024-02-28'})})} = 29", 'cis_dom'),
+            ("{fn LENGTH({interval -'2-06' YEAR TO MONTH})} = 5", 'cis_len'),
+            ("{fn LENGTH({guid 'fedcba98-7654-abcd-9876-0123456789ab'})} = 36", 'cis_len'),
+            ("{fn IFNULL({fn USER()},'')} IS NOT NULL", 'cis_user'),
+            ("{fn coalesce(NULL,{fn ABS(-3)})} = 3", 'coalesce'),
+            ("'x%y' LIKE 'x🌙%y' {escape '🌙'}", 'ESCAPE'),
+            ("'x%y' LIKE 'x''%y' {escape ''''}", 'ESCAPE'),
+            ("'x_' LIKE 'xЖ_' {escape'Ж'}", 'ESCAPE'),
+            ("{fn LENGTH('}''{?')} = 4 /* } */", 'cis_len'),
+            ("{fn ABS(-1)} = 1 AS [} { ?]", 'ABS'),
+            ("count(*) FROM {oj (SELECT 1 x) a LEFT JOIN (SELECT 1 x) b "
+             "ON a.x = {fn ABS({fn ABS(-1)})}} WHERE b.x = 1", 'LEFT JOIN')]
+        for expression, token in cases:
+            query = 'SELECT ' + expression
+            result = translated(query)
+            require(token in result and translated(result) == result, f'Native SQL {query}: {result}')
+            sql(db, result, 1)
+            sql(db, query, 1)
+        for depth, width in ((64, 1), (2, 256)):
+            term = '{fn ABS(' * depth + '?' + ')}' * depth
+            result = translated('SELECT ' + ','.join([term] * width))
+            require(result.count('?') == width and result.count('ABS(') == depth * width and
+                    '{' not in result and '}' not in result, f'Native nesting {depth} x {width}')
+        sql(db, 'CREATE TABLE native_guard(v INTEGER)')
+        insert = translated('INSERT INTO native_guard VALUES({fn ABS(-9)})')
+        sql(db, 'SELECT count(*) FROM native_guard', 0)
+        sql(db, insert)
+        sql(db, 'SELECT sum(v) FROM native_guard', 9)
+        log('PASS native escapes', route, len(cases), 'depth 64, width 256, translation without execution')
+
+        query = ("SELECT {fn ABS({fn CONVERT(?, SQL_INTEGER)})} * 100 + "
+                 "{fn ABS(/* ? } */ ?)} * 10 + {fn LENGTH({fn REPEAT('?',?)})}")
+        for text in (query, translated(query)):
+            st, markers, result, size = P(), S(), I(), L(4)
+            values = (I * 3)(-3, -2, 1)
+            ok(alloc_st, db, C.byref(st))
+            try:
+                ok(prepare, st, wide(text), -3)
+                ok(count, st, C.byref(markers))
+                require(markers.value == 3, f'Nested marker count {markers.value}')
+                for i in range(3):
+                    ok(bind, st, i + 1, 1, 4, 4, 10, 0, C.byref(values, i * 4), 4, C.byref(size))
+                ok(run, st)
+                ok(fetch, st)
+                ok(data, st, 1, 4, C.byref(result), 4, C.byref(size))
+                require(result.value == 321, f'Nested marker order {result.value}')
+            finally:
+                ok(free_st, st, 1)
+        log('PASS native marker order', route, '3 parameters, result 321')
+
     def commented_escapes():
         native = fn('SQLNativeSqlW', P, P, I, P, I, P)
         prepare = fn('SQLPrepareW', P, P, I)
@@ -2406,6 +2518,7 @@ def exercise(lib, driver, version, log):
                 finally:
                     ok(free_st, st, 1)
                 log('PASS commented escapes', route, len(cases), markers.value)
+                native_escapes(db)
                 literals = [
                     ("'326' YEAR(4)", '326'), ("'326' MONTH(3)", '326'),
                     ("'3261' DAY(4)", '3261'), ("'25' HOUR", '25'),
@@ -7468,6 +7581,7 @@ def exercise(lib, driver, version, log):
 
     def batches():
         more = fn('SQLMoreResults', P)
+        native = fn('SQLNativeSqlW', P, P, I, P, I, P)
         rowcount = fn('SQLRowCount', P, P)
         prepare = fn('SQLPrepareW', P, P, I)
         close = fn('SQLCloseCursor', P)
@@ -7492,6 +7606,58 @@ def exercise(lib, driver, version, log):
             n = L(-1)
             ok(rowcount, st, C.byref(n))
             require(n.value == expected, f'Expected row count {expected}, got {n.value}')
+
+        def native_batches():
+            def translate(text, allowed):
+                buf, size = C.create_string_buffer(4096), I(-1)
+                source = wide(text)
+                saved = source.raw
+                rc = native(db, source, -3, buf, 2048, C.byref(size))
+                require(source.raw == saved, 'Native batch input changed')
+                require(rc == (0 if allowed else -1), f'Native batch {setting!r} {rc} {text!r}')
+                if not allowed:
+                    if not driver:
+                        require(size.value == 0, 'Native batch error length')
+                        diagnostic(2, db, 'HY000')
+                    return
+                return buf.raw[:2 * size.value].decode('utf-16le')
+
+            trigger = ('CREATE TRIGGER native_tr AFTER INSERT ON t BEGIN '
+                       'INSERT INTO audit VALUES({fn ABS(-1)}); INSERT INTO audit VALUES(2); END;')
+            require('ABS(-1)' in translate(trigger, True), 'Trigger body split')
+            single = "SELECT {fn LENGTH('a;b')} AS [x;y]; /* ? ; */ ; -- ;"
+            require(translate(single, True).endswith('[x;y]; /* ? ; */ ; -- ;'), 'Single SQL tail')
+            if not setting:
+                for text in ('SELECT 1; SELECT 2', 'CREATE TABLE nt(i); SELECT 2',
+                             trigger + ' SELECT 2', ';; SELECT 1; SELECT 2'):
+                    translate(text, False)
+            else:
+                text = ("SELECT {fn ABS(-7)}; /* ? ; */ ; -- ;\n "
+                        "INSERT INTO audit VALUES({fn LENGTH('a;b')}); SELECT sum(x) FROM audit")
+                translated = translate(text, True)
+                require('/* ? ; */ ; -- ;\n' in translated and '{' not in translated,
+                        'Native batch translation')
+                for invalid in ('SELECT ?1; SELECT 2', 'SELECT 1; SELECT :arg',
+                                'SELECT 1; SELECT {fn ABS(1)'):
+                    translate(invalid, False)
+                prepared = translate('SELECT {fn ABS(?)}; SELECT {fn LENGTH(?)}', True)
+                markers = S()
+                ok(prepare, st, wide(prepared), -3)
+                ok(fn('SQLNumParams', P, P), st, C.byref(markers))
+                require(markers.value == 2, 'Native batch markers')
+                ok(free_st, st, 0)
+                run('SELECT count(*) FROM audit')
+                value(0)
+                advance(100)
+                run(translated)
+                value(7)
+                advance()
+                count(1)
+                advance()
+                value(3)
+                advance(100)
+                run('DELETE FROM audit')
+            log('PASS native batch', route, setting or 'disabled')
 
         def interrupted_results():
             repeat = fn('SQLExecute', P)
@@ -7637,6 +7803,7 @@ def exercise(lib, driver, version, log):
                     run('CREATE TABLE audit(x INTEGER)')
                     run('CREATE TRIGGER tr AFTER INSERT ON t BEGIN '
                         'INSERT INTO audit VALUES(new.x); INSERT INTO audit VALUES(0); END;')
+                    native_batches()
                     if not setting:
                         require(prepare(st, wide("SELECT 1; SELECT 2"), -3) == -1, "Disabled batch")
                         run('SELECT 1; SELECT 2', -1)

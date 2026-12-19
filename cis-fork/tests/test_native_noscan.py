@@ -37,6 +37,9 @@ int main(void) {
     const char *scalar="SELECT {fn abs(?)}";
     const char *date="SELECT {d '2026-12-15'}";
     char multiple[]="SELECT 1; SELECT 2", *err=NULL;
+    char commented[]="SELECT 1; /* ? */ -- ;\nSELECT 2";
+    char split[]="; /* ? */ SELECT {fn ABS(?)}; SELECT ?\0";
+    int markers=0;
     int ov3=1;
     DBC dbc={0};
     STMT a={0}, b={0};
@@ -59,6 +62,14 @@ int main(void) {
     assert(drvsetdbcnoscan(&dbc,SQL_NOSCAN_OFF)==SQL_SUCCESS);
     assert(b.noscan==SQL_NOSCAN_ON && dbc.noscan==SQL_NOSCAN_OFF);
 
+    /* The command policy now runs before statement escape scanning in both modes. */
+    assert(scan_sql_batch(commented,0,NULL,&err)==-1);
+    assert(scan_sql_batch(multiple,0,NULL,&err)==-1);
+    assert(err && strstr(err,"MultiStatements"));
+    assert(scan_sql_batch(split,1,&markers,&err)==1 && markers==2);
+    assert(!strcmp(split,"SELECT {fn ABS(?)}"));
+    assert(!strcmp(split+strlen(split)+1," SELECT ?"));
+
     for (int explicit_len=0; explicit_len<2; ++explicit_len) {
         parser(escape,0,"SELECT 'a%b' LIKE 'a!%b'  ESCAPE '!'",0,1,explicit_len);
         parser(escape,1,escape,0,1,explicit_len);
@@ -76,9 +87,7 @@ int main(void) {
             parser("SELECT 1 AS `x?`",flag,"SELECT 1 AS `x?`",0,1,explicit_len);
             parser("INSERT INTO Parts VALUES(?)",flag,"INSERT INTO Parts VALUES(?)",1,0,explicit_len);
             parser("CREATE TABLE T(id INTEGER)",flag,"CREATE TABLE T(id INTEGER)",0,2,explicit_len);
-            assert(!fixupsql("SELECT 1; /* ? */ -- ;\nSELECT 2",SQL_NTS,1,NULL,NULL,&err,flag));
-            assert(!fixupsql(multiple,SQL_NTS,1,NULL,NULL,&err,flag));
-            assert(err && !strcmp(err,"only one SQL statement allowed"));
+            if (flag) parser("SELECT {bad ?}",1,"SELECT {bad ?}",1,1,explicit_len);
         }
     }
     puts("PASS: NOSCAN parsing, parameter counts, statement classification and setter validation");
@@ -95,8 +104,11 @@ def main():
     preamble=PREAMBLE.replace('int *ov3, version, ilike, naterr, diag_consumed;',
                              'int *ov3, version, ilike, naterr, diag_consumed;\n    size_t noscan;')
     intervals = 'static char *sql_skip_trivia(char *);\n' + src[src.index('/* Shared field order for ODBC interval'):src.index('/**\n * Fixup query string')]
-    routines='\n'.join(function(src,n) for n in ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia','temporal_prefix','position_prefix','convert_prefix','fixupsql',
-                                                    'drvsetstmtnoscan','drvsetdbcnoscan'))
+    routines='\n'.join(function(src,n) for n in
+                       ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia',
+                        'scan_sql_batch','temporal_prefix','position_prefix','convert_prefix',
+                        'sql_like_character','sql_scalar_escape','fixupsql',
+                        'drvsetstmtnoscan','drvsetdbcnoscan'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'
         c.write_text(preamble+MOCK+intervals+routines+CASES)
