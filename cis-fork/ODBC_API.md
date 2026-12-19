@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.336
+# ODBC compatibility matrix — alpha.337
 
-The Windows x64 build at 028a061 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 5fa7a26 uses SQLite 3.55.0 and advertises ODBC
 03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -8,29 +8,30 @@ change records below describe earlier builds.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.336 | Scope and limits |
+| Area | Verified on alpha.337 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
 | Row operations | Position, refresh, update, delete and four bulk operations on each scrollable cursor | Independent reads check database changes. Writes require an eligible target and usable keys. |
 | Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route | One active async statement per connection. No async connection operations or event notification. |
 | Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
-| Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters, IPD names and separate subtype edits remain outside the writable subset. |
+| Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
 
 ## Interface inventory
 
-The alpha.336 Windows PE export table matches all 79 SQL names in
-[test_odbc_inventory.py](tests/test_odbc_inventory.py). The following
-runtime results are from the local Unicode build. Windows manager results
-for the expanded inventory remain pending.
+The Windows x64 probe resolved all 79 SQL exports. Direct calls on Windows
+and the local Unicode build agreed on the following results. Manager
+columns describe the tested installations only.
 
-| Probe | Direct driver | unixODBC |
-|---|---|---|
-| SQLGetFunctions | 74 of 78 IDs advertised. Individual answers agree with all 100 legacy slots and 4000 bitmap positions. | 78 individual requests. The four differences are listed below. |
-| SQLDataSources, SQLDrivers, SQLAllocHandleStd | Not advertised | Advertised |
-| SQLCancelHandle | Not advertised | HY095 |
-| SQLGetInfo | 178 of 179 IDs succeed. SQL_XOPEN_CLI_YEAR returns HYC00. | 179 succeed. SQL_XOPEN_CLI_YEAR returns 1994. |
+| Probe | Direct driver | Windows Driver Manager | unixODBC |
+|---|---|---|---|
+| SQLGetFunctions | 74 of 78 IDs, legacy array and bitmap agree | 78 individual queries | 78 individual queries |
+| SQLDataSources, SQLDrivers, SQLAllocHandleStd | Not advertised | Advertised | Advertised |
+| SQLCancelHandle | Not advertised | HY095 | HY095 |
+| SQLGetInfo successes | 178 of 179 | 177 of 179 | 179 of 179 |
+| SQL_XOPEN_CLI_YEAR | HYC00 | HYC00 | 1994 |
+| SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | HY096 | Success |
 
 The [CLI year](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
 describes the manager. The inventory compares status codes for information
@@ -40,12 +41,10 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Compare Windows manager differences with the local results on this DLL.
-2. Verify the alpha.337 descriptor subtype edits and IPD consistency across binding
-   orders. Keep unsupported output directions explicit.
-3. Expand cursor checks to fallback queries, partial keys and concurrent
-   changes. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-4. Treat ODBC 3.8 handle cancellation and notification as a separate
+1. Verify cursor fallback and concurrent change coverage on Windows.
+2. Review IPD names and unsupported output directions. Preserve the
+   [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
+3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
 
 ## Historical alpha.219 audit of alpha.218
@@ -2188,4 +2187,16 @@ returns 22015. A wider IPD permits retry without rebinding the APD.
 
 Direct and unixODBC ASan/UBSan runs passed all 16 subtypes, descriptor
 copy and SQLDescribeParam checks, and retries for text, negative integer
-and day-to-hour input. Windows acceptance is pending.
+and day-to-hour input. Windows x64 passed the same tests on 2026-12-20.
+
+## Two-connection cursor regression on alpha.337
+
+The extended suite uses two independent connections to a temporary file.
+It verifies DELETE and WAL journal modes on both handles, StepAPI off/on,
+and direct and manager execution. Each configuration checks ten static
+fallbacks with 01S02, restoration on close or SQLMoreResults, rejection
+of a partial-key delete, and six ascending or descending scans. A composite
+key test checks visibility before rollback, after rollback and after commit.
+Writes are interleaved between fetches, not scheduled concurrently on threads.
+All eight configurations passed locally with ASan and UBSan. Windows
+acceptance for this extension is pending.

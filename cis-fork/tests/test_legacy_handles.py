@@ -1951,6 +1951,137 @@ def exercise(lib, driver, version, log, masks_only=False):
                 disconnect(owner)
                 free_db(owner)
 
+    def cursor_visibility(opened):
+        import tempfile
+        from contextlib import contextmanager
+
+        change = fn('SQLSetStmtAttrW', P, I, P, I)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        bind = fn('SQLBindCol', P, U, S, P, L, P)
+        scroll = fn('SQLFetchScroll', P, S, L)
+        pos = fn('SQLSetPos', P, C.c_size_t, U, U)
+        close = fn('SQLCloseCursor', P)
+        more = fn('SQLMoreResults', P)
+
+        @contextmanager
+        def cursor(db, kind):
+            st = P()
+            ok(alloc_st, db, C.byref(st))
+            try:
+                ok(change, st, 6, P(kind), 0)
+                yield st
+            finally:
+                ok(free_st, st, 1)
+
+        def effective(st, expected):
+            out = C.c_size_t(99)
+            ok(get, st, 6, C.byref(out), C.sizeof(out), None)
+            require(out.value == expected, f'Cursor type {out.value}, expected {expected}')
+
+        def fallback(reader, writer, kind):
+            queries = ('SELECT a,v FROM pairs ORDER BY a,b',
+                       'SELECT a,b,v+1 FROM pairs ORDER BY a,b',
+                       'SELECT a,sum(v) FROM pairs GROUP BY a',
+                       'SELECT p.a,p.b,q.v FROM pairs p JOIN pairs q ON p.b=q.b',
+                       'SELECT a,b,v FROM pairs UNION ALL SELECT a,b,v FROM pairs')
+            with cursor(reader, kind) as st:
+                for index, query in enumerate(queries):
+                    rc = execute(st, wide(query), -3)
+                    require(rc == 1, f'Fallback {kind} rc={rc}: {query}')
+                    diagnostic(3, st, '01S02')
+                    effective(st, 3)
+                    ok(fetch, st)
+                    if index == 0:
+                        require(pos(st, 1, 3, 0) == -1, 'Partial-key delete accepted')
+                        sql(writer, 'SELECT count(*) FROM pairs WHERE a=1', 2)
+                    if index % 2:
+                        require(more(st) == 100, 'Unexpected extra result')
+                    else:
+                        ok(close, st)
+                    effective(st, kind)
+                ok(execute, st, wide('SELECT id,v FROM items ORDER BY id'), -3)
+                effective(st, kind)
+                ok(fetch, st)
+
+        def composite(reader, writer):
+            with cursor(reader, 1) as st:
+                value, size = I(), L()
+                ok(bind, st, 1, 4, C.byref(value), 4, C.byref(size))
+                ok(execute, st, wide('SELECT v,b,a FROM pairs ORDER BY b'), -3)
+                effective(st, 1)
+                ok(attr, writer, 102, None, 0)
+                try:
+                    sql(writer, 'UPDATE pairs SET v=900 WHERE a=1 AND b=2')
+                    sql(writer, 'SELECT v FROM pairs WHERE a=1 AND b=2', 900)
+                    ok(fetch, st)
+                    require(value.value == 20, 'Dirty read through composite key')
+                    ok(transact, None, writer, 1)
+                    ok(scroll, st, 6, 0)
+                    require(value.value == 20, 'Rollback changed visible row')
+                    sql(writer, 'UPDATE pairs SET v=800 WHERE a=1 AND b=3')
+                    ok(transact, None, writer, 0)
+                    ok(fetch, st)
+                    require(value.value == 800, 'Composite key missed committed update')
+                finally:
+                    ok(transact, None, writer, 1)
+                    ok(attr, writer, 102, P(1), 0)
+
+        def live(reader, writer, kind, descending):
+            with cursor(reader, kind) as st:
+                key, value, n, m, status = I(), I(), L(), L(), U(99)
+                ok(change, st, 25, C.byref(status), 0)
+                ok(bind, st, 1, 4, C.byref(key), 4, C.byref(n))
+                ok(bind, st, 2, 4, C.byref(value), 4, C.byref(m))
+                order = 'DESC' if descending else 'ASC'
+                first, last = (40, 10) if descending else (10, 40)
+                sql(writer, 'DELETE FROM items')
+                sql(writer, 'INSERT INTO items VALUES(10,100),(40,400)')
+                ok(execute, st, wide('SELECT id,v FROM items ORDER BY id ' + order), -3)
+                effective(st, kind)
+
+                def row(k, v):
+                    ok(fetch, st)
+                    require((key.value, value.value) == (k, v) and status.value != 1,
+                            f'{kind} {order} expected {k},{v} got {key.value},{value.value},{status.value}')
+
+                row(first, first * 10)
+                sql(writer, f'UPDATE items SET v=777 WHERE id={last}')
+                sql(writer, f'DELETE FROM items WHERE id={first}')
+                sql(writer, 'INSERT INTO items VALUES(25,250)')
+                if kind == 1:
+                    ok(scroll, st, 6, 0)
+                    require(status.value == 1, 'Deleted keyset slot')
+                if kind == 2:
+                    row(25, 250)
+                row(last, last * 10 if kind == 3 else 777)
+                require(fetch(st) == 100, 'Membership changed')
+                if kind == 2:
+                    sql(writer, 'INSERT INTO items VALUES(5,50),(45,450)')
+                    row(5 if descending else 45, 50 if descending else 450)
+                    require(fetch(st) == 100, 'Dynamic revisited earlier key')
+
+        for journal in ('DELETE', 'WAL'):
+            for step in (0, 1):
+                log('Cursor visibility start', route, journal, step)
+                with tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / 'cursor.db'
+                    settings = f'Database={path};JournalMode={journal};Timeout=1500;StepAPI={step};'
+                    with opened(settings) as writer:
+                        sql(writer, 'CREATE TABLE items(id INTEGER PRIMARY KEY,v INTEGER)')
+                        sql(writer, 'INSERT INTO items VALUES(10,100)')
+                        sql(writer, 'CREATE TABLE pairs(a INTEGER,b INTEGER,v INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID')
+                        sql(writer, 'INSERT INTO pairs VALUES(1,2,20),(1,3,30)')
+                        with opened(settings) as reader:
+                            for db in (reader, writer):
+                                sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                            composite(reader, writer)
+                            for kind in (1, 2):
+                                fallback(reader, writer, kind)
+                            for kind in (1, 2, 3):
+                                for descending in (False, True):
+                                    live(reader, writer, kind, descending)
+                log('PASS cursor visibility', route, journal, step, '10 fallbacks 6 live scans composite rollback commit')
+
     def batch_visibility():
         import tempfile
         from contextlib import contextmanager
@@ -1969,6 +2100,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                     ok(disconnect, db)
             finally:
                 ok(free_db, db)
+
+        cursor_visibility(opened)
 
         def keys(db, expected):
             # Exact set comparison for unique positive keys, including the skipped tail.
