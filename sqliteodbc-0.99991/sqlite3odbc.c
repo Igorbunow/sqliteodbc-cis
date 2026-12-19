@@ -11332,7 +11332,7 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
         conditional = PW(pos,"if") || PW(pos,"iif");
         first = is_case ? 0 : pos+2;
         for (i = is_case ? pos+1 : first; i <= end; ++i) {
-            int a, b, result;
+            int a, b, result, child;
             CISREC candidate = {0};
             if (is_case) {
                 /* Only THEN and ELSE introduce values. Skip nested CASE
@@ -11362,18 +11362,22 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
             }
             while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
             if (b-a == 1 && PW(a,"null")) continue;
-            if (a < b && (PW(a,"case") || (PW(a+1,"(") &&
-                (PW(a,"if") || PW(a,"iif") || PW(a,"ifnull") || PW(a,"coalesce"))))) {
-                int child;
-                if (param_operand(t, a, b, 0, &child) != b || child != a ||
-                    t[child].result_type != PARAM_CHOICE_RESULT ||
-                    pending_count >= PARAM_TOKEN_LIMIT) return;
+            /* Require the entire arm to be one comparison operand. Typed
+             * functions and casts carry offsets relative to their own token. */
+            if (a >= b || param_operand(t, a, b, 0, &child) != b || PW(child,"?")) return;
+            result = t[child].result_type;
+            if (result == PARAM_CHOICE_RESULT) {
+                if (pending_count >= PARAM_TOKEN_LIMIT) return;
                 pending[pending_count++] = child;
                 continue;
             }
-            result = param_value_result(t, pos, a, b);
-            if (!result) return;
-            param_single_peer(s, t, pos, n, sources, count, result, &candidate);
+            if (!result) {
+                if (!t[child].text[0]) return;
+                t[pos].result_column = child - pos;
+                child = pos;
+                result = PARAM_COLUMN_RESULT;
+            }
+            param_single_peer(s, t, child, n, sources, count, result, &candidate);
             if (!candidate.type) return;
             if (common.type && (candidate.type != common.type ||
                                 candidate.size != common.size ||

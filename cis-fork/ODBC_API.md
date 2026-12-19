@@ -1790,3 +1790,20 @@ typed result is required. An unresolved value or any mismatch in ODBC type,
 size, precision or scale retains the fallback for the whole comparison.
 Conditions keep their own parameter metadata. Legacy mode and explicit
 bindings are unchanged.
+
+Windows x64 acceptance for alpha.321 (6231b18) passed on 2026-12-19.
+All 28 nested conditional cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Aggregate and window results in conditional expressions — alpha.322
+
+ParameterMetadata=Auto resolves complete result branches of CASE, IF,
+IIF, IFNULL and COALESCE using the same operand rules as direct comparisons.
+This includes supported aggregate and window functions, NULLIF and planner
+hints. For COALESCE(MAX(total), MIN(total)) > ? the comparison marker
+inherits the declared type, size and scale of total with unknown nullability.
+Markers inside conditions, FILTER, offsets and frame bounds retain independent
+metadata. Unknown or incompatible alternatives keep the fallback. Legacy
+mode and explicit bindings are unchanged.
