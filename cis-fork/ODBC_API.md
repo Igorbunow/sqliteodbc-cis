@@ -1875,3 +1875,20 @@ agree on type, size, precision, scale and leading precision. Unknown
 expressions and mismatches retain the fallback. A marker in a nested
 choice still prevents inferring the enclosing result from that choice.
 Two-argument handling, Legacy mode and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.326 (34f22e6) passed on 2026-12-19.
+All 28 variadic argument cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Conditional result metadata — alpha.327
+
+With ParameterMetadata=Auto, SQLDescribeParam uses the common type of
+the other result branches for bare markers in CASE, IF and IIF. For
+example, CASE WHEN id=? THEN ? ELSE total END describes the first marker
+from id and the second from total with unknown nullability. Conditions
+and simple CASE labels are independent of the result. Literal NULL is
+neutral. Missing, unsupported or incompatible result types retain the
+fallback. Nested choices containing untyped markers cannot provide hints
+to outer expressions. Explicit bindings and Legacy mode are unchanged.

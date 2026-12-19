@@ -10780,23 +10780,54 @@ param_case_test(ParamToken *t, int i, int n)
     if (end < n) param_condition(t, i, end);
 }
 
-/* SQLite iif/if takes condition and result pairs with an optional
- * default. Only a comma at argument depth can finish a condition.
- * The last argument is always a result. */
+/* Link only complete value markers to their enclosing choice. Resolve
+ * sibling declarations later, once all query sources are known. */
 static void
-param_conditional_args(ParamToken *t, int i, int n)
+param_choice_marker(ParamToken *t, int pos, int first, int end)
 {
-    int start = i, depth = 0, test = 1;
-    for (; i < n; ++i) {
-        if (PW(i,"(")) ++depth;
-        else if (PW(i,")")) {
-            if (!depth) return;
-            --depth;
-        } else if (!depth && PW(i,",")) {
-            if (test && start < i) param_condition(t, start, i);
-            start = i+1;
-            test = !test;
+    int child;
+    if (first < end && (PW(first,"?") || PW(first,"(")) &&
+        param_operand(t, first, end, 0, &child) == end && PW(child,"?")) {
+        t[pos].result_type = PARAM_CHOICE_RESULT;
+        t[child].column = pos;
+    }
+}
+
+static void
+param_case_results(ParamToken *t, int pos, int n)
+{
+    int i, first = 0, end = t[pos].case_end;
+    if (end <= pos || end >= n) return;
+    for (i = pos+1; i <= end; ++i) {
+        if (PW(i,"case")) {
+            if (t[i].case_end <= i || t[i].case_end >= end) return;
+            i = t[i].case_end;
+        } else if (PW(i,"then")) first = i+1;
+        else if (i == end || PW(i,"when") || PW(i,"else")) {
+            if (first) param_choice_marker(t, pos, first, i);
+            first = PW(i,"else") ? i+1 : 0;
         }
+    }
+}
+
+/* IF/IIF alternate conditions and values. The last argument is always
+ * a value, including an optional default after the last pair. */
+static void
+param_choice_args(ParamToken *t, int fn, int end, int conditional)
+{
+    int i, first = fn+2, depth = 0, arg = 0;
+    for (i = first; i <= end; ++i) {
+        if (i < end) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) --depth;
+            if (depth || !PW(i,",")) continue;
+        }
+        ++arg;
+        if (conditional && (arg & 1) && i < end)
+            param_condition(t, first, i);
+        else
+            param_choice_marker(t, fn, first, i);
+        first = i+1;
     }
 }
 
@@ -10813,19 +10844,7 @@ param_variadic_args(ParamToken *t, int fn, int n)
         else if (!depth && PW(i,",") && ++commas == 2) break;
     }
     if (commas < 2) return 0;
-    t[fn].result_type = PARAM_CHOICE_RESULT;
-    for (i = first; i <= end; ++i) {
-        int child;
-        if (i < end) {
-            if (PW(i,"(")) ++depth;
-            else if (PW(i,")")) --depth;
-            if (depth || !PW(i,",")) continue;
-        }
-        if (first < i && (PW(first,"?") || PW(first,"(")) &&
-            param_operand(t, first, i, 0, &child) == i && PW(child,"?"))
-            t[child].column = fn;
-        first = i+1;
-    }
+    param_choice_args(t, fn, end, 0);
     return 1;
 }
 
@@ -11196,10 +11215,13 @@ param_named_source(ParamSource *sources, int count, const char *owner)
 static void
 param_expression(ParamToken *t, int i, int n)
 {
-    if (PW(i,"case")) param_case_labels(t, i+1, n);
+    if (PW(i,"case")) {
+        param_case_labels(t, i+1, n);
+        param_case_results(t, i, n);
+    }
     if (PW(i,"when")) param_case_test(t, i+1, n);
     if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
-        param_conditional_args(t, i+2, n);
+        param_choice_args(t, i, param_after_list(t, i+1, n) - 1, 1);
     if (PW(i+1,"(") && (PW(i,"nullif") || PW(i,"like") || PW(i,"glob") ||
         PW(i,"min") || PW(i,"max") || PW(i,"coalesce") || PW(i,"ifnull") ||
         PW(i,"lag") || PW(i,"lead")))

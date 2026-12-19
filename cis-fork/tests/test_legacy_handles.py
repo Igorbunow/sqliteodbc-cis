@@ -4327,19 +4327,19 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE WHEN qty=? THEN CASE WHEN cost=? THEN ? END ELSE ? END FROM prices',
                              (integer, price, fallback, fallback)),
                             ('SELECT CASE WHEN p.id=? THEN c.total ELSE ? END FROM prices p JOIN copies c ON c.id=?',
-                             (label, fallback, integer)),
+                             (label, vp, integer)),
                             ('SELECT CASE WHEN qty=? THEN 1 END FROM price_view', (vi,)),
                             ('WITH x AS (SELECT id,total FROM copies) SELECT CASE id WHEN ? THEN ? END FROM x', (vi, fallback)),
                             ('SELECT CASE WHEN [item name]=? THEN 1 END FROM [other db].[p q]', (label,)),
                             ('SELECT count(*) FROM copies WHERE CASE WHEN id=? THEN total ELSE 0 END>?', (integer, fallback)),
-                            ('SELECT id FROM copies ORDER BY CASE WHEN total=? THEN ? ELSE id END LIMIT ?', (price, fallback, page)),
-                            ('UPDATE copies SET total=CASE WHEN id=? THEN ? ELSE total END WHERE code=?', (integer, fallback, label)),
+                            ('SELECT id FROM copies ORDER BY CASE WHEN total=? THEN ? ELSE id END LIMIT ?', (price, vi, page)),
+                            ('UPDATE copies SET total=CASE WHEN id=? THEN ? ELSE total END WHERE code=?', (integer, vp, label)),
                             ('DELETE FROM copies WHERE CASE code WHEN ? THEN 1 ELSE 0 END', (label,)),
                             ('INSERT INTO copies SELECT ?,CASE WHEN qty=? THEN ? ELSE id END,? FROM prices',
-                             (integer, integer, fallback, price)),
+                             (integer, integer, vl, price)),
                             ('SELECT CASE qty+1 WHEN ? THEN ? END FROM prices', (fallback, fallback)),
                             ('SELECT CASE qty WHEN ?+1 THEN ? WHEN ? THEN 2 END FROM prices', (fallback, fallback, integer)),
-                            ('SELECT CASE WHEN cost+1=? THEN ? ELSE CAST(? AS INTEGER) END FROM prices', (fallback, fallback, vi)),
+                            ('SELECT CASE WHEN cost+1=? THEN ? ELSE CAST(? AS INTEGER) END FROM prices', (fallback, vi, vi)),
                             ('SELECT CASE WHEN id=?||? THEN 1 END FROM prices WHERE cost=?', (fallback, fallback, price)),
                             ('SELECT CASE WHEN ? THEN ? ELSE ? END FROM prices', (fallback,) * 3),
                             ('SELECT CASE WHEN id=? THEN ? ELSE ? END,CASE cost WHEN ? THEN ? END FROM prices',
@@ -4378,9 +4378,9 @@ def exercise(lib, driver, version, log):
                         log('PASS case execution', route, '7 4, 2 5, 3 4')
                         update_cases = [
                             ('UPDATE copies SET total=CASE WHEN qty=? THEN ? ELSE total END FROM prices',
-                             (integer, fallback)),
+                             (integer, vp)),
                             ('UPDATE copies SET code=CASE cost WHEN ? THEN ? WHEN ? THEN code END FROM prices',
-                             (price, fallback, price)),
+                             (price, vl, price)),
                             ('UPDATE copies AS c SET total=CASE c.id WHEN ? THEN ? END FROM prices p WHERE p.id=?',
                              (integer, fallback, label)),
                             ('UPDATE copies AS c SET total=CASE WHEN p.id=? AND c.id=? THEN ? END FROM prices p',
@@ -4414,7 +4414,7 @@ def exercise(lib, driver, version, log):
                              (fallback, fallback, label)),
                             ('UPDATE copies SET code=CASE cost WHEN ?+1 THEN ? END FROM prices', (fallback, fallback)),
                             ('UPDATE copies SET total=CASE WHEN qty=? THEN CAST(? AS INTEGER) ELSE ? END FROM prices',
-                             (integer, vi, fallback))]
+                             (integer, vi, vi))]
                         for idx, (query, types) in enumerate(update_cases):
                             log('Update case expression', route, legacy, idx)
                             ok(prepare, stmt, wide(query), -3)
@@ -4596,13 +4596,13 @@ def exercise(lib, driver, version, log):
                              (label, integer, fallback, price)),
                             ('SELECT iif(qty=?,1,0) FROM price_view', (vi,)),
                             ('WITH x AS (SELECT cost FROM prices) SELECT if(cost=?,1,0) FROM x', (vp,)),
-                            ('UPDATE copies SET total=iif(id=?, ?,total) WHERE code=?', (integer, fallback, label)),
+                            ('UPDATE copies SET total=iif(id=?, ?,total) WHERE code=?', (integer, vp, label)),
                             ('UPDATE copies AS c SET total=if(qty=?, ?, c.total) FROM prices WHERE c.id=?',
-                             (integer, fallback, integer)),
-                            ('INSERT INTO copies SELECT ?,iif(qty=?, ?,id),? FROM prices', (integer, integer, fallback, price)),
+                             (integer, vp, integer)),
+                            ('INSERT INTO copies SELECT ?,iif(qty=?, ?,id),? FROM prices', (integer, integer, vl, price)),
                             ('SELECT if(qty+1=?, ?, id=?||?, ?, ?) FROM prices', (fallback,) * 5),
                             ('SELECT iif(?,qty=?,cost=?) FROM prices', (fallback,) * 3),
-                            ('SELECT if(?,CAST(? AS INTEGER),?) FROM prices', (fallback, vi, fallback)),
+                            ('SELECT if(?,CAST(? AS INTEGER),?) FROM prices', (fallback, vi, vi)),
                             ('SELECT iif(id=?,1,qty=?) FROM prices WHERE cost=? LIMIT ?', (label, fallback, price, page))]
                         for idx, (query, types) in enumerate(conditional_cases):
                             log('Conditional function case', route, legacy, idx)
@@ -5596,7 +5596,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT coalesce(code,CAST(? AS VARCHAR(41)))=? FROM copies', ((-9, 41, 0, 2), fallback)),
                             ('SELECT ifnull(total,CAST(0 AS DECIMAL(10,3)))=? FROM copies', (fallback,)),
                             ('SELECT coalesce(total,CAST(0 AS DECIMAL(11,2)))=? FROM copies', (fallback,)),
-                            ('SELECT coalesce(id,id,?)=?,iif(id>0,?,id)=? FROM copies', (vi, fallback, fallback, fallback)),
+                            ('SELECT coalesce(id,id,?)=?,iif(id>0,?,id)=? FROM copies', (vi, fallback, vi, fallback)),
                             ('SELECT iif(id>0,NULL,NULL)=?,if(id>0,NULL)=? FROM copies', (fallback, fallback)),
                             ('SELECT iif(id>0,id,id<0,id,code)=? FROM copies', (fallback,)),
                             ('SELECT coalesce(id+1,id)=?,ifnull(id,id)+1=? FROM copies', (fallback, fallback)),
@@ -5663,7 +5663,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT CASE WHEN id>0 THEN id ELSE code END=? FROM copies', (fallback,)),
                             ('SELECT CASE WHEN id>0 THEN total ELSE CAST(0 AS DECIMAL(10,3)) END=? FROM copies', (fallback,)),
                             ('SELECT CASE WHEN id>0 THEN code ELSE CAST(NULL AS VARCHAR(41)) END=? FROM copies', (fallback,)),
-                            ('SELECT CASE WHEN id>0 THEN ? ELSE id END=? FROM copies', (fallback, fallback)),
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE id END=? FROM copies', (vi, fallback)),
                             ('SELECT CASE WHEN id>0 THEN NULL ELSE NULL END=? FROM copies', (fallback,)),
                             ('SELECT CASE WHEN id>0 THEN id+1 ELSE id END=? FROM copies', (fallback,)),
                             ('SELECT CASE WHEN id>0 THEN id END+1=?,?=CASE WHEN id>0 THEN id END*2 FROM copies',
@@ -5880,7 +5880,7 @@ def exercise(lib, driver, version, log):
                              (fallback, fallback)),
                             ('SELECT min(ifnull(id,NULL),id)=?,max(coalesce(id,id),?)=? FROM copies', (vi, vi, fallback)),
                             ('SELECT lag(iif(id>0,id,NULL),?,code) OVER ()=? FROM copies', (offset_type, fallback)),
-                            ('SELECT max(CASE WHEN id>0 THEN ? ELSE total END)=? FROM copies', (fallback, fallback)),
+                            ('SELECT max(CASE WHEN id>0 THEN ? ELSE total END)=? FROM copies', (vp, fallback)),
                             ('SELECT max(CASE WHEN id>0 THEN coalesce(total,NULL) END)=? FROM copies UNION ALL '
                              'SELECT min(ifnull(qty,NULL))=? FROM prices', (vp, vi))]
                         for idx, (query, types) in enumerate(choice_arguments):
@@ -6119,6 +6119,74 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 7):
                             check(number, fallback if legacy else vi)
                         log('PASS variadic argument execution', route, '300 then 303 with NULL')
+                        conditional_results = [
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE total END FROM copies', (vp,)),
+                            ('SELECT CASE id WHEN ? THEN code ELSE ? END FROM copies', (integer, vl)),
+                            ('SELECT CASE WHEN code=? THEN ? WHEN id=? THEN total ELSE ? END FROM copies',
+                             (label, vp, integer, vp)),
+                            ('SELECT CASE WHEN id>0 THEN ((?)) WHEN id<0 THEN id END FROM copies', (vi,)),
+                            ('SELECT CASE WHEN id>0 THEN ? WHEN id<0 THEN NULL ELSE code END FROM copies', (vl,)),
+                            ('SELECT CASE WHEN id>0 THEN CASE WHEN id=1 THEN total END ELSE ? END FROM copies', (vp,)),
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE CAST(0 AS INTEGER) END FROM copies', (vi,)),
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE length(code) END FROM copies', (offset_type,)),
+                            ('SELECT iif(code=?,id,?) FROM copies', (label, vi)),
+                            ('SELECT if(id=?, ?,code) FROM copies', (integer, vl)),
+                            ('SELECT if(id>0,?,id<0,total) FROM copies', (vp,)),
+                            ('SELECT iif(id>0,?,id<0,?,total) FROM copies', (vp, vp)),
+                            ('SELECT if(id>0,code,id<0,NULL,?) FROM copies', (vl,)),
+                            ('SELECT iif(id>0,?,round(total,?)) FROM copies', (double_type, vi)),
+                            ('SELECT iif(id>0,?,coalesce(code,code,NULL)) FROM copies', (vl,)),
+                            ('SELECT if(c.id=p.qty,?,p.cost) FROM copies c JOIN prices p ON c.id=p.qty', (vp,)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT iif(qty>0,?,qty) FROM x', (vi,)),
+                            ('SELECT if(qty,?,qty) FROM prices UNION ALL SELECT iif(id,code,?) FROM copies', (vi, vl)),
+                            ('SELECT CASE WHEN id=? THEN ? END FROM copies', (integer, fallback)),
+                            ('SELECT CASE WHEN id>0 THEN ? WHEN id<0 THEN code ELSE total END FROM copies', (fallback,)),
+                            ('SELECT CASE WHEN id>0 THEN ?+1 ELSE id END FROM copies', (fallback,)),
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE id*2 END FROM copies', (fallback,)),
+                            ('SELECT if(id>0,?),iif(id>0,?,?) FROM copies', (fallback,) * 3),
+                            ('SELECT iif(id>0,?,id<0,total,CAST(0 AS DECIMAL(10,3))) FROM copies', (fallback,)),
+                            ('SELECT if(id>0,?,id<0,code,id) FROM copies', (fallback,)),
+                            ('SELECT iif(id>0,?,CASE WHEN id>1 THEN ? ELSE id END) FROM copies', (fallback, vi)),
+                            ('SELECT CASE WHEN id>0 THEN ? ELSE id END=?,if(id,?,code)=? FROM copies',
+                             (vi, fallback, vl, fallback)),
+                            ('UPDATE copies SET total=iif(id>0,?,total) WHERE id=? RETURNING CASE id WHEN ? THEN ? ELSE code END',
+                             (vp, integer, integer, vl))]
+                        for idx, (query, types) in enumerate(conditional_results):
+                            log('Conditional result case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types), f"Conditional case {idx} parameter count")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS conditional result metadata', route, 'Legacy' if legacy else 'Auto', len(conditional_results))
+                        query = ('SELECT CASE WHEN id=301 THEN ? ELSE id END,iif(id=302,?,id),'
+                                 'coalesce(if(id=301,?,id),id) FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(3)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[2].value = -1 if target == 300 else 4
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (target if key == 301 else key, target if key == 302 else key,
+                                            target if key == 301 and target == 303 else key)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Conditional result {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra conditional result row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 4):
+                            check(number, fallback if legacy else vi)
+                        log('PASS conditional result execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
