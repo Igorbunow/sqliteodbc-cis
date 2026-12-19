@@ -3433,6 +3433,20 @@ scan_sql_batch(char *storage, int enabled, int *marker_count, char **error)
             p = end;
             continue;
         }
+        if (!strncmp(p, "\xef\xbb\xbf", 3)) {
+            p += 3; /* UTF-8 BOM at a token boundary is whitespace. */
+            continue;
+        }
+        /* SQLite permits dollar signs inside bare identifiers. A leading
+         * dollar still introduces a named parameter. */
+        if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+            *p == '_' || (unsigned char)*p >= 0x80) {
+            do {
+                ++p;
+            } while (isalnum((unsigned char)*p) || *p == '_' || *p == '$' ||
+                     (unsigned char)*p >= 0x80);
+            continue;
+        }
         if (*p == '?' && !isdigit((unsigned char)p[1])) ++markers;
         else if (*p == '?' || *p == ':' || *p == '@' || *p == '$') unsupported = 1;
         if (*p++ != ';') continue;

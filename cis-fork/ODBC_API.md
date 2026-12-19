@@ -2014,3 +2014,17 @@ Local ASan/UBSan checks passed both native translation configurations,
 NOSCAN and the direct and unixODBC ATTRIBUTES runs. Coverage includes
 14 translation cases, 25 direct rejection cases, marker order, reuse,
 depth 64, width 256 and batch policy with StepAPI on and off.
+
+Windows x64 acceptance for alpha.332 (265888b) passed on 2026-12-20.
+Installed DLL SHA-256 matched. Direct and manager runs passed native
+escapes, parameter order and all three batch modes. The 25 direct
+rejections and the complete ATTRIBUTES suite passed.
+
+## Batch identifiers — alpha.333
+
+SQLNativeSql and execution now accept bare SQLite identifiers containing
+internal dollar signs, including Unicode names. A leading dollar at a token
+boundary still starts a named parameter, including after a UTF-8 BOM.
+Batches still require anonymous question marks. The regression exercises
+four aliases across two results and rejects six parameter forms with
+StepAPI both off and on.

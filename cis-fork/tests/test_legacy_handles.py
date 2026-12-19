@@ -7640,6 +7640,17 @@ def exercise(lib, driver, version, log):
                 for invalid in ('SELECT ?1; SELECT 2', 'SELECT 1; SELECT :arg',
                                 'SELECT 1; SELECT {fn ABS(1)'):
                     translate(invalid, False)
+                for alias in ("price$usd", "_$x", "цена$руб", "x1$$"):
+                    query = f"SELECT 4 AS {alias}; SELECT {alias} FROM (SELECT 5 AS {alias})"
+                    require(translate(query, True) == query, "Dollar identifier translation")
+                    run(query)
+                    value(4)
+                    advance()
+                    value(5)
+                    advance(100)
+                for param in ("$arg", "@arg", ":arg", "?2", "$имя", "\ufeff$arg"):
+                    translate(f"SELECT 1 AS x$y; SELECT {param}", False)
+                log("PASS dollar identifiers", route, setting)
                 prepared = translate('SELECT {fn ABS(?)}; SELECT {fn LENGTH(?)}', True)
                 markers = S()
                 ok(prepare, st, wide(prepared), -3)
