@@ -1755,3 +1755,21 @@ type, size, precision and scale. Unknown values and mismatches retain the
 fallback. For IIF(qty > ?, cost, NULL) = ? the condition marker inherits
 qty metadata and the comparison marker inherits cost metadata with unknown
 nullability. Explicit bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.319 (88b042d) passed on 2026-12-19.
+All 28 conditional function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Common result metadata in CASE comparisons — alpha.320
+
+ParameterMetadata=Auto infers the comparison marker type from the THEN
+and ELSE results of simple and searched CASE expressions. Literal NULL
+and an omitted ELSE are allowed. At least one typed result is required.
+All other results must agree in ODBC type, size, precision and scale.
+For CASE WHEN qty > ? THEN cost END > ? the condition marker inherits
+qty metadata and the comparison marker inherits cost metadata with unknown
+nullability. Nested conditions are independent. Nested CASE results,
+unresolved expressions and incompatible branches retain the fallback.
+Explicit bindings and Legacy mode are unchanged.

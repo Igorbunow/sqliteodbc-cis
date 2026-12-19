@@ -10692,7 +10692,12 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         ++i;
     }
     if (i >= n) return 0;
-    if (PW(i,"cast") && PW(i+1,"(")) {
+    if (PW(i,"case")) {
+        if (t[i].case_end <= i || t[i].case_end >= n) return 0;
+        *pos = i;
+        t[i].result_type = PARAM_CHOICE_RESULT;
+        i = t[i].case_end+1;
+    } else if (PW(i,"cast") && PW(i+1,"(")) {
         *pos = i;
         i = param_cast_operand(t, i, n);
         if (!i) return 0;
@@ -11308,29 +11313,45 @@ static void
 param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
                   int count, CISREC *record)
 {
-    int conditional, end, i, first, depth = 0, arg = 0;
+    int is_case = PW(pos,"case"), conditional, end, i, first, depth = 0, arg = 0;
     CISREC common = {0};
     if (t[pos].result_type != PARAM_CHOICE_RESULT) {
         param_single_peer(s, t, pos, n, sources, count, t[pos].result_type, record);
         return;
     }
-    end = param_after_list(t, pos+1, n) - 1;
-    if (end <= pos+2) return;
+    end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
+    if (end <= pos+2 || end >= n) return;
     conditional = PW(pos,"if") || PW(pos,"iif");
-    first = pos+2;
-    for (i = first; i <= end; ++i) {
+    first = is_case ? 0 : pos+2;
+    for (i = is_case ? pos+1 : first; i <= end; ++i) {
         int a, b, result;
         CISREC candidate = {0};
-        if (i < end) {
-            if (PW(i,"(")) ++depth;
-            else if (PW(i,")")) --depth;
-            if (depth || !PW(i,",")) continue;
+        if (is_case) {
+            /* Only THEN and ELSE introduce values. Skip nested CASE
+             * boundaries but keep the full expression for validation. */
+            if (PW(i,"case")) {
+                if (t[i].case_end <= i || t[i].case_end >= end) return;
+                i = t[i].case_end;
+                continue;
+            }
+            if (PW(i,"then")) { first = i+1; continue; }
+            if (i < end && !PW(i,"when") && !PW(i,"else")) continue;
+            a = first;
+            b = i;
+            first = PW(i,"else") ? i+1 : 0;
+            if (!a) continue;
+        } else {
+            if (i < end) {
+                if (PW(i,"(")) ++depth;
+                else if (PW(i,")")) --depth;
+                if (depth || !PW(i,",")) continue;
+            }
+            a = first;
+            b = i;
+            first = i+1;
+            ++arg;
+            if (conditional && (arg & 1) && i < end) continue;
         }
-        a = first;
-        b = i;
-        first = i+1;
-        ++arg;
-        if (conditional && (arg & 1) && i < end) continue;
         while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
         if (b-a == 1 && PW(a,"null")) continue;
         result = param_value_result(t, pos, a, b);
