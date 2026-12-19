@@ -234,6 +234,7 @@ typedef struct {
 typedef struct {
     int type, stype;	/**< ODBC and SQL types */
     int bind_sql_type, bind_scale; /**< SQLBindParameter defaults before IPD edits */
+    int ipd_leading; /**< SQL interval leading precision after conversion */
     SQLULEN bind_size;
     SQLULEN coldef;
     int scale;	/**< from SQLBindParameter() */

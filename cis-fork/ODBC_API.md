@@ -41,7 +41,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 ## Remaining work
 
 1. Compare Windows manager differences with the local results on this DLL.
-2. Exercise descriptor subtype edits and IPD consistency across binding
+2. Verify the alpha.337 descriptor subtype edits and IPD consistency across binding
    orders. Keep unsupported output directions explicit.
 3. Expand cursor checks to fallback queries, partial keys and concurrent
    changes. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
@@ -2166,3 +2166,26 @@ the table after writes. The local ASan/UBSan ATTRIBUTES run passed all
 four cursor matrices, eight function matrices and existing async execution,
 timeout and cancellation checks. Direct result operations used polling,
 unixODBC result operations completed inline.
+
+## IPD datetime and interval fields — alpha.337
+
+The second Windows run on alpha.336 passed ATTRIBUTES again. No separate
+manager inventory log was available. The full acceptance script now runs
+the inventory in the same log before the statement tests.
+
+SQLSetDescField supports separate SQL_DESC_TYPE and
+SQL_DESC_DATETIME_INTERVAL_CODE writes on the IPD. A family change selects
+DATE or YEAR until a subtype is supplied. A repeated family write keeps
+the current subtype. Setting SQL_DESC_CONCISE_TYPE directly produces the
+same family and subtype. The defaults are two leading digits for intervals
+and six fractional digits for timestamps and intervals ending in seconds.
+See the [ODBC descriptor fields](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetdescfield-function?view=sql-server-ver17).
+
+SQL_DESC_DATETIME_INTERVAL_PRECISION accepts one to ten leading digits
+for interval targets. SQLBindParameter without an explicit IPD precision
+keeps the existing ten-digit limit. An oversized converted leading field
+returns 22015. A wider IPD permits retry without rebinding the APD.
+
+Direct and unixODBC ASan/UBSan runs passed all 16 subtypes, descriptor
+copy and SQLDescribeParam checks, and retries for text, negative integer
+and day-to-hour input. Windows acceptance is pending.

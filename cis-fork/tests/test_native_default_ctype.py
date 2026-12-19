@@ -105,7 +105,7 @@ typedef struct {int type,nosign;} COL;
 typedef struct {SQLSMALLINT type; SQLINTEGER max; SQLLEN *lenp,*indp; void *valp; int index,offs; SQLSMALLINT precision,scale,leading;} BINDCOL;
 typedef struct {
     int type,stype,coldef,scale,max,offs,len,bound,need;
-    int bind_sql_type,bind_size,bind_scale;
+    int bind_sql_type,bind_size,bind_scale,ipd_leading;
     SQLSMALLINT app_precision,app_scale,app_leading;
     SQLLEN *lenp,*lenp0,*indp;
     void *param0,*param,*parbuf;

@@ -8941,6 +8941,9 @@ setupparam(STMT *s, char *sql, int pnum)
         }
         if (write_interval(s, type, &aligned.interval, p->app_leading, precision, target,
                            p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
+        if (interval_type(p->stype) && p->ipd_leading > 0 &&
+            strspn(p->strbuf + (p->strbuf[0] == '-'), "0123456789") > (size_t)p->ipd_leading)
+            return interval_range(s);
         if (!numeric) {
             p->s3type = SQLITE_TEXT;
             p->s3size = (int)strlen(p->strbuf);
@@ -9365,6 +9368,8 @@ setupparam(STMT *s, char *sql, int pnum)
     if (interval_type(p->stype) && p->s3type == SQLITE_INTEGER) {
         sqlite_int64 n = p->s3size == sizeof(int) ? p->s3ival : p->s3lival;
         sqlite_uint64 magnitude = n < 0 ? 0 - (sqlite_uint64)n : (sqlite_uint64)n;
+        if (p->ipd_leading > 0 && p->ipd_leading < 10 &&
+            magnitude >= interval_power[p->ipd_leading]) return interval_range(s);
         if (magnitude > 4294967295U) return interval_range(s);
         p->s3type = SQLITE_TEXT;
         p->s3val = p->strbuf;
@@ -9373,7 +9378,7 @@ setupparam(STMT *s, char *sql, int pnum)
     }
     if (interval_type(p->stype) && p->s3type != SQLITE_NULL) {
         size_t bytes = p->s3size < 0 ? strlen(p->s3val) : (size_t)p->s3size;
-        SQLRETURN rc = read_interval(s, p->stype, p->s3val, bytes, 10,
+        SQLRETURN rc = read_interval(s, p->stype, p->s3val, bytes, p->ipd_leading ? p->ipd_leading : 10,
                                      p->scale, &aligned.interval, 1);
         if (rc == SQL_ERROR || write_interval(s, p->stype, &aligned.interval, 10,
                                              p->scale, p->stype, p->strbuf) != SQL_SUCCESS)
@@ -9552,6 +9557,7 @@ outofmem:
     p->scale = scale;
     p->bind_sql_type = ptype;
     p->bind_size = coldef;
+    p->ipd_leading = 10;
     p->bind_scale = scale;
     if (s->active[3] && pnum < s->active[3]->count) {
         CISDESC *ipd = s->active[3];
@@ -12709,6 +12715,7 @@ static void
 ipd_apply(CISDESC *d, int i, BINDPARM *p)
 {
     CISREC *r = i < d->count ? d->rec + i : NULL;
+    p->ipd_leading = r && interval_type(r->type) && r->leading ? r->leading : 10;
     if (!r || !r->type) {
         p->stype = p->bind_sql_type;
         p->coldef = p->bind_size;
@@ -13188,12 +13195,37 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             if (num != SQL_PARAM_INPUT)
                 return desc_error(d,"HYC00","only input parameters supported");
             break;
+        case SQL_DESC_DATETIME_INTERVAL_PRECISION:
+            if (!interval_type(r.type))
+                return desc_error(d,"HY021","interval type required");
+            if (num < 1 || num > 10)
+                return desc_error(d,"HY104","invalid interval leading precision");
+            r.leading = num;
+            break;
+        case SQL_DESC_DATETIME_INTERVAL_CODE:
+            if (interval_type(r.type) && num >= 1 && num <= 13)
+                num += 100;
+            else if (desc_datetime(r.type) && num >= SQL_CODE_DATE && num <= SQL_CODE_TIMESTAMP)
+                num += SQL_TYPE_DATE - SQL_CODE_DATE;
+            else
+                return desc_error(d,"HY021","invalid datetime or interval subtype");
+            goto ipd_type;
         case SQL_DESC_TYPE:
+            /* Keep a valid concise type between the two field writes. */
+            if (num == SQL_DATETIME)
+                num = desc_datetime(r.type) ? r.type : SQL_TYPE_DATE;
+            else if (num == SQL_INTERVAL)
+                num = interval_type(r.type) ? r.type : SQL_INTERVAL_YEAR;
+            else if (num >= SHRT_MIN && num <= SHRT_MAX &&
+                     (desc_datetime(num) || interval_type(num)))
+                return desc_error(d,"HY021","use concise type for datetime or interval");
+            goto ipd_type;
         case SQL_DESC_CONCISE_TYPE:
+ipd_type:
             if (num < SHRT_MIN || num > SHRT_MAX || !*desc_parameter_name(num))
                 return desc_error(d,"HY021","invalid SQL parameter type");
             r.type = num;
-            r.prec = r.scale = 0;
+            r.prec = r.scale = r.leading = 0;
             r.size = r.bytes = 0;
             if (num == SQL_NUMERIC || num == SQL_DECIMAL) r.prec = 38;
             if (interval_type(num)) r.leading = 2;

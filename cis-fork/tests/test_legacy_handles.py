@@ -390,6 +390,63 @@ def exercise(lib, driver, version, log, masks_only=False):
                 metadata(12, 0, 0)
             ok(free_st, dst, 3)
             log('PASS writable IPD', route, 'copy fields decimal 123.45 reprepare rebind reset')
+            def read_field(key, typ=S):
+                result = typ(-1)
+                ok(field, ipd, 1, key, C.byref(result), 0, None)
+                return result.value
+
+            for family, total in ((9, 3), (10, 13)):
+                for code in range(1, total + 1):
+                    concise = (90 if family == 9 else 100) + code
+                    precision = 6 if (family == 9 and code == 3 or
+                                      family == 10 and code in (6, 10, 12, 13)) else 0
+                    ok(setfield, other, 1, 1002, P(family), 0)
+                    ok(setfield, other, 1, 1007, P(code), 0)
+                    ok(copy, other, ipd)
+                    for key, expected in ((1002, family), (1007, code), (2, concise),
+                                          (1005, precision)):
+                        actual = read_field(key)
+                        require(actual == expected, f'IPD {concise} field {key} got {actual}')
+                    if family == 10:
+                        require(read_field(26, I) == 2, 'Default interval leading precision')
+                    kind, digits = S(), S()
+                    ok(describe, dst, 1, C.byref(kind), None, C.byref(digits), None)
+                    require((kind.value, digits.value) == (concise, precision), 'IPD subtype')
+                    ok(setfield, ipd, 1, 2, P(concise), 0)
+                    require(read_field(1007) == code, 'Concise to subtype')
+            if not driver:
+                for key, bad, state in ((1007, 14, 'HY021'), (26, 11, 'HY104'),
+                                        (1005, 10, 'HY104')):
+                    require(setfield(ipd, 1, key, P(bad), 0) == -1, 'Invalid interval edit')
+                    diagnostic(4, ipd, state)
+                require(read_field(2) == 113 and read_field(26, I) == 2, 'IPD error atomicity')
+            raw.value, length.value = b'123', 3
+            ok(bind, dst, 1, 1, 1, 12, 32, 0, raw, len(raw), C.byref(length))
+            ok(setfield, ipd, 1, 2, P(103), 0)  # SQL_INTERVAL_DAY
+            require(fn('SQLExecute', P)(dst) == -1, 'Interval leading precision')
+            diagnostic(3, dst, '22015')
+            ok(setfield, ipd, 1, 26, P(3), 0)
+            ok(fn('SQLExecute', P), dst)
+            ok(fetch, dst)
+            ok(data, dst, 1, 1, result, len(result), C.byref(size))
+            require(result.value == b'123', 'Interval recovery')
+            ok(free_st, dst, 0)
+            # 5 days fit the APD but conversion to 120 hours exceeds two digits.
+            days = (I * 7)(3, 0, 5, 0, 0, 0, 0)
+            for ctype, source, target, want in ((4, I(-123), 103, b'-123'),
+                                                 (103, days, 104, b'120')):
+                length.value = C.sizeof(source)
+                ok(bind, dst, 1, 1, ctype, 12, 32, 0, C.byref(source), length.value, C.byref(length))
+                ok(setfield, ipd, 1, 2, P(target), 0)
+                require(fn('SQLExecute', P)(dst) == -1, f'Interval width for {ctype}')
+                diagnostic(3, dst, '22015')
+                ok(setfield, ipd, 1, 26, P(3), 0)
+                ok(fn('SQLExecute', P), dst)
+                ok(fetch, dst)
+                ok(data, dst, 1, 1, result, len(result), C.byref(size))
+                require(result.value == want, f'Interval conversion {ctype}: {result.value!r}')
+                ok(free_st, dst, 0)
+            log('PASS IPD subtypes', route, '3 datetime 13 interval 22015 retry')
         finally:
             for handle in (src, dst):
                 if handle:
@@ -9127,6 +9184,15 @@ def main():
                 libraries = [arg for arg in sys.argv[1:] if arg != "--masks-only"]
                 direct, manager = C.CDLL(libraries[-1]), C.CDLL('libodbc.so.2')
                 driver = 'DRIVER=' + libraries[0] + ';'
+            if not masks_only:
+                from test_odbc_inventory import EXPORTS, audit
+                if sys.platform == "win32":
+                    for symbol in EXPORTS:
+                        require(hasattr(direct, symbol), f"Missing export {symbol}")
+                    log("PASS EXPORTS", len(EXPORTS))
+                baseline = audit(direct, log)
+                audit(manager, log, driver, baseline)
+                log("PASS INVENTORY")
             for lib, prefix in ((direct, ''), (manager, driver)):
                 for version in ((3,) if masks_only else (2, 3)):
                     exercise(lib, prefix, version, log, masks_only)
