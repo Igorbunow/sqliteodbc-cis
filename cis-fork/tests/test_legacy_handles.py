@@ -6322,6 +6322,80 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 5):
                             check(number, fallback if legacy else integer)
                         log('PASS mixed row execution', route, '300 then 303 with NULL')
+                        row_consensus = [
+                            ('SELECT (?,?) IN ((id,code),(id,code)) FROM copies', (vi, vl)),
+                            ('SELECT (?,?) NOT IN (VALUES (total,id),(total,id)) FROM copies', (vp, vi)),
+                            ('SELECT (?,?) BETWEEN (code,total) AND (code,total) FROM copies', (vl, vp)),
+                            ('SELECT (?,?) NOT BETWEEN (id,total) AND (id,total) FROM copies', (vi, vp)),
+                            ('SELECT (id,?) IN ((?,code),(?,code)) FROM copies', (vl, integer, integer)),
+                            ('SELECT (?,code) BETWEEN (total,?) AND (total,?) FROM copies', (vp, label, label)),
+                            ('SELECT (?,?,?) IN ((id,total,code),(id,total,code),(id,total,code)) FROM copies',
+                             (vi, vp, vl)),
+                            ('SELECT (((?)),?) IN (((id),code),(id,code COLLATE NOCASE)) FROM copies', (vi, vl)),
+                            ('SELECT (?,?) IN ((id,code),(CAST(0 AS INTEGER),CAST(0 AS VARCHAR(40)))) FROM copies',
+                             (vi, vl)),
+                            ('SELECT (?,?) IN ((length(code),round(total,2)),(length(code),round(total,?))) FROM copies',
+                             (offset_type, double_type, vi)),
+                            ('SELECT (?,?) IN ((id,code),(coalesce(id,id),ifnull(code,code))) FROM copies', (vi, vl)),
+                            ('SELECT (?,?) BETWEEN (id,total) AND (CASE WHEN code=? THEN id END,total) FROM copies',
+                             (vi, vp, label)),
+                            ('SELECT (?,?) IN ((c.id,p.cost),(p.qty,c.total)) FROM copies c JOIN prices p ON c.id=p.qty',
+                             (vi, vp)),
+                            ('WITH x AS (SELECT qty,cost FROM prices) SELECT (?,?) IN ((qty,cost),(qty,cost)) FROM x',
+                             (vi, vp)),
+                            ('SELECT id FROM copies WHERE (?,?) IN ((id,code),(id,code)) AND total=?', (vi, vl, price)),
+                            ('SELECT (?,?) IN ((id,total),(code,total)) FROM copies', (fallback, vp)),
+                            ('SELECT (?,?) IN ((id,total),(id,code),(id,total)) FROM copies', (vi, fallback)),
+                            ('SELECT (?,?) BETWEEN (total,id) AND (CAST(0 AS DECIMAL(11,2)),id) FROM copies',
+                             (fallback, vi)),
+                            ('SELECT (?,?) IN ((id,total),(id,CAST(0 AS DECIMAL(10,3)))) FROM copies', (vi, fallback)),
+                            ('SELECT (?,?) IN ((id,total),(?,total)) FROM copies', (fallback, vp, fallback)),
+                            ('SELECT (?,?) BETWEEN (?,code) AND (id,code) FROM copies', (fallback, vl, fallback)),
+                            ('SELECT (?,?) IN ((id,code),(coalesce(id,?),code)) FROM copies', (fallback, vl, integer)),
+                            ('SELECT (?,?) IN ((id,code),(id+1,code)) FROM copies', (fallback, fallback)),
+                            ('SELECT (?,?) BETWEEN (id,code) AND (id,code||code) FROM copies', (fallback, fallback)),
+                            ('SELECT (?,?) IN (VALUES ' + ','.join(['(id,code)'] * 60) + ') FROM copies', (vi, vl)),
+                            ('SELECT (?,?) IN ((id,code),(id,code)) FROM copies UNION ALL '
+                             'SELECT (?,?) BETWEEN (cost,qty) AND (cost,qty) FROM prices', (vi, vl, vp, vi)),
+                            ('SELECT (?,?) IN ((id,total),(id,iif(id>0,total,code))) FROM copies', (vi, fallback)),
+                            ('UPDATE copies SET total=? WHERE (?,?) BETWEEN (id,code) AND (id,code) '
+                             'RETURNING (?,?) IN ((code,total),(code,total))', (price, vi, vl, vl, vp))]
+                        for idx, (query, types) in enumerate(row_consensus):
+                            log('Row consensus case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types), f"Row consensus case {idx} parameter count")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS row consensus metadata', route, 'Legacy' if legacy else 'Auto', len(row_consensus))
+                        query = ('SELECT (?,?) IN ((id,id),(CAST(300 AS INTEGER),CAST(300 AS INTEGER))),'
+                                 'CASE WHEN (?,?) BETWEEN (id,id) AND (CAST(303 AS INTEGER),CAST(303 AS INTEGER)) THEN 1 ELSE 0 END,'
+                                 'id FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(4)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[2].value = -1 if target == 300 else 4
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (1, 0, key) if target == 300 else (0, 1, key)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Row consensus {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra row consensus result')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 5):
+                            check(number, fallback if legacy else vi)
+                        log('PASS row consensus execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

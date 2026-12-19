@@ -1927,3 +1927,21 @@ Left-hand markers with several peers and marker-to-marker comparisons
 retain the fallback. The driver validates all row widths, operands and
 the predicate boundary before applying any pair. Legacy mode and explicit
 bindings remain unchanged.
+
+Windows x64 acceptance for alpha.329 (1748211) passed on 2026-12-20.
+All 28 mixed row cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Multi-row parameter metadata — alpha.330
+
+With ParameterMetadata=Auto, SQLDescribeParam compares all right-hand
+rows by position for left-hand markers in row IN, NOT IN, BETWEEN and
+NOT BETWEEN. For example, (?, ?) IN ((id, code), (id, total)) infers
+the declaration of id with unknown nullability for the first parameter.
+If code and total differ in type, only the second parameter falls back.
+Size, precision and scale must also agree. An unresolved bare marker on
+the right prevents inference for that position. Unsupported row syntax
+still prevents matching the whole predicate. Single-row comparisons,
+explicit bindings and Legacy mode retain their prior behavior.

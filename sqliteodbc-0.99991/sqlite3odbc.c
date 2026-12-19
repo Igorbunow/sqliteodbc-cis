@@ -10217,7 +10217,7 @@ typedef struct {
     ParamOuter *outer;
     int quoted;
     int result_type; /* Positive CAST type offset, negative result tag or zero. */
-    int result_column; /* Relative token offset of a value function's source. */
+    int row_peer; /* Next operand at the same position in an IN list or range. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10375,6 +10375,9 @@ param_row_name(ParamToken *t)
 static int param_operand(ParamToken *t, int i, int n, int left, int *pos);
 
 enum { PARAM_MARKER_LIMIT = 256, PARAM_TOKEN_LIMIT = 512 };
+/* Keep fixed result tags separate from positive CAST offsets. */
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3,
+       PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
 
 /* Compare row members by position. A bare marker can occur on either
  * side. Delay all links until every row and the boundary are valid. */
@@ -10383,7 +10386,7 @@ param_row_predicate(ParamToken *t, int i, int n)
 {
     int left[PARAM_MARKER_LIMIT], width = 0, rows = 0, count = 0;
     struct { int marker, peer; } links[PARAM_MARKER_LIMIT];
-    int j, pos, range, list, right;
+    int j, pos, range, list, right, op;
 
     if (!PW(i,"(")) return 0;
     ++i;
@@ -10399,6 +10402,7 @@ param_row_predicate(ParamToken *t, int i, int n)
     if (width < 2) return 0;
     ++i;
     if (PW(i,"not") && (PW(i+1,"between") || PW(i+1,"in"))) ++i;
+    op = i;
     range = PW(i,"between");
     list = PW(i,"in") && PW(i+1,"(");
     if (range) ++i;
@@ -10416,10 +10420,10 @@ param_row_predicate(ParamToken *t, int i, int n)
             int lhs = left[j];
             i = param_operand(t, i, n, 0, &pos);
             if (!i) return 0;
-            if (PW(lhs,"?") != PW(pos,"?") && (rows == 1 || PW(pos,"?"))) {
+            if (PW(lhs,"?") || PW(pos,"?")) {
                 if (count == (int)array_size(links)) return 0;
-                links[count].marker = PW(pos,"?") ? pos : lhs;
-                links[count].peer = PW(pos,"?") ? lhs : pos;
+                links[count].marker = PW(lhs,"?") ? lhs : pos;
+                links[count].peer = PW(lhs,"?") ? pos : lhs;
                 ++count;
             }
             if (j+1 < width) {
@@ -10440,10 +10444,23 @@ param_row_predicate(ParamToken *t, int i, int n)
         ++i;
     }
     if (!param_boundary(t, i, n)) return 0;
-    for (j = 0; j < count; ++j) {
-        /* A left marker has no unique peer across multiple rows. */
-        if (rows == 1 || links[j].marker >= right)
-            t[links[j].marker].column = links[j].peer;
+    /* Chain matching positions only after the entire predicate is
+     * valid. A marker on the right vetoes just its own position. */
+    if (rows > 1) {
+        for (j = 0; j < width; ++j)
+            if (PW(left[j],"?")) t[left[j]].row_peer = 0;
+    }
+    while (count) {
+        int marker, peer;
+        --count;
+        marker = links[count].marker;
+        peer = links[count].peer;
+        if (rows > 1 && marker < right) {
+            t[op].result_type = PARAM_CHOICE_RESULT;
+            t[marker].column = op;
+            t[peer].row_peer = t[marker].row_peer;
+            t[marker].row_peer = peer;
+        } else if (!PW(peer,"?")) t[marker].column = peer;
     }
     return 1;
 }
@@ -10487,9 +10504,6 @@ param_after_list(ParamToken *t, int i, int n)
     return 0;
 }
 
-/* Keep fixed result tags separate from positive CAST offsets. */
-enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3,
-       PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
 /* Match only built-ins with one non-NULL storage class. In particular
  * SQLite preserves integer inputs to ceil, floor and trunc. */
 static int
@@ -11269,7 +11283,7 @@ param_single_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
     char type[160];
     const char *decl;
     if (result == PARAM_COLUMN_RESULT) {
-        int i, matches = 0, col = pos + t[pos].result_column;
+        int i, matches = 0, col = pos;
         const char *owner;
         CISREC candidate = {0};
         if (col < 2 || col >= n) return;
@@ -11311,11 +11325,36 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
     /* Visit complete nested choices iteratively. All leaves share one
      * candidate, so a NULL-only subtree is neutral and any mismatch
      * rejects the entire expression. Each child starts at a later token. */
-    pending[pending_count++] = pos;
+    if (t[marker].row_peer) {
+        int peer = marker;
+        while (t[peer].row_peer) {
+            int next = t[peer].row_peer;
+            if (next <= peer || next >= n || pending_count >= PARAM_TOKEN_LIMIT) return;
+            pending[pending_count++] = next;
+            peer = next;
+        }
+    } else pending[pending_count++] = pos;
     while (pending_count) {
         int is_case, conditional, end, i, first, depth = 0, arg = 0;
         int split = 0, labels = 0, operand;
         pos = pending[--pending_count];
+        if (t[pos].result_type != PARAM_CHOICE_RESULT) {
+            CISREC candidate = {0};
+            int result = t[pos].result_type;
+            if (!result) {
+                if (PW(pos,"?") || !t[pos].text[0]) return;
+                result = PARAM_COLUMN_RESULT;
+            }
+            param_single_peer(s, t, pos, n, sources, count, result, &candidate);
+            if (!candidate.type) return;
+            if (common.type && (candidate.type != common.type ||
+                                candidate.size != common.size ||
+                                candidate.prec != common.prec ||
+                                candidate.scale != common.scale ||
+                                candidate.leading != common.leading)) return;
+            common = candidate;
+            continue;
+        }
         is_case = PW(pos,"case");
         if (PW(pos,"between")) {
             /* The first operand can contain its own AND, for example
@@ -11335,8 +11374,7 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
         }
         conditional = PW(pos,"if") || PW(pos,"iif");
         for (i = is_case ? pos+1 : first; i <= end; ++i) {
-            int a, b, result, child;
-            CISREC candidate = {0};
+            int a, b, child;
             if (is_case) {
                 /* CASE selectors compare WHEN labels. Result markers and
                  * enclosing comparisons use THEN and ELSE values. */
@@ -11395,26 +11433,8 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
                     t[child].column == pos) continue;
                 return;
             }
-            result = t[child].result_type;
-            if (result == PARAM_CHOICE_RESULT) {
-                if (pending_count >= PARAM_TOKEN_LIMIT) return;
-                pending[pending_count++] = child;
-                continue;
-            }
-            if (!result) {
-                if (!t[child].text[0]) return;
-                t[pos].result_column = child - pos;
-                child = pos;
-                result = PARAM_COLUMN_RESULT;
-            }
-            param_single_peer(s, t, child, n, sources, count, result, &candidate);
-            if (!candidate.type) return;
-            if (common.type && (candidate.type != common.type ||
-                                candidate.size != common.size ||
-                                candidate.prec != common.prec ||
-                                candidate.scale != common.scale ||
-                                candidate.leading != common.leading)) return;
-            common = candidate;
+            if (pending_count >= PARAM_TOKEN_LIMIT) return;
+            pending[pending_count++] = child;
         }
     }
     if (common.type) *record = common;
