@@ -1491,3 +1491,18 @@ CASE resumes at the matching boundary. The alpha.302 ORDER BY end example
 now retains the integer type. If the remaining CASE and END tokens cannot
 be paired, inference still stops at a nested CASE. Quoting [end] remains
 available for ambiguous SQL. Legacy mode and execution are unchanged.
+
+Windows x64 acceptance for alpha.303 (99bb3ab) passed on 2026-12-19.
+All 20 end identifier cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned 41,
+42, 43 and 44. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Conditional function parameter metadata — alpha.304
+
+ParameterMetadata=Auto applies the CASE predicate rules to condition
+arguments of SQLite iif() and if(), including nested calls and multiple
+condition/result pairs. Commas within row values, lists and nested calls
+do not advance the argument position. Result and default markers do not
+inherit a condition column type. Explicit casts retain their own types.
+Legacy mode and SQL execution are unchanged.

@@ -10608,8 +10608,20 @@ param_case_labels(ParamToken *t, int i, int n)
     }
 }
 
-/* Limit predicate matching to the test. Result arms do not inherit a
- * column type from the comparison, even inside an UPDATE assignment. */
+/* Match only the condition. Result arms do not inherit its column
+ * type, even inside an UPDATE assignment. */
+static void
+param_condition(ParamToken *t, int i, int end)
+{
+    param_predicate(t, i, end);
+    for (; i < end; ++i) {
+        if (PW(i,"case")) {
+            if (!t[i].case_end || t[i].case_end >= end) return;
+            i = t[i].case_end;
+        } else if (PW(i,"and") || PW(i,"or")) param_predicate(t, i+1, end);
+    }
+}
+
 static void
 param_case_test(ParamToken *t, int i, int n)
 {
@@ -10619,11 +10631,26 @@ param_case_test(ParamToken *t, int i, int n)
         if (!t[end].case_end) return;
         end = t[end].case_end;
     }
-    if (end == n) return;
-    param_predicate(t, i, end);
-    for (; i < end; ++i) {
-        if (PW(i,"case")) i = t[i].case_end;
-        else if (PW(i,"and") || PW(i,"or")) param_predicate(t, i+1, end);
+    if (end < n) param_condition(t, i, end);
+}
+
+/* SQLite iif/if takes condition and result pairs with an optional
+ * default. Only a comma at argument depth can finish a condition.
+ * The last argument is always a result. */
+static void
+param_conditional_args(ParamToken *t, int i, int n)
+{
+    int start = i, depth = 0, test = 1;
+    for (; i < n; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")")) {
+            if (!depth) return;
+            --depth;
+        } else if (!depth && PW(i,",")) {
+            if (test && start < i) param_condition(t, start, i);
+            start = i+1;
+            test = !test;
+        }
     }
 }
 
@@ -11070,6 +11097,8 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             (table || PW(0,"select"))) {
             if (PW(i,"case")) param_case_labels(t, i+1, n);
             if (PW(i,"when")) param_case_test(t, i+1, n);
+            if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
+                param_conditional_args(t, i+2, n);
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
             (table || PW(0,"select")) && i+1 < n &&

@@ -4572,6 +4572,69 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS end identifier execution', route, '41 42 43 44')
+                        conditional_cases = [
+                            ('SELECT iif(qty=?, ?, ?) FROM prices', (integer, fallback, fallback)),
+                            ('SELECT if(id=?, ?) FROM prices', (label, fallback)),
+                            ('SELECT IIF(?<cost,1,0) FROM prices', (price,)),
+                            ('SELECT if(qty=?, ?, id=?, ?, cost=?, ?, ?) FROM prices',
+                             (integer, fallback, label, fallback, price, fallback, fallback)),
+                            ('SELECT iif(qty=?,1,cost=?,2) FROM prices', (integer, price)),
+                            ('SELECT iif(qty=? AND cost>? OR id LIKE ?,1,0) FROM prices', (integer, price, label)),
+                            ('SELECT if(cost BETWEEN ? AND ?,1,0) FROM prices', (price, price)),
+                            ('SELECT iif(id IN ((?),?,?),1,0) FROM prices', (label,) * 3),
+                            ('SELECT iif((qty,cost) IN (VALUES (?,?),(?,?)),?,?) FROM prices',
+                             (integer, price) * 2 + (fallback, fallback)),
+                            ('SELECT if(((id) COLLATE NOCASE)=(?),?,?) FROM prices', (label, fallback, fallback)),
+                            ('SELECT iif(qty=?,if(id=?,?,?),iif(cost=?,1,0)) FROM prices',
+                             (integer, label, fallback, fallback, price)),
+                            ('SELECT if(qty=?,coalesce(?,?),cost=?,abs(?),?) FROM prices',
+                             (integer, fallback, fallback, price, fallback, fallback)),
+                            ('SELECT iif(CASE WHEN qty=? THEN 1 ELSE 0 END AND cost=?,1,0) FROM prices', (integer, price)),
+                            ('SELECT CASE WHEN id=? THEN if(qty=?,1,2) ELSE 3 END FROM prices', (label, integer)),
+                            ('SELECT if(p.id=?,c.total,c.id=?,0,?) FROM prices p JOIN copies c ON c.total=?',
+                             (label, integer, fallback, price)),
+                            ('SELECT iif(qty=?,1,0) FROM price_view', (vi,)),
+                            ('WITH x AS (SELECT cost FROM prices) SELECT if(cost=?,1,0) FROM x', (vp,)),
+                            ('UPDATE copies SET total=iif(id=?, ?,total) WHERE code=?', (integer, fallback, label)),
+                            ('UPDATE copies AS c SET total=if(qty=?, ?, c.total) FROM prices WHERE c.id=?',
+                             (integer, fallback, integer)),
+                            ('INSERT INTO copies SELECT ?,iif(qty=?, ?,id),? FROM prices', (integer, integer, fallback, price)),
+                            ('SELECT if(qty+1=?, ?, id=?||?, ?, ?) FROM prices', (fallback,) * 5),
+                            ('SELECT iif(?,qty=?,cost=?) FROM prices', (fallback,) * 3),
+                            ('SELECT if(?,CAST(? AS INTEGER),?) FROM prices', (fallback, vi, fallback)),
+                            ('SELECT iif(id=?,1,qty=?) FROM prices WHERE cost=? LIMIT ?', (label, fallback, price, page))]
+                        for idx, (query, types) in enumerate(conditional_cases):
+                            log('Conditional function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS conditional metadata', route, 'Legacy' if legacy else 'Auto', len(conditional_cases))
+                        query = ('SELECT iif(id=?, ?, total=?, ?, 53), if(total BETWEEN ? AND ?,54,55) '
+                                 'FROM copies WHERE id=?')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (integer, fallback, price, fallback, price, price, integer)
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((301, 51, 91, 52, 90, 92, 301), (51, 54)),
+                                           ((301, 51, 62, 52, 90, 92, 302), (52, 55)),
+                                           ((301, 51, 63, 52, 60, 64, 302), (53, 54))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'Conditional column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra conditional row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS conditional execution', route, '51 54, 52 55, 53 54')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
