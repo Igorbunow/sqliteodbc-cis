@@ -1521,3 +1521,18 @@ only the pattern marker inherits the column type, matching the operator
 forms. The optional LIKE escape is independent. Expressions and pairs of
 markers retain the fallback unless independently typed. Legacy mode and
 SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.305 (7ce8d62) passed on 2026-12-19.
+All 26 comparison function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Repeated executions returned
+(-1, -2, 1, 1), (53, 54, 0, 0) and (53, 55, 1, 0). The installed DLL
+matched the manifest. DSN and ATTRIBUTES tests passed.
+
+### RETURNING parameter metadata — alpha.306
+
+ParameterMetadata=Auto resolves comparisons, CASE tests and supported
+conditional and comparison functions in RETURNING against the modified
+table. INSERT SELECT and UPDATE FROM read sources do not supply types
+for these references. Subqueries retain their own scope. A standalone
+marker or arithmetic operand does not inherit the type of a result
+alias. Explicit casts, Legacy mode and SQL execution are unchanged.

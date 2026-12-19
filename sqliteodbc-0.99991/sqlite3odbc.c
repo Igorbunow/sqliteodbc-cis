@@ -10927,6 +10927,61 @@ param_named_source(ParamSource *sources, int count, const char *owner)
     return NULL;
 }
 
+static void
+param_expression(ParamToken *t, int i, int n)
+{
+    if (PW(i,"case")) param_case_labels(t, i+1, n);
+    if (PW(i,"when")) param_case_test(t, i+1, n);
+    if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
+        param_conditional_args(t, i+2, n);
+    if ((PW(i,"nullif") || PW(i,"like") || PW(i,"glob")) && PW(i+1,"("))
+        param_comparison_args(t, i, n);
+}
+
+/* RETURNING sees only the modified table, even for UPDATE FROM and
+ * INSERT SELECT. Split expressions before resolving their markers so
+ * aliases and commas inside function calls cannot change the scope. */
+static int
+param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
+                CISREC *records, int j, int markers)
+{
+    int i, start = first, depth = 0;
+    for (i = first; i <= n; ++i) {
+        if (i < n) {
+            param_expression(t, i, n);
+            if (PW(i,"(")) ++depth;
+            if (PW(i,")") && --depth < 0) return -1;
+            if (depth || (!PW(i,",") && !PW(i,";"))) continue;
+        }
+        if (i > start) {
+            int end = i >= start+3 && PW(i-2,"as") ? i-2 : i;
+            param_condition(t, start, end);
+        }
+        start = i+1;
+    }
+    if (depth) return -1;
+    for (i = first; i < n; ++i) {
+        const char *column = NULL, *owner = NULL;
+        int pos;
+        if (!PW(i,"?")) continue;
+        if (j >= markers) return -1;
+        pos = t[i].column;
+        if (t[i].outer && t[i].outer->column[0]) {
+            column = t[i].outer->column;
+            owner = t[i].outer->owner;
+        } else if (pos) {
+            column = t[pos].text;
+            if (pos >= 2 && PW(pos-1,".")) owner = t[pos-2].text;
+        }
+        if (column && (!owner || !*owner || !strcasecmp(owner, target->table))) {
+            param_source_decl(s, target, column, records + j);
+            if (t[i].outer) t[i].outer->column[0] = 0;
+        }
+        ++j;
+    }
+    return j;
+}
+
 /* Each SELECT has its own sources, aliases and pending join lookups. */
 static int
 param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
@@ -11070,10 +11125,10 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         int join_on = joined && !depth && PW(i,"on");
         int read_select = !write_side && (select_at || PW(0,"select"));
         int having = read_select && !depth && PW(i,"having");
-        /* RETURNING is not an assignment. Explicit casts are collected
-         * separately, before the scope pass hides nested expressions. */
-        if (!depth && !PW(0,"select") && PW(i,"returning")) {
-            j = markers;
+        if (!depth && (select_at || insert || PW(0,"update") || PW(0,"delete")) &&
+            PW(i,"returning")) {
+            j = param_returning(s, t, i+1, n, select_at ? &destination : sources,
+                                records, j, markers);
             break;
         }
         /* Each UPSERT clause ends the preceding VALUES or UPDATE
@@ -11118,12 +11173,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && conflict != CONFLICT_TARGET &&
             (table || PW(0,"select"))) {
-            if (PW(i,"case")) param_case_labels(t, i+1, n);
-            if (PW(i,"when")) param_case_test(t, i+1, n);
-            if ((PW(i,"iif") || PW(i,"if")) && PW(i+1,"("))
-                param_conditional_args(t, i+2, n);
-            if ((PW(i,"nullif") || PW(i,"like") || PW(i,"glob")) && PW(i+1,"("))
-                param_comparison_args(t, i, n);
+            param_expression(t, i, n);
         }
         if ((!insert || conflict == CONFLICT_UPDATE) && (where || filter_depth) &&
             (table || PW(0,"select")) && i+1 < n &&

@@ -4706,6 +4706,76 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(expected, 1):
                             check(number, fallback if legacy else item)
                         log('PASS comparison execution', route, '-1 -2 1 1, 53 54 0 0, 53 55 1 0')
+                        returning_cases = [
+                            ('UPDATE copies SET total=? WHERE id=? RETURNING id=?,total=?', (price, integer, integer, price)),
+                            ('DELETE FROM copies WHERE id=? RETURNING ?=code AS matched', (integer, label)),
+                            ('INSERT INTO copies VALUES(?,?,?) RETURNING nullif(id,?),nullif(?,code)',
+                             (integer, label, price, integer, label)),
+                            ('REPLACE INTO copies(id,total) VALUES(?,?) RETURNING CASE id WHEN ? THEN ? END',
+                             (integer, price, integer, fallback)),
+                            ('INSERT INTO copies SELECT ?,id,cost FROM prices WHERE id=? RETURNING id=?',
+                             (integer, label, integer)),
+                            ('INSERT INTO copies SELECT ?,?,? RETURNING code LIKE ?',
+                             (integer, label, price, label)),
+                            ('INSERT INTO copies SELECT ?,?,? UNION ALL SELECT ?,?,? RETURNING total BETWEEN ? AND ?',
+                             (integer, label, price) * 2 + (price, price)),
+                            ('INSERT INTO copies VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING glob(?,code)',
+                             (integer, label, price, label)),
+                            ('UPDATE copies AS c SET total=? FROM prices p WHERE p.id=? RETURNING id=?',
+                             (price, label, integer)),
+                            ('UPDATE copies SET total=? FROM prices WHERE copies.id=? RETURNING id IN (?,?)',
+                             (price, integer, integer, integer)),
+                            ('DELETE FROM copies RETURNING (id,total)=(?,?)', (integer, price)),
+                            ('DELETE FROM copies RETURNING (id,code) IN (VALUES (?,?),(?,?))', (integer, label) * 2),
+                            ('UPDATE copies SET code=? RETURNING CASE WHEN total>? AND id=? THEN ? ELSE ? END',
+                             (label, price, integer, fallback, fallback)),
+                            ('UPDATE copies SET total=? RETURNING iif(code=?, ?,id=?, ?,?)',
+                             (price, label, fallback, integer, fallback, fallback)),
+                            ('UPDATE copies SET total=? RETURNING like(?,code,?),glob(?,code)', (price, label, fallback, label)),
+                            ('DELETE FROM copies RETURNING copies.id=(?),code COLLATE NOCASE LIKE ?', (integer, label)),
+                            ('DELETE FROM copies RETURNING *,?,?,CAST(? AS INTEGER)', (fallback, fallback, vi)),
+                            ('DELETE FROM copies RETURNING id+?,? AS id,total+? AS total', (fallback,) * 3),
+                            ('UPDATE copies SET total=? RETURNING total=?+1,code=?||?', (price,) + (fallback,) * 3),
+                            ('DELETE FROM copies RETURNING nullif(id+1,?),coalesce(?,total)', (fallback, fallback)),
+                            ('DELETE FROM copies RETURNING (SELECT qty FROM prices WHERE id=?),id=?', (label, integer)),
+                            ('DELETE FROM copies RETURNING (SELECT 1 WHERE copies.total=?),code=?', (price, label)),
+                            ('WITH x AS (SELECT qty FROM prices WHERE cost=?) DELETE FROM copies WHERE id IN '
+                             '(SELECT qty FROM x) RETURNING nullif(id,?)', (price, integer)),
+                            ('UPDATE copies SET total=? RETURNING CAST(? AS INTEGER),?,id=? AS same_id',
+                             (price, vi, fallback, integer))]
+                        for idx, (query, types) in enumerate(returning_cases):
+                            log('Returning case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS returning metadata', route, 'Legacy' if legacy else 'Auto', len(returning_cases))
+                        query = ('UPDATE copies SET total=? WHERE id=? RETURNING id=? AS same_id, '
+                                 'coalesce(nullif(total,?),-1),CASE WHEN total>? THEN 1 ELSE 0 END')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (price, integer, integer, price, price)
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, want in [((72, 301, 301, 72, 70), (1, -1, 1)),
+                                           ((91, 301, 302, 72, 95), (0, 91, 0))]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number, result in enumerate(want, 1):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == result,
+                                        f'RETURNING column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, 'Extra RETURNING row')
+                            ok(free_st, stmt, 0)
+                            sql(db, 'SELECT total FROM copies WHERE id=301', args[0])
+                            sql(db, 'SELECT total FROM copies WHERE id=302', 62)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS returning execution', route, '1 -1 1, 0 91 0 unchanged 62')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
