@@ -2096,3 +2096,23 @@ error path or conversion between distinct native storage types.
 Direct and unixODBC runs with StepAPI off and on passed both SQLExecDirect
 and SQLPrepare plus SQLExecute (3440 result checks). The complete local
 ATTRIBUTES regression also passed under ASan and UBSan.
+
+## Cursor capabilities — alpha.336
+
+The second alpha.335 Windows ATTRIBUTES log passed but contained no mask
+results. The alpha.336 full run includes the eight function matrices.
+
+The alpha.335 direct and unixODBC probes reproduced two SQLGetInfo
+mismatches with StepAPI both off and on. SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES1
+now reports NEXT alone (0x1). Reading a bookmark value remains possible,
+but fetching by bookmark returns HY106. SQL_KEYSET_CURSOR_ATTRIBUTES1
+now includes SQL_CA1_BULK_ADD (0xf7e4f). The insert changes the table
+without adding a key to the existing keyset. Only reporting changed.
+
+The regression checks four cursor types on ordered INTEGER PRIMARY KEY
+projections, scroll directions, position, refresh, update, delete and all
+four bulk operations on scrollable cursors. Independent queries verify
+the table after writes. The local ASan/UBSan ATTRIBUTES run passed all
+four cursor matrices, eight function matrices and existing async execution,
+timeout and cancellation checks. Direct result operations used polling,
+unixODBC result operations completed inline.

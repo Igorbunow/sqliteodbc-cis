@@ -76,6 +76,94 @@ def exercise(lib, driver, version, log, masks_only=False):
             ok(field, 3, st, 0, 7, None, 0, C.byref(length))
             require(length.value == len(raw), 'Header length only')
 
+    def cursor_masks(db, step):
+        info = fn('SQLGetInfoW', P, U, P, S, P)
+        change = fn('SQLSetStmtAttrW', P, I, P, I)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        scroll = fn('SQLFetchScroll', P, S, L)
+        bind = fn('SQLBindCol', P, U, S, P, L, P)
+        position = fn('SQLSetPos', P, C.c_size_t, U, U)
+        bulk = fn('SQLBulkOperations', P, S)
+        errors = []
+
+        def flags(key, expected):
+            value, length = (C.c_uint32 * 2)(0, 9876), S()
+            ok(info, db, key, value, 4, C.byref(length))
+            require(length.value == 4 and value[1] == 9876, f'Info buffer {key}')
+            if value[0] != expected:
+                errors.append(f'{key}={value[0]:#x} expected {expected:#x}')
+
+        flags(44, 0x17)  # forward, keyset, dynamic and static
+        flags(79, 31)    # position, refresh, update, delete, add
+        flags(80, 3)     # positioned update and delete
+        flags(10021, 2)
+        flags(10022, 1)
+        if not driver:
+            for code in (10023, 10025):
+                flags(code, 0)
+        for kind, key, sensitivity in ((0, 146, 0), (1, 150, 96), (2, 144, 112), (3, 167, 0)):
+            # NEXT only, or all scroll directions, no-change locking,
+            # position, refresh, both positioned writes and all bulk operations.
+            flags(key, 1 if not kind else 0xf7e4f)
+            flags(key + 1, 3 | sensitivity)
+            table = f'cursor_probe_{kind}'
+            sql(db, f'CREATE TABLE {table}(id INTEGER PRIMARY KEY, v INTEGER)')
+            sql(db, f'INSERT INTO {table} VALUES(11,101),(22,202)')
+            st, effective = P(), C.c_size_t()
+            ident, value, n, m = I(), I(), L(), L()
+            bookmark = C.c_int64(11)
+            ok(alloc_st, db, C.byref(st))
+            try:
+                ok(change, st, 6, P(kind), 0)
+                ok(change, st, 12, P(2), 0)
+                ok(change, st, 16, C.byref(bookmark), 0)
+                ok(bind, st, 1, 4, C.byref(ident), 4, C.byref(n))
+                ok(bind, st, 2, 4, C.byref(value), 4, C.byref(m))
+                ok(execute, st, wide(f'SELECT id,v FROM {table} ORDER BY id'), -3)
+                ok(get, st, 6, C.byref(effective), C.sizeof(effective), None)
+                require(effective.value == kind, f'Cursor {kind} downgraded to {effective.value}')
+                ok(scroll, st, 1, 0)
+                require(ident.value == 11 and value.value == 101, 'Next row')
+                if not kind:
+                    if not driver:
+                        require(scroll(st, 8, 0) == -1, 'Forward bookmark fetch')
+                        diagnostic(3, st, 'HY106')
+                    ok(scroll, st, 1, 0)
+                    require(ident.value == 22, 'Forward next after rejection')
+                    continue
+                for direction, offset, expected in ((5, 2, 22), (6, -1, 11), (8, 0, 11)):
+                    ok(scroll, st, direction, offset)
+                    require(ident.value == expected, f'Cursor {kind} direction {direction}')
+                ok(position, st, 1, 0, 0)
+                ok(position, st, 1, 1, 0)
+                value.value = 303
+                ok(position, st, 1, 2, 0)
+                sql(db, f'SELECT v FROM {table} WHERE id=11', 303)
+                ok(scroll, st, 5, 2)
+                ok(position, st, 1, 3, 0)
+                sql(db, f'SELECT count(*) FROM {table} WHERE id=22', 0)
+                ident.value, value.value, n.value, m.value = 33, 404, 4, 4
+                ok(bulk, st, 4)
+                sql(db, f'SELECT v FROM {table} WHERE id=33', 404)
+                # Keyset membership stays fixed after the insert. Use the original key.
+                width = L(8)
+                bookmark.value = 11
+                ok(bind, st, 0, -2, C.byref(bookmark), 8, C.byref(width))
+                ok(bulk, st, 7)
+                require(ident.value == 11, f'Cursor {kind} bulk fetch')
+                value.value = 505
+                ok(bulk, st, 5)
+                sql(db, f'SELECT v FROM {table} WHERE id=11', 505)
+                ok(bulk, st, 6)
+                sql(db, f'SELECT count(*) FROM {table} WHERE id=11', 0)
+                sql(db, f'SELECT count(*) FROM {table} WHERE id=33', 1)
+            finally:
+                ok(free_st, st, 1)
+        if errors:
+            log("Cursor mask differences", route, step, errors)
+        require(not errors, str(errors))
+        log('PASS cursor masks', route, step, 'four cursors, position refresh update delete, four bulk operations')
+
     def function_masks(db, step, prepared):
         info = fn('SQLGetInfoW', P, U, P, S, P)
         errors = []
@@ -204,6 +292,7 @@ def exercise(lib, driver, version, log, masks_only=False):
         try:
             ok(connect, peer, None, wide(driver + f'Database=:memory:;StepAPI={step};'), -3, None, 0, None, 0)
             try:
+                cursor_masks(peer, step)
                 for prepared in (False, True):
                     function_masks(peer, step, prepared)
             finally:
