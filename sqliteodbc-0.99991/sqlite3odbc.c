@@ -10800,6 +10800,35 @@ param_conditional_args(ParamToken *t, int i, int n)
     }
 }
 
+/* For three or more values, resolve bare markers against the whole
+ * list. Keep the existing two-value path and its column nullability. */
+static int
+param_variadic_args(ParamToken *t, int fn, int n)
+{
+    int end = param_after_list(t, fn+1, n) - 1;
+    int first = fn+2, i, commas = 0, depth = 0;
+    for (i = first; i < end; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")")) --depth;
+        else if (!depth && PW(i,",") && ++commas == 2) break;
+    }
+    if (commas < 2) return 0;
+    t[fn].result_type = PARAM_CHOICE_RESULT;
+    for (i = first; i <= end; ++i) {
+        int child;
+        if (i < end) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) --depth;
+            if (depth || !PW(i,",")) continue;
+        }
+        if (first < i && (PW(first,"?") || PW(first,"(")) &&
+            param_operand(t, first, i, 0, &child) == i && PW(child,"?"))
+            t[child].column = fn;
+        first = i+1;
+    }
+    return 1;
+}
+
 /* Match a bare marker with the other value in a pair. LAG and LEAD
  * have an independent offset between the two values. LIKE and GLOB
  * infer only the pattern from the second argument. */
@@ -10807,7 +10836,10 @@ static void
 param_comparison_args(ParamToken *t, int fn, int n)
 {
     int a, b, marker, column;
-    int i = param_operand(t, fn+2, n, 0, &a);
+    int i;
+    if ((PW(fn,"min") || PW(fn,"max") || PW(fn,"coalesce")) &&
+        param_variadic_args(t, fn, n)) return;
+    i = param_operand(t, fn+2, n, 0, &a);
     if (!i || !PW(i,",")) return;
     if (PW(fn,"lag") || PW(fn,"lead")) {
         int depth = 0;
@@ -11242,9 +11274,10 @@ param_single_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
  * independent of result types. In odd-length lists the last argument
  * is the default value. Any unknown or incompatible value vetoes inference. */
 static void
-param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
+param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSource *sources,
                   int count, CISREC *record)
 {
+    int root = pos;
     int pending[PARAM_TOKEN_LIMIT], pending_count = 0;
     CISREC common = {0};
     if (t[pos].result_type != PARAM_CHOICE_RESULT) {
@@ -11302,7 +11335,14 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
             if (b-a == 1 && PW(a,"null")) continue;
             /* Require the entire arm to be one comparison operand. Typed
              * functions and casts carry offsets relative to their own token. */
-            if (a >= b || param_operand(t, a, b, 0, &child) != b || PW(child,"?")) return;
+            if (a >= b || param_operand(t, a, b, 0, &child) != b) return;
+            if (PW(child,"?")) {
+                /* Only siblings may share a hint. A marker still makes
+                 * the result unknown to an enclosing comparison. */
+                if (pos == root && marker > pos && marker < end &&
+                    t[child].column == pos) continue;
+                return;
+            }
             result = t[child].result_type;
             if (result == PARAM_CHOICE_RESULT) {
                 if (pending_count >= PARAM_TOKEN_LIMIT) return;
@@ -11357,7 +11397,7 @@ param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
             column = t[i].outer->column;
             owner = t[i].outer->owner;
         } else if (pos && t[pos].result_type) {
-            param_result_peer(s, t, pos, n, target, 1, records + j);
+            param_result_peer(s, t, pos, n, i, target, 1, records + j);
         } else if (pos) {
             column = t[pos].text;
             if (pos >= 2 && PW(pos-1,".")) owner = t[pos-2].text;
@@ -11623,7 +11663,7 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
             if (read_select && pos > from_at && !t[pos].result_type && !PW(pos-1,"."))
                 pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
             if (t[pos].result_type) {
-                param_result_peer(s, t, pos, n, sources, source_count, records + j++);
+                param_result_peer(s, t, pos, n, i, sources, source_count, records + j++);
                 continue;
             }
             owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;

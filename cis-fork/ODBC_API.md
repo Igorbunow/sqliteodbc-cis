@@ -1857,3 +1857,21 @@ the declaration of total. This hint does not change the type of a separate
 comparison marker when the function still has an untyped argument.
 Pairs of bare markers, unsupported expressions and longer value lists
 retain the fallback. Explicit casts, bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.325 (8a84b2a) passed on 2026-12-19.
+All 28 paired argument cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Variadic argument metadata — alpha.326
+
+With ParameterMetadata=Auto, SQLDescribeParam infers a common type for
+bare markers in COALESCE, MIN and MAX with at least three arguments.
+For example, MIN(id, ?, ?) reports two INTEGER parameters with unknown
+nullability when id is INTEGER. Literal NULL contributes no type.
+At least one typed argument is required and the known arguments must
+agree on type, size, precision, scale and leading precision. Unknown
+expressions and mismatches retain the fallback. A marker in a nested
+choice still prevents inferring the enclosing result from that choice.
+Two-argument handling, Legacy mode and explicit bindings are unchanged.

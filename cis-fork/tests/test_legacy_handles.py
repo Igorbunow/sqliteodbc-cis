@@ -5532,7 +5532,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT coalesce(NULL,id,NULL+1)=?,ifnull((NULL)+1,total)=? FROM copies',
                              (fallback, fallback)),
                             ('SELECT likely(id+1)=?,nullif(total*2,0)=? FROM copies', (fallback, fallback)),
-                            ('SELECT coalesce(NULL,id,?)=?,ifnull(?,total)=? FROM copies', (fallback, fallback, price, fallback)),
+                            ('SELECT coalesce(NULL,id,?)=?,ifnull(?,total)=? FROM copies', (vi, fallback, price, fallback)),
                             ('SELECT nullif(id,0)+1=?,?=unlikely(total)*2 FROM copies', (fallback, fallback)),
                             ('SELECT CAST(nullif(total,0) AS INTEGER)=?,likely(id)=CAST(? AS DECIMAL(10,2)) '
                              'FROM copies', (vi, vp))]
@@ -5596,7 +5596,7 @@ def exercise(lib, driver, version, log):
                             ('SELECT coalesce(code,CAST(? AS VARCHAR(41)))=? FROM copies', ((-9, 41, 0, 2), fallback)),
                             ('SELECT ifnull(total,CAST(0 AS DECIMAL(10,3)))=? FROM copies', (fallback,)),
                             ('SELECT coalesce(total,CAST(0 AS DECIMAL(11,2)))=? FROM copies', (fallback,)),
-                            ('SELECT coalesce(id,id,?)=?,iif(id>0,?,id)=? FROM copies', (fallback,) * 4),
+                            ('SELECT coalesce(id,id,?)=?,iif(id>0,?,id)=? FROM copies', (vi, fallback, fallback, fallback)),
                             ('SELECT iif(id>0,NULL,NULL)=?,if(id>0,NULL)=? FROM copies', (fallback, fallback)),
                             ('SELECT iif(id>0,id,id<0,id,code)=? FROM copies', (fallback,)),
                             ('SELECT coalesce(id+1,id)=?,ifnull(id,id)+1=? FROM copies', (fallback, fallback)),
@@ -6054,6 +6054,71 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 7):
                             check(number, fallback if legacy else integer)
                         log('PASS peer argument execution', route, '300 then 303 with NULL')
+                        variadic_arguments = [
+                            ('SELECT min(id,?,?) FROM copies', (vi, vi)),
+                            ('SELECT max(?,total,?) FROM copies', (vp, vp)),
+                            ('SELECT coalesce(?,?,code) FROM copies', (vl, vl)),
+                            ('SELECT coalesce(NULL,?,id,NULL,?) FROM copies', (vi, vi)),
+                            ('SELECT max(id,?,CAST(1 AS INTEGER)) FROM copies', (vi,)),
+                            ('SELECT min(code,((?)),code) FROM copies', (vl,)),
+                            ('SELECT max(?,round(total,?),round(total,2)) FROM copies', (double_type, vi)),
+                            ('SELECT min(?,length(code),count(*)) FROM copies', (offset_type,)),
+                            ('SELECT coalesce(?,NULL,zeroblob(?))', (binary_type, offset_type)),
+                            ('SELECT max(?,iif(id>0,total,NULL),total) FROM copies', (vp,)),
+                            ('SELECT min(CASE WHEN id=? THEN code END,?,code) FROM copies', (integer, vl)),
+                            ('SELECT min(?,coalesce(id,id,id),NULL) FROM copies', (vi,)),
+                            ('SELECT coalesce(?,c.id,p.qty) FROM prices p JOIN copies c ON p.id=c.code', (vi,)),
+                            ('SELECT max(?,c.code,p.id) FROM prices p JOIN copies c ON p.id=c.code', (vl,)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT min(qty,NULL,?) FROM x', (vi,)),
+                            ('SELECT min(?,qty,qty) FROM prices UNION ALL SELECT max(code,?,NULL) FROM copies', (vi, vl)),
+                            ('SELECT coalesce(?,NULL,NULL)', (fallback,)),
+                            ('SELECT min(?,?,?),max(?,?,?)', (fallback,) * 6),
+                            ('SELECT max(?,id,total) FROM copies', (fallback,)),
+                            ('SELECT min(total,?,CAST(0 AS DECIMAL(11,2))) FROM copies', (fallback,)),
+                            ('SELECT coalesce(total,CAST(0 AS DECIMAL(10,3)),?) FROM copies', (fallback,)),
+                            ('SELECT min(id+1,?,id) FROM copies', (fallback,)),
+                            ('SELECT max(?,code,upper(code)||code) FROM copies', (fallback,)),
+                            ('SELECT max(id,?+1,?) FROM copies', (fallback, fallback)),
+                            ('SELECT min(?,max(?,id,id),id) FROM copies', (fallback, vi)),
+                            ('SELECT coalesce(?,id,id)=? FROM copies', (vi, fallback)),
+                            ('SELECT min(?,id,id),max(?,code,NULL) FROM copies', (vi, vl)),
+                            ('UPDATE copies SET total=max(total,?,NULL) WHERE id=? RETURNING min(id,?,?)',
+                             (vp, integer, vi, vi))]
+                        for idx, (query, types) in enumerate(variadic_arguments):
+                            log('Variadic argument case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types), f"Variadic case {idx} parameter count")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS variadic argument metadata', route, 'Legacy' if legacy else 'Auto', len(variadic_arguments))
+                        query = ('SELECT min(id,?,?),max(?,id,?),coalesce(?,?,id) FROM copies '
+                                 'WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(6)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[4].value, sizes[5].value = (-1, -1) if target == 300 else (-1, 4)
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (min(key, target), max(key, target), key if target == 300 else target)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Variadic argument {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra variadic argument row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 7):
+                            check(number, fallback if legacy else vi)
+                        log('PASS variadic argument execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
