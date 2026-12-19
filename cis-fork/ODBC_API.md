@@ -1582,3 +1582,24 @@ Local source columns take precedence. A local alias can shadow an outer
 column. Computed or duplicate aliases, names written as single-quoted
 strings and uncertain source metadata retain the fallback. Legacy mode
 and SQL execution are unchanged.
+
+Windows x64 acceptance for alpha.309 (c67a0d1) passed on 2026-12-19.
+All 24 alias cases passed directly and through the Windows Driver
+Manager in Auto and Legacy. The three executions returned 302 and 301,
+then 301 alone, then no rows. Name precedence checks returned 2, 0, 62
+and 91. The installed DLL matched the manifest. DSN and ATTRIBUTES tests
+passed.
+
+### Comparing parameters with CAST results — alpha.310
+
+ParameterMetadata=Auto uses the declared result type of a complete CAST
+on either side of a comparison with a marker. The same rule covers simple
+aliases of CAST expressions, row comparisons, IN lists, BETWEEN bounds,
+CASE tests and RETURNING. The inferred nullability is unknown. Width and
+scale validation follow the rules for CAST input markers.
+
+In CAST(qty + ? AS INTEGER) = ? only the second marker inherits INTEGER.
+A direct CAST of the first marker still supplies its own type. Arithmetic
+outside the cast, ambiguous aliases and unsupported precision or scale
+retain the fallback. Binding precedence, Legacy mode and execution are
+unchanged.

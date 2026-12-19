@@ -4990,6 +4990,82 @@ def exercise(lib, driver, version, log):
                         sql(db, 'SELECT total AS id FROM copies WHERE id IN (301,302) ORDER BY id=302 DESC LIMIT 1', 62)
                         sql(db, 'SELECT total AS id FROM copies WHERE id=301', 91)
                         log('PASS alias precedence', route, '2 0 62 91')
+                        cast_comparisons = [
+                            ('SELECT * FROM prices WHERE CAST(cost AS INTEGER)=?', (vi,)),
+                            ('SELECT * FROM prices WHERE ?<=CAST(qty AS DECIMAL(10,2))', (vp,)),
+                            ('SELECT * FROM prices WHERE ((CAST(qty AS VARCHAR(40))) COLLATE NOCASE) LIKE (?)', (vl,)),
+                            ('SELECT * FROM prices WHERE CAST(qty AS DECIMAL(10,2)) BETWEEN (?) AND ?', (vp, vp)),
+                            ('SELECT * FROM prices WHERE CAST(id AS INTEGER) NOT IN (?,((?)),?)', (vi,) * 3),
+                            ('SELECT * FROM prices WHERE CAST(qty AS VARCHAR(40)) IS NOT DISTINCT FROM ?', (vl,)),
+                            ('SELECT * FROM prices WHERE (CAST(id AS INTEGER),cost)=(?,?)', (vi, price)),
+                            ('SELECT * FROM prices WHERE (?,?)=(qty,CAST(cost AS VARCHAR(40)))', (integer, vl)),
+                            ('SELECT * FROM prices WHERE (CAST(cost AS INTEGER),id) IN (VALUES (?,?),(?,?))',
+                             (vi, label) * 2),
+                            ('SELECT CAST(qty AS DECIMAL(10,2))=? AS matched,?=CAST(cost AS INTEGER) FROM prices', (vp, vi)),
+                            ('SELECT CAST(cost AS INTEGER) AS units FROM prices WHERE units=?', (vi,)),
+                            ('SELECT CAST(qty AS DECIMAL(10,2)) amount FROM prices ORDER BY amount>? DESC', (vp,)),
+                            ('SELECT CAST(cost AS INTEGER) AS id FROM prices WHERE id=?', (label,)),
+                            ('SELECT CAST(qty AS INTEGER) AS n,cost AS n FROM prices WHERE n=?', (fallback,)),
+                            ('SELECT CAST(cost AS INTEGER)+1 AS n FROM prices WHERE n=?', (fallback,)),
+                            ('SELECT CASE CAST(qty AS VARCHAR(40)) WHEN ? THEN ? WHEN ? THEN 1 END FROM prices',
+                             (vl, fallback, vl)),
+                            ('SELECT iif(CAST(id AS INTEGER)>?, ?, ?) FROM prices', (vi, fallback, fallback)),
+                            ('SELECT nullif(CAST(qty AS DECIMAL(10,2)),?),like(?,CAST(cost AS VARCHAR(40))) FROM prices',
+                             (vp, vl)),
+                            ('SELECT p.id FROM prices p JOIN copies c ON CAST(p.qty AS VARCHAR(40))=? '
+                             'WHERE c.id=? AND CAST(c.total AS INTEGER)>?', (vl, integer, vi)),
+                            ('SELECT id FROM copies WHERE EXISTS (SELECT 1 FROM prices WHERE CAST(qty AS DECIMAL(10,2))=?)',
+                             (vp,)),
+                            ('SELECT CAST(qty AS INTEGER)=? FROM prices UNION ALL SELECT CAST(id AS VARCHAR(40))=? FROM copies',
+                             (vi, vl)),
+                            ('INSERT INTO copies SELECT ?,id,cost FROM prices WHERE CAST(qty AS DECIMAL(10,2))>?',
+                             (integer, vp)),
+                            ('UPDATE copies SET total=? WHERE CAST(id AS VARCHAR(40))=? RETURNING CAST(total AS INTEGER)=?',
+                             (price, vl, vi)),
+                            ('DELETE FROM copies WHERE ?=CAST(total AS INTEGER) RETURNING nullif(CAST(id AS DECIMAL(10,2)),?)',
+                             (vi, vp)),
+                            ('SELECT CAST(CAST(? AS INTEGER) AS DECIMAL(10,2))=?', (vi, vp)),
+                            ('SELECT CAST(coalesce(?,qty) AS INTEGER)=? FROM prices', (fallback, vi)),
+                            ('SELECT CAST(qty+? AS INTEGER)=? FROM prices', (fallback, vi)),
+                            ('SELECT CAST(qty AS INTEGER)=CAST(? AS DECIMAL(10,2)) FROM prices', (vp,)),
+                            ('SELECT CAST(qty AS INTEGER)+1=?,?=CAST(cost AS INTEGER)+1 FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(qty AS INTEGER) IN (?,abs(?)) FROM prices', (fallback, fallback)),
+                            ('SELECT CAST(qty AS DECIMAL(39,2))=?,CAST(qty AS DECIMAL(3,5))=? FROM prices', (fallback,) * 2),
+                            ('SELECT CAST(qty AS DECIMAL(10,0002))=?,CAST(qty AS VARCHAR(00040))=? FROM prices', (vp, vl))]
+                        for idx, (query, types) in enumerate(cast_comparisons):
+                            log('Cast comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS cast comparison metadata', route, 'Legacy' if legacy else 'Auto', len(cast_comparisons))
+                        query = ('SELECT CAST(id AS INTEGER) AS num, CAST(total AS INTEGER)=?, '
+                                 '?<CAST(id AS DECIMAL(10,2)) FROM copies WHERE num BETWEEN ? AND ? ORDER BY num')
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (vi, vp, vi, vi)
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for args, rows in [((91, 301, 301, 302), [(301, 1, 0), (302, 0, 1)]),
+                                           ((62, 302, 302, 302), [(302, 1, 0)]),
+                                           ((73, 303, 303, 304), [(303, 1, 0), (304, 0, 1)]),
+                                           ((91, 301, 304, 303), [])]:
+                            for value, arg in zip(values, args):
+                                value.value = arg
+                            ok(fn('SQLExecute', P), stmt)
+                            for row in rows:
+                                ok(fetch, stmt)
+                                for number, result in enumerate(row, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == result,
+                                            f'Cast comparison column {number} got {actual.value} expected {result}')
+                            require(fetch(stmt) == 100, f'Extra cast comparison row for {args}')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS cast comparison execution', route, '301 302 then 302 then 303 304 then empty')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

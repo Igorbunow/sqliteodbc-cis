@@ -10216,6 +10216,7 @@ typedef struct {
     int values_body;
     ParamOuter *outer;
     int quoted;
+    int cast_type; /* Relative offset to the type in a complete CAST operand. */
     int alias_column; /* Direct SELECT source position, -1 for a computed alias. */
     int case_end; /* Matching END within this statement arm, or zero. */
     int column; /* Token index, zero when no direct column matches. */
@@ -10466,7 +10467,25 @@ param_collations(ParamToken *t, int i, int n)
     return i;
 }
 
-/* Return the token after a single marker or column. Parentheses before
+/* A comparison uses the result of the outer CAST. Leave its input
+ * tokens intact for independent marker and nested query inference. */
+static int
+param_cast_operand(ParamToken *t, int start, int n)
+{
+    int i, depth = 1, type = 0;
+    for (i = start+2; i < n; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")")) {
+            if (--depth) continue;
+            if (!type || type >= i) return 0;
+            t[start].cast_type = type - start;
+            return i+1;
+        } else if (depth == 1 && PW(i,"as")) type = i+1;
+    }
+    return 0;
+}
+
+/* Return the token after a marker, column or cast. Parentheses before
  * the left operand may also enclose the entire predicate. On the right,
  * every wrapper must close before the next predicate boundary. */
 static int
@@ -10481,12 +10500,18 @@ param_operand(ParamToken *t, int i, int n, int left, int *pos)
         ++i;
     }
     if (i >= n) return 0;
-    if (!PW(i,"?")) {
-        if (PW(i+1,".")) i += 2;
-        if (i >= n || !param_row_name(t+i)) return 0;
+    if (PW(i,"cast") && PW(i+1,"(")) {
+        *pos = i;
+        i = param_cast_operand(t, i, n);
+        if (!i) return 0;
+    } else {
+        if (!PW(i,"?")) {
+            if (PW(i+1,".")) i += 2;
+            if (i >= n || !param_row_name(t+i)) return 0;
+        }
+        *pos = i++;
     }
-    *pos = i;
-    i = param_collations(t, i+1, n);
+    i = param_collations(t, i, n);
     while (wraps && i < n && PW(i,")")) {
         --wraps;
         i = param_collations(t, i+1, n);
@@ -11016,6 +11041,46 @@ param_expression(ParamToken *t, int i, int n)
         param_comparison_args(t, i, n);
 }
 
+/* Normalize before formatting so long spellings never change a size
+ * or scale by truncation. Keep the existing nine significant digit cap. */
+static const char *
+param_cast_digits(const char *p)
+{
+    size_t len;
+    while (p[0] == '0' && p[1]) ++p;
+    len = strlen(p);
+    return len && len <= 9 && strspn(p, "0123456789") == len ? p : NULL;
+}
+
+/* Use identical size and scale validation for a cast input marker
+ * and for a marker compared with the resulting value. */
+static const char *
+param_cast_type(ParamToken *t, int i, int n, char *type, int size)
+{
+    const char *width, *scale;
+    if (i >= n || !t[i].text[0]) return NULL;
+    if (PW(i+1,")")) return t[i].text;
+    if (!PW(i+1,"(")) return NULL;
+    width = param_cast_digits(t[i+2].text);
+    if (!width) return NULL;
+    if (PW(i+3,")") && PW(i+4,")")) {
+        snprintf(type, size, "%.127s(%.9s)", t[i].text, width);
+    } else if (PW(i+3,",") && PW(i+5,")") && PW(i+6,")")) {
+        scale = param_cast_digits(t[i+4].text);
+        if (!scale) return NULL;
+        snprintf(type, size, "%.127s(%.9s,%.9s)", t[i].text, width, scale);
+    } else return NULL;
+    return type;
+}
+
+static void
+param_cast_peer(STMT *s, ParamToken *t, int pos, int n, CISREC *record)
+{
+    char type[160];
+    const char *decl = param_cast_type(t, pos+t[pos].cast_type, n, type, sizeof(type));
+    param_decl(s, record, decl, SQL_NULLABLE_UNKNOWN);
+}
+
 /* RETURNING sees only the modified table, even for UPDATE FROM and
  * INSERT SELECT. Split expressions before resolving their markers so
  * aliases and commas inside function calls cannot change the scope. */
@@ -11044,6 +11109,8 @@ param_returning(STMT *s, ParamToken *t, int first, int n, ParamSource *target,
         if (t[i].outer && t[i].outer->column[0]) {
             column = t[i].outer->column;
             owner = t[i].outer->owner;
+        } else if (pos && t[pos].cast_type) {
+            param_cast_peer(s, t, pos, n, records + j);
         } else if (pos) {
             column = t[pos].text;
             if (pos >= 2 && PW(pos-1,".")) owner = t[pos-2].text;
@@ -11306,8 +11373,12 @@ param_infer_arm(STMT *s, ParamToken *t, int n, int markers, CISREC *records)
         } else if (t[i].column && (!insert || conflict == CONFLICT_UPDATE)) {
             int pos = t[i].column;
             const char *owner;
-            if (read_select && pos > from_at && !PW(pos-1,"."))
+            if (read_select && pos > from_at && !t[pos].cast_type && !PW(pos-1,"."))
                 pos = param_alias_source(s, t, select_at+1, from_at, pos, sources, source_count);
+            if (t[pos].cast_type) {
+                param_cast_peer(s, t, pos, n, records + j++);
+                continue;
+            }
             owner = pos >= 2 && PW(pos-1,".") ? t[pos-2].text : NULL;
             if (update_from && assignments && !owner && pos < assignment_eq) {
                 param_source_decl(s, sources, t[pos].text, records + j++);
@@ -11548,17 +11619,6 @@ param_query_source(ParamToken *t, int n, int start, ParamCte *ctes, int *used, i
     return 1;
 }
 
-/* Normalize before formatting so long spellings never change a size
- * or scale by truncation. Keep the existing nine significant digit cap. */
-static const char *
-param_cast_digits(const char *p)
-{
-    size_t len;
-    while (p[0] == '0' && p[1]) ++p;
-    len = strlen(p);
-    return len && len <= 9 && strspn(p, "0123456789") == len ? p : NULL;
-}
-
 /* CAST and frame inference start at the marker. Find its immediate
  * neighbors after removing paired parentheses and postfix collations. */
 static void
@@ -11578,25 +11638,11 @@ param_marker_bounds(ParamToken *t, int i, int n, int *left, int *right)
 static const char *
 param_cast_decl(ParamToken *t, int i, int n, char *type, int size)
 {
-    const char *width, *scale;
     int left, right;
     param_marker_bounds(t, i, n, &left, &right);
     if (left < 1 || !PW(left-1,"cast") || !PW(left,"(") || !PW(right,"as"))
         return NULL;
-    i = right + 1;
-    if (i >= n || !t[i].text[0]) return NULL;
-    if (PW(i+1,")")) return t[i].text;
-    if (!PW(i+1,"(")) return NULL;
-    width = param_cast_digits(t[i+2].text);
-    if (!width) return NULL;
-    if (PW(i+3,")") && PW(i+4,")")) {
-        snprintf(type, size, "%.127s(%.9s)", t[i].text, width);
-    } else if (PW(i+3,",") && PW(i+5,")") && PW(i+6,")")) {
-        scale = param_cast_digits(t[i+4].text);
-        if (!scale) return NULL;
-        snprintf(type, size, "%.127s(%.9s,%.9s)", t[i].text, width, scale);
-    } else return NULL;
-    return type;
+    return param_cast_type(t, right+1, n, type, size);
 }
 
 enum { PARAM_INT_ARG = 1, PARAM_BIG_ARG, PARAM_REQUIRED_BIG_ARG };
