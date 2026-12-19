@@ -10500,7 +10500,7 @@ param_after_list(ParamToken *t, int i, int n)
 }
 
 /* Keep fixed result tags separate from positive CAST offsets. */
-enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4 };
+enum { PARAM_BIGINT_RESULT = -1, PARAM_DOUBLE_RESULT = -2, PARAM_BINARY_RESULT = -3, PARAM_COLUMN_RESULT = -4, PARAM_CHOICE_RESULT = -5 };
 /* Match only built-ins with one non-NULL storage class. In particular
  * SQLite preserves integer inputs to ceil, floor and trunc. */
 static int
@@ -10598,33 +10598,17 @@ param_value_result(ParamToken *t, int start, int i, int end)
     return !wraps && param_value_tail(t, start, i, end) ? result : 0;
 }
 
-/* NULLIF and planner hints preserve the first value when non-NULL.
- * For IFNULL and COALESCE require exactly one candidate other than
- * literal NULL. Only commas at the argument level separate candidates. */
+/* NULLIF and planner hints preserve the first value when non-NULL. */
 static int
-param_nullable_result(ParamToken *t, int start, int end)
+param_first_result(ParamToken *t, int start, int end)
 {
-    int choice = PW(start,"ifnull") || PW(start,"coalesce");
-    int i, first = start+2, depth = 0, result = 0;
-    for (i = first; i <= end; ++i) {
-        int a, b;
-        if (i < end) {
-            if (PW(i,"(")) ++depth;
-            else if (PW(i,")")) --depth;
-            if (depth || !PW(i,",")) continue;
-        }
-        if (!choice) return param_value_result(t, start, first, i);
-        a = first;
-        b = i;
-        while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
-        if (b-a != 1 || !PW(a,"null")) {
-            if (result) return 0;
-            result = param_value_result(t, start, first, i);
-            if (!result) return 0;
-        }
-        first = i+1;
+    int i, depth = 0;
+    for (i = start+2; i < end; ++i) {
+        if (PW(i,"(")) ++depth;
+        else if (PW(i,")")) --depth;
+        else if (!depth && PW(i,",")) break;
     }
-    return result;
+    return param_value_result(t, start, start+2, i);
 }
 
 
@@ -10639,11 +10623,16 @@ param_function_operand(ParamToken *t, int start, int n)
                     PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
     int scalar = 0, result, i;
-    if (PW(start,"nullif") || PW(start,"ifnull") || PW(start,"coalesce") ||
+    if (PW(start,"ifnull") || PW(start,"coalesce") || PW(start,"iif") || PW(start,"if")) {
+        i = param_after_list(t, start+1, n);
+        if (i) t[start].result_type = PARAM_CHOICE_RESULT;
+        return i;
+    }
+    if (PW(start,"nullif") ||
         PW(start,"likely") || PW(start,"unlikely") || PW(start,"likelihood")) {
         i = param_after_list(t, start+1, n);
         if (!i) return 0;
-        result = param_nullable_result(t, start, i-1);
+        result = param_first_result(t, start, i-1);
         if (!result) return 0;
         t[start].result_type = result;
         return i;
@@ -11281,12 +11270,12 @@ param_cast_type(ParamToken *t, int i, int n, char *type, int size)
 }
 
 static void
-param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
-                  int count, CISREC *record)
+param_single_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
+                  int count, int result, CISREC *record)
 {
     char type[160];
     const char *decl;
-    if (t[pos].result_type == PARAM_COLUMN_RESULT) {
+    if (result == PARAM_COLUMN_RESULT) {
         int i, matches = 0, col = pos + t[pos].result_column;
         const char *owner;
         CISREC candidate = {0};
@@ -11305,11 +11294,57 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
         }
         return;
     }
-    decl = t[pos].result_type == PARAM_BIGINT_RESULT ? "BIGINT" :
-        t[pos].result_type == PARAM_DOUBLE_RESULT ? "DOUBLE" :
-        t[pos].result_type == PARAM_BINARY_RESULT ? "LONGVARBINARY" :
-        param_cast_type(t, pos+t[pos].result_type, n, type, sizeof(type));
+    decl = result == PARAM_BIGINT_RESULT ? "BIGINT" :
+        result == PARAM_DOUBLE_RESULT ? "DOUBLE" :
+        result == PARAM_BINARY_RESULT ? "LONGVARBINARY" :
+        param_cast_type(t, pos+result, n, type, sizeof(type));
     param_decl(s, record, decl, SQL_NULLABLE_UNKNOWN);
+}
+
+/* Resolve alternatives after FROM is known. Conditions in IF/IIF are
+ * independent of result types. In odd-length lists the last argument
+ * is the default value. Any unknown or incompatible value vetoes inference. */
+static void
+param_result_peer(STMT *s, ParamToken *t, int pos, int n, ParamSource *sources,
+                  int count, CISREC *record)
+{
+    int conditional, end, i, first, depth = 0, arg = 0;
+    CISREC common = {0};
+    if (t[pos].result_type != PARAM_CHOICE_RESULT) {
+        param_single_peer(s, t, pos, n, sources, count, t[pos].result_type, record);
+        return;
+    }
+    end = param_after_list(t, pos+1, n) - 1;
+    if (end <= pos+2) return;
+    conditional = PW(pos,"if") || PW(pos,"iif");
+    first = pos+2;
+    for (i = first; i <= end; ++i) {
+        int a, b, result;
+        CISREC candidate = {0};
+        if (i < end) {
+            if (PW(i,"(")) ++depth;
+            else if (PW(i,")")) --depth;
+            if (depth || !PW(i,",")) continue;
+        }
+        a = first;
+        b = i;
+        first = i+1;
+        ++arg;
+        if (conditional && (arg & 1) && i < end) continue;
+        while (b-a >= 3 && PW(a,"(") && PW(b-1,")")) { ++a; --b; }
+        if (b-a == 1 && PW(a,"null")) continue;
+        result = param_value_result(t, pos, a, b);
+        if (!result) return;
+        param_single_peer(s, t, pos, n, sources, count, result, &candidate);
+        if (!candidate.type) return;
+        if (common.type && (candidate.type != common.type ||
+                            candidate.size != common.size ||
+                            candidate.prec != common.prec ||
+                            candidate.scale != common.scale ||
+                            candidate.leading != common.leading)) return;
+        common = candidate;
+    }
+    if (common.type) *record = common;
 }
 
 /* RETURNING sees only the modified table, even for UPDATE FROM and

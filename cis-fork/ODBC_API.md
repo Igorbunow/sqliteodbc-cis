@@ -1738,3 +1738,20 @@ recognized fixed-type scalar functions. In NULLIF(qty, ?) > ? the first
 marker keeps the column metadata and the second inherits its type with
 unknown nullability. Multiple possible values and unsupported expressions
 retain the fallback. Legacy mode and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.318 (1211d15) passed on 2026-12-19.
+All 30 nullable function cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 301 and 302. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Common result metadata in conditional functions — alpha.319
+
+ParameterMetadata=Auto now accepts multiple alternatives in IFNULL and
+COALESCE, and compares the result arms of IF and IIF, including a final
+default when present. Literal NULLs are ignored. At least one typed
+alternative is required. All other results must resolve to the same ODBC
+type, size, precision and scale. Unknown values and mismatches retain the
+fallback. For IIF(qty > ?, cost, NULL) = ? the condition marker inherits
+qty metadata and the comparison marker inherits cost metadata with unknown
+nullability. Explicit bindings and Legacy mode are unchanged.

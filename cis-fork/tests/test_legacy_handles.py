@@ -5570,6 +5570,71 @@ def exercise(lib, driver, version, log):
                         for number, item in enumerate(types, 1):
                             check(number, fallback if legacy else item)
                         log('PASS nullable function execution', route, '301 then 302')
+                        choice_functions = [
+                            ('SELECT coalesce(qty,qty)>? FROM prices', (vi,)),
+                            ('SELECT ?<=ifnull(cost,CAST(0 AS DECIMAL(10,2))) FROM prices', (vp,)),
+                            ('SELECT coalesce(NULL,code,CAST(? AS VARCHAR(40)),(NULL))=? FROM copies', (vl, vl)),
+                            ('SELECT coalesce(p.id,c.code)=? FROM prices p JOIN copies c ON p.id=c.code', (vl,)),
+                            ('SELECT ifnull(length(code),instr(code,?))=? FROM copies', (fallback, offset_type)),
+                            ('SELECT coalesce(round(total,?),julianday(?))=? FROM copies', (vi, fallback, double_type)),
+                            ('SELECT ifnull(unhex(code),zeroblob(?))=? FROM copies', (offset_type, binary_type)),
+                            ('SELECT coalesce(id,CAST(? AS INTEGER)) AS n FROM copies WHERE n=?', (vi, vi)),
+                            ('SELECT iif(qty>?,cost,NULL)>? FROM prices', (integer, vp)),
+                            ('SELECT if(id=?,NULL,qty)=? FROM prices', (label, vi)),
+                            ('SELECT iif(qty>?,id)=? FROM prices', (integer, vl)),
+                            ('SELECT if(qty>?,cost,qty<?,cost,NULL)=? FROM prices', (integer, integer, vp)),
+                            ('SELECT iif(id=?,code,id<?,code)=? FROM copies', (integer, integer, vl)),
+                            ('SELECT iif(id>?,CAST(? AS INTEGER),id) AS n FROM copies ORDER BY n=?', (integer, vi, vi)),
+                            ('SELECT iif(length(code)>?,length(code),instr(code,?))=? FROM copies',
+                             (offset_type, fallback, offset_type)),
+                            ('SELECT iif(id>0,round(total,2),round(total,1)) BETWEEN ? AND ? FROM copies',
+                             (double_type, double_type)),
+                            ('SELECT (ifnull(id,id),iif(id>0,total,total))=(?,?) FROM copies', (vi, vp)),
+                            ('SELECT ifnull(id,id)=? FROM prices UNION ALL SELECT coalesce(id,id)=? FROM copies',
+                             (vl, vi)),
+                            ('SELECT ifnull(id,total)=?,iif(id>0,id,code)=? FROM copies', (fallback, fallback)),
+                            ('SELECT coalesce(code,CAST(? AS VARCHAR(41)))=? FROM copies', ((-9, 41, 0, 2), fallback)),
+                            ('SELECT ifnull(total,CAST(0 AS DECIMAL(10,3)))=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(total,CAST(0 AS DECIMAL(11,2)))=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(id,id,?)=?,iif(id>0,?,id)=? FROM copies', (fallback,) * 4),
+                            ('SELECT iif(id>0,NULL,NULL)=?,if(id>0,NULL)=? FROM copies', (fallback, fallback)),
+                            ('SELECT iif(id>0,id,id<0,id,code)=? FROM copies', (fallback,)),
+                            ('SELECT coalesce(id+1,id)=?,ifnull(id,id)+1=? FROM copies', (fallback, fallback)),
+                            ('SELECT if(id>0,id,0)=?,coalesce(id,0)=? FROM copies', (fallback, fallback)),
+                            ('SELECT CAST(iif(id>0,id,code) AS INTEGER)=?,ifnull(id,id)=CAST(? AS DECIMAL(10,2)) '
+                             'FROM copies', (vi, vp))]
+                        for idx, (query, types) in enumerate(choice_functions):
+                            log('Choice function case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS choice function metadata', route, 'Legacy' if legacy else 'Auto', len(choice_functions))
+                        query = ('SELECT iif(id=?,id,CAST(0 AS INTEGER))=?,if(id=?,id) IS ?,'
+                                 'coalesce(CAST(NULL AS INTEGER),id)=?,ifnull(CAST(NULL AS INTEGER),id)=? '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        types = (integer, vi, integer, vi, vi, vi)
+                        params = [I() for _ in types]
+                        length = L(4)
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else types[number-1])
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(length))
+                        for target in (301, 302):
+                            for param in params:
+                                param.value = target
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                for number in range(1, 5):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == int(key == target),
+                                            f'Choice function {number} got {actual.value} for {key} and {target}')
+                            require(fetch(stmt) == 100, 'Extra choice function row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(types, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS choice function execution', route, '301 then 302')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
