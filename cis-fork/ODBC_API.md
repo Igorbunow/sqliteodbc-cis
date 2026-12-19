@@ -1633,3 +1633,20 @@ the bucket count keeps its non-null BIGINT metadata independently of the
 comparison marker. Direct aliases and aggregate FILTER clauses are supported.
 SUM, MIN, MAX and arithmetic on these results retain the fallback because
 their types can depend on data. Legacy and explicit bindings are unchanged.
+
+Windows x64 acceptance for alpha.312 (28a6f7a) passed on 2026-12-19.
+All 24 numeric aggregate and window cases passed directly and through the
+Windows Driver Manager in Auto and Legacy. Both rows matched expectations
+for fractional and equal thresholds. The installed DLL matched the manifest.
+DSN and ATTRIBUTES tests passed.
+
+### Numeric scalar function comparisons — alpha.313
+
+ParameterMetadata=Auto infers BIGINT for parameters compared with LENGTH,
+OCTET_LENGTH, INSTR, UNICODE, SIGN, RANDOM, CHANGES, TOTAL_CHANGES and
+LAST_INSERT_ROWID results. ROUND and JULIANDAY comparisons infer DOUBLE.
+In ROUND(123.456, ?) = ? the precision marker keeps its INTEGER metadata.
+The comparison marker has unknown nullability. Functions with varying
+result types such as ABS and UNIXEPOCH retain the fallback. Inference
+assumes the standard SQLite implementations of these names. Legacy mode
+and explicit bindings are unchanged.

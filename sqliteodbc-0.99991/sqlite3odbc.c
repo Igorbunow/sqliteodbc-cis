@@ -10508,14 +10508,27 @@ param_numeric_operand(ParamToken *t, int start, int n)
 {
     int aggregate = PW(start,"count") || PW(start,"avg") || PW(start,"total");
     int bucket = PW(start,"ntile");
-    int result, i;
+    int scalar = 0, result, i;
     if (PW(start,"avg") || PW(start,"total") || PW(start,"percent_rank") ||
         PW(start,"cume_dist")) result = PARAM_DOUBLE_RESULT;
     else if (bucket || PW(start,"count") || PW(start,"row_number") ||
              PW(start,"rank") || PW(start,"dense_rank")) result = PARAM_BIGINT_RESULT;
-    else return 0;
+    else {
+        scalar = 1;
+        if (PW(start,"round") || PW(start,"julianday")) result = PARAM_DOUBLE_RESULT;
+        else if (PW(start,"length") || PW(start,"octet_length") || PW(start,"instr") ||
+                 PW(start,"unicode") || PW(start,"sign") || PW(start,"random") ||
+                 PW(start,"changes") || PW(start,"total_changes") ||
+                 PW(start,"last_insert_rowid")) result = PARAM_BIGINT_RESULT;
+        else return 0;
+    }
     i = param_after_list(t, start+1, n);
-    if (!i || (!aggregate && !bucket && i != start+3)) return 0;
+    if (!i) return 0;
+    if (scalar) {
+        t[start].result_type = result;
+        return i;
+    }
+    if (!aggregate && !bucket && i != start+3) return 0;
     if (aggregate && i < n && PW(i,"filter") && PW(i+1,"(")) {
         i = param_after_list(t, i+1, n);
         if (!i) return 0;

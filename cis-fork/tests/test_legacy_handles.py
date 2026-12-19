@@ -4050,7 +4050,7 @@ def exercise(lib, driver, version, log):
                         query = ("SELECT unicode(substr('AЖ中Z',?,?)), length(substring(x'01020304',?,?)), "
                                  "round(123.456,?)=?,length(zeroblob(?)),length(randomblob(?)),unicode(char(?))")
                         ok(prepare, stmt, wide(query), -3)
-                        expected = (offset_type,) * 4 + (vi, fallback, offset_type, offset_type, vi)
+                        expected = (offset_type,) * 4 + (vi, double_type, offset_type, offset_type, vi)
                         values = [I() for _ in expected]
                         length = L(4)
                         for number, item in enumerate(expected, 1):
@@ -5187,6 +5187,67 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 6):
                             check(number, fallback if legacy else double_type if number < 5 else offset_type)
                         log('PASS numeric comparison execution', route, '301 302 fractional and equal thresholds')
+                        scalar_cases = [
+                            ('SELECT length(code)>? FROM copies', (offset_type,)),
+                            ('SELECT ?<=octet_length(code) FROM copies', (offset_type,)),
+                            ("SELECT instr(code,'b') BETWEEN ? AND ? FROM copies", (offset_type,) * 2),
+                            ('SELECT unicode(coalesce(code,?)) IN (?,?) FROM copies', (fallback, offset_type, offset_type)),
+                            ('SELECT length(?)=?', (fallback, offset_type)),
+                            ('SELECT length(code) AS n FROM copies WHERE n>?', (offset_type,)),
+                            ('SELECT round(total,?) n FROM copies ORDER BY n=?', (vi, double_type)),
+                            ('SELECT length(code) AS id FROM copies WHERE id=?', (integer,)),
+                            ('SELECT length(substr(code,?,?))>? FROM copies', (offset_type,) * 3),
+                            ('SELECT length(zeroblob(?))=?', (offset_type,) * 2),
+                            ('SELECT unicode(char(?))=?', (vi, offset_type)),
+                            ('SELECT instr(?,?)>?', (fallback, fallback, offset_type)),
+                            ('SELECT changes()=?', (offset_type,)),
+                            ('SELECT ?<total_changes()', (offset_type,)),
+                            ('SELECT last_insert_rowid()=?', (offset_type,)),
+                            ('SELECT random()>?', (offset_type,)),
+                            ('SELECT CASE sign(total) WHEN ? THEN ? END FROM copies', (offset_type, fallback)),
+                            ('SELECT iif(round(total)>?, ?, ?) FROM copies', (double_type, fallback, fallback)),
+                            ('SELECT length(code)+1=?,?=round(total)*2 FROM copies', (fallback, fallback)),
+                            ('SELECT abs(total)>?,typeof(id)<? FROM copies', (fallback, fallback)),
+                            ('SELECT CAST(length(code) AS INTEGER)=?,round(id)=CAST(? AS DECIMAL(10,2)) FROM copies',
+                             (vi, vp)),
+                            ("SELECT julianday('2000-01-01')>?", (double_type,)),
+                            ('SELECT julianday(?)=?', (fallback, double_type)),
+                            ('SELECT length(code)=? FROM copies UNION ALL SELECT round(qty)<? FROM prices',
+                             (offset_type, double_type)),
+                            ('SELECT unixepoch(?)=?,coalesce(length(?),0)=?', (fallback,) * 4),
+                            ("SELECT length('?)') /* ) */ = ?, instr('a,b',',')=?", (offset_type,) * 2),
+                            ('SELECT * FROM copies WHERE length(code)>? AND total>? LIMIT ?', (offset_type, price, page)),
+                            ('SELECT (length(code),round(total))=(?,?) FROM copies', (offset_type, double_type))]
+                        for idx, (query, types) in enumerate(scalar_cases):
+                            log('Scalar comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS scalar comparison metadata', route, 'Legacy' if legacy else 'Auto', len(scalar_cases))
+                        query = ("SELECT length('AЖ中')=?,octet_length('AЖ中')=?,instr('AЖ中','中')=?,"
+                                 "unicode('Ж')=?,round(12.75,0)=?,julianday('2000-01-01 12:00')=?")
+                        ok(prepare, stmt, wide(query), -3)
+                        expected = (offset_type,) * 4 + (double_type,) * 2
+                        values = [I() for _ in expected]
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(values[number-1]), 4, C.byref(length))
+                            check(number, vi)
+                        for delta in (0, 1):
+                            for value, arg in zip(values, (3, 6, 3, 1046, 13, 2451545)):
+                                value.value = arg + delta
+                            ok(fn('SQLExecute', P), stmt)
+                            ok(fetch, stmt)
+                            for number in range(1, 7):
+                                ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                require(length.value == 4 and actual.value == 1-delta,
+                                        f'Scalar comparison {number} got {actual.value} for delta {delta}')
+                            require(fetch(stmt) == 100, 'Extra scalar comparison row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number, item in enumerate(expected, 1):
+                            check(number, fallback if legacy else item)
+                        log('PASS scalar comparison execution', route, 'six matches then none')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),
