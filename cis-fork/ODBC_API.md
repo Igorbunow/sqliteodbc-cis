@@ -41,9 +41,8 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify cursor fallback and concurrent change coverage on Windows.
-2. Review IPD names and unsupported output directions. Preserve the
-   [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
+1. Verify alpha.338 positional IPD checks on Windows.
+2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
 
@@ -2198,5 +2197,26 @@ fallbacks with 01S02, restoration on close or SQLMoreResults, rejection
 of a partial-key delete, and six ascending or descending scans. A composite
 key test checks visibility before rollback, after rollback and after commit.
 Writes are interleaved between fetches, not scheduled concurrently on threads.
-All eight configurations passed locally with ASan and UBSan. Windows
-acceptance for this extension is pending.
+All eight configurations passed locally with ASan and UBSan.
+
+Windows x64 alpha.337 passed all eight cursor configurations on 2026-12-20
+with test revision 0ee837f. The DLL hash matched. The full inventory and
+ATTRIBUTES regression passed.
+
+## Positional IPD fields — alpha.338
+
+Writing SQL_PARAM_INPUT on alpha.337 could pin a previously inferred
+INTEGER across preparation of a new DECIMAL(12,3) expression. The default
+direction and SQL_UNNAMED now preserve inference, including when the
+application grows the IPD before preparation. SQL_DESC_DATA_PTR requests
+a consistency check without retaining the pointer or rebinding APD buffers.
+See [SQLSetDescField](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetdescfield-function).
+
+The driver uses positional inputs. ODBC [named parameters](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/binding-parameters-by-name-named-parameters)
+address stored procedure arguments. The IPD rejects SQL_DESC_NAME and
+output directions with HYC00, setting SQL_DESC_UNNAMED to SQL_NAMED with
+HY091 and unknown directions with HY024. The legacy SQLSetParam mapping
+through SQLBindParameter remains input-only.
+
+Local ASan/UBSan runs passed the updated ATTRIBUTES suite directly and
+through unixODBC, including the inventory and cursor regression.

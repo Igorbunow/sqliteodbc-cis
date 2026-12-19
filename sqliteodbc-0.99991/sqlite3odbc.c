@@ -13191,10 +13191,26 @@ desc_field(CISDESC *d, int n, int field, SQLPOINTER v, int cap,
             r.nullable = SQL_NULLABLE_UNKNOWN;
         }
         switch (field) {
+        case SQL_DESC_NAME:
+            /* ODBC named binding applies to procedure calls, not SQLite markers. */
+            return desc_error(d,"HYC00","named procedure parameters unsupported");
+        case SQL_DESC_UNNAMED:
+            if (num != SQL_UNNAMED)
+                return desc_error(d,"HY091","cannot assign a name via SQL_DESC_UNNAMED");
+            goto ipd_default;
+        case SQL_DESC_DATA_PTR:
+            /* An IPD pointer requests validation only. Never retain the APD address. */
+            if (ipd_validate(d, &r) != SQL_SUCCESS) return SQL_ERROR;
+            goto ipd_default;
         case SQL_DESC_PARAMETER_TYPE:
-            if (num != SQL_PARAM_INPUT)
+            if (num == SQL_PARAM_OUTPUT || num == SQL_PARAM_INPUT_OUTPUT ||
+                num == SQL_PARAM_OUTPUT_STREAM || num == SQL_PARAM_INPUT_OUTPUT_STREAM)
                 return desc_error(d,"HYC00","only input parameters supported");
-            break;
+            if (num != SQL_PARAM_INPUT)
+                return desc_error(d,"HY024","invalid parameter direction");
+ipd_default:
+            /* Grow sparse records without promoting an inferred type to an override. */
+            return n <= count ? SQL_SUCCESS : ipd_update(d, n, 0, NULL, NULL);
         case SQL_DESC_DATETIME_INTERVAL_PRECISION:
             if (!interval_type(r.type))
                 return desc_error(d,"HY021","interval type required");

@@ -328,6 +328,60 @@ def exercise(lib, driver, version, log, masks_only=False):
             ok(get, dst, 10013, C.byref(ipd), 0, None)
             ok(get, src, 10013, C.byref(other), 0, None)
             ok(get, src, 10012, C.byref(ird), 0, None)
+            if not driver:
+                # Grow an empty IPD before preparation without inventing a type.
+                ok(setfield, ipd, 2, 33, P(1), 0)
+                total = S()
+                ok(field, ipd, 0, 1001, C.byref(total), 0, None)
+                require(total.value == 2, 'Sparse IPD count')
+                ok(prepare, dst, wide('SELECT ?,CAST(? AS DECIMAL(12,3))'), -3)
+                second_type = S()
+                ok(describe, dst, 2, C.byref(second_type), None, None, None)
+                require(second_type.value == 3, 'Sparse IPD suppressed inference')
+                ok(free_st, dst, 3)
+            # Default direction and consistency checks do not supply a SQL type.
+            def param_type():
+                kind = S()
+                ok(describe, dst, 1, C.byref(kind), None, None, None)
+                return kind.value
+
+            ok(prepare, dst, wide('SELECT CAST(? AS INTEGER)'), -3)
+            first_type = param_type()
+            ok(setfield, ipd, 1, 33, P(1), 0)
+            ok(prepare, dst, wide('SELECT CAST(? AS DECIMAL(12,3))'), -3)
+            require(param_type() == 3 and first_type != 3, f'IPD direction froze type {param_type()}')
+            metadata(3, 12, 3)
+            ok(setfield, ipd, 1, 1012, P(1), 0)
+            probe = I(99)
+            ok(setfield, ipd, 1, 1010, C.byref(probe), 0)
+            ok(prepare, dst, wide('SELECT CAST(? AS INTEGER)'), -3)
+            require(param_type() == first_type, 'IPD check froze inferred type')
+            if not driver:
+                for key, argument, state in ((1012, None, 'HY091'), (1011, wide('p'), 'HYC00'),
+                                             (33, P(2), 'HYC00'), (33, P(4), 'HYC00'),
+                                             (33, P(8), 'HYC00'), (33, P(16), 'HYC00'),
+                                             (33, P(99), 'HY024')):
+                    require(setfield(ipd, 1, key, argument, -3 if key == 1011 else 0) == -1,
+                            f'Unexpected IPD write {key}')
+                    diagnostic(4, ipd, state)
+                for key, expected in ((33, 1), (1012, 1)):
+                    flag = S(-1)
+                    ok(field, ipd, 1, key, C.byref(flag), 0, None)
+                    require(flag.value == expected, f'IPD field changed {key}')
+                name, used = C.create_string_buffer(32), I(-1)
+                ok(field, ipd, 1, 1011, name, 32, C.byref(used))
+                require(used.value == 0 and name.raw[:2] == bytes(2), 'Unexpected IPD name')
+            bound = I(73)
+            ok(bind, dst, 1, 1, 4, 4, 10, 0, C.byref(bound), 4, None)
+            ok(setfield, ipd, 1, 1010, C.byref(probe), 0)
+            ok(fn('SQLExecute', P), dst)
+            ok(fetch, dst)
+            out, width = I(), L()
+            ok(data, dst, 1, 4, C.byref(out), 4, C.byref(width))
+            require(out.value == 73 and probe.value == 99, 'IPD pointer replaced APD')
+            ok(free_st, dst, 0)
+            ok(free_st, dst, 3)
+            log('PASS positional IPD', route, 'reprepare unnamed pointer isolation')
             ok(prepare, src, wide('SELECT CAST(1 AS INTEGER)'), -3)
             ok(prepare, dst, wide('SELECT ?'), -3)
             ok(bind, dst, 1, 1, 1, 12, 32, 0, raw, len(raw), C.byref(length))
