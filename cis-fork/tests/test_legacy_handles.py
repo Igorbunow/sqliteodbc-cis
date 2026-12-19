@@ -6187,6 +6187,75 @@ def exercise(lib, driver, version, log):
                         for number in range(1, 4):
                             check(number, fallback if legacy else vi)
                         log('PASS conditional result execution', route, '300 then 303 with NULL')
+                        reverse_comparisons = [
+                            ('SELECT ? IN (id,id) FROM copies', (vi,)),
+                            ('SELECT ? NOT IN (NULL,total,CAST(0 AS DECIMAL(10,2))) FROM copies', (vp,)),
+                            ('SELECT ((?)) IN (code COLLATE NOCASE) FROM copies', (vl,)),
+                            ('SELECT ? IN (length(code),count(*)) FROM copies', (offset_type,)),
+                            ('SELECT ? IN (id,coalesce(id,NULL)) FROM copies', (vi,)),
+                            ('SELECT ? IN (c.id,p.qty) FROM copies c JOIN prices p ON p.qty=c.id', (vi,)),
+                            ('SELECT id FROM copies WHERE ? IN (id,id) AND code=?', (vi, label)),
+                            ('SELECT ? BETWEEN id AND id FROM copies', (vi,)),
+                            ('SELECT ? NOT BETWEEN total AND CAST(0 AS DECIMAL(10,2)) FROM copies', (vp,)),
+                            ('SELECT code FROM copies WHERE ? BETWEEN code AND code AND id=?', (vl, integer)),
+                            ('SELECT ? BETWEEN min(id,id) AND max(id,id) FROM copies', (vi,)),
+                            ('SELECT ? BETWEEN CASE WHEN code=? AND id>? THEN id END AND id FROM copies', (vi, label, integer)),
+                            ('SELECT CASE ? WHEN id THEN code END FROM copies', (vi,)),
+                            ('SELECT CASE (?) WHEN total THEN ? WHEN total THEN code END FROM copies', (vp, vl)),
+                            ('SELECT CASE ? WHEN NULL THEN 0 WHEN code THEN 1 END FROM copies', (vl,)),
+                            ('SELECT CASE ? WHEN CASE WHEN code=? THEN id END THEN total ELSE ? END FROM copies',
+                             (vi, label, vp)),
+                            ('SELECT CASE ? WHEN id THEN CASE ? WHEN code THEN 1 END ELSE 0 END FROM copies', (vi, vl)),
+                            ('WITH x AS (SELECT qty FROM prices) SELECT ? IN (qty,qty) FROM x', (vi,)),
+                            ('SELECT ? IN (qty,qty) FROM prices UNION ALL SELECT ? BETWEEN code AND code FROM copies',
+                             (vi, vl)),
+                            ('SELECT ? IN (id,total),? BETWEEN code AND id FROM copies', (fallback, fallback)),
+                            ('SELECT ? IN (id,id+1),? BETWEEN total AND total+1 FROM copies', (fallback, fallback)),
+                            ('SELECT ? IN (NULL,NULL),? IN (id,?) FROM copies', (fallback,) * 3),
+                            ('SELECT ? BETWEEN ? AND id FROM copies', (fallback, fallback)),
+                            ('SELECT ? IN (total,CAST(0 AS DECIMAL(11,2))) FROM copies', (fallback,)),
+                            ('SELECT CASE ? WHEN id THEN 1 WHEN code THEN 2 END FROM copies', (fallback,)),
+                            ('SELECT CASE ? WHEN ? THEN id ELSE ? END FROM copies', (fallback, fallback, vi)),
+                            ('SELECT CASE ? WHEN id+1 THEN 1 END,CASE ? WHEN NULL THEN id END FROM copies',
+                             (fallback, fallback)),
+                            ('UPDATE copies SET total=? WHERE ? IN (id,id) RETURNING CASE ? WHEN code THEN id END',
+                             (price, vi, vl))]
+                        for idx, (query, types) in enumerate(reverse_comparisons):
+                            log('Reverse comparison case', route, legacy, idx)
+                            ok(prepare, stmt, wide(query), -3)
+                            ok(peer_count, stmt, C.byref(reported_count))
+                            require(reported_count.value == len(types), f"Reverse case {idx} parameter count")
+                            for number, item in enumerate(types, 1):
+                                check(number, fallback if legacy else item)
+                        log('PASS reverse comparison metadata', route, 'Legacy' if legacy else 'Auto', len(reverse_comparisons))
+                        query = ('SELECT ? IN (id,CAST(300 AS INTEGER)),? BETWEEN id AND CAST(303 AS INTEGER),'
+                                 'CASE ? WHEN CAST(303 AS INTEGER) THEN id ELSE 0 END '
+                                 'FROM copies WHERE id IN (301,302) ORDER BY id')
+                        ok(prepare, stmt, wide(query), -3)
+                        params = [I() for _ in range(3)]
+                        sizes = [L(4) for _ in params]
+                        for number, param in enumerate(params, 1):
+                            check(number, fallback if legacy else vi)
+                            ok(bind, stmt, number, 1, 4, 4, 10, 0, C.byref(param), 4, C.byref(sizes[number-1]))
+                            check(number, vi)
+                        for target in (300, 303):
+                            for param in params:
+                                param.value = target
+                            sizes[2].value = -1 if target == 300 else 4
+                            ok(fn('SQLExecute', P), stmt)
+                            for key in (301, 302):
+                                ok(fetch, stmt)
+                                expected = (1, 0, 0) if target == 300 else (0, 1, key)
+                                for number, want in enumerate(expected, 1):
+                                    ok(data, stmt, number, 4, C.byref(actual), 4, C.byref(length))
+                                    require(length.value == 4 and actual.value == want,
+                                            f'Reverse comparison {number} got {actual.value} expected {want}')
+                            require(fetch(stmt) == 100, 'Extra reverse comparison row')
+                            ok(free_st, stmt, 0)
+                        ok(free_st, stmt, 3)
+                        for number in range(1, 4):
+                            check(number, fallback if legacy else vi)
+                        log('PASS reverse comparison execution', route, '300 then 303 with NULL')
                         if 'MultiStatements=1;' in settings:
                             batch_casts = [
                                 ('SELECT CAST(? AS INTEGER); SELECT CAST(? AS DECIMAL(10,2))', (vi, vp)),

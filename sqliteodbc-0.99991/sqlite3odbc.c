@@ -10647,32 +10647,42 @@ param_predicate(ParamToken *t, int i, int n)
     i = param_operand(t, i, n, 1, &lhs);
     if (!i) return;
     reverse = PW(lhs,"?");
-    if (!reverse) {
-        if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") ||
-                            PW(i+1,"like") || PW(i+1,"glob"))) ++i;
-        if (PW(i,"in") && PW(i+1,"(")) {
-            first = j = i+2;
-            for (;;) {
-                j = param_operand(t, j, n, 0, &rhs);
-                if (!j || !PW(rhs,"?")) return;
-                if (PW(j,")")) {
-                    if (!param_boundary(t, j+1, n)) return;
-                    /* Assign only after the entire list has matched. */
-                    for (; first < j; ++first)
-                        if (PW(first,"?")) t[first].column = lhs;
-                    return;
-                }
-                if (!PW(j,",")) return;
-                ++j;
+    if (PW(i,"not") && (PW(i+1,"in") || PW(i+1,"between") ||
+                        (!reverse && (PW(i+1,"like") || PW(i+1,"glob"))))) ++i;
+    if (PW(i,"between")) {
+        j = param_operand(t, i+1, n, 0, &first);
+        if (!j || !PW(j,"and")) return;
+        j = param_operand(t, j+1, n, 0, &rhs);
+        if (!j || !param_boundary(t, j, n)) return;
+        if (reverse) {
+            t[lhs].column = i;
+            t[i].result_type = PARAM_CHOICE_RESULT;
+        } else if (PW(first,"?") && PW(rhs,"?"))
+            t[first].column = t[rhs].column = lhs;
+        return;
+    }
+    if (PW(i,"in") && PW(i+1,"(")) {
+        if (reverse) {
+            j = param_after_list(t, i+1, n);
+            if (j && param_boundary(t, j, n)) {
+                t[lhs].column = i;
+                t[i].result_type = PARAM_CHOICE_RESULT;
             }
-        }
-        if (PW(i,"between")) {
-            j = param_operand(t, i+1, n, 0, &first);
-            if (!j || !PW(first,"?") || !PW(j,"and")) return;
-            j = param_operand(t, j+1, n, 0, &rhs);
-            if (j && PW(rhs,"?") && param_boundary(t, j, n))
-                t[first].column = t[rhs].column = lhs;
             return;
+        }
+        first = j = i+2;
+        for (;;) {
+            j = param_operand(t, j, n, 0, &rhs);
+            if (!j || !PW(rhs,"?")) return;
+            if (PW(j,")")) {
+                if (!param_boundary(t, j+1, n)) return;
+                /* Assign only after the entire list has matched. */
+                for (; first < j; ++first)
+                    if (PW(first,"?")) t[first].column = lhs;
+                return;
+            }
+            if (!PW(j,",")) return;
+            ++j;
         }
     }
     like = !reverse && PW(i,"like");
@@ -10731,15 +10741,21 @@ param_case_pairs(ParamToken *t, int n)
         for (i = 0; i < n; ++i) t[i].case_end = 0;
 }
 
-/* CASE column WHEN marker compares each label with the same column.
+/* Resolve CASE marker WHEN value from all labels together. In the
+ * opposite direction each label inherits the selector independently.
  * Nested expressions are visited independently by the statement scan. */
 static void
 param_case_labels(ParamToken *t, int i, int n)
 {
-    int column, marker, end, close = t[i-1].case_end;
+    int column, marker, end, pos = i-1, close = t[pos].case_end;
     if (PW(i,"when")) return;
     i = param_operand(t, i, n, 0, &column);
-    if (!i || PW(column,"?") || !PW(i,"when")) return;
+    if (!i || !PW(i,"when")) return;
+    if (PW(column,"?")) {
+        t[column].column = pos;
+        t[pos].result_type = PARAM_CHOICE_RESULT;
+        return;
+    }
     for (; i < n && !PW(i,"else"); ++i) {
         if (close ? i == close : PW(i,"end")) break;
         if (PW(i,"case")) {
@@ -11312,29 +11328,57 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
     pending[pending_count++] = pos;
     while (pending_count) {
         int is_case, conditional, end, i, first, depth = 0, arg = 0;
+        int split = 0, labels = 0, operand;
         pos = pending[--pending_count];
         is_case = PW(pos,"case");
-        end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
-        if (end <= pos+2 || end >= n) return;
+        if (PW(pos,"between")) {
+            /* The first operand can contain its own AND, for example
+             * in a CASE condition. Split only after the whole operand. */
+            first = pos+1;
+            split = param_operand(t, first, n, 0, &operand);
+            if (!split || !PW(split,"and")) return;
+            end = param_operand(t, split+1, n, 0, &operand);
+            if (!end) return;
+        } else {
+            end = is_case ? t[pos].case_end : param_after_list(t, pos+1, n) - 1;
+            if (end <= pos+2 || end >= n) return;
+            first = is_case ? 0 : pos+2;
+            if (is_case && pos == root && !PW(pos+1,"when") &&
+                param_operand(t, pos+1, end, 0, &operand) && operand == marker)
+                labels = 1;
+        }
         conditional = PW(pos,"if") || PW(pos,"iif");
-        first = is_case ? 0 : pos+2;
         for (i = is_case ? pos+1 : first; i <= end; ++i) {
             int a, b, result, child;
             CISREC candidate = {0};
             if (is_case) {
-                /* Only THEN and ELSE introduce values. Skip nested CASE
-                 * boundaries but keep the full expression for validation. */
+                /* CASE selectors compare WHEN labels. Result markers and
+                 * enclosing comparisons use THEN and ELSE values. */
                 if (PW(i,"case")) {
                     if (t[i].case_end <= i || t[i].case_end >= end) return;
                     i = t[i].case_end;
                     continue;
                 }
-                if (PW(i,"then")) { first = i+1; continue; }
-                if (i < end && !PW(i,"when") && !PW(i,"else")) continue;
+                if (labels) {
+                    if (PW(i,"when")) { first = i+1; continue; }
+                    if (!PW(i,"then")) continue;
+                    a = first;
+                    b = i;
+                    first = 0;
+                    if (!a) return;
+                } else {
+                    if (PW(i,"then")) { first = i+1; continue; }
+                    if (i < end && !PW(i,"when") && !PW(i,"else")) continue;
+                    a = first;
+                    b = i;
+                    first = PW(i,"else") ? i+1 : 0;
+                    if (!a) continue;
+                }
+            } else if (split) {
+                if (i != split && i != end) continue;
                 a = first;
                 b = i;
-                first = PW(i,"else") ? i+1 : 0;
-                if (!a) continue;
+                first = split+1;
             } else {
                 if (i < end) {
                     if (PW(i,"(")) ++depth;

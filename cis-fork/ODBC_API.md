@@ -1892,3 +1892,20 @@ and simple CASE labels are independent of the result. Literal NULL is
 neutral. Missing, unsupported or incompatible result types retain the
 fallback. Nested choices containing untyped markers cannot provide hints
 to outer expressions. Explicit bindings and Legacy mode are unchanged.
+
+Windows x64 acceptance for alpha.327 (16e7dc6) passed on 2026-12-19.
+All 28 conditional result cases passed directly and through the Windows
+Driver Manager in Auto and Legacy. Both executions matched expectations
+for 300 and 303 with NULL. The installed DLL matched the manifest. DSN and
+ATTRIBUTES tests passed.
+
+### Reverse comparison metadata — alpha.328
+
+With ParameterMetadata=Auto, SQLDescribeParam can infer the type of
+a bare marker on the left of IN, NOT IN, BETWEEN or NOT BETWEEN, or
+as the selector in CASE ? WHEN value. The list members, bounds or
+WHEN labels must supply a common type. Literal NULL is neutral and
+nullability is unknown. For example, CASE ? WHEN id THEN code END
+uses id for the selector, independently of the result type of code.
+Mixed declarations, unsupported operands and unresolved markers keep
+the fallback. Legacy mode and explicit bindings remain unchanged.
