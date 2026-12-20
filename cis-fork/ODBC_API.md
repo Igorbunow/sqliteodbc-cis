@@ -2481,9 +2481,14 @@ completed cancellation of an implicit commit and a successful retry.
 
 ## Manager behavior after a refused reset
 
-Run [Run-Pooling.ps1](tests/Run-Pooling.ps1) with `-Refusals` and
-`-Package attr-778a9f1` to test the installed alpha.344 without reinstalling
-or repeating ATTRIBUTES. Each case uses two clients in its own process.
+The standalone [Run-Pooling.ps1](tests/Run-Pooling.ps1) handoff includes
+`pool-package.txt` with one line naming the installed package, currently
+`attr-778a9f1`. Run it without arguments. It checks the package manifest,
+selects all 36 pool cases and skips the completed ATTRIBUTES and 3.8 suites.
+Both the probe and the temporary registration helper verify the installed
+DLL against that same manifest. An explicit `-Package` must match the file.
+Full driver packages without the file retain their normal regression run.
+Each case uses two clients in its own process.
 The application never sets SQL_ATTR_RESET_CONNECTION. The trace records
 the manager's requests between the clients' SQL markers.
 

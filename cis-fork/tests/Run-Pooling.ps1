@@ -11,9 +11,6 @@ $Probe = Join-Path $PSScriptRoot 'test_manager_pool.py'
 $Regression = Join-Path $PSScriptRoot 'test_legacy_handles.py'
 $Compatibility = Join-Path $PSScriptRoot 'test_odbc38_compat.py'
 $Helper = Join-Path $PSScriptRoot 'Pool-Registration.ps1'
-$ProbeArgs = @()
-if ($Refusals) { $ProbeArgs += '--refusals' }
-if ($Package) { $ProbeArgs += @('--package', $Package) }
 
 function Invoke-TemporaryPoolProbe {
     $Token = [guid]::NewGuid().ToString('N')
@@ -58,7 +55,28 @@ function Invoke-TemporaryPoolProbe {
 Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
 try {
     if (![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell.' }
+    # A standalone pool probe can target an already accepted DLL. Its test
+    # revision is not the package revision used by the full regression.
+    $Pin = Join-Path $PSScriptRoot 'pool-package.txt'
+    if (Test-Path -LiteralPath $Pin -PathType Leaf) {
+        $Target = ([IO.File]::ReadAllText($Pin)).Trim()
+        if ($Target -cnotmatch '\Aattr-[a-f0-9]{7,40}\z') { throw 'Invalid pool-package.txt.' }
+        if ($Package -and $Package -cne $Target) { throw 'Package differs from pool-package.txt.' }
+        $Package = $Target
+    }
+    if ($Package) {
+        $Base = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        $Manifest = Join-Path $Base "packs\$Package\SHA256SUMS"
+        if (!(Test-Path -LiteralPath $Manifest -PathType Leaf)) { throw "Missing manifest $Manifest" }
+        $Refusals = $true
+        Write-Host "Pool test package $Package"
+    } elseif ((Split-Path $PSScriptRoot -Leaf) -like 'pool-*') {
+        throw 'Missing pool-package.txt. Restore the test package or specify -Package.'
+    }
+    $ProbeArgs = @()
     if ($Refusals) {
+        $ProbeArgs += '--refusals'
+        if ($Package) { $ProbeArgs += @('--package', $Package) }
         Write-Host 'Checking 36 pool cases with files, memory and AttachAs.'
     } else {
         Write-Host 'Running ATTRIBUTES. Wait for completion.'
