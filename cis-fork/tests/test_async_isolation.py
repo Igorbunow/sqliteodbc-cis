@@ -8,11 +8,14 @@ WAL. This statement-only mode also works with a standard Linux driver.
 With --writer-exit, a disposable external SQLite process commits once
 and exits during its next transaction while an ODBC write is pending.
 Only that child skips normal shutdown.
+With --odbc-writer-exit, the exiting process also uses ODBC. It commits
+through SQLEndTran or by restoring autocommit before the final transaction.
 """
 import argparse
 from contextlib import ExitStack, closing, contextmanager
 import ctypes as C
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 import multiprocessing as mp
 import os
@@ -35,56 +38,73 @@ ROOT = Path(__file__).resolve().parent
 WIN = sys.platform == 'win32'
 NAMES = ('left.db', 'right.db')
 QUERY_TIMEOUT = 0
+AUTOCOMMIT = 102
+COMMIT = 0
 SHARED_PHASES = ('cancel-DELETE', 'timeout-DELETE', 'cancel-WAL', 'timeout-WAL')
 EXIT_PHASES = tuple(phase + suffix for phase in SHARED_PHASES for suffix in ('-cache', '-spill'))
+ODBC_EXIT_PHASES = tuple(f'{method}-{phase}' for method in ('endtran', 'autocommit')
+                         for phase in EXIT_PHASES)
 WRITER_EXIT = 73
 SAVED = b'A\0B\xff'
+
+
+def write_transactions(journal, spill, channel, sql, begin, commit):
+    """Commit the first change, then exit with dirty pages and an active write lock."""
+    path = Path('shared.db').resolve()
+    sidecar = Path(str(path) + ('-wal' if journal == 'WAL' else '-journal'))
+    sql(f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+    sql('SELECT n FROM sample', 10)
+    sql('PRAGMA synchronous=FULL')
+    sql('PRAGMA synchronous', 2)
+    sql('PRAGMA cache_size=8')
+    sql('PRAGMA cache_spill=' + ('ON' if spill else 'OFF'))
+    begin()
+    sql('UPDATE sample SET n=n+1000')
+    sql('CREATE TABLE saved(id INTEGER PRIMARY KEY, payload BLOB)')
+    sql('CREATE INDEX saved_size ON saved(length(payload))')
+    sql(f"INSERT INTO saved VALUES(1, X'{SAVED.hex()}')")
+    commit()
+    baseline = sidecar.stat().st_size if sidecar.exists() else 0
+    # Uncommitted overflow pages go to the database under DELETE and
+    # to the log under WAL. Verify actual writes in each configuration.
+    destination = sidecar if journal == 'WAL' else path
+    before = destination.stat().st_size
+    begin()
+    sql('UPDATE sample SET n=n+10000')
+    sql('DROP INDEX saved_size')
+    sql('UPDATE saved SET payload=zeroblob(524288)')
+    sql('CREATE TABLE draft(id INTEGER)')
+    sql('SELECT n FROM sample', 11010)
+    size = sidecar.stat().st_size
+    growth = destination.stat().st_size - before
+    require(size > 0, 'Missing recovery journal')
+    require((growth > 0 if spill else growth == 0), f'Unexpected growth {growth}, spill={spill}')
+    channel.send((baseline, size, growth))
+    require(channel.poll(15) and channel.recv() == 'exit', 'Missing release command')
+    os._exit(WRITER_EXIT)
 
 
 def hold_lock(journal, spill, channel):
     """Simulate another application using its own SQLite runtime."""
     path = Path('shared.db').resolve()
-    sidecar = Path(str(path) + ('-wal' if journal == 'WAL' else '-journal'))
     with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True,
                                  isolation_level=None)) as db:
-        require(db.execute('PRAGMA journal_mode').fetchone() == (journal.lower(),), journal)
-        require(db.execute('SELECT n FROM sample').fetchall() == [(10,)], 'Initial value')
-        db.execute('PRAGMA synchronous=FULL')
-        db.execute('PRAGMA cache_size=8')
-        db.execute('PRAGMA cache_spill=' + ('ON' if spill else 'OFF'))
-        db.execute('BEGIN IMMEDIATE')
-        db.execute('UPDATE sample SET n=n+1000')
-        db.execute('CREATE TABLE saved(id INTEGER PRIMARY KEY, payload BLOB)')
-        db.execute('CREATE INDEX saved_size ON saved(length(payload))')
-        db.execute('INSERT INTO saved VALUES(1, ?)', (SAVED,))
-        db.execute('COMMIT')
-        baseline = sidecar.stat().st_size if sidecar.exists() else 0
-        # Uncommitted overflow pages go to the database under DELETE and
-        # to the log under WAL. Verify actual writes in each configuration.
-        destination = sidecar if journal == 'WAL' else path
-        before = destination.stat().st_size
-        db.execute('BEGIN IMMEDIATE')
-        db.execute('UPDATE sample SET n=n+10000')
-        db.execute('DROP INDEX saved_size')
-        db.execute('UPDATE saved SET payload=zeroblob(524288)')
-        db.execute('CREATE TABLE draft(id INTEGER)')
-        require(db.execute('SELECT n FROM sample').fetchone() == (11010,), 'Pending value')
-        size = sidecar.stat().st_size
-        growth = destination.stat().st_size - before
-        require(size > 0, 'Missing recovery journal')
-        require((growth > 0 if spill else growth == 0), f'Unexpected growth {growth}, spill={spill}')
-        channel.send((baseline, size, growth))
-        require(channel.poll(15) and channel.recv() == 'exit', 'Missing release command')
-        os._exit(WRITER_EXIT)
+        def sql(query, expected=None):
+            rows = db.execute(query)
+            if expected is not None:
+                require(rows.fetchall() == [(expected,)], f'Unexpected result for {query}')
+
+        write_transactions(journal, spill, channel, sql,
+                           partial(sql, 'BEGIN IMMEDIATE'), partial(sql, 'COMMIT'))
 
 
 @contextmanager
-def external_writer(journal, spill):
+def external_writer(target, spill):
     # Spawn even on Linux to avoid inheriting any ODBC handles or SQLite locks.
     ctx = mp.get_context('spawn')
     parent, child = ctx.Pipe()
     with parent, child:
-        process = ctx.Process(target=hold_lock, args=(journal, spill, child))
+        process = ctx.Process(target=target, kwargs={'channel': child})
         process.start()
         child.close()
         try:
@@ -106,15 +126,19 @@ def external_writer(journal, spill):
             process.close()
 
 
-def exercise(lib, route, phase, unix_driver, resources):
+def exercise(lib, route, phase, source, resources, channel):
     direct = route == 'directW'
     legacy = route.startswith('legacy')
     events = route.startswith('event')
     ansi = route.endswith('A')
     version = ODBC3 if legacy else ODBC380
     prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
-    if unix_driver:
-        prefix = 'DRIVER=' + unix_driver + ';'
+    if not WIN and not direct:
+        prefix = 'DRIVER=' + source + ';'
+    method, writer = None, None
+    if phase in ODBC_EXIT_PHASES:
+        writer = partial(run_case, route, phase, source)
+        method, phase = phase.split('-', 1)
     recovery = phase in EXIT_PHASES
     spill = phase.endswith('-spill')
     if recovery:
@@ -187,6 +211,33 @@ def exercise(lib, route, phase, unix_driver, resources):
 
     env = new(ENV, None)
     check(set_env(env, ODBC_VERSION, P(version), 0), ENV, env, 'application version')
+    if channel is not None:
+        # Only the spawned lock holder follows this path. Start a new manual
+        # transaction after an implicit commit, stay in manual mode after SQLEndTran.
+        db = new(DBC, env)
+        check(connect(*opening(db, 0)), DBC, db, 'open ODBC writer')
+        get_db = fn('SQLGetConnectAttrW', P, I, P, I, P)
+
+        def verify_mode(enabled):
+            value, size = C.c_uint32(99), I()
+            rc = get_db(db, AUTOCOMMIT, C.byref(value), C.sizeof(value), C.byref(size))
+            check(rc, DBC, db, 'read autocommit')
+            require(value.value == int(enabled), 'Unexpected autocommit mode')
+
+        def begin():
+            check(set_db(db, AUTOCOMMIT, None, 0), DBC, db, 'manual commit')
+            verify_mode(False)
+
+        def commit():
+            if method == 'endtran':
+                check(end(DBC, db, COMMIT), DBC, db, 'commit first transaction')
+            else:
+                check(set_db(db, AUTOCOMMIT, P(1), 0), DBC, db, 'restore autocommit')
+            verify_mode(method == 'autocommit')
+            print('ODBC writer committed', method, route, flush=True)
+
+        write_transactions(journal, spill, channel, partial(sql, db), begin, commit)
+        raise AssertionError('Unexpected return from ODBC writer')
     gates = [new(DBC, env) for _ in NAMES]
     clients = [new(DBC, env) for _ in NAMES]
     for i, gate in enumerate(gates):
@@ -228,13 +279,15 @@ def exercise(lib, route, phase, unix_driver, resources):
             check(change(h, event_key, signals[i][0], -4), kind, h, 'attach event')
 
     if recovery:
-        release_writer = resources.enter_context(external_writer(journal, spill))
+        if writer is None:
+            writer = partial(hold_lock, journal, spill)
+        release_writer = resources.enter_context(external_writer(writer, spill))
     elif shared:
         sql(gates[0], 'BEGIN IMMEDIATE')
     else:
         for i, gate in enumerate(gates):
             if phase == 'commit':
-                check(set_db(clients[i], 102, None, 0), DBC, clients[i], 'manual commit')
+                check(set_db(clients[i], AUTOCOMMIT, None, 0), DBC, clients[i], 'manual commit')
                 sql(clients[i], 'UPDATE sample SET n=n+100')
                 sql(gate, 'BEGIN')
                 sql(gate, 'SELECT n FROM sample', 10 + i)
@@ -383,8 +436,11 @@ def exercise(lib, route, phase, unix_driver, resources):
     check(free(ENV, env), ENV, env, 'free environment')
 
 
-def run_case(route, phase, source):
-    require(not any(Path.cwd().iterdir()), 'Worker needs an empty private directory')
+def run_case(route, phase, source, *, channel=None):
+    if channel is None:
+        require(not any(Path.cwd().iterdir()), 'Worker needs an empty private directory')
+    else:
+        require(phase in ODBC_EXIT_PHASES and Path('shared.db').is_file(), 'Missing writer fixture')
     if WIN:
         import winreg
         require(C.sizeof(P) == 8, 'Use x64 Python')
@@ -400,9 +456,8 @@ def run_case(route, phase, source):
         lib = C.WinDLL(str(dll) if route == 'directW' else 'odbc32.dll')
     else:
         lib = C.CDLL(source if route == 'directW' else 'libodbc.so.2')
-    unix_driver = source if not WIN and route != 'directW' else None
     with ExitStack() as resources:
-        exercise(lib, route, phase, unix_driver, resources)
+        exercise(lib, route, phase, source, resources, channel)
 
 
 def check_shared_file(directory, recovery):
@@ -438,8 +493,10 @@ def main():
         group = parser.add_mutually_exclusive_group()
         group.add_argument('--shared-writers', action='store_true')
         group.add_argument('--writer-exit', action='store_true')
+        group.add_argument('--odbc-writer-exit', action='store_true')
         args = parser.parse_args()
-        shared = args.shared_writers or args.writer_exit
+        recovery = args.writer_exit or args.odbc_writer_exit
+        shared = args.shared_writers or recovery
         source = args.package if WIN else str(Path(args.library).resolve())
         routes, unavailable = ['directW'], []
         if WIN:
@@ -456,18 +513,21 @@ def main():
                 unavailable.append('SQLCancelHandle')
         elif shared:
             routes.append('legacyW')
-        if args.writer_exit:
+        phases = None
+        suite = 'ASYNC ISOLATION'
+        if args.odbc_writer_exit:
+            phases, suite = ODBC_EXIT_PHASES, 'ODBC WRITER EXIT'
+            report('ODBC writer exit, explicit and implicit commits, DELETE and WAL')
+        elif args.writer_exit:
+            phases, suite = EXIT_PHASES, 'WRITER EXIT'
             report('External writer exit, SQLite', sqlite3.sqlite_version, 'DELETE and WAL')
         elif shared:
+            phases, suite = SHARED_PHASES, 'SHARED WRITERS'
             report('Shared writers, DELETE and WAL, cancellation and timeout')
         passed, failed = 0, []
         for route in routes:
-            phases = ('statement',) if route.startswith('legacy') else ('open', 'statement', 'commit')
-            if args.writer_exit:
-                phases = EXIT_PHASES
-            elif shared:
-                phases = SHARED_PHASES
-            for phase in phases:
+            default = ('statement',) if route.startswith('legacy') else ('open', 'statement', 'commit')
+            for phase in phases or default:
                 print('Probe', route, phase, file=log, flush=True)
                 try:
                     # The process boundary also isolates uncollected operations on failure.
@@ -478,8 +538,8 @@ def main():
                                               stderr=subprocess.STDOUT, timeout=25)
                         require(proc.returncode == 0, f'Worker exit {proc.returncode}')
                         if shared:
-                            value = check_shared_file(directory, args.writer_exit)
-                            if args.writer_exit:
+                            value = check_shared_file(directory, recovery)
+                            if recovery:
                                 print('Verified committed BLOB and index, no draft table', file=log)
                             print('Verified independent value', value, 'and integrity', file=log)
                 except Exception:
@@ -491,9 +551,6 @@ def main():
                     report('PASS', route, phase)
         if unavailable:
             report('Unavailable manager APIs', unavailable)
-        suite = 'SHARED WRITERS' if args.shared_writers else 'ASYNC ISOLATION'
-        if args.writer_exit:
-            suite = 'WRITER EXIT'
         if failed:
             report('FAIL', suite, failed)
             return 1

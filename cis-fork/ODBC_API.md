@@ -126,9 +126,39 @@ This simulates process exit only. Power loss and network filesystems
 are outside the test.
 
 Linux passed all 16 cases with SQLite 3.55.0 in the driver and 3.46.1
-in the external process, directly and through unixODBC. The Windows
-check on the same installed alpha.356 is pending (56 cases with
-polling and events).
+in the external process, directly and through unixODBC.
+
+Windows x64 build 22622 passed all 56 cases with package `cis-734905e`
+and scripts at `c343c63` (run `20261220T171403.188539Z`). The external
+process used SQLite 3.50.4. The direct driver and six routes through
+manager 03.81.22621.0000 each passed eight cases. The failing statement
+reported HY008 in 28 cases and HYT00 in 28 (1.001–1.018 s).
+All 56 pending peers completed after process exit. Each retry produced
+1111. All independent checks confirmed the committed BLOB and index,
+absence of the draft table and database integrity. With spilling enabled,
+the database grew by 507904 bytes under DELETE and the log by 519120
+bytes under WAL. Neither grew with spilling disabled.
+
+### ODBC writer exit
+
+Run `test_async_isolation.py --odbc-writer-exit --package cis-734905e`
+on Windows. On Linux replace the package argument with
+`--library /path/to/driver.so`. The lock holder now opens its own
+ODBC environment and connection in a separate process. It uses the
+same driver route and application version as the waiting clients.
+Only the waiting statements use asynchronous execution.
+
+The lock holder disables autocommit and commits the first transaction
+with either `SQLEndTran(SQL_COMMIT)` or `SQL_ATTR_AUTOCOMMIT=ON`. The
+test reads the mode back, selects manual control for the second
+transaction and exits the child without calling SQLDisconnect. Each
+method runs the [same recovery checks](#external-writer-exit), including
+the independent read after all ODBC processes have exited.
+
+Linux passed 32 cases with the Unicode driver and bundled SQLite 3.55.0
+directly and through unixODBC. The Windows run on the installed
+alpha.356 is pending. Seven routes with both commit methods, two journal
+modes, two cache settings and cancellation or timeout give 112 cases.
 
 ## Remaining work
 
