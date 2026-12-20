@@ -164,6 +164,121 @@ def exercise(lib, driver, version, log, masks_only=False):
         require(not errors, str(errors))
         log('PASS cursor masks', route, step, 'four cursors, position refresh update delete, four bulk operations')
 
+    def positioned_keys(db, step):
+        change = fn('SQLSetStmtAttrW', P, I, P, I)
+        get = fn('SQLGetStmtAttrW', P, I, P, I, P)
+        position = fn('SQLSetPos', P, C.c_size_t, U, U)
+        scroll = fn('SQLFetchScroll', P, S, L)
+        bind = fn('SQLBindCol', P, U, S, P, L, P)
+        count = fn('SQLRowCount', P, P)
+        for kind in (3, 1):  # Static and keyset
+            for coll, neighbor in (('NOCASE', 'a'), ('RTRIM', 'A ')):
+                for composite in (False, True):
+                    detail = f'{route} StepAPI={step} cursor={kind} {coll} composite={composite}'
+                    key = 'code COLLATE BINARY'
+                    if composite:
+                        key += ', tenant'
+                    suffix = ' WITHOUT ROWID' if composite else ''
+                    sql(db, f'CREATE TABLE cases(code TEXT COLLATE {coll} NOT NULL, '
+                            f'tenant INTEGER NOT NULL, v INT, qty INT, PRIMARY KEY({key})){suffix}')
+                    sql(db, f"INSERT INTO cases VALUES ('A',1,11,111),('{neighbor}',1,22,222)")
+                    if composite:
+                        sql(db, "INSERT INTO cases VALUES ('A',2,44,444)")
+                    target = "code COLLATE BINARY='A' AND tenant=1"
+                    other = f"code COLLATE BINARY='{neighbor}' AND tenant=1"
+
+                    def verify(v, qty):
+                        sql(db, f'SELECT count(*) FROM cases WHERE {other} AND v=22 AND qty=222', 1)
+                        if composite:
+                            sql(db, "SELECT count(*) FROM cases WHERE code COLLATE BINARY='A' "
+                                    "AND tenant=2 AND v=44 AND qty=444", 1)
+                        if v is not None:
+                            sql(db, f'SELECT count(*) FROM cases WHERE {target} AND v={v} AND qty={qty}', 1)
+                        sql(db, 'SELECT count(*) FROM cases', 1 + int(composite) + int(v is not None))
+
+                    st, actual, n = P(), C.c_size_t(), L()
+                    v, qty, size1, size2 = I(), I(), L(), L()
+                    status = U(99)
+                    query = wide('SELECT v,tenant,code,qty FROM cases ORDER BY v')
+                    ok(alloc_st, db, C.byref(st))
+                    try:
+                        ok(change, st, 6, P(kind), 0)
+                        ok(change, st, 25, C.byref(status), 0)
+                        ok(bind, st, 1, 4, C.byref(v), 4, C.byref(size1))
+                        ok(bind, st, 4, 4, C.byref(qty), 4, C.byref(size2))
+                        ok(execute, st, query, -3)
+                        ok(get, st, 6, C.byref(actual), C.sizeof(actual), None)
+                        require(actual.value == kind, 'Unexpected fallback ' + detail)
+                        ok(fetch, st)
+                        require((v.value, qty.value) == (11, 111), 'Initial fetch ' + detail)
+                        sql(db, f'UPDATE cases SET v=12, qty=112 WHERE {target}')
+                        ok(position, st, 1, 1, 0)
+                        require((v.value, qty.value) == (12, 112), 'Refresh ' + detail)
+                        v.value, qty.value = 33, 333
+                        ok(position, st, 1, 2, 0)
+                        ok(count, st, C.byref(n))
+                        require(n.value == 1, 'Update count ' + detail)
+                        verify(33, 333)
+                        ok(position, st, 1, 3, 0)
+                        ok(count, st, C.byref(n))
+                        require(n.value == 1, 'Delete count ' + detail)
+                        verify(None, None)
+
+                        # After an independent delete, a collation-equivalent
+                        # neighbor must never replace the original cursor row.
+                        ok(free_st, st, 0)
+                        sql(db, "INSERT INTO cases VALUES('A',1,11,111)")
+                        ok(execute, st, query, -3)
+                        ok(fetch, st)
+                        require(v.value == 11, 'Stale target ' + detail)
+                        sql(db, f'DELETE FROM cases WHERE {target}')
+                        for op in (2, 3):
+                            require(position(st, 1, op, 0) == -1, f'Stale write {op} ' + detail)
+                            diagnostic(3, st, 'HY109')
+                            verify(None, None)
+                        ok(position, st, 1, 1, 0)
+                        require(status.value == 1, 'Expected SQL_ROW_DELETED ' + detail)
+                        ok(fetch, st)
+                        require((v.value, qty.value) == (22, 222), 'Next row ' + detail)
+                    finally:
+                        ok(free_st, st, 1)
+                    sql(db, 'DROP TABLE cases')
+                    log('PASS positioned keys', detail)
+
+                # Even if the primary index treats the new spelling as
+                # equivalent, the exact key saved by this cursor is gone.
+                detail = f'{route} StepAPI={step} cursor={kind} {coll}'
+                sql(db, f'CREATE TABLE renamed(code TEXT COLLATE {coll} PRIMARY KEY NOT NULL, v INT)')
+                sql(db, "INSERT INTO renamed VALUES('A',11)")
+                st, actual, status = P(), C.c_size_t(), U(99)
+                v, size = I(), L()
+                ok(alloc_st, db, C.byref(st))
+                try:
+                    ok(change, st, 6, P(kind), 0)
+                    ok(change, st, 25, C.byref(status), 0)
+                    ok(bind, st, 1, 4, C.byref(v), 4, C.byref(size))
+                    ok(execute, st, wide('SELECT v,code FROM renamed ORDER BY v'), -3)
+                    ok(get, st, 6, C.byref(actual), C.sizeof(actual), None)
+                    require(actual.value == kind, 'Renamed key cursor ' + detail)
+                    ok(fetch, st)
+                    require(v.value == 11, 'Before rename ' + detail)
+                    sql(db, f"UPDATE renamed SET code='{neighbor}',v=22")
+                    v.value = 33
+                    for op in (2, 3):
+                        require(position(st, 1, op, 0) == -1, f'Renamed key write {op} ' + detail)
+                        diagnostic(3, st, 'HY109')
+                    status.value = 99
+                    if kind == 1:
+                        ok(scroll, st, 2, 0)  # SQL_FETCH_FIRST reloads the keyset row.
+                    else:
+                        ok(position, st, 1, 1, 0)
+                    require(status.value == 1, 'Renamed key expected SQL_ROW_DELETED ' + detail)
+                    sql(db, f"SELECT count(*) FROM renamed WHERE code COLLATE BINARY='{neighbor}' AND v=22", 1)
+                finally:
+                    ok(free_st, st, 1)
+                sql(db, 'DROP TABLE renamed')
+                log('PASS renamed key', detail)
+
     def function_masks(db, step, prepared):
         info = fn('SQLGetInfoW', P, U, P, S, P)
         errors = []
@@ -293,6 +408,7 @@ def exercise(lib, driver, version, log, masks_only=False):
             ok(connect, peer, None, wide(driver + f'Database=:memory:;StepAPI={step};'), -3, None, 0, None, 0)
             try:
                 cursor_masks(peer, step)
+                positioned_keys(peer, step)
                 for prepared in (False, True):
                     function_masks(peer, step, prepared)
             finally:

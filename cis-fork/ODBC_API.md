@@ -50,7 +50,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [index metadata and generated updates](#index-metadata-and-generated-updates--alpha351) on Windows x64.
+1. Verify [positioned key comparisons](#positioned-key-comparisons--alpha352) on Windows x64.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2797,4 +2797,46 @@ field it reported IsKey=false and IsUnique=true. For the second both
 were true. The probe logs these observations separately for each
 provider and never executes an incomplete-key command. Applications
 should keep such projections read-only or supply their own commands
-with the full key. Windows acceptance of alpha.351 is pending.
+with the full key.
+
+On 2026-12-20 Windows x64 accepted c8c5141. Direct and manager calls
+passed all four SQLStatistics groups in application modes 2 and 3.
+Under Windows PowerShell 5.1 and System.Data 4.0.0.0 the two partial
+projections had the same flags as on Linux. Both generated commands
+in each StepAPI mode were left unexecuted. Both full-key tests passed
+insert, update, delete and concurrent edit detection. The independent
+file checks confirmed the second writer's value for (42, 2).
+
+## Positioned key comparisons — alpha.352
+
+In alpha.351 a column declared `TEXT COLLATE NOCASE` with a table
+constraint `PRIMARY KEY(code COLLATE BINARY)` could contain both
+`A` and `a`. The driver's positioned lookup used the column comparison
+alone. In a local reproduction SQL_REFRESH failed on multiple matches.
+SQLSetPos reported one successful update or deletion even though SQLite
+had changed both rows. A column with RTRIM and distinct trailing spaces
+can produce the same ambiguity.
+
+For [SQLSetPos](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetpos-function?view=sql-server-ver17)
+updates, deletes, refresh and keyset reloads, the driver now checks
+each saved key component with the column comparison and with an explicit
+[binary comparison](https://sqlite.org/datatype3.html#collation).
+The two predicates share one [SQLite parameter](https://www.sqlite.org/c3ref/bind_blob.html)
+after the SET values. The column comparison allows SQLite to use
+matching NOCASE and RTRIM indexes. The exact check matches the
+WHERE CURRENT OF treatment of text. A missing saved key gives HY109
+on a targeted write and SQL_ROW_DELETED on an eligible refresh.
+Changing case or trailing spaces in a text key counts as a missing
+key even when its primary index uses NOCASE or RTRIM.
+As before, reinserting the same key can identify a replacement row.
+
+These checks apply to driver-generated cursor lookups. They do not
+rewrite application SQL, including commands produced by .NET. For
+handwritten or generated DML, include the complete key and use the
+primary index's comparison rules for every column.
+
+The [regression](tests/test_legacy_handles.py) checks two collations,
+an ordinary table and a WITHOUT ROWID composite key, static and keyset
+cursors, and both StepAPI settings. It verifies affected counts and
+the actual neighboring rows after updates, deletes and stale writes.
+Windows acceptance is pending.

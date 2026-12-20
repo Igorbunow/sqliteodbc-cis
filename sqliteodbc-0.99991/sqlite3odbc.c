@@ -19253,9 +19253,20 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt, const unsigned char 
     } else {
         for (i = k = 0; i < s->ncols; ++i) {
             if (c[i].ispk > 0) {
+                char marker[24];
+
+                /* The column collation can match several distinct PKs.
+                 * Keep the indexable column comparison and also require
+                 * the exact saved value, as for WHERE CURRENT OF. Reuse
+                 * one SQLite binding per key after any SET parameters. */
                 sql = dsappend(sql, k++ ? " AND " : " WHERE ");
+                snprintf(marker, sizeof(marker), "=?%d", used + k);
                 sql = dsappendq(sql, c[i].column);
-                sql = dsappend(sql, "=?");
+                sql = dsappend(sql, marker);
+                sql = dsappend(sql, " AND ");
+                sql = dsappendq(sql, c[i].column);
+                sql = dsappend(sql, " COLLATE BINARY");
+                sql = dsappend(sql, marker);
             }
         }
     }
