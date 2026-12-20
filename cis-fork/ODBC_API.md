@@ -608,16 +608,55 @@ fallback for ambiguous types. Explicit SQL targets take precedence until
 reset. SQLite storage and the DecimalTypes option are unchanged.
 
 Run `python3 -B tests/test_numeric_metadata.py --library /path/to/driver.so`
-from cis-fork on Linux. All 36 combinations passed across direct W and
+from cis-fork on Linux. All 36 combinations passed on Linux and Windows
+x64 build 22622 across direct W and
 manager A/W, ODBC 2.x, 3.0 and 3.8, BigInt and StepAPI. These cover 576
 inferred parameters, 576 explicit bindings, rounding at a binary64 boundary,
 reprepare and reset. ODBC 3.x also checks 72 copied descriptor records
 and edits through SQLSetDescRec and SQLSetDescField.
 
-Windows acceptance is pending. Close ODBC clients and run the candidate's
-`install_cis_acceptance.py MANIFEST_SHA256 --numeric-metadata`. Expect
-`PASS NUMERIC METADATA 36` and `PASS DEFAULT REUSE 84 scenarios 1092 executions`.
-Each suite writes a separate `logs/<UTC>/session.log`.
+The Windows upgrade from alpha.359 to f24fed8 preserved all 16 temporary
+DSN settings. The installed DLL matched the package. Capture replay
+changed only database B. The numeric suite and all 84 reuse scenarios
+(1,092 executions) matched the Linux results, including three expected
+lock diagnostics followed by successful retries.
+
+## Temporal metadata on alpha.361
+
+For a declared TIME(3) the driver now reports 12 characters and three
+fractional digits in SQLDescribeCol and SQLDescribeParam. SQLColumns
+and SQLSpecialColumns use the same sizes. The column and parameter
+descriptors report fractional precision independently of the width.
+The ODBC 2 SQL_COLUMN_PRECISION and SQL_COLUMN_SCALE fields return the
+width and fractional digits. SQL_DESC_PRECISION returns fractional digits.
+
+| Declaration | Character width | Default C transfer bytes |
+| --- | ---: | ---: |
+| DATE | 10 | 6 |
+| TIME or TIME(0) | 8 | 6 |
+| TIME(p), p from 1 to 9 | 9 + p | 6 |
+| TIMESTAMP(0) or DATETIME(0) | 19 | 16 |
+| TIMESTAMP(p) or DATETIME(p), p from 1 to 9 | 20 + p | 16 |
+
+[SQLGetTypeInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgettypeinfo-function)
+reports maximum widths of 18 and 29 and a precision range of 0 to 9
+for TIME and TIMESTAMP. [Column size](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/column-size)
+is distinct from the [default transfer length](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/transfer-octet-length).
+SQLBindParameter retains an explicit 16-character timestamp with minute
+precision. IPD edits recalculate width after validation.
+
+Run `python3 -B tests/test_temporal_metadata.py --library /path/to/driver.so`
+from cis-fork on Linux. All 18 configurations passed directly and through
+unixODBC A/W in ODBC 2, 3 and 3.8 with StepAPI off and on. The 756
+declaration checks include negative and oversized precisions. The tests
+also cover a compound key, descriptor copies and edits, text and default
+C reads, NULLs and explicit bindings. The suite passed under UBSan.
+
+Windows acceptance is pending. After closing ODBC clients, run the candidate's
+`install_cis_acceptance.py MANIFEST_SHA256 --temporal-metadata`. The upgrade
+and Capture replay run before the temporal, numeric and default reuse suites.
+Each suite writes a separate `logs/<UTC>/session.log`. Expect
+`PASS CIS upgrade checks and temporal metadata`.
 
 ## Remaining work
 

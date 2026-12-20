@@ -3046,6 +3046,44 @@ mapsqltype(const char *typename, int *nosign, int ov3, int nowchar,
     return result;
 }
 
+static int catalog_datetime(int type);
+
+/* ODBC datetime column size counts the printable value, including the
+ * decimal point only when the seconds have fractional digits. */
+static int
+datetime_width(int sub, int precision)
+{
+    int fraction = precision ? 1 + precision : 0;
+
+    if (sub == SQL_CODE_DATE) return 10;
+    return (sub == SQL_CODE_TIME ? 8 : 19) + fraction;
+}
+
+/* SQLite accepts out-of-range precisions. Keep the historical defaults
+ * and the second argument of a legacy (width,precision) declaration. */
+static int
+datetime_precision(const char *decl, int sub)
+{
+    const char *p;
+    char *end;
+    long digits;
+    int fallback = sub == SQL_CODE_TIMESTAMP ? 3 : 0;
+
+    if (sub == SQL_CODE_DATE || !decl || !(p = strchr(decl, '('))) return fallback;
+    ++p;
+    digits = strtol(p, &end, 10);
+    if (end == p) return fallback;
+    while (ISSPACE(*end)) ++end;
+    if (*end == ',') {
+        p = end + 1;
+        digits = strtol(p, &end, 10);
+        if (end == p) return fallback;
+        while (ISSPACE(*end)) ++end;
+    }
+    if (*end != ')' || digits < 0 || digits > 9) return fallback;
+    return (int)digits;
+}
+
 /**
  * Get maximum display size and number of digits after decimal point
  * from field type specification.
@@ -3058,8 +3096,14 @@ mapsqltype(const char *typename, int *nosign, int ov3, int nowchar,
 static void
 getmd(const char *typename, int sqltype, int *mp, int *dp)
 {
-    int m = 0, d = 0;
+    int m = 0, d = 0, sub = catalog_datetime(sqltype);
 
+    if (sub) {
+        d = datetime_precision(typename, sub);
+        if (mp) *mp = datetime_width(sub, d);
+        if (dp) *dp = d;
+        return;
+    }
     if ((sqltype == SQL_DECIMAL || sqltype == SQL_NUMERIC) &&
         decimal_declaration(typename, mp, dp)) return;
     switch (sqltype) {
@@ -3074,18 +3118,6 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
     case SQL_WVARCHAR:      m = 255; d = 0; break;
 #endif
 #endif
-#ifdef SQL_TYPE_DATE
-    case SQL_TYPE_DATE:
-#endif
-    case SQL_DATE:	    m = 10; d = 0; break;
-#ifdef SQL_TYPE_TIME
-    case SQL_TYPE_TIME:
-#endif
-    case SQL_TIME:	    m = 8; d = 0; break;
-#ifdef SQL_TYPE_TIMESTAMP
-    case SQL_TYPE_TIMESTAMP:
-#endif
-    case SQL_TIMESTAMP:     m = 23; d = 3; break;
 #ifdef SQL_LONGVARCHAR
     case SQL_LONGVARCHAR :  m = 65536; d = 0; break;
 #endif
@@ -3112,27 +3144,8 @@ getmd(const char *typename, int sqltype, int *mp, int *dp)
 	    m = mm;
 	    d = dd;
 	} else if (sscanf(typename, "%*[^(](%d %1[)]", &mm, clbr) == 2) {
-	    if (sqltype == SQL_TIMESTAMP) {
-		d = mm;
-	    }
-#ifdef SQL_TYPE_TIMESTAMP
-	    else if (sqltype == SQL_TYPE_TIMESTAMP) {
-		d = mm;
-	    }
-#endif
-	    else {
-		m = d = mm;
-	    }
+	    m = d = mm;
 	}
-    }
-    if (sqltype == SQL_TIMESTAMP
-#ifdef SQL_TYPE_TIMESTAMP
-        || sqltype == SQL_TYPE_TIMESTAMP
-#endif
-    ) {
-        /* YYYY-MM-DD hh:mm:ss plus an optional fractional part. */
-        if (d < 0 || d > 9) d = 3;
-        m = d ? 20 + d : 19;
     }
     if (mp) {
 	*mp = m;
@@ -10279,8 +10292,6 @@ desc_bookmark(CISDESC *d)
     return d->owner && !(d->kind & 1) && d->owner->bkmrk != SQL_UB_OFF;
 }
 
-static int catalog_datetime(int type);
-
 static SQLSMALLINT
 desc_datetime(SQLSMALLINT type)
 {
@@ -10294,7 +10305,7 @@ desc_datetime(SQLSMALLINT type)
 
 static int cis_numeric_result_size(const COL *, int *, int *, int *,
                                    int *, int *, int *);
-static int cis_numeric_result_attribute(const COL *, SQLUSMALLINT, SQLLEN *);
+static int cis_result_attribute(const COL *, SQLUSMALLINT, SQLLEN *);
 
 static int
 desc_character(int type)
@@ -10538,7 +10549,7 @@ result_display_size(const COL *c)
 {
     SQLLEN display;
 
-    if (cis_numeric_result_attribute(c, SQL_COLUMN_DISPLAY_SIZE, &display))
+    if (cis_result_attribute(c, SQL_COLUMN_DISPLAY_SIZE, &display))
         return display;
     switch (c->type) {
     case SQL_BINARY:
@@ -10595,11 +10606,21 @@ static void
 parameter_metadata(CISREC *r, const BINDPARM *p)
 {
     SQLULEN unit = 1, limit = ((SQLULEN)-1) >> 1;
+    int sub = catalog_datetime(p->stype);
 
     r->type = p->stype;
     r->size = p->coldef;
     r->bytes = r->prec = r->scale = 0;
     if (fixed_numeric_parameter(r, 0)) return;
+    if (sub) {
+        if (sub != SQL_CODE_DATE)
+            r->prec = p->scale >= 0 && p->scale <= 9 ? p->scale :
+                      (sub == SQL_CODE_TIMESTAMP ? 3 : 0);
+        /* SQLBindParameter also permits a timestamp without seconds. */
+        if (sub != SQL_CODE_TIMESTAMP || r->prec || p->coldef != 16)
+            r->size = datetime_width(sub, r->prec);
+        return;
+    }
     if (interval_type(r->type)) {
         r->prec = interval_seconds(r->type) ? p->scale : 0;
         r->leading = 10;
@@ -10615,10 +10636,6 @@ parameter_metadata(CISREC *r, const BINDPARM *p)
     case SQL_CHAR: case SQL_VARCHAR: case SQL_LONGVARCHAR:
     case SQL_BINARY: case SQL_VARBINARY: case SQL_LONGVARBINARY:
         break;
-    case SQL_TIME: case SQL_TIMESTAMP:
-    case SQL_TYPE_TIME: case SQL_TYPE_TIMESTAMP:
-        r->prec = p->scale;
-        return;
     default:
         if (desc_radix(r->type) && r->size <= SHRT_MAX)
             r->prec = (SQLSMALLINT)r->size;
@@ -10692,14 +10709,7 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
         return;
     }
     getmd(decl, type, &size, &scale);
-    if (type == SQL_DECIMAL || type == SQL_NUMERIC) {
-        b.scale = scale;
-    } else if (type == SQL_TYPE_TIME || type == SQL_TIME) {
-        /* TIME(p) specifies fractional precision, not the display width. */
-        if (scale < 0 || scale > 9) return;
-        size = scale ? 9 + scale : 8;
-        b.scale = scale;
-    } else if (type == SQL_TYPE_TIMESTAMP || type == SQL_TIMESTAMP) {
+    if (type == SQL_DECIMAL || type == SQL_NUMERIC || catalog_datetime(type)) {
         b.scale = scale;
     }
     if (size <= 0) return;
@@ -13074,7 +13084,7 @@ ipd_apply(CISDESC *d, int i, BINDPARM *p)
     } else {
         p->stype = r->type;
         p->coldef = r->size;
-        p->scale = interval_type(r->type) || desc_datetime(r->type) ? r->prec : r->scale;
+        p->scale = interval_type(r->type) || catalog_datetime(r->type) ? r->prec : r->scale;
     }
 }
 
@@ -13082,6 +13092,7 @@ static SQLRETURN
 ipd_validate(CISDESC *d, CISREC *r)
 {
     CISREC fixed = {0};
+    int sub = catalog_datetime(r->type);
     if (!*desc_parameter_name(r->type))
         return desc_error(d, "HY021", "invalid SQL parameter type");
     /* An IRD copy has no numeric length. Explicit descriptor precision
@@ -13096,9 +13107,13 @@ ipd_validate(CISDESC *d, CISREC *r)
             return desc_error(d, "HY104", "invalid numeric precision or scale");
         r->size = r->prec;
     }
-    if ((interval_type(r->type) || desc_datetime(r->type)) &&
+    if ((interval_type(r->type) || sub) &&
         (r->prec < 0 || r->prec > 9))
         return desc_error(d, "HY104", "invalid fractional precision");
+    if (sub) {
+        if (sub == SQL_CODE_DATE) r->prec = 0;
+        r->size = datetime_width(sub, r->prec);
+    }
     r->data = NULL;
     r->ind = r->octets = NULL;
     r->name = NULL;
@@ -13768,7 +13783,7 @@ ipd_type:
         case SQL_DESC_AUTO_UNIQUE_VALUE: CIS_DESC_OUT(SQLINTEGER,c->autoinc);
         case SQL_DESC_UNSIGNED: {
             SQLLEN flag;
-            if (!cis_numeric_result_attribute(c, SQL_COLUMN_UNSIGNED, &flag))
+            if (!cis_result_attribute(c, SQL_COLUMN_UNSIGNED, &flag))
                 flag = c->nosign ? SQL_TRUE : SQL_FALSE;
             CIS_DESC_OUT(SQLSMALLINT, (SQLSMALLINT)flag);
         }
@@ -25905,7 +25920,8 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
     case SQL_TYPE_TIME:
 #endif
     case SQL_TIME:
-	s->rows[offs + 2] = "8";
+	s->rows[offs + 2] = "18";
+        crpar = "precision";
 	quote[0] = quote[1] = "'";
 	sign = NULL;
 	break;
@@ -25913,7 +25929,8 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
     case SQL_TYPE_TIMESTAMP:
 #endif
     case SQL_TIMESTAMP:
-	s->rows[offs + 2] = "32";
+	s->rows[offs + 2] = "29";
+        crpar = "precision";
 	quote[0] = quote[1] = "'";
 	sign = NULL;
 	break;
@@ -25948,17 +25965,16 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
         s->rows[offs + 13] = "0";
         s->rows[offs + 14] = "38";
         break;
-    case SQL_DATE:
+#ifdef SQL_TYPE_TIME
+    case SQL_TYPE_TIME:
+#endif
     case SQL_TIME:
-	s->rows[offs + 13] = "0";
-	s->rows[offs + 14] = "0";
-	break;
 #ifdef SQL_TYPE_TIMESTAMP
     case SQL_TYPE_TIMESTAMP:
 #endif
     case SQL_TIMESTAMP:
 	s->rows[offs + 13] = "0";
-	s->rows[offs + 14] = "3";
+	s->rows[offs + 14] = "9";
 	break;
     default:
 	s->rows[offs + 13] = NULL;
@@ -27590,14 +27606,22 @@ cis_numeric_result_size(const COL *c, int *digits, int *bits,
     return 1;
 }
 
-/* Handle only numeric attributes with defined ODBC 2/3 semantics.  The
+/* Handle numeric and datetime attributes with distinct ODBC 2/3 semantics. The
  * numeric SQL_DESC_LENGTH/OCTET_LENGTH fields are not applicable.  The
  * ODBC 2 SQL_COLUMN_LENGTH instead specifies default C transfer length. */
 static int
-cis_numeric_result_attribute(const COL *c, SQLUSMALLINT id, SQLLEN *value)
+cis_result_attribute(const COL *c, SQLUSMALLINT id, SQLLEN *value)
 {
     int digits, bits, length, display, radix, unsign;
 
+    if (catalog_datetime(c->type)) {
+        switch (id) {
+        case SQL_COLUMN_PRECISION: *value = c->size; return 1;
+        case SQL_COLUMN_SCALE:
+        case SQL_DESC_PRECISION: *value = c->prec; return 1;
+        default: return 0;
+        }
+    }
     if (!cis_numeric_result_size(c, &digits, &bits, &length, &display,
                                  &radix, &unsign)) {
         return 0;
@@ -27701,7 +27725,7 @@ drvdescribecol(SQLHSTMT stmt, SQLUSMALLINT col, SQLPOINTER name,
               ? decimal : c->size;
     }
     if (digits) {
-	*digits = (catalog_datetime(c->type) == SQL_CODE_TIMESTAMP ||
+	*digits = (catalog_datetime(c->type) ||
                    c->type == SQL_DECIMAL || c->type == SQL_NUMERIC) ? c->prec : 0;
     }
     if (nullable) {
@@ -27832,7 +27856,7 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     {
         SQLLEN numeric;
 
-        if (cis_numeric_result_attribute(c, id, &numeric)) {
+        if (cis_result_attribute(c, id, &numeric)) {
             if (val2) {
                 *val2 = numeric;
             }
@@ -27892,18 +27916,6 @@ drvcolattributes(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
 	    case SQL_REAL:
 	    case SQL_DOUBLE:
 		*val2 = 15;
-		break;
-	    case SQL_DATE:
-		*val2 = 0;
-		break;
-	    case SQL_TIME:
-		*val2 = 0;
-		break;
-#ifdef SQL_TYPE_TIMESTAMP
-	    case SQL_TYPE_TIMESTAMP:
-#endif
-	    case SQL_TIMESTAMP:
-		*val2 = (c->prec >= 0 && c->prec <= 9) ? c->prec : 3;
 		break;
 	    default:
 		*val2 = c->prec;
@@ -28075,7 +28087,7 @@ drvcolattribute(SQLHSTMT stmt, SQLUSMALLINT col, SQLUSMALLINT id,
     {
         SQLLEN numeric;
 
-        if (cis_numeric_result_attribute(c, id, &numeric)) {
+        if (cis_result_attribute(c, id, &numeric)) {
             if (val2) {
                 *(SQLLEN *) val2 = numeric;
             }
@@ -28175,18 +28187,6 @@ numeric_attribute:
 	case SQL_REAL:
 	case SQL_DOUBLE:
 	    v = 15;
-	    break;
-	case SQL_DATE:
-	    v = 0;
-	    break;
-	case SQL_TIME:
-	    v = 0;
-	    break;
-#ifdef SQL_TYPE_TIMESTAMP
-	case SQL_TYPE_TIMESTAMP:
-#endif
-	case SQL_TIMESTAMP:
-	    v = (c->prec >= 0 && c->prec <= 9) ? c->prec : 3;
 	    break;
 	default:
 	    v = c->prec;

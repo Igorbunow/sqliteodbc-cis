@@ -113,28 +113,33 @@ if __name__ == '__main__':
                 '--default-reuse': ('test_default_reuse.py', 'prepared metadata and default bindings'),
                 '--decimal-types': ('test_decimal_types.py', 'decimal types'),
                 '--numeric-metadata': ('test_numeric_metadata.py', 'numeric metadata'),
+                '--temporal-metadata': ('test_temporal_metadata.py', 'temporal metadata'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
                     f'Usage: install_cis_acceptance.py MANIFEST_SHA256 [{options}]')
             if len(sys.argv) == 3:
-                suite, description = suites[sys.argv[2]]
-                required = [suite, 'test_windows_trace.py']
-                if sys.argv[2] in ('--default-reuse', '--decimal-types', '--numeric-metadata'):
+                selected = sys.argv[2]
+                checks = [selected]
+                if selected == '--temporal-metadata':
+                    checks.append('--numeric-metadata')
+                if '--numeric-metadata' in checks:
+                    checks.append('--default-reuse')
+                required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
+                if selected != '--joins':
                     required.append('test_windows_default_ctype.py')
-                if sys.argv[2] == '--numeric-metadata':
-                    required.extend(('test_decimal_types.py', 'test_default_reuse.py'))
+                if '--numeric-metadata' in checks:
+                    required.append('test_decimal_types.py')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
             run(winreg, folder, sys.argv[1], report)
             if len(sys.argv) == 3:
-                report('Starting', description, 'checks')
-                subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / suite)], check=True)
-                if sys.argv[2] == '--numeric-metadata':
-                    report('Starting prepared metadata and default bindings checks')
-                    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'test_default_reuse.py')], check=True)
-                report('PASS CIS upgrade checks and', description)
+                for key in checks:
+                    suite, description = suites[key]
+                    report('Starting', description, 'checks')
+                    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / suite)], check=True)
+                report('PASS CIS upgrade checks and', suites[selected][1])
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             report('FAIL CIS acceptance', 'See', folder / 'upgrade.log')

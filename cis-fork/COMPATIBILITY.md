@@ -1112,6 +1112,13 @@ width 20 + p. Other declared precisions fall back to three digits.
 This changes the former fixed width of 32 in SQLColumns and result metadata.
 It does not impose rounding on stored SQLite values.
 
+From [alpha.361](ODBC_API.md#temporal-metadata-on-alpha361), TIME(p) also
+reports its full width. SQLite permits declarations such as TIME(-1).
+Out-of-range precision uses zero fractional digits for TIME and three
+for TIMESTAMP or DATETIME. A two-argument declaration keeps its second
+argument as the precision. SQL_TIME_STRUCT has whole seconds only.
+Use SQL_C_CHAR or SQL_C_WCHAR to retrieve the stored fractional time text.
+
 ## Alpha.114 Timestamp writes
 
 For timestamp structures written as SQLite text to timestamp targets, parameter
