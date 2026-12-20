@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.347 Windows baseline
+# ODBC compatibility matrix — alpha.349 Windows baseline
 
-The Windows x64 build at ab2dd8f uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 5d0a26e uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -11,24 +11,25 @@ for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.347 | Scope and limits |
+| Area | Verified on alpha.349 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
 | Row operations | Position, refresh, update, delete and four bulk operations on each scrollable cursor | Independent reads check database changes. Writes require an eligible target and usable keys. |
-| Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route. Direct callback and Windows event completion via SQLCompleteAsync in ODBC 3.8. | One active async statement per connection. No async connection operations. |
+| Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route. Direct callback and Windows event completion via SQLCompleteAsync in ODBC 3.8. | One pending operation per connection. |
+| Async connections | DSN and connection string opens, direct browse completion, cancellation, retry, rollback, explicit and implicit commits. Windows 3.8 polling and event completion both returned the full string. | Opt-in on Windows. Dialogs and ordinary disconnect remain synchronous. |
 | Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
 | Canceled commit | HY008 followed by HY117 through Windows in both 3.x modes. Disconnect rolled back and the same DBC reconnected. | Direct callers can also resume work. The usual 25000 protection then applies. |
-| Connection deadlines | HYT00 on login and HYT01 on explicit and implicit commits after 1.001–1.020 s | ODBC 3.0 permitted recovery in the same transaction after an explicit timeout. ODBC 3.8 suspended the connection with HY117. |
+| Connection deadlines | HYT00 on login and HYT01 on explicit and implicit commits after 1.000–1.017 s | ODBC 3.0 permitted recovery in the same transaction after an explicit timeout. ODBC 3.8 suspended the connection with HY117. |
 | Pool isolation | Direct reset and refusal checks. The previous alpha.345 manager test passed 12 controls, 8 file resets and 16 physical reopens for memory and AttachAs. | CPTimeout=60 was tested on a temporary registration in alpha.345 only. |
 
 ## Interface inventory
 
-The Windows x64 probe resolved all 80 SQL exports. Direct calls on Windows
-and the local Unicode build agreed on the following results. Manager
-columns describe the tested installations only.
+The Windows x64 probe resolved all 80 SQL exports. The table includes
+platform-specific capabilities. Manager columns describe the tested
+installations only.
 
 | Probe | Direct driver | Windows Driver Manager | unixODBC |
 |---|---|---|---|
@@ -37,7 +38,7 @@ columns describe the tested installations only.
 | SQLCancelHandle | Windows DLL accepts 1550 and 1022 | 1550 selected on 03.81.22621.0000 | HY095 for both IDs |
 | SQLGetInfo successes | 178 of 179 | 178 of 179 | 179 of 179 |
 | SQL_XOPEN_CLI_YEAR | HYC00 | HYC00 | 1994 |
-| SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | 0 | Success |
+| SQL_ASYNC_DBC_FUNCTIONS | 1 on Windows, 0 on standard Linux builds | 1 | 0 |
 | SQL_ASYNC_NOTIFICATION | 1 on Windows, 0 on Linux | 1 | 0 |
 
 The [CLI year](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
@@ -48,7 +49,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [asynchronous connection output](#asynchronous-connection-output--alpha349) and transaction completion through the Windows Driver Manager.
+1. Verify [asynchronous isolation](#asynchronous-isolation-on-alpha349) through both ANSI and Unicode Windows entry points.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2682,5 +2683,41 @@ The driver wipes this private copy when it releases the job.
 The probe compares reported and actual UTF-16 lengths and checks the test
 database name without logging the string. Output mismatches still fail
 the probe after the transaction and event cases run. Local polling and
-callback tests passed with cleared outputs. Windows x64 verification is
-pending.
+callback tests passed with cleared outputs.
+
+On 2026-12-20 the installed Windows x64 DLL matched the 5d0a26e manifest.
+The direct probe and both application versions passed. On manager
+03.81.22621.0000, polling and events each returned 390 UTF-16 units after
+retry. Both lengths matched the actual text and the test database was
+present. The direct result measured 350 units. Both direct APIs passed
+full, short, zero-capacity and length-only checks. The 3.8 async manager
+tests reached the one-second limits in 1.002–1.012 s. After HY008 on a
+pending commit, both modes observed HY117 and verified rollback on
+disconnect with an independent reader.
+
+## Asynchronous isolation on alpha.349
+
+The [isolation test](tests/test_async_isolation.py) uses the installed
+alpha.349 DLL without changing registration or pooling. Run it from the
+acceptance test directory with `py -3-64 -X utf8 test_async_isolation.py --package attr-5d0a26e`.
+Each subprocess creates two temporary databases and four connections
+in one environment. Each observer holds a lock until the test chooses
+to release it. The reported [async statement limit](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function)
+applies per connection. Both clients must be pending before cancellation.
+
+| Operation | Expected evidence |
+|---|---|
+| Open | Cancel the first login. The second remains pending until unlocked. Retry the first and check each completed string and database value. |
+| Update | Cancel the first write, finish the second, then retry the first on the same statement. Both counters must advance exactly once. |
+| Commit | Cancel the second commit. The first must still commit. Roll back explicitly where possible, or disconnect on HY117. Verify both rows and reopen the canceled side. |
+
+Three direct cases, two ODBC 3.0 statement controls and twelve ODBC 3.8
+manager cases cover ANSI and Unicode calls, polling and separate events.
+The log records the Windows build, manager version, application mode and
+capabilities. Missing manager APIs yield a partial result. A mode change
+on a single installation does not test a second manager version.
+
+The three direct cases passed locally under ASan and UBSan with
+`CIS_ASYNC_DBC=1`. Both statement controls also passed on unixODBC
+03.52.0002.0003 with the standard Unicode driver. Windows isolation
+acceptance is pending.

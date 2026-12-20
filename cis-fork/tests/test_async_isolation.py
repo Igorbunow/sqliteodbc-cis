@@ -1,0 +1,341 @@
+"""Overlap two locked SQLite operations in one ODBC environment.
+
+Each case runs in a separate process with a private working directory.
+On Windows use --package attr-<revision> to check the installed x64 driver.
+On Linux use --library with a Unicode test build enabling CIS_ASYNC_DBC.
+"""
+import argparse
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+from test_odbc38_compat import (
+    ASYNC_DBC, ASYNC_ENABLE, DBC, DBC_EVENT, DRIVER, DRIVER_VERSION, ENV,
+    ERROR, I, INFO, L, ODBC3, ODBC380, ODBC_VERSION, P, S, STMT, STMT_EVENT,
+    STILL, SUCCESS, U, require, wide, windows_event,
+)
+
+ROOT = Path(__file__).resolve().parent
+WIN = sys.platform == 'win32'
+NAMES = ('left.db', 'right.db')
+
+
+def exercise(lib, route, phase):
+    direct = route == 'directW'
+    legacy = route.startswith('legacy')
+    events = route.startswith('event')
+    ansi = route.endswith('A')
+    version = ODBC3 if legacy else ODBC380
+    prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
+    kind = STMT if phase == 'statement' else DBC
+
+    def fn(name, *args):
+        f = getattr(lib, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    alloc = fn('SQLAllocHandle', S, P, P)
+    free = fn('SQLFreeHandle', S, P)
+    set_env = fn('SQLSetEnvAttr', P, I, P, I)
+    set_db = fn('SQLSetConnectAttrW', P, I, P, I)
+    set_st = fn('SQLSetStmtAttrW', P, I, P, I)
+    info = fn('SQLGetInfoW', P, U, P, S, P)
+    diag = fn('SQLGetDiagRecW', S, P, S, P, P, P, S, P)
+    connect = fn('SQLDriverConnect' + route[-1], P, P, P, S, P, S, P, U)
+    disconnect = fn('SQLDisconnect', P)
+    execute = fn('SQLExecDirect' + route[-1], P, P, I)
+    end = fn('SQLEndTran', S, P, S)
+    fetch = fn('SQLFetch', P)
+    data = fn('SQLGetData', P, U, S, P, L, P)
+    cancel = fn('SQLCancel', P) if legacy else fn('SQLCancelHandle', S, P)
+    complete = fn('SQLCompleteAsync', S, P, P) if events else None
+
+    def state(t, h):
+        buf, message = C.create_string_buffer(12), C.create_string_buffer(1024)
+        rc = diag(t, h, 1, buf, None, message, 512, None)
+        return buf.raw[:10].decode('utf-16le') if rc in (SUCCESS, INFO) else f'diag={rc}'
+
+    def check(rc, t, h, label):
+        if rc != SUCCESS:
+            detail = state(t, h) if rc in (ERROR, INFO) else '-'
+            raise AssertionError(f'{label} rc={rc} state={detail}')
+
+    def new(t, parent):
+        h = P()
+        rc = alloc(t, parent, C.byref(h))
+        if parent is None:
+            require(rc == SUCCESS, f'Allocate environment rc={rc}')
+        else:
+            check(rc, t - 1, parent, f'allocate {t}')
+        return h
+
+    def text(s):
+        # Only ASCII file names and statements cross the ANSI boundary.
+        return C.create_string_buffer(s.encode('ascii')) if ansi else wide(s)
+
+    def opening(db, i, create=False, out=None, size=None):
+        options = f'Database={NAMES[i]};Timeout=8000;JournalMode=DELETE;NoCreat={int(not create)};'
+        return (db, None, text(prefix + options), -3, out, 4096 if out is not None else 0,
+                C.byref(size) if size is not None else None, 0)
+
+    def sql(db, query, expected=None):
+        st = new(STMT, db)
+        check(execute(st, text(query), -3), STMT, st, query)
+        if expected is not None:
+            check(fetch(st), STMT, st, 'fetch')
+            n, length = I(), L()
+            check(data(st, 1, 4, C.byref(n), 4, C.byref(length)), STMT, st, 'value')
+            require((n.value, length.value) == (expected, 4), f'Expected {expected}, got {n.value}')
+        check(free(STMT, st), STMT, st, 'free statement')
+
+    env = new(ENV, None)
+    check(set_env(env, ODBC_VERSION, P(version), 0), ENV, env, 'application version')
+    gates = [new(DBC, env) for _ in NAMES]
+    clients = [new(DBC, env) for _ in NAMES]
+    for i, gate in enumerate(gates):
+        check(connect(*opening(gate, i, create=True)), DBC, gate, 'open observer')
+        require(Path(NAMES[i]).is_file(), 'Missing private database')
+        sql(gate, 'CREATE TABLE sample(n INTEGER)')
+        sql(gate, f'INSERT INTO sample VALUES({10 + i})')
+        if phase != 'open':
+            check(connect(*opening(clients[i], i)), DBC, clients[i], 'open client')
+    if not direct:
+        buf, length = C.create_string_buffer(128), S()
+        check(info(gates[0], 171, buf, len(buf), C.byref(length)), DBC, gates[0], 'SQL_DM_VER')
+        print('SQL_DM_VER', buf.raw[:length.value].decode('utf-16le'), 'application', version)
+    features = {}
+    for code in (10021, 10022, 10023, 10025):
+        val, size = C.c_uint32(), S()
+        rc = info(gates[0], code, C.byref(val), 4, C.byref(size))
+        features[code] = val.value if rc == SUCCESS and size.value == 4 else state(DBC, gates[0])
+    print('Async mode, statement limit, DBC support, notifications', features)
+    require(features[10021] == 2 and features[10022] == 1, 'Unexpected statement async capability')
+    if kind == DBC:
+        require(features[10023] == 1, 'Missing connection async capability')
+    if events:
+        require(features[10025] == 1, 'Missing notification capability')
+
+    handles = [new(STMT, db) for db in clients] if kind == STMT else clients
+    signals = [windows_event() for _ in handles] if events else []
+    change, enable, event_key = ((set_st, ASYNC_ENABLE, STMT_EVENT) if kind == STMT
+                                 else (set_db, ASYNC_DBC, DBC_EVENT))
+    for i, h in enumerate(handles):
+        check(change(h, enable, P(1), 0), kind, h, 'enable async')
+        if events:
+            check(change(h, event_key, signals[i][0], -4), kind, h, 'attach event')
+
+    for i, gate in enumerate(gates):
+        if phase == 'commit':
+            check(set_db(clients[i], 102, None, 0), DBC, clients[i], 'manual commit')
+            sql(clients[i], 'UPDATE sample SET n=n+100')
+            sql(gate, 'BEGIN')
+            sql(gate, 'SELECT n FROM sample', 10 + i)
+        else:
+            sql(gate, 'BEGIN EXCLUSIVE' if phase == 'open' else 'BEGIN IMMEDIATE')
+
+    # Keep arguments and output buffers live until each operation is collected.
+    outputs = [(C.create_string_buffer(8192), S(-1)) for _ in handles]
+    if phase == 'open':
+        call = connect
+        args = [opening(h, i, False, *outputs[i]) for i, h in enumerate(handles)]
+    elif phase == 'statement':
+        call = execute
+        args = [(h, text('UPDATE sample SET n=n+100'), -3) for h in handles]
+    else:
+        call = end
+        args = [(DBC, h, 0) for h in handles]
+
+    def pending(i, launch=False):
+        if events and not launch:
+            require(not signals[i][1](20), f'Unexpected event {i} while locked')
+            return
+        rc = call(*args[i])
+        if rc != STILL:
+            check(rc, kind, handles[i], f'pending {i}')
+            raise AssertionError(f'Unexpected synchronous completion {i}')
+
+    def finish(i, canceled=False):
+        h = handles[i]
+        if events:
+            require(signals[i][1](5000), f'Missing event {i}')
+            result = S(-99)
+            check(complete(kind, h, C.byref(result)), kind, h, 'SQLCompleteAsync')
+            rc = result.value
+            require(not signals[i][1](0), f'Duplicate event {i}')
+        else:
+            deadline = time.monotonic() + 5
+            rc = STILL
+            while rc == STILL:
+                require(time.monotonic() < deadline, f'Poll timeout {i}')
+                time.sleep(0.002)
+                rc = call(*args[i])
+        status = state(kind, h) if rc in (ERROR, INFO) else '-'
+        print('Result', i, 'rc', rc, 'SQLSTATE', status)
+        if canceled:
+            require((rc, status) == (ERROR, 'HY008'), f'Cancel failed on {i}')
+        else:
+            require(rc == SUCCESS, f'Completion failed on {i}')
+            if phase == 'open':
+                out, size = outputs[i]
+                # Count ANSI bytes or UTF-16 code units, without logging the string.
+                codec = 'latin-1' if ansi else 'utf-16le'
+                value = out.raw.decode(codec).split('\0', 1)[0]
+                units = len(value.encode(codec)) // (1 if ansi else 2)
+                print('Output', i, 'reported', size.value, 'measured', units)
+                require(0 < size.value == units < 4096 and NAMES[i] in value and
+                        NAMES[1 - i] not in value, f'Wrong connection output {i}')
+
+    victim = 1 if phase == 'commit' else 0
+    other = 1 - victim
+    for i in (0, 1):
+        pending(i, True)
+    time.sleep(0.06)
+    for i in (0, 1):
+        pending(i)
+    print('Both pending, cancel', victim)
+    target = handles[victim]
+    check(cancel(target) if legacy else cancel(kind, target), kind, target, 'cancel')
+    finish(victim, True)
+    pending(other)
+    sql(gates[other], 'ROLLBACK')
+    finish(other)
+    sql(gates[victim], 'ROLLBACK')
+
+    if phase == 'commit':
+        # Probe HY117 without issuing SQL against a potentially suspended DBC.
+        child = P()
+        rc = alloc(STMT, target, C.byref(child))
+        if rc == ERROR:
+            require(state(DBC, target) == 'HY117' and not child.value, 'Unexpected suspension')
+            print('HY117, disconnect with rollback')
+        else:
+            check(rc, DBC, target, 'probe transaction')
+            check(free(STMT, child), STMT, child, 'release probe')
+            args[victim] = (DBC, target, 1)
+            pending(victim, True)
+            finish(victim)
+            print('Explicit rollback')
+        check(disconnect(target), DBC, target, 'disconnect after cancel')
+        check(free(DBC, target), DBC, target, 'free after cancel')
+        clients[victim] = new(DBC, env)
+        check(connect(*opening(clients[victim], victim)), DBC, clients[victim], 'reopen')
+    elif phase == 'open':
+        # A failed connect can cause the manager to replace the driver handle.
+        check(change(target, enable, P(1), 0), DBC, target, 'restore async')
+        if events:
+            check(change(target, event_key, signals[victim][0], -4), DBC, target, 'restore event')
+        pending(victim, True)
+        finish(victim)
+    else:
+        sql(gates[victim], 'SELECT n FROM sample', 10 + victim)
+        pending(victim, True)
+        finish(victim)
+        for st in handles:
+            check(free(STMT, st), STMT, st, 'free client statement')
+
+    for i, db in enumerate(clients):
+        changed = phase == 'statement' or (phase == 'commit' and i == other)
+        expected = 10 + i + 100 * int(changed)
+        sql(gates[i], 'SELECT n FROM sample', expected)
+        if phase != 'commit' or i == victim:
+            sql(db, 'SELECT n FROM sample', expected)
+        print('Verified', i, 'value', expected)
+        for h in (db, gates[i]):
+            check(disconnect(h), DBC, h, 'disconnect')
+            check(free(DBC, h), DBC, h, 'free connection')
+    for event, signaled, release in signals:
+        require(not signaled(0) and release(event), 'Unexpected event on cleanup')
+    check(free(ENV, env), ENV, env, 'free environment')
+
+
+def run_case(route, phase, source):
+    require(not any(Path.cwd().iterdir()), 'Worker needs an empty private directory')
+    if WIN:
+        import winreg
+        require(C.sizeof(P) == 8, 'Use x64 Python')
+        key = r'SOFTWARE\ODBC\ODBCINST.INI' + '\\' + DRIVER
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as reg:
+            dll = Path(winreg.QueryValueEx(reg, 'Driver')[0])
+            require(winreg.QueryValueEx(reg, 'DriverODBCVer')[0] == DRIVER_VERSION, 'ODBC version')
+        require(re.fullmatch('attr-[a-f0-9]{7,40}', source), 'Expected package folder')
+        manifest = ROOT.parents[1] / 'packs' / source / 'SHA256SUMS'
+        digest = sha256(dll.read_bytes()).hexdigest()
+        print('DLL SHA256', digest)
+        require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+        lib = C.WinDLL(str(dll) if route == 'directW' else 'odbc32.dll')
+    else:
+        lib = C.CDLL(source)
+    exercise(lib, route, phase)
+
+
+def main():
+    if sys.argv[1:2] == ['--worker']:
+        run_case(*sys.argv[2:])
+        return 0
+    folder = ROOT / 'logs'
+    folder.mkdir(exist_ok=True)
+    path = folder / datetime.now(timezone.utc).strftime('isolation-%Y%m%dT%H%M%S.%fZ.log')
+    print('Log', path)
+    with path.open('x', encoding='utf-8') as log:
+        def report(*parts):
+            print(*parts, file=log, flush=True)
+            print(*parts, flush=True)
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument('--package' if WIN else '--library', required=True)
+        args = parser.parse_args()
+        source = args.package if WIN else str(Path(args.library).resolve())
+        routes, unavailable = ['directW'], []
+        if WIN:
+            report('Windows build', sys.getwindowsversion().build)
+            dm = C.WinDLL('odbc32.dll')
+            routes.extend(('legacyW', 'legacyA'))
+            if hasattr(dm, 'SQLCancelHandle'):
+                routes.extend(('pollW', 'pollA'))
+                if hasattr(dm, 'SQLCompleteAsync'):
+                    routes.extend(('eventW', 'eventA'))
+                else:
+                    unavailable.append('SQLCompleteAsync')
+            else:
+                unavailable.append('SQLCancelHandle')
+        passed, failed = 0, []
+        for route in routes:
+            phases = ('statement',) if route.startswith('legacy') else ('open', 'statement', 'commit')
+            for phase in phases:
+                print('Probe', route, phase, file=log, flush=True)
+                try:
+                    # The process boundary also isolates uncollected operations on failure.
+                    with tempfile.TemporaryDirectory() as directory:
+                        command = [sys.executable, '-u', '-X', 'utf8', str(Path(__file__).resolve()),
+                                   '--worker', route, phase, source]
+                        proc = subprocess.run(command, cwd=directory, stdout=log,
+                                              stderr=subprocess.STDOUT, timeout=25)
+                    require(proc.returncode == 0, f'Worker exit {proc.returncode}')
+                except Exception:
+                    traceback.print_exc(file=log)
+                    failed.append((route, phase))
+                    report('FAIL', route, phase)
+                else:
+                    passed += 1
+                    report('PASS', route, phase)
+        if unavailable:
+            report('Unavailable manager APIs', unavailable)
+        if failed:
+            report('FAIL ASYNC ISOLATION', failed)
+            return 1
+        if unavailable:
+            report('PARTIAL ASYNC ISOLATION', passed)
+            return 2
+        report('PASS ASYNC ISOLATION', passed)
+        return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

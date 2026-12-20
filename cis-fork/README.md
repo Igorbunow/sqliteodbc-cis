@@ -31,10 +31,11 @@ cancellation and transaction recovery.
 Alpha.348 adds opt-in [asynchronous connections](ODBC_API.md#asynchronous-connections--alpha348)
 on Windows. Applications can poll or request a completion event for
 noninteractive opens and transaction completion. Statement asynchrony
-remains independent. On Windows x64, direct calls passed but the 3.8
-manager retry failed an output check. Alpha.349 [delivers the completed
-string on collection](ODBC_API.md#asynchronous-connection-output--alpha349).
-Windows acceptance of this fix is pending.
+remains independent. Alpha.349 [delivers the completed string on
+collection](ODBC_API.md#asynchronous-connection-output--alpha349).
+Windows x64 passed polling and event completion, including connection
+retry after timeout and cancellation. A separate [isolation probe](ODBC_API.md#asynchronous-isolation-on-alpha349)
+tests two concurrent clients on the same installed DLL.
 
 Alpha.343 adds [SQLCancelHandle](ODBC_API.md#sqlcancelhandle--alpha343)
 for statements and SQLite lock waits during connection setup or commit.
