@@ -114,22 +114,28 @@ if __name__ == '__main__':
                 '--decimal-types': ('test_decimal_types.py', 'decimal types'),
                 '--numeric-metadata': ('test_numeric_metadata.py', 'numeric metadata'),
                 '--temporal-metadata': ('test_temporal_metadata.py', 'temporal metadata'),
+                '--catalog-clients': ('test_client_regression.py', 'client regression'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
                     f'Usage: install_cis_acceptance.py MANIFEST_SHA256 [{options}]')
             if len(sys.argv) == 3:
                 selected = sys.argv[2]
-                checks = [selected]
-                if selected == '--temporal-metadata':
-                    checks.append('--numeric-metadata')
-                if '--numeric-metadata' in checks:
-                    checks.append('--default-reuse')
+                checks = {
+                    '--numeric-metadata': ['--numeric-metadata', '--default-reuse'],
+                    '--temporal-metadata': ['--temporal-metadata', '--numeric-metadata', '--default-reuse'],
+                    '--catalog-clients': ['--temporal-metadata', '--numeric-metadata', '--default-reuse', selected],
+                }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
                     required.append('test_windows_default_ctype.py')
                 if '--numeric-metadata' in checks:
                     required.append('test_decimal_types.py')
+                if selected == '--catalog-clients':
+                    from test_client_regression import SUITES, TYPES_HASH
+                    required.extend(f'test_windows_{item[1]}.py' for item in SUITES)
+                    source = ROOT.parents[1] / 'acceptance' / ROOT.name / 'types.db'
+                    require(sha256(source.read_bytes()).hexdigest() == TYPES_HASH, 'Wrong synthetic CIS fixture')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
@@ -138,7 +144,10 @@ if __name__ == '__main__':
                 for key in checks:
                     suite, description = suites[key]
                     report('Starting', description, 'checks')
-                    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / suite)], check=True)
+                    command = [sys.executable, '-X', 'utf8', str(ROOT / suite)]
+                    if key == '--catalog-clients':
+                        command.extend(['--package', ROOT.name])
+                    subprocess.run(command, check=True)
                 report('PASS CIS upgrade checks and', suites[selected][1])
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)

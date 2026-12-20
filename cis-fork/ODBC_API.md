@@ -691,11 +691,42 @@ and reads parameter metadata before executing each binding. Linux passed
 18 configurations, 756 declaration checks, 72 filtered catalog checks and
 144 bound executions, including a repeat with UBSan.
 
+Windows x64 build 22622 passed on dd01fae (20261220T205025.122155Z).
+The installed DLL matched the manifest. All 16 temporary DSN settings
+survived the upgrade. The DBC checks and Capture connection replay passed.
+The three session logs matched Linux after excluding platform and driver
+identification and normalizing line endings. ODBC 2 returned 9, 10 and 11
+for the temporal filters, including the previous DATE failure. The run
+covered 18 temporal configurations, 756 declarations, 72 filters, 144 bound
+executions, 36 numeric configurations and 1,092 executions in 84 reuse
+scenarios. All 19 copied databases passed integrity checks.
+
+## Floating-point catalog precision on alpha.363
+
+Alpha.362 returned binary precision to ODBC 2.x callers in SQLColumns,
+SQLSpecialColumns and SQLGetTypeInfo. The three catalogs now follow the
+[application ODBC version](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/datetime-data-types?view=sql-server-ver17).
+For SQLite REAL, DOUBLE and FLOAT declarations, ODBC 2.x reports 15 decimal
+digits and ODBC 3.x reports 53 bits. The [SQLColumns radix](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolumns-function?view=sql-server-ver17)
+is 10 or 2 respectively. Both retain an eight-byte transfer and NULL scale.
+NUMERIC(12,3) follows the double mapping by default. With DecimalTypes=1
+it retains precision 12, scale 3 and radix 10. No DSN migration is needed.
+
+Run `python3 -B tests/test_numeric_metadata.py --library /path/to/driver.so`
+on Linux. The new check failed on alpha.362. Direct calls and unixODBC
+passed all 72 catalog combinations with both DecimalTypes modes, including
+composite keys and full versus filtered type rows. The same checks passed
+with UBSan, including a separate build forcing the pre-3.37 key lookup
+path on current SQLite. This does not establish support for older runtimes.
+
 Windows acceptance is pending. Close ODBC clients and run the candidate's
-`install_cis_acceptance.py MANIFEST_SHA256 --temporal-metadata`. The upgrade
-and Capture replay run before the temporal, numeric and default reuse suites.
-Each suite writes a separate `logs/<UTC>/session.log`. The final success
-marker is `PASS CIS upgrade checks and temporal metadata`.
+`install_cis_acceptance.py MANIFEST_SHA256 --catalog-clients`. The script
+checks the synthetic fixture and suite files before the upgrade. The Capture
+replay, temporal, numeric and reuse tests precede 504 groups in 13 client
+suites. Each metadata suite writes `logs/<UTC>/session.log`. Client logs
+are under `logs/clients-<UTC>/`. Known Windows ANSI diagnostic field length
+deviations are counted separately. The expected final line is
+`PASS CIS upgrade checks and client regression`.
 
 ## Remaining work
 

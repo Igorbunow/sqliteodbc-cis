@@ -58,10 +58,11 @@ def metadata(o, h, db, table):
         require(got == expected, f'{table}: catalog mismatch: {got!r} vs {expected!r}')
 
 
-def numeric_catalog_details(o, h):
+def numeric_catalog_details(o, h, version):
     # Read actual catalog rows, not SQLDescribeCol for the catalog result set.
     # SQLColumns fields 9 and 10 are NULL for VARCHAR in ODBC 2 and 3.
     required_text = (12, 64, 64, None, None, 0)
+    floating = (8, 15, 8, None, 10, 1) if version == 2 else (8, 53, 8, None, 2, 1)
     expected = {
         'PartNumber': required_text,
         'PartType': required_text,
@@ -71,8 +72,8 @@ def numeric_catalog_details(o, h):
         'Description': (12, 255, 255, None, None, 0),
         'Integer32': (4, 10, 4, 0, 10, 1),
         'Integer64': (-5, 19, 8, 0, 10, 1),
-        'RealValue': (8, 53, 8, None, 2, 1),
-        'DecimalValue': (8, 53, 8, None, 2, 1),
+        'RealValue': floating,
+        'DecimalValue': floating,
         'Текст64': (12, 64, 64, None, None, 1),
     }
     with o.handle(3, h) as st:
@@ -107,8 +108,8 @@ def numeric_catalog_details(o, h):
 
 
 def result_metadata(o, h, version):
-    # Catalog precision for DOUBLE uses radix 2; SQLDescribeCol and legacy
-    # SQL_COLUMN_PRECISION instead use decimal digits.
+    # DOUBLE uses 53 bits in ODBC 3 descriptors. SQLDescribeCol and
+    # SQL_COLUMN_PRECISION use decimal digits in both application versions.
     expected = (
         ('Integer32', 4, 10, 10, 4, 11, 10),
         ('Integer64', -5, 19, 19, 8, 20, 10),
@@ -379,7 +380,7 @@ def main():
                     for table in TABLES:
                         run(f'ODBC{version} {table} catalog',lambda:metadata(o,h,db,table))
                     if args.catalog_only:
-                        run(f'ODBC{version} numeric catalog details',lambda:numeric_catalog_details(o,h))
+                        run(f'ODBC{version} numeric catalog details',lambda:numeric_catalog_details(o,h,version))
                         run(f'ODBC{version} result metadata ANSI/WCHAR',lambda:result_metadata(o,h,version))
                         if version==3:
                             run('ODBC3 signed predicates',lambda:signed_predicates(o,h))

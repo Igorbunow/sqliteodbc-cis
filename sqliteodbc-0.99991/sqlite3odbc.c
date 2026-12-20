@@ -15083,8 +15083,17 @@ static COL scolSpec3[] = {
     { "SYSTEM", "COLUMN", "NULLABLE", SQL_SMALLINT, 1 }
 };
 
+/* Approximate catalog precision is decimal in ODBC 2 and binary in
+ * ODBC 3. Descriptor precision and transfer lengths are independent. */
 static int
-catalog_precision(int type, int nosign, int mm, int dd, int *scale)
+catalog_radix(const STMT *s, int type)
+{
+    int radix = desc_radix(type);
+    return radix == 2 && !*s->ov3 ? 10 : radix;
+}
+
+static int
+catalog_precision(const STMT *s, int type, int nosign, int mm, int dd, int *scale)
 {
     int sub = catalog_datetime(type);
 
@@ -15099,9 +15108,40 @@ catalog_precision(int type, int nosign, int mm, int dd, int *scale)
 #endif
     }
     *scale = (sub == SQL_CODE_TIME || sub == SQL_CODE_TIMESTAMP) ? dd : -1;
-    if (type == SQL_FLOAT) return 24;
-    if (type == SQL_DOUBLE) return 53;
+    if (desc_radix(type) == 2) {
+        CISREC r = {0};
+        r.type = type;
+        fixed_numeric_parameter(&r, 0);
+        return *s->ov3 ? r.prec : (int)r.size;
+    }
     return mm;
+}
+
+static void
+special_column_metadata(STMT *s, DBC *d, char **out, const char *decl, int pseudo)
+{
+    int mm, dd, type, nosign = 0, scale;
+    char buf[32];
+
+    type = pseudo ? SQL_BIGINT : mapsqltype(decl, &nosign, *s->ov3,
+                                          s->nowchar[0], s->dobigint, d->decimal_types);
+    getmd(decl, type, &mm, &dd);
+    if (type == SQL_VARCHAR && mm > 255) type = SQL_LONGVARCHAR;
+#ifdef SQL_WLONGVARCHAR
+    if (type == SQL_WVARCHAR && mm > 255) type = SQL_WLONGVARCHAR;
+#endif
+    if (type == SQL_VARBINARY && mm > 255) type = SQL_LONGVARBINARY;
+    sprintf(buf, "%d", type);
+    out[2] = xstrdup(buf);
+    out[3] = xstrdup(decl);
+    sprintf(buf, "%d", catalog_precision(s, type, nosign, mm, dd, &scale));
+    out[4] = xstrdup(buf);
+    sprintf(buf, "%d", cis_default_transfer_size(type, nosign, s->nowchar[0], mm));
+    out[5] = xstrdup(buf);
+    if (scale >= 0) {
+        sprintf(buf, "%d", scale);
+        out[6] = xstrdup(buf);
+    }
 }
 
 /* SQLite 3.37 introduced table_list, including the WITHOUT ROWID flag.
@@ -15167,31 +15207,11 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width, const char *cata
     s->nrows = count;
     for (i = 1; i <= count; ++i) {
         char **src = rows + i * cols, **out = s->rows + i * width;
-        int pseudo = *src[2] == '1', mm, dd, type, nosign = 0, scale;
+        int pseudo = *src[2] == '1';
         const char *decl = pseudo ? src[1] : reported_column_decl(d, src[1]);
-        char buf[32];
-
-        type = pseudo ? SQL_BIGINT : mapsqltype(decl, &nosign, *s->ov3,
-                                              s->nowchar[0], s->dobigint, d->decimal_types);
-        getmd(decl, type, &mm, &dd);
-        if (type == SQL_VARCHAR && mm > 255) type = SQL_LONGVARCHAR;
-#ifdef SQL_WLONGVARCHAR
-        if (type == SQL_WVARCHAR && mm > 255) type = SQL_WLONGVARCHAR;
-#endif
-        if (type == SQL_VARBINARY && mm > 255) type = SQL_LONGVARBINARY;
         out[0] = xstrdup(stringify(SQL_SCOPE_SESSION));
         out[1] = xstrdup(src[0]);
-        sprintf(buf, "%d", type);
-        out[2] = xstrdup(buf);
-        out[3] = xstrdup(decl);
-        sprintf(buf, "%d", catalog_precision(type, nosign, mm, dd, &scale));
-        out[4] = xstrdup(buf);
-        sprintf(buf, "%d", cis_default_transfer_size(type, nosign, s->nowchar[0], mm));
-        out[5] = xstrdup(buf);
-        if (scale >= 0) {
-            sprintf(buf, "%d", scale);
-            out[6] = xstrdup(buf);
-        }
+        special_column_metadata(s, d, out, decl, pseudo);
         out[7] = xstrdup(pseudo ? stringify(SQL_PC_PSEUDO) : stringify(SQL_PC_NOT_PSEUDO));
         out[8] = xstrdup(stringify(SQL_NO_NULLS));
     }
@@ -15400,7 +15420,6 @@ nodata_but_rowid:
 			s->rows[roffs + 0] =
 			    xstrdup(stringify(SQL_SCOPE_SESSION));
 			s->rows[roffs + 1] = xstrdup(rowpp[m * nncols + k]);
-			s->rows[roffs + 4] = xstrdup("0");
 			s->rows[roffs + 7] =
 			    xstrdup(stringify(SQL_PC_NOT_PSEUDO));
 			if (namecc >= 0 && typecc >= 0) {
@@ -15410,35 +15429,10 @@ nodata_but_rowid:
 				if (strcmp(rowppp[ii * nnncols + namecc],
 					   rowpp[m * nncols + k]) == 0) {
 				    const char *typen = reported_column_decl(d, rowppp[ii * nnncols + typecc]);
-				    int sqltype, mm, dd, isnullable = 0;
+				    int isnullable = 0;
 				    char buf[32];
 
-				    s->rows[roffs + 3] = xstrdup(typen);
-				    sqltype = mapsqltype(typen, NULL, *s->ov3,
-							 s->nowchar[0],
-							 s->dobigint, d->decimal_types);
-				    getmd(typen, sqltype, &mm, &dd);
-#ifdef SQL_LONGVARCHAR
-				    if (sqltype == SQL_VARCHAR && mm > 255) {
-					sqltype = SQL_LONGVARCHAR;
-				    }
-#endif
-#ifdef WINTERFACE
-#ifdef SQL_WLONGVARCHAR
-				    if (sqltype == SQL_WVARCHAR && mm > 255) {
-					sqltype = SQL_WLONGVARCHAR;
-				    }
-#endif
-#endif
-				    if (sqltype == SQL_VARBINARY && mm > 255) {
-					sqltype = SQL_LONGVARBINARY;
-				    }
-				    sprintf(buf, "%d", sqltype);
-				    s->rows[roffs + 2] = xstrdup(buf);
-				    sprintf(buf, "%d", mm);
-				    s->rows[roffs + 5] = xstrdup(buf);
-				    sprintf(buf, "%d", dd);
-				    s->rows[roffs + 6] = xstrdup(buf);
+				    special_column_metadata(s, d, s->rows + roffs, typen, 0);
 				    if (notnullcc >= 0) {
 					char *inp =
 					   rowppp[ii * nnncols + notnullcc];
@@ -25634,11 +25628,11 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
                          * Unused catalog fields remain SQL NULL. */
                         {
                             int sub = catalog_datetime(sqltype);
-                            int radix = desc_radix(sqltype);
+                            int radix = catalog_radix(s, sqltype);
                             int size = mm, scale = -1;
                             int bytes = cis_default_transfer_size(sqltype, nosign,
                                                                   s->nowchar[0], mm);
-                            size = catalog_precision(sqltype, nosign, mm, dd, &scale);
+                            size = catalog_precision(s, sqltype, nosign, mm, dd, &scale);
                             sprintf(buf, "%d", sqltype);
                             s->rows[ir + 4] = xstrdup(buf);
                             s->rows[ir + 13] = xstrdup(sub ? stringify(SQL_DATETIME) : buf);
@@ -25858,7 +25852,7 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
     s->rows[offs + 1] = tcode;
     if (asize >= 19) {
         int sub = catalog_datetime(type);
-        int radix = desc_radix(type);
+        int radix = catalog_radix(s, type);
         s->rows[offs + 15] = sub ? stringify(SQL_DATETIME) : tcode;
         s->rows[offs + 16] = sub == SQL_CODE_DATE ? stringify(SQL_CODE_DATE) :
                              sub == SQL_CODE_TIME ? stringify(SQL_CODE_TIME) :
@@ -25923,7 +25917,7 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
 #endif
     case SQL_FLOAT:
     case SQL_DOUBLE:
-	s->rows[offs + 2] = "53";
+	s->rows[offs + 2] = *s->ov3 ? "53" : "15";
 	break;
 #ifdef SQL_TYPE_DATE
     case SQL_TYPE_DATE:

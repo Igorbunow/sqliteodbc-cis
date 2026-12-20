@@ -1026,6 +1026,10 @@ subcode in ODBC 3. Non-temporal subcodes are NULL. Alpha.102 reported
 10 decimal digits for INTEGER, 24 binary digits for FLOAT and 53 for
 DOUBLE. [Alpha.360](ODBC_API.md#fixed-numeric-parameter-metadata-on-alpha360)
 reports 53 for both FLOAT and DOUBLE to match their binary64 binding.
+From [alpha.363](ODBC_API.md#floating-point-catalog-precision-on-alpha363),
+ODBC 2.x catalogs report 15 decimal digits for these types. ODBC 3.x
+catalogs retain 53 bits. SQLColumns reports radix 10 and 2 respectively.
+SQLDescribeCol and SQLDescribeParam report 15 decimal digits in both cases.
 Binary literal delimiters produce SQLite X'...' syntax.
 Each open catalog owns its type codes across calls on other statements.
 

@@ -5603,12 +5603,12 @@ def metadata_checks(api, dbc):
     print('PASS IPD type names, signedness, rebind and truncation')
     typeinfo = fn('SQLGetTypeInfoW', P, S)
     expected102 = {
-        6: (b'24', None, None, b'6', None, b'2'),
+        6: (b'53', None, None, b'6', None, b'2'),
         4: (b'10', None, None, b'4', None, b'10'),
         8: (b'53', None, None, b'8', None, b'2'),
         91: (b'10', b"'", b"'", b'9', b'1', None),
-        92: (b'8', b"'", b"'", b'9', b'2', None),
-        93: (b'32', b"'", b"'", b'9', b'3', None),
+        92: (b'18', b"'", b"'", b'9', b'2', None),
+        93: (b'29', b"'", b"'", b'9', b'3', None),
         -3: (b'255', b"X'", b"'", b'-3', None, None),
         -4: (b'65536', b"X'", b"'", b'-4', None, None),
     }

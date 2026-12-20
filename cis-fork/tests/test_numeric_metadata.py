@@ -59,24 +59,50 @@ def inferred(api, dbc, version, big, note):
                 if code != -7:
                     ird = api.descriptor(st, i)
                     require(ird[:4] == fields[:4] and ird[-1] == unsigned, f'{name} IRD {ird}')
+    with api.handle(3, dbc) as st:
+        api.ok(api.columns(st, None, 0, None, 0, api.inbuf('Measurements'), -3, None, 0),
+               'Column catalog')
+        rows = api.rows(st, 12 if version == 2 else 18)
+        require(len(rows) == len(COLUMNS), 'Catalog row count')
+        for row, (name, code, digits, precision, unsigned) in zip(rows, COLUMNS):
+            if big and code == 4:
+                code, digits, precision = -5, 19 + unsigned, 19 + unsigned
+            if code != -7:
+                size = digits if version == 2 else precision
+                radix = '2' if code == 8 and version != 2 else '10'
+                require((row[4], row[6], row[9]) == (str(code), str(size), radix),
+                        f'Catalog {name} {row[4:10]}')
+
+
+def catalogs(api, dbc, version, decimal, note):
+    size, radix = ('15', '10') if version == 2 else ('53', '2')
+    expected = [(name, '8', size, '8', None, radix) for name in 'abcd']
+    if decimal:
+        expected[-1] = ('d', '2', '12', '14', '3', '10')
+    with api.handle(3, dbc) as st:
+        api.ok(api.columns(st, None, 0, None, 0, api.inbuf('FloatKey'), -3, None, 0), 'SQLColumns')
+        columns = [(r[3], r[4], *r[6:10]) for r in api.rows(st, 12 if version == 2 else 18)]
+        require(columns == expected, f'Float columns {columns}')
+    with api.handle(3, dbc) as st:
+        api.ok(api.special(st, 1, None, 0, None, 0, api.inbuf('FloatKey'), -3, 2, 1), 'SQLSpecialColumns')
+        keys = [(r[1], r[2], *r[4:7]) for r in api.rows(st, 8)]
+        require(keys == [r[:-1] for r in expected], f'Float key {keys}')
+    width = 15 if version == 2 else 19
+    with api.handle(3, dbc) as st:
+        api.ok(api.typeinfo(st, 0), 'All types')
+        full = [r for r in api.rows(st, width) if r[1] in ('6', '8')]
+    types = [('float', '6', size), ('double', '8', size)]
+    if not decimal:
+        types.append(('numeric', '8', size))
+    require(sorted(r[:3] for r in full) == sorted(types), f'Floating types {full}')
     if version != 2:
+        require(all(r[17] == radix for r in full), f'Floating radix {full}')
+    for code in (6, 8):
         with api.handle(3, dbc) as st:
-            api.ok(api.columns(st, None, 0, None, 0, api.inbuf('Measurements'), -3, None, 0),
-                   'Column catalog')
-            rows = api.rows(st, 18)
-            require(len(rows) == len(COLUMNS), 'Catalog row count')
-            for row, (name, code, _, precision, unsigned) in zip(rows, COLUMNS):
-                if big and code == 4:
-                    code, precision = -5, 19 + unsigned
-                if code != -7:
-                    require((row[4], row[6], row[9]) == (str(code), str(precision), '2' if code == 8 else '10'),
-                            f'Catalog {name} {row[4:10]}')
-        for code in (6, 8):
-            with api.handle(3, dbc) as st:
-                api.ok(api.typeinfo(st, code), 'Type catalog')
-                rows = api.rows(st, 19)
-                require(rows and all(row[1] == str(code) and row[2] == '53' and row[17] == '2'
-                                     for row in rows), f'Floating type catalog {code} {rows}')
+            api.ok(api.typeinfo(st, code), 'Filtered types')
+            rows = api.rows(st, width)
+            require(rows == [r for r in full if r[1] == str(code)], f'Filter {code} {rows}')
+    note('Catalog', version, decimal, columns, keys, [r[:3] for r in full])
 
 
 def bound(api, dbc, version, note):
@@ -199,7 +225,9 @@ def run(folder, note):
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         columns = ','.join(f'v{i} {item[0]}' for i, item in enumerate(COLUMNS))
         db.execute(f'CREATE TABLE Measurements({columns})')
-    total = 0
+        db.execute('CREATE TABLE FloatKey(a REAL,b DOUBLE PRECISION,c FLOAT(9),d NUMERIC(12,3),'
+                   'PRIMARY KEY(a,b,c,d)) WITHOUT ROWID')
+    total = catalog_count = 0
     for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
         api = DecimalAPI(lib, mode, lib is direct)
         for version in (2, 3, 380):
@@ -210,17 +238,23 @@ def run(folder, note):
                             f'BigInt={big};StepAPI={step};')
                     with api.opened(conn, version) as dbc:
                         inferred(api, dbc, version, big, note)
+                        catalogs(api, dbc, version, False, note)
+                        catalog_count += 1
                         bound(api, dbc, version, note)
                         rounding(api, dbc)
                         overrides(api, dbc, version, note)
                         if version != 2:
                             descriptor_edits(api, dbc, lib, big, note)
+                    with api.opened(conn + 'DecimalTypes=1;', version) as dbc:
+                        catalogs(api, dbc, version, True, note)
+                        catalog_count += 1
                     total += 1
         note('PASS route', route, total)
-    require(total == 36, 'Incomplete matrix')
+    require(total == 36 and catalog_count == 72, 'Incomplete matrix')
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
         require(db.execute('SELECT count(*) FROM Measurements').fetchone() == (0,), 'Unexpected writes')
+    note('PASS FLOATING CATALOGS', catalog_count)
     note('PASS NUMERIC METADATA', total)
 
 
@@ -231,7 +265,7 @@ if __name__ == '__main__':
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         def report(*args):
             print(*args, file=log)
-            if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'PASS override, reset and casts'):
+            if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'Catalog', 'PASS override, reset and casts'):
                 print(*args, flush=True)
         try:
             run(folder, report)
