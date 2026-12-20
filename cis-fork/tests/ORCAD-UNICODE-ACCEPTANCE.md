@@ -341,3 +341,32 @@ It also matched the CLI, GTK and Wine outputs. Only `EdgeTypes.Integer64`
 changed in the copy. DBFieldType changed from -5 to 12 and DBFieldPrecision
 from 19 to 20. DBFieldLength was already 20. The original DBC and database
 retained their recorded hashes.
+
+### Scripted upgrade to alpha.356
+
+On the acceptance station, put the two architecture builds of the DBC
+tools in the package, with the x86 files under `win32/`. Keep the original
+`CIS_TYPES.DBC` and `orcad_cis_types.db` fixtures in the transfer root.
+Ship [install_cis_acceptance.py](install_cis_acceptance.py), Test-DBC.ps1,
+CisPackage.psm1, test_dbc_bigint.py, test_cis_bigint.py, test_cis_replay.py
+and test_windows_odbc.py together in the candidate test directory.
+
+After closing clients, run the Python helper with 64-bit Python and the
+SHA-256 of the package manifest as its only argument. The helper records
+the old DLL hash, creates a disposable User DSN and snapshots its values
+before starting Test-DBC.ps1 with installation enabled. No application
+ODBC connection is held during removal. To exercise component changes
+on the alpha.355 default installation, confirm the SQLite shell alone is
+preselected among optional items, then select both DBC tools as well.
+
+Check the new hash and component log. The same DSN must retain its
+settings, return read-only status and read the original test row through
+SQLConnectW and SQLDriverConnectA. A separate disposable DSN runs the
+alpha.353 replay checks without Capture. Expect `PASS CIS installation
+and replay` in `logs/<UTC>/upgrade.log`. An absent registration or a rerun
+on the same DLL does not demonstrate an upgrade.
+
+Local checks covered 34 PowerShell cases. An isolated Wine run with
+dummy payloads and a private registry key covered all eight component
+selections, the default and four invalid inputs. It checked installed and
+removed files and retention of user files. Windows x64 upgrade pending.

@@ -105,6 +105,11 @@ run standalone. Use `DBC_WIN32=1` for a portable 32-bit pair targeting
 XP. Linux has a GTK 3 GUI and a separate CLI. These converters have
 no Python runtime dependency. Driver and SQLite behavior are unchanged.
 
+Alpha.356 keeps the previous component selection when a [scripted
+upgrade](#updating-the-windows-acceptance-station) starts from alpha.355
+or later in this series. Review or change it in **Choose Components**.
+Fresh installations retain the defaults above. Existing DSNs stay in place.
+
 ## Why this fork exists
 
 OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. With OEMCP=0, upstream returns UTF-8 bytes for this buffer; an ANSI CP1251 client reads mojibake. With OEMCP=1 on the measured system (ACP=1251, OEMCP=866, Russian thread locale, ANSI file APIs), the same upstream path produces the correct CP1251 bytes. The SQLite database remains UTF-8. `NoWCHAR=0` worked for metadata; no SQL type remapping is necessary.
@@ -216,9 +221,14 @@ The installer script needs no Python or extra installation switch.
    CIS uninstall wizard. The script waits for the DLL, uninstaller and
    registrations to disappear before starting setup. Leave DSNs and data
    in place for the upgrade. Windows may request elevation for each wizard.
-3. Choose components again at setup. The script verifies the installed
-   version, registration and DLL hash. If setup is cancelled after removal,
-   rerun the command to restore access. There is no automatic rollback.
+3. Review the initial choices in setup. The script reads the three optional
+   component flags before removing alpha.355 or later. It passes their sum
+   as `/CISCOMPONENTS=N` to setup (SQLite shell 1, DBC GUI 2, DBC CLI 4).
+   Zero means driver only. The driver is always required. The choices
+   apply to this run only. Upgrades from older packages use the defaults.
+4. The script verifies the installed version, registration and DLL hash.
+   If setup is cancelled after removal, rerun the command and select
+   components again to restore access. There is no automatic rollback.
 
 An ambiguous registration, downgrade or failed removal stops the upgrade.
 The standalone NSIS installer still refuses an existing registration.
@@ -228,6 +238,13 @@ tests. Without the switch that test never changes the installation.
 `Test-CisUpgrade.ps1` exercises the upgrade decisions with simulated
 registrations and process results. Each script writes a new log under
 `tests/<candidate>/logs/`.
+
+For a full station test, run [install_cis_acceptance.py](tests/install_cis_acceptance.py)
+with the manifest hash instead of launching either wizard separately.
+It calls the DBC installer test with installation enabled, verifies a
+disposable User DSN across the upgrade and runs the Capture replay probe.
+It requires the x86 and x64 DBC tools, test helpers and synthetic fixtures
+listed in the [acceptance record](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
 ### SQLite source selection
 

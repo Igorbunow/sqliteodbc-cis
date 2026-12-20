@@ -1,0 +1,108 @@
+"""Install the Windows x64 candidate and verify one disposable DSN across the upgrade."""
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import traceback
+
+from test_cis_replay import check_database, fixture
+from test_windows_odbc import DRIVER, ODBC, ODBC_INI, ODBC_INST, P, require, user_dsn
+
+ROOT = Path(__file__).resolve().parent
+
+
+def snapshot(reg, name):
+    """Read only the test DSN and its list entry, including registry value types."""
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + r'\ODBC Data Sources') as key:
+        entry = reg.QueryValueEx(key, name)
+        require(entry == (DRIVER, reg.REG_SZ), 'Test DSN registration changed')
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
+        return sorted(reg.EnumValue(key, i) for i in range(reg.QueryInfoKey(key)[1]))
+
+
+def registration(reg):
+    try:
+        with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
+            return Path(reg.QueryValueEx(key, 'Driver')[0])
+    except FileNotFoundError:
+        return None
+
+
+def install(pin):
+    # The PowerShell runner validates the entire package before starting either
+    # wizard. Its Python checks run in separate processes and release the DLL.
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    subprocess.run([str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                    str(ROOT / 'Test-DBC.ps1'), '-ManifestHash', pin, '-Install'], check=True)
+
+
+def verify_connection(name):
+    api = ODBC()
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC version')
+        for route in ('SQLConnectW', 'SQLDriverConnectA'):
+            with api.connection(env, name, route, None, 1, 1) as (h, _):
+                status = C.create_unicode_buffer(8)
+                api.ok(api.info['W'](h, 25, status, C.sizeof(status), None), 2, h, 'Read-only status')
+                require(status.value == 'Y', f'{route} lost DSN read-only protection')
+                api.value(h, 'SELECT PartNumber FROM Component', b'UPGRADE')
+                api.value(h, 'SELECT "Value" FROM Component', b'10k')
+
+
+def run(reg, folder, pin, note):
+    require(re.fullmatch('[0-9a-fA-F]{64}', pin), 'Expected SHA-256 of SHA256SUMS')
+    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    require(sha256(manifest.read_bytes()).hexdigest() == pin.lower(), 'Wrong manifest')
+    old = registration(reg)
+    if old is None:
+        note('No previous registration. Checking installation only.')
+        install(pin)
+    else:
+        # Never load the old DLL into this process. A live ODBC handle could
+        # prevent the uninstaller from removing it.
+        previous = sha256(old.read_bytes()).hexdigest()
+        note('Previous DLL SHA256', previous)
+        db = folder / 'Before.db'
+        fixture(db, 'UPGRADE')
+        with user_dsn(reg, db, old, 1, 1, 1) as name:
+            note('Temporary User DSN', name)
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0, reg.KEY_SET_VALUE) as key:
+                for field in ('ReadOnly', 'BigIntAsText', 'ForceDSNDatabase', 'AdvisoryAccessMode'):
+                    reg.SetValueEx(key, field, 0, reg.REG_SZ, '1')
+            before = snapshot(reg, name)
+            install(pin)
+            current = registration(reg)
+            require(current is not None, 'Missing driver after installation')
+            digest = sha256(current.read_bytes()).hexdigest()
+            note('Current DLL SHA256', digest)
+            require(snapshot(reg, name) == before, 'Temporary DSN settings changed')
+            verify_connection(name)
+            check_database(db, [('UPGRADE', '10k')])
+            note('PASS DSN preserved', len(before), 'settings, read-only SQLConnectW and SQLDriverConnectA')
+            note('DLL changed' if previous != digest else 'Same DLL, verification only')
+        note('PASS temporary DSN cleanup')
+    subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'test_cis_replay.py')], check=True)
+    note('PASS CIS installation and replay')
+
+
+if __name__ == '__main__':
+    folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    print('Log', folder / 'upgrade.log', flush=True)
+    with (folder / 'upgrade.log').open('x', encoding='utf8', buffering=1) as log:
+        def report(*values):
+            print(*values, file=log)
+            print(*values, flush=True)
+        try:
+            require(sys.platform == 'win32' and sys.maxsize > 2**32, 'Use Windows x64 Python')
+            require(len(sys.argv) == 2, 'Usage: install_cis_acceptance.py MANIFEST_SHA256')
+            import winreg
+            run(winreg, folder, sys.argv[1], report)
+        except (Exception, KeyboardInterrupt):
+            traceback.print_exc(file=log)
+            report('FAIL CIS installation and replay')
+            sys.exit(1)

@@ -14,7 +14,7 @@ try {
         New-Item -ItemType Directory -Path $Dir -Force | Out-Null
         $Dll = Join-Path $Dir 'sqlite3odbc-cis.dll'
         $Exe = Join-Path $Dir 'uninstall.exe'
-        $Version = '0.2.0-alpha.355.test.cis.40507e9'
+        $Version = '0.2.0-alpha.356.test.cis.fixture'
         $Older = '0.2.0-alpha.354.test.cis.33ff17d'
         $Setup = "sqliteodbc-cis-win64-$Version.exe"
         $Installer = Join-Path $Root $Setup
@@ -47,9 +47,10 @@ try {
         function Start-Sleep([int]$Milliseconds) {
             if ($Case -eq 'delayed') { $script:Registration = $null }
         }
-        function Start-Process([string]$FilePath, [switch]$Wait, [switch]$PassThru) {
+        function Start-Process([string]$FilePath, [switch]$Wait, [switch]$PassThru, [string]$ArgumentList) {
             if (!$Wait -or !$PassThru) { throw 'Must wait for the wizard result' }
             if ($FilePath -eq $Exe) {
+                if ($ArgumentList) { throw 'Unexpected uninstaller arguments' }
                 $script:Calls += 'Uninstaller'
                 if ($Case -eq 'cancel') { return @{ ExitCode = 1 } }
                 if ($Case -notin 'delayed','stale') { $script:Registration = $null }
@@ -59,16 +60,24 @@ try {
             } else {
                 $script:Calls += 'Installer'
                 if ($FilePath -ne $Installer) { throw 'Wrong installer' }
+                $Expected = if ($Mask -ge 0) { "/CISCOMPONENTS=$Mask" } else { '' }
+                if ($ArgumentList -cne $Expected) { throw "Unexpected setup arguments [$ArgumentList]" }
                 if ($Case -eq 'setup-cancel') { return @{ ExitCode = 1 } }
                 if ($Case -ne 'no-result') { Set-Registration $Version }
             }
             return @{ ExitCode = 0 }
         }
 
-        function Test-Case($Case, $Build, $Order, $ErrorPattern = '', [switch]$VerifyOnly) {
+        function Test-Case($Case, $Build, $Order, $ErrorPattern = '', [switch]$VerifyOnly, [int]$Mask = -1) {
             $script:Calls = @()
             $script:Registration = $null
             if ($Build) { Set-Registration $Build }
+            if ($Mask -ge 0) {
+                $Product = $script:Registration.Product
+                if ($Mask -band 1) { $Product | Add-Member SQLiteCLI 1 }
+                if ($Mask -band 2) { $Product | Add-Member DbcGUI 1 }
+                if ($Mask -band 4) { $Product | Add-Member DbcCLI 1 }
+            }
             $Hash = $Pin
             [IO.File]::WriteAllText($Installer, 'installer')
             switch ($Case) {
@@ -96,6 +105,9 @@ try {
         }
         Test-Case fresh '' 'Installer'
         Test-Case upgrade $Older 'Uninstaller,Installer'
+        foreach ($Selection in 0..7) {
+            Test-Case "components-$Selection" '0.2.0-alpha.355.test.cis.40507e9' 'Uninstaller,Installer' -Mask $Selection
+        }
         Test-Case delayed $Older 'Uninstaller,Installer'
         Test-Case same $Version ''
         Test-Case verify $Version '' -VerifyOnly
@@ -113,8 +125,8 @@ try {
         Test-Case newer '0.2.0-alpha.1000' '' 'Not a newer'
         Test-Case older '0.2.0-alpha.99' 'Uninstaller,Installer'
         Test-Case series '0.1.0-alpha.1' '' 'Not a newer'
-        Test-Case patch '0.2.0-alpha.355.1' '' 'Not a newer'
-        Test-Case rebuild '0.2.0-alpha.355.test.other' '' 'Not a newer'
+        Test-Case patch '0.2.0-alpha.356.1' '' 'Not a newer'
+        Test-Case rebuild '0.2.0-alpha.356.test.other' '' 'Not a newer'
         Test-Case unknown 'unknown' '' 'Cannot order'
         Test-Case pin $Older '' 'SHA-256 mismatch'
         Test-Case damaged $Older '' 'SHA-256 mismatch'

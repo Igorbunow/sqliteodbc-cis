@@ -84,9 +84,14 @@ function Get-CisAlpha([string]$Version) {
     [pscustomobject]@{ Base = [version]$Matches[1]; Alpha = [int]$Matches[2]; Patch = [int]$Matches[3] }
 }
 
-function Start-CisWizard([string]$Path, [string]$Action) {
+function Start-CisWizard([string]$Path, [string]$Action, [int]$Components = -1) {
     Write-Host "Starting $Action $Path"
-    $Process = Start-Process -FilePath $Path -Wait -PassThru
+    if ($Components -ge 0) {
+        Write-Host "Initial component selection $Components (SQLiteCLI=1, DbcGUI=2, DbcCLI=4)"
+        $Process = Start-Process -FilePath $Path -ArgumentList "/CISCOMPONENTS=$Components" -Wait -PassThru
+    } else {
+        $Process = Start-Process -FilePath $Path -Wait -PassThru
+    }
     Write-Host "$Action exit code $($Process.ExitCode)"
     if ($Process.ExitCode -ne 0) { throw "$Action cancelled or failed." }
 }
@@ -105,7 +110,17 @@ function Remove-PreviousCis($State, [string]$Target) {
         !(Test-Path -LiteralPath $Exe -PathType Leaf)) {
         throw 'Missing or unexpected CIS uninstaller. No changes made.'
     }
-    Write-Host 'Close all ODBC clients. Complete the CIS uninstall wizard to continue.'
+    # Older installers always included sqlite3.exe and recorded no choices.
+    # Since alpha.355 an absent flag means that component was deselected.
+    $Components = -1
+    if ($Old.Alpha -ge 355 -and $New.Alpha -ge 356) {
+        $Components = 0
+        if ($Product.SQLiteCLI -eq 1) { $Components += 1 }
+        if ($Product.DbcGUI -eq 1) { $Components += 2 }
+        if ($Product.DbcCLI -eq 1) { $Components += 4 }
+        Write-Host "Previous component selection $Components. You can change it in setup."
+    }
+    Write-Host 'Close all ODBC clients and installed CIS tools. Complete the CIS uninstall wizard to continue.'
     Write-Host 'After removal, finish the new installation to restore access through this driver.'
     Start-CisWizard $Exe 'Uninstaller'
     # NSIS can finish removal in a child process. Registry keys may disappear
@@ -114,7 +129,7 @@ function Remove-PreviousCis($State, [string]$Target) {
         if ($null -eq (Get-CisState) -and !(Test-Path -LiteralPath $State.Driver.Driver) -and
             !(Test-Path -LiteralPath $Exe)) {
             Write-Host 'PASS previous CIS version removed'
-            return
+            return $Components
         }
         Start-Sleep -Milliseconds 500
     }
@@ -132,13 +147,14 @@ function Install-CisPackage {
             throw 'Requested CIS version is not installed. Run Install-CIS.ps1 or use Test-DBC.ps1 -Install.'
         }
         Assert-CisHash $Package.Installer $Package.InstallerHash
+        $Components = -1
         if ($null -ne $State) {
-            Remove-PreviousCis $State $Package.Version
+            $Components = Remove-PreviousCis $State $Package.Version
             Assert-CisHash $Package.Installer $Package.InstallerHash
         } else {
             Write-Host 'No CIS x64 installation found.'
         }
-        Start-CisWizard $Package.Installer 'Installer'
+        Start-CisWizard $Package.Installer 'Installer' $Components
         $State = Get-CisRegistration
         if ($null -eq $State -or $State.Product.DisplayVersion -ne $Package.Version) {
             throw 'Installer finished without registering the requested CIS version.'

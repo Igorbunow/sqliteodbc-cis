@@ -3,6 +3,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "Sections.nsh"
+!include "FileFunc.nsh"
 !ifndef CIS_VERSION
   !error "CIS_VERSION must be supplied by build-win64.sh"
 !endif
@@ -40,6 +41,7 @@ Function .onInit
   IfErrors +3
   MessageBox MB_ICONSTOP "A registration for the CIS fork already exists. Remove it first."
   Abort
+  Call InitCisComponents
 FunctionEnd
 Section "SQLite3 ODBC CIS driver (required)" SecDriver
   SectionIn RO
@@ -63,6 +65,32 @@ SectionEnd
 Section /o "OrCAD CIS DBC converter (command line)" DbcCLI
   File "cis-dbc.exe"
 SectionEnd
+
+; Optional starting selection for upgrades. The operator can still edit it.
+; The required driver is never part of the mask.
+Function InitCisComponents
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/CISCOMPONENTS=" $1
+  IfErrors done
+  ; Accept only the canonical single digits 0 through 7.
+  IntOp $2 $1 & 7
+  StrCmpS $2 $1 0 done
+  IntOp $2 $1 & 1
+  ${If} $2 == 0
+    !insertmacro UnselectSection ${SQLiteCLI}
+  ${EndIf}
+  IntOp $2 $1 & 2
+  ${If} $2 != 0
+    !insertmacro SelectSection ${DbcGUI}
+  ${EndIf}
+  IntOp $2 $1 & 4
+  ${If} $2 != 0
+    !insertmacro SelectSection ${DbcCLI}
+  ${EndIf}
+done:
+  ClearErrors
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDriver} "Register the 64-bit SQLite ODBC driver. Existing databases and DSNs are preserved."
@@ -124,7 +152,7 @@ Function un.onInit
   StrCmp $0 "$INSTDIR\sqlite3odbc-cis.dll" +3
   MessageBox MB_ICONSTOP "Registration does not point to this installation. No changes made."
   Abort
-  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Close all ODBC clients and remove DSNs that use the CIS fork (including other users' DSNs) before continuing. This uninstaller preserves DSNs and databases." IDOK +2
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "Close all ODBC clients and installed CIS tools before continuing. For an upgrade, keep your DSNs and install the new driver after removal. This uninstaller preserves DSNs and databases." IDOK +2
   Abort
 FunctionEnd
 Section "Uninstall"

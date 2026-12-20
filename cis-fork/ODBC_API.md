@@ -50,9 +50,12 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify the [Capture CIS connection replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-explicit-readonly-replay-on-alpha352) with a disposable DSN.
-2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-3. Compare event support and recovery behavior across Windows manager versions.
+The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
+passed with a disposable DSN on alpha.353. Keep it in the
+[upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
+
+1. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
+2. Compare event support and recovery behavior across Windows manager versions.
 
 ## Historical alpha.219 audit of alpha.218
 
