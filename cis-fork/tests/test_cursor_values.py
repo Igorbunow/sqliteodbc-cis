@@ -283,7 +283,7 @@ def policy(api, settings, peer, label, note):
         check_mode(api, db, 4)
         if api.direct:
             for key, expected in ((43, 9), (78, 1), (83, 0), (10001, 0),
-                                  (145, 121), (147, 1), (151, 105), (168, 9)):
+                                  (145, 0x18f9), (147, 0x1881), (151, 0x18e9), (168, 0x1889)):
                 mask = I()
                 api.ok(api.info(db, key, C.byref(mask), 4, None), f'Capability {key}')
                 require(mask.value == expected, f'Capability {key} mask {mask.value}')

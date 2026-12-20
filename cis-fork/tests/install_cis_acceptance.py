@@ -119,6 +119,7 @@ if __name__ == '__main__':
                 '--odbc-inventory': ('test_odbc_inventory.py', 'ODBC inventory'),
                 '--cursor-values': ('test_cursor_values.py', 'cursor value checks'),
                 '--cursor-policy': ('test_cursor_values.py', 'cursor policy'),
+                '--cursor-limits': ('test_cursor_limits.py', 'cursor limits'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
@@ -135,6 +136,8 @@ if __name__ == '__main__':
                     **{key: catalogs + ['--catalog-clients', '--computed-integers',
                                         '--odbc-inventory', key]
                        for key in ('--cursor-values', '--cursor-policy')},
+                    '--cursor-limits': catalogs + ['--catalog-clients', '--computed-integers',
+                                                   '--odbc-inventory', '--cursor-policy', selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':

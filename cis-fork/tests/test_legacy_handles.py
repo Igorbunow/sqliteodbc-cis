@@ -107,7 +107,9 @@ def exercise(lib, driver, version, log, masks_only=False):
             # NEXT only, or all scroll directions, no-change locking,
             # position, refresh, both positioned writes and all bulk operations.
             flags(key, 1 if not kind else 0xf7e4f)
-            flags(key + 1, (9 if kind else 1) | sensitivity)
+            # MAX_ROWS limits SELECT and catalogs. A live forward stream has no total yet.
+            exact = 0 if step and not kind else 0x1000
+            flags(key + 1, (9 if kind else 1) | sensitivity | 0x880 | exact)
             table = f'cursor_probe_{kind}'
             sql(db, f'CREATE TABLE {table}(id INTEGER PRIMARY KEY, v INTEGER)')
             sql(db, f'INSERT INTO {table} VALUES(11,101),(22,202)')

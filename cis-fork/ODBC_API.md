@@ -966,7 +966,7 @@ ASan and UBSan. A separate process test retained 20 in 192 update
 and delete attempts covering both attribute orders and all four explicit
 concurrency requests.
 
-Windows acceptance is combined with [alpha.369](#affected-rows-on-alpha369).
+Windows acceptance passed with [alpha.369](#affected-rows-on-alpha369).
 
 ## Affected rows on alpha.369
 
@@ -989,15 +989,53 @@ constraint failure. After correction the direct regression retained two
 completed rows on both bound and deferred errors and on cancellation
 before the token, after the token and after SQLPutData.
 
-Windows acceptance is pending. Upgrade directly from alpha.367. Run
-`install_cis_acceptance.py MANIFEST_SHA256 --cursor-policy` with the
-matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
-synthetic types.db. This repeats the upgrade and earlier suites, then
-uses noninteractive ConfigDSN on a disposable User DSN. Expect
-`PASS CURSOR POLICY 96 snapshots 48 substitutions`,
-`PASS ROW COUNTS 36 cursor writes 24 DML`, `PASS CURSOR VALUES 108`
-and `PASS CIS upgrade checks and cursor policy`. The `--cursor-values`
-option retains the interactive checkbox test.
+Windows x64 passed the upgrade from alpha.367 on 2026-12-20 UTC
+(`9334764`). All 16 settings survived. ConfigDSN saved both values of
+CheckCursorValues and the temporary DSNs were removed. Direct Unicode
+and manager ANSI and Unicode matched Linux for 96 snapshots, 48
+substitutions, 36 cursor writes, 24 ordinary writes and 108 conflicts.
+The run retained all 4,788 metadata cases and 504 client groups with the
+six known ANSI length exceptions. All 25 databases passed integrity
+checks. The Capture replay kept A unchanged and added TMP-1 only to B.
+
+## Cursor limits on alpha.370
+
+On alpha.369, a StepAPI SELECT limited to two rows still blocked a
+competing DELETE-journal writer after two SQL_NO_DATA calls. The cursor
+count reported one row at the limit and zero at natural end. SQLGetTypeInfo
+returned 23 rows with SQL_ATTR_MAX_ROWS set to one.
+
+Alpha.370 captures [SQL_ATTR_MAX_ROWS](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17)
+at execution for streaming and dynamic cursors. Catalog functions apply
+the cap after filtering and sorting. Zero is unlimited. RETURNING limits
+displayed rows only. The [capability masks](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
+include SQL_CA2_MAX_ROWS_SELECT and SQL_CA2_MAX_ROWS_CATALOG for all four
+cursor types. SQL_CA2_CRC_EXACT is set except for forward-only cursors
+on StepAPI connections, where a streaming result is possible.
+
+The [cursor diagnostic](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)
+reports the visible materialized size, including the last loaded dynamic
+result. Reading it never executes SQL. For a live stream the driver uses
+-1 until the cap or SQLite end, then retains the final count until close.
+At the cap it resets the SQLite reader after copying the row, preserving
+bookmarks and single-row SQLGetData without evaluating another row.
+
+The [limits suite](tests/test_cursor_limits.py) passed directly and
+through unixODBC ANSI and Unicode, including ASan and UBSan driver
+builds. It covers 432 prepared scans, 24 catalog calls, six competing
+commits, partial rowsets, bookmarks, SQLMoreResults, empty results,
+an excluded expression that would overflow, and manual rollback after
+five-row writes with a two-row RETURNING cap. A separate SQLite process
+confirmed the release boundary at limits one, two and three on all
+three routes.
+
+Windows acceptance is pending. Run
+`install_cis_acceptance.py MANIFEST_SHA256 --cursor-limits` on alpha.369
+with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
+and synthetic types.db. This includes the previous `--cursor-policy`
+checks with noninteractive ConfigDSN. Expect
+`PASS CURSOR LIMITS 432 scans 24 catalogs 6 peer commits` and
+`PASS CIS upgrade checks and cursor limits`.
 
 ## Remaining work
 
@@ -1005,10 +1043,9 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [cursor attributes](#cursor-attributes-on-alpha368) and
-   [affected rows](#affected-rows-on-alpha369) together on Windows.
-2. Continue the capability audit with result limits, cursor cardinality
-   and forward-only statements.
+1. Verify [cursor limits](#cursor-limits-on-alpha370) on Windows.
+2. Continue the capability audit with SQLGetData on forward-only and
+   scrollable rowsets, including bound columns and SQL_ATTR_RETRIEVE_DATA.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

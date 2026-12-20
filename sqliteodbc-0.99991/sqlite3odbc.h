@@ -446,7 +446,7 @@ typedef struct stmt {
     int dynamic_order;          /**< 1 ascending, -1 descending, 0 inactive */
     BINDPARM *dynamic_params;   /**< Converted inputs owned by the result */
     int dynamic_count;          /**< Number of saved inputs */
-    SQLULEN dynamic_limit;       /**< Row limit captured at execution */
+    SQLULEN cursor_limit;       /**< Row limit captured at execution */
     int dynamic_anchor;         /**< Last successful rowset has a continuation key */
     sqlite_int64 dynamic_key;    /**< Last key returned, including after EOF */
     int fallback_type;        /**< Restore requested type on result release */
@@ -454,7 +454,8 @@ typedef struct stmt {
     SQLUINTEGER metadata_id;    /**< Literal catalog identifiers when SQL_TRUE */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */
-    int s3stmt_rownum;		/**< Current row number */
+    SQLLEN s3stmt_rownum;		/**< Current row number */
+    SQLLEN stream_total;        /**< Final StepAPI count independent of the row buffer */
     char *bincell;		/**< Cache for blob data */
     char *bincache;		/**< Cache for blob data */
     int binlen;			/**< Length of blob data */

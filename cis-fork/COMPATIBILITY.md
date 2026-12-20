@@ -552,6 +552,21 @@ SQL_SENSITIVE requests a dynamic cursor subject to query eligibility.
 Keep using explicit detach for a descriptor shared by two statements
 through the Windows Driver Manager.
 
+### Cursor limits and counts since alpha.370
+
+Set SQL_ATTR_MAX_ROWS before execution. Zero returns all rows. A nonzero
+limit also bounds catalog results, including SQLColumns and SQLGetTypeInfo.
+Applications that page through metadata must clear the limit or use a
+separate statement for the full catalog. Filtering and sorting precede
+the catalog limit. SQLite still performs all writes with RETURNING.
+
+SQL_DIAG_CURSOR_ROW_COUNT is -1 during a forward-only StepAPI scan.
+At the bound, the driver releases the SQLite reader without an extra
+fetch. SQLGetData can still read the last single row. Without a bound,
+the total becomes known when SQLite reports the end. Finish or close
+partially read results promptly. An explicit transaction or another
+reader can still keep locks. See the [cursor tests](ODBC_API.md#cursor-limits-on-alpha370).
+
 ## Alpha.49 statement length limits
 
 SQL_ATTR_MAX_LENGTH and legacy SQL_MAX_LENGTH share a per-statement

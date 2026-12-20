@@ -7211,6 +7211,7 @@ s3stmt_step(STMT *s)
 	if (rc == SQLITE_DONE) {
 	    freeresult(s, 0);
 	    s->nrows = 0;
+            s->stream_total = s->s3stmt_rownum;
 	    dbtraceapi(d, "sqlite3_finalize", 0);
 	    sqlite3_finalize(s->s3stmt);
 	    s->s3stmt = NULL;
@@ -7310,12 +7311,6 @@ s3stmt_step(STMT *s)
             s->celltypes = celltypes;
 	    s->rows = rowd;
 	    s->rowfree = freerows;
-	    if (rc == SQLITE_DONE) {
-		dbtraceapi(d, "sqlite3_finalize", 0);
-		sqlite3_finalize(s->s3stmt);
-		s->s3stmt = NULL;
-		d->cur_s3stmt = NULL;
-	    }
 	    return SQL_SUCCESS;
 	}
     }
@@ -7455,6 +7450,7 @@ s3stmt_start(STMT *s)
         return SQL_ERROR;
     d->cur_s3stmt = s;
     s->s3stmt_rownum = -1;
+    s->cursor_limit = s->max_rows;
     s3bind(d, s->s3stmt, s->nparams, s->bindparms);
     return SQL_SUCCESS;
 }
@@ -14076,6 +14072,16 @@ discard_prepared_batch(STMT *s)
     s->batch_total = 0;
 }
 
+/* Apply the bound after metadata filtering and sorting. The row allocator
+ * keeps its own size, so all hidden rows are still released on close. */
+static void
+limit_catalog(STMT *s, SQLRETURN rc)
+{
+    if (SQL_SUCCEEDED(rc) && s->max_rows && s->nrows > 0 &&
+        (SQLULEN)s->nrows > s->max_rows)
+        s->nrows = (int)s->max_rows;
+}
+
 /**
  * Setup empty result set from constant column specification.
  * @param stmt statement handle
@@ -14525,6 +14531,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -14612,6 +14619,7 @@ done:
 #endif
     ret = drvprivileges(stmt, catalog, catalogLen, schema, schemaLen,
                         table, tableLen, 1, column, columnLen);
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -15100,6 +15108,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -15639,6 +15648,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -16534,6 +16544,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -17787,8 +17798,11 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_DIAG_CURSOR_ROW_COUNT:
         if (s && info) {
             /* SQLCancel can precede cleanup under the statement lock. */
-            SQLLEN rows = (s->isselect == 1 || s->isselect == -1) ? s->nrows : 0;
-            if (rows < 0 && d->cur_s3stmt != s) rows = 0;
+            SQLLEN rows = 0;
+            if (d->cur_s3stmt == s) rows = -1;
+            else if (s->stream_total) rows = s->stream_total;
+            else if ((s->isselect == 1 || s->isselect == -1) && s->nrows > 0)
+                rows = s->nrows;
             if (!s->transfer && s->isselect == 1 && s->paramset_count) {
                 long state = op_load(s);
                 if (state == OP_ABORTED || state == OP_NEED_DATA) rows = 0;
@@ -21009,7 +21023,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES2:
     case SQL_STATIC_CURSOR_ATTRIBUTES2:
-        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY;
+        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
+            SQL_CA2_MAX_ROWS_SELECT | SQL_CA2_MAX_ROWS_CATALOG;
+        if (type == SQL_STATIC_CURSOR_ATTRIBUTES2 || !d->step_enable)
+            *((SQLUINTEGER *) val) |= SQL_CA2_CRC_EXACT;
 #ifdef FULL_METADATA
         if (type == SQL_STATIC_CURSOR_ATTRIBUTES2)
             *((SQLUINTEGER *) val) |= SQL_CA2_OPT_VALUES_CONCURRENCY;
@@ -21027,6 +21044,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
         *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
+            SQL_CA2_MAX_ROWS_SELECT | SQL_CA2_MAX_ROWS_CATALOG | SQL_CA2_CRC_EXACT |
             SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_ADDITIONS | SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
@@ -21040,6 +21058,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_KEYSET_CURSOR_ATTRIBUTES2:
         *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
+            SQL_CA2_MAX_ROWS_SELECT | SQL_CA2_MAX_ROWS_CATALOG | SQL_CA2_CRC_EXACT |
             SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
@@ -24097,6 +24116,7 @@ freeresult(STMT *s, int clrcols)
     }
     s->row_count0 = 0;
     s->changed_rows = 0;
+    s->stream_total = 0;
     freep(&s->cellbytes);
     freep(&s->celltypes);
     freep(&s->bincache);
@@ -25408,6 +25428,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -25977,6 +25998,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -26347,6 +26369,7 @@ SQLGetTypeInfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 
     HSTMT_NO_PENDING_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -26905,6 +26928,7 @@ done:
 done2:
     ;
 #endif
+    limit_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -27258,7 +27282,7 @@ dynamic_stage(STMT *s, STMT *tmp)
             strcmp(db, c->db) || strcmp(table, c->table)) goto changed;
     }
     tmp->s3stmt = q;
-    tmp->max_rows = s->dynamic_limit;
+    tmp->max_rows = s->cursor_limit;
     tmp->guessed_types = tmp->s3stmt_noreset = 0;
     tmp->cellbytes = NULL;
     tmp->celltypes = NULL;
@@ -27467,14 +27491,12 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     }
     ret = SQL_SUCCESS;
     i = 0;
+    /* A capped stream still owns the last row for SQLGetData. */
+    if (s->stream_total) return SQL_NO_DATA;
     if (((DBC *) (s->dbc))->cur_s3stmt == s && s->s3stmt) {
         first = (SQLULEN)(s->s3stmt_rownum + 1) + 1;
 	s->rowp = s->rowprs = 0;
 	for (; i < s->rowset_size; i++) {
-	    if (s->max_rows && s->s3stmt_rownum + 1 >= s->max_rows) {
-		ret = (i == 0) ? SQL_NO_DATA : SQL_SUCCESS;
-		break;
-	    }
 	    ret = s3stmt_step(s);
 	    if (ret != SQL_SUCCESS) {
 		s->row_status0[i] = SQL_ROW_ERROR;
@@ -27494,6 +27516,14 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 		break;
 	    }
 	    ret = dofetchbind(s, i, &row_errors);
+            if (s->cursor_limit && (SQLULEN)s->s3stmt_rownum + 1 >= s->cursor_limit) {
+                /* Release the SQLite read lock now, without stepping past
+                 * the bound or discarding the copied row and its bookmark. */
+                s->stream_total = s->s3stmt_rownum + 1;
+                s3stmt_end(s);
+                if (SQL_SUCCEEDED(ret)) ++i;
+                break;
+            }
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
@@ -29572,7 +29602,7 @@ done2:
         (!s->nparams || s->paramset_size == 1) && s->bkmrk != SQL_UB_ON &&
         s->has_rowid >= 0 &&
         s->has_pk == 1 && keyset_source(s)) {
-        s->dynamic_limit = s->max_rows;
+        s->cursor_limit = s->max_rows;
         s->dynamic_order = ordered_source(s, s->dyncols[0].table, s->dyncols[s->has_rowid].column);
         if (s->dynamic_order && !dynamic_inputs(s)) {
             freeresult(s, 0);
@@ -29924,6 +29954,7 @@ catalog_body(STMT *s, const STMT_REQUEST *request)
     /* Interrupted metadata scans must not publish partial or empty results. */
     if (operation_progress(s)) rc = SQL_ERROR;
     if (rc == SQL_ERROR && s->isselect == -1) freeresult(s, -1);
+    limit_catalog(s, rc);
     return rc;
 }
 
