@@ -2501,6 +2501,7 @@ operation_begin(STMT *s)
     DBC *d = (DBC *) s->dbc;
 
     if (d && d->sqlite) {
+        d->commit_cancelled = 0;
         s->cancel_seen = 0;
         s->timed_out = 0;
         s->deadline = s->query_timeout ? elapsed_clock_ms() +
@@ -2553,6 +2554,7 @@ sync_transaction_state(DBC *d)
 {
     if (d->intrans && d->sqlite && sqlite3_get_autocommit(d->sqlite) == 1) {
         d->intrans = 0;
+        d->commit_cancelled = 0;
     }
 }
 
@@ -16249,6 +16251,8 @@ starttran(STMT *s)
     char *errp = NULL;
     DBC *d = (DBC *) s->dbc;
 
+    /* Positioned writes can enter here without operation_begin(). */
+    d->commit_cancelled = 0;
     sync_transaction_state(d);
     if (!d->autocommit && !d->intrans && !d->trans_disable) {
 	rc = sqlite3_exec(d->sqlite, "BEGIN TRANSACTION", NULL, NULL, &errp);
@@ -16297,11 +16301,15 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     case SQL_ROLLBACK:
 	sql = "ROLLBACK TRANSACTION";
     doit:
+        d->commit_cancelled = 0;
         op_swap(d, OP_RUNNING);
 	ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
         if (op_swap(d, OP_IDLE) == OP_ABORTED && ret == SQLITE_BUSY) {
             sqlite3_free(errp);
             sync_transaction_state(d);
+            /* A manager can suspend the DBC after SQLEndTran (HY117).
+             * Keep the transaction available until the application acts. */
+            d->commit_cancelled = !force && comptype == SQL_COMMIT && d->intrans;
             return connection_cancelled(d);
         }
 	dbtracerc(d, ret, errp);
@@ -20817,6 +20825,7 @@ connection_defaults(DBC *d)
 {
     d->autocommit = 1;
     d->intrans = 0;
+    d->commit_cancelled = 0;
     d->quiet_window = NULL;
     d->async_enable = 0;
     d->query_timeout = d->pool_query_timeout;
@@ -22283,12 +22292,20 @@ drvdisconnect(SQLHDBC dbc)
     memset(d->browse,0,sizeof(d->browse));
     op_swap(d, OP_IDLE);
     sync_transaction_state(d);
-    if (d->intrans) {
+    if (d->intrans && !d->commit_cancelled) {
 	setstatd(d, -1, "incomplete transaction", "25000");
 	return SQL_ERROR;
     }
     if (d->cur_s3stmt) {
 	s3stmt_end(d->cur_s3stmt);
+    }
+    if (d->commit_cancelled) {
+        STMT *s;
+
+        /* SQLDisconnect may be the only recovery a suspended DBC permits.
+         * Release cached SQLite statements so sqlite3_close can roll back
+         * the pending work on successful close. */
+        for (s = d->stmt; s; s = s->next) s3stmt_drop(s);
     }
     if (d->sqlite) {
 	if (d->trace) {
@@ -22302,6 +22319,7 @@ drvdisconnect(SQLHDBC dbc)
 	    return SQL_ERROR;
 	}
 	d->sqlite = NULL;
+        d->intrans = d->commit_cancelled = 0;
     }
     desc_clear(d);
     SetTraceFile(d, NULL);

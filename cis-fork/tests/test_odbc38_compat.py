@@ -4,7 +4,7 @@ On Linux pass the absolute path to a Unicode driver as the only argument.
 Unknown C types must fail with HY003. Optional manager functions are logged.
 """
 import ctypes as C
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -36,7 +36,7 @@ def wide(text):
     return C.create_string_buffer((text + '\0').encode('utf-16le'))
 
 
-def probe(lib, prefix, version):
+def probe(lib, prefix, version, workdir):
     def fn(name, *args):
         f = getattr(lib, name)
         f.argtypes, f.restype = args, S
@@ -78,7 +78,10 @@ def probe(lib, prefix, version):
     @contextmanager
     def handle(kind, parent):
         h = P()
-        require(alloc(kind, parent, C.byref(h)) in (SUCCESS, INFO), f'allocate {kind}')
+        rc = alloc(kind, parent, C.byref(h))
+        if rc not in (SUCCESS, INFO):
+            status = state(ENV if kind == DBC else DBC, parent) if parent and rc == ERROR else '-'
+            raise AssertionError(f'allocate {kind} rc {rc} parent SQLSTATE {status}')
         try:
             yield h
         finally:
@@ -351,8 +354,35 @@ def probe(lib, prefix, version):
                     check(data(st, 1, 4, C.byref(out), 4, C.byref(n)), STMT, st, 'data')
                     require(out.value == expected, f'{text}: {out.value} != {expected}')
 
-        with tempfile.TemporaryDirectory() as folder, handle(DBC, env) as reader, handle(DBC, env) as writer:
-            path = Path(folder) / 'cancel.db'
+        def cancel_commit(reader, writer, implicit, peer):
+            sql(reader, 'BEGIN')
+            try:
+                sql(reader, 'SELECT n FROM sample', 0)
+                if implicit:
+                    blocked_call(writer, lambda: change(writer, 102, P(1), 0), 'Autocommit ON')
+                else:
+                    blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran', peer)
+            finally:
+                sql(reader, 'ROLLBACK')
+            mode = C.c_size_t(99)
+            check(read(writer, 102, C.byref(mode), C.sizeof(mode), None), DBC, writer, 'mode')
+            require(mode.value == 0, 'Canceled commit changed autocommit')
+
+        def suspended(db):
+            # SQLAllocHandle reports the manager's diagnostic on the parent DBC.
+            st = P()
+            rc = alloc(STMT, db, C.byref(st))
+            status = state(DBC, db) if rc in (ERROR, INFO) else '-'
+            print('SQLAllocHandle STMT after SQLEndTran rc', rc, 'parent SQLSTATE', status)
+            if rc in (SUCCESS, INFO):
+                check(free(STMT, st), STMT, st, 'release probe')
+                return False
+            require(rc == ERROR and status == 'HY117' and not st.value,
+                    f'Unexpected allocation failure {rc} {status}')
+            return True
+
+        with handle(DBC, env) as reader, handle(DBC, env) as writer:
+            path = Path(tempfile.mkdtemp(dir=workdir)) / 'cancel.db'
             text = wide(prefix + f'Database={path};Timeout=5000;JournalMode=DELETE;')
             def open_db(db):
                 return connect(db, None, text, -3, None, 0, None, 0)
@@ -367,33 +397,55 @@ def probe(lib, prefix, version):
                     finally:
                         sql(reader, 'ROLLBACK')
                 check(open_db(writer), DBC, writer, 'writer')
+                connected = True
                 try:
                     require(by_handle(DBC, writer) == SUCCESS, 'Idle DBC')
                     check(change(writer, 102, None, 0), DBC, writer, 'manual transaction')
-                    for implicit in (False, True):
+                    actions = ('rollback', 'retry') if prefix else ('disconnect', 'rollback', 'retry')
+                    for action in actions:
+                        implicit = action == 'retry'
                         sql(writer, 'UPDATE sample SET n=1')
-                        sql(reader, 'BEGIN')
-                        try:
+                        with nullcontext() if prefix or implicit else handle(STMT, writer) as peer:
+                            if action == 'disconnect':
+                                prepare = fn('SQLPrepareW', P, P, I)
+                                check(prepare(peer, wide('SELECT n FROM sample'), -3), STMT, peer, 'cache')
+                            cancel_commit(reader, writer, implicit, peer)
+                            if action == 'disconnect' or (prefix and not implicit and suspended(writer)):
+                                check(disconnect(writer), DBC, writer, 'disconnect after canceled commit')
+                                connected = False
+                        if not connected:
                             sql(reader, 'SELECT n FROM sample', 0)
-                            if implicit:
-                                blocked_call(writer, lambda: change(writer, 102, P(1), 0), 'Autocommit ON')
-                            elif not prefix:
-                                with handle(STMT, writer) as peer:
-                                    blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran', peer)
-                            else:
-                                blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran')
-                        finally:
-                            sql(reader, 'ROLLBACK')
-                        mode = C.c_size_t()
-                        check(read(writer, 102, C.byref(mode), C.sizeof(mode), None), DBC, writer, 'mode')
-                        require(mode.value == 0, 'Canceled commit changed autocommit')
+                            check(open_db(writer), DBC, writer, 'reconnect')
+                            connected = True
+                            check(change(writer, 102, None, 0), DBC, writer, 'manual after reconnect')
+                            sql(writer, 'SELECT n FROM sample', 0)
+                            check(end(DBC, writer, 1), DBC, writer, 'end read')
+                            print('PASS', 'HY117' if prefix else 'direct', 'disconnect rollback and reconnect')
+                            continue
+                        if not prefix and implicit:
+                            require(disconnect(writer) == ERROR and state(DBC, writer) == '25000',
+                                    'Implicit commit must retain transaction protection')
                         sql(writer, 'SELECT n FROM sample', 1)
+                        if not implicit:
+                            sql(writer, 'UPDATE sample SET n=2')
+                            require(disconnect(writer) == ERROR and state(DBC, writer) == '25000',
+                                    'Disconnect accepted after resumed work')
+                            sql(writer, 'SELECT n FROM sample', 2)
+                            print('PASS resumed transaction protected by 25000')
                         check(end(DBC, writer, 0 if implicit else 1), DBC, writer, 'application recovery')
                         require(by_handle(DBC, writer) == SUCCESS, 'Late cancel')
                         sql(reader, 'SELECT n FROM sample', int(implicit))
-                    print('PASS blocked commits, manual rollback, retry, late cancel and reuse')
+                    print('PASS blocked commits, recovery, retry, late cancel and reuse')
                 finally:
-                    check(disconnect(writer), DBC, writer, 'writer disconnect')
+                    if connected:
+                        if sys.exc_info()[0] is None:
+                            check(disconnect(writer), DBC, writer, 'writer disconnect')
+                        else:
+                            # Preserve the first failure even if the manager forbids recovery.
+                            for name, call in (('rollback', lambda: end(DBC, writer, 1)),
+                                               ('disconnect', lambda: disconnect(writer))):
+                                rc = call()
+                                print('cleanup', name, rc, state(DBC, writer) if rc == ERROR else '-')
             finally:
                 check(disconnect(reader), DBC, reader, 'reader disconnect')
 
@@ -446,7 +498,7 @@ def probe(lib, prefix, version):
             print('Manager did not advertise connection cancellation, statement path only')
 
 
-def worker(mode, args):
+def worker(mode, workdir, args):
     if sys.platform == 'win32':
         import winreg
         require(C.sizeof(P) == 8, 'Use x64 Python')
@@ -466,15 +518,15 @@ def worker(mode, args):
         lib = C.CDLL(args[0] if mode == 'direct' else 'libodbc.so.2')
         prefix = 'DRIVER=' + args[0] + ';'
     if mode == 'direct':
-        probe(lib, '', ODBC380)
-        probe(lib, '', ODBC3)
+        probe(lib, '', ODBC380, workdir)
+        probe(lib, '', ODBC3, workdir)
     else:
-        probe(lib, prefix, int(mode))
+        probe(lib, prefix, int(mode), workdir)
 
 
 def main():
     if sys.argv[1:2] == ['--worker']:
-        worker(sys.argv[2], sys.argv[3:])
+        worker(sys.argv[2], sys.argv[3], sys.argv[4:])
         return
     folder = ROOT / 'logs'
     folder.mkdir(exist_ok=True)
@@ -488,9 +540,11 @@ def main():
         for mode, label in (('direct', 'Direct driver'), ('3', 'Manager 3.0'), ('380', 'Manager 3.8')):
             print('Probe', label, file=stream, flush=True)
             try:
-                result = subprocess.run([sys.executable, '-u', '-X', 'utf8', __file__,
-                                         '--worker', mode, *sys.argv[1:]], timeout=45,
-                                        stdout=stream, stderr=subprocess.STDOUT)
+                # Windows releases any remaining file handles when the worker exits.
+                with tempfile.TemporaryDirectory() as workdir:
+                    result = subprocess.run([sys.executable, '-u', '-X', 'utf8', __file__,
+                                             '--worker', mode, workdir, *sys.argv[1:]], timeout=45,
+                                            stdout=stream, stderr=subprocess.STDOUT)
                 if result.returncode:
                     print('Worker exit', result.returncode, file=stream)
                     failures.append(mode)

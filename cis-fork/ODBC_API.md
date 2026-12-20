@@ -6,7 +6,8 @@ The Windows x64 build at 54347e0 uses SQLite 3.55.0 and advertises ODBC
 cover the listed scenarios. The historical inventory and subsequent
 change records below describe earlier builds. Windows reset the tested
 file connections on reuse. See [alpha.343](#sqlcancelhandle--alpha343)
-for the new cancellation API awaiting Windows validation.
+for the cancellation API and [alpha.344](#disconnect-after-a-canceled-commit--alpha344)
+for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
@@ -43,7 +44,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify SQLCancelHandle discovery, cancellation and transaction recovery on Windows.
+1. Verify the parent SQLSTATE, disconnect, transaction recovery and reconnect on Windows.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Check how a manager handles a refused reset before enabling pooling for
    other connection types. Keep event notification and async DBCs unadvertised.
@@ -2413,8 +2414,8 @@ enabling autocommit acknowledges the request in its busy callback. An
 acknowledged interruption returns HY008 (S1008 in ODBC 2) on the original
 call. Cancellation does not close dialogs, interrupt arbitrary OS calls,
 roll back the transaction or turn a completed commit into a failure.
-The application can retry a busy commit or roll back. The driver still
-reports synchronous DBC operations.
+Direct callers can retry a busy commit or roll back. A manager can suspend
+the connection. The driver still reports synchronous DBC operations.
 
 An idle connection accepts a request without changing the next operation.
 A connection request during statement execution or a pending browse
@@ -2439,4 +2440,36 @@ tests passed direct cancellation, blocked transaction recovery, handle
 isolation and ATTRIBUTES. A Linux test build with both IDs exercised the
 RTM, SP1 and newer lookup orders. The installed unixODBC manager returned
 HY095 for both IDs. Its statement path passed, and connection cancellation
-was tested directly. Windows execution is pending.
+was tested directly.
+
+On Windows x64, b781cb7 passed ATTRIBUTES with both IDs and all 80 SQL
+exports. Both application versions selected 1550, passed direct tests and
+received HY008 for a canceled SQLEndTran through the manager. Both then
+failed to allocate a statement. The probe did not capture the parent
+SQLSTATE. SQLDisconnect returned 25000 and the file remained open.
+The manager tests stopped before the implicit commit.
+
+## Disconnect after a canceled commit — alpha.344
+
+The Windows manager can [suspend the connection](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlendtran-function#suspended-state)
+after SQLEndTran returns SQL_ERROR, including HY008. This also applies to
+older applications that successfully canceled the call with SQLCancelHandle.
+On HY117, [disconnect](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver#suspended-connections)
+and reconnect before submitting more SQL.
+
+Only a canceled explicit COMMIT acknowledged during a SQLite busy wait
+enables this recovery. SQLite [keeps the transaction active](https://www.sqlite.org/lang_transaction.html)
+until the caller acts. Reading diagnostics or the autocommit mode preserves
+the option to disconnect. The driver finalizes cached SQLite statements
+and [sqlite3_close rolls back](https://www.sqlite.org/c3ref/close.html)
+the pending transaction on successful disconnect. This also applies to
+direct calls. A new statement operation or transaction completion attempt
+clears the previous cancellation. Ordinary active transactions, resumed
+work and canceled implicit commits on enabling autocommit retain the
+25000 disconnect guard.
+
+The [probe](tests/test_odbc38_compat.py) records the parent diagnostic
+immediately after allocation. Only HY117 selects the suspended path.
+It checks the original value on another connection and after reopening
+the same DBC. Direct checks include a cached statement, resumed writes,
+manual rollback and commit retry. Windows validation is pending.

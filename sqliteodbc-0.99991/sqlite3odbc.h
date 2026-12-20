@@ -145,6 +145,7 @@ typedef struct dbc {
     int ov3val;			/**< Version when there is no environment */
     int autocommit;		/**< Auto commit state */
     int intrans;		/**< True when transaction started */
+    int commit_cancelled;       /**< Explicit commit cancelled, no subsequent SQL */
     struct stmt *stmt;		/**< STMT list of this DBC */
     int naterr;			/**< Native error code */
     char sqlstate[6];		/**< SQL state for SQLError() */
