@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.355 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.356 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
 
@@ -36,6 +36,11 @@ collection](ODBC_API.md#asynchronous-connection-output--alpha349).
 Windows x64 passed polling and event completion, including connection
 retry after timeout and cancellation. A separate [isolation probe](ODBC_API.md#asynchronous-isolation-on-alpha349)
 passed all 17 cases with two concurrent clients on the same installed DLL.
+
+On alpha.356, [two writers sharing one database](ODBC_API.md#two-writers-on-one-database)
+passed all 28 Windows x64 cases under DELETE and WAL. After a cancellation
+or timeout the other writer completed and a single retry produced the
+expected value. The handle, ODBC 3.8 and System.Data.Odbc suites also passed.
 
 Alpha.350 reports [the running SQLite version](ODBC_API.md#runtime-version-and-managed-clients--alpha350)
 in `SQL_DBMS_VER` using the ODBC format, for example `03.55.0000`.

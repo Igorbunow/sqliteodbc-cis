@@ -85,9 +85,18 @@ tests](tests/test_managed_odbc.py) also passed, including both StepAPI modes.
 
 Run [Run-Attributes.ps1](tests/Run-Attributes.ps1) with `-SharedWriters`
 on the installed alpha.356 for the [shared-file cases](tests/test_async_isolation.py)
-followed by the handle, ODBC 3.8 and managed client suites. The Windows
-run is pending. A manager with polling and event support runs 28 cases
-across seven routes. Missing manager APIs produce a partial result.
+followed by the handle, ODBC 3.8 and managed client suites. Missing
+manager APIs produce a partial result.
+
+Windows build 22622 passed all 28 cases on `cis-734905e` with scripts
+at `be90df4` (run `20261220T170402.920465Z`). This covers the direct DLL
+and ANSI and Unicode calls through manager 03.81.22621.0000 in 3.0 mode
+and in 3.8 polling and event modes. There were 14 cancellations and
+14 one-second timeouts (1.004–1.019 s). All 28 peers completed, all
+28 retries succeeded and all 28 independent integrity checks passed.
+The handle suite, 3.8 probe and both StepAPI settings in System.Data.Odbc
+passed. The provider continued to mark incomplete composite keys as
+unique. Generated writes were tested only with the complete key.
 
 On Linux all eight direct and unixODBC cases passed with
 `test_async_isolation.py --shared-writers --library /path/to/driver.so`.
@@ -97,6 +106,29 @@ first writer (HY008) leaves 110 after its peer completes. Timing out the
 second writer (HYT00) leaves 11. Retrying the failed statement once
 produces 111 in both cases. After the worker exits a separate SQLite
 reader verifies the only row and runs integrity_check.
+
+### External writer exit
+
+Use `test_async_isolation.py --writer-exit --package cis-734905e` on
+Windows or supply `--library /path/to/driver.so` in place of the package
+on Linux. The test creates a private database for each case. A separate
+process uses Python's SQLite runtime to commit a change from 10 to 1010,
+a binary value and an index. It exits without cleanup during a second
+transaction while one ODBC writer is still waiting and the other has
+returned HY008 or HYT00. The surviving operation must complete without
+resubmission. The failed operation is then retried exactly once.
+
+For both DELETE and WAL, the test measures whether dirty pages reached
+the database or WAL before exit with cache spilling off and on. It checks
+the intermediate value (1110 or 1011), the final value 1111, the original
+BLOB and index, absence of the draft table and database integrity.
+This simulates process exit only. Power loss and network filesystems
+are outside the test.
+
+Linux passed all 16 cases with SQLite 3.55.0 in the driver and 3.46.1
+in the external process, directly and through unixODBC. The Windows
+check on the same installed alpha.356 is pending (56 cases with
+polling and events).
 
 ## Remaining work
 
