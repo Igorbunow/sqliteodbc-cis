@@ -19,6 +19,7 @@ SQLBindParameter
 SQLBrowseConnectW
 SQLBulkOperations
 SQLCancel
+SQLCancelHandle
 SQLCloseCursor
 SQLColAttributeW
 SQLColAttributesW
@@ -89,7 +90,20 @@ SQLTablePrivilegesW
 SQLTablesW
 SQLTransact
 """.split()
-# Numeric IDs shared by the Windows and unixODBC headers, plus SQLCancelHandle.
+
+def windows_cancel_ids(major, minor, service_pack):
+    """Prefer the SDK ID for this release. A serviced manager can differ."""
+    return (1022, 1550) if (major, minor, service_pack) < (6, 1, 1) else (1550, 1022)
+
+
+if sys.platform == 'win32':
+    win = sys.getwindowsversion()
+    CANCEL_IDS = windows_cancel_ids(win.major, win.minor, win.service_pack_major)
+else:
+    CANCEL_IDS = (1022,)
+
+
+# Count the API once even when multiple SDK numbers address it.
 FUNCTIONS = dict(pair.split() for pair in """
 1 SQLALLOCCONNECT
 2 SQLALLOCENV
@@ -168,8 +182,8 @@ FUNCTIONS = dict(pair.split() for pair in """
 1019 SQLSETENVATTR
 1020 SQLSETSTMTATTR
 1021 SQLFETCHSCROLL
-1022 SQLCANCELHANDLE
 """.splitlines() if pair)
+FUNCTIONS[str(CANCEL_IDS[0])] = 'SQLCANCELHANDLE'
 # SQLColAttributes shares ID 6 with SQLColAttribute.
 INFO = dict(pair.split() for pair in """
 0 SQL_MAX_DRIVER_CONNECTIONS
@@ -444,14 +458,20 @@ def audit(lib, log, driver="", baseline=None):
         old, new = (U * 100)(), (U * 250)()
         check(functions(dbc, 0, old), 'legacy')
         check(functions(dbc, 999, new), 'bitmap')
-        expected = {int(i) for i in FUNCTIONS} - {57, 71, 73, 1022}
+        expected = {int(i) for i in FUNCTIONS} - {57, 71, 73}
         for key, name in FUNCTIONS.items():
             i, flag = int(key), U(99)
             check(functions(dbc, i, C.byref(flag)), name)
             log('Function', i, name, flag.value)
             require(flag.value == int(i in expected), name)
         require(list(old) == [int(i in expected) for i in range(100)], 'legacy flags')
-        require({i for i in range(4000) if new[i >> 4] & (1 << (i & 15))} == expected, 'bitmap')
+        for key in CANCEL_IDS:
+            flag = U()
+            check(functions(dbc, key, C.byref(flag)), 'SQLCancelHandle')
+            require(flag.value == 1, f'Unsupported SQLCancelHandle ID {key}')
+        require({i for i in range(4000) if new[i >> 4] & (1 << (i & 15))} ==
+                expected.union(CANCEL_IDS), 'bitmap')
+        log('PASS SQLCancelHandle individual and bitmap', *CANCEL_IDS)
         log('PASS FUNCTIONS', len(FUNCTIONS), 'supported', len(expected))
         failures = []
         statuses = {}

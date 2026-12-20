@@ -1,16 +1,16 @@
-# ODBC compatibility matrix — alpha.341 Windows baseline
+# ODBC compatibility matrix — alpha.342 Windows baseline
 
-The Windows x64 build at e653b65 uses SQLite 3.55.0 and advertises ODBC
-03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
+The Windows x64 build at 54347e0 uses SQLite 3.55.0 and advertises ODBC
+03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
-change records below describe earlier builds. Windows reused session state
-when pooling was enabled explicitly. The [03.80 candidate](#odbc-380-candidate--alpha342)
-requires a new Windows run.
+change records below describe earlier builds. Windows reset the tested
+file connections on reuse. See [alpha.343](#sqlcancelhandle--alpha343)
+for the new cancellation API awaiting Windows validation.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.341 | Scope and limits |
+| Area | Verified on alpha.342 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -30,10 +30,10 @@ columns describe the tested installations only.
 |---|---|---|---|
 | SQLGetFunctions | 74 of 78 IDs, legacy array and bitmap agree | 78 individual queries | 78 individual queries |
 | SQLDataSources, SQLDrivers, SQLAllocHandleStd | Not advertised | Advertised | Advertised |
-| SQLCancelHandle | Not advertised | HY095 | HY095 |
-| SQLGetInfo successes | 178 of 179 | 177 of 179 | 179 of 179 |
+| SQLCancelHandle | Not advertised | HY095 with the old ID 1022 | HY095 for 1022 |
+| SQLGetInfo successes | 178 of 179 | 178 of 179 | 179 of 179 |
 | SQL_XOPEN_CLI_YEAR | HYC00 | HYC00 | 1994 |
-| SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | HY096 | Success |
+| SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | 0 | Success |
 
 The [CLI year](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
 describes the manager. The inventory compares status codes for information
@@ -43,10 +43,10 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Check version negotiation, reset requests and clean reuse on Windows with alpha.342.
+1. Verify SQLCancelHandle discovery, cancellation and transaction recovery on Windows.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-3. Treat ODBC 3.8 handle cancellation and notification as a separate
-   interface decision. Keep unsupported features out of the capability reports.
+3. Check how a manager handles a refused reset before enabling pooling for
+   other connection types. Keep event notification and async DBCs unadvertised.
 
 ## Historical alpha.219 audit of alpha.218
 
@@ -2392,3 +2392,51 @@ reset on the real driver passed the eight handoff checks. Local unixODBC
 03.52.0002.0003 still issued zero resets and inherited state in all eight
 pooled cases. Leave pooling disabled pending verification on the target
 manager. The installer does not set CPTimeout.
+
+Windows x64 acceptance on 2026-12-20, 54347e0, manager 03.81.22621.0000.
+The installed DLL matched the manifest. ATTRIBUTES and the 3.8 probe passed
+without the previous 01000 warning. All 12 stock cases reopened. With a
+temporary CPTimeout of 60 seconds the four controls reopened and all eight
+pooled cases recorded a successful reset between clients. The second
+session had no scratch table or auxiliary attachment, query_only=0,
+foreign_keys=1, last_insert_rowid()=0 and QueryTimeout=23. The helper
+and launcher both confirmed removal of the temporary registration.
+
+## SQLCancelHandle — alpha.343
+
+The driver exports [SQLCancelHandle](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcancelhandle-function).
+Statement calls use the SQLCancel implementation, including data-at-execution
+and ODBC 2 cursor handling. Connection cancellation is cooperative. The caller
+sets a request without acquiring the connection lock. The thread waiting
+for SQLite in connection setup, SQLEndTran or an implicit commit when
+enabling autocommit acknowledges the request in its busy callback. An
+acknowledged interruption returns HY008 (S1008 in ODBC 2) on the original
+call. Cancellation does not close dialogs, interrupt arbitrary OS calls,
+roll back the transaction or turn a completed commit into a failure.
+The application can retry a busy commit or roll back. The driver still
+reports synchronous DBC operations.
+
+An idle connection accepts a request without changing the next operation.
+A connection request during statement execution or a pending browse
+returns HY010. A statement request cannot interrupt a connection wait.
+ENV and DESC give HY092. Null or mismatched live handles give SQL_INVALID_HANDLE.
+
+The [current Windows SDK](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/sql.h)
+uses 1550. [KB2493935](https://mskb.pkisolutions.com/kb/2493935) documents
+the change from 1022 on Windows 7 and Server 2008 R2 to 1550 starting
+with SP1. The driver supports both IDs on Windows, in individual queries
+and the ODBC 3 bitmap. The Windows manager controls application-facing
+ID validation. A rejected ID can yield HY095 before the DLL is called.
+The earlier Windows probes queried only 1022. Their HY095 did not measure
+support for 1550. The application probe prefers the platform ID and tries
+the alternate when needed. It resolves SQLCancelHandle at runtime so
+statement cancellation via SQLCancel remains available on older managers.
+
+[Run-Attributes.ps1](tests/Run-Attributes.ps1) runs both suites without
+changing pooling. The expected Windows DLL inventory is 80 SQL exports
+and 75 supported functions among 78 distinct API IDs. Local ASan/UBSan
+tests passed direct cancellation, blocked transaction recovery, handle
+isolation and ATTRIBUTES. A Linux test build with both IDs exercised the
+RTM, SP1 and newer lookup orders. The installed unixODBC manager returned
+HY095 for both IDs. Its statement path passed, and connection cancellation
+was tested directly. Windows execution is pending.

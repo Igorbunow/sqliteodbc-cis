@@ -113,10 +113,11 @@ typedef struct {
  */
 
 typedef struct dbc {
+    int magic;                  /**< Handle type tag, first in every handle */
+    volatile long operation;   /**< Connection cancellation or statement ownership */
     struct cisdesc *descs;
     SQLPOINTER quiet_window;    /**< Application window for SQL_ATTR_QUIET_MODE */
     char browse[SQL_MAX_MESSAGE_LENGTH * 8]; /* Pending SQLBrowseConnect input */
-    int magic;			/**< Magic cookie */
     ENV *env;			/**< Pointer to environment */
     struct dbc *next;		/**< Pointer to next DBC */
     sqlite3 *sqlite;		/**< SQLITE database handle */
@@ -293,6 +294,7 @@ typedef struct {
 } CISREC;
 
 typedef struct cisdesc {
+    int magic;                  /**< Handle type tag */
     BINDCOL bookmark;           /**< ARD record zero, excluded from count */
     DBC *dbc;
     struct stmt *owner;
@@ -313,6 +315,7 @@ typedef struct {
 } FETCHDIAG;
 
 typedef struct stmt {
+    int magic;                  /**< Handle type tag */
     CISDESC automatic[4], *active[4];
     int async_enable;           /**< Execute using statement polling */
     int async_rejected;         /**< Foreground HY010, 1 unread or 2 consumed */

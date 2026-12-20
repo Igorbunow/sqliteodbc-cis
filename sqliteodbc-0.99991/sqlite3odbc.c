@@ -316,7 +316,21 @@ static struct dl_sqlite3_funcs {
 
 #define ENV_MAGIC  0x53544145
 #define DBC_MAGIC  0x53544144
+#define STMT_MAGIC 0x53544153
+#define DESC_MAGIC 0x53544150
 #define DEAD_MAGIC 0xdeadbeef
+
+/* Windows 7 RTM / Server 2008 R2 used 1022. SP1 changed the ID to
+ * 1550 (KB2493935). Direct DLL callers can use either SDK. The Windows
+ * manager selects its own ID based on the exported entry point. */
+#if defined(_WIN32) || defined(_WIN64)
+#define CIS_CANCEL_HANDLE_ID 1550
+#define CIS_CANCEL_HANDLE_LEGACY 1022
+#elif defined(SQL_API_SQLCANCELHANDLE)
+#define CIS_CANCEL_HANDLE_ID SQL_API_SQLCANCELHANDLE
+#else
+#define CIS_CANCEL_HANDLE_ID 1022
+#endif
 
 /**
  * @typedef dstr
@@ -2406,7 +2420,7 @@ namematch(const char *str, const char *pat)
 
 /* SQLCancel must not wait for the connection lock held by the worker.
  * Only the worker touches SQLite and writes diagnostics. */
-enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED };
+enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED, OP_STATEMENT };
 
 #if defined(_WIN32) || defined(_WIN64)
 #define op_swap(s, value) InterlockedExchange(&(s)->operation, (value))
@@ -2492,6 +2506,7 @@ operation_begin(STMT *s)
         s->deadline = s->query_timeout ? elapsed_clock_ms() +
             (sqlite3_int64) s->query_timeout * 1000 : 0;
         d->active_stmt = s;
+        op_swap(d, OP_STATEMENT);
         op_swap(s, OP_RUNNING);
         sqlite3_progress_handler(d->sqlite, 1000, operation_progress, s);
     }
@@ -2549,6 +2564,7 @@ operation_end(STMT *s, SQLRETURN result)
     if (d && d->active_stmt == s) {
         sqlite3_progress_handler(d->sqlite, 0, NULL, NULL);
         d->active_stmt = NULL;
+        if (!d->job) op_swap(d, OP_IDLE);
         /* Keep deferred async execution cancellable until the caller has
          * actually received SQL_NEED_DATA from the final poll. */
         if (result != SQL_NEED_DATA || !d->job)
@@ -2564,6 +2580,24 @@ operation_end(STMT *s, SQLRETURN result)
         }
     }
     return result;
+}
+
+/* Only the SQLite caller acknowledges a connection cancellation. A late
+ * request must never change a completed COMMIT into an error. */
+static int
+busy_cancelled(DBC *d)
+{
+    if (d->active_stmt) return operation_progress(d->active_stmt);
+    if (op_load(d) == OP_CANCEL) op_swap(d, OP_ABORTED);
+    return op_load(d) == OP_ABORTED;
+}
+
+static SQLRETURN
+connection_cancelled(DBC *d)
+{
+    setstatd(d, SQLITE_INTERRUPT, "connection operation canceled",
+             *d->ov3 ? "HY008" : "S1008");
+    return SQL_ERROR;
 }
 
 /**
@@ -2586,7 +2620,7 @@ busy_handler(void *udata, int count)
 #endif
 #endif
 
-    if (operation_progress(d->active_stmt)) {
+    if (busy_cancelled(d)) {
 	return ret;
     }
     if (d->timeout <= 0) {
@@ -2621,7 +2655,7 @@ busy_handler(void *udata, int count)
 #endif
     /* A lock released during the sleep must not let a cancelled write
      * through on the next SQLite retry. */
-    ret = !operation_progress(d->active_stmt);
+    ret = !busy_cancelled(d);
 done:
     return ret;
 }
@@ -6438,13 +6472,19 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     if (!d->dbname || (dsn && !d->dsn)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
+        freep(&d->dbname);
+        freep(&d->dsn);
         setstatd(d, -1, "out of memory", "HY001");
         return SQL_ERROR;
     }
+    op_swap(d, OP_RUNNING);
     result = configure_session(d, spflag, jmode, 0);
+    if (op_swap(d, OP_IDLE) == OP_ABORTED) result = connection_cancelled(d);
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
+        freep(&d->dbname);
+        freep(&d->dsn);
     } else {
         d->pool_query_timeout = d->query_timeout;
         /* A reset also opens SQLite. Count actual ODBC connects separately. */
@@ -6484,7 +6524,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
 	sprintf(syncp, "PRAGMA synchronous = %8.8s;", spflag);
         rc = sqlite3_exec(d->sqlite, syncp, NULL, NULL, NULL);
         if (rc != SQLITE_OK) {
-            if (resetting) goto failed;
+            if (resetting || op_load(d) == OP_ABORTED) goto failed;
             d->poolable = 0;
         }
     }
@@ -6514,6 +6554,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
                 snprintf(sql, sizeof (sql), "PRAGMA main.journal_mode=%s", journalModes[i]);
                 journalWarning = sqlite3_exec(d->sqlite, sql, journalResult,
                                               &pending, NULL) != SQLITE_OK || pending;
+                if (op_load(d) == OP_ABORTED) return SQL_ERROR;
                 break;
             }
         }
@@ -7624,6 +7665,7 @@ SQLBrowseConnect(SQLHDBC dbc, SQLCHAR *in, SQLSMALLINT size,
     SQLRETURN rc;
     HDBC_API_LOCK(dbc);
     rc = browse_connect(dbc,(char *)in,size,out,cap,len,0);
+    op_swap((DBC *)dbc, rc == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
     HDBC_UNLOCK(dbc);
     return rc;
 }
@@ -7638,6 +7680,7 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
     if (!valid_connection_text((DBC *)dbc, in, size)) {
         DBC *d = (DBC *)dbc;
         memset(d->browse, 0, sizeof(d->browse));
+        op_swap(d, OP_IDLE);
         HDBC_UNLOCK(dbc);
         return SQL_ERROR;
     }
@@ -7649,6 +7692,7 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 #endif
     }
     rc = browse_connect(dbc,text,SQL_NTS,out,cap,len,1);
+    op_swap((DBC *)dbc, rc == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
     uc_free(text);
     HDBC_UNLOCK(dbc);
     return rc;
@@ -16253,7 +16297,13 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     case SQL_ROLLBACK:
 	sql = "ROLLBACK TRANSACTION";
     doit:
+        op_swap(d, OP_RUNNING);
 	ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
+        if (op_swap(d, OP_IDLE) == OP_ABORTED && ret == SQLITE_BUSY) {
+            sqlite3_free(errp);
+            sync_transaction_state(d);
+            return connection_cancelled(d);
+        }
 	dbtracerc(d, ret, errp);
 	if (ret != SQLITE_OK) {
 	    setstatd(d, ret, "%s", (*d->ov3) ? "HY000" : "S1000",
@@ -20613,6 +20663,10 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	SET_EXISTS(SQL_API_SQLGETDIAGFIELD);
 	SET_EXISTS(SQL_API_SQLFETCHSCROLL);
 	SET_EXISTS(SQL_API_SQLENDTRAN);
+        SET_EXISTS(CIS_CANCEL_HANDLE_ID);
+#ifdef CIS_CANCEL_HANDLE_LEGACY
+        SET_EXISTS(CIS_CANCEL_HANDLE_LEGACY);
+#endif
     } else {
 	if (func < array_size(exists)) {
 	    *flags = exists[func];
@@ -20644,6 +20698,10 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	    case SQL_API_SQLGETDIAGFIELD:
 	    case SQL_API_SQLFETCHSCROLL:
 	    case SQL_API_SQLENDTRAN:
+            case CIS_CANCEL_HANDLE_ID:
+#ifdef CIS_CANCEL_HANDLE_LEGACY
+            case CIS_CANCEL_HANDLE_LEGACY:
+#endif
 		*flags = SQL_TRUE;
 		break;
 	    default:
@@ -22223,6 +22281,7 @@ drvdisconnect(SQLHDBC dbc)
 	return SQL_INVALID_HANDLE;
     }
     memset(d->browse,0,sizeof(d->browse));
+    op_swap(d, OP_IDLE);
     sync_transaction_state(d);
     if (d->intrans) {
 	setstatd(d, -1, "incomplete transaction", "25000");
@@ -22709,10 +22768,12 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     }
     *stmt = (SQLHSTMT) s;
     memset(s, 0, sizeof (STMT));
+    s->magic = STMT_MAGIC;
     {
         int k;
         for (k = 0; k < 4; ++k) {
             CISDESC *p = s->active[k] = s->automatic + k;
+            p->magic = DESC_MAGIC;
             p->dbc = (DBC *)dbc;
             p->owner = s;
             p->kind = k;
@@ -22867,21 +22928,20 @@ SQLFreeStmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     return drvfreestmt(stmt, opt);
 }
 
-/**
- * Cancel HSTMT closing cursor.
- * @param stmt statement handle
- * @result ODBC error code
- */
-
-SQLRETURN SQL_API
-SQLCancel(SQLHSTMT stmt)
+/* Share the statement implementation without calling an interposable
+ * Driver Manager symbol from inside the driver. */
+static SQLRETURN
+cancel_statement(SQLHSTMT stmt)
 {
     STMT *s = (STMT *) stmt;
     long state;
 
-    if (!s || !s->dbc || ((DBC *) s->dbc)->magic != DBC_MAGIC) {
+    if (!s || s->magic != STMT_MAGIC || !s->dbc || ((DBC *) s->dbc)->magic != DBC_MAGIC) {
         return SQL_INVALID_HANDLE;
     }
+    state = op_load((DBC *)s->dbc);
+    if (state == OP_RUNNING || state == OP_CANCEL || state == OP_ABORTED)
+        return async_conflict(&s->async_rejected);
     state = op_request(s, OP_RUNNING, OP_CANCEL);
     if (state == OP_NEED_DATA) {
         op_request(s, OP_NEED_DATA, OP_ABORTED);
@@ -22902,6 +22962,67 @@ SQLCancel(SQLHSTMT stmt)
 #endif
     }
     return SQL_SUCCESS;
+}
+
+/** Cancel statement execution or a pending data transfer. */
+SQLRETURN SQL_API
+SQLCancel(SQLHSTMT stmt)
+{
+    return cancel_statement(stmt);
+}
+
+/** Request cancellation on the specified handle only. Never take the
+ * connection lock from a thread cancelling a blocked SQLite operation. */
+SQLRETURN SQL_API
+SQLCancelHandle(SQLSMALLINT type, SQLHANDLE handle)
+{
+    int magic;
+    if (!handle) return SQL_INVALID_HANDLE;
+    memcpy(&magic, handle, sizeof(magic));
+    switch (type) {
+    case SQL_HANDLE_STMT:
+        if (magic != STMT_MAGIC) return SQL_INVALID_HANDLE;
+        return cancel_statement((SQLHSTMT)handle);
+    case SQL_HANDLE_DBC: {
+        DBC *d = (DBC *)handle;
+        long state;
+        if (magic != DBC_MAGIC) return SQL_INVALID_HANDLE;
+        state = op_request(d, OP_RUNNING, OP_CANCEL);
+        if (state == OP_STATEMENT) return async_conflict(&d->async_rejected);
+        if (state == OP_NEED_DATA) {
+            HDBC_API_LOCK(handle);
+            setstatd(d, -1, "connection browsing pending", "HY010");
+            HDBC_UNLOCK(handle);
+            return SQL_ERROR;
+        }
+        return SQL_SUCCESS;
+    }
+    case SQL_HANDLE_ENV: {
+        ENV *e = (ENV *)handle;
+        if (magic != ENV_MAGIC) return SQL_INVALID_HANDLE;
+#if defined(_WIN32) || defined(_WIN64)
+        EnterCriticalSection(&e->cs);
+#endif
+        e->attr_state = "HY092";
+        e->attr_message = "cannot cancel an environment";
+        e->diag_consumed = 0;
+#if defined(_WIN32) || defined(_WIN64)
+        LeaveCriticalSection(&e->cs);
+#endif
+        return SQL_ERROR;
+    }
+    case SQL_HANDLE_DESC: {
+        CISDESC *p = (CISDESC *)handle;
+        if (magic != DESC_MAGIC) return SQL_INVALID_HANDLE;
+        HDBC_LOCK(p->dbc);
+        p->consumed = p->async_rejected = 0;
+        desc_error(p, "HY092", "cannot cancel a descriptor");
+        HDBC_UNLOCK(p->dbc);
+        return SQL_ERROR;
+    }
+    default:
+        return SQL_INVALID_HANDLE;
+    }
 }
 
 /**
@@ -23150,6 +23271,7 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
             return SQL_ERROR;
         }
         memset(p,0,sizeof(*p));
+        p->magic = DESC_MAGIC;
         p->dbc = dbc;
         p->user = 1;
         p->array_size = 1;
@@ -29004,6 +29126,7 @@ async_poll(DBC *d, STMT *s, STMT_CALL kind)
         rc = SQL_ERROR;
     }
     d->job = NULL;
+    op_swap(d, OP_IDLE);
     xfree(job);
     return rc;
 }
@@ -31023,7 +31146,7 @@ retry:
 		 setupdlg->attr[KEY_JMODE].attr,
 		 setupdlg->attr[KEY_BUSY].attr);
     if (!SQL_SUCCEEDED(ret)) {
-	if (maybeprompt && !prompt) {
+	if (maybeprompt && !prompt && d->naterr != SQLITE_INTERRUPT) {
 	    prompt = TRUE;
 	    goto retry;
 	}

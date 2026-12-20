@@ -47,6 +47,7 @@ SQLConnectW
 SQLDisconnect
 SQLDriverConnectW
 SQLCancel
+SQLCancelHandle
 SQLGetCursorNameW
 SQLSetCursorNameW
 SQLCloseCursor

@@ -10,8 +10,12 @@ from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import traceback
+
+from test_odbc_inventory import CANCEL_IDS, windows_cancel_ids
 
 ROOT = Path(__file__).resolve().parent
 P, S, U, I, L = C.c_void_p, C.c_short, C.c_ushort, C.c_int, C.c_ssize_t
@@ -111,15 +115,27 @@ def probe(lib, prefix, version):
                 require(value == 2, 'Expected statement async')
             if key in (10023, 10025):
                 require(value == 0, 'Unexpected async capability')
-        for key, label in ((5, 'SQLCancel'), (1022, 'SQLCancelHandle')):
+        selected = None
+        for key in (5, *CANCEL_IDS):
+            label = 'SQLCancel' if key == 5 else 'SQLCancelHandle'
             supported = U(99)
             rc = functions(db, key, C.byref(supported))
-            print('SQLGetFunctions', label, state(DBC, db) if rc == ERROR else supported.value)
+            diagnostic = state(DBC, db) if rc == ERROR else None
+            print('SQLGetFunctions', label, key, diagnostic or supported.value)
             require(rc in (SUCCESS, INFO, ERROR), label)
             if key == 5:
                 require(rc >= 0 and supported.value == 1, 'SQLCancel not reported')
+            elif rc >= 0 and supported.value == 1:
+                selected = key
+                break
+            elif rc == ERROR:
+                require(diagnostic == 'HY095', 'Unexpected function lookup failure')
         print('Manager exports' if prefix else 'Driver exports',
               'SQLCancelHandle', bool(by_handle), 'SQLCompleteAsync', bool(complete))
+        if not prefix or (sys.platform == 'win32' and by_handle):
+            require(selected is not None and by_handle, 'Missing SQLCancelHandle support')
+        print('SQLCancelHandle selected', selected, 'candidate order', CANCEL_IDS)
+        return selected
 
     def inputs(db):
         with handle(STMT, db) as st:
@@ -217,6 +233,23 @@ def probe(lib, prefix, version):
                 print('PASS readback', 'SQLCompleteAsync' if used else 'ordinary polling')
 
             readback(bool(complete) and version == ODBC380)
+            if not prefix:
+                with handle(STMT, db) as peer:
+                    args = (st, wide('SELECT 42'), -3)
+                    first = execute(*args)
+                    require(first == STILL, 'Expected pending statement')
+                    wrong = by_handle(DBC, db)
+                    diagnostic = state(DBC, db) if wrong == ERROR else '-'
+                    other = by_handle(STMT, peer)
+                    ok(finish(execute, args, first)[0], 'unaffected statement')
+                    require(wrong == ERROR and diagnostic == 'HY010' and other == SUCCESS,
+                            'Incorrect cancellation target')
+                    ok(finish(fetch, (st,), fetch(st))[0], 'unaffected fetch')
+                    value, size = I(), L()
+                    ok(data(st, 1, 4, C.byref(value), 4, C.byref(size)), 'unaffected result')
+                    require(value.value == 42, 'Wrong statement canceled')
+                    ok(close(st, 0), 'close cursor')
+                    print('PASS DBC and peer cancellation preserve pending statement')
             for method in ('SQLCancel', 'SQLCancelHandle'):
                 if method == 'SQLCancelHandle' and not by_handle:
                     print('SQLCancelHandle unavailable')
@@ -238,8 +271,131 @@ def probe(lib, prefix, version):
                 status = state(STMT, st) if rc == ERROR else '-'
                 print(method, 'completion', rc, status, 'fallback', fallback)
                 require(rc == ERROR and status == 'HY008', 'Cancellation not confirmed')
-                require(not fallback or method != 'SQLCancel', 'Baseline SQLCancel failed')
+                require(not fallback or (method != 'SQLCancel' and not supported_id),
+                        'Advertised cancellation failed')
                 readback(False)
+
+    def direct_handles(env, db):
+        require(by_handle(DBC, None) == -2 and by_handle(STMT, None) == -2, 'Null handles')
+        require(by_handle(ENV, env) == ERROR and state(ENV, env) == 'HY092', 'ENV cancel')
+        require(by_handle(STMT, db) == -2 and by_handle(DBC, env) == -2, 'Handle type mismatch')
+        with handle(4, db) as desc:
+            require(by_handle(4, desc) == ERROR and state(4, desc) == 'HY092', 'DESC cancel')
+            require(by_handle(STMT, desc) == -2, 'Descriptor as statement')
+        with handle(STMT, db) as st:
+            require(by_handle(DBC, st) == -2, 'Statement as connection')
+            check(execute(st, wide('SELECT 42'), -3), STMT, st, 'idle query')
+            require(by_handle(STMT, st) == SUCCESS, 'Idle statement')
+            check(fetch(st), STMT, st, 'Idle cancellation closed a 3.x cursor')
+            check(close(st, 0), STMT, st, 'close')
+            token, length = I(42), L(-2)
+            check(bind(st, 1, 1, 1, 12, 8, 0, C.byref(token), 8, C.byref(length)), STMT, st, 'DAE bind')
+            require(execute(st, wide('SELECT ?'), -3) == 99, 'Expected SQL_NEED_DATA')
+            require(by_handle(STMT, st) == SUCCESS, 'DAE cancel')
+            check(close(st, 3), STMT, st, 'reset parameters')
+            check(execute(st, wide('SELECT 42'), -3), STMT, st, 'reuse after DAE')
+            check(fetch(st), STMT, st, 'fetch after DAE')
+        browse = fn('SQLBrowseConnectW', P, P, S, P, S, P)
+        with handle(DBC, env) as other:
+            out, n = C.create_string_buffer(1024), S()
+            require(browse(other, wide('Database=?;'), -3, out, 512, C.byref(n)) == 99, 'Browse')
+            require(by_handle(DBC, other) == ERROR and state(DBC, other) == 'HY010', 'Browse guard')
+            check(browse(other, wide('Database=:memory:;'), -3, out, 512, C.byref(n)),
+                  DBC, other, 'Continue browse')
+            check(disconnect(other), DBC, other, 'Browse disconnect')
+        print('PASS invalid handles, browse guard, idle cursor and deferred parameter reuse')
+
+    def blocked_call(db, call, label, peer=None):
+        # Keep all SQL and handle buffers alive until the original call returns.
+        done, started, result = threading.Event(), threading.Event(), []
+
+        def run():
+            started.set()
+            try:
+                rc = call()
+                result.append((rc, state(DBC, db) if rc == ERROR else '-'))
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        try:
+            require(started.wait(2) and not done.wait(0.1), f'{label} did not block: {result}')
+            if peer:
+                require(by_handle(STMT, peer) == ERROR and not done.wait(0.03),
+                        'Statement cancel affected connection')
+            before = time.monotonic()
+            request = by_handle(DBC, db)
+            require(done.wait(6), f'{label} still blocked')
+            elapsed = time.monotonic() - before
+            print(label, 'cancel rc', request, 'completion', result, 'seconds', round(elapsed, 3))
+            require(request == SUCCESS and result == [(ERROR, 'HY008')] and elapsed < 3,
+                    f'{label} cancellation not confirmed')
+            if peer:
+                require(state(STMT, peer) == 'HY010', 'Missing statement sequence diagnostic')
+                print('PASS statement cancellation preserves pending commit')
+        finally:
+            thread.join()
+
+    def connection_waits(env):
+        change = fn('SQLSetConnectAttrW', P, I, P, I)
+        read = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        end = fn('SQLEndTran', S, P, S)
+
+        def sql(db, text, expected=None):
+            with handle(STMT, db) as st:
+                check(execute(st, wide(text), -3), STMT, st, text)
+                if expected is not None:
+                    check(fetch(st), STMT, st, 'fetch')
+                    out, n = I(), L()
+                    check(data(st, 1, 4, C.byref(out), 4, C.byref(n)), STMT, st, 'data')
+                    require(out.value == expected, f'{text}: {out.value} != {expected}')
+
+        with tempfile.TemporaryDirectory() as folder, handle(DBC, env) as reader, handle(DBC, env) as writer:
+            path = Path(folder) / 'cancel.db'
+            text = wide(prefix + f'Database={path};Timeout=5000;JournalMode=DELETE;')
+            def open_db(db):
+                return connect(db, None, text, -3, None, 0, None, 0)
+            check(open_db(reader), DBC, reader, 'reader')
+            try:
+                sql(reader, 'CREATE TABLE sample(n INTEGER)')
+                sql(reader, 'INSERT INTO sample VALUES(0)')
+                if not prefix:
+                    sql(reader, 'BEGIN EXCLUSIVE')
+                    try:
+                        blocked_call(writer, lambda: open_db(writer), 'SQLDriverConnectW')
+                    finally:
+                        sql(reader, 'ROLLBACK')
+                check(open_db(writer), DBC, writer, 'writer')
+                try:
+                    require(by_handle(DBC, writer) == SUCCESS, 'Idle DBC')
+                    check(change(writer, 102, None, 0), DBC, writer, 'manual transaction')
+                    for implicit in (False, True):
+                        sql(writer, 'UPDATE sample SET n=1')
+                        sql(reader, 'BEGIN')
+                        try:
+                            sql(reader, 'SELECT n FROM sample', 0)
+                            if implicit:
+                                blocked_call(writer, lambda: change(writer, 102, P(1), 0), 'Autocommit ON')
+                            elif not prefix:
+                                with handle(STMT, writer) as peer:
+                                    blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran', peer)
+                            else:
+                                blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran')
+                        finally:
+                            sql(reader, 'ROLLBACK')
+                        mode = C.c_size_t()
+                        check(read(writer, 102, C.byref(mode), C.sizeof(mode), None), DBC, writer, 'mode')
+                        require(mode.value == 0, 'Canceled commit changed autocommit')
+                        sql(writer, 'SELECT n FROM sample', 1)
+                        check(end(DBC, writer, 0 if implicit else 1), DBC, writer, 'application recovery')
+                        require(by_handle(DBC, writer) == SUCCESS, 'Late cancel')
+                        sql(reader, 'SELECT n FROM sample', int(implicit))
+                    print('PASS blocked commits, manual rollback, retry, late cancel and reuse')
+                finally:
+                    check(disconnect(writer), DBC, writer, 'writer disconnect')
+            finally:
+                check(disconnect(reader), DBC, reader, 'reader disconnect')
 
     with handle(ENV, None) as env:
         setenv = fn('SQLSetEnvAttr', P, I, P, I)
@@ -273,16 +429,21 @@ def probe(lib, prefix, version):
             check(connect(db, None, wide(prefix + 'Database=:memory:;StepAPI=0;'), -3,
                           None, 0, None, 0), DBC, db, 'connect')
             try:
-                report(db)
+                supported_id = report(db)
                 inputs(db)
-                if prefix:
-                    async_checks(db)
+                if not prefix:
+                    direct_handles(env, db)
+                async_checks(db)
             finally:
                 rc = disconnect(db)
                 if rc != SUCCESS:
                     print('disconnect rc', rc)
                     if sys.exc_info()[0] is None:
                         raise AssertionError('disconnect')
+        if supported_id:
+            connection_waits(env)
+        else:
+            print('Manager did not advertise connection cancellation, statement path only')
 
 
 def worker(mode, args):
@@ -320,6 +481,9 @@ def main():
     path = folder / datetime.now(timezone.utc).strftime('compat38-%Y%m%dT%H%M%S.%fZ.log')
     print('Log', path)
     with path.open('x', encoding='utf-8') as stream:
+        require(windows_cancel_ids(6, 1, 0) == (1022, 1550) and
+                windows_cancel_ids(6, 1, 1) == windows_cancel_ids(10, 0, 0) == (1550, 1022),
+                'Windows SDK ID preference')
         failures = []
         for mode, label in (('direct', 'Direct driver'), ('3', 'Manager 3.0'), ('380', 'Manager 3.8')):
             print('Probe', label, file=stream, flush=True)
