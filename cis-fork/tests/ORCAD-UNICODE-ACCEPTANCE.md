@@ -307,3 +307,13 @@ private registry key, all eight combinations of optional NSIS sections
 installed and uninstalled the expected files, retaining user files.
 The fixture declares CIS Version 17.2. These results do not establish
 execution on real Windows XP or in Capture 17.x.
+
+Windows x64 run 20261220T154408.784491Z passed on alpha.355 (40507e9).
+Two previous runs checked for an installed driver after manual removal of
+alpha.354 and stopped because installation had not been requested. The
+successful run matched the DLL hash and the default component selection
+(driver and SQLite shell). Both portable CLI builds passed six tests each.
+The x64 CLI produced the verified B mapping. Both expected SQL_C_LONG
+overflows, 14 exact BIGINT results including NULL, rollback and integrity
+checks passed. The source database and DBC hashes were unchanged. Neither
+installed DBC component nor the Windows GUI was exercised in this run.

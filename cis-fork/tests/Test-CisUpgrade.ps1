@@ -1,0 +1,132 @@
+# Exercise the real package checks with temporary files and simulated Windows
+# registration and wizard results. No installer, registry writes or UAC.
+$ErrorActionPreference = 'Stop'
+$Logs = Join-Path $PSScriptRoot 'logs'
+New-Item -Path $Logs -ItemType Directory -Force | Out-Null
+$Log = Join-Path $Logs ('upgrade-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
+Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
+$Temp = Join-Path ([IO.Path]::GetTempPath()) ('CIS upgrade ' + [guid]::NewGuid())
+try {
+    $Module = Import-Module (Join-Path $PSScriptRoot 'CisPackage.psm1') -Force -PassThru
+    & $Module {
+        param($Root)
+        $Dir = Join-Path $Root 'Program Files'
+        New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+        $Dll = Join-Path $Dir 'sqlite3odbc-cis.dll'
+        $Exe = Join-Path $Dir 'uninstall.exe'
+        $Version = '0.2.0-alpha.355.test.cis.40507e9'
+        $Older = '0.2.0-alpha.354.test.cis.33ff17d'
+        $Setup = "sqliteodbc-cis-win64-$Version.exe"
+        $Installer = Join-Path $Root $Setup
+        $Manifest = Join-Path $Root 'SHA256SUMS'
+        $Source = Join-Path $Root 'sqlite3odbc-cis.dll'
+        [IO.File]::WriteAllText($Source, 'new driver')
+        [IO.File]::WriteAllText($Installer, 'installer')
+        $SetupHash = (Get-FileHash -LiteralPath $Installer).Hash
+        $DllHash = (Get-FileHash -LiteralPath $Source).Hash
+        Set-Content -LiteralPath $Manifest -Encoding ASCII -Value @(
+            "$SetupHash  $Setup", "$DllHash  sqlite3odbc-cis.dll"
+        )
+        $Pin = (Get-FileHash -LiteralPath $Manifest).Hash
+
+        function Set-Registration([string]$Build) {
+            [IO.File]::WriteAllText($Exe, 'uninstaller')
+            [IO.File]::WriteAllText($Dll, 'new driver')
+            $script:Registration = [pscustomobject]@{
+                Listed = 'Installed'
+                Driver = [pscustomobject]@{ Driver = $Dll; Setup = $Dll }
+                Product = [pscustomobject]@{
+                    DisplayName = 'SQLite3 ODBC CIS fork (x64)'
+                    DisplayVersion = $Build
+                    InstallLocation = $Dir
+                    UninstallString = '"' + $Exe + '"'
+                }
+            }
+        }
+        function Get-CisState { $script:Registration }
+        function Start-Sleep([int]$Milliseconds) {
+            if ($Case -eq 'delayed') { $script:Registration = $null }
+        }
+        function Start-Process([string]$FilePath, [switch]$Wait, [switch]$PassThru) {
+            if (!$Wait -or !$PassThru) { throw 'Must wait for the wizard result' }
+            if ($FilePath -eq $Exe) {
+                $script:Calls += 'Uninstaller'
+                if ($Case -eq 'cancel') { return @{ ExitCode = 1 } }
+                if ($Case -notin 'delayed','stale') { $script:Registration = $null }
+                if ($Case -ne 'locked') { [IO.File]::Delete($Dll) }
+                [IO.File]::Delete($Exe)
+                if ($Case -eq 'changed') { [IO.File]::WriteAllText($Installer, 'changed') }
+            } else {
+                $script:Calls += 'Installer'
+                if ($FilePath -ne $Installer) { throw 'Wrong installer' }
+                if ($Case -eq 'setup-cancel') { return @{ ExitCode = 1 } }
+                if ($Case -ne 'no-result') { Set-Registration $Version }
+            }
+            return @{ ExitCode = 0 }
+        }
+
+        function Test-Case($Case, $Build, $Order, $ErrorPattern = '', [switch]$VerifyOnly) {
+            $script:Calls = @()
+            $script:Registration = $null
+            if ($Build) { Set-Registration $Build }
+            $Hash = $Pin
+            [IO.File]::WriteAllText($Installer, 'installer')
+            switch ($Case) {
+                'pin' { $Hash = '0' * 64 }
+                'damaged' { [IO.File]::WriteAllText($Installer, 'damaged') }
+                'partial' { $script:Registration.Product = $null }
+                'wrong-path' { $script:Registration.Driver.Setup = $Exe }
+                'arguments' { $script:Registration.Product.UninstallString += ' /S' }
+                'missing' { [IO.File]::Delete($Exe) }
+                'wrong-dll' { [IO.File]::WriteAllText($Dll, 'wrong driver') }
+            }
+            $Failure = ''
+            try {
+                $Package = Read-CisPackage -Directory $Root -ManifestHash $Hash
+                $Result = Install-CisPackage -Package $Package -VerifyOnly:$VerifyOnly
+                if ($Result.Product.DisplayVersion -ne $Version) { throw 'Wrong result version' }
+            } catch {
+                $Failure = $_.Exception.Message
+            }
+            if (($script:Calls -join ',') -ne $Order -or ($ErrorPattern -and $Failure -notmatch $ErrorPattern) -or
+                (!$ErrorPattern -and $Failure)) {
+                throw "Case $Case failed. Wizards [$script:Calls] error [$Failure]"
+            }
+            Write-Host "PASS case $Case [$Order]"
+        }
+        Test-Case fresh '' 'Installer'
+        Test-Case upgrade $Older 'Uninstaller,Installer'
+        Test-Case delayed $Older 'Uninstaller,Installer'
+        Test-Case same $Version ''
+        Test-Case verify $Version '' -VerifyOnly
+        Test-Case absent '' '' 'Install-CIS.ps1' -VerifyOnly
+        Test-Case verify-old $Older '' 'Install-CIS.ps1' -VerifyOnly
+        Test-Case cancel $Older 'Uninstaller' 'Uninstaller cancelled'
+        Test-Case setup-cancel $Older 'Uninstaller,Installer' 'Installer cancelled'
+        Test-Case locked $Older 'Uninstaller' 'incomplete'
+        Test-Case stale $Older 'Uninstaller' 'incomplete'
+        Test-Case no-result '' 'Installer' 'without registering'
+        Test-Case partial $Older '' 'Incomplete'
+        Test-Case wrong-path $Older '' 'do not match'
+        Test-Case arguments $Older '' 'unexpected CIS uninstaller'
+        Test-Case missing $Older '' 'Missing'
+        Test-Case newer '0.2.0-alpha.1000' '' 'Not a newer'
+        Test-Case older '0.2.0-alpha.99' 'Uninstaller,Installer'
+        Test-Case series '0.1.0-alpha.1' '' 'Not a newer'
+        Test-Case patch '0.2.0-alpha.355.1' '' 'Not a newer'
+        Test-Case rebuild '0.2.0-alpha.355.test.other' '' 'Not a newer'
+        Test-Case unknown 'unknown' '' 'Cannot order'
+        Test-Case pin $Older '' 'SHA-256 mismatch'
+        Test-Case damaged $Older '' 'SHA-256 mismatch'
+        Test-Case changed $Older 'Uninstaller' 'SHA-256 mismatch'
+        Test-Case wrong-dll $Version '' 'SHA-256 mismatch'
+    } $Temp
+    Write-Host 'PASS CIS upgrade simulation'
+} catch {
+    Write-Host "FAIL $($_.Exception.Message)"
+    exit 1
+} finally {
+    if (Test-Path -LiteralPath $Temp) { [IO.Directory]::Delete($Temp, $true) }
+    Stop-Transcript | Out-Null
+    Write-Host "Log $Log"
+}

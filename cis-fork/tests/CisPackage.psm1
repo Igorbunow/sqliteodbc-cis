@@ -1,0 +1,154 @@
+# Shared by the Windows x64 acceptance runners. Never modify registrations here.
+$ErrorActionPreference = 'Stop'
+$DriverName = 'SQLite3 ODBC Driver (CIS fork)'
+$OdbcRoot = 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI'
+$UninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS-x64'
+
+function Assert-CisHash([string]$Path, [string]$Digest) {
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Digest) {
+        throw "SHA-256 mismatch for $Path"
+    }
+}
+
+# Pin the manifest before trusting file names. Validate the complete package
+# before asking Windows to remove any installed driver.
+function Read-CisPackage {
+    param(
+        [Parameter(Mandatory=$true)][string]$Directory,
+        [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestHash
+    )
+    $Manifest = Join-Path $Directory 'SHA256SUMS'
+    Assert-CisHash $Manifest $ManifestHash
+    $Files = @{}
+    foreach ($Line in Get-Content -LiteralPath $Manifest) {
+        if ($Line -notmatch '^([a-f0-9]{64})  ((?:win32/)?[a-z0-9_][a-z0-9_.-]*)$') {
+            throw 'Invalid manifest entry.'
+        }
+        $Name = $Matches[2]
+        $Files.Add($Name, $Matches[1])
+        Assert-CisHash (Join-Path $Directory $Name) $Files[$Name]
+    }
+    $Setups = @($Files.Keys | Where-Object { $_ -like 'sqliteodbc-cis-win64-*.exe' })
+    if ($Setups.Count -ne 1 -or !$Files.ContainsKey('sqlite3odbc-cis.dll')) {
+        throw 'Expected one driver installer and the CIS DLL.'
+    }
+    $Setup = $Setups[0]
+    if ($Setup -notmatch '^sqliteodbc-cis-win64-(.+)\.exe$') { throw 'Missing installer version.' }
+    $Version = $Matches[1]
+    Write-Host "PASS package hashes. Target $Version"
+    [pscustomobject]@{
+        Version = $Version
+        Files = $Files
+        Installer = Join-Path $Directory $Setup
+        InstallerHash = $Files[$Setup]
+    }
+}
+
+function Get-CisState {
+    if (!(Get-PSDrive -Name HKLM -PSProvider Registry -ErrorAction SilentlyContinue)) {
+        throw 'The Windows registry is unavailable. Registration cannot be checked.'
+    }
+    $DriverKey = "$OdbcRoot\$DriverName"
+    $ListKey = "$OdbcRoot\ODBC Drivers"
+    $Driver = if (Test-Path -LiteralPath $DriverKey) { Get-ItemProperty -LiteralPath $DriverKey }
+    $Product = if (Test-Path -LiteralPath $UninstallKey) { Get-ItemProperty -LiteralPath $UninstallKey }
+    $Listed = if (Test-Path -LiteralPath $ListKey) { (Get-ItemProperty -LiteralPath $ListKey).$DriverName }
+    if ($null -ne $Driver -or $null -ne $Product -or $null -ne $Listed) {
+        [pscustomobject]@{ Driver = $Driver; Product = $Product; Listed = $Listed }
+    }
+}
+
+function Get-CisRegistration {
+    $State = Get-CisState
+    if ($null -eq $State) { return }
+    $Product = $State.Product
+    $Dir = $Product.InstallLocation
+    if ($State.Listed -ne 'Installed' -or $Product.DisplayName -ne 'SQLite3 ODBC CIS fork (x64)' -or
+        !$Product.DisplayVersion -or !$Dir -or $Dir -match '^[\\/]{2}' -or
+        ![IO.Path]::IsPathRooted($Dir) -or [IO.Path]::GetFullPath($Dir) -ne $Dir) {
+        throw 'Incomplete or unexpected CIS x64 registration. Check Installed apps and 64-bit ODBC Drivers.'
+    }
+    $Dll = Join-Path $Dir 'sqlite3odbc-cis.dll'
+    if ($State.Driver.Driver -ne $Dll -or $State.Driver.Setup -ne $Dll -or
+        !(Test-Path -LiteralPath $Dll -PathType Leaf)) {
+        throw 'The CIS driver registration and its installation directory do not match.'
+    }
+    Write-Host "Registered CIS x64 $($Product.DisplayVersion) in $Dir"
+    return $State
+}
+
+function Get-CisAlpha([string]$Version) {
+    if ($Version -notmatch '^(\d+\.\d+\.\d+)-alpha\.(\d+)(?:\.(\d+))?(?:\.test\.[a-z0-9.-]+)?$') {
+        throw "Cannot order CIS version $Version. Automatic removal refused."
+    }
+    [pscustomobject]@{ Base = [version]$Matches[1]; Alpha = [int]$Matches[2]; Patch = [int]$Matches[3] }
+}
+
+function Start-CisWizard([string]$Path, [string]$Action) {
+    Write-Host "Starting $Action $Path"
+    $Process = Start-Process -FilePath $Path -Wait -PassThru
+    Write-Host "$Action exit code $($Process.ExitCode)"
+    if ($Process.ExitCode -ne 0) { throw "$Action cancelled or failed." }
+}
+
+function Remove-PreviousCis($State, [string]$Target) {
+    $Product = $State.Product
+    $Old = Get-CisAlpha $Product.DisplayVersion
+    $New = Get-CisAlpha $Target
+    if ($Old.Base -ne $New.Base -or $Old.Alpha -gt $New.Alpha -or
+        ($Old.Alpha -eq $New.Alpha -and $Old.Patch -ge $New.Patch)) {
+        throw 'Not a newer alpha in the same release series. Automatic removal refused.'
+    }
+    # Only launch the exact installed program. Never evaluate a registry command.
+    $Exe = Join-Path $Product.InstallLocation 'uninstall.exe'
+    if ($Product.UninstallString -ne ('"' + $Exe + '"') -or
+        !(Test-Path -LiteralPath $Exe -PathType Leaf)) {
+        throw 'Missing or unexpected CIS uninstaller. No changes made.'
+    }
+    Write-Host 'Close all ODBC clients. Complete the CIS uninstall wizard to continue.'
+    Write-Host 'After removal, finish the new installation to restore access through this driver.'
+    Start-CisWizard $Exe 'Uninstaller'
+    # NSIS can finish removal in a child process. Registry keys may disappear
+    # at different times, so poll the raw state until all entries are gone.
+    for ($Attempt = 0; $Attempt -lt 60; ++$Attempt) {
+        if ($null -eq (Get-CisState) -and !(Test-Path -LiteralPath $State.Driver.Driver) -and
+            !(Test-Path -LiteralPath $Exe)) {
+            Write-Host 'PASS previous CIS version removed'
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'Previous CIS removal was cancelled or incomplete. New installer not started.'
+}
+
+# Return the verified driver and component registration. Verification never
+# launches a wizard. A matching build preserves the selected components.
+function Install-CisPackage {
+    param([Parameter(Mandatory=$true)]$Package, [switch]$VerifyOnly)
+    if (![Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell.' }
+    $State = Get-CisRegistration
+    if ($null -eq $State -or $State.Product.DisplayVersion -ne $Package.Version) {
+        if ($VerifyOnly) {
+            throw 'Requested CIS version is not installed. Run Install-CIS.ps1 or use Test-DBC.ps1 -Install.'
+        }
+        Assert-CisHash $Package.Installer $Package.InstallerHash
+        if ($null -ne $State) {
+            Remove-PreviousCis $State $Package.Version
+            Assert-CisHash $Package.Installer $Package.InstallerHash
+        } else {
+            Write-Host 'No CIS x64 installation found.'
+        }
+        Start-CisWizard $Package.Installer 'Installer'
+        $State = Get-CisRegistration
+        if ($null -eq $State -or $State.Product.DisplayVersion -ne $Package.Version) {
+            throw 'Installer finished without registering the requested CIS version.'
+        }
+    } else {
+        Write-Host 'Requested version already registered. Checking installed files.'
+    }
+    Assert-CisHash $State.Driver.Driver $Package.Files['sqlite3odbc-cis.dll']
+    Write-Host "PASS installed DLL SHA256 $($Package.Files['sqlite3odbc-cis.dll'])"
+    return $State
+}
+
+Export-ModuleMember -Function Read-CisPackage,Install-CisPackage,Assert-CisHash

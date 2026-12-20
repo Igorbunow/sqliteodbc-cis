@@ -196,9 +196,38 @@ sudo apt install build-essential mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
-Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
+Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Close ODBC clients before changing the installation. For permanent removal, also retire DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
 
 The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
+
+### Updating the Windows acceptance station
+
+For each future x64 candidate, ship `tests/Install-CIS.ps1` and
+`tests/CisPackage.psm1` together under `tests/<candidate>/`. Put the verified
+package under `packs/<candidate>/`. Provide the exact 64-bit PowerShell
+command in the candidate instructions with `-ManifestHash` set to the SHA-256
+of the known local `SHA256SUMS`. Use `-Package` for a different package folder.
+The installer script needs no Python or extra installation switch.
+
+1. Close Capture and other ODBC clients. The script checks the package,
+   the x64 driver and its Windows uninstall registration. A matching build
+   only gets its DLL checked. An absent driver goes straight to setup.
+2. For an older alpha in the same release series, complete the registered
+   CIS uninstall wizard. The script waits for the DLL, uninstaller and
+   registrations to disappear before starting setup. Leave DSNs and data
+   in place for the upgrade. Windows may request elevation for each wizard.
+3. Choose components again at setup. The script verifies the installed
+   version, registration and DLL hash. If setup is cancelled after removal,
+   rerun the command to restore access. There is no automatic rollback.
+
+An ambiguous registration, downgrade or failed removal stops the upgrade.
+The standalone NSIS installer still refuses an existing registration.
+`Install-CIS.ps1 -VerifyOnly` skips both wizards. For DBC acceptance,
+`Test-DBC.ps1 -Install` uses the same upgrade checks after the portable
+tests. Without the switch that test never changes the installation.
+`Test-CisUpgrade.ps1` exercises the upgrade decisions with simulated
+registrations and process results. Each script writes a new log under
+`tests/<candidate>/logs/`.
 
 ### SQLite source selection
 

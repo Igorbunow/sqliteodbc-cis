@@ -1,22 +1,16 @@
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestHash,
     [switch]$Install,
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Candidate = (Split-Path $PSScriptRoot -Leaf),
     [switch]$PortableOnly
 )
 $ErrorActionPreference = 'Stop'
-$Candidate = Split-Path $PSScriptRoot -Leaf
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Pack = Join-Path $Root "packs\$Candidate"
 $Logs = Join-Path $PSScriptRoot 'logs'
 New-Item -Path $Logs -ItemType Directory -Force | Out-Null
 $Log = Join-Path $Logs ('native-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
 Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
-
-function Assert-FileHash([string]$Path, [string]$Digest) {
-    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ne $Digest) {
-        throw "SHA-256 mismatch for $Path"
-    }
-}
 
 function Test-Converter([string]$Cli) {
     Write-Host "Testing $Cli"
@@ -27,34 +21,23 @@ function Test-Converter([string]$Cli) {
 try {
     if (-not [Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell.' }
     if ($Install -and $PortableOnly) { throw 'Choose one mode.' }
-    $Manifest = Join-Path $Pack 'SHA256SUMS'
-    Assert-FileHash $Manifest $ManifestHash
-    $Expected = @{}
-    foreach ($Line in Get-Content -LiteralPath $Manifest) {
-        if ($Line -notmatch '^([a-f0-9]{64})  ((?:win32/)?[a-z0-9_.-]+)$') { throw 'Invalid manifest.' }
-        $Name = $Matches[2]
-        $Expected.Add($Name, $Matches[1])
-        Assert-FileHash (Join-Path $Pack $Name) $Expected[$Name]
+    Write-Host "Package $Candidate. Install=$($Install.IsPresent) PortableOnly=$($PortableOnly.IsPresent)"
+    Import-Module (Join-Path $PSScriptRoot 'CisPackage.psm1') -Force
+    $Target = Read-CisPackage -Directory $Pack -ManifestHash $ManifestHash
+    $Expected = $Target.Files
+    foreach ($Required in 'win32/cis-dbc.exe','cis-dbc.exe','cis-dbc-gui.exe','DBC.md','EXPAT-LICENSE.txt','sqlite3.exe') {
+        if (!$Expected.ContainsKey($Required)) { throw "Missing manifest entry for $Required" }
     }
-    Write-Host 'PASS package hashes'
     $Cli = Join-Path $Pack 'cis-dbc.exe'
     Test-Converter (Join-Path $Pack 'win32\cis-dbc.exe')
     Test-Converter $Cli
     if ($PortableOnly) {
         Write-Host 'PASS portable DBC x86 and x64'
     } else {
-        if ($Install) {
-            $Setup = @($Expected.Keys | Where-Object { $_ -like 'sqliteodbc-cis-win64-*.exe' })
-            if ($Setup.Count -ne 1) { throw 'Expected one driver installer.' }
-            $Process = Start-Process -FilePath (Join-Path $Pack $Setup[0]) -Wait -PassThru
-            if ($Process.ExitCode -ne 0) { throw "Installer exited with code $($Process.ExitCode)" }
-        }
-        $Reg = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\ODBC\ODBCINST.INI\SQLite3 ODBC Driver (CIS fork)'
-        if ($Reg.DriverODBCVer -ne '03.80') { throw 'Expected DriverODBCVer 03.80.' }
-        $Dir = Split-Path $Reg.Driver -Parent
-        Assert-FileHash $Reg.Driver $Expected['sqlite3odbc-cis.dll']
-        Write-Host "PASS installed DLL SHA256 $($Expected['sqlite3odbc-cis.dll'])"
-        $Selection = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS-x64'
+        $State = Install-CisPackage -Package $Target -VerifyOnly:(-not $Install)
+        if ($State.Driver.DriverODBCVer -ne '03.80') { throw 'Expected DriverODBCVer 03.80.' }
+        $Dir = $State.Product.InstallLocation
+        $Selection = $State.Product
         $Optional = @{
             'sqlite3.exe' = ($Selection.SQLiteCLI -eq 1)
             'cis-dbc.exe' = ($Selection.DbcCLI -eq 1)
@@ -65,7 +48,7 @@ try {
         foreach ($Name in $Optional.Keys) {
             $Path = Join-Path $Dir $Name
             if ((Test-Path -LiteralPath $Path) -ne $Optional[$Name]) { throw "Component mismatch for $Name" }
-            if ($Optional[$Name]) { Assert-FileHash $Path $Expected[$Name] }
+            if ($Optional[$Name]) { Assert-CisHash $Path $Expected[$Name] }
             Write-Host "Component $Name installed=$($Optional[$Name])"
         }
         if ($Optional['cis-dbc.exe']) { $Cli = Join-Path $Dir 'cis-dbc.exe' }
