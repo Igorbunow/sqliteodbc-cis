@@ -369,4 +369,15 @@ on the same DLL does not demonstrate an upgrade.
 Local checks covered 34 PowerShell cases. An isolated Wine run with
 dummy payloads and a private registry key covered all eight component
 selections, the default and four invalid inputs. It checked installed and
-removed files and retention of user files. Windows x64 upgrade pending.
+removed files and retention of user files.
+
+Windows x64 passed on 2026-12-20 at 16:28:48 UTC with scripts f0dd110.
+The first run stopped before removal when Windows PowerShell evaluated
+the candidate path too early. On retry, both wizards exited with code 0.
+The DLL changed from 40507e9 to 734905e. Setup received selection 1
+and installed the shell and both DBC tools. All 16 temporary DSN values
+survived. Both connection routes reported read-only. The two CLI suites
+passed six cases each, the B mapping matched, and all 14 BIGINT results
+and rollback passed. Independent SQLite checks found UPGRADE at 10k,
+A at 10k, B at 22k and TMP-1 at 33k in B only. The EdgeTypes copy had
+five rows and zero TMPPRTS links. All four integrity checks returned ok.

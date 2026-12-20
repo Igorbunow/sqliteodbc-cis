@@ -1,7 +1,7 @@
 """Overlap two locked SQLite operations in one ODBC environment.
 
 Each case runs in a separate process with a private working directory.
-On Windows use --package attr-<revision> to check the installed x64 driver.
+On Windows use --package cis-<revision> or attr-<revision> to check the installed x64 driver.
 On Linux use --library with a Unicode test build enabling CIS_ASYNC_DBC.
 """
 import argparse
@@ -264,7 +264,7 @@ def run_case(route, phase, source):
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as reg:
             dll = Path(winreg.QueryValueEx(reg, 'Driver')[0])
             require(winreg.QueryValueEx(reg, 'DriverODBCVer')[0] == DRIVER_VERSION, 'ODBC version')
-        require(re.fullmatch('attr-[a-f0-9]{7,40}', source), 'Expected package folder')
+        require(re.fullmatch('(?:attr|cis)-[a-f0-9]{7,40}', source), 'Expected package folder')
         manifest = ROOT.parents[1] / 'packs' / source / 'SHA256SUMS'
         digest = sha256(dll.read_bytes()).hexdigest()
         print('DLL SHA256', digest)
