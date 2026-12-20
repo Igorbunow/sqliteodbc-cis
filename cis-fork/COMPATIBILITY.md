@@ -24,6 +24,38 @@ integration/acceptance target, not the definition of the driver's semantics.
 
 ## Concurrent positioned updates
 
+Starting with alpha.367, request `SQL_ATTR_CONCURRENCY=SQL_CONCUR_VALUES`
+before opening the cursor. For a client that leaves the mode unspecified,
+enable **Advanced → Check cursor values** in the Windows DSN editor or
+pass `CheckCursorValues=1`. The connection string overrides the DSN.
+Omitting this option on a DSN connection leaves it out of the completed
+string, so a later replay follows the saved policy. A prompted connection
+includes the dialog choice. A connection-level application setting overrides
+the policy for newly allocated statements until pool reset. A statement's
+explicit setting has the highest priority. Read-only restrictions still apply.
+
+On the tested Linux unixODBC stack, an in-process SQLGetPrivateProfileString
+could still return the previous value after a direct edit of .odbc.ini.
+Using SQLWritePrivateProfileString updated the value for SQLConnect,
+SQLDriverConnect and replay on the next connection. Use the profile API
+or restart the client after editing the file directly.
+
+The option defaults to off in all presets. SQL_CONCUR_LOCK remains the
+legacy default and does not reserve the row. Enabling this option cannot
+protect a client that explicitly selects SQL_CONCUR_LOCK or sends ordinary
+SQL updates. For those clients use an application version column and a
+matching WHERE condition if possible.
+
+SQL_CONCUR_VALUES checks the complete primary key and the original values
+of every selected column, including unbound columns. It cannot detect a
+change outside the projection or distinguish identical replacements.
+Select all columns that matter. On `SQL_SUCCESS_WITH_INFO` inspect the
+diagnostics for `01001` and check SQLRowCount. Review the peer's data
+before retrying. Refresh the cursor or run the query again to establish a
+new baseline, including after a successful change to a static snapshot.
+The [test matrix and limitations](ODBC_API.md#optimistic-cursor-writes-on-alpha367)
+cover positioned and bookmark writes.
+
 Through alpha.366, SQL_CONCUR_LOCK permits positioned writes but does
 not reserve a fetched row against another connection. In a Linux test
 under both DELETE and WAL, a static cursor fetched 10, a peer committed
@@ -32,11 +64,7 @@ cannot detect this conflict. Requesting SQL_CONCUR_VALUES returned
 01S02 and the effective mode was still SQL_CONCUR_LOCK. The read-only
 cursor rejected the write and preserved 20.
 
-Until conflict checks are available, avoid concurrent positioned edits
-to the same rows. An application that controls its SQL can include the
-original version in the UPDATE predicate and check SQLRowCount before
-accepting the change. Treat a zero count as a conflict and reload the
-row. SQL_LOCK_NO_CHANGE in SQLSetPos does not acquire a reservation.
+SQL_LOCK_NO_CHANGE in SQLSetPos does not acquire a reservation.
 See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17).
 
 ## Settings design after alpha.16
@@ -320,8 +348,9 @@ datetime subtypes and bookmark record zero are outside this subset.
 ## Alpha.36 legacy ODBC calls
 
 SQLParamOptions sets the parameter array size and processed count pointer.
-SQLSetScrollOptions supports static and forward-only cursors with
-SQL_CONCUR_LOCK or SQL_CONCUR_READ_ONLY. SQL_ROWSET_SIZE controls
+SQLSetScrollOptions accepts SQL_CONCUR_LOCK or SQL_CONCUR_READ_ONLY.
+Alpha.367 also accepts SQL_CONCUR_VALUES for optimistic writes on
+updatable scrollable cursors. SQL_ROWSET_SIZE controls
 SQLExtendedFetch separately from SQL_ATTR_ROW_ARRAY_SIZE. Read-only
 cursor concurrency restricts positioned and bulk writes on that cursor.
 Use Open read-only in the registered DSN to restrict writes to the main database.

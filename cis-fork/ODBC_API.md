@@ -875,12 +875,60 @@ key. The [concurrency probe](COMPATIBILITY.md#concurrent-positioned-updates)
 found an overwrite with SQL_CONCUR_LOCK in both journal modes. This
 build changes only the three information types above.
 
+Windows x64 passed on 7886b4d. The installed DLL matched the manifest.
+All 80 exports and both SQLCancelHandle identifiers were present. Of
+78 function IDs, 75 were supported directly and the manager supplied the
+other three. All 179 SQLGetInfo statuses agreed across the two paths.
+178 returned data and SQL_XOPEN_CLI_YEAR returned HYC00. Both text
+interfaces matched on the 58 keywords, BINARY and fetch mask 0xbf.
+All seven extended fetch directions and five buffer cases passed.
+The upgrade, CIS replay, 4,788 metadata and reuse records, 504 functional
+groups, .NET and pyodbc passed. The six known Windows ANSI diagnostic
+length exceptions remained. All 19 databases passed integrity checks.
+
+## Optimistic cursor writes on alpha.367
+
+The [Check cursor values setting](COMPATIBILITY.md#concurrent-positioned-updates)
+selects SQL_CONCUR_VALUES for applications without an explicit mode.
+SQL_SCROLL_CONCURRENCY and the static, keyset and dynamic cursor
+capability masks now advertise value comparison in full metadata builds.
+Forward-only streams remain ineligible for positioned changes.
+
+SQLSetPos, SQLBulkOperations by bookmark and WHERE CURRENT OF compare
+the original projection in the UPDATE or DELETE itself. A key equality
+still permits indexed lookup. BINARY comparison, SQLite storage classes
+and NULL-aware predicates protect the fetched values, independent of
+edited application buffers. Direct columns of one table and a complete
+key are required. Bookmark writes need an INTEGER PRIMARY KEY and a row
+in the current snapshot. Fetching again on a live cursor can replace the
+snapshot. An insensitive cursor may require re-execution.
+
+On a conflicting write the driver returns SQL_SUCCESS_WITH_INFO and
+01001, following the [SQLSetPos conflict diagnostic](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetpos-function?view=sql-server-ver17).
+Rowset and bookmark changes set SQL_ROW_ERROR and report the one-based
+slot. Processing stops at that slot. Only preceding successful changes
+count toward SQLRowCount. The application retains transaction control.
+A zero-row change can also indicate that a trigger suppressed the write.
+SQL_REFRESH still looks up rows by key. Ordinary SQL and inserts are
+unaffected. The driver does not implement SQL_CONCUR_ROWVER.
+
+On Linux [test_cursor_values.py](tests/test_cursor_values.py) passed
+108 concurrent edit cases with direct Unicode and both unixODBC interfaces
+under DELETE and WAL. The same routes checked 54 missing rows, composite
+keys, embedded zeros, BLOB, REAL, NULL, storage classes, unbound values,
+prepared and deferred writes, reordered bookmark rollback, explicit
+overrides and ReadOnly. Direct checks covered pool reset. ASan and UBSan
+passed. In a separate 72-case process test, all 24 SQL_CONCUR_VALUES
+attempts preserved the peer's value. SQL_CONCUR_READ_ONLY rejected all
+24 writes and the legacy SQL_CONCUR_LOCK still permitted all 24.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py MANIFEST_SHA256 --odbc-inventory` with the
+`install_cis_acceptance.py MANIFEST_SHA256 --cursor-values` with the
 matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
-synthetic types.db. It runs the upgrade, replay, metadata, client and
-provider checks before the inventory. Expect `PASS INVENTORY` followed
-by `PASS CIS upgrade checks and ODBC inventory`.
+synthetic types.db. After the inventory, enable the checkbox in the
+temporary User DSN, save, reopen and clear it. The test checks persistence,
+SQLConnect, replay and connection-string overrides. Expect
+`PASS CURSOR VALUES 108` and `PASS CIS upgrade checks and cursor value checks`.
 
 ## Remaining work
 
@@ -888,8 +936,8 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify the [SQLGetInfo changes](#sqlgetinfo-audit-on-alpha366) on Windows.
-2. Address concurrent positioned writes and continue the capability audit.
+1. Verify [optimistic cursor writes](#optimistic-cursor-writes-on-alpha367) and the DSN editor on Windows.
+2. Continue the capability audit, especially lock and cursor sensitivity claims.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

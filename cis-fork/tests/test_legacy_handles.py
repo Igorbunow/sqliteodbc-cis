@@ -105,7 +105,7 @@ def exercise(lib, driver, version, log, masks_only=False):
             # NEXT only, or all scroll directions, no-change locking,
             # position, refresh, both positioned writes and all bulk operations.
             flags(key, 1 if not kind else 0xf7e4f)
-            flags(key + 1, 3 | sensitivity)
+            flags(key + 1, (11 if kind else 3) | sensitivity)
             table = f'cursor_probe_{kind}'
             sql(db, f'CREATE TABLE {table}(id INTEGER PRIMARY KEY, v INTEGER)')
             sql(db, f'INSERT INTO {table} VALUES(11,101),(22,202)')

@@ -147,8 +147,9 @@ typedef struct dbc {
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
+    int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
-    SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
+    SQLUINTEGER bookmarks, concurrency; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */
     SQLULEN legacy_size, bind_type, parm_bind_type; /**< New statement array defaults */
     sqlite3_int64 t0;			/**< Start time for SQLITE busy handler */
@@ -409,7 +410,8 @@ typedef struct stmt {
     SQLULEN rowset_size;	/**< Size of rowset */
     SQLULEN legacy_size;        /**< SQL_ROWSET_SIZE for SQLExtendedFetch */
     SQLUSMALLINT *legacy_status;
-    int legacy_fetch, cursor_readonly;
+    int legacy_fetch;
+    SQLUINTEGER concurrency;     /**< Effective SQL_ATTR_CONCURRENCY */
     SQLUSMALLINT *row_status;	/**< Row status pointer */
     SQLUSMALLINT *row_status0;	/**< Internal status array */
     SQLUSMALLINT row_status1;	/**< Internal status array for 1 row rowsets */

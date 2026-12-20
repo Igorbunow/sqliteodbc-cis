@@ -1974,6 +1974,33 @@ bind_snapshot_key(STMT *s, sqlite3_stmt *stmt, int param, size_t index)
     }
 }
 
+/* Bind in projection order, matching snapshot_predicate. NULL values are
+ * comparable, but a NULL in a SQLite primary key cannot identify a row. */
+static int
+bind_snapshot_row(STMT *s, sqlite3_stmt *stmt, int used, int row, SQLINTEGER *column)
+{
+    int i, rc;
+    size_t base;
+    if (!s->celltypes || !s->rows || row < 0 || row >= s->nrows) return SQLITE_MISMATCH;
+    base = ((size_t)row + 1) * s->ncols;
+    for (i = 0; i < s->ncols; ++i) {
+        if (s->dyncols[i].ispk <= 0) {
+            if (s->concurrency != SQL_CONCUR_VALUES) continue;
+            if (s->celltypes[base+i] == SQLITE_NULL) {
+                rc = sqlite3_bind_null(stmt, ++used);
+                if (rc != SQLITE_OK) return rc;
+                continue;
+            }
+        }
+        rc = bind_snapshot_key(s, stmt, ++used, base+i);
+        if (rc != SQLITE_OK) {
+            if (column) *column = i+1;
+            return rc;
+        }
+    }
+    return SQLITE_OK;
+}
+
 static int
 drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source, int append)
@@ -2064,7 +2091,8 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
             goto tbldone;
         }
 retrieve:
-	if (sqlite3_bind_parameter_count(tres.stmt) != nparam + (source ? source->has_pk : 0)) {
+        if (sqlite3_bind_parameter_count(tres.stmt) != nparam +
+            (source ? (source->concurrency == SQL_CONCUR_VALUES ? source->ncols : source->has_pk) : 0)) {
 	    if (errp) {
 		*errp =
 		    sqlite3_mprintf("%s", "parameter marker count incorrect");
@@ -2074,15 +2102,10 @@ retrieve:
 	    goto tbldone;
 	}
 	s3bind(d, tres.stmt, nparam, p);
-        /* Hidden key parameters follow the application markers. */
+        /* Hidden cursor parameters follow the application markers. */
         if (source) {
-            int i, k = nparam;
-            for (i = 0; i < source->ncols; ++i) {
-                size_t j = ((size_t)source->rowp + 1) * source->ncols + i;
-                if (source->dyncols[i].ispk <= 0) continue;
-                rc = bind_snapshot_key(source, tres.stmt, ++k, j);
-                if (rc != SQLITE_OK) goto tbldone;
-            }
+            rc = bind_snapshot_row(source, tres.stmt, nparam, source->rowp, NULL);
+            if (rc != SQLITE_OK) goto tbldone;
         }
 	ncol = sqlite3_column_count(tres.stmt);
         if (keep) s->s3stmt_noreset = 0;
@@ -10502,7 +10525,7 @@ static int
 desc_updatable(STMT *s, const COL *c)
 {
     int readonly;
-    if (s->cursor_readonly || !c->table || !*c->table || generated_column(s, c))
+    if (s->concurrency == SQL_CONCUR_READ_ONLY || !c->table || !*c->table || generated_column(s, c))
         return SQL_ATTR_READONLY;
     if (database_readonly((DBC *) s->dbc, c->db, &readonly) == SQLITE_OK && readonly)
         return SQL_ATTR_READONLY;
@@ -17978,7 +18001,7 @@ drvgetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	*uval = s->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
+        *uval = s->concurrency;
 	*buflen = sizeof (SQLULEN);
 	return SQL_SUCCESS;
     case SQL_ATTR_RETRIEVE_DATA:
@@ -18334,9 +18357,13 @@ invalid_cursor_option:
         setstat(s, -1, "option value changed", "01S02");
         return SQL_SUCCESS_WITH_INFO;
     case SQL_CONCURRENCY:
-        if (uval == SQL_CONCUR_ROWVER || uval == SQL_CONCUR_VALUES) goto e01s02;
-        if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY) goto invalid_cursor_option;
-        s->cursor_readonly = uval == SQL_CONCUR_READ_ONLY;
+        if (uval == SQL_CONCUR_ROWVER) goto e01s02;
+#ifndef FULL_METADATA
+        if (uval == SQL_CONCUR_VALUES) goto e01s02;
+#endif
+        if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY &&
+            uval != SQL_CONCUR_VALUES) goto invalid_cursor_option;
+        s->concurrency = (SQLUINTEGER)uval;
 	return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
@@ -18564,7 +18591,7 @@ drvgetstmtoption(SQLHSTMT stmt, SQLUSMALLINT opt, SQLPOINTER param)
 	*ret = s->async_enable;
 	return SQL_SUCCESS;
     case SQL_CONCURRENCY:
-	*ret = s->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
+        *ret = s->concurrency;
 	return SQL_SUCCESS;
     case SQL_ATTR_RETRIEVE_DATA:
 	*ret = s->retr_data;
@@ -19365,12 +19392,46 @@ keyset_source(STMT *s)
 #endif
 }
 
+/* Use one atomic predicate for positioned and bookmark writes. Keep an
+ * indexable equality for each key. IS handles NULL, BINARY bypasses a
+ * declared collation, and typeof distinguishes e.g. INTEGER and REAL.
+ * Reuse the same SQLite binding for all checks on a given column. */
+static dstr *
+snapshot_predicate(STMT *s, dstr *sql, int used, int compare)
+{
+    int i, k = 0;
+    for (i = 0; i < s->ncols; ++i) {
+        COL *c = s->dyncols + i;
+        char marker[24];
+        if (c->ispk <= 0 && !compare) continue;
+        sql = dsappend(sql, k++ ? " AND " : " WHERE ");
+        snprintf(marker, sizeof(marker), "?%d", used+k);
+        if (c->ispk > 0) {
+            sql = dsappendq(sql, c->column);
+            sql = dsappend(sql, "=");
+            sql = dsappend(sql, marker);
+            sql = dsappend(sql, " AND ");
+        }
+        sql = dsappendq(sql, c->column);
+        sql = dsappend(sql, compare ? " COLLATE BINARY IS " : " COLLATE BINARY=");
+        sql = dsappend(sql, marker);
+        if (compare) {
+            sql = dsappend(sql, " AND typeof(");
+            sql = dsappendq(sql, c->column);
+            sql = dsappend(sql, ")=typeof(");
+            sql = dsappend(sql, marker);
+            sql = dsappend(sql, ")");
+        }
+    }
+    return sql;
+}
+
 static SQLRETURN
 prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt, const unsigned char *columns)
 {
     DBC *d = (DBC *) s->dbc;
     COL *c = s->dyncols;
-    int i, k, rc, used = 0;
+    int i, rc, used = 0;
     dstr *sql = NULL;
 
 #ifndef FULL_METADATA
@@ -19427,24 +19488,8 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt, const unsigned char 
             sql = dsappend(sql, ")");
         }
     } else {
-        for (i = k = 0; i < s->ncols; ++i) {
-            if (c[i].ispk > 0) {
-                char marker[24];
-
-                /* The column collation can match several distinct PKs.
-                 * Keep the indexable column comparison and also require
-                 * the exact saved value, as for WHERE CURRENT OF. Reuse
-                 * one SQLite binding per key after any SET parameters. */
-                sql = dsappend(sql, k++ ? " AND " : " WHERE ");
-                snprintf(marker, sizeof(marker), "=?%d", used + k);
-                sql = dsappendq(sql, c[i].column);
-                sql = dsappend(sql, marker);
-                sql = dsappend(sql, " AND ");
-                sql = dsappendq(sql, c[i].column);
-                sql = dsappend(sql, " COLLATE BINARY");
-                sql = dsappend(sql, marker);
-            }
-        }
+        sql = snapshot_predicate(s, sql, used, op != SQL_REFRESH &&
+                                 s->concurrency == SQL_CONCUR_VALUES);
     }
     if (dserr(sql)) {
         dsfree(sql);
@@ -19465,7 +19510,8 @@ prepare_row_operation(STMT *s, int op, sqlite3_stmt **stmt, const unsigned char 
 }
 
 static SQLRETURN
-change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark, const unsigned char *columns)
+change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, int row,
+           sqlite_int64 *bookmark, const unsigned char *columns)
 {
     DBC *d = (DBC *) s->dbc;
     int i, k = 1, rc = SQLITE_OK;
@@ -19482,24 +19528,13 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
         }
     }
     if (op != SQL_ADD) {
-        if (bookmark) {
+        if (bookmark && s->concurrency != SQL_CONCUR_VALUES) {
             rc = sqlite3_bind_int64(stmt, k, *bookmark);
         } else {
-            for (i = 0; i < s->ncols; ++i) {
-                size_t index = ((size_t)s->rowprs + slot + 1) * s->ncols + i;
-
-                if (s->dyncols[i].ispk <= 0) {
-                    continue;
-                }
-                rc = bind_snapshot_key(s, stmt, k++, index);
-                if (rc == SQLITE_MISMATCH) {
-                    setstat(s, -1, "missing or ambiguous primary key", "HYC00");
-                    s->diag_column = i + 1;
-                    return SQL_ERROR;
-                }
-                if (rc != SQLITE_OK) {
-                    break;
-                }
+            rc = bind_snapshot_row(s, stmt, k-1, row, &s->diag_column);
+            if (rc == SQLITE_MISMATCH) {
+                setstat(s, -1, "missing or ambiguous cursor value", "HYC00");
+                return SQL_ERROR;
             }
         }
     }
@@ -19512,6 +19547,7 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, sqlite_int64 *bookmark
         return SQL_ERROR;
     }
     if (!sqlite3_changes(d->sqlite)) {
+        if (op != SQL_ADD && s->concurrency == SQL_CONCUR_VALUES) return SQL_NO_DATA;
         setstat(s, -1, "row no longer available", "HY109");
         return SQL_ERROR;
     }
@@ -19564,7 +19600,7 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
     }
-    if (s->cursor_readonly && !reading && op != SQL_POSITION) {
+    if (s->concurrency == SQL_CONCUR_READ_ONLY && !reading && op != SQL_POSITION) {
         setstat(s,-1,"read-only cursor","HY092");
         return SQL_ERROR;
     }
@@ -19608,6 +19644,7 @@ badrow:
 #endif
     if (!bulk && row && op != SQL_ADD && op != SQL_POSITION &&
         !(reading && s->dynamic_order) &&
+        (reading || s->concurrency != SQL_CONCUR_VALUES) &&
         snapshot_deleted(s, s->rowprs + (int) row - 1)) {
         setstat(s, -1, "deleted cursor row", "HY109");
         return SQL_ERROR;
@@ -19634,7 +19671,11 @@ badrow:
         /* Resolve all bookmark slots against the same filtered result. */
         if (op != SQL_ADD && s->dynamic_order) {
             SQLLEN offset = 0;
-            if (dynamic_reload(s, SQL_FETCH_FIRST, &offset, NULL) != SQL_SUCCESS) return SQL_ERROR;
+            if (!reading && s->concurrency == SQL_CONCUR_VALUES) {
+                /* Validate membership without replacing the fetched values. */
+                if (dynamic_members(s, 0, s->nrows) != SQL_SUCCESS) return SQL_ERROR;
+            } else if (dynamic_reload(s, SQL_FETCH_FIRST, &offset, NULL) != SQL_SUCCESS)
+                return SQL_ERROR;
         }
 #endif
     }
@@ -19689,8 +19730,8 @@ resume_write:
         }
         if (bulk && !reading && op != SQL_ADD) {
             index = bookmark_index(s, key);
-            if (s->dynamic_order && index < 0) {
-                setstat(s, -1, "bookmark outside dynamic result", "HY109");
+            if ((s->dynamic_order || s->concurrency == SQL_CONCUR_VALUES) && index < 0) {
+                setstat(s, -1, "bookmark outside cursor result", "HY109");
                 s->diag_row = (SQLLEN) slot + 1;
                 s->diag_column = 0;
                 row_result(s, slot, SQL_ROW_ERROR);
@@ -19699,6 +19740,7 @@ resume_write:
             }
         }
         if (op != SQL_ADD && snapshot_deleted(s, index)) {
+            if (!reading && s->concurrency == SQL_CONCUR_VALUES) goto write_conflict;
             row_result(s, slot, SQL_ROW_DELETED);
             if (reading) ++ok;
             else if (bulk) {
@@ -19751,7 +19793,16 @@ resume_write:
                     break;
                 }
             }
-            ret = change_row(s, stmt, op, slot, bulk && bound ? &key : NULL, columns);
+            ret = change_row(s, stmt, op, slot, index, bulk && bound ? &key : NULL, columns);
+            if (ret == SQL_NO_DATA) {
+write_conflict:
+                setstat(s, 0, "cursor row changed or disappeared", "01001");
+                s->diag_row = (SQLLEN)slot + 1;
+                s->diag_column = SQL_COLUMN_NUMBER_UNKNOWN;
+                row_result(s, slot, SQL_ROW_ERROR);
+                warnings = 1;
+                break;
+            }
             if (ret == SQL_NEED_DATA) {
                 ROWTRANSFER *t = s->transfer;
                 t->op = op;
@@ -19965,7 +20016,11 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     } else if (rowkeyset != SQL_SCROLL_DYNAMIC && rowkeyset != SQL_SCROLL_STATIC &&
                rowkeyset != SQL_SCROLL_KEYSET_DRIVEN && rowkeyset != SQL_SCROLL_FORWARD_ONLY) {
         setstat(s, -1, "unsupported cursor model", "HYC00");
-    } else if (concur != SQL_CONCUR_READ_ONLY && concur != SQL_CONCUR_LOCK) {
+    } else if (concur != SQL_CONCUR_READ_ONLY && concur != SQL_CONCUR_LOCK
+#ifdef FULL_METADATA
+               && concur != SQL_CONCUR_VALUES
+#endif
+               ) {
         setstat(s, -1, "unsupported concurrency", "HYC00");
     } else if (cursor_open(s)) {
         setstat(s, -1, "cursor is open", "24000");
@@ -19976,7 +20031,7 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
             s->curtype = rowkeyset == SQL_SCROLL_DYNAMIC ? SQL_CURSOR_DYNAMIC :
                 rowkeyset == SQL_SCROLL_KEYSET_DRIVEN ? SQL_CURSOR_KEYSET_DRIVEN :
                 rowkeyset == SQL_SCROLL_STATIC ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
-            s->cursor_readonly = concur == SQL_CONCUR_READ_ONLY;
+            s->concurrency = concur;
         }
     }
     HSTMT_UNLOCK(stmt);
@@ -20548,6 +20603,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_SCROLL_CONCURRENCY:
 	*((SQLUINTEGER *) val) = SQL_SCCO_LOCK | SQL_SCCO_READ_ONLY;
+#ifdef FULL_METADATA
+        *((SQLUINTEGER *) val) |= SQL_SCCO_OPT_VALUES;
+#endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_SCROLL_OPTIONS:
@@ -20911,6 +20969,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_STATIC_CURSOR_ATTRIBUTES2:
 	*((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
 	    SQL_CA2_LOCK_CONCURRENCY;
+#ifdef FULL_METADATA
+        if (type == SQL_STATIC_CURSOR_ATTRIBUTES2)
+            *((SQLUINTEGER *) val) |= SQL_CA2_OPT_VALUES_CONCURRENCY;
+#endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #ifdef FULL_METADATA
@@ -20924,6 +20986,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
         *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY | SQL_CA2_LOCK_CONCURRENCY |
+            SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_ADDITIONS | SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
         break;
@@ -20936,6 +20999,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         break;
     case SQL_KEYSET_CURSOR_ATTRIBUTES2:
         *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY | SQL_CA2_LOCK_CONCURRENCY |
+            SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
         break;
@@ -21265,6 +21329,17 @@ SQLFreeEnv(SQLHENV env)
     return drvfreeenv(env);
 }
 
+/* An explicit application default wins until the next pool reset. */
+static SQLUINTEGER
+cursor_concurrency(DBC *d)
+{
+    if (d->concurrency) return d->concurrency;
+#ifdef FULL_METADATA
+    if (d->check_cursor_values) return SQL_CONCUR_VALUES;
+#endif
+    return SQL_CONCUR_LOCK;
+}
+
 /* Reset only application-controlled defaults. Connection policies (including
  * access mode and StepAPI) belong to the opened data source. */
 static void
@@ -21286,7 +21361,8 @@ connection_defaults(DBC *d)
     d->query_timeout = d->pool_query_timeout;
     d->login_timeout = d->connection_timeout = 0;
     d->wait_deadline = d->wait_timed_out = 0;
-    d->bookmarks = d->cursor_readonly = 0;
+    d->bookmarks = 0;
+    d->concurrency = 0;
     d->metadata_id = d->insensitive = 0;
     d->curtype = d->step_enable ? SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
     d->legacy_size = 1;
@@ -21628,7 +21704,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_CONCURRENCY:
-	*((SQLINTEGER *) val) = d->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
+        *((SQLINTEGER *) val) = cursor_concurrency(d);
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_CURSOR_SCROLLABLE:
@@ -21937,13 +22013,13 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         if (d->curtype == SQL_CURSOR_DYNAMIC) d->insensitive = 0;
         return SQL_SUCCESS;
     case SQL_ATTR_CONCURRENCY:
-        if ((SQLULEN) val != SQL_CONCUR_READ_ONLY &&
-            (SQLULEN) val != SQL_CONCUR_LOCK) {
-            if ((SQLULEN) val == SQL_CONCUR_ROWVER ||
-                (SQLULEN) val == SQL_CONCUR_VALUES) goto adjusted_default;
-            goto invalid_default;
-        }
-        d->cursor_readonly = (SQLULEN) val == SQL_CONCUR_READ_ONLY;
+        if ((SQLULEN)val == SQL_CONCUR_ROWVER) goto adjusted_default;
+#ifndef FULL_METADATA
+        if ((SQLULEN)val == SQL_CONCUR_VALUES) goto adjusted_default;
+#endif
+        if ((SQLULEN)val != SQL_CONCUR_READ_ONLY && (SQLULEN)val != SQL_CONCUR_LOCK &&
+            (SQLULEN)val != SQL_CONCUR_VALUES) goto invalid_default;
+        d->concurrency = (SQLUINTEGER)(SQLULEN)val;
         return SQL_SUCCESS;
     case SQL_ATTR_USE_BOOKMARKS:
         if ((SQLULEN) val > SQL_UB_VARIABLE) {
@@ -22196,7 +22272,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param, int wide)
 	*((SQLINTEGER *) param) = d->noscan;
 	break;
     case SQL_CONCURRENCY:
-	*((SQLINTEGER *) param) = d->cursor_readonly ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_LOCK;
+        *((SQLINTEGER *) param) = cursor_concurrency(d);
 	break;
     case SQL_SIMULATE_CURSOR:
 	*((SQLINTEGER *) param) = SQL_SC_NON_UNIQUE;
@@ -22466,6 +22542,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char exactdec[32] = "";
     char bigtext[32] = "";
     char decimals[32] = "";
+    char checkvalues[32] = "";
     char metadata_mode[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
@@ -22535,6 +22612,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
+    getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
@@ -22591,6 +22669,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
     SQLGetPrivateProfileString(buf, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
@@ -22669,6 +22748,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->exact_binary_decimal = multi_enabled(exactdec);
     d->bigint_as_text = multi_enabled(bigtext);
     d->decimal_types = multi_enabled(decimals);
+    d->check_cursor_values = multi_enabled(checkvalues);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
@@ -22899,6 +22979,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int bigtext_supplied;
     char decimals[32] = "";
     int decimals_supplied;
+    char checkvalues[32] = "";
+    int checkvalues_supplied;
     char metadata_mode[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
@@ -22990,6 +23072,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
     bigtext_supplied = getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
+    checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
@@ -22999,6 +23082,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     if (dsn[0] && !decimals[0])
         SQLGetPrivateProfileString(dsn, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
+    if (dsn[0] && !checkvalues_supplied)
+        SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     if (dsn[0] && !metadata_mode[0])
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
@@ -23007,6 +23092,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->exact_binary_decimal = multi_enabled(exactdec);
     d->bigint_as_text = multi_enabled(bigtext);
     d->decimal_types = multi_enabled(decimals);
+    d->check_cursor_values = multi_enabled(checkvalues);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
@@ -23169,6 +23255,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"ExactBinaryDecimal", d->exact_binary_decimal ? "1" : "0"},
             {"BigIntAsText", bigtext_supplied ? (d->bigint_as_text ? "1" : "0") : NULL},
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
+            {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
             {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
@@ -23354,7 +23441,7 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     s->dbc = dbc;
     s->ov3 = d->ov3;
     s->bkmrk = d->bookmarks;
-    s->cursor_readonly = d->cursor_readonly;
+    s->concurrency = cursor_concurrency(d);
     s->bkmrkptr = 0;
     s->oemcp = &d->oemcp;
     s->jdconv = &d->jdconv;
@@ -29007,7 +29094,6 @@ pos_sql(STMT *s, char **out, STMT **source, int *deleting)
     const char *p = (const char *)s->query, *assignments = NULL;
     char table[1024], name[sizeof(s->cursorname)];
     int update = pos_word(&p, "update"), i;
-    int keys = 0;
     COL *c;
 
     if (!update && !(pos_word(&p, "delete") && pos_word(&p, "from")))
@@ -29039,10 +29125,11 @@ pos_sql(STMT *s, char **out, STMT **source, int *deleting)
         return SQL_ERROR;
     }
     if (snapshot_deleted(r, r->rowp)) {
+        if (r->concurrency == SQL_CONCUR_VALUES) return SQL_NO_DATA;
         setstat(s, -1, "deleted cursor row", "HY109");
         return SQL_ERROR;
     }
-    if (r->cursor_readonly) {
+    if (r->concurrency == SQL_CONCUR_READ_ONLY) {
         setstat(s, -1, "read-only cursor", "HY092");
         return SQL_ERROR;
     }
@@ -29070,10 +29157,16 @@ pos_sql(STMT *s, char **out, STMT **source, int *deleting)
     } else {
         *out = sqlite3_mprintf("DELETE FROM \"%w\".\"%w\"", c->db, c->table);
     }
-    for (i = 0; *out && i < r->ncols; ++i) {
-        if (c[i].ispk <= 0) continue;
-        *out = sqlite3_mprintf("%z %s \"%w\" COLLATE BINARY=?", *out,
-                               keys++ ? "AND" : "WHERE", c[i].column);
+    if (*out) {
+        dstr *where = snapshot_predicate(r, NULL, s->nparams,
+                                         r->concurrency == SQL_CONCUR_VALUES);
+        if (dserr(where)) {
+            sqlite3_free(*out);
+            *out = NULL;
+        } else {
+            *out = sqlite3_mprintf("%z%s", *out, dsval(where));
+        }
+        dsfree(where);
     }
     *source = r;
     *deleting = !update;
@@ -29282,7 +29375,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     char *errp = NULL;
     int rc, i, ncols = 0, nrows = 0, before;
     STMT *source = NULL;
-    int deleting = 0;
+    int deleting = 0, conflict = 0;
     int append;
     char *positioned = NULL;
     SQLRETURN ret;
@@ -29369,14 +29462,22 @@ converted:
 #ifdef FULL_METADATA
     if (!s->s3stmt && !s->isselect) {
         ret = pos_sql(s, &positioned, &source, &deleting);
+        if (ret == SQL_NO_DATA) {
+            /* The dynamic membership check already found the row missing. */
+            conflict = 1;
+            s->nrows = nrows;
+            goto done2;
+        }
         if (ret != SQL_SUCCESS) goto cleanup;
     }
 #endif
     before = s->isselect == 0 ? sqlite3_total_changes(d->sqlite) : 0;
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append);
-    if (source && positioned && deleting && rc == SQLITE_OK &&
-        sqlite3_changes(d->sqlite)) snapshot_delete(source, source->rowp);
+    if (source && positioned && rc == SQLITE_OK) {
+        if (!sqlite3_changes(d->sqlite)) conflict = source->concurrency == SQL_CONCUR_VALUES;
+        else if (deleting) snapshot_delete(source, source->rowp);
+    }
     sqlite3_free(positioned);
     positioned = NULL;
     dbtracerc(d, rc, errp);
@@ -29454,12 +29555,16 @@ done2:
         ret = SQL_SUCCESS_WITH_INFO;
     }
     s->rowp = s->rowprs = -1;
+    if (conflict) {
+        setstat(s, 0, "cursor row changed or disappeared", "01001");
+        ret = SQL_SUCCESS_WITH_INFO;
+    }
     if (s->batch_sets <= 1 && s->nparams && s->parm_status) {
-        s->parm_status[s->paramset_count] = SQL_PARAM_SUCCESS;
+        s->parm_status[s->paramset_count] = conflict ? SQL_PARAM_SUCCESS_WITH_INFO : SQL_PARAM_SUCCESS;
     }
     ++s->paramset_count;
     s->paramset_nrows = s->nrows;
-    if (!s->batch_values && s->nparams && s->paramset_count < s->paramset_size) {
+    if (!conflict && !s->batch_values && s->nparams && s->paramset_count < s->paramset_size) {
         goto next_set;
     }
 cleanup:
@@ -30288,7 +30393,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_IGNORE_CONNECTION_RO 31
 #define KEY_BIGINT_TEXT        32
 #define KEY_DECIMAL_TYPES      33
-#define NUMOFKEYS              34
+#define KEY_CURSOR_VALUES      34
+#define NUMOFKEYS              35
 
 typedef struct {
     BOOL supplied;
@@ -30323,6 +30429,7 @@ static struct {
     { "ExactBinaryDecimal", KEY_EXACT_DECIMAL },
     { "BigIntAsText", KEY_BIGINT_TEXT },
     { "DecimalTypes", KEY_DECIMAL_TYPES },
+    { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "ParameterMetadata", KEY_PARAM_METADATA },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
@@ -30595,6 +30702,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_DECIMAL_TYPES].supplied) &&
         !WriteVerifiedOption(parent, dsn, "DecimalTypes",
                              multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_CURSOR_VALUES].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "CheckCursorValues",
+                             multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
                              legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
@@ -30761,6 +30871,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_DECIMAL_TYPES].supplied)
         SQLGetPrivateProfileString(dsn, "DecimalTypes", "0", setupdlg->attr[KEY_DECIMAL_TYPES].attr,
                                    sizeof(setupdlg->attr[KEY_DECIMAL_TYPES].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_CURSOR_VALUES].supplied)
+        SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", setupdlg->attr[KEY_CURSOR_VALUES].attr,
+                                   sizeof(setupdlg->attr[KEY_CURSOR_VALUES].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
                                    sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
@@ -31311,6 +31424,7 @@ static const struct {
     { IDC_LONGNAM, PAGE_ADVANCED, "Request table-qualified column names for result metadata." },
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
+    { IDC_CURSOR_VALUES, PAGE_ADVANCED, "Default to SQL_CONCUR_VALUES. Cursor updates and deletes compare all selected columns. On conflict (01001), refresh before retrying. Explicit application settings take priority." },
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
     { IDC_PARAM_METADATA, PAGE_COMPAT, "Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
@@ -31490,6 +31604,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
+        CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -31650,6 +31765,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -31810,6 +31926,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
+        CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -31905,6 +32022,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -32112,6 +32230,8 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr) ? "1" : "0") : NULL},
             {"DecimalTypes", prompt || setupdlg->attr[KEY_DECIMAL_TYPES].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr) ? "1" : "0") : NULL},
+            {"CheckCursorValues", prompt || setupdlg->attr[KEY_CURSOR_VALUES].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0") : NULL},
             {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
@@ -32167,6 +32287,7 @@ retry:
     d->exact_binary_decimal = multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr);
     d->bigint_as_text = multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr);
     d->decimal_types = multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr);
+    d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
     d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);
