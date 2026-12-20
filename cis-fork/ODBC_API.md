@@ -50,7 +50,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [positioned key comparisons](#positioned-key-comparisons--alpha352) on Windows x64.
+1. Verify the [Capture CIS connection replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-explicit-readonly-replay-on-alpha352) with a disposable DSN.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2839,4 +2839,9 @@ The [regression](tests/test_legacy_handles.py) checks two collations,
 an ordinary table and a WITHOUT ROWID composite key, static and keyset
 cursors, and both StepAPI settings. It verifies affected counts and
 the actual neighboring rows after updates, deletes and stale writes.
-Windows acceptance is pending.
+
+Windows x64 build 22622 passed all 32 neighboring key and 16 renamed
+key cases on 2026-12-20 with alpha.352 (671169f). The installed DLL
+matched the local build. Direct access, the 3.0 and 3.8 manager probes
+and both StepAPI runs of System.Data.Odbc passed. The partial key
+observations in .NET still used no generated writes.

@@ -24,7 +24,7 @@ integration/acceptance target, not the definition of the driver's semantics.
 
 ## Settings design after alpha.16
 
-- Alpha.17 opens the main database read-only when requested by the registered DSN, ReadOnly=1, a pre-connect ODBC access mode or UnicodeSearch. Missing ReadOnly defaults to off. A weaker request cannot undo another source. The Windows build checks [actual access](https://www.sqlite.org/c3ref/db_readonly.html) and refuses missing or memory-only targets in this mode. It skips JournalMode changes. TEMP stays available. ATTACH follows SQLite rules and this setting does not sandbox extensions or other files. UnicodeSearch keeps its stricter rules.
+- Alpha.17 opens the main database read-only when requested by the registered DSN, ReadOnly=1, a pre-connect ODBC access mode or UnicodeSearch. Missing ReadOnly defaults to off. See [Windows DSN policies](#windows-dsn-connection-policies) for explicit application compatibility exceptions. The Windows build checks [actual access](https://www.sqlite.org/c3ref/db_readonly.html) and refuses missing or memory-only targets in this mode. It skips JournalMode changes. TEMP stays available. ATTACH follows SQLite rules and this setting does not sandbox extensions or other files. UnicodeSearch keeps its stricter rules.
 - [ODBC access mode](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetconnectattr-function) set before connecting persists on the handle. Connected ODBC 2/3 getters report actual main access. A conflicting setter returns 01S02 without reopening. Disconnect clears DSN-specific policy on the next open.
 - Alpha.18 provides editable presets in the DSN editor with confirmation.
   Standard Unicode, Legacy ANSI and OrCAD CIS propose OEMCP/ForceOEMCP/NoWCHAR
@@ -313,7 +313,7 @@ SQLSetScrollOptions supports static and forward-only cursors with
 SQL_CONCUR_LOCK or SQL_CONCUR_READ_ONLY. SQL_ROWSET_SIZE controls
 SQLExtendedFetch separately from SQL_ATTR_ROW_ARRAY_SIZE. Read-only
 cursor concurrency restricts positioned and bulk writes on that cursor.
-Use the ReadOnly connection setting to restrict writes to the main database.
+Use Open read-only in the registered DSN to restrict writes to the main database.
 
 ## Alpha.37 connection discovery and metadata
 
@@ -1623,21 +1623,38 @@ statement cleanup without explicit detachment.
 
 ### Windows DSN connection policies
 
-Setup → Compatibility → OrCAD CIS enables both switches. Standard Unicode
-and Legacy ANSI clear them. Custom retains the current values. Existing
-DSNs default to both off. Incoming connection strings cannot enable them.
+In alpha.353, Setup → Compatibility → OrCAD CIS enables all three
+switches below. Standard Unicode and Legacy ANSI clear them. Custom
+keeps the current choices. A missing switch defaults to off. Installing
+a new driver leaves existing profiles unchanged. Reopening the editor
+shows Custom with the saved choices. Reconnect after saving changes.
 
-* Use DSN database only (ForceDSNDatabase) overrides even an explicit
-  Database path on reconnect. Use a dedicated DSN because this redirects
-  writes too. A missing saved path fails the connection.
-* Ignore app read-only hint (AdvisoryAccessMode) treats SQL_MODE_READ_ONLY
-  as advisory at open. SQL_DATA_SOURCE_READ_ONLY reports actual access.
-  DSN or explicit ReadOnly=1, UnicodeSearch and filesystem restrictions
-  still apply. A post-open mode change does not reopen the database.
+* **Use DSN database only** (`ForceDSNDatabase`) uses the saved path
+  even if a client supplies another path. This also redirects writes.
+  A missing forced path fails the connection.
+* **Ignore app read-only hint** (`AdvisoryAccessMode`) treats
+  SQL_MODE_READ_ONLY as advisory at open. A later mode change does
+  not reopen the database.
+* **Ignore ReadOnly=1 in connection string** (`IgnoreConnectionReadOnly`)
+  requires both switches above. Clearing either one in Setup clears
+  and disables this checkbox. Set these policies in a registered DSN
+  through Setup or ConfigDSN. A connection string cannot enable them.
 
-Use a fresh DSN name and matching DBC if Capture cached ReadOnly=1
-from an earlier driver. A literal ReadOnly=1 cannot be distinguished
-from an intentional restriction. Reconnect after saving settings.
+Capture can replay a completed string containing ReadOnly=1 even if the
+next operation requests no access hint. The driver cannot distinguish
+replay from an intentional restriction. Use a dedicated DSN. With all
+three switches enabled, **any client of that DSN can write despite an
+explicit ReadOnly=1 in its connection string**. To retain the original
+restriction, leave the third switch off and use a fresh DSN and DBC if
+Capture replays stale settings.
+
+The override applies only when the driver opens without showing its
+connection dialog. It never clears a saved ReadOnly=1, UnicodeSearch,
+an interactive read-only choice or a filesystem restriction.
+SQL_DATA_SOURCE_READ_ONLY reports effective access. Check `advisory`
+and `ignored_connection_ro` in the driver trace alongside `stored_ro`,
+`explicit_ro`, `option_ro` and `actual_ro`. Ignoring a connection option
+does not guarantee writable access.
 
 ### Alpha.161 GUID conversion escape
 

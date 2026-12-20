@@ -113,3 +113,36 @@ Component key produced 23000 / SQLite 19 and the transaction rolled back.
 The next three transactions committed. Full table comparisons included
 Cyrillic, an apostrophe and Greek omega. Both final integrity checks were
 ok, with six original components and zero TMPPRTS rows per file.
+
+### Capture CIS explicit ReadOnly replay on alpha.352
+
+On 2026-12-20 three traced SQLDriverConnect opens used the forced DSN
+database, stored ReadOnly off, explicit ReadOnly on, Unicode search off
+and actual read-only access. Two opens requested SQL_MODE_READ_ONLY.
+The last open had no such request. The manager returned Y for
+SQL_DATA_SOURCE_READ_ONLY and SQL_MODE_READ_ONLY for SQL_ATTR_ACCESS_MODE
+before disconnect. No component write reached SQLite. SQLNumResultCols
+before prepare returned S1010. Disconnect with the transaction still
+open returned 25000. Neither diagnostic caused the open mode.
+
+The manager masked the connection string. The driver identifies the
+explicit option, but cannot tell whether it was saved by Capture or
+set intentionally. The trace does not show the saved AdvisoryAccessMode
+value. On alpha.352 the independent access-policy test confirmed that
+a saved AdvisoryAccessMode=1 with an explicit ReadOnly=1 blocks writes
+both with and without an access hint.
+
+### Capture CIS connection replay on alpha.353
+
+Run [test_cis_replay.py](test_cis_replay.py) with `--gui` on Windows x64.
+A temporary User DSN first returns a completed string for A with ReadOnly=1.
+After a switch to B the original two policies keep the replay read-only.
+The third switch allows the same replay to write to B. The test covers
+ANSI and wide calls, pre- and post-connect hints, noninteractive ConfigDSN,
+both missing prerequisites, attempted connection-string overrides,
+a DSN-less control, protected DSNs, Unicode search and rollback.
+The GUI step selects OrCAD CIS and checks all three persisted switches.
+The final wide SQL_DRIVER_COMPLETE call has no access hint. Independent
+SQLite reads must find the edit and new row in B only. Both databases
+must pass integrity_check. This script does not launch Capture.
+Windows acceptance is pending.

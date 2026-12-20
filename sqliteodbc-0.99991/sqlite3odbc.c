@@ -29979,7 +29979,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_MULTI_SQL          28
 #define KEY_EXACT_DECIMAL      29
 #define KEY_PARAM_METADATA     30
-#define NUMOFKEYS              31
+#define KEY_IGNORE_CONNECTION_RO 31
+#define NUMOFKEYS              32
 
 typedef struct {
     BOOL supplied;
@@ -30022,6 +30023,7 @@ static struct {
     { "ReadOnly", KEY_MAIN_RO },
     { "AdvisoryAccessMode", KEY_ADVISORY_RO },
     { "ForceDSNDatabase", KEY_DSN_DATABASE },
+    { "IgnoreConnectionReadOnly", KEY_IGNORE_CONNECTION_RO },
     { "NoWCHAR", KEY_NOWCHAR },
     { "LoadExt", KEY_LOADEXT },
     { "JournalMode", KEY_JMODE },
@@ -30079,6 +30081,8 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
                 break;
             }
         }
+        /* Only ConfigDSN can set the connection-string override. */
+        if (mode && elem == KEY_IGNORE_CONNECTION_RO) continue;
         if (elem >= 0) {
             int length = (int)strlen(start);
             int end = min(length, (int)sizeof(setupdlg->attr[elem].attr) - 1);
@@ -30355,6 +30359,10 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 				     setupdlg->attr[KEY_PASSWD].attr,
 				     ODBC_INI);
     }
+    /* Save this opt-in last, after the database and its access restrictions. */
+    if ((parent || setupdlg->attr[KEY_IGNORE_CONNECTION_RO].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "IgnoreConnectionReadOnly",
+                             multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr) ? "1" : "0")) return FALSE;
     if (setupdlg->attr[KEY_DSN].supplied && renamed) {
 	SQLRemoveDSNFromIni(setupdlg->DSN);
     }
@@ -30441,6 +30449,10 @@ GetAttributes(SETUPDLG *setupdlg)
         strcpy(setupdlg->attr[KEY_DSN_DATABASE].attr, dsn_policy(dsn, "ForceDSNDatabase") ? "1" : "0");
     if (!setupdlg->attr[KEY_ADVISORY_RO].supplied)
         strcpy(setupdlg->attr[KEY_ADVISORY_RO].attr, dsn_policy(dsn, "AdvisoryAccessMode") ? "1" : "0");
+    if (!setupdlg->attr[KEY_IGNORE_CONNECTION_RO].supplied)
+        SQLGetPrivateProfileString(dsn, "IgnoreConnectionReadOnly", "0",
+                                   setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr,
+                                   sizeof(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_MAIN_RO].supplied) {
 	SQLGetPrivateProfileString(dsn, "ReadOnly", "",
 				   setupdlg->attr[KEY_MAIN_RO].attr,
@@ -30849,6 +30861,15 @@ InitDsnChoices(HWND dlg, SETUPDLG *setup)
 }
 
 static void
+UpdateConnectionReadOnlyControl(HWND dlg)
+{
+    BOOL enabled = IsDlgButtonChecked(dlg, IDC_DSN_DATABASE) == BST_CHECKED &&
+                   IsDlgButtonChecked(dlg, IDC_ADVISORY_RO) == BST_CHECKED;
+    if (!enabled) CheckDlgButton(dlg, IDC_IGNORE_CONNECTION_RO, BST_UNCHECKED);
+    EnableWindow(GetDlgItem(dlg, IDC_IGNORE_CONNECTION_RO), enabled);
+}
+
+static void
 ChoosePreset(HWND dlg, SETUPDLG *setup)
 {
     int i = (int) SendDlgItemMessageA(dlg, IDC_PRESET, CB_GETCURSEL, 0, 0);
@@ -30862,11 +30883,15 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
              "Apply %s to this dialog?\n\nOEMCP: %s\nForceOEMCP: %s\n"
              "NoWCHAR: %s\nCatalog: Standard (no catalog)\n"
              "Use DSN database only: %s\nIgnore app read-only hint: %s\n"
-             "ReadOnly=1 still prevents writes to the main database.\n\n"
+             "Ignore ReadOnly=1 in connection string: %s\n%s\n\n"
              "Other settings stay unchanged. Click OK in Setup to save.",
              presets[i].name, presets[i].oem ? "On" : "Off",
              presets[i].force ? "On" : "Off", presets[i].ansi ? "On" : "Off",
-             presets[i].cis ? "On" : "Off", presets[i].cis ? "On" : "Off");
+             presets[i].cis ? "On" : "Off", presets[i].cis ? "On" : "Off",
+             presets[i].cis ? "On" : "Off",
+             presets[i].cis ? "Any app using this DSN can write despite ReadOnly=1 in its connection string. "
+                              "Open read-only and Unicode search still prevent writes."
+                            : "ReadOnly=1 prevents writes to the main database.");
     if (MessageBoxA(dlg, msg, "Preview preset",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
         SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
@@ -30877,6 +30902,8 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
     CheckDlgButton(dlg, IDC_FORCEOEMCP, presets[i].force);
     CheckDlgButton(dlg, IDC_DSN_DATABASE, presets[i].cis);
     CheckDlgButton(dlg, IDC_ADVISORY_RO, presets[i].cis);
+    CheckDlgButton(dlg, IDC_IGNORE_CONNECTION_RO, presets[i].cis);
+    UpdateConnectionReadOnlyControl(dlg);
     CheckDlgButton(dlg, IDC_NOWCHAR, presets[i].ansi);
     SendDlgItemMessageA(dlg, IDC_CATALOGMODE, CB_SETCURSEL, 1, 0);
     setup->attr[KEY_OEMCP].supplied = TRUE;
@@ -30949,7 +30976,8 @@ static const struct {
     { IDC_ILIKE, PAGE_COMPAT, "Translate ILIKE to SQLite LIKE. This alone does not enable Unicode case folding." },
     { IDC_UNICODESEARCH, PAGE_COMPAT, "Read-only Unicode LIKE, LOWER and UPPER. Incompatible with LoadExt, AttachAs and JournalMode." },
     { IDC_DSN_DATABASE, PAGE_COMPAT, "Always use the saved database for this DSN, even when the application sends a different path. This can redirect writes." },
-    { IDC_ADVISORY_RO, PAGE_COMPAT, "Allow writes despite SQL_MODE_READ_ONLY. ReadOnly=1 and Unicode search still enforce read-only access." },
+    { IDC_ADVISORY_RO, PAGE_COMPAT, "Treat SQL_MODE_READ_ONLY as a hint. A connection string with ReadOnly=1 has a separate setting below." },
+    { IDC_IGNORE_CONNECTION_RO, PAGE_COMPAT, "For a dedicated DSN only. With both switches above, any app can write despite ReadOnly=1 in its connection string. Open read-only, Unicode search and file permissions still apply." },
     { IDC_JOURNAL_LABEL, PAGE_ADVANCED, NULL },
     { IDC_JOURNAL, PAGE_ADVANCED, "Requested at writable connect. WAL can persist in the database. Leave unchanged sends no request. OFF and MEMORY risk data loss." },
     { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL },
@@ -31166,6 +31194,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		       BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_DSN_DATABASE, !!getbool(setupdlg->attr[KEY_DSN_DATABASE].attr));
         CheckDlgButton(hdlg, IDC_ADVISORY_RO, !!getbool(setupdlg->attr[KEY_ADVISORY_RO].attr));
+        CheckDlgButton(hdlg, IDC_IGNORE_CONNECTION_RO, multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr));
+        UpdateConnectionReadOnlyControl(hdlg);
 	CheckDlgButton(hdlg, IDC_FORCEOEMCP,
 		       getbool(setupdlg->attr[KEY_FORCEOEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -31219,6 +31249,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         case IDC_OEMCP:
         case IDC_DSN_DATABASE:
         case IDC_ADVISORY_RO:
+        case IDC_IGNORE_CONNECTION_RO:
         case IDC_FORCEOEMCP:
         case IDC_NOWCHAR:
         case IDC_CATALOGMODE:
@@ -31228,6 +31259,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             } else if ((LOWORD(wparam) == IDC_CATALOGMODE && HIWORD(wparam) == CBN_SELCHANGE) ||
                        (LOWORD(wparam) != IDC_CATALOGMODE && HIWORD(wparam) == BN_CLICKED)) {
                 if (LOWORD(wparam) == IDC_OEMCP) setupdlg->attr[KEY_OEMCP].supplied = TRUE;
+                if (LOWORD(wparam) == IDC_DSN_DATABASE || LOWORD(wparam) == IDC_ADVISORY_RO)
+                    UpdateConnectionReadOnlyControl(hdlg);
                 setupdlg->preset = 0;
                 SendDlgItemMessageA(hdlg, IDC_PRESET, CB_SETCURSEL, 0, 0);
             }
@@ -31320,6 +31353,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
                    IsDlgButtonChecked(hdlg, IDC_DSN_DATABASE) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_ADVISORY_RO].attr,
                    IsDlgButtonChecked(hdlg, IDC_ADVISORY_RO) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr,
+                   IsDlgButtonChecked(hdlg, IDC_IGNORE_CONNECTION_RO) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_FORCEOEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_FORCEOEMCP) == BST_CHECKED) ?
 		   "1" : "0");
@@ -31607,6 +31642,7 @@ win_driver_connect(SQLHDBC dbc, SQLHWND hwnd,
 {
     BOOL maybeprompt, prompt = FALSE, defaultdsn = FALSE;
     int stored_ro = 0, force_database = 0, advisory = 0;
+    int option_ro, ignore_connection_ro;
     DBC *d;
     SETUPDLG *setupdlg;
     SQLRETURN ret;
@@ -31717,14 +31753,16 @@ retry:
         xfree(setupdlg);
         return SQL_ERROR;
     }
-    d->main_ro = (d->requested_ro && !advisory) || d->unicode_search ||
-                 getbool(setupdlg->attr[KEY_MAIN_RO].attr);
-    if (dsn[0] && !defaultdsn) {
-        char stored[32];
-        SQLGetPrivateProfileString(dsn, "ReadOnly", "0", stored, sizeof (stored), ODBC_INI);
-        stored_ro = !!getbool(stored);
-        d->main_ro |= stored_ro;
-    }
+    stored_ro = !defaultdsn && dsn_policy(dsn, "ReadOnly");
+    option_ro = !!getbool(setupdlg->attr[KEY_MAIN_RO].attr);
+    /* Capture can replay a completed string after the access hint is gone.
+     * GetAttributes reads this opt-in from the named DSN only. Never override
+     * an interactive choice or the DSN's own read-only protection. */
+    ignore_connection_ro = force_database && advisory && !prompt &&
+                           setupdlg->attr[KEY_MAIN_RO].supplied &&
+                           multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr);
+    d->main_ro = stored_ro || d->unicode_search || (d->requested_ro && !advisory) ||
+                 (option_ro && !ignore_connection_ro);
     if (connOut || connOutLen) {
         char buf[SQL_MAX_MESSAGE_LENGTH * 8];
         char timeout[32];
@@ -31779,10 +31817,11 @@ retry:
         }
         SetTraceFile(d, tracef);
         if (d->trace) {
-            fprintf(d->trace, "-- SQLDriverConnect database=%s stored_ro=%d option_ro=%d explicit_ro=%d\n",
+            fprintf(d->trace, "-- SQLDriverConnect database=%s stored_ro=%d option_ro=%d explicit_ro=%d"
+                    " advisory=%d ignored_connection_ro=%d\n",
                     force_database ? "forced-profile" : prompt ? "dialog" : setupdlg->attr[KEY_DBNAME].supplied ? "connection" : "profile",
-                    stored_ro, !!getbool(setupdlg->attr[KEY_MAIN_RO].attr),
-                    !!setupdlg->attr[KEY_MAIN_RO].supplied);
+                    stored_ro, option_ro, !!setupdlg->attr[KEY_MAIN_RO].supplied,
+                    advisory, option_ro && ignore_connection_ro);
             fflush(d->trace);
         }
     }

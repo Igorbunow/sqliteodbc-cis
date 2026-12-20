@@ -314,17 +314,19 @@ def run(folder, log):
             return
         access('SQLDriverConnectW', True)
         access('SQLDriverConnectW', True, 'AdvisoryAccessMode=1;')
-        dialog(name, 'Compatibility → OrCAD CIS → Да. Проверьте обе нижние галочки и нажмите OK.', True, 'CIS 25.1')
+        dialog(name, 'Compatibility → OrCAD CIS → Да. Проверьте три нижних флажка и нажмите OK.', True, 'CIS 25.1')
         def check_policies():
             with reg.OpenKey(reg.HKEY_CURRENT_USER, key) as handle:
-                for field in ('ForceDSNDatabase', 'AdvisoryAccessMode'):
+                for field in ('ForceDSNDatabase', 'AdvisoryAccessMode', 'IgnoreConnectionReadOnly'):
                     require(reg.QueryValueEx(handle, field)[0] == '1', field)
                     note(field, 'enabled')
         check_policies()
         for route in ('SQLConnectA', 'SQLConnectW', 'SQLDriverConnectA', 'SQLDriverConnectW'):
             access(route, False)
-        access('SQLDriverConnectW', True, 'ReadOnly=1;')
-        options(ReadOnly=1)
+        access('SQLDriverConnectW', False, 'ReadOnly=1;')
+        options(IgnoreConnectionReadOnly=0)
+        access('SQLDriverConnectW', True, 'ReadOnly=1;IgnoreConnectionReadOnly=1;')
+        options(IgnoreConnectionReadOnly=1, ReadOnly=1)
         access('SQLDriverConnectW', True, 'ReadOnly=0;')
         options(ReadOnly=0, UnicodeSearch=1)
         access('SQLConnectW', True)
