@@ -10303,6 +10303,18 @@ desc_datetime(SQLSMALLINT type)
     }
 }
 
+/* A 3.x manager can pass SQL_TYPE_DATE, TIME or TIMESTAMP on behalf of
+ * a 2.x client. Report the environment's concise SQL code in metadata.
+ * Never apply this to C buffers or verbose descriptor types (9 and 10). */
+static SQLSMALLINT
+app_datetime_type(const STMT *s, SQLSMALLINT type)
+{
+    int sub = catalog_datetime(type);
+
+    if (!sub) return type;
+    return (SQLSMALLINT)((*s->ov3 ? SQL_TYPE_DATE : SQL_DATE) + sub - SQL_CODE_DATE);
+}
+
 static int cis_numeric_result_size(const COL *, int *, int *, int *,
                                    int *, int *, int *);
 static int cis_result_attribute(const COL *, SQLUSMALLINT, SQLLEN *);
@@ -12967,7 +12979,11 @@ desc_read(CISDESC *d, int i)
         }
         return r;
     }
-    if (d->kind == 3 && i >= 0 && i < d->count && d->rec[i].type) return d->rec[i];
+    if (d->kind == 3 && i >= 0 && i < d->count && d->rec[i].type) {
+        r = d->rec[i];
+        r.type = app_datetime_type(s, r.type);
+        return r;
+    }
     if (d->kind != 3 && i < d->count) r = d->rec[i];
     if (!s) return r;
     if (d->kind == 2) {
@@ -13000,6 +13016,7 @@ desc_read(CISDESC *d, int i)
         BINDPARM *p = s->bindparms + i;
         if (d->kind == 3) {
             parameter_metadata(&r, p);
+            r.type = app_datetime_type(s, r.type);
         } else {
             r.pending_datetime = 0;
             r.type = p->type;
@@ -26056,6 +26073,7 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 	return ret;
     }
     s = (STMT *) stmt;
+    sqltype = app_datetime_type(s, sqltype);
     for (i = 0; i < (int)array_size(types); ++i) {
         SQLSMALLINT code = types[i].code;
         if ((code == SQL_NUMERIC || code == SQL_DECIMAL) &&
@@ -26067,13 +26085,7 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 #ifdef SQL_C_GUID
         if (code == SQL_GUID && !*s->ov3) continue;
 #endif
-#ifdef SQL_TYPE_DATE
-        /* Keep explicit legacy and modern datetime requests available. */
-        if (sqltype == SQL_ALL_TYPES) {
-            if (*s->ov3 && code >= SQL_DATE && code <= SQL_TIMESTAMP) continue;
-            if (!*s->ov3 && code >= SQL_TYPE_DATE && code <= SQL_TYPE_TIMESTAMP) continue;
-        }
-#endif
+        if (sqltype == SQL_ALL_TYPES && code != app_datetime_type(s, code)) continue;
         selected[count++] = i;
     }
     s->nrows = count;

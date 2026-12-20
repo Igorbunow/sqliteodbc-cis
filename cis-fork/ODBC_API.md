@@ -652,11 +652,50 @@ declaration checks include negative and oversized precisions. The tests
 also cover a compound key, descriptor copies and edits, text and default
 C reads, NULLs and explicit bindings. The suite passed under UBSan.
 
-Windows acceptance is pending. After closing ODBC clients, run the candidate's
+Windows build 22622, package `cis-ea9e896`, run `20261220T204006.312772Z`:
+the installed DLL matched the package and all 16 temporary DSN settings
+survived the upgrade. The BIGINT checks and Capture replay passed. The
+temporal suite passed six direct W configurations. Its first manager W
+ODBC 2 run passed the 42 declarations and SQLColumns but stopped at
+SQLGetTypeInfo(SQL_DATE). The DATA_TYPE column returned 91 instead of 9.
+The numeric and reuse suites did not run. Windows acceptance failed.
+
+## Datetime identifiers on alpha.362
+
+The Windows [Driver Manager translation rules](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/datetime-data-type-changes)
+allow a 3.x driver to receive 91, 92 and 93 from SQLGetTypeInfo and
+SQLBindParameter even when the application requested 9, 10 and 11.
+The [environment version](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/datetime-data-types)
+determines the identifiers reported to the application. On alpha.361 a
+direct call with the translated codes reproduced the mismatch in the
+filtered catalog and in SQLDescribeParam after binding.
+
+| Application environment | DATE | TIME | TIMESTAMP |
+| --- | ---: | ---: | ---: |
+| ODBC 2.x | 9 | 10 | 11 |
+| ODBC 3.0 and 3.8 | 91 | 92 | 93 |
+
+The driver accepts either set at its entry points. SQLGetTypeInfo returns
+the same row as the existing version-specific SQL_ALL_TYPES list. This
+preserves the fork's single datetime family in the full catalog. The
+Microsoft appendix describes both families together for SQL_ALL_TYPES.
+The IPD reports the concise SQL type for the application version. C buffer
+types, verbose SQL_DATETIME and SQL_INTERVAL codes, valid fractional
+precision and SQLite values are unchanged.
+
+Run `python3 -B tests/test_temporal_metadata.py --library /path/to/driver.so`
+on Linux. Direct calls replay both code families. Manager calls use the
+application's native identifiers. The suite compares filtered and full
+rows, reads DATA_TYPE as text and SQL_C_SHORT, checks composite key types
+and reads parameter metadata before executing each binding. Linux passed
+18 configurations, 756 declaration checks, 72 filtered catalog checks and
+144 bound executions, including a repeat with UBSan.
+
+Windows acceptance is pending. Close ODBC clients and run the candidate's
 `install_cis_acceptance.py MANIFEST_SHA256 --temporal-metadata`. The upgrade
 and Capture replay run before the temporal, numeric and default reuse suites.
-Each suite writes a separate `logs/<UTC>/session.log`. Expect
-`PASS CIS upgrade checks and temporal metadata`.
+Each suite writes a separate `logs/<UTC>/session.log`. The final success
+marker is `PASS CIS upgrade checks and temporal metadata`.
 
 ## Remaining work
 

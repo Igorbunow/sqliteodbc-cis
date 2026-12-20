@@ -59,7 +59,15 @@ def describe(api, dbc, version, note):
                     require(length.value == width, f'{decl} descriptor {attr} length {length.value}')
 
 
-def catalogs(api, dbc, version):
+def requests(api, kind, version):
+    # A Windows 3.x manager maps 2.x input codes before the driver sees
+    # them. Replay both forms at the DLL boundary on every platform.
+    yield concise(kind, version)
+    if api.direct:
+        yield kind if version == 2 else kind - 82
+
+
+def catalogs(api, dbc, version, note):
     with api.handle(3, dbc) as st:
         api.ok(api.columns(st, None, 0, None, 0, api.inbuf('Events'), -3, None, 0), 'SQLColumns')
         rows = api.rows(st, 12 if version == 2 else 18)
@@ -72,21 +80,37 @@ def catalogs(api, dbc, version):
                 require(row[13:16] == ('9', str(code - 90), None), f'Datetime subtype {row}')
     with api.handle(3, dbc) as st:
         api.ok(api.special(st, 1, None, 0, None, 0, api.inbuf('ClockKey'), -3, 2, 1), 'SQLSpecialColumns')
-        keys = [(r[1], *r[4:7]) for r in api.rows(st, 8)]
-        require(keys == [('d', '10', '6', None), ('t', '12', '6', '3'), ('ts', '29', '16', '9')],
-                f'Key sizes {keys}')
+        keys = [(r[1], r[2], *r[4:7]) for r in api.rows(st, 8)]
+        require(keys == [('d', str(concise(91, version)), '10', '6', None),
+                         ('t', str(concise(92, version)), '12', '6', '3'),
+                         ('ts', str(concise(93, version)), '29', '16', '9')], f'Key types {keys}')
+    columns = 15 if version == 2 else 19
+    with api.handle(3, dbc) as st:
+        api.ok(api.typeinfo(st, 0), 'SQLGetTypeInfo all types')
+        full = [r for r in api.rows(st, columns) if r[0] in ('date', 'time', 'timestamp')]
+        expected = [str(concise(kind, version)) for kind in (91, 92, 93)]
+        require([r[1] for r in full] == expected, f'All datetime types {full}')
     for kind, maximum in ((91, '10'), (92, '18'), (93, '29')):
         code = concise(kind, version)
-        with api.handle(3, dbc) as st:
-            api.ok(api.typeinfo(st, code), 'SQLGetTypeInfo')
-            rows = api.rows(st, 15 if version == 2 else 19)
-            require(len(rows) == 1 and rows[0][1:3] == (str(code), maximum), f'Type {code} {rows}')
-            row = rows[0]
-            expected = (None, None, None) if kind == 91 else ('precision', '0', '9')
-            require((row[5], *row[13:15]) == expected, f'Type precision {row}')
+        for request in requests(api, kind, version):
+            with api.handle(3, dbc) as st:
+                api.ok(api.typeinfo(st, request), 'SQLGetTypeInfo')
+                rows = api.rows(st, columns)
+                note('Type filter', version, request, 'expected', code, 'returned', [r[1] for r in rows])
+                require(rows == [full[kind-91]], f'Filter {request} {rows} vs {full[kind-91]}')
+                row = rows[0]
+                require(row[1:3] == (str(code), maximum), f'Type {code} {row}')
+                limits = (None, None, None) if kind == 91 else ('precision', '0', '9')
+                require((row[5], *row[13:15]) == limits, f'Type precision {row}')
+                if version != 2:
+                    require(row[15:17] == ('9', str(kind-90)), f'Type subtype {row}')
+            with api.handle(3, dbc) as st:
+                api.ok(api.typeinfo(st, request), 'SQLGetTypeInfo as SQL_C_SHORT')
+                api.ok(api.fetch(st), 'Fetch type')
+                api.read(st, 2, 5, (struct.pack('=h', code), 2))
 
 
-def transfers(api, dbc, version):
+def transfers(api, dbc, version, note):
     binary = (struct.pack('=hHH', 2024, 2, 29), struct.pack('=HHH', 23, 59, 58),
               struct.pack('=hHHHHHI', 2024, 2, 29, 23, 59, 58, 12345678))
     for target in (1, -8, DEFAULT):
@@ -111,14 +135,19 @@ def transfers(api, dbc, version):
             code = concise(kind, version)
             text = VALUES[kind-91][:width].encode()
             buf, length = C.create_string_buffer(text), L(len(text))
-            api.ok(api.bindparam(st, 1, 1, 1, code, supplied, digits, buf, len(buf), C.byref(length)),
-                   f'Bind {code}')
-            param = api.metadata(st, 1, True)
-            require(param[:3] == (code, width, digits), f'Bound {code}/{supplied}/{digits}: {param}')
-            api.ok(api.execute(st), 'Execute binding')
-            api.ok(api.fetch(st), 'Fetch binding')
-            api.read(st, 1, 1, (text + b'\0', len(text)))
-            api.ok(api.close(st, 0), 'Close cursor')
+            for request in requests(api, kind, version):
+                api.ok(api.bindparam(st, 1, 1, 1, request, supplied, digits, buf, len(buf), C.byref(length)),
+                       f'Bind {request}')
+                param = api.metadata(st, 1, True)
+                note('Bound type', version, request, 'expected', code, 'returned', param)
+                require(param[:3] == (code, width, digits), f'Bound {request}/{supplied}/{digits}: {param}')
+                if version != 2:
+                    ipd = api.descriptor(st, 1, True)
+                    require(ipd == (code, digits, 0, 0), f'Bound IPD {request}: {ipd}')
+                api.ok(api.execute(st), 'Execute binding')
+                api.ok(api.fetch(st), 'Fetch binding')
+                api.read(st, 1, 1, (text + b'\0', len(text)))
+                api.ok(api.close(st, 0), 'Close cursor')
 
 
 def edits(api, lib, dbc):
@@ -154,6 +183,17 @@ def edits(api, lib, dbc):
         check(3, (93, 21, 1))
         api.ok(field(ipd, 3, 1005, P(10), 0), 'Reject precision 10', (-1,))
         check(3, (93, 21, 1))
+        if api.direct:
+            # Legacy concise 9 and 10 overlap verbose DATETIME and INTERVAL.
+            # Only the concise field should be translated to the new codes.
+            for i, width in enumerate((10, 8, 19), 1):
+                api.ok(field(ipd, i, 2, P(8+i), 0), 'Set legacy concise type')
+                api.ok(field(ipd, i, 1005, None, 0), 'Set zero precision')
+                check(i, (90+i, width, 0))
+                for key, expected in ((2, 90+i), (1002, 9), (1007, i)):
+                    value = S()
+                    api.ok(api.field(ipd, i, key, C.byref(value), 0, None), 'Read IPD type')
+                    require(value.value == expected, f'IPD {i}/{key}: {value.value} vs {expected}')
 
 
 def run(folder, note):
@@ -187,8 +227,8 @@ def run(folder, note):
                 conn = f'DRIVER={{{driver}}};Database={path};NoCreat=1;StepAPI={step};'
                 with api.opened(conn, version) as dbc:
                     describe(api, dbc, version, note)
-                    catalogs(api, dbc, version)
-                    transfers(api, dbc, version)
+                    catalogs(api, dbc, version, note)
+                    transfers(api, dbc, version, note)
                     if version != 2:
                         edits(api, lib, dbc)
                 total += 1
@@ -208,7 +248,7 @@ if __name__ == '__main__':
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         def report(*args):
             print(*args, file=log)
-            if args[0] not in ('Describe', 'Testing'):
+            if args[0] not in ('Describe', 'Testing', 'Type filter', 'Bound type'):
                 print(*args, flush=True)
         try:
             run(folder, report)
