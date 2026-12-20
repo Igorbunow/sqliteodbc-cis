@@ -790,6 +790,7 @@ static void release_cancelled_parameters(STMT *s);
     ((STMT *) (hstmt))->naterr = 0;                                 \
     ((STMT *) (hstmt))->diag_consumed = 0;                          \
     ((STMT *) (hstmt))->diag_function = SQL_DIAG_UNKNOWN_STATEMENT; \
+    ((STMT *) (hstmt))->diag_row_count = 0;                         \
     ((STMT *) (hstmt))->saved_count = 0;                            \
     if (((STMT *) (hstmt))->saved_capacity > 16) {                  \
         xfree(((STMT *) (hstmt))->saved_diag);                      \
@@ -7951,6 +7952,8 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
     /* freeresult marks a failed array cursor closed with nrows == -1. */
     if (!(ret == SQL_ERROR && s->isselect == 1 && s->nparams && s->paramset_size > 1))
         s->nrows = s->paramset_nrows;
+    if (ret == SQL_ERROR && s->nparams && s->paramset_size > 1)
+        s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
     if (s->parm_proc) {
         *s->parm_proc = s->paramset_count;
     }
@@ -17796,7 +17799,10 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         goto done;
     case SQL_DIAG_ROW_COUNT:
         if (s && info) {
-            *((SQLLEN *) info) = s->isselect ? (s->returning_rows ? s->changed_rows : 0) : s->nrows;
+            /* SQLCancel marks pending RETURNING input without taking the
+             * statement lock. Completed sets survive deferred cleanup. */
+            *((SQLLEN *) info) = s->returning_rows && s->paramset_count &&
+                op_load(s) == OP_ABORTED ? s->changed_rows : s->diag_row_count;
             ret = SQL_SUCCESS;
         }
         goto done;
@@ -19883,7 +19889,7 @@ write_conflict:
     if (stmt) sqlite3_finalize(stmt);
     release_row_transfer(s);
     freep(&columns);
-    if (!reading) s->changed_rows = ok;
+    if (!reading) s->diag_row_count = s->changed_rows = ok;
     if (s->row_count) {
         *s->row_count = ok;
     }
@@ -27436,7 +27442,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     if (s->curtype != SQL_CURSOR_FORWARD_ONLY && s->rowprs >= 0 && s->row_count0) {
         s->rowp = s->rowprs + (int) s->row_count0 - 1;
     }
-    if (!s->returning_rows) s->changed_rows = 0;
+    /* Fetch clears the diagnostic header but preserves the cached DML count. */
     s->row_count0 = 0;
     if (s->row_count) {
 	*s->row_count = s->row_count0;
@@ -29607,6 +29613,8 @@ cleanup:
 	ret == SQL_SUCCESS && nrows == 0) {
 	ret = SQL_NO_DATA;
     }
+    if (SQL_SUCCEEDED(ret) || ret == SQL_NO_DATA)
+        s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
     return ret;
 }
 

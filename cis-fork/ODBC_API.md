@@ -966,12 +966,36 @@ ASan and UBSan. A separate process test retained 20 in 192 update
 and delete attempts covering both attribute orders and all four explicit
 concurrency requests.
 
-Windows acceptance is pending. Run
+Windows acceptance is combined with [alpha.369](#affected-rows-on-alpha369).
+
+## Affected rows on alpha.369
+
+On alpha.368, two-row updates and deletes through SQLSetPos and
+SQLBulkOperations produced SQLRowCount 2 and SQL_DIAG_ROW_COUNT 0.
+Independent reads confirmed two changes in all 12 direct and unixODBC
+cases. Alpha.369 keeps the [diagnostic header](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)
+separate from the [cached count](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlrowcount-function?view=sql-server-ver17).
+Read the header immediately after a write. Repeated diagnostic reads
+preserve it. The next ordinary statement call clears the header. A fetch
+preserves the cached affected count. SQL_DIAG_CURSOR_ROW_COUNT measures
+the result set independently.
+
+On Linux the direct and manager routes under DELETE and WAL passed
+36 two-row cursor operations and 24 ordinary DML statements. Checks
+cover inserts, updates, deletes, no matches, a prepared positioned retry,
+zero-row conflicts and a partially successful bookmark batch with rollback.
+The first header implementation lost completed RETURNING counts on
+constraint failure. After correction the direct regression retained two
+completed rows on both bound and deferred errors and on cancellation
+before the token, after the token and after SQLPutData.
+
+Windows acceptance is pending. Upgrade directly from alpha.367. Run
 `install_cis_acceptance.py MANIFEST_SHA256 --cursor-policy` with the
 matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
 synthetic types.db. This repeats the upgrade and earlier suites, then
 uses noninteractive ConfigDSN on a disposable User DSN. Expect
-`PASS CURSOR POLICY 96 snapshots 48 substitutions`, `PASS CURSOR VALUES 108`
+`PASS CURSOR POLICY 96 snapshots 48 substitutions`,
+`PASS ROW COUNTS 36 cursor writes 24 DML`, `PASS CURSOR VALUES 108`
 and `PASS CIS upgrade checks and cursor policy`. The `--cursor-values`
 option retains the interactive checkbox test.
 
@@ -981,9 +1005,10 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify the [cursor attribute changes](#cursor-attributes-on-alpha368) on Windows.
-2. Continue the capability audit with row counts, result limits and
-   forward-only statements.
+1. Verify [cursor attributes](#cursor-attributes-on-alpha368) and
+   [affected rows](#affected-rows-on-alpha369) together on Windows.
+2. Continue the capability audit with result limits, cursor cardinality
+   and forward-only statements.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

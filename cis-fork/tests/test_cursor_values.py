@@ -64,9 +64,21 @@ class CursorAPI(DecimalAPI):
             number = L(-1)
             self.ok(self.diag(3, st, 1, -1248, C.byref(number), 0, None), 'Diagnostic row')
             require(number.value == row, f'Diagnostic row {number.value} expected {row}')
-        n = L(-1)
-        self.ok(self.count(st, C.byref(n)), 'Conflict count')
-        require(n.value == changed, f'Changed {n.value} expected {changed}')
+        self.affected(st, changed)
+
+    def affected(self, st, expected, header=None):
+        if header is None:
+            header = expected
+        for _ in range(2):
+            field = L(-99)
+            self.ok(self.diag(3, st, 0, 3, C.byref(field), 0, None), 'SQL_DIAG_ROW_COUNT')
+            require(field.value == header, f'Diagnostic count {field.value} expected {header}')
+        count = L(-99)
+        self.ok(self.count(st, C.byref(count)), 'SQLRowCount')
+        require(count.value == expected, f'Changed {count.value} expected {expected}')
+        if self.direct:
+            self.ok(self.diag(3, st, 0, 3, C.byref(field), 0, None), 'Reset diagnostic count')
+            require(field.value == 0, f'Stale diagnostic count {field.value}')
 
 
 @contextmanager
@@ -202,6 +214,7 @@ def edges(api, db, peer, label, note):
         api.ok(api.pos(st, 1, 1, 0), 'Refresh before prepared retry')
         v.value = 33
         api.ok(api.execute(writer), 'Prepared retry')
+        api.affected(writer, 1)
         api.sql(peer, 'SELECT v FROM parts WHERE id=1', 33)
 
     restore(api, peer)
@@ -217,6 +230,33 @@ def edges(api, db, peer, label, note):
         api.conflict(st, api.paramdata(st, C.byref(token)), 1)
         api.sql(peer, 'SELECT v FROM parts WHERE id=1', 20)
     note('PASS unbound values, batch rollback, prepared and deferred writes', label)
+
+
+def row_counts(api, db, peer, label, note):
+    for bulk in (False, True):
+        for op in (2, 3, 4):
+            note('Testing', label, 'affected rows', bulk, op)
+            api.sql(peer, 'DELETE FROM parts')
+            restore(api, peer)
+            with cursor(api, db, 3, QUERY, bulk, 2) as (st, values, *_):
+                values[:] = (41, 42)
+                rc = api.bulk(st, {2: 5, 3: 6, 4: 4}[op]) if bulk else api.pos(st, 0, op, 0)
+                api.ok(rc, 'Two-row write')
+                api.affected(st, 2)
+                api.sql(peer, 'SELECT count(*) FROM parts', {2: 3, 3: 1, 4: 5}[op])
+                api.sql(peer, 'SELECT count(*) FROM parts WHERE v IN (41,42)', 0 if op == 3 else 2)
+                if op == 2:
+                    api.ok(api.fetchscroll(st, 2, 0), 'Fetch after write')
+                    api.affected(st, 2, header=0)
+    with api.handle(3, db) as st:
+        for sql, count in (('DELETE FROM parts', 5), ('DELETE FROM parts', 0),
+                           ('INSERT INTO parts(id,v) VALUES(1,10),(2,10)', 2),
+                           ('UPDATE parts SET v=11 WHERE id=1', 1)):
+            rc = api.exec(st, api.inbuf(sql), -3)
+            require(rc == (0 if count else 100), f'DML {sql} returned {rc}')
+            api.affected(st, count)
+    restore(api, peer)
+    note('PASS cursor and DML row counts', label)
 
 
 def check_mode(api, db, expected):
@@ -449,6 +489,7 @@ def run(folder, note):
                     exercise(api, db, peer, kind, label, note)
                     total += 6
                 edges(api, db, peer, label, note)
+                row_counts(api, db, peer, label, note)
                 policy(api, settings, peer, label, note)
                 cursor_policy(api, settings, peer, label, note)
             with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as verify:
@@ -458,6 +499,7 @@ def run(folder, note):
     if WIN:
         dsn_checks(dm, dll, path, note, args.auto_dsn)
     note('PASS CURSOR POLICY 96 snapshots 48 substitutions')
+    note('PASS ROW COUNTS 36 cursor writes 24 DML')
     note('PASS CURSOR VALUES', total)
 
 

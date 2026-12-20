@@ -399,6 +399,7 @@ typedef struct stmt {
     int diag_consumed;         /**< Legacy SQLError cursor advanced */
     SQLINTEGER prepared_function; /**< SQL command of the prepared text */
     SQLINTEGER diag_function;     /**< Command in the current diagnostic header */
+    SQLLEN diag_row_count;        /**< Affected rows for this call, independent of SQLRowCount */
     SQLLEN diag_row;           /**< One-based position within the fetched rowset */
     SQLINTEGER diag_column;    /**< Result column, zero for a bookmark */
     FETCHDIAG *saved_diag;
