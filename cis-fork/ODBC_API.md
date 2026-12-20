@@ -1066,13 +1066,54 @@ errors with successful retries, 36 reordered bookmark batches and six
 catalogs after keyed statements. A separate direct SQLExtendedFetch
 probe passed eight cases with independent length and indicator arrays.
 
+Windows x64 acceptance passed on a4456d3. The initial upgrade from
+alpha.370 verified the installed DLL, DSN preservation and replay.
+The full rerun with --cursor-retrieval matched all 152 retrieval log
+records, including retries after conversion and NULL indicator errors.
+All 31 file databases passed integrity checks. All 4,788 metadata
+records matched. The 504 client groups retained six known ANSI
+length exceptions. Limits, cursor conflicts, .NET and pyodbc passed.
+
+## Cursor lifetime on alpha.372
+
+On alpha.371 switching to manual transactions could discard every
+unread StepAPI row. Repeating SQLExecute on an open INSERT ... RETURNING
+could insert twice, even after the last fetch. Direct SQLExecute could
+also run a stale prepared write after closing a catalog on the same
+statement. The regressions reproduced with synthetic databases.
+
+Alpha.372 keeps the reader when disabling autocommit. In addition to
+SQL_CB_PRESERVE, [SQLGetInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
+now reports SQL_BP_TRANSACTION when transactions are enabled.
+The [statement transitions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/statement-transitions?view=sql-server-ver17)
+distinguish an exhausted cursor from a failed execution. Repeating
+SQLExecute on an open cursor returns 24000. Fetching after closing a
+prepared query returns HY010 in ODBC 3. A catalog replaces the previous
+[preparation](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlprepare-function?view=sql-server-ver17).
+See [application guidance](COMPATIBILITY.md#cursor-lifetime-since-alpha372).
+
+The [lifetime suite](tests/test_cursor_lifetime.py) passed on Linux
+directly in Unicode and through unixODBC in ANSI and Unicode. Each route
+uses DELETE and WAL with StepAPI off and on. Across 432 transactions
+the suite checks four cursor types, three points for switching to manual
+mode, commit, rollback and enabling autocommit. A second connection
+checks the visibility of changes to a separate table. The test resumes a
+partially read value and uses 64-bit bookmarks with offsets on scrollable
+cursors. Each of the 12 databases must contain exactly 24 counter
+increments and two intentional writes for each RETURNING scenario.
+SQLColumns and SQLGetTypeInfo must replace unused SQL. A DECIMAL overflow
+allows a corrected retry, while an empty result requires a close.
+The same suite passed with ASan and UBSan driver builds. Separate
+direct and manager probes verified a bookmark mask of 0x48 with
+transactions enabled and 0x40 with NoTXN=1.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py MANIFEST_SHA256 --cursor-retrieval` on alpha.370
+`install_cis_acceptance.py --cursor-lifetime MANIFEST_SHA256` on alpha.371
 with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. This includes the previous `--cursor-limits`
-checks, then uses in-memory databases. Expect
-`PASS CURSOR RETRIEVAL 96 scans 36 bookmark batches 6 catalogs` and
-`PASS CIS upgrade checks and cursor retrieval`.
+and synthetic types.db. The runner prints the selected suite and includes
+the previous --cursor-retrieval checks. Expect
+`PASS CURSOR LIFETIME 432 transactions 36 RETURNING 24 catalog replacements 12 retries`
+and `PASS CIS upgrade checks and cursor lifetime`.
 
 ## Remaining work
 
@@ -1080,9 +1121,9 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [cursor retrieval](#cursor-retrieval-on-alpha371) on Windows.
-2. Continue the capability audit with cursor and bookmark lifetime across
-   commit, rollback, close and reexecution.
+1. Verify [cursor lifetime](#cursor-lifetime-on-alpha372) on Windows.
+2. Check SQLPrepare and SQLExecDirect on an open result, including
+   rejected writes, subsequent close and reuse of bound parameters.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

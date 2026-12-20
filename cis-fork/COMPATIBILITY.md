@@ -814,6 +814,31 @@ catalog and reading by ordinal bookmarks. Rerun the catalog function for
 new schema information. Catalog writes remain unavailable.
 See the [test matrix](ODBC_API.md#cursor-retrieval-on-alpha371).
 
+### Cursor lifetime since alpha.372
+
+Changing from autocommit to manual transactions keeps a StepAPI reader
+open, even before its first fetch. Commit, rollback and enabling
+autocommit preserve the cursor position and partially read column.
+SQL_BOOKMARK_PERSISTENCE reports SQL_BP_SCROLL and, when transactions
+are enabled, SQL_BP_TRANSACTION. Use a scrollable cursor to reposition.
+Obtain fresh bookmarks on each execution. An identical key can produce
+the same bytes again, including after a row has been replaced.
+
+These guarantees concern the open result. They do not freeze a live
+cursor's data or prevent another writer from changing a row. Avoid
+[changing the scanned table on the same connection](https://sqlite.org/isolation.html)
+while stepping through it. A schema rollback can interrupt a pending
+[SQLite read](https://sqlite.org/lang_transaction.html).
+
+An empty result and SQL_NO_DATA from SQLFetch both leave a cursor open.
+Call SQLFreeStmt(SQL_CLOSE) or SQLCloseCursor before SQLExecute, including
+for writes with RETURNING. An attempt to repeat SQLExecute while the
+cursor is open returns 24000. SQLFreeStmt(SQL_CLOSE) also works when
+already closed. SQLCloseCursor in that state returns 24000.
+After a failed input conversion, correct the parameter and retry directly.
+Prepare the SQL again after using the same handle for a catalog result.
+See the [cursor lifetime tests](ODBC_API.md#cursor-lifetime-on-alpha372).
+
 ## Alpha.68 SQLGetData streams
 
 Consecutive reads of a completed column return SQL_NO_DATA until another

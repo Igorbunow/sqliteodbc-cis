@@ -7929,9 +7929,6 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
 
     if (s->nparams && ret == SQL_ERROR) {
         SQLULEN index = s->paramset_count++;
-        if (s->isselect == 1 && s->paramset_size > 1) {
-            discard_parameter_result(s);
-        }
         if (s->paramset_size > 1 && index < s->paramset_size && s->logmsg[0]) {
             s->diag_row = (SQLLEN) index + 1;
             if (s->diag_column == SQL_NO_COLUMN_NUMBER)
@@ -7945,8 +7942,11 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
         }
     }
     restore_parameter_bindings(s);
-    /* freeresult marks a failed array cursor closed with nrows == -1. */
-    if (!(ret == SQL_ERROR && s->isselect == 1 && s->nparams && s->paramset_size > 1))
+    /* A failed execution has no cursor. Zero rows would instead describe
+     * a valid empty result and prevent a retry with corrected inputs. */
+    if (ret == SQL_ERROR && s->isselect == 1)
+        discard_parameter_result(s);
+    else
         s->nrows = s->paramset_nrows;
     if (ret == SQL_ERROR && s->nparams && s->paramset_size > 1)
         s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
@@ -14112,10 +14112,10 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
-    if (s->batch || s->prepared_batch) clear_preparation(s);
+    /* A catalog replaces the previously prepared SQL on this handle.
+     * Closing the catalog must never make an old write executable again. */
+    clear_preparation(s);
     discard_prepared_batch(s);
-    s3stmt_end_if(s);
-    freeresult(s, 0);
     if (colspec3 && *s->ov3) {
 	s->ncols = ncols3;
 	s->cols = colspec3;
@@ -20796,7 +20796,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_BOOKMARK_PERSISTENCE:
-	*((SQLUINTEGER *) val) = SQL_BP_SCROLL;
+        *((SQLUINTEGER *) val) = SQL_BP_SCROLL |
+            (d->trans_disable ? 0 : SQL_BP_TRANSACTION);
 	*valLen = sizeof (SQLUINTEGER);
 	break;
 #ifdef SQL_AGGREGATE_FUNCTIONS
@@ -22129,8 +22130,9 @@ invalid_default:
             SQLRETURN rc = endtran(d, SQL_COMMIT, 1);
             if (rc != SQL_SUCCESS) return rc;
         }
+        /* The next statement starts the manual transaction. Resetting
+         * an existing StepAPI reader here silently discards unread rows. */
         d->autocommit = val == (SQLPOINTER) SQL_AUTOCOMMIT_ON;
-        if (!d->autocommit) s3stmt_end(d->cur_s3stmt);
 	break;
 #ifdef SQL_ATTR_METADATA_ID
     case SQL_ATTR_METADATA_ID:
@@ -27426,6 +27428,10 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
     }
+    if ((s->isselect == 1 || s->isselect == -1) && !cursor_open(s)) {
+        setstat(s, -1, "no open cursor", *s->ov3 ? "HY010" : "S1010");
+        return SQL_ERROR;
+    }
     if ((orient != SQL_FETCH_BOOKMARK && (orient < SQL_FETCH_NEXT || orient > SQL_FETCH_RELATIVE)) ||
         (orient == SQL_FETCH_BOOKMARK && s->bkmrk == SQL_UB_OFF) ||
         (s->curtype == SQL_CURSOR_FORWARD_ONLY && orient != SQL_FETCH_NEXT)) {
@@ -30006,11 +30012,13 @@ statement_body(STMT *s, const STMT_REQUEST *request)
         break;
     }
     s->diag_function = s->prepared_function;
-    if (!s->prepared_batch) return drvexecute(s, 1);
-    if (s->batch && cursor_open(s)) {
+    /* SQL_NO_DATA from fetch leaves the cursor open. In particular, a
+     * repeated SQLExecute must not repeat the DML behind RETURNING. */
+    if (cursor_open(s)) {
         setstat(s, -1, "cursor is open", "24000");
         return SQL_ERROR;
     }
+    if (!s->prepared_batch) return drvexecute(s, 1);
     return batch_step(s, s->prepared_batch, s->prepared_batch, s->batch_total);
 }
 

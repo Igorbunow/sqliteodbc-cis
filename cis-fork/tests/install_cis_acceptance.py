@@ -121,12 +121,19 @@ if __name__ == '__main__':
                 '--cursor-policy': ('test_cursor_values.py', 'cursor policy'),
                 '--cursor-limits': ('test_cursor_limits.py', 'cursor limits'),
                 '--cursor-retrieval': ('test_cursor_retrieval.py', 'cursor retrieval'),
+                '--cursor-lifetime': ('test_cursor_lifetime.py', 'cursor lifetime'),
             }
             options = ' | '.join(suites)
-            require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
-                    f'Usage: install_cis_acceptance.py MANIFEST_SHA256 [{options}]')
-            if len(sys.argv) == 3:
-                selected = sys.argv[2]
+            # Put the suite before the long pin in new instructions. Keep
+            # accepting older commands with the suite after the pin.
+            args = sys.argv[1:]
+            if len(args) == 2 and args[0] in suites:
+                args.reverse()
+            require(len(args) == 1 or (len(args) == 2 and args[1] in suites),
+                    f'Usage: install_cis_acceptance.py [{options}] MANIFEST_SHA256')
+            selected = args[1] if len(args) == 2 else None
+            if selected:
+                report('Selected suite', selected)
                 catalogs = ['--temporal-metadata', '--numeric-metadata', '--default-reuse']
                 inventory = catalogs + ['--catalog-clients', '--computed-integers', '--odbc-inventory']
                 limits = inventory + ['--cursor-policy', '--cursor-limits']
@@ -140,6 +147,7 @@ if __name__ == '__main__':
                     '--cursor-policy': inventory + [selected],
                     '--cursor-limits': limits,
                     '--cursor-retrieval': limits + [selected],
+                    '--cursor-lifetime': limits + ['--cursor-retrieval', selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -159,8 +167,8 @@ if __name__ == '__main__':
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
-            run(winreg, folder, sys.argv[1], report)
-            if len(sys.argv) == 3:
+            run(winreg, folder, args[0], report)
+            if selected:
                 for key in checks:
                     suite, description = suites[key]
                     report('Starting', description)
@@ -173,6 +181,8 @@ if __name__ == '__main__':
                         command.append('--auto-dsn')
                     subprocess.run(command, check=True)
                 report('PASS CIS upgrade checks and', suites[selected][1])
+            else:
+                report('Installation and replay only. No additional test suite selected.')
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             report('FAIL CIS acceptance', 'See', folder / 'upgrade.log')
