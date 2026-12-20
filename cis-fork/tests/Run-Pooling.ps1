@@ -1,4 +1,8 @@
 # Run from a normal x64 Windows PowerShell. Only the temporary alias needs UAC.
+param(
+    [switch]$Refusals,
+    [ValidatePattern('^attr-[a-f0-9]{7,40}$')][string]$Package
+)
 $ErrorActionPreference = 'Stop'
 $Logs = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Path $Logs -Force | Out-Null
@@ -7,10 +11,13 @@ $Probe = Join-Path $PSScriptRoot 'test_manager_pool.py'
 $Regression = Join-Path $PSScriptRoot 'test_legacy_handles.py'
 $Compatibility = Join-Path $PSScriptRoot 'test_odbc38_compat.py'
 $Helper = Join-Path $PSScriptRoot 'Pool-Registration.ps1'
+$ProbeArgs = @()
+if ($Refusals) { $ProbeArgs += '--refusals' }
+if ($Package) { $ProbeArgs += @('--package', $Package) }
 
 function Invoke-TemporaryPoolProbe {
     $Token = [guid]::NewGuid().ToString('N')
-    $Name = 'CIS_Pool342_' + $Token
+    $Name = 'CIS_Pool_' + $Token
     $Stop = Join-Path $Logs ("stop-" + $Token)
     $Registry = [Microsoft.Win32.Registry]::LocalMachine
     $RootKey = 'SOFTWARE\ODBC\ODBCINST.INI'
@@ -23,6 +30,7 @@ function Invoke-TemporaryPoolProbe {
         }
         Write-Host "No reuse with installed driver. Requesting UAC for $Name only."
         $Options = '-NoProfile -ExecutionPolicy Bypass -File "' + $Helper + '" -Token ' + $Token + ' -WatchPid ' + $PID
+        if ($Package) { $Options += ' -Package ' + $Package }
         $Admin = Start-Process -FilePath "$PSHOME\powershell.exe" -Verb RunAs -ArgumentList $Options -PassThru
         [void]$Admin.Handle
         $Timer = [Diagnostics.Stopwatch]::StartNew()
@@ -30,7 +38,7 @@ function Invoke-TemporaryPoolProbe {
             if ($Admin.HasExited -or $Timer.Elapsed.TotalSeconds -gt 30) { throw 'Alias unavailable.' }
             Start-Sleep -Milliseconds 200
         }
-        py -3-64 -X utf8 $Probe --alias $Token | ForEach-Object { Write-Host $_ }
+        py -3-64 -X utf8 $Probe @ProbeArgs --alias $Token | ForEach-Object { Write-Host $_ }
         $Code = $LASTEXITCODE
     } finally {
         try {
@@ -50,19 +58,31 @@ function Invoke-TemporaryPoolProbe {
 Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
 try {
     if (![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell.' }
-    Write-Host 'Running ATTRIBUTES. Wait for completion.'
-    py -3-64 -X utf8 $Regression | Where-Object { $_ -match '^(Log |PASS (pool |ATTRIBUTES|INVENTORY)|FAIL)' } |
-        ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw 'ATTRIBUTES failed. See attributes log.' }
-    Write-Host 'Checking ODBC 3.8 and older application modes.'
-    py -3-64 -X utf8 $Compatibility
-    if ($LASTEXITCODE -ne 0) { throw 'ODBC 3.8 failed. See compat38 log.' }
+    if ($Refusals) {
+        Write-Host 'Checking 36 pool cases with files, memory and AttachAs.'
+    } else {
+        Write-Host 'Running ATTRIBUTES. Wait for completion.'
+        py -3-64 -X utf8 $Regression | Where-Object { $_ -match '^(Log |PASS (pool |ATTRIBUTES|INVENTORY)|FAIL)' } |
+            ForEach-Object { Write-Host $_ }
+        if ($LASTEXITCODE -ne 0) { throw 'ATTRIBUTES failed. See attributes log.' }
+        Write-Host 'Checking ODBC 3.8 and older application modes.'
+        py -3-64 -X utf8 $Compatibility
+        if ($LASTEXITCODE -ne 0) { throw 'ODBC 3.8 failed. See compat38 log.' }
+    }
     Write-Host 'Measuring the installed driver in isolated processes.'
-    py -3-64 -X utf8 $Probe
+    $Result = @(py -3-64 -X utf8 $Probe @ProbeArgs)
     $Code = $LASTEXITCODE
-    if ($Code -eq 2) { $Code = Invoke-TemporaryPoolProbe }
+    $Result | ForEach-Object { Write-Host $_ }
+    if ($Code -eq 2) {
+        # Python command-line errors also exit with 2.
+        if ($Result -cnotcontains 'NO REUSE') { throw 'No completed pool measurement.' }
+        $Code = Invoke-TemporaryPoolProbe
+    }
     switch ($Code) {
-        0 { Write-Host 'PASS manager reuse' }
+        0 {
+            if ($Refusals) { Write-Host 'PASS pool isolation and reset refusals' }
+            else { Write-Host 'PASS manager reuse' }
+        }
         2 { Write-Host 'NO REUSE even with CPTimeout 60' }
         3 { Write-Host 'INHERITED SESSION STATE' }
         4 { Write-Host 'PARTIAL REUSE' }

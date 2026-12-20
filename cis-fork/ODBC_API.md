@@ -1,17 +1,17 @@
-# ODBC compatibility matrix — alpha.342 Windows baseline
+# ODBC compatibility matrix — alpha.344 Windows baseline
 
-The Windows x64 build at 54347e0 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 778a9f1 uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
-change records below describe earlier builds. Windows reset the tested
-file connections on reuse. See [alpha.343](#sqlcancelhandle--alpha343)
+change records below describe earlier builds. The last Windows pool run
+used alpha.342. See [alpha.343](#sqlcancelhandle--alpha343)
 for the cancellation API and [alpha.344](#disconnect-after-a-canceled-commit--alpha344)
 for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.342 | Scope and limits |
+| Area | Verified on alpha.344 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -20,18 +20,19 @@ for recovery after a canceled commit.
 | Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
+| Canceled commit | HY008 followed by HY117 through Windows in both 3.x modes. Disconnect rolled back and the same DBC reconnected. | Direct callers can also resume work. The usual 25000 protection then applies. |
 
 ## Interface inventory
 
-The Windows x64 probe resolved all 79 SQL exports. Direct calls on Windows
+The Windows x64 probe resolved all 80 SQL exports. Direct calls on Windows
 and the local Unicode build agreed on the following results. Manager
 columns describe the tested installations only.
 
 | Probe | Direct driver | Windows Driver Manager | unixODBC |
 |---|---|---|---|
-| SQLGetFunctions | 74 of 78 IDs, legacy array and bitmap agree | 78 individual queries | 78 individual queries |
+| SQLGetFunctions | 75 of 78 IDs, legacy array and bitmap agree | 78 individual queries | 78 individual queries |
 | SQLDataSources, SQLDrivers, SQLAllocHandleStd | Not advertised | Advertised | Advertised |
-| SQLCancelHandle | Not advertised | HY095 with the old ID 1022 | HY095 for 1022 |
+| SQLCancelHandle | Windows DLL accepts 1550 and 1022 | 1550 selected on 03.81.22621.0000 | HY095 for both IDs |
 | SQLGetInfo successes | 178 of 179 | 178 of 179 | 179 of 179 |
 | SQL_XOPEN_CLI_YEAR | HYC00 | HYC00 | 1994 |
 | SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | 0 | Success |
@@ -44,10 +45,9 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify the parent SQLSTATE, disconnect, transaction recovery and reconnect on Windows.
+1. Verify [reset refusals](#manager-behavior-after-a-refused-reset) on Windows with the installed alpha.344.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-3. Check how a manager handles a refused reset before enabling pooling for
-   other connection types. Keep event notification and async DBCs unadvertised.
+3. Keep event notification and async DBCs unadvertised until implemented and tested.
 
 ## Historical alpha.219 audit of alpha.218
 
@@ -2472,4 +2472,35 @@ The [probe](tests/test_odbc38_compat.py) records the parent diagnostic
 immediately after allocation. Only HY117 selects the suspended path.
 It checks the original value on another connection and after reopening
 the same DBC. Direct checks include a cached statement, resumed writes,
-manual rollback and commit retry. Windows validation is pending.
+manual rollback and commit retry.
+
+Windows x64 acceptance passed on 2026-12-20. Manager 03.81.22621.0000
+returned HY117 on the parent DBC for both 3.0 and 3.8 applications.
+Both recovered by disconnecting and reconnecting. All four paths
+completed cancellation of an implicit commit and a successful retry.
+
+## Manager behavior after a refused reset
+
+Run [Run-Pooling.ps1](tests/Run-Pooling.ps1) with `-Refusals` and
+`-Package attr-778a9f1` to test the installed alpha.344 without reinstalling
+or repeating ATTRIBUTES. Each case uses two clients in its own process.
+The application never sets SQL_ATTR_RESET_CONNECTION. The trace records
+the manager's requests between the clients' SQL markers.
+
+| Cases | Expected observations with pooling available |
+|---|---|
+| 12 controls with pooling disabled | Two driver opens, no reset, clean second client |
+| 8 ordinary file cases | One open, successful reset, clean second client |
+| 8 private memory databases | Failed reset followed by a new open. The second client has no saved table. |
+| 8 files with AttachAs | Failed reset followed by a new open. The configured alias works and the runtime attachment is absent. |
+
+Every client checks TEMP, runtime ATTACH, query_only, foreign_keys,
+last_insert_rowid() and the statement timeout. Only 36 fresh opens on
+second checkout with no reset requests permit the temporary CPTimeout
+registration. Inheritance, partial evidence and errors stop the launcher
+without that retry. The working driver registration stays unchanged.
+
+Local unixODBC passed the 12 controls but inherited state in all 24
+pooled cases with no reset requests. An emulated manager using the real
+driver confirmed 8 successful resets and 16 HYC00 refusals followed by
+fresh connections. The Windows manager result is pending.

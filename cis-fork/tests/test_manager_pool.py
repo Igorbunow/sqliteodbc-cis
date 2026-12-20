@@ -1,4 +1,8 @@
-"""Measure actual ODBC manager reuse. Exit 2 = no reuse, 3 = inherited state."""
+"""Measure ODBC manager reuse, including optional reset refusals.
+
+Exit 2 means every checkout reopened without a reset. Exit 3 means
+inherited state and exit 4 means incomplete evidence.
+"""
 import argparse
 from contextlib import contextmanager, redirect_stdout
 import ctypes as C
@@ -18,17 +22,19 @@ from test_windows_odbc import DRIVER, ODBC_INI, ODBC_INST, require, user_dsn
 from test_odbc38_compat import P, S, U, I, L, ENV, DBC, STMT, DRIVER_VERSION, wide
 
 ROOT = Path(__file__).resolve().parent
-ALIAS = 'CIS_Pool342_'
+ALIAS = 'CIS_Pool_'
 WIN = sys.platform == 'win32'
 TRACE = 'pool.trace'
 CLEAN = (0, 0, 0, 1, 0, 23)
 DIRTY = (1, 1, 1, 0, 7, 23)
-FIRST_END = 'SELECT n AS pool_first_end FROM saved'
-SECOND_START = 'SELECT n AS pool_second_start FROM saved'
+FIRST_END = 'SELECT 42 AS pool_first_end'
+SECOND_START = 'SELECT 42 AS pool_second_start'
 
 
-def worker(dsn, version, mode, route):
+def worker(dsn, version, mode, route, source):
     dm = C.WinDLL('odbc32.dll') if WIN else C.CDLL('libodbc.so.2')
+    clean = CLEAN + ((0,) if source == 'memory' else ())
+    dirty = DIRTY + ((1,) if source == 'memory' else ())
 
     def fn(name, *args):
         f = getattr(dm, name)
@@ -77,11 +83,19 @@ def worker(dsn, version, mode, route):
         with handle(STMT, db) as st:
             seconds = C.c_size_t()
             check(stmt_attr(st, 0, C.byref(seconds), C.sizeof(seconds), None), STMT, st, 'timeout')
-        require(sql(db, 'SELECT n FROM saved', True) == 42, 'Wrong main database')
-        return (sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='scratch'", True),
-                sql(db, "SELECT count(*) FROM pragma_database_list WHERE name='aux'", True),
-                sql(db, 'PRAGMA query_only', True), sql(db, 'PRAGMA foreign_keys', True),
-                sql(db, 'SELECT last_insert_rowid()', True), seconds.value)
+        if source == 'memory':
+            require(sql(db, "SELECT count(*) FROM pragma_database_list WHERE name='main' AND file=''",
+                        True) == 1, 'Expected an in-memory main database')
+            marker = sql(db, "SELECT count(*) FROM main.sqlite_master WHERE name='saved'", True)
+        else:
+            require(sql(db, 'SELECT n FROM main.saved', True) == 42, 'Wrong main database')
+            if source == 'attach':
+                require(sql(db, 'SELECT n FROM pool_copy.saved', True) == 42, 'Missing AttachAs database')
+        values = (sql(db, "SELECT count(*) FROM sqlite_temp_master WHERE name='scratch'", True),
+                  sql(db, "SELECT count(*) FROM pragma_database_list WHERE name='aux'", True),
+                  sql(db, 'PRAGMA query_only', True), sql(db, 'PRAGMA foreign_keys', True),
+                  sql(db, 'SELECT last_insert_rowid()', True), seconds.value)
+        return values + (marker,) if source == 'memory' else values
 
     # The DM stores this at process scope. Never set the driver's reset
     # attribute here. We need to see what the manager actually requests.
@@ -98,7 +112,7 @@ def worker(dsn, version, mode, route):
                 else:
                     rc = fn('SQLDriverConnectW', P, P, P, S, P, S, P, U)(
                         db, None, wide(f'DSN={dsn};'), -3, None, 0, None, 0)
-                check(rc, DBC, db, 'connect')
+                check(rc, DBC, db, f'connect {turn}')
                 try:
                     if turn == 2:
                         require(sql(db, SECOND_START, True) == 42, 'Second checkout marker')
@@ -108,34 +122,42 @@ def worker(dsn, version, mode, route):
                     state = snapshot(db)
                     print('checkout', turn, state)
                     if turn == 1:
-                        require(state == CLEAN, 'Unexpected initial session')
+                        require(state == clean, 'Unexpected initial session')
+                        if source == 'memory':
+                            sql(db, 'CREATE TABLE main.saved(n INTEGER)')
+                            sql(db, 'INSERT INTO main.saved VALUES(42)')
                         for command in ('CREATE TEMP TABLE scratch(n INTEGER PRIMARY KEY)',
                                         'INSERT INTO scratch VALUES(7)', "ATTACH ':memory:' AS aux",
                                         'PRAGMA foreign_keys=OFF', 'PRAGMA query_only=ON'):
                             sql(db, command)
-                        require(snapshot(db) == DIRTY, 'Could not establish first session state')
-                        print('before return', DIRTY)
+                        require(snapshot(db) == dirty, 'Could not establish first session state')
+                        print('before return', dirty)
                         require(sql(db, FIRST_END, True) == 42, 'First checkout marker')
                     else:
                         print('same native handle', native[0] == native[1] if len(native) == 2 else 'unknown')
-                        print('second clean', int(state == CLEAN))
+                        print('second clean', int(state == clean))
                 finally:
-                    check(disconnect(db), DBC, db, 'disconnect')
+                    check(disconnect(db), DBC, db, f'disconnect {turn}')
     print('worker complete')
 
 
 @contextmanager
-def fixture(folder, dll, driver, mode):
-    path = folder / 'pool.db'
-    seed = sqlite3.connect(path)
-    try:
-        seed.execute('CREATE TABLE saved(n INTEGER)')
-        seed.execute('INSERT INTO saved VALUES(42)')
-        seed.commit()
-    finally:
-        seed.close()
+def fixture(folder, dll, driver, mode, source):
+    if source == 'memory':
+        path = ':memory:'
+    else:
+        path = folder / 'pool.db'
+        seed = sqlite3.connect(path)
+        try:
+            seed.execute('CREATE TABLE saved(n INTEGER)')
+            seed.execute('INSERT INTO saved VALUES(42)')
+            seed.commit()
+        finally:
+            seed.close()
     env = os.environ.copy()
     settings = {'FKSupport': '1', 'QueryTimeout': '23', 'Tracefile': TRACE}
+    if source == 'attach':
+        settings['AttachAs'] = 'pool_copy'
     if WIN:
         import winreg
         with user_dsn(winreg, path, dll, 0, 0, 0, driver_name=driver) as dsn:
@@ -155,44 +177,52 @@ def fixture(folder, dll, driver, mode):
         yield dsn, env
 
 
-def classify(lines, clean, mode):
-    opens = lines.count(b'-- pool connection opened')
+def classify(lines, clean, mode, source):
+    opens = [i for i, line in enumerate(lines) if line == b'-- pool connection opened']
     resets = [(i, line.split(b'=')[-1]) for i, line in enumerate(lines)
               if line.startswith(b'-- pool reset rc=')]
-    print('driver connects', opens, 'manager resets', [rc for _, rc in resets],
+    print('driver connects', len(opens), 'manager resets', [rc for _, rc in resets],
           'driver disconnects', sum(x.startswith(b'-- sqlite3_close:') for x in lines))
-    require(opens in (1, 2), 'No reliable connect count')
-    if not mode:
-        require(opens == 2 and clean, 'Non-pooled control failed')
+    require(clean is not None, 'Incomplete checkout, inspect worker diagnostics')
+    require(len(opens) in (1, 2), 'No reliable connect count')
     if not clean:
         return 'INHERITED'
-    if opens == 2:
-        return 'REOPENED'
     # A reset after checkout 2 says nothing about the first handoff.
     end = max((i for i, line in enumerate(lines) if FIRST_END.encode() in line), default=-1)
     start = next((i for i, line in enumerate(lines) if SECOND_START.encode() in line), -1)
-    require(0 <= end < start, 'Missing or unordered session markers')
+    require(opens[0] < end < start, 'Missing or unordered session markers')
     between = [rc for i, rc in resets if end < i < start]
     print('manager resets between clients', between)
+    if len(opens) == 2:
+        require(end < opens[1] < start, 'Reopen outside the handoff')
+        if not resets:
+            return 'REOPENED'
+        require(mode and source != 'file' and between == [b'-1'] and
+                end < resets[0][0] < opens[1], 'Unexpected reset sequence on reopen')
+        return 'REFUSED REOPENED'
+    require(mode and source == 'file', 'Unexpected reuse without a fresh connection')
     require(between and all(rc == b'0' for rc in between), 'Clean reuse without a verified reset')
     return 'REUSED CLEAN'
 
 
-def measure(dll, driver, version, mode, route):
-    print('Probe', version, 'pool', mode, route)
+def measure(dll, driver, version, mode, route, source):
+    print('Probe', version, 'pool', mode, route, source)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        with fixture(folder, dll, driver, mode) as (dsn, env):
+        with fixture(folder, dll, driver, mode, source) as (dsn, env):
             cmd = [sys.executable, '-X', 'utf8', '-u', str(ROOT / 'test_manager_pool.py'),
-                   '--worker', dsn, str(version), str(mode), route]
+                   '--worker', dsn, str(version), str(mode), route, source]
             proc = subprocess.run(cmd, env=env, cwd=folder, timeout=30, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
             print(proc.stdout, end='')
-            require(proc.returncode == 0 and 'worker complete' in proc.stdout,
-                    f'worker exit {proc.returncode}')
+            clean = None
+            if proc.returncode == 0 and 'worker complete' in proc.stdout.splitlines():
+                clean = 'second clean 1' in proc.stdout.splitlines()
+            else:
+                print('worker exit', proc.returncode)
             # Read after process exit so the manager has released pooled files.
             lines = (folder / TRACE).read_bytes().splitlines()
-            return classify(lines, 'second clean 1' in proc.stdout.splitlines(), mode)
+            return classify(lines, clean, mode, source)
 
 
 def run(args):
@@ -215,33 +245,38 @@ def run(args):
                 require(str(cp) == '60', 'Alias timeout')
         digest = sha256(dll.read_bytes()).hexdigest()
         print('DLL SHA256', digest)
-        manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+        if args.package:
+            require(re.fullmatch('attr-[a-f0-9]{7,40}', args.package), 'Invalid package directory')
+        manifest = ROOT.parents[1] / 'packs' / (args.package or ROOT.name) / 'SHA256SUMS'
         require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
     else:
         dll = Path(args.library).resolve(strict=True)
-    print('State order: TEMP ATTACH query_only foreign_keys last_insert_rowid QueryTimeout')
+    print('State order: TEMP ATTACH query_only foreign_keys last_insert_rowid QueryTimeout [memory table]')
     results = []
-    for version, mode, route in product((3, 380), (0, 1, 2), ('driver', 'connect')):
+    sources = ('file', 'memory', 'attach') if args.refusals else ('file',)
+    for source, version, mode, route in product(sources, (3, 380), (0, 1, 2), ('driver', 'connect')):
         try:
-            result = measure(dll, driver, version, mode, route)
+            result = measure(dll, driver, version, mode, route, source)
         except Exception:
             traceback.print_exc(file=sys.stdout)
             result = 'ERROR'
         results.append(result)
-        print('RESULT', version, mode, route, result, flush=True)
+        print('RESULT', version, mode, route, source, result, flush=True)
     print('Totals', {name: results.count(name) for name in sorted(set(results))})
     if 'ERROR' in results:
         return 1
     if 'INHERITED' in results:
         return 3
-    if 'REUSED CLEAN' not in results:
+    if all(result == 'REOPENED' for result in results):
         return 2
-    return 0 if results.count('REUSED CLEAN') == 8 else 4
+    if results.count('REUSED CLEAN') != 8 or (args.refusals and results.count('REFUSED REOPENED') != 16):
+        return 4
+    return 0
 
 
 def main():
     if sys.argv[1:2] == ['--worker']:
-        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5])
+        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6])
         return 0
     folder = ROOT / 'logs'
     folder.mkdir(exist_ok=True)
@@ -252,6 +287,8 @@ def main():
             parser = argparse.ArgumentParser()
             parser.add_argument('--alias')
             parser.add_argument('--library')
+            parser.add_argument('--package', help='Installed package directory under packs')
+            parser.add_argument('--refusals', action='store_true', help='Include memory and AttachAs')
             try:
                 code = run(parser.parse_args())
             except Exception:

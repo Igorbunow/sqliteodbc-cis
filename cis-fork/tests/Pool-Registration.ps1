@@ -5,10 +5,12 @@ param(
     [ValidatePattern('^[a-f0-9]{32}$')][string]$Token,
     [Parameter(Mandatory=$true,ParameterSetName='Register')]
     [ValidateRange(1,2147483647)][int]$WatchPid,
+    [Parameter(ParameterSetName='Register')]
+    [ValidatePattern('^attr-[a-f0-9]{7,40}$')][string]$Package,
     [Parameter(Mandatory=$true,ParameterSetName='Cleanup')][switch]$Cleanup
 )
 $ErrorActionPreference = 'Stop'
-$Name = 'CIS_Pool342_' + $Token
+$Name = 'CIS_Pool_' + $Token
 $Logs = Join-Path $PSScriptRoot 'logs'
 $Log = Join-Path $Logs ('registration-' + $Token + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
 $RootKey = 'SOFTWARE\ODBC\ODBCINST.INI'
@@ -56,6 +58,7 @@ try {
         } finally { $DriverKey.Close() }
         $Base = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         $Candidate = Split-Path $PSScriptRoot -Leaf
+        if ($Package) { $Candidate = $Package }
         $Manifest = Join-Path $Base "packs\$Candidate\SHA256SUMS"
         $Hash = (Get-FileHash -LiteralPath $Dll -Algorithm SHA256).Hash
         if ((Split-Path $Dll -Leaf) -ne 'sqlite3odbc-cis.dll' -or
