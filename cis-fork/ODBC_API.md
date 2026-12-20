@@ -576,12 +576,48 @@ SQL types on Compatibility and save. Reopen, check the saved value, apply
 the OrCAD CIS preset, confirm that the option is off and save. The script
 checks explicit overrides, replay and DSN cleanup.
 
-Linux passed the 108 combinations of direct W and manager A/W, ODBC
+Linux and Windows x64 passed the 108 combinations of direct W and manager A/W, ODBC
 2.x, 3.0 and 3.8, NoWCHAR, StepAPI and absent, off or on settings.
 Checks include precision and scale changes across DDL and rollback,
 exact integer text beyond 2^53, repeated bindings, explicit doubles,
 NULLs, out-of-range declarations, catalogs and descriptor fields.
-Windows acceptance is pending. Expect `PASS DECIMAL TYPES 108`.
+Windows build 22622 passed the upgrade from alpha.358, the saved setting,
+SQLConnect, connection string overrides, OrCAD preset reset and DSN cleanup.
+The database passed integrity_check with the original four values and NULLs.
+
+## Fixed numeric parameter metadata on alpha.360
+
+SQLDescribeParam uses the ODBC [column size](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/column-size).
+SQLBindParameter ignores ColumnSize for fixed numeric targets. The IPD
+[precision](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetdescfield-function)
+uses the radix of the SQL type.
+
+| SQL target | SQLDescribeParam size | Default IPD precision | Radix |
+| --- | ---: | ---: | ---: |
+| TINYINT, SMALLINT, INTEGER | 3, 5, 10 | 3, 5, 10 | 10 |
+| BIGINT, signed or unsigned | 19 or 20 | 19 or 20 | 10 |
+| SQL_REAL | 7 | 24 | 2 |
+| SQL_FLOAT, SQL_DOUBLE | 15 | 53 | 2 |
+
+SQLite REAL maps to SQL_DOUBLE. An explicit SQL_REAL binding still uses
+single precision. SQLGetTypeInfo reports the binary precision of SQL_FLOAT
+and SQL_DOUBLE as 53. A declaration such as INTEGER(3) keeps the full
+integer size. Inference and IRD to IPD copies preserve SQL_DESC_UNSIGNED.
+Mixed signed and unsigned alternatives in COALESCE use the existing
+fallback for ambiguous types. Explicit SQL targets take precedence until
+reset. SQLite storage and the DecimalTypes option are unchanged.
+
+Run `python3 -B tests/test_numeric_metadata.py --library /path/to/driver.so`
+from cis-fork on Linux. All 36 combinations passed across direct W and
+manager A/W, ODBC 2.x, 3.0 and 3.8, BigInt and StepAPI. These cover 576
+inferred parameters, 576 explicit bindings, rounding at a binary64 boundary,
+reprepare and reset. ODBC 3.x also checks 72 copied descriptor records
+and edits through SQLSetDescRec and SQLSetDescField.
+
+Windows acceptance is pending. Close ODBC clients and run the candidate's
+`install_cis_acceptance.py MANIFEST_SHA256 --numeric-metadata`. Expect
+`PASS NUMERIC METADATA 36` and `PASS DEFAULT REUSE 84 scenarios 1092 executions`.
+Each suite writes a separate `logs/<UTC>/session.log`.
 
 ## Remaining work
 

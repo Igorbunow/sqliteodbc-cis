@@ -308,6 +308,7 @@ typedef struct {
 
 typedef struct {
     SQLSMALLINT type, prec, scale, nullable, leading;
+    SQLSMALLINT is_unsigned; /* Inferred integer target, independent of the C buffer. */
     int pending_datetime; /* SQL_DATETIME shares its value with SQL_C_DATE. */
     SQLLEN bytes;
     SQLULEN size;

@@ -10566,6 +10566,29 @@ result_octets(SQLSMALLINT type, int size)
     return size;
 }
 
+/* SQLDescribeParam uses decimal digits. Approximate IPD precision counts
+ * mantissa bits. SQLBindParameter ignores ColumnSize for fixed numerics. */
+static int
+fixed_numeric_parameter(CISREC *r, int unsigned_target)
+{
+    r->is_unsigned = SQL_FALSE;
+    switch (r->type) {
+    case SQL_BIT: r->size = 1; r->prec = 0; return 1;
+    case SQL_REAL: r->size = 7; r->prec = 24; return 1;
+    case SQL_FLOAT: case SQL_DOUBLE: r->size = 15; r->prec = 53; return 1;
+    case SQL_TINYINT: r->size = 3; break;
+    case SQL_SMALLINT: r->size = 5; break;
+    case SQL_INTEGER: r->size = 10; break;
+#ifdef SQL_BIGINT
+    case SQL_BIGINT: r->size = unsigned_target ? 20 : 19; break;
+#endif
+    default: return 0;
+    }
+    r->is_unsigned = unsigned_target ? SQL_TRUE : SQL_FALSE;
+    r->prec = (SQLSMALLINT)r->size;
+    return 1;
+}
+
 /* IPD lengths describe the SQL target, not the application's C buffer.
  * Check the signed SQLLEN limit before scaling a full-width ColumnSize. */
 static void
@@ -10576,6 +10599,7 @@ parameter_metadata(CISREC *r, const BINDPARM *p)
     r->type = p->stype;
     r->size = p->coldef;
     r->bytes = r->prec = r->scale = 0;
+    if (fixed_numeric_parameter(r, 0)) return;
     if (interval_type(r->type)) {
         r->prec = interval_seconds(r->type) ? p->scale : 0;
         r->leading = 10;
@@ -10652,13 +10676,23 @@ static void
 param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
 {
     BINDPARM b;
-    int size, scale, type;
+    CISREC fixed = {0};
+    int size, scale, type, nosign = 0;
     if (!decl || !*decl) return;
     memset(&b, 0, sizeof(b));
-    type = mapsqltype(decl, NULL, *s->ov3, s->nowchar[0] || s->nowchar[1], s->dobigint, 1);
-    getmd(decl, type, &size, &scale);
+    type = mapsqltype(decl, &nosign, *s->ov3, s->nowchar[0] || s->nowchar[1], s->dobigint, 1);
     if (!strncasecmp(decl, "decimal", 7) || !strncasecmp(decl, "numeric", 7)) {
         if (type != SQL_DECIMAL && type != SQL_NUMERIC) return;
+    }
+    /* A SQLite width such as INTEGER(3) does not narrow a fixed type. */
+    fixed.type = type;
+    if (fixed_numeric_parameter(&fixed, nosign)) {
+        fixed.nullable = nullable;
+        *record = fixed;
+        return;
+    }
+    getmd(decl, type, &size, &scale);
+    if (type == SQL_DECIMAL || type == SQL_NUMERIC) {
         b.scale = scale;
     } else if (type == SQL_TYPE_TIME || type == SQL_TIME) {
         /* TIME(p) specifies fractional precision, not the display width. */
@@ -10667,9 +10701,7 @@ param_decl(STMT *s, CISREC *record, const char *decl, int nullable)
         b.scale = scale;
     } else if (type == SQL_TYPE_TIMESTAMP || type == SQL_TIMESTAMP) {
         b.scale = scale;
-    } else if (type == SQL_BIGINT) size = 19;
-    else if (type == SQL_SMALLINT) size = 5;
-    else if (type == SQL_TINYINT) size = 3;
+    }
     if (size <= 0) return;
     b.stype = type;
     b.coldef = size;
@@ -11883,6 +11915,7 @@ param_result_peer(STMT *s, ParamToken *t, int pos, int n, int marker, ParamSourc
             param_single_peer(s, t, pos, n, sources, count, result, 0, &candidate);
             if (!candidate.type) return;
             if (common.type && (candidate.type != common.type ||
+                                candidate.is_unsigned != common.is_unsigned ||
                                 candidate.size != common.size ||
                                 candidate.prec != common.prec ||
                                 candidate.scale != common.scale ||
@@ -12938,6 +12971,7 @@ desc_read(CISDESC *d, int i)
         r.scale = c->scale;
         r.nullable = result_nullable(s, c);
         if (cis_numeric_result_size(c, &digits, &bits, &length, &display, &radix, &unsign)) {
+            r.is_unsigned = unsign;
             r.prec = bits;
             r.scale = (c->type == SQL_DECIMAL || c->type == SQL_NUMERIC) ? c->prec : 0;
             r.size = r.bytes = 0;
@@ -13047,8 +13081,16 @@ ipd_apply(CISDESC *d, int i, BINDPARM *p)
 static SQLRETURN
 ipd_validate(CISDESC *d, CISREC *r)
 {
+    CISREC fixed = {0};
     if (!*desc_parameter_name(r->type))
         return desc_error(d, "HY021", "invalid SQL parameter type");
+    /* An IRD copy has no numeric length. Explicit descriptor precision
+     * can be in bits. Neither is the decimal size of a fixed SQL target. */
+    fixed.type = r->type;
+    if (fixed_numeric_parameter(&fixed, r->is_unsigned)) {
+        r->size = fixed.size;
+        if (!r->prec) r->prec = fixed.prec;
+    }
     if (r->type == SQL_NUMERIC || r->type == SQL_DECIMAL) {
         if (r->prec < 1 || r->prec > 38 || r->scale > r->prec || r->scale < -128)
             return desc_error(d, "HY104", "invalid numeric precision or scale");
@@ -13560,6 +13602,7 @@ ipd_type:
             r.type = num;
             r.prec = r.scale = r.leading = 0;
             r.size = r.bytes = 0;
+            r.is_unsigned = SQL_FALSE;
             if (num == SQL_NUMERIC || num == SQL_DECIMAL) r.prec = 38;
             if (interval_type(num)) r.leading = 2;
             if (interval_seconds(num) || num == SQL_TYPE_TIMESTAMP) r.prec = 6;
@@ -13680,7 +13723,7 @@ ipd_type:
             field = SQL_DESC_NAME;
             break;
         case SQL_DESC_UNSIGNED:
-            CIS_DESC_OUT(SQLSMALLINT,desc_radix(r.type) ? SQL_FALSE : SQL_TRUE);
+            CIS_DESC_OUT(SQLSMALLINT,desc_radix(r.type) ? r.is_unsigned : SQL_TRUE);
         }
     }
     if (n && d->kind >= 2) {
@@ -25847,8 +25890,6 @@ mktypeinfo(STMT *s, int row, int asize, char *typename, int type)
 	break;
 #endif
     case SQL_FLOAT:
-	s->rows[offs + 2] = "24";
-	break;
     case SQL_DOUBLE:
 	s->rows[offs + 2] = "53";
 	break;

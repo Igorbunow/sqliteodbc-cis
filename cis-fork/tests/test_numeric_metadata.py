@@ -1,0 +1,241 @@
+"""Compare numeric column sizes, descriptor precision and parameter bindings."""
+import argparse
+from contextlib import closing
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import sqlite3
+import sys
+import traceback
+
+from test_decimal_types import DecimalAPI
+from test_windows_default_ctype import DRIVER, I, L, P, S, require
+
+WIN = sys.platform == 'win32'
+ROOT = Path(__file__).resolve().parent
+# Declaration, concise type, decimal size, descriptor precision, unsigned.
+COLUMNS = (
+    ('TINYINT', -6, 3, 3, 0), ('TINYINT UNSIGNED', -6, 3, 3, 1),
+    ('SMALLINT', 5, 5, 5, 0), ('SMALLINT UNSIGNED', 5, 5, 5, 1),
+    ('INTEGER', 4, 10, 10, 0), ('INTEGER UNSIGNED', 4, 10, 10, 1),
+    ('BIGINT', -5, 19, 19, 0), ('BIGINT UNSIGNED', -5, 20, 20, 1),
+    ('REAL', 8, 15, 53, 0), ('DOUBLE PRECISION', 8, 15, 53, 0),
+    ('FLOAT(9)', 8, 15, 53, 0), ('DOUBLE(12,4)', 8, 15, 53, 0),
+    ('INTEGER(3)', 4, 10, 10, 0), ('BOOLEAN', -7, 1, 0, 1),
+    ('BIGINT(6)', -5, 19, 19, 0), ('SMALLINT(2)', 5, 5, 5, 0),
+)
+# SQL_REAL as an explicit target uses single precision. SQLite REAL is a double.
+BOUND = ((-6, 3, 3), (5, 5, 5), (4, 10, 10), (-5, 19, 19), (-7, 1, 0),
+         (7, 7, 24), (6, 15, 53), (8, 15, 53))
+
+
+def ipd_fields(api, st, i):
+    ipd = P()
+    api.ok(api.stmtattr(st, 10013, C.byref(ipd), C.sizeof(ipd), None), 'Get IPD')
+    fields = []
+    for field, kind in ((2, S), (1005, S), (1006, S), (32, I), (8, S)):
+        value = kind(-1)
+        api.ok(api.field(ipd, i, field, C.byref(value), 0, None), f'IPD {i} field {field}')
+        fields.append(value.value)
+    return tuple(fields)
+
+
+def inferred(api, dbc, version, big, note):
+    names = [f'v{i}' for i in range(len(COLUMNS))]
+    query = 'SELECT * FROM Measurements WHERE ' + ' AND '.join(f'{n}=?' for n in names)
+    with api.handle(3, dbc) as st:
+        api.ok(api.prepare(st, api.inbuf(query), -3), 'Prepare predicates')
+        for i, (name, code, digits, precision, unsigned) in enumerate(COLUMNS, 1):
+            if big and code == 4:
+                code, digits, precision = -5, 19 + unsigned, 19 + unsigned
+            col, marker = api.metadata(st, i), api.metadata(st, i, True)
+            fields = ipd_fields(api, st, i) if version != 2 else None
+            note('Parameter', name, col, marker, fields)
+            require(col == marker == (code, digits, 0, 1), f'{name} result {col}, parameter {marker}')
+            if fields:
+                radix = 2 if code == 8 else 0 if code == -7 else 10
+                require(fields == (code, precision, 0, radix, unsigned), f'{name} IPD {fields}')
+                if code != -7:
+                    ird = api.descriptor(st, i)
+                    require(ird[:4] == fields[:4] and ird[-1] == unsigned, f'{name} IRD {ird}')
+    if version != 2:
+        with api.handle(3, dbc) as st:
+            api.ok(api.columns(st, None, 0, None, 0, api.inbuf('Measurements'), -3, None, 0),
+                   'Column catalog')
+            rows = api.rows(st, 18)
+            require(len(rows) == len(COLUMNS), 'Catalog row count')
+            for row, (name, code, _, precision, unsigned) in zip(rows, COLUMNS):
+                if big and code == 4:
+                    code, precision = -5, 19 + unsigned
+                if code != -7:
+                    require((row[4], row[6], row[9]) == (str(code), str(precision), '2' if code == 8 else '10'),
+                            f'Catalog {name} {row[4:10]}')
+        for code in (6, 8):
+            with api.handle(3, dbc) as st:
+                api.ok(api.typeinfo(st, code), 'Type catalog')
+                rows = api.rows(st, 19)
+                require(rows and all(row[1] == str(code) and row[2] == '53' and row[17] == '2'
+                                     for row in rows), f'Floating type catalog {code} {rows}')
+
+
+def bound(api, dbc, version, note):
+    with api.handle(3, dbc) as st:
+        api.ok(api.prepare(st, api.inbuf('SELECT ?'), -3), 'Prepare binding')
+        value, length = I(1), L(4)
+        for code, digits, precision in BOUND:
+            for size in (0, 77):
+                api.ok(api.bindparam(st, 1, 1, 4, code, size, 0, C.byref(value), 4, C.byref(length)),
+                       f'Bind target {code} with column size {size}')
+                marker = api.metadata(st, 1, True)
+                fields = ipd_fields(api, st, 1) if version != 2 else None
+                note('Bound', code, size, marker, fields)
+                require(marker[:3] == (code, digits, 0), f'Bound target {code}, {size}: {marker}')
+                if fields:
+                    radix = 2 if code in (6, 7, 8) else 0 if code == -7 else 10
+                    require(fields == (code, precision, 0, radix, int(code == -7)), f'IPD {fields}')
+                api.ok(api.execute(st), 'Execute bound value')
+                api.ok(api.fetch(st), 'Read bound value')
+                api.read(st, 1, 4, (bytes(value), 4))
+                api.ok(api.close(st, 0), 'Close bound cursor')
+
+
+def rounding(api, dbc):
+    # One binary64 step above 1.0. Only a single-precision target should round to 1.
+    with api.handle(3, dbc) as st:
+        api.ok(api.prepare(st, api.inbuf('SELECT ?=1.0'), -3), 'Prepare rounding check')
+        number, length = C.c_double(1.0000000000000002), L(8)
+        for target in (7, 6, 8):
+            api.ok(api.bindparam(st, 1, 1, 8, target, 0, 0, C.byref(number), 8, C.byref(length)),
+                   'Bind mantissa boundary')
+            api.ok(api.execute(st), 'Execute rounding check')
+            api.ok(api.fetch(st), 'Fetch rounding check')
+            api.read(st, 1, 4, (bytes(I(int(target == 7))), 4))
+            api.ok(api.close(st, 0), 'Close rounding check')
+
+
+def overrides(api, dbc, version, note):
+    with api.handle(3, dbc) as st:
+        query = api.inbuf('SELECT v7 FROM Measurements WHERE v7=?')
+        api.ok(api.prepare(st, query, -3), 'Prepare unsigned column')
+        require(api.metadata(st, 1, True) == (-5, 20, 0, 1), 'Initial unsigned inference')
+        value, length = C.c_double(1.25), L(8)
+        api.ok(api.bindparam(st, 1, 1, 8, 8, 0, 0, C.byref(value), 8, C.byref(length)), 'Bind DOUBLE')
+        api.ok(api.prepare(st, query, -3), 'Reprepare with explicit binding')
+        require(api.metadata(st, 1, True)[:3] == (8, 15, 0), 'Reprepare lost explicit binding')
+        if version != 2:
+            require(ipd_fields(api, st, 1) == (8, 53, 0, 2, 0), 'Stale unsigned IPD flag')
+        api.ok(api.close(st, 3), 'Reset parameter binding')
+        require(api.metadata(st, 1, True) == (-5, 20, 0, 1), 'Reset lost unsigned inference')
+        if version != 2:
+            require(ipd_fields(api, st, 1) == (-5, 20, 0, 10, 1), 'Reset lost IPD unsigned flag')
+    with api.handle(3, dbc) as st:
+        sql = ('SELECT CAST(? AS DOUBLE PRECISION), round(?,1), CAST(? AS DECIMAL(12,3)), '
+               'CAST(? AS NUMERIC(38,18)), CAST(? AS VARCHAR(17))')
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare casts and function markers')
+        actual = [api.metadata(st, i, True)[:3] for i in range(1, 6)]
+        require(actual == [(8, 15, 0), (8, 15, 0), (3, 12, 3), (2, 38, 18), (12, 17, 0)],
+                f'Expression targets {actual}')
+    with api.handle(3, dbc) as st:
+        sql = 'SELECT ?=coalesce(v0,v1), ?=coalesce(v1,v1) FROM Measurements'
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare mixed signedness')
+        mixed, same = (api.metadata(st, i, True) for i in (1, 2))
+        require(mixed[0] == -1 and same[:3] == (-6, 3, 0), f'Signedness {mixed} {same}')
+        if version != 2:
+            require(ipd_fields(api, st, 2)[-1] == 1, 'Lost common unsigned type')
+    note('PASS override, reset and casts')
+
+
+def descriptor_edits(api, dbc, lib, big, note):
+    def descriptor(st, kind):
+        d = P()
+        api.ok(api.stmtattr(st, kind, C.byref(d), C.sizeof(d), None), 'Read descriptor handle')
+        return d
+
+    copy = lib.SQLCopyDesc
+    copy.argtypes, copy.restype = [P, P], S
+    record = lib.SQLSetDescRec
+    record.argtypes, record.restype = [P, S, S, S, L, S, S, P, P, P], S
+    field = getattr(lib, 'SQLSetDescField' + api.mode)
+    field.argtypes, field.restype = [P, S, S, P, I], S
+    with api.handle(3, dbc) as src, api.handle(3, dbc) as dst:
+        api.ok(api.prepare(src, api.inbuf('SELECT v7,v8,v5 FROM Measurements'), -3), 'Prepare source')
+        api.ok(api.prepare(dst, api.inbuf('SELECT ?,?,?'), -3), 'Prepare destination')
+        ipd = descriptor(dst, 10013)
+        api.ok(copy(descriptor(src, 10012), ipd), 'Copy IRD to IPD')
+        expected = [(-5, 20, 20, 1), (8, 15, 53, 0), (-5, 20, 20, 1) if big else (4, 10, 10, 1)]
+        for i, (code, digits, precision, unsigned) in enumerate(expected, 1):
+            parameter = api.metadata(dst, i, True)
+            fields = ipd_fields(api, dst, i)
+            note('Copy', i, parameter, fields)
+            require(parameter[:3] == (code, digits, 0), f'Copied parameter {i} {parameter}')
+            require(fields == (code, precision, 0, 2 if code == 8 else 10, unsigned),
+                    f'Copied IPD {i} {fields}')
+        api.ok(record(ipd, 1, 8, 0, 0, 53, 0, None, None, None), 'Write DOUBLE descriptor')
+        require(api.metadata(dst, 1, True)[:3] == (8, 15, 0), 'Record size from bit count')
+        require(ipd_fields(api, dst, 1) == (8, 53, 0, 2, 0), 'Signed DOUBLE descriptor')
+        api.ok(field(ipd, 3, 2, P(7), 0), 'Change unsigned IPD to REAL')
+        api.ok(field(ipd, 3, 1005, P(24), 0), 'Set REAL binary precision')
+        require(api.metadata(dst, 3, True)[:3] == (7, 7, 0), 'Field size from bit count')
+        require(ipd_fields(api, dst, 3) == (7, 24, 0, 2, 0), 'Signed REAL descriptor')
+
+
+def run(folder, note):
+    parser = argparse.ArgumentParser(description=__doc__)
+    if WIN:
+        from test_windows_trace import verified_driver
+        parser.add_argument('--package')
+        dll = verified_driver(parser.parse_args().package)
+        dm, direct = C.WinDLL('odbc32.dll'), C.WinDLL(str(dll))
+        note('Windows build', sys.getwindowsversion().build)
+    else:
+        parser.add_argument('--library', type=Path, required=True)
+        dll = parser.parse_args().library.resolve(strict=True)
+        dm, direct = C.CDLL('libodbc.so.2'), C.CDLL(str(dll))
+    note('Driver SHA256', sha256(dll.read_bytes()).hexdigest())
+    driver = DRIVER if WIN else dll
+    path = folder / 'numeric.db'
+    require(str(path).isascii() and not any(c in str(path) + str(dll) for c in ';{}'), 'Unsupported path')
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        columns = ','.join(f'v{i} {item[0]}' for i, item in enumerate(COLUMNS))
+        db.execute(f'CREATE TABLE Measurements({columns})')
+    total = 0
+    for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
+        api = DecimalAPI(lib, mode, lib is direct)
+        for version in (2, 3, 380):
+            for big in (0, 1):
+                for step in (0, 1):
+                    note('Testing', route, version, big, step)
+                    conn = (f'DRIVER={{{driver}}};Database={path};NoCreat=1;NoWCHAR=1;'
+                            f'BigInt={big};StepAPI={step};')
+                    with api.opened(conn, version) as dbc:
+                        inferred(api, dbc, version, big, note)
+                        bound(api, dbc, version, note)
+                        rounding(api, dbc)
+                        overrides(api, dbc, version, note)
+                        if version != 2:
+                            descriptor_edits(api, dbc, lib, big, note)
+                    total += 1
+        note('PASS route', route, total)
+    require(total == 36, 'Incomplete matrix')
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
+        require(db.execute('SELECT count(*) FROM Measurements').fetchone() == (0,), 'Unexpected writes')
+    note('PASS NUMERIC METADATA', total)
+
+
+if __name__ == '__main__':
+    folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    print('Log', folder / 'session.log', flush=True)
+    with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
+        def report(*args):
+            print(*args, file=log)
+            if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'PASS override, reset and casts'):
+                print(*args, flush=True)
+        try:
+            run(folder, report)
+        except (Exception, KeyboardInterrupt):
+            traceback.print_exc(file=log)
+            report('FAIL NUMERIC METADATA')
+            sys.exit(1)

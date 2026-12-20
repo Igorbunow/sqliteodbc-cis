@@ -21,7 +21,7 @@ CAPACITY = 64
 GUARD = 16
 SENTINEL = 0xa5
 # SQL column sizes for the driver declarations used below.
-SIZES = {-5: 19, 12: 32, 4: 10, 8: 54, -2: 255, -6: 3, 5: 5, 91: 10, 92: 8, 93: 23}
+SIZES = {-5: 19, 12: 32, 4: 10, 8: 15, -2: 255, -6: 3, 5: 5, 91: 10, 92: 8, 93: 23}
 # Two non-NULL rows, a NULL, then a final row in the next fetch.
 CASES = (
     ('BIGINT', -5, 'q', BIGMIN, BIGMAX),

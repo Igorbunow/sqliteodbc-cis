@@ -1022,9 +1022,11 @@ signed numeric types and true for nonnumeric types and BIT.
 ## Alpha.102 Type catalog
 
 SQLGetTypeInfo reports SQL_DATETIME and the date, time or timestamp
-subcode in ODBC 3. Non-temporal subcodes are NULL. The catalog reports
-10 decimal digits for INTEGER and 24 or 53 binary digits for FLOAT or
-DOUBLE. Binary literal delimiters produce SQLite X'...' syntax.
+subcode in ODBC 3. Non-temporal subcodes are NULL. Alpha.102 reported
+10 decimal digits for INTEGER, 24 binary digits for FLOAT and 53 for
+DOUBLE. [Alpha.360](ODBC_API.md#fixed-numeric-parameter-metadata-on-alpha360)
+reports 53 for both FLOAT and DOUBLE to match their binary64 binding.
+Binary literal delimiters produce SQLite X'...' syntax.
 Each open catalog owns its type codes across calls on other statements.
 
 ## Alpha.103 Column catalog

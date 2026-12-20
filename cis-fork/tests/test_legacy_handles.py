@@ -3468,7 +3468,7 @@ def exercise(lib, driver, version, log, masks_only=False):
         integer, price, label = (4, 10, 0, 0), (3, 10, 2, 1), (-9, 40, 0, 1)
         page = (-5, 19, 0, 0)
         offset_type = page[:3] + (2,)
-        double_type = (8, 54, 0, 2)
+        double_type = (8, 15, 0, 2)
         fallback = (-10, 65536, 0, 2)
 
         def check(index, expected):
