@@ -1,14 +1,16 @@
-# ODBC compatibility matrix — alpha.340
+# ODBC compatibility matrix — alpha.341 Windows baseline
 
-The Windows x64 build at 5adb204 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at e653b65 uses SQLite 3.55.0 and advertises ODBC
 03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
-change records below describe earlier builds.
+change records below describe earlier builds. Windows reused session state
+when pooling was enabled explicitly. The [03.80 candidate](#odbc-380-candidate--alpha342)
+requires a new Windows run.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.340 | Scope and limits |
+| Area | Verified on alpha.341 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -41,10 +43,10 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Measure Windows manager reuse and reset requests with alpha.341.
+1. Check version negotiation, reset requests and clean reuse on Windows with alpha.342.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
-   interface decision. Keep the advertised version at 03.50.
+   interface decision. Keep unsupported features out of the capability reports.
 
 ## Historical alpha.219 audit of alpha.218
 
@@ -2350,5 +2352,43 @@ is unchanged. A failure or inherited state never triggers this retry.
 On local unixODBC all four unpooled controls reopened cleanly. All eight
 pooled cases inherited the previous state with zero reset requests.
 Avoid pooling on this configuration where clients require isolated sessions.
-Windows results and the UAC workflow remain unverified. DriverODBCVer
-remains 03.50.
+
+Windows x64 on 2026-12-20, e653b65, DriverODBCVer 03.50. The installed DLL
+hash matched. INVENTORY, ATTRIBUTES and both QueryTimeout cases passed.
+With no CPTimeout, all 12 cases opened twice. With CPTimeout=60 on the
+temporary registration, the four controls opened twice and all eight
+pooled cases reused a dirty session. The trace recorded one driver open
+and zero reset requests per pooled case. TEMP, ATTACH, query_only,
+foreign_keys and last_insert_rowid() carried over. Both the helper and
+launcher confirmed removal of the temporary registration.
+
+## ODBC 3.80 candidate — alpha.342
+
+Following the [Microsoft upgrade guidance](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver),
+the Windows installer and SQL_DRIVER_ODBC_VER now agree on 03.80.
+The driver preserves the exact SQL_ATTR_ODBC_VERSION (2, 3 or 380).
+Invalid versions return HY024 and leave the previous selection intact.
+Changing the version with an allocated connection returns HY010. A direct
+SQL_ODBC_VER query in mode 380 returns 03.80. A manager can report its
+own version. Builds using legacy headers without SQL_C_GUID retain
+03.00 and reject 380.
+
+The application probe checks version changes, Unicode, GUID layout,
+unrecognized C types and statement cancellation. The driver continues
+to report no async DBC operations, event notification, driver-aware pooling
+or streamed output parameters. SQLCancelHandle remains unadvertised.
+
+The launcher runs the legacy suite, the 3.8 probe and the pooling matrix
+in order. For a full pass all four controls must reopen cleanly and all
+eight pooled cases must show one driver open, a successful reset between
+the two clients' SQL markers and a clean second session. A reset after
+the second client's work cannot establish isolation. Mixed clean reuse
+and reopening returns PARTIAL REUSE. Only a complete absence of reuse
+triggers the temporary registration.
+
+Local ASan/UBSan runs passed ATTRIBUTES, direct resets in both 3.x modes
+and the ODBC 3.8 application probe. A simulated manager issuing the
+reset on the real driver passed the eight handoff checks. Local unixODBC
+03.52.0002.0003 still issued zero resets and inherited state in all eight
+pooled cases. Leave pooling disabled pending verification on the target
+manager. The installer does not set CPTimeout.

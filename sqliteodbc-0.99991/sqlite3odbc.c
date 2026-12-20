@@ -36,6 +36,11 @@
 #include <locale.h>
 #include <ctype.h>
 
+/* Some MinGW headers predate the ODBC 3.8 environment constant. */
+#ifndef SQL_OV_ODBC3_80
+#define SQL_OV_ODBC3_80 380UL
+#endif
+
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
 extern int cis_unicode_preview(sqlite3 *db);
@@ -2709,7 +2714,7 @@ freerows(char **rowp)
  * Map SQL field type from string to ODBC integer type code.
  * @param typename field type string
  * @param nosign pointer to indicator for unsigned field or NULL
- * @param ov3 boolean, true for SQL_OV_ODBC3
+ * @param ov3 nonzero for ODBC 3.x
  * @param nowchar boolean, for WINTERFACE don't use WCHAR
  * @param dobigint boolean, force SQL_BIGINT on INTEGER columns
  * @result SQL data type
@@ -16854,7 +16859,7 @@ SQLGetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val,
 	break;
     case SQL_ATTR_ODBC_VERSION:
 	if (val) {
-	    *((SQLINTEGER *) val) = e->ov3 ? SQL_OV_ODBC3 : SQL_OV_ODBC2;
+	    *((SQLINTEGER *) val) = e->ov3 ? e->ov3 : (SQLINTEGER) SQL_OV_ODBC2;
 	}
 	if (lenp) {
 	    *lenp = sizeof (SQLINTEGER);
@@ -16919,22 +16924,29 @@ SQLSetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER len)
 	}
 	break;
     case SQL_ATTR_ODBC_VERSION:
-	if (!val) {
-	    break;
-	}
-	if (val == (SQLPOINTER) SQL_OV_ODBC2) {
-	    e->ov3 = 0;
-	    ret = SQL_SUCCESS;
-	} else if (val == (SQLPOINTER) SQL_OV_ODBC3) {
-	    e->ov3 = 1;
-	    ret = SQL_SUCCESS;
-	}
+        /* Child handles share this field for type and SQLSTATE selection. */
+        if (e->dbcs) break;
+        if (val == (SQLPOINTER) SQL_OV_ODBC2) {
+            e->ov3 = 0;
+            ret = SQL_SUCCESS;
+        } else if (val == (SQLPOINTER) SQL_OV_ODBC3) {
+            e->ov3 = SQL_OV_ODBC3;
+            ret = SQL_SUCCESS;
+#ifdef SQL_C_GUID
+        } else if (val == (SQLPOINTER) SQL_OV_ODBC3_80) {
+            e->ov3 = SQL_OV_ODBC3_80;
+            ret = SQL_SUCCESS;
+#endif
+        }
 	break;
     }
     e->diag_consumed = 0;
     e->attr_state = e->attr_message = "";
     if (ret == SQL_ERROR) {
-        if (attr == SQL_ATTR_ODBC_VERSION || attr == SQL_ATTR_CONNECTION_POOLING ||
+        if (attr == SQL_ATTR_ODBC_VERSION && e->dbcs) {
+            e->attr_state = "HY010";
+            e->attr_message = "release connection handles before changing the ODBC version";
+        } else if (attr == SQL_ATTR_ODBC_VERSION || attr == SQL_ATTR_CONNECTION_POOLING ||
             attr == SQL_ATTR_CP_MATCH || attr == SQL_ATTR_OUTPUT_NTS) {
             e->attr_state = "HY024";
             e->attr_message = "invalid environment attribute value";
@@ -19679,9 +19691,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_USER_NAME:
         return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_DRIVER_ODBC_VER:
-        /* The Windows Driver Manager gates SQL_C_GUID on version 3.50. */
+        /* Keep the old reporting level for builds without GUID support. */
 #ifdef SQL_C_GUID
-        return info_text(d, dest, valMax, valLen, wide, "03.50");
+        return info_text(d, dest, valMax, valLen, wide, "03.80");
 #else
         return info_text(d, dest, valMax, valLen, wide, "03.00");
 #endif
@@ -19872,6 +19884,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_ODBC_VER:
+        if (*d->ov3 == SQL_OV_ODBC3_80)
+            return info_text(d, dest, valMax, valLen, wide, "03.80");
         return info_text(d, dest, valMax, valLen, wide, (*d->ov3) ? "03.00" : "02.50");
     case SQL_ODBC_SAG_CLI_CONFORMANCE:
 	*((SQLSMALLINT *) val) = SQL_OSCC_NOT_COMPLIANT;
@@ -23150,7 +23164,7 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
 	    ENV *e = (ENV *) *output;
 
 	    if (e && e->magic == ENV_MAGIC) {
-		e->ov3 = 1;
+		e->ov3 = SQL_OV_ODBC3;
 	    }
 	}
 	return ret;

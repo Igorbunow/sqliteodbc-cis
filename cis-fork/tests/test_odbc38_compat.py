@@ -1,4 +1,4 @@
-"""Compare ODBC 3.0 and 3.8 applications on the installed ODBC 3.50 driver.
+"""Compare ODBC 3.0 and 3.8 applications on the installed ODBC 3.8 driver.
 
 On Linux pass the absolute path to a Unicode driver as the only argument.
 Unknown C types must fail with HY003. Optional manager functions are logged.
@@ -20,6 +20,7 @@ SUCCESS, INFO, STILL, ERROR = 0, 1, 2, -1
 ODBC_VERSION, ODBC3, ODBC380 = 200, 3, 380
 DRIVER_C_TYPE_BASE = 0x4000
 DRIVER = 'SQLite3 ODBC Driver (CIS fork)'
+DRIVER_VERSION = '03.80'
 
 
 def require(condition, label):
@@ -91,7 +92,7 @@ def probe(lib, prefix, version):
             rc = info(db, key, buf, len(buf), C.byref(length))
             if rc == ERROR:
                 print(label, state(DBC, db))
-                require(key not in (77, 10021), label)
+                require(key not in (77, 10021) and (prefix or key == 171), label)
                 continue
             check(rc, DBC, db, label)
             require(0 <= length.value < len(buf), label)
@@ -103,9 +104,13 @@ def probe(lib, prefix, version):
                 value = int.from_bytes(raw, 'little')
             print(label, value)
             if key == 77:
-                require(value == '03.50', 'Unexpected driver version')
+                require(value == DRIVER_VERSION, 'Unexpected driver version')
+            if key == 10 and not prefix:
+                require(value == ('03.80' if version == ODBC380 else '03.00'), label)
             if key == 10021:
                 require(value == 2, 'Expected statement async')
+            if key in (10023, 10025):
+                require(value == 0, 'Unexpected async capability')
         for key, label in ((5, 'SQLCancel'), (1022, 'SQLCancelHandle')):
             supported = U(99)
             rc = functions(db, key, C.byref(supported))
@@ -136,6 +141,16 @@ def probe(lib, prefix, version):
             ok(data(st, 2, 4, C.byref(result), 4, C.byref(size)), 'integer data')
             require(result.value == 42 and size.value == 4, 'integer round trip')
             print('PASS prepared Unicode and integer')
+
+        with handle(STMT, db) as st:
+            check(execute(st, wide("SELECT '00112233-4455-6677-8899-aabbccddeeff'"), -3),
+                  STMT, st, 'GUID query')
+            check(fetch(st), STMT, st, 'GUID row')
+            guid, size = C.create_string_buffer(16), L()
+            check(data(st, 1, -11, guid, len(guid), C.byref(size)), STMT, st, 'SQL_C_GUID')
+            require(size.value == 16 and guid.raw == bytes.fromhex('33221100554477668899aabbccddeeff'),
+                    'GUID result')
+            print('PASS SQL_C_GUID')
 
         # No execution or fetch with an unknown binding. Use a fresh handle per call.
         failures = []
@@ -227,19 +242,34 @@ def probe(lib, prefix, version):
                 readback(False)
 
     with handle(ENV, None) as env:
-        rc = fn('SQLSetEnvAttr', P, I, P, I)(env, ODBC_VERSION, P(version), 0)
+        setenv = fn('SQLSetEnvAttr', P, I, P, I)
+        getenv = fn('SQLGetEnvAttr', P, I, P, I, P)
+
+        def read_version(expected):
+            actual, size = I(-1), I(-1)
+            check(getenv(env, ODBC_VERSION, C.byref(actual), 4, C.byref(size)),
+                  ENV, env, 'read environment')
+            require(actual.value == expected, f'Expected environment {expected}, got {actual.value}')
+            if not prefix:
+                require(size.value == 4, 'Environment attribute size')
+
         if not prefix and version == ODBC380:
-            status = state(ENV, env) if rc == ERROR else '-'
-            print('Direct driver 380 request', rc, status)
-            require(rc == ERROR and status == 'HY024', 'Unexpected direct 03.50 behavior')
-            return
-        check(rc, ENV, env, 'environment version')
-        actual = I(-1)
-        check(fn('SQLGetEnvAttr', P, I, P, I, P)(env, ODBC_VERSION, C.byref(actual), 4, None),
-              ENV, env, 'read environment')
-        print('Application version requested', version, 'reported', actual.value)
-        require(actual.value == version, 'Unexpected application version')
+            for valid in (ODBC380, 2, ODBC3, ODBC380):
+                require(setenv(env, ODBC_VERSION, P(valid), 0) == SUCCESS, f'Set version {valid}')
+                read_version(valid)
+                for invalid in (0, 1, 4, 38, 350, 379, 381, -1):
+                    require(setenv(env, ODBC_VERSION, P(invalid), 0) == ERROR and
+                            state(ENV, env) == 'HY024', f'Invalid version {invalid}')
+                    read_version(valid)
+            print('PASS environment version transitions and HY024 recovery')
+        check(setenv(env, ODBC_VERSION, P(version), 0), ENV, env, 'environment version')
+        read_version(version)
+        print('Application version requested and reported', version)
         with handle(DBC, env) as db:
+            if not prefix:
+                require(setenv(env, ODBC_VERSION, P(2), 0) == ERROR and
+                        state(ENV, env) == 'HY010', 'Version changed with an allocated DBC')
+                read_version(version)
             check(connect(db, None, wide(prefix + 'Database=:memory:;StepAPI=0;'), -3,
                           None, 0, None, 0), DBC, db, 'connect')
             try:
@@ -264,7 +294,7 @@ def worker(mode, args):
             dll = Path(winreg.QueryValueEx(reg, 'Driver')[0])
             registered = winreg.QueryValueEx(reg, 'DriverODBCVer')[0]
             print('DriverODBCVer', registered)
-            require(registered == '03.50', 'Unexpected registered version')
+            require(registered == DRIVER_VERSION, 'Unexpected registered version')
         digest = sha256(dll.read_bytes()).hexdigest()
         print('DLL SHA256', digest)
         manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'

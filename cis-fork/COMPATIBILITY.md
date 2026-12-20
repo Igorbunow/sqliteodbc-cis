@@ -1429,12 +1429,14 @@ It does not define a binary BLOB layout or GUID input parameters.
 
 ### Alpha.143 Driver version for GUID results
 
-The Windows x64 installer registers DriverODBCVer 03.50. The driver
-reports SQL_DRIVER_ODBC_VER 03.50 when built with SQL_C_GUID, retaining
+The alpha.143 Windows x64 installer registered DriverODBCVer 03.50. The driver
+reported SQL_DRIVER_ODBC_VER 03.50 when built with SQL_C_GUID, retaining
 03.00 with older headers. The Windows Driver Manager can reject SQL_C_GUID
 with HYC00 for versions below 03.50. This change leaves SQL_ODBC_VER,
 application environment settings and the alpha.142 conversion scope intact.
 See [SQLGetData diagnostics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdata-function?view=sql-server-ver17).
+The [alpha.342 candidate](ODBC_API.md#odbc-380-candidate--alpha342)
+raises both Windows version reports to 03.80 and tests SQL_C_GUID again.
 
 ### Alpha.144 GUID input
 

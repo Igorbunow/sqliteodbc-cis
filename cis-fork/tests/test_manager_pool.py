@@ -15,14 +15,16 @@ import tempfile
 import traceback
 
 from test_windows_odbc import DRIVER, ODBC_INI, ODBC_INST, require, user_dsn
-from test_odbc38_compat import P, S, U, I, L, ENV, DBC, STMT, wide
+from test_odbc38_compat import P, S, U, I, L, ENV, DBC, STMT, DRIVER_VERSION, wide
 
 ROOT = Path(__file__).resolve().parent
-ALIAS = 'CIS_Pool341_'
+ALIAS = 'CIS_Pool342_'
 WIN = sys.platform == 'win32'
 TRACE = 'pool.trace'
 CLEAN = (0, 0, 0, 1, 0, 23)
 DIRTY = (1, 1, 1, 0, 7, 23)
+FIRST_END = 'SELECT n AS pool_first_end FROM saved'
+SECOND_START = 'SELECT n AS pool_second_start FROM saved'
 
 
 def worker(dsn, version, mode, route):
@@ -98,6 +100,8 @@ def worker(dsn, version, mode, route):
                         db, None, wide(f'DSN={dsn};'), -3, None, 0, None, 0)
                 check(rc, DBC, db, 'connect')
                 try:
+                    if turn == 2:
+                        require(sql(db, SECOND_START, True) == 42, 'Second checkout marker')
                     raw = P()
                     if info(db, 3, C.byref(raw), C.sizeof(raw), None) == 0 and raw.value:
                         native.append(raw.value)
@@ -111,6 +115,7 @@ def worker(dsn, version, mode, route):
                             sql(db, command)
                         require(snapshot(db) == DIRTY, 'Could not establish first session state')
                         print('before return', DIRTY)
+                        require(sql(db, FIRST_END, True) == 42, 'First checkout marker')
                     else:
                         print('same native handle', native[0] == native[1] if len(native) == 2 else 'unknown')
                         print('second clean', int(state == CLEAN))
@@ -150,6 +155,29 @@ def fixture(folder, dll, driver, mode):
         yield dsn, env
 
 
+def classify(lines, clean, mode):
+    opens = lines.count(b'-- pool connection opened')
+    resets = [(i, line.split(b'=')[-1]) for i, line in enumerate(lines)
+              if line.startswith(b'-- pool reset rc=')]
+    print('driver connects', opens, 'manager resets', [rc for _, rc in resets],
+          'driver disconnects', sum(x.startswith(b'-- sqlite3_close:') for x in lines))
+    require(opens in (1, 2), 'No reliable connect count')
+    if not mode:
+        require(opens == 2 and clean, 'Non-pooled control failed')
+    if not clean:
+        return 'INHERITED'
+    if opens == 2:
+        return 'REOPENED'
+    # A reset after checkout 2 says nothing about the first handoff.
+    end = max((i for i, line in enumerate(lines) if FIRST_END.encode() in line), default=-1)
+    start = next((i for i, line in enumerate(lines) if SECOND_START.encode() in line), -1)
+    require(0 <= end < start, 'Missing or unordered session markers')
+    between = [rc for i, rc in resets if end < i < start]
+    print('manager resets between clients', between)
+    require(between and all(rc == b'0' for rc in between), 'Clean reuse without a verified reset')
+    return 'REUSED CLEAN'
+
+
 def measure(dll, driver, version, mode, route):
     print('Probe', version, 'pool', mode, route)
     with tempfile.TemporaryDirectory() as tmp:
@@ -164,17 +192,7 @@ def measure(dll, driver, version, mode, route):
                     f'worker exit {proc.returncode}')
             # Read after process exit so the manager has released pooled files.
             lines = (folder / TRACE).read_bytes().splitlines()
-            opens = lines.count(b'-- pool connection opened')
-            resets = [line.split(b'=')[-1] for line in lines if line.startswith(b'-- pool reset rc=')]
-            print('driver connects', opens, 'manager resets', resets,
-                  'driver disconnects', sum(x.startswith(b'-- sqlite3_close:') for x in lines))
-            require(opens in (1, 2), 'No reliable connect count')
-            clean = 'second clean 1' in proc.stdout.splitlines()
-            if not mode:
-                require(opens == 2 and clean, 'Non-pooled control failed')
-            if not clean:
-                return 'INHERITED'
-            return 'REUSED CLEAN' if opens == 1 else 'REOPENED'
+            return classify(lines, 'second clean 1' in proc.stdout.splitlines(), mode)
 
 
 def run(args):
@@ -187,7 +205,7 @@ def run(args):
             driver = ALIAS + args.alias
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + driver) as key:
             dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
-            require(winreg.QueryValueEx(key, 'DriverODBCVer')[0] == '03.50', 'Wrong ODBC version')
+            require(winreg.QueryValueEx(key, 'DriverODBCVer')[0] == DRIVER_VERSION, 'Wrong ODBC version')
             try:
                 cp = winreg.QueryValueEx(key, 'CPTimeout')[0]
             except FileNotFoundError:
@@ -216,7 +234,9 @@ def run(args):
         return 1
     if 'INHERITED' in results:
         return 3
-    return 0 if 'REUSED CLEAN' in results else 2
+    if 'REUSED CLEAN' not in results:
+        return 2
+    return 0 if results.count('REUSED CLEAN') == 8 else 4
 
 
 def main():
@@ -238,7 +258,7 @@ def main():
                 traceback.print_exc(file=stream)
                 code = 1
         result = ('PASS manager reuse', 'FAIL manager probe', 'NO REUSE',
-                  'INHERITED SESSION STATE')[code]
+                  'INHERITED SESSION STATE', 'PARTIAL REUSE')[code]
         print(result, file=stream)
         print(result)
         return code

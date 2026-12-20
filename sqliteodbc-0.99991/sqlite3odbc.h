@@ -95,7 +95,7 @@ struct stmt;
 
 typedef struct {
     int magic;			/**< Magic cookie */
-    int ov3;			/**< True for SQL_OV_ODBC3 */
+    int ov3;			/**< Zero for ODBC 2, otherwise the exact SQL_OV_ODBC3* value */
     int pool;			/**< True for SQL_CP_ONE_PER_DRIVER */
     SQLINTEGER cp_match;        /**< Driver Manager connection matching preference */
     const char *attr_state, *attr_message;
@@ -140,8 +140,8 @@ typedef struct dbc {
     int async_enable;           /**< Default for new statements */
     int async_rejected;         /**< Foreground HY010, 1 unread or 2 consumed */
     struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */
-    int *ov3;			/**< True for SQL_OV_ODBC3 */
-    int ov3val;			/**< True for SQL_OV_ODBC3 */
+    int *ov3;			/**< Environment version, zero for ODBC 2 */
+    int ov3val;			/**< Version when there is no environment */
     int autocommit;		/**< Auto commit state */
     int intrans;		/**< True when transaction started */
     struct stmt *stmt;		/**< STMT list of this DBC */
@@ -331,7 +331,7 @@ typedef struct stmt {
     int batch_sets, batch_index; /**< Frozen array size and current parameter set */
     int batch_pending_count;     /**< First command marker count plus one during transfer */
     SQLCHAR *query;		/**< Current query, raw string */
-    int *ov3;			/**< True for SQL_OV_ODBC3 */
+    int *ov3;			/**< Environment version, zero for ODBC 2 */
     int *oemcp;			/**< True for Win32 OEM CP translation */
     int *jdconv;		/**< True for julian day conversion */
     int *ilike;			/**< True for ILIKE fixup */

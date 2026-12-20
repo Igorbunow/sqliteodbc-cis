@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory=$true,ParameterSetName='Cleanup')][switch]$Cleanup
 )
 $ErrorActionPreference = 'Stop'
-$Name = 'CIS_Pool341_' + $Token
+$Name = 'CIS_Pool342_' + $Token
 $Logs = Join-Path $PSScriptRoot 'logs'
 $Log = Join-Path $Logs ('registration-' + $Token + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
 $RootKey = 'SOFTWARE\ODBC\ODBCINST.INI'
@@ -52,7 +52,7 @@ try {
         $DriverKey = $Machine.OpenSubKey("$RootKey\$Installed")
         try {
             $Dll = $DriverKey.GetValue('Driver')
-            if ($DriverKey.GetValue('DriverODBCVer') -ne '03.50') { throw 'Wrong driver version.' }
+            if ($DriverKey.GetValue('DriverODBCVer') -ne '03.80') { throw 'Wrong driver version.' }
         } finally { $DriverKey.Close() }
         $Base = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
         $Candidate = Split-Path $PSScriptRoot -Leaf
@@ -76,7 +76,7 @@ try {
                 $Owned = $true
                 $Key.SetValue('Driver', $Dll)
                 $Key.SetValue('Setup', $Dll)
-                $Key.SetValue('DriverODBCVer', '03.50')
+                $Key.SetValue('DriverODBCVer', '03.80')
                 $Key.SetValue('CPTimeout', '60')
                 $Key.SetValue('UsageCount', 1, [Microsoft.Win32.RegistryValueKind]::DWord)
             } finally { $Key.Close() }

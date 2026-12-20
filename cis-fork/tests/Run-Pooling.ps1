@@ -5,11 +5,12 @@ New-Item -ItemType Directory -Path $Logs -Force | Out-Null
 $Log = Join-Path $Logs ('pool-run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.log')
 $Probe = Join-Path $PSScriptRoot 'test_manager_pool.py'
 $Regression = Join-Path $PSScriptRoot 'test_legacy_handles.py'
+$Compatibility = Join-Path $PSScriptRoot 'test_odbc38_compat.py'
 $Helper = Join-Path $PSScriptRoot 'Pool-Registration.ps1'
 
 function Invoke-TemporaryPoolProbe {
     $Token = [guid]::NewGuid().ToString('N')
-    $Name = 'CIS_Pool341_' + $Token
+    $Name = 'CIS_Pool342_' + $Token
     $Stop = Join-Path $Logs ("stop-" + $Token)
     $Registry = [Microsoft.Win32.Registry]::LocalMachine
     $RootKey = 'SOFTWARE\ODBC\ODBCINST.INI'
@@ -53,6 +54,9 @@ try {
     py -3-64 -X utf8 $Regression | Where-Object { $_ -match '^(Log |PASS (pool |ATTRIBUTES|INVENTORY)|FAIL)' } |
         ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw 'ATTRIBUTES failed. See attributes log.' }
+    Write-Host 'Checking ODBC 3.8 and older application modes.'
+    py -3-64 -X utf8 $Compatibility
+    if ($LASTEXITCODE -ne 0) { throw 'ODBC 3.8 failed. See compat38 log.' }
     Write-Host 'Measuring the installed driver in isolated processes.'
     py -3-64 -X utf8 $Probe
     $Code = $LASTEXITCODE
@@ -61,6 +65,7 @@ try {
         0 { Write-Host 'PASS manager reuse' }
         2 { Write-Host 'NO REUSE even with CPTimeout 60' }
         3 { Write-Host 'INHERITED SESSION STATE' }
+        4 { Write-Host 'PARTIAL REUSE' }
         default { throw "Pool probe failed, code $Code" }
     }
     exit $Code

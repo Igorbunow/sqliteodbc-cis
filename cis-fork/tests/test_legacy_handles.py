@@ -9479,6 +9479,12 @@ def exercise(lib, driver, version, log, masks_only=False):
         if version == 3:
             if not driver:
                 reset_connection()
+                ok(set_env, env, 200, P(380), 0)
+                check_env(200, 380)
+                reset_connection()
+                ok(set_env, env, 200, P(3), 0)
+                check_env(200, 3)
+                log('PASS pool direct resets ODBC 3.0 and 3.8')
             floating_decimals(driver + "Database=:memory:;OEMCP=0;", False)
             floating_decimals(driver + "Database=:memory:;OEMCP=0;StepAPI=1;ExactBinaryDecimal=1;", True)
             if not driver:

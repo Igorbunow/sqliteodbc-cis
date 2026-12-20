@@ -4087,7 +4087,7 @@ def wide_info_checks(dll, dbc, database):
         require(rc in (0, 1), f'Info diagnostics {rc}')
         return buf.raw[:10].decode('utf-16-le')
 
-    for code, value in ((16, database), (13, database), (17, 'SQLite'), (47, ''), (77, '03.50')):
+    for code, value in ((16, database), (13, database), (17, 'SQLite'), (47, ''), (77, '03.80')):
         data = value.encode('utf-16-le')
         length = S(-1)
         require(info(dbc, code, None, 0, C.byref(length)) == 0 and length.value == len(data),
@@ -4804,7 +4804,7 @@ def guid_reads(api, dbc, step, dll=None):
         api.ok(info(dbc, 77, version, C.sizeof(version), C.byref(size)), 2, dbc,
                'SQL_DRIVER_ODBC_VER')
         print('SQL_DRIVER_ODBC_VER', 'DLL' if direct else 'DM', version.value, 'StepAPI', step)
-        require(version.value == '03.50', 'Expected driver version 03.50 before GUID fetch')
+        require(version.value == '03.80', 'Expected driver version 03.80 before GUID fetch')
 
     text = 'f0112233-4455-6677-8899-aAbBcCdDeEfF'
     expected = UUID(text).bytes_le
@@ -6057,7 +6057,7 @@ def checks(reg, key, api, dbc, name):
                      reg.KEY_READ | reg.KEY_WOW64_64KEY) as driver_key:
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
-    require(version == '03.50', 'Expected alpha.160 x64 registration with DriverODBCVer 03.50')
+    require(version == '03.80', 'Expected x64 registration with DriverODBCVer 03.80')
     direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
