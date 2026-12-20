@@ -156,9 +156,50 @@ method runs the [same recovery checks](#external-writer-exit), including
 the independent read after all ODBC processes have exited.
 
 Linux passed 32 cases with the Unicode driver and bundled SQLite 3.55.0
-directly and through unixODBC. The Windows run on the installed
-alpha.356 is pending. Seven routes with both commit methods, two journal
-modes, two cache settings and cancellation or timeout give 112 cases.
+directly and through unixODBC. Windows x64 build 22622 passed all 112
+cases on package `cis-734905e` with scripts at `8997d08` (run
+`20261220T172813.881803Z`). Both processes verified the installed
+DLL in every case. Each commit method passed 56 cases over seven routes,
+two journal modes, two cache settings and cancellation or timeout.
+
+All 56 cancellations returned HY008 and all 56 one-second timeouts
+returned HYT00 (1.003–1.027 s). After each exit, the pending peer
+completed once. Values before retry were 1110 after cancellation and
+1011 after timeout. All 112 final reads returned 1111. Independent
+checks confirmed the committed BLOB, index and database integrity, with
+no draft table. The Windows manager was 03.81.22621.0000 throughout.
+
+### Windows client regression
+
+The [client runner](tests/test_client_regression.py) combines the earlier
+Windows x64 suites in one invocation on the installed alpha.356. It checks
+the DLL hash against `packs/<package>/SHA256SUMS` and uses a fresh working
+directory per suite. It requires Windows ACP 1251, the Russian thread
+locale, ANSI file APIs and a simple ASCII test path. Run
+`py -3-64 -X utf8 test_client_regression.py --package cis-734905e`
+from the script directory. No existing DSN or Capture project is needed.
+
+| Check | Expected groups |
+|---|---:|
+| Diagnostic records, message lengths and clearing, including a temporary DSN | 33 |
+| SQLNativeSql and NOSCAN | 25 + 29 |
+| SQL_C_DEFAULT, binding, transfer sizes and parameter arrays | 67 |
+| Windows code page, metadata, long reads, writes and rollback | 62 |
+| Explicit Unicode functions and read-only search preview | 4 + 6 |
+| CIS values, catalog metadata and LIKE escapes in preview and standard modes | 21 + 12 + 4 + 4 |
+
+Stage the output of [the synthetic fixture generator](tests/make_orcad_cis_types_fixture.py)
+as `acceptance/<test directory>/types.db`. The runner checks the reference
+hash, copies the data and registers temporary User DSNs. The original
+individual tests retain their assertions. Each suite must exit successfully
+and report its expected group count. The runner keeps separate logs,
+continues after individual failures and reports any failure at the end.
+
+The Windows run is pending. A functional pass covers 267 groups across
+11 runs. The [known ANSI field-length deviations](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha10-final-acceptance)
+remain visible as a separate XFAIL count. A nonzero count precludes a
+clean conformance result. This tests the driver and manager with synthetic
+CIS data. It does not launch Capture.
 
 ## Remaining work
 

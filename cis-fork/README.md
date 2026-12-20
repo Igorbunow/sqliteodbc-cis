@@ -43,6 +43,9 @@ or timeout the other writer completed and a single retry produced the
 expected value. The handle, ODBC 3.8 and System.Data.Odbc suites also passed.
 All 56 Windows cases with an [external SQLite writer exiting mid-transaction](ODBC_API.md#external-writer-exit)
 preserved the committed data and index. These checks used local files.
+The [ODBC writer exit test](ODBC_API.md#odbc-writer-exit) also passed
+all 112 Windows cases after explicit commits and commits triggered by
+enabling autocommit.
 
 Alpha.350 reports [the running SQLite version](ODBC_API.md#runtime-version-and-managed-clients--alpha350)
 in `SQL_DBMS_VER` using the ODBC format, for example `03.55.0000`.
