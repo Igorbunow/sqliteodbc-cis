@@ -230,9 +230,34 @@ and the original fixture and DBC hashes were unchanged. The continuous
 driver log places a final rollback before B's first connection, even
 though it falls at the start of the saved B excerpt.
 
-No Driver Manager trace was recorded for this comparison. The 22003
-above belongs to the Python control. Capture's exact C bindings and
-SQLSTATE in A are unconfirmed. This test establishes that the DBC
-change was sufficient for this insertion with BigIntAsText off. It
-does not isolate the two DBC attributes individually or establish
-full-range Capture writes.
+The initial run had no Driver Manager trace. The 22003 in the Python
+control log belongs to its deliberate SQL_C_LONG check.
+
+### Capture CIS 25.1 bindings in two traced repeats
+
+Both repeats used the same alpha.354 DLL and comparison script with
+BigIntAsText off. For the unfiltered EdgeTypes query, SQLDescribeCol
+returned SQL_BIGINT (-5), precision 19, scale 0 for column 8 in both
+DBC configurations. The Driver Manager trace showed the following
+calls from Capture, separate from the Python control.
+
+| DBC | SQLBindCol target for Integer64 | First SQLExtendedFetch | Transaction |
+| --- | --- | --- | --- |
+| A | SQL_C_LONG, 4 bytes | SQL_ERROR, 22003, three attempts | Three rollbacks before INSERT |
+| B | SQL_C_CHAR, 256 bytes | SQL_SUCCESS, two attempts | Two commits |
+
+For both B inserts, Capture bound parameter 8 with SQL_C_CHAR as the
+C type and SQL_BIGINT as the SQL type. Each database contained one
+new TMP-1 with Integer64 stored as the integer 2147483648, one matching
+TMPPRTS link and all five unchanged original rows. Both integrity
+checks passed. The first script stopped on its console response after
+the commit, so its FAIL is retained. Direct database checks confirmed
+that write independently. The second script completed with PASS.
+
+The differing C bindings explain this occurrence of ORCIS-6245. The
+[SQLBindCol target](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindcol-function?view=sql-server-ver17)
+is selected by the application. Loss of whole digits during
+[numeric conversion](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/sql-to-c-numeric?view=sql-server-ver17)
+requires 22003. Keep the field-specific DBC mapping for this client.
+The comparison did not isolate the two DBC attributes individually,
+test the DSN option alone with A, or establish full-range Capture writes.
