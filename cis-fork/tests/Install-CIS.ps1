@@ -1,11 +1,12 @@
 # Install or upgrade the x64 CIS driver. A matching build is only verified.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestHash,
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Package = (Split-Path $PSScriptRoot -Leaf),
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Package,
     [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$Package) { $Package = Split-Path $PSScriptRoot -Leaf }
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Logs = Join-Path $PSScriptRoot 'logs'
 New-Item -Path $Logs -ItemType Directory -Force | Out-Null

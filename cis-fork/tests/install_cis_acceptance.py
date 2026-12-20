@@ -32,12 +32,21 @@ def registration(reg):
         return None
 
 
-def install(pin):
+def install(pin, folder):
     # The PowerShell runner validates the entire package before starting either
     # wizard. Its Python checks run in separate processes and release the DLL.
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    subprocess.run([str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                    str(ROOT / 'Test-DBC.ps1'), '-ManifestHash', pin, '-Install'], check=True)
+    # Parameter binding can fail before PowerShell starts its own transcript.
+    command = [str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+               str(ROOT / 'Test-DBC.ps1'), '-Candidate', ROOT.name, '-ManifestHash', pin, '-Install']
+    with (folder / 'powershell.log').open('xb') as log:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            for line in child.stdout:
+                log.write(line)
+                log.flush()
+                print(line.decode('oem', errors='replace').rstrip(), flush=True)
+        if child.returncode:
+            raise RuntimeError(f'PowerShell exited with {child.returncode}. See {log.name}')
 
 
 def verify_connection(name):
@@ -60,7 +69,7 @@ def run(reg, folder, pin, note):
     old = registration(reg)
     if old is None:
         note('No previous registration. Checking installation only.')
-        install(pin)
+        install(pin, folder)
     else:
         # Never load the old DLL into this process. A live ODBC handle could
         # prevent the uninstaller from removing it.
@@ -74,7 +83,7 @@ def run(reg, folder, pin, note):
                 for field in ('ReadOnly', 'BigIntAsText', 'ForceDSNDatabase', 'AdvisoryAccessMode'):
                     reg.SetValueEx(key, field, 0, reg.REG_SZ, '1')
             before = snapshot(reg, name)
-            install(pin)
+            install(pin, folder)
             current = registration(reg)
             require(current is not None, 'Missing driver after installation')
             digest = sha256(current.read_bytes()).hexdigest()

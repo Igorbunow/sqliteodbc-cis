@@ -1,10 +1,11 @@
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ManifestHash,
     [switch]$Install,
-    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Candidate = (Split-Path $PSScriptRoot -Leaf),
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Candidate,
     [switch]$PortableOnly
 )
 $ErrorActionPreference = 'Stop'
+if (!$Candidate) { $Candidate = Split-Path $PSScriptRoot -Leaf }
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Pack = Join-Path $Root "packs\$Candidate"
 $Logs = Join-Path $PSScriptRoot 'logs'
