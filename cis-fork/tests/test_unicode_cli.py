@@ -23,12 +23,13 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_native(work):
+def build_native(work, profile):
     packaging = ROOT / 'cis-fork' / 'packaging'
     unicode = ROOT / 'cis-fork' / 'unicode'
     source = work / 'sqlite3'
     subprocess.run([sys.executable, str(packaging / 'prepare-sqlite.py'),
-                    os.environ.get('SQLITE_SOURCE', 'bundled'), '--output', str(source)], check=True)
+                    os.environ.get('SQLITE_SOURCE', 'bundled'), '--profile', profile,
+                    '--output', str(source)], check=True)
     require('SQLITE_SHELL_INIT_PROC();' in (source / 'shell.c').read_text(encoding='utf-8'),
             'SQLite shell initialization hook not found')
     cli = work / 'sqlite3-native'
@@ -95,12 +96,14 @@ def main():
     args = ap.parse_args()
     if args.expected_dll_sha256 and (os.name != 'nt' or struct.calcsize('P') != 8 or args.build_native):
         ap.error('ODBC interoperability requires Windows x64 Python and --cli')
-    pin = ROOT/'cis-fork'/'packaging'/'sqlite-source.json'
-    version = args.expect_version or (json.loads(pin.read_text())['version'] if pin.is_file() else '3.55.0')
+    profile = os.environ.get('SQLITE_PROFILE', 'current') if args.build_native else 'current'
     with tempfile.TemporaryDirectory(prefix='cis_cli_', dir=os.getcwd()) as tmp:
         work = Path(tmp).resolve()
         (work/'empty.rc').touch()
-        cli = build_native(work) if args.build_native else args.cli.resolve(strict=True)
+        cli = build_native(work, profile) if args.build_native else args.cli.resolve(strict=True)
+        suffix = '' if profile == 'current' else '-' + profile
+        pin = ROOT/'cis-fork'/'packaging'/f'sqlite-source{suffix}.json'
+        version = args.expect_version or (json.loads(pin.read_text())['version'] if pin.is_file() else '3.55.0')
         actual = digest(cli)
         print(f'CLI: {cli}\nCLI SHA256: {actual}', flush=True)
         if args.expected_cli_sha256:

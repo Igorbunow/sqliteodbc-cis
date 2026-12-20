@@ -10,10 +10,7 @@ version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || {
     echo "Invalid CIS build version: $version" >&2; exit 1;
 }
-installer="sqliteodbc-cis-win64-$version.exe"
-out=${1:-"$root/dist/cis-win64-$version"}
-mkdir -p "$out"; out=$(realpath "$out")
-[[ -z $(ls -A "$out") ]] || { echo "Output must be empty: $out" >&2; exit 1; }
+profile=${SQLITE_PROFILE-current}
 [[ $(cat "$src/VERSION") == 0.99991 ]]
 grep -q 'KEY_FORCEOEMCP' "$src/sqlite3odbc.c" || { echo 'Apply the CIS patch first' >&2; exit 1; }
 prefix=${MINGW_PREFIX:-/usr/bin/x86_64-w64-mingw32-}
@@ -30,14 +27,25 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
-python3 "$here/prepare-sqlite.py" "$mode" --output "$work/sqlite3" 2>&1 | tee "$out/build.log"
+python3 "$here/prepare-sqlite.py" "$mode" --profile "$profile" --output "$work/sqlite3" 2>&1 | tee "$work/source.log"
+# Distinguish alternate SQLite builds without claiming an OS compatibility level.
+if [[ $profile != current ]]; then
+    sqlite_version=$(awk '$1 == "#define" && $2 == "SQLITE_VERSION" { gsub(/"/, "", $3); print $3 }' "$work/sqlite3/sqlite3.h")
+    [[ $sqlite_version =~ ^[0-9]+(\.[0-9]+){2,3}$ ]] || { echo "Invalid SQLite version" >&2; exit 1; }
+    version="$version-sqlite-$sqlite_version"
+fi
+installer="sqliteodbc-cis-win64-$version.exe"
+out=${1:-"$root/dist/cis-win64-$version"}
+mkdir -p "$out"; out=$(realpath "$out")
+[[ -z $(ls -A "$out") ]] || { echo "Output must be empty: $out" >&2; exit 1; }
+cp "$work/source.log" "$out/build.log"
 
 (
  cd "$work"
  cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" "$root/cis-fork/unicode/cis_cli_init.c" .
  echo "CIS package version: $version"
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h cis_cli_init.c "$here/sqlite-source.json"
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h cis_cli_init.c
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in

@@ -64,6 +64,30 @@ class SourcesTest(unittest.TestCase):
         self.run_mode("bundled", "--output", self.out, ok=False)
         self.assertFalse(self.out.exists())
 
+    def test_profile_keeps_default_and_compatibility_sources_separate(self):
+        self.run_mode("import")
+        pin = self.pin.with_name("sqlite-source-legacy-os.json")
+        pin.write_bytes(self.pin.read_bytes())
+        profile = ("--profile", "legacy-os")
+        self.run_mode("bundled", *profile, "--output", self.out, ok=False)
+        self.run_mode("import", *profile, "--archive", self.archive)
+        other = self.vendor.with_name("sqlite-legacy-os")
+        self.assert_sources(other)
+        self.run_mode("bundled", *profile, "--output", self.out)
+        self.assert_sources(self.out)
+        (other / "sqlite3.c").write_bytes(b"modified")
+        self.run_mode("bundled", *profile, "--output", self.out, ok=False)
+        self.run_mode("bundled", "--profile", "current", "--output", self.out)
+        self.assert_sources(self.vendor)
+        self.manifest["version"] = "3.54.0"
+        pin.write_text(json.dumps(self.manifest))
+        self.run_mode("download", *profile, "--output", self.out, ok=False)
+
+    def test_invalid_and_unknown_profile_never_fall_back(self):
+        for profile in ("", "../sqlite", "Upper", "unknown", "current/../current"):
+            self.run_mode("import", "--profile", profile, "--replace", ok=False)
+        self.assertFalse(self.vendor.exists())
+
     def test_modified_bundled_rejected(self):
         self.run_mode("import")
         (self.vendor / "shell.c").write_bytes(b"modified")

@@ -20147,8 +20147,23 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_DBMS_NAME:
         return info_text(d, dest, valMax, valLen, wide, "SQLite");
-    case SQL_DBMS_VER:
-        return info_text(d, dest, valMax, valLen, wide, SQLITE_VERSION);
+    case SQL_DBMS_VER: {
+        const char *runtime = sqlite3_libversion();
+        unsigned int major, minor, patch;
+        char version[32];
+
+        /* SQLGetInfo describes the loaded library, which can differ
+         * from the build headers. Preserve any extra release suffix. */
+        int n = 0;
+        if (sscanf(runtime, "%u.%u.%u%n", &major, &minor, &patch, &n) == 3 &&
+            n > 0 && major <= 99 && minor <= 99 && patch <= 9999 &&
+            strlen(runtime + n) < sizeof(version) - 10) {
+            snprintf(version, sizeof(version), "%02u.%02u.%04u%s",
+                     major, minor, patch, runtime + n);
+            runtime = version;
+        }
+        return info_text(d, dest, valMax, valLen, wide, runtime);
+    }
     case SQL_COLUMN_ALIAS:
     case SQL_NEED_LONG_DATA_LEN:
     case SQL_OUTER_JOINS:

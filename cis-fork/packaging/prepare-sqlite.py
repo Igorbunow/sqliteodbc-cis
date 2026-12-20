@@ -13,7 +13,6 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-VENDOR = ROOT / "third_party" / "sqlite"
 NAMES = ("sqlite3.c", "sqlite3.h", "sqlite3ext.h", "shell.c")
 
 
@@ -89,25 +88,36 @@ def write_sources(data, dest, replace=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("bundled", "download", "import"))
+    parser.add_argument("--profile", default="current", help="SQLite source profile (default: current)")
     parser.add_argument("--output", type=Path, help="Build staging directory")
     parser.add_argument("--archive", type=Path, help="Local ZIP (import only)")
     parser.add_argument("--replace", action="store_true", help="Replace existing vendor files (import only)")
     args = parser.parse_args()
     if args.mode == "import":
         if args.output is not None:
-            parser.error("import always writes to third_party/sqlite")
+            parser.error("import always writes to the selected profile's vendor directory")
     elif args.output is None or args.archive is not None or args.replace:
         parser.error("build staging requires --output; --archive and --replace are import-only")
-    pin = json.loads((HERE / "sqlite-source.json").read_text(encoding="utf-8"))
-    print(f"SQLite source mode: {args.mode}; version: {pin['version']}", flush=True)
+    if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", args.profile):
+        parser.error("Invalid SQLite profile")
+    suffix = "" if args.profile == "current" else "-" + args.profile
+    manifest = HERE / f"sqlite-source{suffix}.json"
+    vendor = ROOT / "third_party" / f"sqlite{suffix}"
+    if not manifest.is_file():
+        parser.error(f"Unknown SQLite profile: {args.profile}")
     try:
+        raw = manifest.read_bytes()
+        pin = json.loads(raw)
+        print(f"SQLite source mode: {args.mode}; version: {pin['version']}", flush=True)
+        print("SQLite profile:", args.profile)
+        print(hashlib.sha256(raw).hexdigest(), manifest)
         if args.mode == "bundled":
-            data = verify_sources({name: (VENDOR / name).read_bytes() for name in NAMES}, pin)
+            data = verify_sources({name: (vendor / name).read_bytes() for name in NAMES}, pin)
         elif args.archive is not None:
             data = read_archive(args.archive, pin)
         else:
             data = download_sources(pin)
-        write_sources(data, VENDOR if args.mode == "import" else args.output, args.replace)
+        write_sources(data, vendor if args.mode == "import" else args.output, args.replace)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"SQLite preparation failed: {exc}\n")
     print("PASS: verified SQLite source files")

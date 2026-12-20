@@ -117,6 +117,11 @@ This mode verifies the pinned archive SHA3-256, sqlite3.c SHA3-256 and all four 
 
 For maintainers: `python3 cis-fork/packaging/prepare-sqlite.py import` imports the pinned archive from cache (or downloads it explicitly if missing). `--archive /path/to/verified.zip` imports an existing local archive without network access. For an update, use a separate branch, review upstream release notes and checksums, update the manifest with all four hashes and official archive/source hashes, then test the download mode. Import with `--replace` only after review, update version references in documentation/tests as appropriate, and commit the manifest and four source files together. No auto-update or fallback occurs. See [SQLite release notes](https://www.sqlite.org/releaselog/3_55_0.html) and [official downloads](https://www.sqlite.org/download.html). SQLite 3.54.0 and later no longer support Windows versions before Vista.
 
+The default `SQLITE_PROFILE=current` follows the latest reviewed pin.
+The optional `windows-xp` source profile pins SQLite 3.53.4 in a separate
+directory. It does not provide an XP-compatible Windows installer.
+See [source profiles, build commands and OS limits](cis-fork/README.md#sqlite-source-profiles).
+
 ## GitHub Actions builds
 
 The `Windows x64 build` workflow runs the existing cross-build in a Debian 13

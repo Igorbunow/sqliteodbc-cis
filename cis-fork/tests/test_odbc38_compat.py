@@ -114,7 +114,36 @@ def probe(lib, prefix, version, workdir, dll=None):
                 if sys.exc_info()[0] is None:
                     raise AssertionError(f'release {kind}')
 
+    def check_dbms_version(db):
+        with handle(STMT, db) as stmt:
+            check(execute(stmt, wide('SELECT sqlite_version()'), -3), STMT, stmt, 'runtime version')
+            check(fetch(stmt), STMT, stmt, 'fetch runtime version')
+            buf = C.create_string_buffer(64)
+            check(data(stmt, 1, 1, buf, len(buf), C.byref(L())), STMT, stmt, 'read runtime version')
+            runtime = buf.value.decode('ascii')
+        major, minor, patch, *suffix = runtime.split('.')
+        expected = '.'.join([major.zfill(2), minor.zfill(2), patch.zfill(4), *suffix])
+        for name, encoding, unit in [('SQLGetInfoW', 'utf-16le', 2), ('SQLGetInfo', 'ascii', 1)]:
+            if not hasattr(lib, name):
+                continue
+            call = fn(name, P, U, P, S, P)
+            raw = expected.encode(encoding)
+            buf, n = C.create_string_buffer(128), S(-1)
+            check(call(db, 18, buf, len(buf), C.byref(n)), DBC, db, name)
+            require(n.value == len(raw) and buf.raw[:n.value] == raw, name + ' SQL_DBMS_VER')
+            if not prefix:
+                n.value = -1
+                require(call(db, 18, None, 0, C.byref(n)) == SUCCESS and
+                        n.value == len(raw), name + ' length')
+                n.value = -1
+                small = C.create_string_buffer(b'!' * (4 * unit + 1))
+                require(call(db, 18, small, 4 * unit, C.byref(n)) == INFO and
+                        state(DBC, db) == '01004' and n.value == len(raw) and
+                        small.raw == raw[:3 * unit] + bytes(unit) + b'!\0', name + ' truncation')
+            print('PASS SQL_DBMS_VER', name, runtime, expected)
+
     def report(db):
+        check_dbms_version(db)
         for key, label in ((171, 'SQL_DM_VER'), (10, 'SQL_ODBC_VER'), (77, 'SQL_DRIVER_ODBC_VER'),
                            (10021, 'SQL_ASYNC_MODE'), (10022, 'SQL_MAX_ASYNC_CONCURRENT_STATEMENTS'),
                            (10023, 'SQL_ASYNC_DBC_FUNCTIONS'), (10025, 'SQL_ASYNC_NOTIFICATION')):

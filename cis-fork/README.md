@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.349 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.350 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
 
@@ -35,7 +35,12 @@ remains independent. Alpha.349 [delivers the completed string on
 collection](ODBC_API.md#asynchronous-connection-output--alpha349).
 Windows x64 passed polling and event completion, including connection
 retry after timeout and cancellation. A separate [isolation probe](ODBC_API.md#asynchronous-isolation-on-alpha349)
-tests two concurrent clients on the same installed DLL.
+passed all 17 cases with two concurrent clients on the same installed DLL.
+
+Alpha.350 reports [the running SQLite version](ODBC_API.md#runtime-version-and-managed-clients--alpha350)
+in `SQL_DBMS_VER` using the ODBC format, for example `03.55.0000`.
+The default engine remains SQLite 3.55.0. Maintainers can also select
+a [pinned source profile](#sqlite-source-profiles) at build time.
 
 Alpha.343 adds [SQLCancelHandle](ODBC_API.md#sqlcancelhandle--alpha343)
 for statements and SQLite lock waits during connection setup or commit.
@@ -164,6 +169,50 @@ SQLITE_SOURCE=download ./build-win64.sh dist/rc2-download-test
 This mode verifies the pinned archive SHA3-256, sqlite3.c SHA3-256 and all four file SHA256 hashes. It uses `SQLITE_CACHE_DIR` or `${XDG_CACHE_HOME:-$HOME/.cache}/sqliteodbc`, and caches only a fully verified download. A corrupt cache is rejected; remove only the named corrupt archive and retry. It does not modify tracked sources. Both modes use the same version pin and compilation flags.
 
 For maintainers: `python3 cis-fork/packaging/prepare-sqlite.py import` imports the pinned archive from cache (or downloads it explicitly if missing). `--archive /path/to/verified.zip` imports an existing local archive without network access. For an update, use a separate branch, review upstream release notes and checksums, update the manifest with all four hashes and official archive/source hashes, then test the download mode. Import with `--replace` only after review, update version references in documentation/tests as appropriate, and commit the manifest and four source files together. No auto-update or fallback occurs. See [SQLite release notes](https://www.sqlite.org/releaselog/3_55_0.html) and [official downloads](https://www.sqlite.org/download.html). SQLite 3.54.0 and later no longer support Windows versions before Vista.
+
+### SQLite source profiles
+
+`SQLITE_PROFILE` selects the engine at build time. `SQLITE_SOURCE`
+selects how to obtain it. Both the ODBC DLL and the CLI use the same
+verified files. A DSN cannot replace the engine linked into a DLL.
+
+| Profile | SQLite | Manifest in cis-fork/packaging | Offline directory |
+|---|---|---|---|
+| `current` (default) | 3.55.0 | `sqlite-source.json` | `third_party/sqlite` |
+| `windows-xp` | 3.53.4 | `sqlite-source-windows-xp.json` | `third_party/sqlite-windows-xp` |
+
+Keep `current` on the latest reviewed and tested release. The optional
+profile pins [3.53.4](https://sqlite.org/releaselog/3_53_4.html), the last
+release before [SQLite raised its minimum to Vista](https://www.sqlite.org/releaselog/3_54_0.html).
+Only the default sources ship in this tree. To prepare a local copy
+of the second profile from an official archive, build offline and test
+the native CLI, run these commands from the repository root in order.
+
+```bash
+python3 cis-fork/packaging/prepare-sqlite.py import --profile windows-xp --archive /path/to/sqlite-amalgamation-3530400.zip
+SQLITE_PROFILE=windows-xp SQLITE_SOURCE=bundled bash cis-fork/packaging/build-win64.sh
+SQLITE_PROFILE=windows-xp SQLITE_SOURCE=bundled python3 cis-fork/tests/test_unicode_cli.py --build-native
+```
+
+The alternate package version ends in `-sqlite-3.53.4`. The normal
+package keeps its existing name. Check the profile, version and manifest
+hash in `build.log`. Unknown names, missing offline sources and mismatches
+stop the build. To add a future OS limit, add a reviewed
+`sqlite-source-<name>.json` with the same schema. Use lowercase letters,
+digits and single hyphens, starting with a letter. The matching offline
+directory is `third_party/sqlite-<name>`. Test both profiles independently
+and keep the default pin and vendor files separate.
+
+**OS compatibility remains a separate port.** A trial Win64 build
+with 3.53.4 produced the DLL, CLI and installer. Do not install it on XP.
+The DLL still imports [Vista thread-pool functions](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback)
+for completion notifications. A legacy target needs a compatible worker
+or polling with matching capability reporting. The CLI imports
+[GetSystemTimePreciseAsFileTime](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime).
+Compiling the 3.53.4 shell object with `_WIN32_WINNT=0x0502` selected
+the VFS clock instead. A release for an older OS still requires a target
+architecture, toolchain and runtime checks, a PE import review, and
+installer, CLI and ODBC tests on that OS. The current build is x64 only.
 
 ## GitHub Actions builds
 

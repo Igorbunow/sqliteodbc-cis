@@ -18,6 +18,7 @@ for recovery after a canceled commit.
 | Row operations | Position, refresh, update, delete and four bulk operations on each scrollable cursor | Independent reads check database changes. Writes require an eligible target and usable keys. |
 | Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route. Direct callback and Windows event completion via SQLCompleteAsync in ODBC 3.8. | One pending operation per connection. |
 | Async connections | DSN and connection string opens, direct browse completion, cancellation, retry, rollback, explicit and implicit commits. Windows 3.8 polling and event completion both returned the full string. | Opt-in on Windows. Dialogs and ordinary disconnect remain synchronous. |
+| Concurrent cancellation | [17 isolation cases](#asynchronous-isolation-on-alpha349) passed with two pending operations on separate connections. | Windows build 22622, manager 03.81.22621.0000. |
 | Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
@@ -49,7 +50,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [asynchronous isolation](#asynchronous-isolation-on-alpha349) through both ANSI and Unicode Windows entry points.
+1. Verify [runtime version reporting and System.Data.Odbc](#runtime-version-and-managed-clients--alpha350) on Windows x64.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2719,5 +2720,36 @@ on a single installation does not test a second manager version.
 
 The three direct cases passed locally under ASan and UBSan with
 `CIS_ASYNC_DBC=1`. Both statement controls also passed on unixODBC
-03.52.0002.0003 with the standard Unicode driver. Windows isolation
-acceptance is pending.
+03.52.0002.0003 with the standard Unicode driver.
+
+On 2026-12-20 all 17 cases passed on Windows x64 with the installed
+5d0a26e DLL and the c476604 probe. Only the canceled call returned
+HY008. In five login cases the counters remained 10 and 11. Seven
+update cases ended at 110 and 111 after retry. All five commit cases
+ended at 110 and 11. The direct client rolled back explicitly. Four
+manager cases observed HY117 and rolled back on disconnect.
+
+## Runtime version and managed clients — alpha.350
+
+`SQL_DBMS_VER` now formats the [loaded SQLite library version](https://www.sqlite.org/c3ref/libversion.html)
+as [required by SQLGetInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).
+For example, SQLite 3.55.0 gives `03.55.0000`. Applications that compare
+the old unpadded string literally should parse the fields or query
+`SELECT sqlite_version()` for SQLite's own notation. The compatibility
+value of `SQL_DRIVER_VER` stays `0.99991`. The Windows ODBC interface
+version `SQL_DRIVER_ODBC_VER` stays `03.80`.
+
+The [3.8 probe](tests/test_odbc38_compat.py) compares SQLGetInfo with
+the connected engine. Direct calls cover the byte length, termination
+and 01004 truncation. [Run-Attributes.ps1](tests/Run-Attributes.ps1)
+then calls [test_managed_odbc.py](tests/test_managed_odbc.py), which
+runs [System.Data.Odbc](tests/Test-ManagedOdbc.ps1) in a fresh process
+for each StepAPI setting. The test queries metadata, reuses a prepared
+insert, commits and rolls back, reads multiple results and a DataTable,
+then verifies ReadOnly. Python checks stored values and integrity after
+each process exits. No existing DSN or database is required.
+
+With the same 3.46.1 headers, the previous Linux driver reported
+3.46.1 for a 3.55.0 runtime. The new test passed locally on PowerShell
+7.4.19 and unixODBC with SQLite 3.46.1, 3.53.4 and 3.55.0. Windows
+PowerShell acceptance is pending.
