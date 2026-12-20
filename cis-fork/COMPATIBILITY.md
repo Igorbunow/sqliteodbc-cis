@@ -1673,10 +1673,24 @@ The SQLite schema, stored values, NULLs and server-side comparisons
 remain unchanged. This option does not affect INTEGER columns promoted
 by **Always report BIGINT**, implicit rowids or expression type guesses.
 
-Reconnect and refresh cached column mappings. For Capture, use a copy
-of the DBC with the matching field set to type 12 and width 20 when
-NoWCHAR is on. If the client still binds SQL_C_LONG, inspect the binding
-in the trace. Values outside the signed 32-bit range still return 22003.
+For Capture CIS 25.1 with NoWCHAR enabled, try the field-specific mapping
+first. The [alpha.354 comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
+used a writable test DSN with both **Always report BIGINT** and
+**BIGINT as text** off.
+
+1. Close Capture. Copy the DBC and keep the original for rollback.
+2. Locate the DbFieldDef for the affected table and DBFieldName.
+   For EdgeTypes.Integer64, change DBFieldType from -5 to 12
+   (SQL_VARCHAR) and DBFieldPrecision from 19 to 20. DBFieldLength
+   was already 20. Leave the other fields and the SQLite schema alone.
+3. Open the copy in a fresh Capture session. Verify the selected DSN
+   and test a part on a disposable database. Check the stored value
+   and its SQLite type. Recheck the mapping if the DBC is regenerated.
+
+Reserve **BIGINT as text** for applications that need the driver to
+advertise text across all declared BIGINT columns. It does not grant
+write access. If a client explicitly binds SQL_C_LONG, values outside
+the signed 32-bit range still return 22003.
 
 ### Alpha.161 GUID conversion escape
 

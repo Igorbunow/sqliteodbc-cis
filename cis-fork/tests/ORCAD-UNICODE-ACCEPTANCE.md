@@ -208,5 +208,31 @@ for an explicit SQL_C_LONG. Leave the driver and DSN unchanged.
    for the actual SQLDescribeCol, SQLBindCol and fetch diagnostics.
    The driver trace alone cannot establish the requested C type.
 
-The comparison is pending on Capture. Keep the compatibility option
-off by default and use it only on a dedicated DSN where needed.
+On 2026-12-20 Capture CIS 25.1 completed this comparison on Windows x64
+with driver 33ff17d and test 35b16a6. The installed DLL matched the
+manifest. SQLColumns reported SQL_BIGINT with precision 19. The ODBC
+control read all five rows using SQL_C_CHAR, SQL_C_DEFAULT and
+SQL_C_SBIGINT. Explicit SQL_C_LONG returned 22003 as expected.
+
+Both runs used the same writable database and User DSN. BigInt,
+BigIntAsText and UnicodeSearch were off. Only DBFieldType and
+DBFieldPrecision differed between the two DBC files for Integer64.
+DBFieldLength stayed at 20.
+
+| DBC | Type and precision | Result |
+| --- | --- | --- |
+| A | SQL_BIGINT (-5), 19 | ORCIS-6245, rollback, five original parts and no temporary link |
+| B | SQL_VARCHAR (12), 20 | Both INSERTs committed, TMP-1 and its TMPPRTS link persisted |
+
+SQLite confirmed 33k, TEST-6245 and Integer64 = 2147483648 with storage
+class integer. All five original rows matched, integrity_check passed
+and the original fixture and DBC hashes were unchanged. The continuous
+driver log places a final rollback before B's first connection, even
+though it falls at the start of the saved B excerpt.
+
+No Driver Manager trace was recorded for this comparison. The 22003
+above belongs to the Python control. Capture's exact C bindings and
+SQLSTATE in A are unconfirmed. This test establishes that the DBC
+change was sufficient for this insertion with BigIntAsText off. It
+does not isolate the two DBC attributes individually or establish
+full-range Capture writes.

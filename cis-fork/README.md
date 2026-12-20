@@ -88,13 +88,13 @@ Clear it to restore the earlier behavior. Alternatively, use a fresh
 DSN name with a matching DBC. See [connection policies](COMPATIBILITY.md#windows-dsn-connection-policies)
 and [acceptance evidence](tests/ORCAD-UNICODE-ACCEPTANCE.md).
 
-If a client reads BIGINT into a 32-bit buffer, its fetch can fail with
-22003 before a write. In alpha.354, enable **Compatibility → BIGINT as text**
-on a dedicated DSN and refresh any cached column types in a copy of the
-DBC. With **Report ANSI SQL types** enabled, use VARCHAR(20) for those
-fields. Leave **Always report BIGINT** off for ordinary INTEGER columns.
-The new option defaults to off and presets leave it unchanged. It has
-no effect on write permissions. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation).
+For ORCIS-6245 with an out-of-range BIGINT, first check the affected
+field in a copy of the DBC. Capture CIS 25.1 created a part on alpha.354
+with **BIGINT as text** off when just the DBC field used VARCHAR(20).
+Keep ordinary INTEGER columns unchanged. Reserve the DSN-wide option
+for clients that still need it. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
+for the exact mapping and [the comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
+for the tested scope.
 
 ## Why this fork exists
 
