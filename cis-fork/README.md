@@ -4,14 +4,20 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.358 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.359 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
+
+Alpha.359 adds [Decimal SQL types](COMPATIBILITY.md#declared-decimal-types)
+on the Compatibility tab. Enable `DecimalTypes=1` for applications expecting
+declared DECIMAL and NUMERIC precision and scale. Leave it off for existing
+clients that read NUMERIC with a default double buffer, including Capture CIS.
 
 Alpha.358 refreshes [prepared metadata after external schema changes](ODBC_API.md#prepared-metadata-after-external-schema-changes-on-alpha358).
 Reprepare a statement to obtain current parameter and result types before
 execution. An open transaction retains its snapshot. The schema read can
-wait for a lock during SQLPrepare.
+wait for a lock during SQLPrepare. The 84 scenarios with 1,092 executions
+passed on Windows x64 and Linux.
 
 Alpha.357 fixes [catalog metadata with LongNames](ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
 Primary keys, foreign keys, indexes and columns in an explicitly selected

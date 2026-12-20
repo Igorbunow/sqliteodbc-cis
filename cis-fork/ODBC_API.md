@@ -544,8 +544,44 @@ Direct W and manager A/W cover ODBC 2.x, 3.0 and 3.8, NoWCHAR and StepAPI
 off and on, single rows and both array layouts for ODBC 3.x. Separate
 cases cover WAL snapshots in main and an attachment, rollback, an exclusive
 lock held by a second process, retry, DML, RETURNING, a prepared batch and
-an added column. Linux passed all three routes. Windows acceptance is pending.
-Expect `PASS DEFAULT REUSE 84 scenarios 1092 executions`.
+an added column. Linux and Windows x64 build 22622 passed all 84 scenarios,
+1,092 executions, six WAL snapshots and three exclusive lock retries on
+fe6c959. The results matched line for line after the platform and DLL
+headers. The Windows session log from 20261220T195316.489608Z has SHA-256
+`df9c055f7350bfae068d0ad14cf2859683a0978c80bf10a1acc09059de6e20c2`.
+The upgrade preserved 16 temporary DSN settings and all three optional
+components. Both converter builds, the BIGINT checks and CIS replay passed.
+All 13 closed schema test files passed a separate integrity check.
+
+## Declared decimal metadata on alpha.359
+
+The opt-in [DecimalTypes setting](COMPATIBILITY.md#declared-decimal-types)
+uses the same bounded declaration parser for results and inferred parameters.
+SQLDescribeCol, SQLColAttribute, the IRD, SQLColumns and SQLSpecialColumns
+report the declared precision and scale for DECIMAL and NUMERIC. Exact
+decimal types are signed, with radix 10 and a
+[display size](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/display-size)
+of precision plus two. SQL_C_DEFAULT transfers narrow text. The catalog
+buffer length excludes the final terminator. Explicit C bindings retain
+their requested representation. SQLGetTypeInfo advertises precision and
+scale for types 2 and 3 in this mode, with one creation entry for NUMERIC.
+The default catalog retains the original NUMERIC alias for SQL_DOUBLE.
+
+Run `python3 -B tests/test_decimal_types.py --library /path/to/driver.so`
+from cis-fork on Linux. Windows acceptance uses the candidate's
+`install_cis_acceptance.py MANIFEST_SHA256 --decimal-types` after closing
+ODBC clients. Each run creates a new `logs/<UTC>/session.log` and private
+database. Windows opens the same disposable User DSN twice. Enable Decimal
+SQL types on Compatibility and save. Reopen, check the saved value, apply
+the OrCAD CIS preset, confirm that the option is off and save. The script
+checks explicit overrides, replay and DSN cleanup.
+
+Linux passed the 108 combinations of direct W and manager A/W, ODBC
+2.x, 3.0 and 3.8, NoWCHAR, StepAPI and absent, off or on settings.
+Checks include precision and scale changes across DDL and rollback,
+exact integer text beyond 2^53, repeated bindings, explicit doubles,
+NULLs, out-of-range declarations, catalogs and descriptor fields.
+Windows acceptance is pending. Expect `PASS DECIMAL TYPES 108`.
 
 ## Remaining work
 

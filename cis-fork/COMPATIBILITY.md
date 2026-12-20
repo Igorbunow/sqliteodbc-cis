@@ -1650,6 +1650,37 @@ and `ignored_connection_ro` in the driver trace alongside `stored_ro`,
 `explicit_ro`, `option_ro` and `actual_ro`. Ignoring a connection option
 does not guarantee writable access.
 
+### Declared decimal types
+
+**Decimal SQL types** on the Compatibility tab is off by default. Enable
+it per DSN or specify `DecimalTypes=1` for a connection. An explicit 0
+or 1 overrides the DSN. SQLConnect reads the saved setting. A silent
+SQLDriverConnect omits an inherited value from its output so replay
+honors later changes. The connection prompt only changes that connection.
+Selecting OrCAD CIS clears the checkbox in the dialog. Other presets
+preserve it. Save with OK and reconnect to apply changes.
+
+| SQLite declaration | Default report | With DecimalTypes=1 | Default C buffer with DecimalTypes=1 |
+| --- | --- | --- | --- |
+| DECIMAL(p,s) | VARCHAR or WVARCHAR | SQL_DECIMAL | SQL_C_CHAR |
+| NUMERIC(p,s) | SQL_DOUBLE | SQL_NUMERIC | SQL_C_CHAR |
+
+Precision p ranges from 1 to 38. Scale s ranges from 0 to p and defaults
+to zero when omitted. Bare declarations and unsupported widths retain
+their previous mapping. For example, Capture's sample NUMERIC(12,3)
+normally uses a double buffer with SQL_C_DEFAULT. In the new mode that
+buffer must hold text. Bind SQL_C_DOUBLE explicitly for a double or
+SQL_C_NUMERIC with suitable descriptor precision and scale for a structure.
+
+The mode affects result metadata, catalogs and default output buffers.
+ParameterMetadata still controls inference. ExactBinaryDecimal still
+controls fractional conversion. SQLite [numeric affinity](https://www.sqlite.org/datatype3.html#type_affinity)
+can store integers or approximate floating-point values, and does not
+enforce the declared precision. The driver neither rounds stored values
+to the declared scale nor pads trailing zeroes on default text reads.
+Check returned lengths and truncation diagnostics. A 38-digit declaration
+does not restore digits already lost to floating-point storage.
+
 ### BIGINT presentation
 
 **BIGINT as text** (`BigIntAsText=1`, alpha.354) is an independent

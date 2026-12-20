@@ -146,6 +146,7 @@ typedef struct dbc {
     int legacy_params; /**< Disable automatic parameter type inference */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
+    int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, cursor_readonly; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */
