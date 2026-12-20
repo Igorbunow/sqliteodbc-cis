@@ -29,6 +29,7 @@ SUITES = (
     ('cis-catalog', 'cis_types', 12, 'preview', ('--catalog-only',)),
     ('cis-like', 'cis_types', 4, 'preview', ('--escape-only',)),
     ('standard-like', 'cis_types', 4, 'standard', ('--escape-only', '--standard-mode')),
+    ('catalog-mode', 'catalog_mode', 93, None, ()),
 )
 
 

@@ -187,6 +187,8 @@ from the script directory. No existing DSN or Capture project is needed.
 | Windows code page, metadata, long reads, writes and rollback | 62 |
 | Explicit Unicode functions and read-only search preview | 4 + 6 |
 | CIS values, catalog metadata and LIKE escapes in preview and standard modes | 21 + 12 + 4 + 4 |
+| Catalog modes and saved connection strings | 93 |
+| Full run with the new suite | 360 |
 
 Stage the output of [the synthetic fixture generator](tests/make_orcad_cis_types_fixture.py)
 as `acceptance/<test directory>/types.db`. The runner checks the reference
@@ -207,12 +209,36 @@ specified for inapplicable [SQLColumns fields 9 and 10](https://learn.microsoft.
 and implemented in [alpha.103](COMPATIBILITY.md#alpha103-column-catalog).
 The revised check compares all six metadata fields for each of the 11
 EdgeTypes columns. It passed replay of both Windows results and direct
-Linux ODBC 2 and 3 checks. The Windows rerun is pending.
+Linux ODBC 2 and 3 checks. Windows rerun `20261220T180453.616825Z`
+at `2346336` passed all 12 groups on the same package. All metadata
+rows matched the original run. Combining this result with the other
+ten suites gives 267 functional passes across two runs. The six ANSI
+deviations still apply.
 
-To repeat only the affected suite, run
-`py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite cis-catalog`.
-Expect `SUITE PASS cis-catalog 12 groups`. A single suite never reports a
-full regression pass. Its logs go into a new run directory.
+### Catalog mode and saved connections
+
+Run `py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite catalog-mode`
+to check only the new [catalog suite](tests/test_windows_catalog_mode.py).
+Expect `SUITE PASS catalog-mode 93 groups`. The Windows run is pending.
+Each invocation writes new logs. A single suite never reports a full
+regression pass.
+
+The 53 original groups cover SQLConnect, SQLDriverConnect, missing and
+explicit modes, overrides, invalid values, DSN-less connections and file
+integrity. Eight more cover an empty stored value. Each successful open
+checks SQLGetInfo, SQLTables and SQLColumns. ODBC 3 also checks the
+current catalog. An in-memory attachment has a Parts table with a
+different column name. Main mode resolves the explicit alias and returns
+no rows for that alias after DETACH. Standard and Auto in Python ignore
+the catalog argument. This does not exercise Excel process detection.
+
+Another 32 groups replay the completed string across ANSI and Unicode
+calls in both ODBC versions, switching Standard and Main in both
+directions. The saved string retains its explicit mode. With
+`ForceDSNDatabase=0` it also retains the original database (marker 42).
+With `ForceDSNDatabase=1` it opens the replacement (84). A fresh DSN
+connection always uses the new mode and marker 84. The suite verifies
+the saved settings, both file hashes, row contents and integrity.
 
 ## Remaining work
 

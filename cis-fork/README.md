@@ -46,6 +46,9 @@ preserved the committed data and index. These checks used local files.
 The [ODBC writer exit test](ODBC_API.md#odbc-writer-exit) also passed
 all 112 Windows cases after explicit commits and commits triggered by
 enabling autocommit.
+The [Windows client checks](ODBC_API.md#windows-client-regression)
+passed 267 functional groups across the original run and a focused
+catalog rerun. Six known ANSI diagnostic length deviations remain.
 
 Alpha.350 reports [the running SQLite version](ODBC_API.md#runtime-version-and-managed-clients--alpha350)
 in `SQL_DBMS_VER` using the ODBC format, for example `03.55.0000`.

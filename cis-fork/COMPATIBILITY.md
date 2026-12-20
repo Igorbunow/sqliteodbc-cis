@@ -95,10 +95,11 @@ In the new **Compatibility** section of the DSN configuration:
 | Main catalog | Main | Always enable the already-existing main-catalog behavior |
 | Auto (legacy Excel/MS Query) | Auto | Keep the upstream executable-prefix detection |
 
-The legacy switch affects SQLTables/SQLColumns and other catalog result sets,
-SQLGetInfo catalog/file-usage flags and the current catalog attribute. It does
-not add real support for arbitrary attached-database catalogs, change data,
-modify schema, or change SQL predicates. No SQLite database migration is needed.
+The switch affects SQLTables/SQLColumns and other catalog result sets,
+SQLGetInfo catalog/file-usage flags and the current catalog attribute.
+Main mode supports [explicit attached catalog names](#alpha193--explicit-table-column-and-privilege-catalogs)
+in metadata requests. Standard mode ignores the catalog argument. The mode
+leaves SQLite data, schema and SQL predicates unchanged.
 
 For existing DSNs with a missing mode, Auto preserves upstream behavior; open
 the dialog and save Standard if no such compatibility is wanted. Newly created
@@ -120,20 +121,13 @@ a returned connection string may retain an explicit CatalogMode; remove that
 attribute to follow later DSN changes. Do not add an unconditional override in
 client process detection. Non-Windows catalog handling is unchanged.
 
-## Acceptance for alpha.9
+## Catalog mode acceptance
 
-Use the exact new DLL SHA256 from SHA256SUMS. The focused Windows test uses
-temporary unique User DSNs and a disposable SQLite database, not production
-settings or data. It exercises ODBC 2/3, SQLConnect/SQLDriverConnect A/W,
-missing and explicit modes, connection-string overrides, invalid values,
-DSN-less connections, and a byte-for-byte SQLite file check. Run from an
-ASCII path, with this script next to test_windows_odbc.py:
-
-    py -3-64 -X utf8 test_windows_catalog_mode.py --expected-dll-sha256 NEW_SHA256 > acceptance-catalog-mode.log 2>&1
-
-Expected: 53 PASS, 0 FAIL. The test exercises Auto in a Python process (legacy
-detection disabled in that process); it does not claim to exercise the Excel
-or MS Query executable itself.
+The [Windows client runner](ODBC_API.md#catalog-mode-and-saved-connections)
+logs the 53 original alpha.9 groups, eight empty-mode cases and 32 replays
+on two disposable files. The DSN and completed connection string can select
+different modes after a DSN edit. The **Use DSN database only** option
+controls the file selection independently of the catalog mode.
 
 Manual GUI checks:
 1. Create a unique new test DSN, select a disposable database, and confirm
