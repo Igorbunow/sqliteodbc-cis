@@ -316,10 +316,19 @@ typedef struct {
     char state[6], message[1024];
 } FETCHDIAG;
 
+#if defined(_WIN32) || defined(_WIN64)
+/* SQL_ASYNC_NOTIFICATION_CALLBACK from the ODBC 3.8 driver SPI. */
+typedef SQLRETURN (SQL_API *CIS_STMT_NOTIFY)(SQLPOINTER, BOOL);
+#endif
+
 typedef struct stmt {
     int magic;                  /**< Handle type tag */
     CISDESC automatic[4], *active[4];
-    int async_enable;           /**< Execute using statement polling */
+    int async_enable;           /**< Execute on a worker when enabled */
+#if defined(_WIN32) || defined(_WIN64)
+    CIS_STMT_NOTIFY notify;     /**< Driver Manager callback, NULL for polling */
+    SQLPOINTER notify_context;  /**< Opaque, owned by the Driver Manager */
+#endif
     int async_rejected;         /**< Foreground HY010, 1 unread or 2 consumed */
     volatile long operation;    /**< Atomic synchronous operation state */
     int cancel_seen;            /**< Worker observed a cancellation request */

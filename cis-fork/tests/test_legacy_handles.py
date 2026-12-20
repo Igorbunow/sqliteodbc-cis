@@ -99,8 +99,8 @@ def exercise(lib, driver, version, log, masks_only=False):
         flags(10021, 2)
         flags(10022, 1)
         if not driver:
-            for code in (10023, 10025):
-                flags(code, 0)
+            flags(10023, 0)
+            flags(10025, int(sys.platform == 'win32'))
         for kind, key, sensitivity in ((0, 146, 0), (1, 150, 96), (2, 144, 112), (3, 167, 0)):
             # NEXT only, or all scroll directions, no-change locking,
             # position, refresh, both positioned writes and all bulk operations.

@@ -22,6 +22,7 @@ P, S, U, I, L = C.c_void_p, C.c_short, C.c_ushort, C.c_int, C.c_ssize_t
 ENV, DBC, STMT = 1, 2, 3
 SUCCESS, INFO, STILL, ERROR = 0, 1, 2, -1
 ODBC_VERSION, ODBC3, ODBC380 = 200, 3, 380
+ASYNC_ENABLE, STMT_EVENT, NOTIFY_CALLBACK, NOTIFY_CONTEXT = 4, 29, 30, 31
 DRIVER_C_TYPE_BASE = 0x4000
 DRIVER = 'SQLite3 ODBC Driver (CIS fork)'
 DRIVER_VERSION = '03.80'
@@ -100,6 +101,8 @@ def probe(lib, prefix, version, workdir):
             if rc == ERROR:
                 print(label, state(DBC, db))
                 require(key not in (77, 10021) and (prefix or key == 171), label)
+                require(key != 10025 or not (sys.platform == 'win32' and complete
+                                             and version == ODBC380), label)
                 continue
             check(rc, DBC, db, label)
             require(0 <= length.value < len(buf), label)
@@ -116,8 +119,10 @@ def probe(lib, prefix, version, workdir):
                 require(value == ('03.80' if version == ODBC380 else '03.00'), label)
             if key == 10021:
                 require(value == 2, 'Expected statement async')
-            if key in (10023, 10025):
-                require(value == 0, 'Unexpected async capability')
+            if key == 10023:
+                require(value == 0, 'Unexpected async connection support')
+            if key == 10025 and (not prefix or (complete and version == ODBC380)):
+                require(value == int(sys.platform == 'win32'), 'Unexpected notification support')
         selected = None
         for key in (5, *CANCEL_IDS):
             label = 'SQLCancel' if key == 5 else 'SQLCancelHandle'
@@ -195,6 +200,151 @@ def probe(lib, prefix, version, workdir):
                     data(st, 1, DRIVER_C_TYPE_BASE, storage, len(storage), C.byref(size)))
         require(not failures, f'Expected HY003 for {failures}')
         print('PASS invalid C types')
+
+    def notifications(st, change, readback):
+        """Collect once, without polling. Only the manager owns the Win32 event."""
+        pending = None
+        attached = False
+
+        def set_attr(key, value):
+            check(change(st, key, value, -4), STMT, st, f'notification attribute {key}')
+
+        if prefix:
+            if not complete:
+                print('Manager has no SQLCompleteAsync, polling only')
+                return
+            kernel = C.WinDLL('kernel32', use_last_error=True)
+            create = kernel.CreateEventW
+            create.argtypes, create.restype = (P, I, I, P), P
+            wait = kernel.WaitForSingleObject
+            wait.argtypes, wait.restype = (P, C.c_uint32), C.c_uint32
+            release = kernel.CloseHandle
+            release.argtypes, release.restype = (P,), I
+            event = create(None, False, False, None)  # Auto-reset, initially clear.
+            require(event, 'CreateEventW')
+
+            def signaled(ms):
+                status = wait(event, ms)
+                require(status in (0, 258), f'WaitForSingleObject {status}')
+                return status == 0
+        else:
+            ready, replies = threading.Event(), []
+            caller = threading.get_ident()
+            token = C.c_uint64(42)
+
+            @C.WINFUNCTYPE(S, P, I)
+            def collect(context, last):
+                # Model an immediate re-entry by the manager on its callback thread.
+                try:
+                    func, args = pending
+                    valid = (context == C.addressof(token) and last == 1 and
+                             threading.get_ident() != caller and not replies)
+                    replies.append(func(*args) if valid else -99)
+                except Exception:
+                    traceback.print_exc()
+                    replies.append(-98)
+                ready.set()
+                return SUCCESS
+
+            def signaled(ms):
+                if not ready.wait(ms / 1000):
+                    return False
+                ready.clear()
+                return True
+
+        def run(func, *params, expected=SUCCESS, interrupt=False):
+            nonlocal pending
+            args = (st, *params)
+            label = func.__name__
+            require(not signaled(0), f'Stale signal before {label}')
+            pending = func, args  # Keep argument buffers alive through completion.
+            first = func(*args)
+            if first != STILL:
+                diagnostic = state(STMT, st) if first in (ERROR, INFO) else '-'
+                raise AssertionError(f'{label} rc {first} {diagnostic}, expected SQL_STILL_EXECUTING')
+            if interrupt:
+                time.sleep(0.02)
+                check(by_handle(STMT, st), STMT, st, 'cancel notified statement')
+            if not signaled(12000):
+                cancel(st)
+                raise TimeoutError(f'Missing notification for {label}')
+            if prefix:
+                result = S(-99)
+                status = complete(STMT, st, C.byref(result))
+                require(status == SUCCESS, f'SQLCompleteAsync {label} rc {status}')
+                rc = result.value
+            else:
+                require(len(replies) == 1, f'Callback count {label}')
+                rc = replies.pop()
+            pending = None
+            diagnostic = state(STMT, st) if rc == ERROR else '-'
+            require(rc == expected, f'{label} completion {rc} {diagnostic}, expected {expected}')
+            require(not signaled(0), f'Duplicate signal for {label}')
+            return diagnostic
+
+        try:
+            if prefix:
+                set_attr(STMT_EVENT, event)
+                attached = True
+                print('Testing SQL_ATTR_ASYNC_STMT_EVENT and SQLCompleteAsync')
+            else:
+                # Keep the callback alive even if the isolated worker times out.
+                lib.notification_callback = collect
+                set_attr(NOTIFY_CONTEXT, C.byref(token))
+                set_attr(NOTIFY_CALLBACK, collect)
+                print('Testing direct statement callback and immediate collection')
+            prepare = fn('SQLPrepareW', P, P, I)
+            prepared = fn('SQLExecute', P)
+            tables = fn('SQLTablesW', P, P, S, P, S, P, S, P, S)
+            for i in range(16):
+                query = wide(f'SELECT {i + 10}')
+                if i == 0:
+                    run(prepare, query, -3)
+                    run(prepared)
+                else:
+                    run(execute, query, -3)
+                run(fetch)
+                value, size = I(), L()
+                check(data(st, 1, 4, C.byref(value), 4, C.byref(size)), STMT, st, 'notified data')
+                require(value.value == i + 10 and size.value == 4, 'Stale result')
+                run(fetch, expected=100)
+                check(close(st, 0), STMT, st, 'close notified cursor')
+            run(tables, None, 0, None, 0, wide('missing_table_346'), -3, None, 0)
+            run(fetch, expected=100)
+            check(close(st, 0), STMT, st, 'close notified catalog')
+            print('PASS notifications prepare execute 16 queries fetch no data catalog')
+            error = run(execute, wide('SELECT * FROM missing_table_346'), -3, expected=ERROR)
+            require(error in ('HY000', '42S02', '42000'), f'Query diagnostic {error}')
+            slow = wide('WITH RECURSIVE t(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM t '
+                        'WHERE n<18000000) SELECT sum(n) FROM t')
+            canceled = run(execute, slow, -3, expected=ERROR, interrupt=True)
+            require(canceled == 'HY008', f'Cancellation diagnostic {canceled}')
+            run(execute, wide('SELECT 42'), -3)
+            run(fetch)
+            check(close(st, 0), STMT, st, 'close after cancellation')
+            print('PASS notifications error', error, 'cancel HY008 reuse')
+            check(change(st, ASYNC_ENABLE, None, 0), STMT, st, 'disable async')
+            check(execute(st, wide('SELECT 42'), -3), STMT, st, 'synchronous execution')
+            check(close(st, 0), STMT, st, 'close sync')
+            require(not signaled(0), 'Signal during synchronous execution')
+            check(change(st, ASYNC_ENABLE, P(1), 0), STMT, st, 'restore async')
+            run(execute, wide('SELECT 43'), -3)
+            run(fetch)
+            check(close(st, 0), STMT, st, 'close after restoring notifications')
+            if prefix:
+                set_attr(STMT_EVENT, None)
+                attached = False
+            else:
+                set_attr(NOTIFY_CALLBACK, None)
+                set_attr(NOTIFY_CONTEXT, None)
+                del lib.notification_callback
+            readback(False)
+            require(not signaled(10), 'Signal during ordinary polling')
+            print('PASS notifications sync and polling restored')
+        finally:
+            # On failure the isolated worker exits and releases any live event.
+            if prefix and not attached:
+                release(event)
 
     def async_checks(db):
         with handle(STMT, db) as st:
@@ -277,6 +427,8 @@ def probe(lib, prefix, version, workdir):
                 require(not fallback or (method != 'SQLCancel' and not supported_id),
                         'Advertised cancellation failed')
                 readback(False)
+            if version == ODBC380 and sys.platform == 'win32':
+                notifications(st, change, readback)
 
     def direct_handles(env, db):
         require(by_handle(DBC, None) == -2 and by_handle(STMT, None) == -2, 'Null handles')

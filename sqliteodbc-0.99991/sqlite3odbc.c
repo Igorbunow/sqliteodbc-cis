@@ -41,6 +41,15 @@
 #define SQL_OV_ODBC3_80 380UL
 #endif
 
+/* The manager owns SQL_ATTR_ASYNC_STMT_EVENT. Older MinGW distributions
+ * omit sqlspi.h and the two driver-only statement attributes. */
+#if defined(_WIN32) || defined(_WIN64)
+#ifndef SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK
+#define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK 30
+#define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CONTEXT  31
+#endif
+#endif
+
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
 extern int cis_unicode_preview(sqlite3 *db);
@@ -647,11 +656,12 @@ typedef struct asyncjob {
     STMT *stmt;
     STMT_REQUEST request;
     SQLRETURN result;
+    int done;
 #if defined(_WIN32) || defined(_WIN64)
     HANDLE thread;
+    HMODULE module;
 #else
     pthread_t thread;
-    int done;
 #endif
 } ASYNCJOB;
 
@@ -17985,6 +17995,14 @@ invalid_cursor_option:
 	    s->curtype = SQL_CURSOR_STATIC;
 	}
 	return SQL_SUCCESS;
+#if defined(_WIN32) || defined(_WIN64)
+    case SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK:
+        s->notify = (CIS_STMT_NOTIFY)val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_ASYNC_STMT_NOTIFICATION_CONTEXT:
+        s->notify_context = val;
+        return SQL_SUCCESS;
+#endif
     case SQL_ATTR_ASYNC_ENABLE:
         if (val != (SQLPOINTER) SQL_ASYNC_ENABLE_OFF && val != (SQLPOINTER) SQL_ASYNC_ENABLE_ON) {
             setstat(s, -1, "invalid async mode", *s->ov3 ? "HY024" : "S1009");
@@ -19780,10 +19798,14 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #ifndef SQL_ASYNC_NOTIFICATION
 #define SQL_ASYNC_NOTIFICATION 10025
 #endif
+    case SQL_ASYNC_NOTIFICATION:
+#if defined(_WIN32) || defined(_WIN64)
+        *((SQLUINTEGER *) val) = 1; /* Statement notifications via the DM. */
+        *valLen = sizeof (SQLUINTEGER);
+        break;
+#endif
     case SQL_ASYNC_DBC_FUNCTIONS:
     case SQL_DRIVER_AWARE_POOLING_SUPPORTED:
-    case SQL_ASYNC_NOTIFICATION:
-        /* No async connections, notification or driver-aware pooling. */
         *((SQLUINTEGER *) val) = 0;
         *valLen = sizeof (SQLUINTEGER);
         break;
@@ -29127,14 +29149,9 @@ statement_body(STMT *s, const STMT_REQUEST *request)
     return batch_step(s, s->prepared_batch, s->prepared_batch, s->batch_total);
 }
 
-#if defined(_WIN32) || defined(_WIN64)
-static unsigned __stdcall
-#else
-static void *
-#endif
-async_worker(void *arg)
+static void
+async_run(ASYNCJOB *job)
 {
-    ASYNCJOB *job = arg;
     STMT *s = job->stmt;
     SQLRETURN rc;
 
@@ -29151,6 +29168,39 @@ async_worker(void *arg)
 #ifdef WINTERFACE
     free_catalog_names(&job->request);
 #endif
+}
+
+#if defined(_WIN32) || defined(_WIN64)
+static void CALLBACK
+async_notify(PTP_CALLBACK_INSTANCE instance, void *arg)
+{
+    ASYNCJOB *job = arg;
+    DBC *d = (DBC *)job->stmt->dbc;
+    CIS_STMT_NOTIFY notify = job->stmt->notify;
+    SQLPOINTER context = job->stmt->notify_context;
+
+    /* The manager may release the last connection before we return. */
+    FreeLibraryWhenCallbackReturns(instance, job->module);
+    CallbackMayRunLong(instance);
+    async_run(job);
+    /* Serialize with launch and collection. The manager can reenter the
+     * original function immediately, even on this thread. Publish the
+     * final result first and never touch any driver handles afterwards. */
+    EnterCriticalSection(&d->cs);
+    job->done = 1;
+    LeaveCriticalSection(&d->cs);
+    notify(context, TRUE);
+}
+
+static unsigned __stdcall
+#else
+static void *
+#endif
+async_worker(void *arg)
+{
+    ASYNCJOB *job = arg;
+
+    async_run(job);
 #if !defined(_WIN32) && !defined(_WIN64)
     __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
 #endif
@@ -29168,9 +29218,13 @@ async_poll(DBC *d, STMT *s, STMT_CALL kind)
     }
     s->async_rejected = 0;
 #if defined(_WIN32) || defined(_WIN64)
-    if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0)
-        return SQL_STILL_EXECUTING;
-    CloseHandle(job->thread);
+    if (job->module) {
+        if (!job->done) return SQL_STILL_EXECUTING;
+    } else {
+        if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0)
+            return SQL_STILL_EXECUTING;
+        CloseHandle(job->thread);
+    }
 #else
     if (!__atomic_load_n(&job->done, __ATOMIC_ACQUIRE)) return SQL_STILL_EXECUTING;
     pthread_join(job->thread, NULL);
@@ -29222,8 +29276,17 @@ async_launch(DBC *d, STMT *s, const STMT_REQUEST *request)
     ((UNIT *)job->request.text)[units] = 0;
     d->job = job;
 #if defined(_WIN32) || defined(_WIN64)
-    job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
-    if (job->thread) return SQL_STILL_EXECUTING;
+    if (s->notify) {
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                               (LPCWSTR)&hModule, &job->module)) {
+            if (TrySubmitThreadpoolCallback(async_notify, job, NULL))
+                return SQL_STILL_EXECUTING;
+            FreeLibrary(job->module);
+        }
+    } else {
+        job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
+        if (job->thread) return SQL_STILL_EXECUTING;
+    }
 #else
     if (!pthread_create(&job->thread, NULL, async_worker, job)) return SQL_STILL_EXECUTING;
 #endif

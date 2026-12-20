@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.344 Windows baseline
+# ODBC compatibility matrix — alpha.345 Windows baseline
 
-The Windows x64 build at 778a9f1 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at fd9e95d uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -11,7 +11,7 @@ for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.344 | Scope and limits |
+| Area | Verified on alpha.345 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -21,6 +21,7 @@ for recovery after a canceled commit.
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
 | Canceled commit | HY008 followed by HY117 through Windows in both 3.x modes. Disconnect rolled back and the same DBC reconnected. | Direct callers can also resume work. The usual 25000 protection then applies. |
+| Pool isolation | 12 controls, 8 successful file resets, 16 physical reopens for memory and AttachAs | With CPTimeout=60 on a temporary registration. Stock registration opened fresh connections. |
 
 ## Interface inventory
 
@@ -45,9 +46,9 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [failed pool resets](#failed-pool-resets--alpha345) on Windows, including physical reopen.
+1. Verify [statement notifications](#statement-notifications--alpha346) through the Windows Driver Manager.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-3. Keep event notification and async DBCs unadvertised until implemented and tested.
+3. Keep asynchronous connection functions unadvertised until implemented and tested.
 
 ## Historical alpha.219 audit of alpha.218
 
@@ -2543,4 +2544,38 @@ database, a WAL conflict and rejected memory, URI and AttachAs sessions.
 An emulated manager that checked liveness reopened all 16 refused
 sessions. Skipping the check produced 16 blocked allocations. The tested
 unixODBC skipped reset entirely, so all 24 pooled cases still inherited
-state. Windows acceptance is pending.
+state.
+
+On 2026-12-20 Windows x64 with Driver Manager 03.81.22621.0000 passed
+all 36 cases at fd9e95d. Without CPTimeout all second clients got fresh
+connections. With CPTimeout=60 on a temporary alias the 12 controls
+stayed separate, 8 file sessions were reset and reused, and 16 memory
+and AttachAs sessions were closed and reopened after HYC00 and
+SQL_CD_TRUE. Every second client could query a clean session. Both
+registration logs confirmed removal of the temporary alias.
+
+## Statement notifications — alpha.346
+
+On Windows, SQLGetInfo(SQL_ASYNC_NOTIFICATION) returns 1. Check that the
+manager provides SQLCompleteAsync before opting in. Enable statement
+asynchrony and associate a Win32 event using
+[SQL_ATTR_ASYNC_STMT_EVENT](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/asynchronous-execution-notification-method).
+After SQL_STILL_EXECUTING, wait for the event and call SQLCompleteAsync
+once to retrieve the original return code. Keep argument buffers valid
+until completion. Clear the attribute before closing the event to resume
+polling. Disabling SQL_ATTR_ASYNC_ENABLE selects synchronous execution.
+
+The manager owns the event. It supplies the
+[callback and opaque context](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/notification-of-asynchronous-function-completion)
+on each statement. A Windows worker publishes the final result under the
+connection lock, releases it and calls the manager once with fLast=TRUE,
+including on error or cancellation. The DLL is retained through callback
+return. Synchronous completion, including failure to queue a worker,
+has no callback. The limit remains one pending statement per connection.
+Other platforms retain polling. SQL_ASYNC_DBC_FUNCTIONS remains zero.
+
+The [ODBC 3.8 probe](tests/test_odbc38_compat.py) checks immediate
+collection inside a driver callback, then tests a real auto-reset event
+through the Windows manager. It covers prepared execution, quick queries,
+fetch through SQL_NO_DATA, a catalog call, error, cancellation, reuse and
+return to synchronous and polling modes. Windows acceptance is pending.

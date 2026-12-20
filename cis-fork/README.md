@@ -4,19 +4,23 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.345 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.346 development; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
 
 ## ODBC 3.8
 
 The Windows x64 driver reports 03.80 and retains ODBC 2.x and 3.0
-application modes. The installer leaves CPTimeout unset. With pooling
-explicitly enabled on Windows, alpha.344 isolated ordinary file sessions
-but passed private memory databases and AttachAs state between clients.
-Alpha.345 [blocks new statements after a failed reset](ODBC_API.md#failed-pool-resets--alpha345).
-Keep pooling disabled for these sessions pending Windows verification.
+application modes. The installer leaves CPTimeout unset. With CPTimeout=60
+on a temporary registration, Windows Driver Manager 03.81.22621.0000
+reused clean file sessions on alpha.345 and [reopened memory and AttachAs
+sessions after reset failed](ODBC_API.md#failed-pool-resets--alpha345).
+All 36 cases passed. Keep pooling disabled on unverified managers.
 Leave it disabled on managers that skip reset, including the tested unixODBC.
+
+Alpha.346 adds optional [Windows statement notifications](ODBC_API.md#statement-notifications--alpha346).
+Applications may request an event and use SQLCompleteAsync. Ordinary
+polling remains available. Windows acceptance is pending.
 
 Alpha.343 adds [SQLCancelHandle](ODBC_API.md#sqlcancelhandle--alpha343)
 for statements and SQLite lock waits during connection setup or commit.
