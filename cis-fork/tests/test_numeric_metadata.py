@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from test_decimal_types import DecimalAPI
-from test_windows_default_ctype import DRIVER, I, L, P, S, require
+from test_windows_default_ctype import DEFAULT, DRIVER, I, L, P, S, require
 
 WIN = sys.platform == 'win32'
 ROOT = Path(__file__).resolve().parent
@@ -103,6 +103,72 @@ def catalogs(api, dbc, version, decimal, note):
             rows = api.rows(st, width)
             require(rows == [r for r in full if r[1] == str(code)], f'Filter {code} {rows}')
     note('Catalog', version, decimal, columns, keys, [r[:3] for r in full])
+
+
+def computed_integers(api, dbc, version, big, note):
+    # The first and last rows fit in 32 bits. Interior rows determine
+    # the required width, independently for each result column.
+    narrow = (-5, 19) if big else (4, 10)
+    wide = (-5, 19)
+    low, high = -(2**31), 2**31 - 1
+    rows = [(1, 1, 1), (low, low - 1, -(2**63)), (high, high + 1, 2**63 - 1), (2, 2, 2)]
+    with api.handle(3, dbc) as st:
+        sql = ('SELECT small + 0, wide + 0, CAST(extreme AS BIGINT), small, declared '
+               'FROM Widths WHERE id<=? ORDER BY id')
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare computed integers')
+        limit, n = I(1), L(4)
+        api.ok(api.bindparam(st, 1, 1, 4, 4, 10, 0, C.byref(limit), 4, C.byref(n)), 'Bind limit')
+        for count in (1, 4, 1, 2, 4):
+            limit.value = count
+            api.ok(api.execute(st), 'Execute computed integers')
+            computed = wide if count > 1 else narrow
+            expected = [narrow, computed, computed, narrow, narrow]
+            actual = [api.metadata(st, i)[:2] for i in range(1, 6)]
+            require(actual == expected, f'Computed widths {count}: {actual} vs {expected}')
+            if version != 2:
+                for i, (code, digits) in enumerate(expected, 1):
+                    fields = api.descriptor(st, i)
+                    require(fields[:4] == (code, digits, 0, 10) and fields[-1] == 0,
+                            f'Computed IRD {i} {fields}')
+            for row in rows[:count]:
+                api.ok(api.fetch(st), 'Fetch computed integers')
+                for i, value in enumerate(row, 1):
+                    kind = C.c_int64 if expected[i-1] == wide else I
+                    api.read(st, i, DEFAULT, (bytes(kind(value)), C.sizeof(kind)))
+            require(api.fetch(st) == 100, 'Extra computed row')
+            api.ok(api.close(st, 0), 'Close computed results')
+    with api.handle(3, dbc) as st:
+        # A parameter also forces a buffered result with StepAPI enabled.
+        api.ok(api.prepare(st, api.inbuf('SELECT ? + 0'), -3), 'Prepare wide scalar')
+        value, n = C.c_int64(5000000000), L(8)
+        api.ok(api.bindparam(st, 1, 1, -25, -5, 19, 0, C.byref(value), 8, C.byref(n)), 'Bind BIGINT')
+        api.ok(api.execute(st), 'Execute wide scalar')
+        require(api.metadata(st, 1)[:2] == wide, 'Wide scalar type')
+        api.ok(api.fetch(st), 'Fetch wide scalar')
+        dest, length = I(), L()
+        api.ok(api.getdata(st, 1, 4, C.byref(dest), 4, C.byref(length)), 'Explicit SQL_C_LONG', (-1,))
+        state = C.create_string_buffer(6 * api.unit)
+        api.ok(api.rec(3, st, 1, state, C.byref(I()), C.create_string_buffer(1024), 512, C.byref(S())),
+               'Read overflow diagnostic')
+        require(state.raw.decode(api.encoding).rstrip('\0') == '22003', 'Explicit narrow conversion')
+    if version != 2:
+        # A wider value in the last parameter set must also change the
+        # default output stride for the earlier, already buffered rows.
+        with api.handle(3, dbc) as st:
+            api.ok(api.prepare(st, api.inbuf('SELECT ? + 0'), -3), 'Prepare array')
+            inputs = (C.c_int64 * 3)(1, high, high + 1)
+            lengths, written = (L * 3)(8, 8, 8), (L * 3)()
+            outputs = (C.c_int64 * 4)(0, 0, 0, 123)
+            api.ok(api.setattr(st, 22, P(3), 0), 'Parameter sets')
+            api.ok(api.setattr(st, 27, P(3), 0), 'Row array size')
+            api.ok(api.bindparam(st, 1, 1, -25, -5, 19, 0, inputs, 8, lengths), 'Bind array')
+            api.ok(api.bind(st, 1, DEFAULT, outputs, 8, written), 'Bind computed results')
+            api.ok(api.execute(st), 'Execute array')
+            require(api.metadata(st, 1)[:2] == wide, 'Final parameter set width')
+            api.ok(api.fetch(st), 'Fetch computed array')
+            require(outputs[:] == [*inputs, 123] and written[:] == [8] * 3,
+                    f'Computed array {outputs[:]} lengths {written[:]}')
+    note('PASS computed integers', version, big)
 
 
 def bound(api, dbc, version, note):
@@ -225,6 +291,11 @@ def run(folder, note):
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         columns = ','.join(f'v{i} {item[0]}' for i, item in enumerate(COLUMNS))
         db.execute(f'CREATE TABLE Measurements({columns})')
+        db.execute('CREATE TABLE Widths(id INTEGER PRIMARY KEY, small INTEGER, wide BIGINT, '
+                   'extreme BIGINT, declared INTEGER)')
+        db.executemany('INSERT INTO Widths VALUES(?,?,?,?,?)', [
+            (1, 1, 1, 1, 1), (2, -(2**31), -(2**31)-1, -(2**63), 5000000000),
+            (3, 2**31-1, 2**31, 2**63-1, 3), (4, 2, 2, 2, 4)])
         db.execute('CREATE TABLE FloatKey(a REAL,b DOUBLE PRECISION,c FLOAT(9),d NUMERIC(12,3),'
                    'PRIMARY KEY(a,b,c,d)) WITHOUT ROWID')
     total = catalog_count = 0
@@ -238,6 +309,7 @@ def run(folder, note):
                             f'BigInt={big};StepAPI={step};')
                     with api.opened(conn, version) as dbc:
                         inferred(api, dbc, version, big, note)
+                        computed_integers(api, dbc, version, big, note)
                         catalogs(api, dbc, version, False, note)
                         catalog_count += 1
                         bound(api, dbc, version, note)
@@ -255,6 +327,7 @@ def run(folder, note):
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
         require(db.execute('SELECT count(*) FROM Measurements').fetchone() == (0,), 'Unexpected writes')
     note('PASS FLOATING CATALOGS', catalog_count)
+    note('PASS COMPUTED INTEGERS', total)
     note('PASS NUMERIC METADATA', total)
 
 
@@ -265,7 +338,8 @@ if __name__ == '__main__':
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         def report(*args):
             print(*args, file=log)
-            if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'Catalog', 'PASS override, reset and casts'):
+            if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'Catalog', 'PASS computed integers',
+                               'PASS override, reset and casts'):
                 print(*args, flush=True)
         try:
             run(folder, report)

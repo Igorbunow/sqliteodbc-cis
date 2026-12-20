@@ -1694,6 +1694,23 @@ to the declared scale nor pads trailing zeroes on default text reads.
 Check returned lengths and truncation diagnostics. A 38-digit declaration
 does not restore digits already lost to floating-point storage.
 
+### Computed integers in buffered results
+
+From [alpha.364](ODBC_API.md#computed-integer-width-on-alpha364), an
+expression initially inferred as SQL_INTEGER becomes SQL_BIGINT when an
+integer in the buffered result falls outside −2147483648 through 2147483647.
+This includes later rows and appended parameter sets. Each execution can
+produce a different inferred type. Check result metadata after execution.
+For a fixed-width application buffer, bind SQL_C_SBIGINT explicitly or
+allow eight bytes per integer for SQL_C_DEFAULT. A narrow SQL_C_LONG
+conversion still returns 22003 on overflow.
+
+Declared INTEGER columns keep their existing mapping. BigIntAsText applies
+to declared BIGINT columns only. Expressions initially classified as text
+(including a leading NULL) retain the text fallback. Forward-only streaming
+with StepAPI can report text for an untyped expression before any row has
+been read. A parameterized query can still use buffering with StepAPI on.
+
 ### BIGINT presentation
 
 **BIGINT as text** (`BigIntAsText=1`, alpha.354) is an independent

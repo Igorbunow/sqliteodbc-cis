@@ -29,7 +29,7 @@ def require(condition, message):
         raise AssertionError(message)
 
 
-def unpack_windows(wheels, folder, tag):
+def checked_wheel(wheels, tag):
     if tag not in WINDOWS_HASHES:
         raise RuntimeError('Use standard x64 CPython 3.11 through 3.15')
     filename = f'pyodbc-5.5.0-{tag}-{tag}-win_amd64.whl'
@@ -37,6 +37,11 @@ def unpack_windows(wheels, folder, tag):
     digest = sha256(data).hexdigest()
     require(digest == WINDOWS_HASHES[tag], f'Wrong wheel digest for {filename}')
     print('Wheel', filename, digest)
+    return data
+
+
+def unpack_windows(wheels, folder, tag):
+    data = checked_wheel(wheels, tag)
     with ZipFile(BytesIO(data)) as archive:
         for name in archive.namelist():
             if name.endswith(('.dll', '.pyd')):
@@ -84,33 +89,27 @@ def verify_file(path, rows):
     print('PASS independent SQLite read and integrity check')
 
 
-def inspect_expressions(odbc, cur):
+def check_expressions(cur, step):
     # Compare the same values with and without declared column metadata.
-    # These are observations on alpha.363. Never accept a truncated value.
     values = [5000000000, -5000000000, 2**63 - 1]
     cases = [('COUNT(*)', [3]), ('code', values), ('code + 0', values),
              ('CAST(code AS BIGINT)', values),
              ('CASE WHEN rev=1 THEN 1 ELSE code END', [1, values[1], 1])]
-    overflows = 0
     for expression, expected in cases:
         cur.execute(f'SELECT {expression} AS result FROM Lines ORDER BY part, rev')
         _, kind, _, size, *_ = cur.description[0]
         print('Expression', expression, kind.__name__, size)
-        try:
-            actual = [row[0] for row in cur.fetchall()]
-        except odbc.Error as exc:
-            if exc.args[0] != '22003' or expression in ('COUNT(*)', 'code'):
-                raise
-            print('OBSERVE computed integer overflow', expression, exc)
-            overflows += 1
-            continue
-        allowed = [expected]
-        if expression != 'code':
-            allowed.append([str(number) for number in expected])
-        require(actual in allowed and all(type(v) in (str, int) for v in actual),
+        if step and expression != 'code':
+            require(kind is str, f'Streamed expression type {kind}')
+            expected = [str(number) for number in expected]
+        else:
+            require(kind is int and size == (10 if expression == 'COUNT(*)' else 19),
+                    f'Integer expression metadata {expression} {kind} {size}')
+        actual = [row[0] for row in cur.fetchall()]
+        require(actual == expected and all(type(v) is kind for v in actual),
                 f'Unexpected expression value {expression} {actual}')
         print('Expression values', actual)
-    return overflows
+    print('PASS computed integer widths and values')
 
 
 def exercise(odbc, driver, path, step, exact, fast):
@@ -173,9 +172,8 @@ def exercise(odbc, driver, path, step, exact, fast):
         actual = cur.execute('SELECT part,rev FROM Lines ORDER BY part,rev').fetchall()
         require([tuple(r) for r in actual] == [r[:2] for r in rows], 'Read after denied write')
         print('PASS ReadOnly 25006 and reuse')
-        overflows = inspect_expressions(odbc, cur)
+        check_expressions(cur, step)
     verify_file(path, rows)
-    return overflows
 
 
 def main(driver, folder):
@@ -190,12 +188,10 @@ def main(driver, folder):
     print('Python', sys.version.split()[0], 'pyodbc', pyodbc.version)
     print('Decimal separator', pyodbc.getDecimalSeparator())
     pyodbc.pooling = False
-    overflows = 0
     for step in (0, 1):
         for exact in (0, 1):
             for fast in (0, 1):
-                overflows += exercise(pyodbc, driver, folder / f'lines-{step}{exact}{fast}.db', step, exact, fast)
-    print('OBSERVE computed integer overflows', overflows)
+                exercise(pyodbc, driver, folder / f'lines-{step}{exact}{fast}.db', step, exact, fast)
     print('PASS PYODBC 8 configurations')
 
 

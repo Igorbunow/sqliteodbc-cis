@@ -731,7 +731,7 @@ lengths remain XFAIL. This was a functional pass with those exceptions.
 
 ## Managed and Python clients on alpha.363
 
-The [controller](tests/test_managed_odbc.py) accepts `--package cis-ee2bd46`
+The alpha.363 [controller](tests/test_managed_odbc.py) at 06efa94 accepts `--package cis-ee2bd46`
 on Windows to check the installed DLL against that package without another
 upgrade. The [managed provider](tests/Test-ManagedOdbc.ps1) exercises both
 StepAPI modes. A prepared reader alternates values and NULLs, checks six
@@ -761,8 +761,38 @@ Direct SQLDescribeCol confirmed that buffered `code + 0` and
 5,000,000,000. SQL_C_SBIGINT reads the value exactly. SQL_C_LONG correctly
 rejects the overflow. The declared BIGINT column itself reports SQL_BIGINT.
 In the forward-only StepAPI path without parameters, the untyped expressions
-including COUNT(*) returned text before the first fetch. Windows provider
-confirmation is pending.
+including COUNT(*) returned text before the first fetch.
+
+Windows run 20261220T212339.684437Z with scripts 06efa94 confirmed the
+installed DLL from ee2bd46. PowerShell 5.1.22621.436 and CPython 3.14.11
+with pyodbc 5.5.0 passed both managed and all eight Python configurations
+for declared columns. The same 3 and 12 computed integer overflows appeared
+with StepAPI off, including CASE with a narrow first row. StepAPI streamed
+these expressions as text. All independent file checks passed.
+
+## Computed integer width on alpha.364
+
+The buffered row collector checks SQLite integer values while copying rows.
+An inferred SQL_INTEGER becomes signed SQL_BIGINT if any buffered integer
+needs more than 32 bits. The driver updates the type name, width and
+precision before fetch. The next execution infers the type again. There
+is no second query or extra row buffer. See [application buffer guidance](COMPATIBILITY.md#computed-integers-in-buffered-results).
+
+On Linux the new metadata and provider assertions failed on alpha.363
+and passed on alpha.364, including a UBSan run. The 36 numeric
+configurations cover repeated execution, the signed limits, default
+conversions, declared INTEGER and explicit SQL_C_LONG overflow. ODBC 3
+also tests an array with a wide value in its last parameter set. Both
+providers now require exact values and integer widths in buffered results.
+Streaming expressions retain their text representation.
+
+Windows acceptance is pending. Run the candidate's
+`install_cis_acceptance.py MANIFEST_SHA256 --computed-integers` with
+the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
+synthetic types.db already staged. The launcher verifies the wheel before
+the upgrade, runs the catalog and client regression, then calls the
+provider controller. The expected final line is
+`PASS CIS upgrade checks and computed integer checks`.
 
 ## Remaining work
 
@@ -770,8 +800,8 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Resolve [computed integer width](#managed-and-python-clients-on-alpha363)
-   and verify buffered and streaming metadata separately.
+1. Verify [buffered integer width](#computed-integer-width-on-alpha364)
+   on Windows and evaluate streaming metadata without stepping at prepare time.
 2. Audit advertised ODBC operations and remaining partial implementations.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.

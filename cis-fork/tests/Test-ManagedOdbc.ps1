@@ -87,7 +87,7 @@ function Test-GeneratedCommands($Connection) {
     }
 }
 
-function Write-ExpressionObservation($Connection) {
+function Test-IntegerExpressions($Connection) {
     $cmd = $Connection.CreateCommand()
     try {
         foreach ($expression in 'COUNT(*)', 'code', 'code + 0', 'CAST(code AS BIGINT)',
@@ -96,6 +96,10 @@ function Write-ExpressionObservation($Connection) {
             $reader = $cmd.ExecuteReader()
             try {
                 $type = $reader.GetFieldType(0).Name
+                $wanted = if ($Step -and $expression -ne 'code') { 'String' }
+                          elseif ($expression -eq 'COUNT(*)') { 'Int32' }
+                          else { 'Int64' }
+                Assert-ManagedResult ($type -ceq $wanted) "expression $expression type $type expected $wanted"
                 $values = @()
                 while ($reader.Read()) { $values += $reader.GetValue(0) }
                 $expected = switch ($expression) {
@@ -104,11 +108,7 @@ function Write-ExpressionObservation($Connection) {
                     default { '5000000000,-5000000000' }
                 }
                 Assert-ManagedResult (($values -join ',') -ceq $expected) "expression $expression"
-                Write-Host "OBSERVE expression $expression $type $expected"
-            } catch [System.Data.Odbc.OdbcException] {
-                $state = $_.Exception.Errors[0].SQLState
-                if ($state -ne '22003' -or $expression -in 'COUNT(*)', 'code') { throw }
-                Write-Host "OBSERVE computed integer overflow $expression $type $state"
+                Write-Host "PASS expression $expression $type $expected"
             } finally { $reader.Dispose() }
         }
     } finally { $cmd.Dispose() }
@@ -184,7 +184,7 @@ function Test-ManagedConnection([bool]$ReadOnly) {
             }
             $cmd.CommandText = 'SELECT count(*) FROM parts'
             Assert-ManagedResult ($cmd.ExecuteScalar() -eq 2) 'read-only row count'
-            Write-ExpressionObservation $db
+            Test-IntegerExpressions $db
             return
         }
 

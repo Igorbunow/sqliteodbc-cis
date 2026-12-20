@@ -115,27 +115,35 @@ if __name__ == '__main__':
                 '--numeric-metadata': ('test_numeric_metadata.py', 'numeric metadata'),
                 '--temporal-metadata': ('test_temporal_metadata.py', 'temporal metadata'),
                 '--catalog-clients': ('test_client_regression.py', 'client regression'),
+                '--computed-integers': ('test_managed_odbc.py', 'computed integer checks'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
                     f'Usage: install_cis_acceptance.py MANIFEST_SHA256 [{options}]')
             if len(sys.argv) == 3:
                 selected = sys.argv[2]
+                catalogs = ['--temporal-metadata', '--numeric-metadata', '--default-reuse']
                 checks = {
-                    '--numeric-metadata': ['--numeric-metadata', '--default-reuse'],
-                    '--temporal-metadata': ['--temporal-metadata', '--numeric-metadata', '--default-reuse'],
-                    '--catalog-clients': ['--temporal-metadata', '--numeric-metadata', '--default-reuse', selected],
+                    '--numeric-metadata': catalogs[1:],
+                    '--temporal-metadata': catalogs,
+                    '--catalog-clients': catalogs + [selected],
+                    '--computed-integers': catalogs + ['--catalog-clients', selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
                     required.append('test_windows_default_ctype.py')
                 if '--numeric-metadata' in checks:
                     required.append('test_decimal_types.py')
-                if selected == '--catalog-clients':
+                if '--catalog-clients' in checks:
                     from test_client_regression import SUITES, TYPES_HASH
                     required.extend(f'test_windows_{item[1]}.py' for item in SUITES)
                     source = ROOT.parents[1] / 'acceptance' / ROOT.name / 'types.db'
                     require(sha256(source.read_bytes()).hexdigest() == TYPES_HASH, 'Wrong synthetic CIS fixture')
+                if selected == '--computed-integers':
+                    from test_pyodbc import checked_wheel
+                    required.extend(['Test-ManagedOdbc.ps1', 'test_pyodbc.py'])
+                    checked_wheel(source.parent / 'wheels', f'cp{sys.version_info.major}{sys.version_info.minor}')
+                    report('PASS pyodbc wheel digest')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
@@ -147,6 +155,8 @@ if __name__ == '__main__':
                     command = [sys.executable, '-X', 'utf8', str(ROOT / suite)]
                     if key == '--catalog-clients':
                         command.extend(['--package', ROOT.name])
+                    elif key == '--computed-integers':
+                        command.append('--with-pyodbc')
                     subprocess.run(command, check=True)
                 report('PASS CIS upgrade checks and', suites[selected][1])
         except (Exception, KeyboardInterrupt):

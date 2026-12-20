@@ -54,7 +54,6 @@ def check_file(path):
 
 
 def run(args, stamp, driver):
-    overflows = 0
     for step in (0, 1):
         print('StepAPI', step, flush=True)
         with tempfile.TemporaryDirectory() as folder:
@@ -82,10 +81,8 @@ def run(args, stamp, driver):
             print(proc.stdout.decode('utf-8', errors='replace'))
             if proc.returncode or b'PASS System.Data.Odbc' not in proc.stdout:
                 raise RuntimeError(f'PowerShell failed, exit {proc.returncode}, see {log.name}')
-            overflows += proc.stdout.count(b'OBSERVE computed integer overflow ')
             check_file(path)
     print('PASS MANAGED ODBC')
-    return overflows
 
 
 def run_pyodbc(driver, stamp):
@@ -100,7 +97,6 @@ def run_pyodbc(driver, stamp):
     if result.returncode or not lines or lines[-1] != 'PASS PYODBC 8 configurations':
         raise RuntimeError(f'pyodbc failed, exit {result.returncode}, see {log.name}')
     print(lines[-1], file=sys.__stdout__, flush=True)
-    return sum(line.startswith('OBSERVE computed integer overflow ') for line in lines)
 
 
 def main():
@@ -127,7 +123,7 @@ def main():
                 return 1
             failed = False
             try:
-                managed_count = run(args, stamp, driver)
+                run(args, stamp, driver)
                 print('PASS MANAGED ODBC', file=sys.__stdout__, flush=True)
             except Exception:
                 traceback.print_exc()
@@ -135,17 +131,12 @@ def main():
                 failed = True
             if args.with_pyodbc:
                 try:
-                    python_count = run_pyodbc(driver, stamp)
+                    run_pyodbc(driver, stamp)
                 except Exception:
                     traceback.print_exc()
                     print('FAIL PYODBC', file=sys.__stdout__, flush=True)
                     failed = True
-                if failed:
-                    outcome = 'FAIL PROVIDER CHECKS'
-                elif managed_count or python_count:
-                    outcome = f'OBSERVED 22003 IN EXPRESSIONS (.NET {managed_count}, pyodbc {python_count})'
-                else:
-                    outcome = 'PASS PROVIDER CHECKS'
+                outcome = 'FAIL PROVIDER CHECKS' if failed else 'PASS PROVIDER CHECKS'
                 print(outcome)
                 print(outcome, file=sys.__stdout__)
             if failed:

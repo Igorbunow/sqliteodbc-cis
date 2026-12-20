@@ -109,6 +109,7 @@ static struct dl_sqlite3_funcs {
     const char * (*column_database_name)(sqlite3_stmt *p0, int p1);
     const char * (*column_decltype)(sqlite3_stmt *p0, int p1);
     double (*column_double)(sqlite3_stmt *p0, int p1);
+    sqlite_int64 (*column_int64)(sqlite3_stmt *p0, int p1);
     const char * (*column_name)(sqlite3_stmt *p0, int p1);
     const char * (*column_origin_name)(sqlite3_stmt *p0, int p1);
     const char * (*column_table_name)(sqlite3_stmt *p0, int p1);
@@ -198,6 +199,7 @@ static struct dl_sqlite3_funcs {
 #define sqlite3_column_database_name  dls_funcs.column_database_name
 #define sqlite3_column_decltype       dls_funcs.column_decltype
 #define sqlite3_column_double	      dls_funcs.column_double
+#define sqlite3_column_int64          dls_funcs.column_int64
 #define sqlite3_column_name	      dls_funcs.column_name
 #define sqlite3_column_origin_name    dls_funcs.column_origin_name
 #define sqlite3_column_table_name     dls_funcs.column_table_name
@@ -881,6 +883,7 @@ static int extra_sql(const char *tail);
 static SQLRETURN freestmt(HSTMT stmt);
 static SQLRETURN mkbindcols(STMT *s, int ncols);
 static SQLRETURN setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp);
+static void getmd(const char *typename, int sqltype, int *mp, int *dp);
 static SQLRETURN setupparbuf(STMT *s, BINDPARM *p);
 static SQLRETURN starttran(STMT *s);
 static SQLRETURN setupparam(STMT *s, char *sql, int pnum);
@@ -1729,6 +1732,34 @@ result_reprepared(sqlite3_stmt *stmt)
 }
 
 
+#ifdef SQL_BIGINT
+/* Widen only a guessed INTEGER, before the buffered cursor is exposed.
+ * Keep declarations and explicit application C types intact. */
+static int
+buffered_integer_width(TBLRES *t, int i)
+{
+    STMT *s = t->s;
+    COL *c;
+    sqlite_int64 value;
+    char *name;
+
+    if (!s->guessed_types || i >= s->dcols) return 1;
+    c = s->dyncols + i;
+    if (c->type != SQL_INTEGER) return 1;
+    value = sqlite3_column_int64(t->stmt, i);
+    if (value >= -2147483648LL && value <= 2147483647LL) return 1;
+    if (sqlite3_column_decltype(t->stmt, i)) return 1;
+    name = xstrdup("bigint");
+    if (!name) return 0;
+    xfree(c->typename);
+    c->typename = name;
+    c->type = SQL_BIGINT;
+    c->nosign = 0;
+    getmd(name, c->type, &c->size, &c->prec);
+    return 1;
+}
+#endif
+
 static int
 drvgettable_row(TBLRES *t, int ncol, int rc)
 {
@@ -1797,7 +1828,8 @@ nomem:
 	    int ncol2 = ncol;
 
             if (setupdyncols(t->s, t->stmt, &ncol2) != SQL_SUCCESS) goto nomem;
-	    t->s->guessed_types = 0;
+            /* Keep the flag for expressions. Recompute their metadata on
+             * the next execution, once per result, not per parameter set. */
 	    t->s->ncols = ncol;
 	}
     } else if (t->ncol != ncol) {
@@ -1812,6 +1844,9 @@ nomem:
 	    int coltype = sqlite3_column_type(t->stmt, i);
             int save_real = coltype == SQLITE_FLOAT;
             double real_value = save_real ? sqlite3_column_double(t->stmt, i) : 0.0;
+#ifdef SQL_BIGINT
+            if (coltype == SQLITE_INTEGER && !buffered_integer_width(t, i)) goto nomem;
+#endif
             if (save_real || (t->s->curtype != SQL_CURSOR_FORWARD_ONLY && t->s->has_pk > 0)) {
                 if (!t->celltypes) {
                     t->celltypes = xmalloc(t->nalloc);
@@ -32839,6 +32874,7 @@ static struct {
     DLS_ENT(column_database_name, dls_empty),
     DLS_ENT(column_decltype, dls_empty),
     DLS_ENT(column_double, dls_00),
+    DLS_ENT(column_int64, dls_0LL),
     DLS_ENT(column_name, dls_empty),
     DLS_ENT(column_origin_name, dls_null),
     DLS_ENT(column_table_name, dls_null),
