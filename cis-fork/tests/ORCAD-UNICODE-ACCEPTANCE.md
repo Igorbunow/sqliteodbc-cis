@@ -333,6 +333,11 @@ checked wizard order, cancellation, delayed cleanup, a locked DLL, stale
 registration, version checks and changed files. A real upgrade through
 both wizards remains to be tested with the next package.
 
-The operator confirmed the Windows GUI worked. Independent checks of
-the original CIS_TYPES.DBC and database matched the recorded hashes.
-The earlier byte-for-byte B comparison on Windows used the portable CLI.
+The operator confirmed the Windows GUI worked. Its output at 19:05:31,
+`CIS_TYPES_Integer64.DBC`, matched the verified B mapping byte for byte
+(7,962 bytes, SHA-256
+`a01f93c801f9e4574725b37f6f63d5670b8bbf785222dd486ab3cb1bb76028cb`).
+It also matched the CLI, GTK and Wine outputs. Only `EdgeTypes.Integer64`
+changed in the copy. DBFieldType changed from -5 to 12 and DBFieldPrecision
+from 19 to 20. DBFieldLength was already 20. The original DBC and database
+retained their recorded hashes.
