@@ -1,4 +1,6 @@
-"""Check ODBC result origins and values across joins, views and empty results."""
+"""Check join metadata and concurrent updates with Windows ODBC or unixODBC."""
+import argparse
+from contextlib import contextmanager, nullcontext
 import ctypes as C
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -7,10 +9,40 @@ import sqlite3
 import sys
 import traceback
 
-from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, I, require, textbuf, user_dsn
+from test_windows_odbc import ODBC, P, S, L, I, require, textbuf, user_dsn
 
 ROOT = Path(__file__).resolve().parent
+WIN = sys.platform == 'win32'
+OPTIONS = ((), ('ShortNames',), ('LongNames',), ('StepAPI',), ('LongNames', 'StepAPI'))
+CHECKS_PER_CASE = 175
 
+
+def manager():
+    return C.WinDLL('odbc32.dll') if WIN else C.CDLL('libodbc.so.2')
+
+
+def source(db, dll):
+    if WIN:
+        import winreg
+        return user_dsn(winreg, db, dll, 1, 1, 1)
+    return nullcontext(f'DRIVER={{{dll}}};Database={{{db}}};NoWCHAR=1;NoCreat=1;')
+
+
+@contextmanager
+def connection(api, env, name, mode, options):
+    route = 'SQLDriverConnect' + mode
+    if WIN:
+        with api.connection(env, name, route, None, 1, 1, f'DSN={name};' + options) as (h, _):
+            yield h
+        return
+    text = name + options
+    arg = textbuf(text, mode) if mode == 'W' else C.create_string_buffer(text.encode('utf-8'))
+    with api.handle(2, env) as h:
+        api.ok(api.driverconnect[mode](h, None, arg, -3, None, 0, None, 0), 2, h, route, (0, 1))
+        try:
+            yield h
+        finally:
+            api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
 
 
 def write_fixture(api, h, mode, note):
@@ -287,7 +319,7 @@ def check_commit_retry(api, h, peer, mode, note):
 
 def check_writer_retry(api, h, peer, mode, note):
     """Reuse a prepared statement and its binding after a conflicting write."""
-    count_rows = C.WinDLL('odbc32.dll').SQLRowCount
+    count_rows = manager().SQLRowCount
     count_rows.argtypes, count_rows.restype = [P, C.POINTER(L)], S
     snapshot = 'SELECT group_concat(v) FROM (SELECT v FROM WriterTest ORDER BY id)'
     with api.handle(3, h) as st:
@@ -376,6 +408,57 @@ def check_peer(api, h, peer, mode, note, table, where, snapshot, nullable, row_c
         note('PASS peer', label, table, nullable, count.value, mode)
 
 
+def key_functions(dm, mode):
+    primary = getattr(dm, 'SQLPrimaryKeys' + mode)
+    primary.argtypes, primary.restype = [P] + [P, S]*3, S
+    foreign = getattr(dm, 'SQLForeignKeys' + mode)
+    foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
+    stats = getattr(dm, 'SQLStatistics' + mode)
+    stats.argtypes, stats.restype = [P] + [P, S]*3 + [S, S], S
+    return primary, foreign, stats
+
+
+def check_attached(api, h, mode, note):
+    """Metadata must use the requested catalog and preserve dots in user names."""
+    primary, foreign, stats = key_functions(manager(), mode)
+    for sql in (
+        'CREATE TEMP TABLE Parent(wrong INTEGER PRIMARY KEY)',
+        'CREATE TEMP TABLE Child(wrong INTEGER REFERENCES Parent)',
+        "ATTACH ':memory:' AS partsdb",
+        'CREATE TABLE partsdb.Parent("part.id" INTEGER CONSTRAINT PartKey PRIMARY KEY)',
+        'CREATE TABLE partsdb.Child("ref.id" INTEGER NOT NULL DEFAULT 42 '
+        'CONSTRAINT RefKey REFERENCES Parent)',
+        'CREATE INDEX partsdb.ByPart ON Child("ref.id" DESC) WHERE "ref.id" IS NOT NULL',
+    ):
+        with api.handle(3, h) as st:
+            api.exec(st, sql, mode)
+
+    def table(name):
+        return (textbuf('partsdb', mode), -3, None, 0, textbuf(name, mode), -3)
+
+    parent, child = table('Parent'), table('Child')
+    for label, call, args, fields in (
+        ('primary', primary, parent, {1: 'partsdb', 3: 'Parent', 4: 'part.id', 5: '1', 6: 'PartKey'}),
+        ('foreign', foreign, parent + child,
+         {1: 'partsdb', 3: 'Parent', 4: 'part.id', 5: 'partsdb', 7: 'Child', 8: 'ref.id',
+          9: '1', 12: 'RefKey', 13: 'PartKey'}),
+        ('index', stats, child + (1, 0),
+         {1: 'partsdb', 3: 'Child', 6: 'ByPart', 9: 'ref.id', 10: 'D', 13: '"ref.id" IS NOT NULL'}),
+        ('column', api.columns[mode], child + (textbuf('%', mode), -3),
+         {1: 'partsdb', 3: 'Child', 4: 'ref.id', 5: '4', 11: '0', 13: '42', 17: '1', 18: 'NO'}),
+    ):
+        with api.handle(3, h) as st:
+            api.ok(call(st, *args), 3, st, 'Attached ' + label)
+            api.ok(api.fetch(st), 3, st, 'Fetch attached ' + label)
+            for col, expected in fields.items():
+                buf, size = C.create_string_buffer(128), L()
+                api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Catalog field')
+                require(size.value == len(expected) and buf.value == expected.encode('ascii'),
+                        f'{label} field {col}: {buf.value!r} ({size.value}), expected {expected!r}')
+            require(api.fetch(st) == 100, 'Unexpected extra row in attached ' + label)
+        note('PASS attached', label, mode)
+
+
 def checks(api, h, mode, note, longnames, peer, journal):
     for dbc in (h, peer):
         api.value(dbc, "PRAGMA journal_mode", journal.lower().encode("ascii"), mode=mode)
@@ -388,7 +471,7 @@ def checks(api, h, mode, note, longnames, peer, journal):
     else:
         check_commit_retry(api, h, peer, mode, note)
     check_writer_retry(api, h, peer, mode, note)
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     attr = getattr(dm, 'SQLGetStmtAttr' + mode)
     attr.argtypes, attr.restype = [P, I, P, I, P], S
     field = getattr(dm, 'SQLGetDescField' + mode)
@@ -420,14 +503,17 @@ def checks(api, h, mode, note, longnames, peer, journal):
             api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
             for col, (alias, table, origin) in enumerate(columns, 1):
                 for key, value in ((1011, alias), (18, alias), (22, origin), (23, table)):
-                    expected = value.encode() if mode == 'A' else value
+                    # SQLWCHAR is two bytes on both platforms, unlike wchar_t.
+                    codec = 'ascii' if mode == 'A' else 'utf-16le'
+                    expected = (value + '\0').encode(codec)
                     buf, rec = textbuf('?'*80, mode), textbuf('?'*80, mode)
                     size = S()
                     api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(size), None),
                            3, st, 'Column attribute')
                     api.ok(field(ird, col, key, rec, C.sizeof(rec), None), 4, ird, 'IRD field')
-                    require(buf.value == rec.value == expected,
-                            f'{label} col {col} field {key}: {buf.value!r}, {rec.value!r}, expected {expected!r}')
+                    actual = (bytes(buf)[:len(expected)], bytes(rec)[:len(expected)])
+                    require(actual == (expected, expected),
+                            f'{label} col {col} field {key}: {actual!r}, expected {expected!r}')
             for expected in rows:
                 api.ok(api.fetch(st), 3, st, 'Fetch')
                 row = []
@@ -468,7 +554,7 @@ def checks(api, h, mode, note, longnames, peer, journal):
             api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'IRD')
             described, column, record = S(-1), L(0), S(-1)
             buf = textbuf('?'*80, mode)
-            api.ok(api.describe[mode](st, 1, buf, len(buf), None, None, None, None,
+            api.ok(api.describe[mode](st, 1, buf, 81, None, None, None, None,
                                       C.byref(described)), 3, st, 'Describe nullable')
             api.ok(api.colattr[mode](st, 1, 1008, None, 0, None, C.byref(column)), 3, st, 'Nullable')
             api.ok(field(ird, 1, 1008, C.byref(record), C.sizeof(record), None), 4, ird, 'IRD nullable')
@@ -542,8 +628,7 @@ def checks(api, h, mode, note, longnames, peer, journal):
             'c INTEGER AS (length(a)) STORED NOT NULL)', [('a', 1), ('b', 1), ('c', 0)])
 
 
-    primary = getattr(dm, 'SQLPrimaryKeys' + mode)
-    primary.argtypes, primary.restype = [P, P, S, P, S, P, S], S
+    primary, foreign, stats = key_functions(dm, mode)
     for table, declaration, expected in (
         ('PkReverse', '(a TEXT, b TEXT, PRIMARY KEY(b,a))', ['b', 'a']),
         ('PkPacked', '(a TEXT, x INT, b TEXT, PRIMARY KEY(b,a)) WITHOUT ROWID', ['b', 'a']),
@@ -573,8 +658,6 @@ def checks(api, h, mode, note, longnames, peer, journal):
         with api.handle(3, h) as st:
             api.exec(st, f'DROP TABLE {table}', mode)
 
-    foreign = getattr(dm, 'SQLForeignKeys' + mode)
-    foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
     for parent, child, definition, columns, target, keys in (
         ('ParentOne', 'ChildOne', 'id INTEGER PRIMARY KEY', 'x', '', ['id']),
         ('ParentTwo', 'ChildTwo', 'a TEXT, b TEXT, PRIMARY KEY(b,a)', 'x,y', '', ['b', 'a']),
@@ -612,8 +695,6 @@ def checks(api, h, mode, note, longnames, peer, journal):
             with api.handle(3, h) as st:
                 api.exec(st, f'DROP TABLE {table}', mode)
 
-    stats = getattr(dm, 'SQLStatistics' + mode)
-    stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
     for table, definition, index, direction in (
         ('IxRow', 'id INTEGER PRIMARY KEY, v TEXT', 'sqlite_autoindex_0', 'A'),
         ('IxPacked', 'id INTEGER PRIMARY KEY, v TEXT', 'sqlite_autoindex_IxPacked_1', 'A'),
@@ -774,35 +855,58 @@ def checks(api, h, mode, note, longnames, peer, journal):
             with api.handle(3, h) as st:
                 api.exec(st, 'DROP VIEW BestView' if not definition else f'DROP TABLE {table}', mode)
 
+
 def run(folder, note):
-    import winreg as reg
-    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
-        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
-    digest = sha256(dll.read_bytes()).hexdigest()
-    note('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
-    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
-    for journal in ("DELETE", "WAL"):
-        run_journal(folder, note, reg, dll, journal)
+    parser = argparse.ArgumentParser(description=__doc__)
+    if WIN:
+        from test_windows_trace import verified_driver
+        parser.add_argument('--package')
+        package = parser.parse_args().package
+        note('Windows build', sys.getwindowsversion().build, 'package', package or ROOT.name)
+        dll = verified_driver(package)
+        note('DLL SHA256', sha256(dll.read_bytes()).hexdigest())
+    else:
+        parser.add_argument('--library', type=Path, required=True)
+        dll = parser.parse_args().library.resolve(strict=True)
+        require(all(c not in str(dll) + str(folder) for c in ';{}'), 'Use paths without ; or braces')
+        note('unixODBC library SHA256', sha256(dll.read_bytes()).hexdigest())
+    total = sum(run_journal(folder, note, dll, journal) for journal in ('DELETE', 'WAL'))
+    require(total == 4 * len(OPTIONS) * CHECKS_PER_CASE, f'Incomplete suite: {total}')
+    note('PASS JOIN METADATA', total)
 
 
-def run_journal(folder, note, reg, dll, journal):
+def run_journal(folder, report, dll, journal):
+    def note(*args):
+        nonlocal count
+        if args[0].split()[0] == 'PASS':
+            count += 1
+        report(*args)
+
     db = folder / f"joins-{journal}.db"
+    total = 0
     sqlite3.connect(db).close()
-    api = ODBC()
-    with api.handle(1) as env, user_dsn(reg, db, dll, 1, 1, 1) as name:
+    api = ODBC(manager())
+    with api.handle(1) as env, source(db, dll) as name:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
-            for option in ("", "ShortNames", "LongNames", "StepAPI"):
-                text = f"DSN={name};Timeout=100;JournalMode={journal};FKSupport=1;" + (f"{option}=1;" if option else "")
-                note("Testing", journal, mode, option or "default")
-                with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
-                    with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (peer, _):
-                        checks(api, h, mode, note, option == "LongNames", peer, journal)
+            for options in OPTIONS:
+                count = 0
+                text = f"Timeout=100;JournalMode={journal};FKSupport=1;"
+                text += ''.join(f'{option}=1;' for option in options)
+                label = '+'.join(options) or 'default'
+                report('Testing', journal, mode, label)
+                with connection(api, env, name, mode, text) as h:
+                    with connection(api, env, name, mode, text) as peer:
+                        checks(api, h, mode, note, 'LongNames' in options, peer, journal)
                         write_fixture(api, h, mode, note)
                 verify_disk(db, journal, note)
-                with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (fresh, _):
+                with connection(api, env, name, mode, text + 'CatalogMode=Main;') as fresh:
                     verify_reopen(api, fresh, mode, note)
+                    check_attached(api, fresh, mode, note)
+                require(count == CHECKS_PER_CASE, f'{journal} {mode} {label}: {count} checks')
+                report('Completed', journal, mode, label, count)
+                total += count
+    return total
 
 
 if __name__ == '__main__':
@@ -811,12 +915,12 @@ if __name__ == '__main__':
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         def note(*args):
-            print(*args, flush=True)
+            if args[0] in ('Testing', 'PASS JOIN METADATA', 'FAIL JOIN METADATA'):
+                print(*args, flush=True)
             print(*args, file=log)
         try:
             run(folder, note)
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             note('FAIL JOIN METADATA')
             sys.exit(1)
-        note('PASS JOIN METADATA')

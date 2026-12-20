@@ -411,10 +411,54 @@ index, journal mode and integrity after the ODBC worker closes.
 On Linux the Unicode build with `CIS_ASYNC_DBC=1` and
 `CIS_ASYNC_RESULTS=1` passed all 16 direct cases with
 `python3 -B cis-fork/tests/test_async_isolation.py --library /path/to/driver.so --reader-exit`.
-Windows acceptance is pending. Expect `PASS ODBC READER EXIT 80` for the
-direct DLL and ODBC 3.8 manager ANSI and Unicode polling and event routes.
-Missing manager APIs produce a partial result. This test covers process
-exit on the installed manager only.
+Windows x64 build 22622 passed all 80 cases at 20261220T190045Z with
+scripts f9ef23e and the verified alpha.356 DLL from 734905e. There were
+16 direct calls and 64 through manager 03.81.22621.0000 in ODBC 3.8
+mode, split across ANSI and Unicode polling and event routes.
+All 20 cancellations returned HY008 and all 20 one-second deadlines
+returned HYT01 after 1.001–1.015 s. Four direct rollbacks and 16 HY117
+disconnects with reconnect left 1033 after reuse. The 20 successful
+retries of autocommit, 20 commits after reader exit and 20 WAL commits
+left 1333. Each WAL checkpoint copied five of seven frames before exit
+and truncated successfully afterwards. All 80 independent reads passed.
+Other Windows manager builds remain untested.
+
+### LongNames and catalog metadata on alpha.357
+
+With `LongNames=1`, SQLite can qualify the headers of a table-valued
+PRAGMA. For example, the primary key position becomes
+`pragma_table_info.pk` and the index name becomes `i.name`. The old
+lookup missed the composite primary key of `PkReverse` on SQLite 3.55.0.
+The driver now reads the field name after the qualifier in its internal
+PRAGMA headers. Application result labels and stored identifiers such
+as `part.id` keep their dots. No DSN migration is needed.
+
+The [join suite](tests/test_join_metadata.py) covers ANSI and Unicode,
+DELETE and WAL, and five settings per combination (default, ShortNames,
+LongNames, StepAPI and LongNames with StepAPI). Each case requires 175
+checks. In addition to joins, empty results, nullability and two-client
+transactions, the test reopens the file with `CatalogMode=Main` and
+attaches an in-memory database. SQLPrimaryKeys, SQLForeignKeys,
+SQLStatistics and SQLColumns must describe the selected catalog even
+when TEMP contains tables with the same names. The checks include named
+constraints, a descending partial index and column defaults. Independent
+SQLite reads verify the committed 64-bit key, BLOBs, NULL, empty values
+and file integrity before each ODBC reopen.
+
+For Linux with unixODBC, run
+`python3 -B cis-fork/tests/test_join_metadata.py --library /path/to/unicode-driver.so`.
+For Windows x64, append `--joins` to the
+[scripted upgrade](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356)
+command and include test_join_metadata.py and test_windows_trace.py
+in the candidate test directory. On an installed build, run
+`py -3-64 -X utf8 test_join_metadata.py` from that directory.
+Use `--package cis-<revision>` only if the package folder differs from
+the test folder. Each run writes a new `logs/<UTC>/session.log`.
+Linux passed all 3,500 checks with bundled SQLite 3.55.0.
+The [recovery suite](#process-recovery-and-metadata-on-alpha356) also
+passed all 42 process exits and 61,985 checks on the same Linux build,
+including 17,010 matching foreign key deferrability results.
+Windows acceptance is pending. Expect `PASS JOIN METADATA 3500`.
 
 ## Remaining work
 

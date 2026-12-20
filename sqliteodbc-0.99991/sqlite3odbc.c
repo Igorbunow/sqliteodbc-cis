@@ -4136,8 +4136,18 @@ replilike(char *sql)
     *dest = 0;
 }
 
+/* LongNames qualifies headers of table-valued PRAGMAs, for example
+ * pragma_table_info.pk or i.name. Only strip qualifiers from the headers
+ * of internal queries, never from user identifiers in the data rows. */
+static const char *
+pragma_field(const char *header)
+{
+    const char *dot = strrchr(header, '.');
+    return dot ? dot + 1 : header;
+}
+
 /**
- * Find column given name in string array.
+ * Find a field in a driver-owned PRAGMA result.
  * @param cols string array
  * @param ncols number of strings
  * @param name column name
@@ -4151,7 +4161,7 @@ findcol(char **cols, int ncols, char *name)
 
     if (cols) {
 	for (i = 0; i < ncols; i++) {
-	    if (strcmp(cols[i], name) == 0) {
+	    if (strcmp(pragma_field(cols[i]), name) == 0) {
 		return i;
 	    }
 	}
@@ -25204,10 +25214,8 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name, int
 
     *name = -1;
     if (!count || !width) return 0;
-    for (k = 0; k < width; ++k) {
-        if (!strcmp(rows[k], "name")) *name = k;
-        if (!strcmp(rows[k], "hidden")) hidden = k;
-    }
+    *name = findcol(rows, width, "name");
+    hidden = findcol(rows, width, "hidden");
     if (*name < 0) return 0;
     for (i = 1; i <= count; ++i) {
         char **row = rows + i * width;
@@ -25422,7 +25430,8 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 		s->rows[m + 2] = xstrdup(trows[i]);
 	    }
 	    for (k = 0; nr && k < ncols; k++) {
-		if (strcmp(rowp[k], "cid") == 0) {
+		const char *field = pragma_field(rowp[k]);
+		if (strcmp(field, "cid") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			char buf[256];
 			int ir, coln = k;
@@ -25441,7 +25450,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 			s->rows[ir + 3] = xstrdup(rowp[m * ncols + k]);
 			++mr;
 		    }
-		} else if (strcmp(rowp[k], "notnull") == 0) {
+		} else if (strcmp(field, "notnull") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			int ir;
 
@@ -25456,7 +25465,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 				    "NO" : "YES");
 			++mr;
 		    }
-		} else if (strcmp(rowp[k], "dflt_value") == 0) {
+		} else if (strcmp(field, "dflt_value") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			const char *dflt = rowp[m * ncols + k];
 			int ir;
@@ -25472,7 +25481,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
                         }
 			++mr;
 		    }
-		} else if (strcmp(rowp[k], "type") == 0) {
+		} else if (strcmp(field, "type") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
 			const char *typename = reported_column_decl(d, rowp[m * ncols + k]);
 			int sqltype, mm, dd, ir, nosign = 0;
