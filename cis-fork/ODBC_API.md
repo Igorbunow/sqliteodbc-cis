@@ -922,13 +922,58 @@ passed. In a separate 72-case process test, all 24 SQL_CONCUR_VALUES
 attempts preserved the peer's value. SQL_CONCUR_READ_ONLY rejected all
 24 writes and the legacy SQL_CONCUR_LOCK still permitted all 24.
 
+Windows x64 passed on 898ced6. The installed DLL matched the package.
+All 108 concurrent edits, 54 missing rows and additional cases matched
+the Linux run. Independent reads of the six cursor databases confirmed
+the peer's case change, original values and storage types. The GUI saved
+both CheckCursorValues settings. SQLConnect, replay, explicit overrides
+and temporary DSN cleanup passed. Upgrading preserved 16 DSN settings.
+All 25 databases passed integrity checks. The inventory, 4,788 metadata
+and reuse records, 504 functional groups, .NET and pyodbc passed with the
+same six known Windows ANSI length exceptions.
+
+## Cursor attributes on alpha.368
+
+The alpha.367 probe fetched 10, committed 20 on a second connection and
+overwrote it with 30 through an insensitive cursor. The statement still
+had write access. Explicit lock and row version requests could likewise
+leave the unprotected legacy mode active.
+
+An explicit SQL_INSENSITIVE request now selects a static read-only
+snapshot, including on StepAPI connections. SQL_REFRESH preserves the
+snapshot. SQLSetPos changes, bookmark writes and WHERE CURRENT OF fail.
+SQL_UNSPECIFIED clears the snapshot requirement without granting write
+access. A subsequent explicit SQL_CONCUR_VALUES request permits protected
+cursor changes and clears insensitivity. Selecting SQL_SENSITIVE after
+read-only mode requests a dynamic cursor with value comparison. The
+existing database read-only policy still applies. See Microsoft's
+[cursor attribute relationships](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/cursor-characteristics-and-cursor-type?view=sql-server-ver17).
+
+Explicit SQL_CONCUR_LOCK and SQL_CONCUR_ROWVER requests now select
+SQL_CONCUR_VALUES and return SQL_SUCCESS_WITH_INFO (01S02), following
+the [SQLSetStmtAttr substitution rules](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17).
+The driver uses the same rules for new statement defaults, legacy options
+and SQLSetScrollOptions. SQL_SCROLL_CONCURRENCY is 0x09. The four
+cursor capability masks omit row locking. Value comparison applies to
+updatable scrollable cursors only. SQL_LOCK_TYPES still reports only
+SQL_LCK_NO_CHANGE. Explicit SQLSetPos lock and unlock remain unsupported.
+See the [compatibility exception for implicit defaults](COMPATIBILITY.md#concurrent-positioned-updates).
+
+Linux direct Unicode and unixODBC Unicode and ANSI tests passed 96
+snapshot cases and 48 substitutions under DELETE and WAL with StepAPI
+and CheckCursorValues independently off and on. The suite also passed
+ASan and UBSan. A separate process test retained 20 in 192 update
+and delete attempts covering both attribute orders and all four explicit
+concurrency requests.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py MANIFEST_SHA256 --cursor-values` with the
+`install_cis_acceptance.py MANIFEST_SHA256 --cursor-policy` with the
 matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
-synthetic types.db. After the inventory, enable the checkbox in the
-temporary User DSN, save, reopen and clear it. The test checks persistence,
-SQLConnect, replay and connection-string overrides. Expect
-`PASS CURSOR VALUES 108` and `PASS CIS upgrade checks and cursor value checks`.
+synthetic types.db. This repeats the upgrade and earlier suites, then
+uses noninteractive ConfigDSN on a disposable User DSN. Expect
+`PASS CURSOR POLICY 96 snapshots 48 substitutions`, `PASS CURSOR VALUES 108`
+and `PASS CIS upgrade checks and cursor policy`. The `--cursor-values`
+option retains the interactive checkbox test.
 
 ## Remaining work
 
@@ -936,8 +981,9 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [optimistic cursor writes](#optimistic-cursor-writes-on-alpha367) and the DSN editor on Windows.
-2. Continue the capability audit, especially lock and cursor sensitivity claims.
+1. Verify the [cursor attribute changes](#cursor-attributes-on-alpha368) on Windows.
+2. Continue the capability audit with row counts, result limits and
+   forward-only statements.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

@@ -6714,8 +6714,8 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     d->pwdLen = 0;
     d->step_enable = getbool(sflag);
     d->trans_disable = getbool(ntflag);
-    d->curtype = d->step_enable ?
-	SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
+    d->curtype = d->step_enable && !d->insensitive ?
+        SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
     tmp = strtol(busy, &endp, 0);
     if (endp && *endp == '\0' && endp != busy) {
 	busyto = tmp;
@@ -18261,6 +18261,49 @@ desc_header(STMT *s, CISDESC *d, SQLINTEGER attr, SQLPOINTER val)
     return SQL_SUCCESS;
 }
 
+/* SQLite has neither row reservations nor per-row version tokens.
+ * Keep the legacy default separate from an explicit locking request.
+ * Validate the full application value before narrowing it. */
+static SQLRETURN
+set_cursor_mode(SQLULEN value, SQLUINTEGER *mode, int *insensitive)
+{
+    if (value != SQL_CONCUR_READ_ONLY && value != SQL_CONCUR_LOCK &&
+        value != SQL_CONCUR_ROWVER && value != SQL_CONCUR_VALUES) return SQL_ERROR;
+#ifdef FULL_METADATA
+    *mode = value == SQL_CONCUR_READ_ONLY ? SQL_CONCUR_READ_ONLY : SQL_CONCUR_VALUES;
+#else
+    *mode = SQL_CONCUR_READ_ONLY;
+#endif
+    *insensitive = *mode == SQL_CONCUR_READ_ONLY;
+    return *mode == value ? SQL_SUCCESS : SQL_SUCCESS_WITH_INFO;
+}
+
+#ifdef SQL_ATTR_CURSOR_SENSITIVITY
+static int
+set_cursor_sensitivity(SQLULEN value, int *type, SQLUINTEGER *mode, int *insensitive)
+{
+    switch (value) {
+    case SQL_INSENSITIVE:
+        *type = SQL_CURSOR_STATIC;
+        *mode = SQL_CONCUR_READ_ONLY;
+        break;
+    case SQL_SENSITIVE:
+        *type = SQL_CURSOR_DYNAMIC;
+#ifdef FULL_METADATA
+        if (*mode == SQL_CONCUR_READ_ONLY) *mode = SQL_CONCUR_VALUES;
+#endif
+        break;
+    case SQL_UNSPECIFIED:
+        if (*type == SQL_CURSOR_DYNAMIC) *type = SQL_CURSOR_STATIC;
+        break;
+    default:
+        return 0;
+    }
+    *insensitive = value == SQL_INSENSITIVE;
+    return 1;
+}
+#endif
+
 static SQLRETURN
 drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
 	       SQLINTEGER buflen)
@@ -18324,7 +18367,8 @@ drvsetstmtattr(SQLHSTMT stmt, SQLINTEGER attr, SQLPOINTER val,
     case SQL_ATTR_CURSOR_TYPE:
         if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_cursor_option;
         s->curtype = (int)uval;
-        if (uval == SQL_CURSOR_DYNAMIC) s->insensitive = 0;
+        if (uval == SQL_CURSOR_DYNAMIC || uval == SQL_CURSOR_KEYSET_DRIVEN)
+            s->insensitive = 0;
         return SQL_SUCCESS;
     case SQL_ATTR_CURSOR_SCROLLABLE:
         if (uval != SQL_NONSCROLLABLE && uval != SQL_SCROLLABLE) {
@@ -18356,29 +18400,19 @@ invalid_cursor_option:
     e01s02:
         setstat(s, -1, "option value changed", "01S02");
         return SQL_SUCCESS_WITH_INFO;
-    case SQL_CONCURRENCY:
-        if (uval == SQL_CONCUR_ROWVER) goto e01s02;
-#ifndef FULL_METADATA
-        if (uval == SQL_CONCUR_VALUES) goto e01s02;
-#endif
-        if (uval != SQL_CONCUR_LOCK && uval != SQL_CONCUR_READ_ONLY &&
-            uval != SQL_CONCUR_VALUES) goto invalid_cursor_option;
-        s->concurrency = (SQLUINTEGER)uval;
-	return SQL_SUCCESS;
+    case SQL_CONCURRENCY: {
+        SQLRETURN rc = set_cursor_mode((SQLULEN)val, &s->concurrency, &s->insensitive);
+        if (rc == SQL_ERROR) goto invalid_cursor_option;
+        if (s->insensitive && s->curtype != SQL_CURSOR_FORWARD_ONLY)
+            s->curtype = SQL_CURSOR_STATIC;
+        if (rc == SQL_SUCCESS_WITH_INFO) goto e01s02;
+        return SQL_SUCCESS;
+    }
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-        if (uval == SQL_SENSITIVE) {
-            s->curtype = SQL_CURSOR_DYNAMIC;
-            s->insensitive = 0;
-            return SQL_SUCCESS;
-        }
-        if (uval != SQL_UNSPECIFIED && uval != SQL_INSENSITIVE) {
-            setstat(s, -1, "invalid cursor sensitivity", "HY024");
-            return SQL_ERROR;
-        }
-        if (s->curtype == SQL_CURSOR_DYNAMIC) s->curtype = SQL_CURSOR_STATIC;
-        s->insensitive = uval == SQL_INSENSITIVE;
-	return SQL_SUCCESS;
+        if (!set_cursor_sensitivity((SQLULEN)val, &s->curtype, &s->concurrency,
+                                    &s->insensitive)) goto invalid_cursor_option;
+        return SQL_SUCCESS;
 #endif
     case SQL_ATTR_QUERY_TIMEOUT:
         return set_query_timeout(s, (SQLULEN) val);
@@ -20009,6 +20043,8 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
 {
     STMT *s = (STMT *)stmt;
     SQLRETURN ret = SQL_ERROR;
+    SQLUINTEGER mode;
+    int insensitive;
 
     HSTMT_NO_PENDING_LOCK(stmt);
     if (!rowset || (rowkeyset > 0 && rowkeyset < rowset)) {
@@ -20016,22 +20052,22 @@ SQLSetScrollOptions(SQLHSTMT stmt, SQLUSMALLINT concur, SQLLEN rowkeyset,
     } else if (rowkeyset != SQL_SCROLL_DYNAMIC && rowkeyset != SQL_SCROLL_STATIC &&
                rowkeyset != SQL_SCROLL_KEYSET_DRIVEN && rowkeyset != SQL_SCROLL_FORWARD_ONLY) {
         setstat(s, -1, "unsupported cursor model", "HYC00");
-    } else if (concur != SQL_CONCUR_READ_ONLY && concur != SQL_CONCUR_LOCK
-#ifdef FULL_METADATA
-               && concur != SQL_CONCUR_VALUES
-#endif
-               ) {
+    } else if (set_cursor_mode(concur, &mode, &insensitive) == SQL_ERROR) {
         setstat(s, -1, "unsupported concurrency", "HYC00");
     } else if (cursor_open(s)) {
         setstat(s, -1, "cursor is open", "24000");
     } else {
         ret = legacy_rowset(s, rowset);
         if (ret == SQL_SUCCESS) {
-            if (rowkeyset == SQL_SCROLL_DYNAMIC) s->insensitive = 0;
             s->curtype = rowkeyset == SQL_SCROLL_DYNAMIC ? SQL_CURSOR_DYNAMIC :
                 rowkeyset == SQL_SCROLL_KEYSET_DRIVEN ? SQL_CURSOR_KEYSET_DRIVEN :
                 rowkeyset == SQL_SCROLL_STATIC ? SQL_CURSOR_STATIC : SQL_CURSOR_FORWARD_ONLY;
-            s->concurrency = concur;
+            s->concurrency = mode;
+            s->insensitive = insensitive && s->curtype == SQL_CURSOR_STATIC;
+            if (mode != concur) {
+                setstat(s, -1, "option value changed", "01S02");
+                ret = SQL_SUCCESS_WITH_INFO;
+            }
         }
     }
     HSTMT_UNLOCK(stmt);
@@ -20602,7 +20638,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_SCROLL_CONCURRENCY:
-	*((SQLUINTEGER *) val) = SQL_SCCO_LOCK | SQL_SCCO_READ_ONLY;
+        *((SQLUINTEGER *) val) = SQL_SCCO_READ_ONLY;
 #ifdef FULL_METADATA
         *((SQLUINTEGER *) val) |= SQL_SCCO_OPT_VALUES;
 #endif
@@ -20967,8 +21003,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
     case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES2:
     case SQL_STATIC_CURSOR_ATTRIBUTES2:
-	*((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
-	    SQL_CA2_LOCK_CONCURRENCY;
+        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY;
 #ifdef FULL_METADATA
         if (type == SQL_STATIC_CURSOR_ATTRIBUTES2)
             *((SQLUINTEGER *) val) |= SQL_CA2_OPT_VALUES_CONCURRENCY;
@@ -20985,7 +21020,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof(SQLUINTEGER);
         break;
     case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:
-        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY | SQL_CA2_LOCK_CONCURRENCY |
+        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
             SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_ADDITIONS | SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
@@ -20998,7 +21033,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *valLen = sizeof(SQLUINTEGER);
         break;
     case SQL_KEYSET_CURSOR_ATTRIBUTES2:
-        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY | SQL_CA2_LOCK_CONCURRENCY |
+        *((SQLUINTEGER *) val) = SQL_CA2_READ_ONLY_CONCURRENCY |
             SQL_CA2_OPT_VALUES_CONCURRENCY |
             SQL_CA2_SENSITIVITY_DELETIONS | SQL_CA2_SENSITIVITY_UPDATES;
         *valLen = sizeof(SQLUINTEGER);
@@ -21996,31 +22031,24 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         return SQL_SUCCESS;
 #ifdef SQL_ATTR_CURSOR_SENSITIVITY
     case SQL_ATTR_CURSOR_SENSITIVITY:
-        if ((SQLULEN) val == SQL_SENSITIVE) {
-            d->curtype = SQL_CURSOR_DYNAMIC;
-            d->insensitive = 0;
-            return SQL_SUCCESS;
-        }
-        if ((SQLULEN) val != SQL_UNSPECIFIED && (SQLULEN) val != SQL_INSENSITIVE)
-            goto invalid_default;
-        if (d->curtype == SQL_CURSOR_DYNAMIC) d->curtype = SQL_CURSOR_STATIC;
-        d->insensitive = (SQLULEN) val == SQL_INSENSITIVE;
+        if (!set_cursor_sensitivity((SQLULEN)val, &d->curtype, &d->concurrency,
+                                    &d->insensitive)) goto invalid_default;
         return SQL_SUCCESS;
 #endif
     case SQL_ATTR_CURSOR_TYPE:
         if ((SQLULEN) val > SQL_CURSOR_STATIC) goto invalid_default;
         d->curtype = (int)(SQLULEN)val;
-        if (d->curtype == SQL_CURSOR_DYNAMIC) d->insensitive = 0;
+        if (d->curtype == SQL_CURSOR_DYNAMIC || d->curtype == SQL_CURSOR_KEYSET_DRIVEN)
+            d->insensitive = 0;
         return SQL_SUCCESS;
-    case SQL_ATTR_CONCURRENCY:
-        if ((SQLULEN)val == SQL_CONCUR_ROWVER) goto adjusted_default;
-#ifndef FULL_METADATA
-        if ((SQLULEN)val == SQL_CONCUR_VALUES) goto adjusted_default;
-#endif
-        if ((SQLULEN)val != SQL_CONCUR_READ_ONLY && (SQLULEN)val != SQL_CONCUR_LOCK &&
-            (SQLULEN)val != SQL_CONCUR_VALUES) goto invalid_default;
-        d->concurrency = (SQLUINTEGER)(SQLULEN)val;
+    case SQL_ATTR_CONCURRENCY: {
+        SQLRETURN rc = set_cursor_mode((SQLULEN)val, &d->concurrency, &d->insensitive);
+        if (rc == SQL_ERROR) goto invalid_default;
+        if (d->insensitive && d->curtype != SQL_CURSOR_FORWARD_ONLY)
+            d->curtype = SQL_CURSOR_STATIC;
+        if (rc == SQL_SUCCESS_WITH_INFO) goto adjusted_default;
         return SQL_SUCCESS;
+    }
     case SQL_ATTR_USE_BOOKMARKS:
         if ((SQLULEN) val > SQL_UB_VARIABLE) {
 invalid_default:

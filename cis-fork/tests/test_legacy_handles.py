@@ -94,6 +94,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                 errors.append(f'{key}={value[0]:#x} expected {expected:#x}')
 
         flags(44, 0x17)  # forward, keyset, dynamic and static
+        flags(43, 9)     # read-only or optimistic value comparison
+        flags(78, 1)     # no row reservation or unlock
         flags(79, 31)    # position, refresh, update, delete, add
         flags(80, 3)     # positioned update and delete
         flags(10021, 2)
@@ -105,7 +107,7 @@ def exercise(lib, driver, version, log, masks_only=False):
             # NEXT only, or all scroll directions, no-change locking,
             # position, refresh, both positioned writes and all bulk operations.
             flags(key, 1 if not kind else 0xf7e4f)
-            flags(key + 1, (11 if kind else 3) | sensitivity)
+            flags(key + 1, (9 if kind else 1) | sensitivity)
             table = f'cursor_probe_{kind}'
             sql(db, f'CREATE TABLE {table}(id INTEGER PRIMARY KEY, v INTEGER)')
             sql(db, f'INSERT INTO {table} VALUES(11,101),(22,202)')

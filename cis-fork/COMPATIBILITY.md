@@ -40,11 +40,19 @@ Using SQLWritePrivateProfileString updated the value for SQLConnect,
 SQLDriverConnect and replay on the next connection. Use the profile API
 or restart the client after editing the file directly.
 
-The option defaults to off in all presets. SQL_CONCUR_LOCK remains the
-legacy default and does not reserve the row. Enabling this option cannot
-protect a client that explicitly selects SQL_CONCUR_LOCK or sends ordinary
-SQL updates. For those clients use an application version column and a
-matching WHERE condition if possible.
+The option defaults to off in all presets. With no explicit concurrency
+request and the option off, the legacy default still reads back as
+SQL_CONCUR_LOCK. It permits cursor edits without reserving the row or
+comparing original values. This compatibility exception differs from the
+ODBC read-only default. Enable the option before using concurrent editors.
+Ordinary SQL updates are outside this policy. Use an application version
+column and a matching WHERE condition if possible.
+
+Starting with alpha.368, explicitly setting SQL_CONCUR_LOCK or
+SQL_CONCUR_ROWVER selects SQL_CONCUR_VALUES with warning 01S02 in the
+full metadata builds. This includes setting the legacy default value back
+on a handle. Read the effective value after setting it. The driver advertises
+no row locks. See [cursor attributes](ODBC_API.md#cursor-attributes-on-alpha368).
 
 SQL_CONCUR_VALUES checks the complete primary key and the original values
 of every selected column, including unbound columns. It cannot detect a
@@ -348,9 +356,9 @@ datetime subtypes and bookmark record zero are outside this subset.
 ## Alpha.36 legacy ODBC calls
 
 SQLParamOptions sets the parameter array size and processed count pointer.
-SQLSetScrollOptions accepts SQL_CONCUR_LOCK or SQL_CONCUR_READ_ONLY.
-Alpha.367 also accepts SQL_CONCUR_VALUES for optimistic writes on
-updatable scrollable cursors. SQL_ROWSET_SIZE controls
+SQLSetScrollOptions accepts SQL_CONCUR_READ_ONLY and SQL_CONCUR_VALUES.
+Requests for SQL_CONCUR_LOCK or SQL_CONCUR_ROWVER use the same substitution
+as SQLSetStmtAttr starting with alpha.368. SQL_ROWSET_SIZE controls
 SQLExtendedFetch separately from SQL_ATTR_ROW_ARRAY_SIZE. Read-only
 cursor concurrency restricts positioned and bulk writes on that cursor.
 Use Open read-only in the registered DSN to restrict writes to the main database.
@@ -535,12 +543,14 @@ uses SQLULEN for SQL_ROWSET_SIZE, SQL_MAX_ROWS and SQL_MAX_LENGTH.
 SQLSetStmtOption retains the complete SQL_MAX_ROWS value on Win64.
 
 Request SQL_ATTR_CURSOR_SENSITIVITY = SQL_INSENSITIVE before execution
-for a materialized snapshot even on forward-only StepAPI connections.
-Memory use scales with the result size. SQL_UNSPECIFIED restores normal
-execution for subsequent statements. SQL_SENSITIVE remains unsupported.
+for a materialized snapshot even on StepAPI connections. Since alpha.368,
+this selects a static read-only cursor. Memory use scales with result size.
+SQL_UNSPECIFIED clears the fixed snapshot requirement while retaining
+the concurrency mode. Request SQL_CONCUR_VALUES to resume cursor writes.
+SQL_SENSITIVE requests a dynamic cursor subject to query eligibility.
 
-Remaining limits include dynamic and keyset cursors and implicit release of a descriptor shared by two
-statements through the Windows Driver Manager. Use explicit detach.
+Keep using explicit detach for a descriptor shared by two statements
+through the Windows Driver Manager.
 
 ## Alpha.49 statement length limits
 
@@ -569,8 +579,8 @@ After connecting, the driver also accepts SQL_QUERY_TIMEOUT (seconds),
 SQL_CURSOR_TYPE, SQL_CONCURRENCY and SQL_USE_BOOKMARKS as defaults for
 subsequent statement allocations. Timeout reads reflect the configured
 query timeout. The driver clamps oversized timeouts to UINT32_MAX.
-Dynamic and keyset requests select a static cursor with 01S02. Only
-read-only and lock concurrency are supported. Cursor read-only mode
+Ineligible dynamic and keyset requests select a static cursor with 01S02.
+See [concurrency defaults](#concurrent-positioned-updates). Cursor read-only mode
 restricts positioned changes and does not make the database read-only.
 Legacy statement option calls now support SQL_USE_BOOKMARKS too.
 Driver Managers may handle these options independently.
@@ -623,15 +633,14 @@ update when the key is identical. Independent cursors have separate caches.
 After connecting, driver-level SQL_ATTR_CURSOR_SCROLLABLE selects static
 or forward-only cursors for future statements. SQL_ATTR_CURSOR_SENSITIVITY
 accepts SQL_INSENSITIVE for a fixed snapshot or SQL_UNSPECIFIED for normal
-behavior. SQL_SENSITIVE returns 01S02 and keeps the current setting.
+behavior. SQL_SENSITIVE requests a dynamic cursor.
 Existing statements retain their settings. These connection defaults are
 driver extensions. Driver Managers may intercept them. For portable use,
 set both attributes on each statement before execution.
 
 Legacy statement options now validate cursor type, concurrency and data
 retrieval at full pointer width. Invalid cursor modes report HY024 in
-ODBC 3 without changing the selected mode. Dynamic and keyset requests
-still select static cursors with a warning.
+ODBC 3 without changing the selected mode.
 
 ## Alpha.56 opt-in keyset cursors
 

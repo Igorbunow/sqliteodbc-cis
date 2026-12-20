@@ -118,6 +118,7 @@ if __name__ == '__main__':
                 '--computed-integers': ('test_managed_odbc.py', 'computed integer checks'),
                 '--odbc-inventory': ('test_odbc_inventory.py', 'ODBC inventory'),
                 '--cursor-values': ('test_cursor_values.py', 'cursor value checks'),
+                '--cursor-policy': ('test_cursor_values.py', 'cursor policy'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
@@ -131,8 +132,9 @@ if __name__ == '__main__':
                     '--catalog-clients': catalogs + [selected],
                     '--computed-integers': catalogs + ['--catalog-clients', selected],
                     '--odbc-inventory': catalogs + ['--catalog-clients', '--computed-integers', selected],
-                    '--cursor-values': catalogs + ['--catalog-clients', '--computed-integers',
-                                                    '--odbc-inventory', selected],
+                    **{key: catalogs + ['--catalog-clients', '--computed-integers',
+                                        '--odbc-inventory', key]
+                       for key in ('--cursor-values', '--cursor-policy')},
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -162,6 +164,8 @@ if __name__ == '__main__':
                         command.extend(['--package', ROOT.name])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')
+                    elif key == '--cursor-policy':
+                        command.append('--auto-dsn')
                     subprocess.run(command, check=True)
                 report('PASS CIS upgrade checks and', suites[selected][1])
         except (Exception, KeyboardInterrupt):

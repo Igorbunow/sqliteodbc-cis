@@ -33,6 +33,10 @@ class CursorAPI(DecimalAPI):
         self.setdb = fn('SQLSetConnectAttr' + mode, P, I, P, I)
         self.end = fn('SQLEndTran', S, P, S)
         self.diag = fn('SQLGetDiagField' + mode, S, P, S, S, P, S, P)
+        if direct:
+            self.legacy = fn('SQLSetStmtOptionW', P, U, UL)
+            self.scroll_options = fn('SQLSetScrollOptions', P, U, L, U)
+            self.getdb = fn('SQLGetConnectAttrW', P, I, P, I, P)
 
     def sql(self, db, text, expected=None):
         with self.handle(3, db) as st:
@@ -46,12 +50,16 @@ class CursorAPI(DecimalAPI):
         self.ok(self.stmtattr(st, code, C.byref(out), C.sizeof(out), None), 'Get statement option')
         return out.value
 
-    def conflict(self, st, rc, row=None, changed=0):
+    def expect_state(self, handle, rc, expected, kind=3):
         state = C.create_string_buffer(6 * self.unit)
-        self.ok(self.rec(3, st, 1, state, C.byref(I()), C.create_string_buffer(1024), 512, C.byref(S())),
-                f'Read conflict diagnostic rc={rc}')
+        self.ok(self.rec(kind, handle, 1, state, C.byref(I()), C.create_string_buffer(1024), 512, C.byref(S())),
+                f'Read {expected} diagnostic rc={rc}')
         code = state.raw.decode(self.encoding).rstrip('\0')
-        require(rc == 1 and code == '01001', f'Conflict rc={rc}, SQLSTATE {code}')
+        require(rc == (1 if expected.startswith('01') else -1) and code == expected,
+                f'Expected {expected}, got rc={rc}, SQLSTATE {code}')
+
+    def conflict(self, st, rc, row=None, changed=0):
+        self.expect_state(st, rc, '01001')
         if row is not None:
             number = L(-1)
             self.ok(self.diag(3, st, 1, -1248, C.byref(number), 0, None), 'Diagnostic row')
@@ -229,17 +237,18 @@ def policy(api, settings, peer, label, note):
             api.conflict(st, api.pos(st, 1, 2, 0), 1)
             api.sql(peer, 'SELECT v FROM parts WHERE id=1', 20)
         with api.handle(3, db) as st:
-            for mode in (1, 2, 4):
+            for mode in (1, 4):
                 api.ok(api.setattr(st, 7, P(mode), 0), 'Override cursor mode')
                 require(api.attr(st, 7) == mode, 'Statement override')
         check_mode(api, db, 4)
         if api.direct:
-            for key in (43, 145, 147, 151, 168):
+            for key, expected in ((43, 9), (78, 1), (83, 0), (10001, 0),
+                                  (145, 121), (147, 1), (151, 105), (168, 9)):
                 mask = I()
                 api.ok(api.info(db, key, C.byref(mask), 4, None), f'Capability {key}')
-                require(bool(mask.value & 8) == (key != 147), f'Capability {key} mask {mask.value}')
-            api.ok(api.setdb(db, 7, P(2), 0), 'Connection override')
-            check_mode(api, db, 2)
+                require(mask.value == expected, f'Capability {key} mask {mask.value}')
+            api.ok(api.setdb(db, -2, P(1), 0), 'Connection snapshot')
+            check_mode(api, db, 1)
             api.ok(api.setdb(db, 116, P(1), 0), 'Pool reset')
             check_mode(api, db, 4)
     with api.opened(settings + 'CheckCursorValues=0;') as db:
@@ -254,7 +263,123 @@ def policy(api, settings, peer, label, note):
     note('PASS concurrency defaults, explicit overrides and read-only', label)
 
 
-def dsn_checks(dm, dll, path, note):
+def attributes(api, st, expected):
+    actual = tuple(api.attr(st, key) for key in (6, 7, -2, -1))
+    require(actual == expected, f'Cursor type, concurrency, sensitivity, scroll {actual} vs {expected}')
+
+
+def snapshot(api, db, peer, kind):
+    restore(api, peer)
+    with api.handle(3, db) as st:
+        api.ok(api.setattr(st, 6, P(kind), 0), 'Initial cursor type')
+        api.ok(api.setattr(st, -2, P(1), 0), 'Request SQL_INSENSITIVE')
+        attributes(api, st, (3, 1, 1, 1))
+        api.ok(api.setattr(st, 12, P(2), 0), 'Variable bookmarks')
+        api.ok(api.name(st, api.inbuf('ProtectedCursor'), -3), 'Cursor name')
+        key, size, v, n = C.c_int64(), L(), I(), L()
+        api.ok(api.bind(st, 0, -2, C.byref(key), 8, C.byref(size)), 'Bind key')
+        api.ok(api.bind(st, 1, 4, C.byref(v), 4, C.byref(n)), 'Bind value')
+        api.ok(api.exec(st, api.inbuf(QUERY), -3), 'Open snapshot')
+        attributes(api, st, (3, 1, 1, 1))
+        writable = L(-1)
+        api.ok(api.attr3(st, 1, 10, None, 0, None, C.byref(writable)), 'Column updatability')
+        require(writable.value == 0, 'Snapshot column claims to be updatable')
+        api.ok(api.fetch(st), 'Fetch snapshot')
+        require(v.value == 10 and key.value == 1, 'Initial snapshot')
+        api.sql(peer, 'UPDATE parts SET v=20 WHERE id=1')
+        api.ok(api.pos(st, 1, 1, 0), 'Refresh snapshot')
+        require(v.value == 10, 'Snapshot changed on SQL_REFRESH')
+        require(api.setattr(st, 7, P(4), 0) == -1, 'Changed open snapshot')
+        attributes(api, st, (3, 1, 1, 1))
+        v.value = 30
+        for op in (2, 3, 4):
+            require(api.pos(st, 1, op, 0) == -1, f'Allowed snapshot position {op}')
+        for op in (4, 5, 6):
+            require(api.bulk(st, op) == -1, f'Allowed snapshot bookmark {op}')
+        with api.handle(3, db) as writer:
+            for sql in ('UPDATE parts SET v=30', 'DELETE FROM parts'):
+                text = api.inbuf(sql + ' WHERE CURRENT OF ProtectedCursor')
+                require(api.exec(writer, text, -3) == -1, 'Allowed positioned snapshot write')
+        api.sql(peer, 'SELECT v FROM parts WHERE id=1', 20)
+        api.sql(peer, 'SELECT count(*) FROM parts', 3)
+        api.ok(api.close(st, 0), 'Close snapshot')
+        api.ok(api.setattr(st, 7, P(4), 0), 'Explicitly enable optimistic writes')
+        attributes(api, st, (3, 4, 0, 1))
+
+
+def substitution(api, db, peer, requested):
+    restore(api, peer)
+    with api.handle(3, db) as st:
+        api.ok(api.setattr(st, -2, P(1), 0), 'Start with a snapshot')
+        api.expect_state(st, api.setattr(st, 7, P(requested), 0), '01S02')
+        attributes(api, st, (3, 4, 0, 1))
+        v, n = I(), L()
+        api.ok(api.bind(st, 1, 4, C.byref(v), 4, C.byref(n)), 'Bind protected value')
+        api.ok(api.exec(st, api.inbuf(QUERY), -3), 'Open optimistic cursor')
+        api.ok(api.fetch(st), 'Fetch original')
+        require(v.value == 10, 'Unexpected original')
+        if api.direct:
+            for lock in (1, 2):
+                api.expect_state(st, api.pos(st, 1, 0, lock), 'HYC00')
+        api.sql(peer, 'UPDATE parts SET v=20 WHERE id=1')
+        v.value = 30
+        api.conflict(st, api.pos(st, 1, 2, 0), 1)
+        api.sql(peer, 'SELECT v FROM parts WHERE id=1', 20)
+        api.ok(api.pos(st, 1, 1, 0), 'Refresh after conflict')
+        require(v.value == 20, 'Still insensitive after mode change')
+        v.value = 40
+        api.ok(api.pos(st, 1, 2, 0), 'Retry')
+        api.sql(peer, 'SELECT v FROM parts WHERE id=1', 40)
+
+
+def direct_defaults(api, db, initial):
+    with api.handle(3, db) as prior:
+        for key, value, expected in ((-2, 1, (3, 1, 1, 1)), (7, 2, (3, 4, 0, 1)),
+                                     (7, 3, (3, 4, 0, 1)), (7, 1, (3, 1, 1, 1)),
+                                     (-2, 2, (2, 4, 2, 1)), (-2, 0, (3, 4, 0, 1))):
+            rc = api.setdb(db, key, P(value), 0)
+            if key == 7 and value in (2, 3):
+                api.expect_state(db, rc, '01S02', 2)
+            else:
+                api.ok(rc, 'Connection cursor setting')
+            for attr, want in zip((6, 7, -2, -1), expected):
+                number = I(-1)
+                api.ok(api.getdb(db, attr, C.byref(number), 4, None), 'Connection getter')
+                require(number.value == want, f'Unexpected DBC {attr}={number.value}')
+            with api.handle(3, db) as st:
+                attributes(api, st, expected)
+            attributes(api, prior, initial)
+        for mode in (2, 3):
+            api.expect_state(prior, api.legacy(prior, 7, mode), '01S02')
+            require(api.attr(prior, 7) == 4, 'Legacy option fallback')
+            api.expect_state(prior, api.scroll_options(prior, mode, -3, 1), '01S02')
+            attributes(api, prior, (3, 4, 0, 1))
+        api.expect_state(prior, api.setattr(prior, 7, P(99), 0), 'HY024')
+        attributes(api, prior, (3, 4, 0, 1))
+    api.ok(api.setdb(db, 116, P(1), 0), 'Reset connection policy')
+    with api.handle(3, db) as st:
+        attributes(api, st, initial)
+
+
+def cursor_policy(api, settings, peer, label, note):
+    for step in (0, 1):
+        for enabled in (0, 1):
+            note('Testing', label, 'policy', step, enabled)
+            with api.opened(settings + f'StepAPI={step};CheckCursorValues={enabled};') as db:
+                initial = (0 if step else 3, 4 if enabled else 2, 0, 1-step)
+                with api.handle(3, db) as st:
+                    attributes(api, st, initial)
+                for kind in range(4):
+                    snapshot(api, db, peer, kind)
+                for requested in (2, 3):
+                    substitution(api, db, peer, requested)
+                if api.direct:
+                    direct_defaults(api, db, initial)
+            note('PASS snapshot and concurrency policy', label, step, enabled)
+    restore(api, peer)
+
+
+def dsn_checks(dm, dll, path, note, automatic):
     import winreg as reg
     from test_windows_odbc import ODBC_INI, user_dsn
     from test_windows_trace import dialog
@@ -269,7 +394,14 @@ def dsn_checks(dm, dll, path, note):
             (1, '1/2. Advanced. Enable Check cursor values. Leave other settings unchanged. Click OK.'),
             (0, '2/2. Advanced. Verify Check cursor values is checked, then uncheck it. Click OK.'),
         ):
-            dialog(name, step, True, 'Alpha.367')
+            if automatic:
+                change = C.WinDLL('odbccp32').SQLConfigDataSource
+                change.argtypes = [P, U, C.c_char_p, C.c_char_p]
+                change.restype = I
+                fields = f'DSN={name}\0CheckCursorValues={enabled}\0\0'.encode('ascii')
+                require(change(None, 2, DRIVER.encode('ascii'), fields), 'Configure temporary DSN')
+            else:
+                dialog(name, step, True, 'Check cursor values')
             with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
                 saved = reg.QueryValueEx(key, 'CheckCursorValues')[0]
                 require(saved == str(enabled), f'Saved CheckCursorValues={saved}')
@@ -280,7 +412,8 @@ def dsn_checks(dm, dll, path, note):
             with api.opened(f'DSN={name};CheckCursorValues={1-enabled};') as db:
                 check_mode(api, db, 2 if enabled else 4)
             note('PASS saved CheckCursorValues, replay and override', enabled)
-    note('PASS cursor values GUI and temporary DSN cleanup')
+    note('PASS cursor values ConfigDSN and temporary DSN cleanup' if automatic else
+         'PASS cursor values GUI and temporary DSN cleanup')
 
 
 def run(folder, note):
@@ -288,7 +421,9 @@ def run(folder, note):
     if WIN:
         from test_windows_trace import verified_driver
         parser.add_argument('--package')
-        dll = verified_driver(parser.parse_args().package)
+        parser.add_argument('--auto-dsn', action='store_true')
+        args = parser.parse_args()
+        dll = verified_driver(args.package)
         direct, dm = C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')
     else:
         parser.add_argument('--library', type=Path, required=True)
@@ -315,12 +450,14 @@ def run(folder, note):
                     total += 6
                 edges(api, db, peer, label, note)
                 policy(api, settings, peer, label, note)
+                cursor_policy(api, settings, peer, label, note)
             with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as verify:
                 require(verify.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
             note('PASS cursor conflicts', label)
     require(total == 108, 'Incomplete matrix')
     if WIN:
-        dsn_checks(dm, dll, path, note)
+        dsn_checks(dm, dll, path, note, args.auto_dsn)
+    note('PASS CURSOR POLICY 96 snapshots 48 substitutions')
     note('PASS CURSOR VALUES', total)
 
 

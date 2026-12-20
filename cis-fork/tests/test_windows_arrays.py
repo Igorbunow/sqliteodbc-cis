@@ -1012,7 +1012,7 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
     print('PASS shared ARD', route, flush=True)
 
 
-def cursor_state(api, dbc, dll, step):
+def cursor_state(api, dbc, dll, step, write_dbc):
     def fn(name, *args):
         f = getattr(dll, name)
         f.argtypes, f.restype = args, S
@@ -1126,7 +1126,12 @@ def cursor_state(api, dbc, dll, step):
                 and width.value == 4 and value.value == requested, f'Cursor default {key}')
     with api.handle(3, dbc) as st:
         for key, original in saved.items():
-            require(setdbc(dbc, key, original, 0) == 0, 'Restore cursor defaults')
+            rc = setdbc(dbc, key, original, 0)
+            if key == 7 and original == 2:
+                require(rc == 1 and any(d[0] == '01S02' for d in api.diagnostics(2, dbc)),
+                        'Explicit legacy lock request')
+            else:
+                require(rc == 0, 'Restore cursor defaults')
         for key, expected in defaults.items():
             require(option(st, key, C.byref(value)) == 0 and value.value == expected,
                     f'Inherited cursor option {key}')
@@ -1135,6 +1140,8 @@ def cursor_state(api, dbc, dll, step):
         read(14, 2)
     with api.handle(3, dbc) as st:
         for key, expected in saved.items():
+            if key == 7 and expected == 2:
+                expected = 4  # Explicit LOCK selects optimistic value comparison.
             require(option(st, key, C.byref(value)) == 0 and value.value == expected,
                     f'Restored cursor option {key}')
         require(setopt(st, 12, 1) == 0 and option(st, 12, C.byref(value)) == 0
@@ -1185,7 +1192,7 @@ def cursor_state(api, dbc, dll, step):
         for key in (6, 7, 11, 12):
             require(setopt(st, key, (1 << 32) + 1) == -1, f'Truncated option {key}')
         read(6, 0)
-        read(7, 2)
+        read(7, 1)  # Clearing sensitivity alone must not enable writes.
         read(11, 1)
         read(-2, 0)
         require(setopt(st, 6, 2) == 0, 'Dynamic request')
@@ -1195,6 +1202,9 @@ def cursor_state(api, dbc, dll, step):
     require(setdbc(dbc, 6, saved[6], 0) == 0, 'Restore initial cursor')
     print('PASS scroll and snapshot defaults, StepAPI', step)
 
+    # A fresh handle can exercise the original implicit write policy. An
+    # explicit SQL_CONCUR_LOCK would instead select SQL_CONCUR_VALUES.
+    dbc = write_dbc
     close = fn('SQLCloseCursor', P)
     with api.handle(3, dbc) as writer, api.handle(3, dbc) as st:
         api.exec(writer, 'CREATE TEMP TABLE keys56(a TEXT,b INTEGER,v INTEGER,'
@@ -1528,8 +1538,9 @@ def cursor_state(api, dbc, dll, step):
         keys, ids, values = (L * 2)(), (L * 2)(), (I * 2)()
         kl, il, vl = (L * 2)(), (L * 2)(), (L * 2)()
         status, count = (U * 2)(), UL()
-        for attr, arg in ((6, 2), (7, 2), (12, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
+        for attr, arg in ((6, 2), (12, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
             api.ok(put(st, attr, arg, 0), 3, st, 'Bookmark write setup')
+        read(7, 2)
         for col, kind, buf, width, lengths in ((0, -2, keys, 8, kl), (1, 4, values, 4, vl),
                                                (2, -25, ids, 8, il)):
             api.ok(api.bind(st, col, kind, buf, width, lengths), 3, st, 'Bind bookmark write')
@@ -1585,8 +1596,9 @@ def cursor_state(api, dbc, dll, step):
         api.ok(name_cursor(st, textbuf(cursor, 'W'), -3), 3, st, 'Name dynamic cursor')
         status, count = (U * 2)(), UL()
         values, ids, vl, il = (I * 2)(), (I * 2)(), (L * 2)(), (L * 2)()
-        for attr, arg in ((6, 2), (7, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
+        for attr, arg in ((6, 2), (1, 2), (27, 2), (25, status), (26, C.byref(count))):
             api.ok(put(st, attr, arg, 0), 3, st, 'Positioned dynamic setup')
+        read(7, 2)
         api.ok(api.bind(st, 1, 4, values, 4, vl), 3, st, 'Bind values')
         api.ok(api.bind(st, 2, 4, ids, 4, il), 3, st, 'Bind keys')
         api.exec(st, 'SELECT v,id FROM live62 WHERE visible=1 ORDER BY id')
@@ -4058,6 +4070,8 @@ def cursor_state(api, dbc, dll, step):
         with api.handle(3, dbc) as st:
             api.ok(put(st, 6, 3, 0), 3, st, 'Static pair')
             api.ok(put(st, 7, 1, 0), 3, st, 'Read-only cursor')
+            api.ok(put(st, -2, 0, 0), 3, st, 'Allow explicit refresh on read-only cursor')
+            read(7, 1)
             api.exec(st, 'SELECT v,z,b,a FROM pair53 ORDER BY b')
             api.ok(api.fetch(st), 3, st, 'Read composite key')
             buf, n = C.create_string_buffer(32), L()
@@ -4976,6 +4990,16 @@ def direct_rows(path):
                 comment_checks(api, dbc136, dll)
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'Version')
+        def check_cursors(write_dbc, step):
+            with api.handle(2, env) as defaults:
+                text = f'Database=:memory:;StepAPI={step};'
+                api.ok(api.open(defaults, None, textbuf(text, 'W'), -3, None, 0, None, 0),
+                       2, defaults, 'Cursor default connection')
+                try:
+                    cursor_state(api, defaults, dll, step, write_dbc)
+                finally:
+                    api.ok(api.disconnect(defaults), 2, defaults, 'Cursor default disconnect')
+
         with api.handle(2, env) as dbc:
             api.ok(api.open(dbc, None, textbuf('Database=:memory:;', 'W'), -3,
                             None, 0, None, 0), 2, dbc, 'Direct connection')
@@ -4991,7 +5015,7 @@ def direct_rows(path):
                 guid_text_inputs(api, dbc, 0, dll)
                 parameter_description_checks(api, dbc, dll)
                 escape_marker_checks(api, dbc, dll)
-                cursor_state(api, dbc, dll, 0)
+                check_cursors(dbc, 0)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
         with api.handle(2, env) as dbc:
@@ -5007,7 +5031,7 @@ def direct_rows(path):
                 guid_text_inputs(api, dbc, 1, dll)
                 parameter_description_checks(api, dbc, dll)
                 escape_marker_checks(api, dbc, dll)
-                cursor_state(api, dbc, dll, 1)
+                check_cursors(dbc, 1)
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, "Direct StepAPI disconnect")
         for step in (0, 1):
