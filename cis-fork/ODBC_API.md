@@ -458,7 +458,48 @@ Linux passed all 3,500 checks with bundled SQLite 3.55.0.
 The [recovery suite](#process-recovery-and-metadata-on-alpha356) also
 passed all 42 process exits and 61,985 checks on the same Linux build,
 including 17,010 matching foreign key deferrability results.
-Windows acceptance is pending. Expect `PASS JOIN METADATA 3500`.
+Windows x64 build 22622 passed all 3,500 checks at 20261220T191741Z.
+The installed DLL and scripts matched the 349c04c package and sources.
+Every configuration passed 175 checks. All 20 runs returned the
+composite key of PkReverse in (b, a) order, including all eight with
+LongNames. The 80 attached catalog checks, 800 peer checks, 40 WAL
+snapshot checks and 20 independent integrity checks passed. Both
+closed files were intact and contained no leftover test tables.
+See the [upgrade results](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha357).
+
+### Type catalog, GUID and schema changes on alpha.357
+
+Run the [type and GUID suite](tests/test_guid_convert.py) through
+unixODBC with
+`python3 -B cis-fork/tests/test_guid_convert.py --library /path/to/unicode-driver.so`.
+On Windows x64 use
+`py -3-64 -X utf8 test_guid_convert.py --package cis-349c04c` in the
+staged test folder with test_join_metadata.py, test_windows_odbc.py
+and test_windows_trace.py. The suite verifies the installed DLL and
+uses disposable User DSNs. It writes `logs/<UTC>/session.log` and
+two private database files in the same directory.
+
+Each of the 20 configurations above runs 12 groups for type and GUID
+handling and 12 for schema changes. SQLGetTypeInfo must return 23
+rows spanning 20 type codes. The test compares all 19 fields of each
+filtered row with the full catalog. It exercises conversion masks,
+GUID literals and parameters, rejected inputs, NOSCAN, signed results,
+case sensitivity and identifiers containing dots.
+
+One client prepares a SELECT once and keeps its 64-bit parameter,
+BIGINT and GUID bindings. A second client adds and renames columns,
+rolls back a schema change and a data update, then drops a column
+and replaces the table. The replacement keeps the same column names
+and count but changes a nullable VARCHAR to a required INTEGER.
+For each of six states the first client requests an empty result
+and a matching row. After the first fetch, SQLDescribeCol, SQLColAttribute
+and the implementation row descriptor must agree on the current
+metadata. The test checks the original buffers, GUID byte order, NULL
+indicators and unbound values. After all ODBC connections close,
+SQLite verifies the journal mode, integrity and removal of test objects.
+
+Linux passed all 480 groups with the 349c04c driver and SQLite 3.55.0.
+Windows acceptance is pending. Expect `PASS TYPE CATALOG AND GUID 480`.
 
 ## Remaining work
 

@@ -1,4 +1,6 @@
-"""Check type catalog consistency and GUID escapes through ANSI and wide entry points."""
+"""Check the type catalog, GUIDs and result metadata through both ODBC managers."""
+import argparse
+from contextlib import closing
 import ctypes as C
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -8,13 +10,31 @@ import sys
 import traceback
 from uuid import UUID
 
-from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, require, textbuf, user_dsn
+from test_join_metadata import OPTIONS, WIN, connection, manager, source
+from test_windows_odbc import ODBC, P, S, L, require, textbuf
 
 ROOT = Path(__file__).resolve().parent
 GUID = 'FEDCBA98-7654-ABCD-9876-0123456789AB'
 
 
+def output(buffer, mode):
+    # Both managers use 16-bit SQLWCHAR even on hosts with 32-bit wchar_t.
+    data = bytes(buffer).decode('utf-16le' if mode == 'W' else 'ascii')
+    text, sep, _ = data.partition('\0')
+    require(sep, 'Missing output terminator')
+    return text
+
+
+def descriptor_functions(dm, mode):
+    attr = getattr(dm, 'SQLGetStmtAttr' + mode)
+    attr.argtypes, attr.restype = [P, C.c_int32, P, C.c_int32, P], S
+    field = getattr(dm, 'SQLGetDescField' + mode)
+    field.argtypes, field.restype = [P, S, S, P, C.c_int32, P], S
+    return attr, field
+
+
 def checks(api, h, mode, note, longnames=False):
+    dm = manager()
     for kind in (56, 62, 70, 122, 125, 126, 54, 61, 173):
         mask, length = C.c_uint32(), S()
         api.ok(api.info[mode](h, kind, C.byref(mask), 4, C.byref(length)), 2, h, 'SQLGetInfo')
@@ -29,13 +49,14 @@ def checks(api, h, mode, note, longnames=False):
         return '{fn CONVERT(' + expr + ', SQL_GUID)}'
 
     query = 'SELECT ' + cv("'" + GUID + "'")
-    native = getattr(C.WinDLL('odbc32.dll'), 'SQLNativeSql' + mode)
+    native = getattr(dm, 'SQLNativeSql' + mode)
     native.argtypes = [P, P, C.c_int32, P, C.c_int32, C.POINTER(C.c_int32)]
     native.restype = S
-    out = C.create_unicode_buffer(512) if mode == 'W' else C.create_string_buffer(512)
+    out = textbuf('?' * 511, mode)
     length = C.c_int32()
-    api.ok(native(h, textbuf(query, mode), -3, out, len(out), C.byref(length)), 2, h, 'Native SQL')
-    translated = out.value if mode == 'W' else out.value.decode('ascii')
+    api.ok(native(h, textbuf(query, mode), -3, out, 512, C.byref(length)), 2, h, 'Native SQL')
+    translated = output(out, mode)
+    require(length.value == len(translated), 'Native SQL length')
     note('Native SQL', translated)
     require('cis_cv(' in translated and 'SQL_GUID' not in translated, 'Missing GUID rewrite')
     api.value(h, translated, GUID.lower().encode(), mode=mode)
@@ -67,7 +88,7 @@ def checks(api, h, mode, note, longnames=False):
                     'Expected conversion error')
     api.value(h, query, GUID.lower().encode(), mode=mode)
     note('PASS rejection and recovery', mode)
-    typeinfo = getattr(C.WinDLL('odbc32.dll'), 'SQLGetTypeInfo' + mode)
+    typeinfo = getattr(dm, 'SQLGetTypeInfo' + mode)
     typeinfo.argtypes, typeinfo.restype = [P, S], S
     for target in (-11, 0):
         with api.handle(3, h) as st:
@@ -97,8 +118,9 @@ def checks(api, h, mode, note, longnames=False):
 
     literal = "{GuId '" + GUID + "'}"
     sql = "SELECT " + literal
-    api.ok(native(h, textbuf(sql, mode), -3, out, len(out), C.byref(length)), 2, h, 'GUID SQL')
-    result = out.value if mode == 'W' else out.value.decode('ascii')
+    api.ok(native(h, textbuf(sql, mode), -3, out, 512, C.byref(length)), 2, h, 'GUID SQL')
+    result = output(out, mode)
+    require(length.value == len(result), 'GUID SQL length')
     require(result == "SELECT '" + GUID.lower() + "'", result)
     api.value(h, sql, UUID(GUID).bytes_le, -11, mode=mode)
     api.value(h, 'SELECT ' + cv(literal), GUID.lower().encode(), mode=mode)
@@ -106,7 +128,7 @@ def checks(api, h, mode, note, longnames=False):
     for bad in ("{guid 'bad'}", "{guid '" + GUID + "' extra}", "{guid ?}",
                 "{guid '" + GUID + "'", cv("{guid 'bad'}"), "{guid '" + GUID[:-1] + "X'}"):
         sql = 'SELECT ' + bad
-        rc = native(h, textbuf(sql, mode), -3, out, len(out), C.byref(length))
+        rc = native(h, textbuf(sql, mode), -3, out, 512, C.byref(length))
         require(rc == -1, f'Native SQL accepted {bad}')
         with api.handle(3, h) as st:
             rc = api.direct[mode](st, textbuf(sql, mode), -3)
@@ -115,7 +137,7 @@ def checks(api, h, mode, note, longnames=False):
                     f'Expected literal error {bad} {diag}')
     api.value(h, 'SELECT ' + literal, GUID.lower().encode(), mode=mode)
     note('PASS GUID literals and recovery', mode)
-    set_attr = getattr(C.WinDLL('odbc32.dll'), 'SQLSetStmtAttr' + mode)
+    set_attr = getattr(dm, 'SQLSetStmtAttr' + mode)
     set_attr.argtypes, set_attr.restype = [P, C.c_int32, P, C.c_int32], S
     with api.handle(3, h) as st:
         api.ok(set_attr(st, 2, P(1), 0), 3, st, 'NOSCAN on')
@@ -144,7 +166,9 @@ def checks(api, h, mode, note, longnames=False):
 
     full = catalog(0)
     codes = [int(row[1]) for row in full]
-    require(codes == sorted(codes), 'Catalog order')
+    expected_codes = [-11, -10, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, -1,
+                      1, 4, 5, 6, 8, 8, 12, 91, 92, 93]
+    require(codes == expected_codes, f'Unexpected type catalog {codes}')
     for code in sorted(set(codes) | {-2}):
         filtered = catalog(code)
         expected = [row for row in full if int(row[1]) == code]
@@ -179,11 +203,7 @@ def checks(api, h, mode, note, longnames=False):
             mismatches.append((row[0], row[7], row[11]))
     require(not mismatches, f'CASE_SENSITIVE / AUTO_UNIQUE_VALUE mismatch {mismatches}')
     note('PASS TYPE FLAGS', mode, len(full))
-    dm = C.WinDLL('odbc32.dll')
-    attr = getattr(dm, 'SQLGetStmtAttr' + mode)
-    attr.argtypes, attr.restype = [P, C.c_int32, P, C.c_int32, P], S
-    field = getattr(dm, 'SQLGetDescField' + mode)
-    field.argtypes, field.restype = [P, S, S, P, C.c_int32, P], S
+    attr, field = descriptor_functions(dm, mode)
     with api.handle(3, h) as st:
         api.exec(st, 'CREATE TEMP TABLE sign_probe(r REAL, f FLOAT, d DOUBLE, n NUMERIC, '
                  'i INTEGER, u INTEGER UNSIGNED, b BIGINT, t VARCHAR(8))', mode)
@@ -216,16 +236,16 @@ def checks(api, h, mode, note, longnames=False):
         for col, (label, origin) in enumerate((('source', 't'), ('t', ''), ('folded', ''),
                                                 ('answer', ''), ('blob.alias', 'b'), ('case_probe.t' if longnames else 't', 't')), 1):
             for key, expected in ((22, origin), (23, 'case_probe' if origin else ''), (18, label)):
-                expected = expected.encode() if mode == 'A' else expected
                 buf = textbuf('?' * 128, mode)
                 length = S(-1)
                 api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(length), None),
                        3, st, 'Column source')
-                column = buf.value
+                column = output(buf, mode)
                 buf = textbuf('?' * 128, mode)
                 api.ok(field(ird, col, key, buf, C.sizeof(buf), None), 4, ird, 'IRD source')
-                if column != expected or buf.value != expected:
-                    differences.append((col, key, expected, column, buf.value))
+                record = output(buf, mode)
+                if column != expected or record != expected:
+                    differences.append((col, key, expected, column, record))
         require(not differences, f'Column, field, expected, attribute, IRD: {differences}')
     note('PASS COLUMN ORIGINS', mode)
     with api.handle(3, h) as st:
@@ -245,43 +265,192 @@ def checks(api, h, mode, note, longnames=False):
             for col, (label, origin) in enumerate(names, 1):
                 name = textbuf('?' * 64, mode)
                 length = S(-1)
-                api.ok(api.describe[mode](st, col, name, len(name), C.byref(length), None,
+                api.ok(api.describe[mode](st, col, name, 65, C.byref(length), None,
                                           None, None, None), 3, st, 'Describe dotted name')
-                expected = label.encode() if mode == 'A' else label
-                if name.value != expected or length.value != len(label):
-                    differences.append(('describe', expected, name.value, length.value))
+                if output(name, mode) != label or length.value != len(label):
+                    differences.append(('describe', label, output(name, mode), length.value))
                 for key, value in ((1011, label), (18, label), (22, origin), (23, 'dotted' if origin else '')):
-                    expected = value.encode() if mode == 'A' else value
                     buf = textbuf('?' * 64, mode)
                     api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(length), None),
                            3, st, 'Dotted attribute')
                     record = textbuf('?' * 64, mode)
                     api.ok(field(ird, col, key, record, C.sizeof(record), None), 4, ird, 'Dotted IRD')
-                    if (buf.value, record.value) != (expected, expected):
-                        differences.append((key, expected, buf.value, record.value))
+                    actual = (output(buf, mode), output(record, mode))
+                    if actual != (value, value):
+                        differences.append((key, value, *actual))
     require(not differences, f'Dotted names: {differences}')
     note('PASS DOTTED NAMES', mode)
 
 
+def check_schema(api, h, peer, mode, note, longnames):
+    """Reuse one prepared projection and its bindings across changes on a second DBC."""
+    dm = manager()
+    close, count = dm.SQLCloseCursor, dm.SQLNumResultCols
+    close.argtypes, close.restype = [P], S
+    count.argtypes, count.restype = [P, C.POINTER(S)], S
+    attr, field = descriptor_functions(dm, mode)
+
+    def change(sql):
+        with api.handle(3, peer) as other:
+            api.exec(other, sql, mode)
+
+    def verify_column(st, ird, col, label, origin, rating):
+        name, length = textbuf('?' * 64, mode), S(-1)
+        sqltype, nullable = S(), S(-1)
+        api.ok(api.describe[mode](st, col, name, 65, C.byref(length), C.byref(sqltype),
+                                  None, None, C.byref(nullable)),
+               3, st, 'Describe refreshed column')
+        require(output(name, mode) == label and length.value == len(label),
+                f'Column {col} described as {output(name, mode)!r}, expected {label!r}')
+        for key, expected in ((1011, label), (18, label), (22, origin), (23, 'Parts.v1')):
+            buf, record = textbuf('?' * 64, mode), textbuf('?' * 64, mode)
+            api.ok(api.colattr[mode](st, col, key, buf, C.sizeof(buf), C.byref(length), None),
+                   3, st, 'Refreshed attribute')
+            api.ok(field(ird, col, key, record, C.sizeof(record), None), 4, ird, 'Refreshed IRD')
+            actual = output(buf, mode), output(record, mode)
+            require(actual == (expected, expected), f'Column {col} field {key}: {actual} vs {expected}')
+        if col == 3:  # SQL_DESC_CONCISE_TYPE and SQL_DESC_NULLABLE
+            for key, described, expected in ((2, sqltype.value, rating[0]), (1008, nullable.value, rating[1])):
+                attribute, record = L(-99), S(-99)
+                api.ok(api.colattr[mode](st, col, key, None, 0, None, C.byref(attribute)),
+                       3, st, 'Read refreshed type or nullability')
+                api.ok(field(ird, col, key, C.byref(record), C.sizeof(record), None),
+                       4, ird, 'Read refreshed IRD type or nullability')
+                actual = (described, attribute.value, record.value)
+                require(actual == (expected,) * 3, f'Column {col} field {key}: {actual} vs {expected}')
+
+    key = 4294967297
+    other_guid = '12345678-CAFE-4239-A012-0123456789AB'
+    change('CREATE TABLE "Parts.v1"("part.id" INTEGER PRIMARY KEY, "part.guid" VARCHAR(36), '
+           '"part.value" VARCHAR(12))')
+    change(f'''INSERT INTO "Parts.v1" VALUES({key},'{GUID}','10k')''')
+    with api.handle(3, h) as st:
+        sql = 'SELECT *, "part.id" AS "alias.id" FROM "Parts.v1" WHERE "part.id"=?'
+        api.ok(api.prepare[mode](st, textbuf(sql, mode), -3), 3, st, 'Prepare schema query')
+        wanted, wanted_size = C.c_int64(key), L(8)
+        api.ok(api.param(st, 1, 1, -25, -5, 19, 0, C.byref(wanted), 8, C.byref(wanted_size)),
+               3, st, 'Bind BIGINT parameter')
+        ident, guid = C.c_int64(), C.create_string_buffer(16)
+        id_size, guid_size = L(), L()
+        api.ok(api.bind(st, 1, -25, C.byref(ident), 8, C.byref(id_size)), 3, st, 'Bind BIGINT')
+        api.ok(api.bind(st, 2, -11, guid, 16, C.byref(guid_size)), 3, st, 'Bind GUID')
+
+        def probe(phase, columns, value, rating=(12, 1)):
+            for hit in (False, True):
+                note('Executing', phase, 'row' if hit else 'empty')
+                wanted.value = key if hit else 1
+                ident.value = id_size.value = guid_size.value = -99
+                guid.raw = bytes(16)
+                api.ok(api.execute(st), 3, st, 'Reexecute schema query')
+                api.ok(api.fetch(st), 3, st, 'Fetch schema query', (0,) if hit else (100,))
+                # Streaming results may recompile on the first step, even for zero rows.
+                width, ird = S(-1), P()
+                api.ok(count(st, C.byref(width)), 3, st, 'Refreshed width')
+                require(width.value == 3 + len(columns), f'{phase} width {width.value}')
+                api.ok(attr(st, 10012, C.byref(ird), C.sizeof(ird), None), 3, st, 'Get IRD')
+                for col, origin in enumerate(['part.id', 'part.guid', *columns], 1):
+                    label = 'Parts.v1.' + origin if longnames else origin
+                    verify_column(st, ird, col, label, origin, rating)
+                verify_column(st, ird, width.value, 'alias.id', 'part.id', rating)
+                if hit:
+                    require(id_size.value == 8 and ident.value == key, f'{phase} BIGINT')
+                    if value is None:
+                        require(guid_size.value == -1, f'{phase} expected NULL GUID')
+                    else:
+                        require(guid_size.value == 16 and guid.raw == UUID(value).bytes_le,
+                                f'{phase} GUID {guid.raw.hex()} length {guid_size.value}')
+                    for col, expected in enumerate([*columns.values(), str(key)], 3):
+                        buf, size = C.create_string_buffer(32), L(-1)
+                        api.ok(api.get(st, col, 1, buf, len(buf), C.byref(size)), 3, st, 'Read projection')
+                        require(buf.value == expected.encode() and size.value == len(expected),
+                                f'{phase} column {col}: {buf.value!r} vs {expected!r}')
+                    api.ok(api.fetch(st), 3, st, 'End of projection', (100,))
+                api.ok(close(st), 3, st, 'Close projection')
+                note('PASS schema', phase, 'row' if hit else 'empty', mode)
+
+        probe('initial', {'part.value': '10k'}, GUID)
+        change('ALTER TABLE "Parts.v1" ADD COLUMN "part.unit" TEXT DEFAULT \'Ohm\'')
+        probe('add', {'part.value': '10k', 'part.unit': 'Ohm'}, GUID)
+        change('ALTER TABLE "Parts.v1" RENAME COLUMN "part.value" TO "part.rating"')
+        change('UPDATE "Parts.v1" SET "part.guid"=NULL')
+        probe('rename', {'part.rating': '10k', 'part.unit': 'Ohm'}, None)
+        api.ok(api.setattr(peer, 102, P(0), 0), 2, peer, 'Start manual mode')
+        try:
+            change('ALTER TABLE "Parts.v1" DROP COLUMN "part.unit"')
+            change('UPDATE "Parts.v1" SET "part.rating"=\'wrong\'')
+            api.value(peer, '''SELECT COUNT(*) FROM pragma_table_info('Parts.v1')''', b'3', mode=mode)
+            api.value(peer, 'SELECT "part.rating" FROM "Parts.v1"', b'wrong', mode=mode)
+        finally:
+            api.ok(api.endtran(2, peer, 1), 2, peer, 'Roll back DDL and data')
+            api.ok(api.setattr(peer, 102, P(1), 0), 2, peer, 'Restore autocommit')
+        probe('rollback', {'part.rating': '10k', 'part.unit': 'Ohm'}, None)
+        change('ALTER TABLE "Parts.v1" DROP COLUMN "part.unit"')
+        change(f"""UPDATE "Parts.v1" SET "part.guid"='{other_guid}', "part.rating"='22k'""")
+        probe('drop', {'part.rating': '22k'}, other_guid)
+        # Keep names and width identical while changing VARCHAR NULL to INTEGER NOT NULL.
+        change('DROP TABLE "Parts.v1"')
+        change('CREATE TABLE "Parts.v1"("part.id" INTEGER PRIMARY KEY, "part.guid" VARCHAR(36), '
+               '"part.rating" INTEGER NOT NULL)')
+        change(f'''INSERT INTO "Parts.v1" VALUES({key},'{GUID}',47)''')
+        probe('replace', {'part.rating': '47'}, GUID, (4, 0))
+    change('DROP TABLE "Parts.v1"')
+
+
 def run(folder, note):
-    import winreg as reg
-    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
-        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
-    digest = sha256(dll.read_bytes()).hexdigest()
-    note('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
-    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
-    db = folder / 'guid.db'
+    parser = argparse.ArgumentParser(description=__doc__)
+    if WIN:
+        from test_windows_trace import verified_driver
+        parser.add_argument('--package')
+        package = parser.parse_args().package
+        note('Windows build', sys.getwindowsversion().build, 'package', package or ROOT.name)
+        dll = verified_driver(package)
+        note('DLL SHA256', sha256(dll.read_bytes()).hexdigest())
+    else:
+        parser.add_argument('--library', type=Path, required=True)
+        dll = parser.parse_args().library.resolve(strict=True)
+        require(all(c not in str(dll) + str(folder) for c in ';{}'), 'Use paths without ; or braces')
+        note('unixODBC library SHA256', sha256(dll.read_bytes()).hexdigest())
+    total = sum(run_journal(folder, dll, journal, note) for journal in ('DELETE', 'WAL'))
+    require(total == 480, f'Incomplete type and GUID suite: {total} groups')
+    note('PASS TYPE CATALOG AND GUID', total)
+
+
+def run_journal(folder, dll, journal, report):
+    def note(label, *args):
+        if label.startswith('PASS '):
+            case = (label, *args[:2]) if label == 'PASS schema' else (label,)
+            require(case not in seen, f'Duplicate check {case}')
+            seen.add(case)
+        report(label, *args)
+
+    db = folder / f'guid-{journal}.db'
     sqlite3.connect(db).close()
-    api = ODBC()
-    with api.handle(1) as env, user_dsn(reg, db, dll, 1, 1, 1) as name:
+    api = ODBC(manager())
+    total = 0
+    with api.handle(1) as env, source(db, dll) as name:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         for mode in 'AW':
-            for option in ("", "ShortNames", "LongNames", "StepAPI"):
-                text = f"DSN={name};" + (f"{option}=1;" if option else "")
-                note("Testing", mode, option or "default")
-                with api.connection(env, name, "SQLDriverConnect"+mode, None, 1, 1, text) as (h, _):
-                    checks(api, h, mode, note, option == "LongNames")
+            for options in OPTIONS:
+                text = f'JournalMode={journal};' + ''.join(f'{option}=1;' for option in options)
+                seen = set()
+                label = '+'.join(options) or 'default'
+                report('Testing', journal, mode, label)
+                with connection(api, env, name, mode, text) as h:
+                    checks(api, h, mode, note, 'LongNames' in options)
+                    with connection(api, env, name, mode, text) as peer:
+                        for dbc in (h, peer):
+                            api.value(dbc, 'PRAGMA journal_mode', journal.lower().encode(), mode=mode)
+                        check_schema(api, h, peer, mode, note, 'LongNames' in options)
+                require(len(seen) == 24 and sum(case[0] == 'PASS schema' for case in seen) == 12,
+                        f'Incomplete checks for {journal} {mode} {label}: {seen}')
+                total += len(seen)
+                report('Completed', journal, mode, label, len(seen))
+    with closing(sqlite3.connect(db.resolve().as_uri() + '?mode=ro', uri=True)) as con:
+        require(con.execute('PRAGMA journal_mode').fetchone() == (journal.lower(),), 'Journal mode')
+        require(con.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity check')
+        require(not con.execute('SELECT name FROM sqlite_master').fetchall(), 'Test objects remain')
+    report('Verified closed database', journal)
+    return total
 
 
 if __name__ == '__main__':
@@ -290,12 +459,12 @@ if __name__ == '__main__':
     print('Log', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf8', buffering=1) as log:
         def note(*args):
-            print(*args, flush=True)
             print(*args, file=log)
+            if args[0].startswith(('Completed', 'Verified closed', 'PASS TYPE CATALOG AND', 'FAIL ')):
+                print(*args, flush=True)
         try:
             run(folder, note)
-        except Exception:
+        except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             note('FAIL TYPE CATALOG AND GUID')
             sys.exit(1)
-        note('PASS TYPE CATALOG AND GUID')

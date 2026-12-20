@@ -11,7 +11,9 @@ Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on Gene
 Alpha.357 fixes [catalog metadata with LongNames](ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
 Primary keys, foreign keys, indexes and columns in an explicitly selected
 catalog retain their declared names, including embedded dots. Existing DSNs
-can keep their column naming settings.
+can keep their column naming settings. All 3,500 checks passed on Windows
+x64 and Linux. The [upgrade from alpha.356](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha357)
+preserved all 16 settings of the disposable User DSN and all optional components.
 
 ## ODBC 3.8
 

@@ -381,3 +381,23 @@ passed six cases each, the B mapping matched, and all 14 BIGINT results
 and rollback passed. Independent SQLite checks found UPGRADE at 10k,
 A at 10k, B at 22k and TMP-1 at 33k in B only. The EdgeTypes copy had
 five rows and zero TMPPRTS links. All four integrity checks returned ok.
+
+### Scripted upgrade to alpha.357
+
+The Windows x64 run at 20261220T191720Z used 349c04c and the
+alpha.356 procedure above with `--joins`. The previous DLL matched
+734905e. Both wizards exited with code 0. Component selection 7
+carried over the SQLite shell and both DBC tools. The installed
+DLL matched the local alpha.357 package. The temporary User DSN
+retained all 16 settings, both connection routes reported read-only,
+and cleanup succeeded.
+
+Both portable DBC suites passed six tests each. The verified B mapping,
+14 exact BIGINT results, both expected 22003 overflow diagnostics and
+rollback passed. The original database and DBC checksums were unchanged.
+The EdgeTypes copy matched the original database byte for byte.
+Independent reads found UPGRADE at 10k, A at 10k and only B at 22k
+and TMP-1 at 33k in the second replay file. Integrity checks passed on
+all six closed files, including both databases used by the
+[3,500 join and catalog checks](../ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
+The replay used ODBC calls without launching Capture.
