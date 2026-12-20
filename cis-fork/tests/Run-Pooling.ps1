@@ -73,12 +73,9 @@ try {
     } elseif ((Split-Path $PSScriptRoot -Leaf) -like 'pool-*') {
         throw 'Missing pool-package.txt. Restore the test package or specify -Package.'
     }
-    $ProbeArgs = @()
-    if ($Refusals) {
-        $ProbeArgs += '--refusals'
-        if ($Package) { $ProbeArgs += @('--package', $Package) }
-        Write-Host 'Checking 36 pool cases with files, memory and AttachAs.'
-    } else {
+    $ProbeArgs = @('--refusals')
+    if ($Package) { $ProbeArgs += @('--package', $Package) }
+    if (!$Refusals) {
         Write-Host 'Running ATTRIBUTES. Wait for completion.'
         py -3-64 -X utf8 $Regression | Where-Object { $_ -match '^(Log |PASS (pool |ATTRIBUTES|INVENTORY)|FAIL)' } |
             ForEach-Object { Write-Host $_ }
@@ -87,7 +84,7 @@ try {
         py -3-64 -X utf8 $Compatibility
         if ($LASTEXITCODE -ne 0) { throw 'ODBC 3.8 failed. See compat38 log.' }
     }
-    Write-Host 'Measuring the installed driver in isolated processes.'
+    Write-Host 'Checking 36 pool cases with files, memory and AttachAs.'
     $Result = @(py -3-64 -X utf8 $Probe @ProbeArgs)
     $Code = $LASTEXITCODE
     $Result | ForEach-Object { Write-Host $_ }
@@ -97,13 +94,11 @@ try {
         $Code = Invoke-TemporaryPoolProbe
     }
     switch ($Code) {
-        0 {
-            if ($Refusals) { Write-Host 'PASS pool isolation and reset refusals' }
-            else { Write-Host 'PASS manager reuse' }
-        }
+        0 { Write-Host 'PASS pool isolation and reset refusals' }
         2 { Write-Host 'NO REUSE even with CPTimeout 60' }
         3 { Write-Host 'INHERITED SESSION STATE' }
         4 { Write-Host 'PARTIAL REUSE' }
+        5 { Write-Host 'BLOCKED REUSE. The driver refused the old session but the manager did not reopen it.' }
         default { throw "Pool probe failed, code $Code" }
     }
     exit $Code

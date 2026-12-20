@@ -9044,6 +9044,21 @@ def exercise(lib, driver, version, log, masks_only=False):
             ok(get, db, code, C.byref(out), C.sizeof(out), None)
             return out.value
 
+        def check_dead(db, expected):
+            out, size = I(-1), I(-1)
+            ok(get, db, 1209, C.byref(out), C.sizeof(out), C.byref(size))
+            require((out.value, size.value) == (expected, 4),
+                    f'CONNECTION_DEAD expected {expected}, got {out.value} size {size.value}')
+
+        def blocked(db):
+            check_dead(db, 1)
+            for kind in (3, 4, None):
+                h = P(1)
+                rc = allocate(kind, db, C.byref(h)) if kind else alloc_st(db, C.byref(h))
+                require(rc == -1 and not h.value, f'Allocated child {kind} on failed reset')
+                diagnostic(2, db, '08003')
+            check_dead(db, 1)
+
         @contextmanager
         def session(name, options=''):
             db = P()
@@ -9051,6 +9066,7 @@ def exercise(lib, driver, version, log, masks_only=False):
             try:
                 refuse(db, '08003')
                 ok(connect, db, None, wide(f'Database={name};{options}'), -3, None, 0, None, 0)
+                check_dead(db, 0)
                 try:
                     yield db
                 finally:
@@ -9076,16 +9092,19 @@ def exercise(lib, driver, version, log, masks_only=False):
                     diagnostic(2, db, 'HY092')
                     for bad in (0, 2, 0x100000001):
                         refuse(db, 'HY024', bad)
+                        check_dead(db, 0)
                     for kind in (3, 4):
                         child = P()
                         ok(allocate, kind, db, C.byref(child))
                         try:
                             refuse(db, 'HY010')
+                            check_dead(db, 0)
                         finally:
                             ok(release, kind, child)
                     sql(db, 'BEGIN')
                     sql(db, 'UPDATE saved SET n=99')
                     refuse(db, '25000')
+                    check_dead(db, 0)
                     sql(db, 'SELECT n FROM saved', 99)
                     sql(db, 'ROLLBACK')
                     sql(db, 'SELECT n FROM saved', 42)
@@ -9109,6 +9128,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                         require(value(db, code) == changed, f'Setting {code}')
                     for repeat in range(2):
                         ok(attr, db, reset, P(1), 0)
+                        check_dead(db, 0)
                         for code, expected in defaults.items():
                             require(value(db, code) == expected, f'Reset {code} expected {expected}')
                         st, seconds = P(), C.c_size_t()
@@ -9147,22 +9167,35 @@ def exercise(lib, driver, version, log, masks_only=False):
                 ok(transact, None, db, 1)
                 ok(attr, db, reset, P(1), 0)
                 sql(db, 'SELECT n FROM saved', 42)
-            # A failed replacement must leave the old session usable. Never
-            # change the persistent WAL policy just to return a handle.
+            # A transient lock permits a later reset on the same DBC. In the
+            # meantime even a manager that ignores the error cannot run SQL.
+            with session(path, 'JournalMode=DELETE;Timeout=100;') as db, session(path) as locker:
+                sql(db, 'CREATE TEMP TABLE scratch(v)')
+                ok(attr, db, 0, P(17), 0)
+                sql(locker, 'BEGIN EXCLUSIVE')
+                try:
+                    refuse(db, 'HY000')
+                    blocked(db)
+                    refuse(db, 'HY024', 0)
+                    blocked(db)
+                    require(value(db, 0) == 17, 'Failed reset changed timeout')
+                finally:
+                    sql(locker, 'ROLLBACK')
+                ok(attr, db, reset, P(1), 0)
+                check_dead(db, 0)
+                sql(db, temp, 0)
+                require(value(db, 0) == 0, 'Reset retry did not clear timeout')
+                log('PASS pool reset failed replacement and retry')
+            # Never change the persistent WAL policy to return a handle.
             with session(path, 'JournalMode=DELETE;') as db:
                 sql(db, 'CREATE TEMP TABLE scratch(v)')
                 sql(db, 'PRAGMA journal_mode=WAL')
                 sql(db, "SELECT upper(journal_mode)='WAL' FROM pragma_journal_mode", 1)
-                ok(attr, db, 0, P(17), 0)
                 refuse(db, 'HY000')
-                require(value(db, 0) == 17, 'Failed reset changed timeout')
-                sql(db, temp, 1)
-                sql(db, "SELECT upper(journal_mode)='WAL' FROM pragma_journal_mode", 1)
-                sql(db, 'PRAGMA journal_mode=DELETE')
-                ok(attr, db, reset, P(1), 0)
-                sql(db, temp, 0)
-                require(value(db, 0) == 0, 'Reset retry did not clear timeout')
-                log('PASS pool reset failed replacement and retry')
+                blocked(db)
+            with session(path) as peer:
+                sql(peer, "SELECT upper(journal_mode)='WAL' FROM pragma_journal_mode", 1)
+                sql(peer, 'PRAGMA journal_mode=DELETE')
             if sys.platform != 'win32':
                 # The Windows VFS normally prevents renaming an open file.
                 with session(path) as db:
@@ -9171,19 +9204,27 @@ def exercise(lib, driver, version, log, masks_only=False):
                     try:
                         refuse(db, '08001')
                         require(not path.exists(), 'Reset created a database')
-                        sql(db, 'SELECT n FROM saved', 42)
+                        blocked(db)
                     finally:
                         moved.rename(path)
+                    ok(attr, db, reset, P(1), 0)
+                    check_dead(db, 0)
+                    sql(db, 'SELECT n FROM saved', 42)
                     log('PASS pool reset missing file')
             with session(':memory:') as db:
                 sql(db, 'CREATE TABLE keep(n)')
                 sql(db, 'INSERT INTO keep VALUES(31)')
                 refuse(db, 'HYC00')
-                sql(db, 'SELECT n FROM keep', 31)
+                blocked(db)
+                ok(disconnect, db)
+                ok(connect, db, None, wide('Database=:memory:;'), -3, None, 0, None, 0)
+                check_dead(db, 0)
+                sql(db, "SELECT count(*) FROM sqlite_master WHERE name='keep'", 0)
             for name, options in ((path.as_uri() + '?mode=ro', ''), (path, 'AttachAs=copydb;')):
                 with session(name, options) as db:
                     refuse(db, 'HYC00')
-                    sql(db, 'SELECT n FROM saved', 42)
+                    blocked(db)
+            log('PASS pool failed resets report dead, reject children and recover on reconnect')
             log('PASS pool reset guardrails transactions handles ReadOnly memory URI AttachAs')
 
     def check_ipd(db, st):

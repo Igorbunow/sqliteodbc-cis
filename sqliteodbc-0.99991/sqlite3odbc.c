@@ -6488,6 +6488,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
         freep(&d->dbname);
         freep(&d->dsn);
     } else {
+        d->pool_reset_failed = 0;
         d->pool_query_timeout = d->query_timeout;
         /* A reset also opens SQLite. Count actual ODBC connects separately. */
         if (d->trace) {
@@ -20823,6 +20824,7 @@ SQLFreeEnv(SQLHENV env)
 static void
 connection_defaults(DBC *d)
 {
+    d->pool_reset_failed = 0;
     d->autocommit = 1;
     d->intrans = 0;
     d->commit_cancelled = 0;
@@ -21094,10 +21096,16 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         *(SQLUINTEGER *)val = SQL_TRUE;
         *buflen = sizeof(SQLUINTEGER);
         break;
-    case SQL_ATTR_CONNECTION_DEAD:
-	*((SQLINTEGER *) val) = d->sqlite ? SQL_CD_FALSE : SQL_CD_TRUE;
-	*buflen = sizeof (SQLINTEGER);
-	break;
+    case SQL_ATTR_CONNECTION_DEAD: {
+        SQLUINTEGER dead = d->sqlite && !d->pool_reset_failed ? SQL_CD_FALSE : SQL_CD_TRUE;
+        *((SQLUINTEGER *) val) = dead;
+        *buflen = sizeof(SQLUINTEGER);
+        if (d->trace) {
+            fprintf(d->trace, "-- pool connection dead=%d\n", (int)dead);
+            fflush(d->trace);
+        }
+        break;
+    }
     case SQL_ATTR_ACCESS_MODE:
 	*((SQLINTEGER *) val) = (d->sqlite ? d->main_ro : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	*buflen = sizeof (SQLINTEGER);
@@ -21316,6 +21324,11 @@ reset_connection(DBC *d, SQLULEN value)
                  *d->ov3 ? "HY010" : "S1010");
         return SQL_ERROR;
     }
+    /* Windows can pool the DBC even after SQL_ERROR. From here on the
+     * manager has handed back an idle connection. Keep the SQLite session
+     * for disconnect or reset retry only. connection_defaults() restores
+     * availability once the replacement has been fully initialized. */
+    d->pool_reset_failed = 1;
 #if !defined(SQLITE_DYNLOAD) && !defined(SQLITE_HAS_CODEC) && SQLITE_VERSION_NUMBER >= 3007011
     if (d->poolable) {
         sqlite3 *old = d->sqlite, *fresh = NULL;
@@ -21387,6 +21400,9 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         SQLRETURN rc = reset_connection(d, (SQLULEN)val);
         if (d->trace) {
             fprintf(d->trace, "-- pool reset rc=%d\n", (int)rc);
+            if (rc == SQL_ERROR)
+                fprintf(d->trace, "-- pool reset state=%.5s unavailable=%d\n",
+                        d->sqlstate, d->pool_reset_failed);
             fflush(d->trace);
         }
         return rc;
@@ -22759,6 +22775,19 @@ freestmt(SQLHSTMT stmt)
     return SQL_SUCCESS;
 }
 
+/* A manager can also skip SQL_ATTR_CONNECTION_DEAD. No child handles
+ * exist at handoff, so reject new ones until a clean session is ready. */
+static SQLRETURN
+failed_pool_allocation(DBC *d)
+{
+    if (d->trace) {
+        fputs("-- pool child allocation rejected\n", d->trace);
+        fflush(d->trace);
+    }
+    setstatd(d, -1, "connection unavailable after failed pool reset", "08003");
+    return SQL_ERROR;
+}
+
 /**
  * Allocate HSTMT given HDBC (driver internal version).
  * @param dbc database connection handle
@@ -22778,6 +22807,10 @@ drvallocstmt(SQLHDBC dbc, SQLHSTMT *stmt)
     d = (DBC *) dbc;
     if (d->magic != DBC_MAGIC || stmt == NULL) {
 	return SQL_INVALID_HANDLE;
+    }
+    if (d->pool_reset_failed) {
+        *stmt = SQL_NULL_HSTMT;
+        return failed_pool_allocation(d);
     }
     s = (STMT *) xmalloc(sizeof (STMT));
     if (s == NULL) {
@@ -23281,6 +23314,12 @@ SQLAllocHandle(SQLSMALLINT type, SQLHANDLE input, SQLHANDLE *output)
             setstatd(dbc,-1,"connection or output missing",output ? "08003" : "HY009");
             HDBC_UNLOCK(input);
             return SQL_ERROR;
+        }
+        if (dbc->pool_reset_failed) {
+            *output = SQL_NULL_HANDLE;
+            ret = failed_pool_allocation(dbc);
+            HDBC_UNLOCK(input);
+            return ret;
         }
         *output = p = xmalloc(sizeof(*p));
         if (!p) {

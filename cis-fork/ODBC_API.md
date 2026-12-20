@@ -4,8 +4,8 @@ The Windows x64 build at 778a9f1 uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
-change records below describe earlier builds. The last Windows pool run
-used alpha.342. See [alpha.343](#sqlcancelhandle--alpha343)
+change records below describe earlier builds. See the [pool results](#manager-behavior-after-a-refused-reset)
+and [alpha.345 changes](#failed-pool-resets--alpha345), [alpha.343](#sqlcancelhandle--alpha343)
 for the cancellation API and [alpha.344](#disconnect-after-a-canceled-commit--alpha344)
 for recovery after a canceled commit.
 
@@ -45,7 +45,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [reset refusals](#manager-behavior-after-a-refused-reset) on Windows with the installed alpha.344.
+1. Verify [failed pool resets](#failed-pool-resets--alpha345) on Windows, including physical reopen.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Keep event notification and async DBCs unadvertised until implemented and tested.
 
@@ -2508,4 +2508,39 @@ without that retry. The working driver registration stays unchanged.
 Local unixODBC passed the 12 controls but inherited state in all 24
 pooled cases with no reset requests. An emulated manager using the real
 driver confirmed 8 successful resets and 16 HYC00 refusals followed by
-fresh connections. The Windows manager result is pending.
+fresh connections.
+
+On 2026-12-20 the Windows x64 alpha.344 probe (scripts 4bb1a9d)
+observed 36 fresh connections without CPTimeout. With CPTimeout=60 on
+a temporary alias all 12 controls and 8 ordinary file resets passed.
+In all 16 memory and AttachAs cases the driver reported two reset errors
+and one physical open. The second client inherited TEMP, a runtime
+attachment, query_only, foreign_keys and last_insert_rowid(). The main
+table survived in memory. Both logs confirmed alias removal.
+
+## Failed pool resets — alpha.345
+
+Once a valid [reset request](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver#connection-pooling)
+reaches an idle session, failure makes the DBC unavailable for new work.
+This supersedes the alpha.340 behavior for unsupported sessions, open
+errors and configuration failures. The driver reports SQL_CD_TRUE via
+[SQL_ATTR_CONNECTION_DEAD](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/driver-manager-connection-pooling)
+so a manager can discard the connection. SQLAllocStmt and SQLAllocHandle
+for STMT and DESC return SQL_ERROR with 08003 and a null output even if
+the manager skips that check. The old SQLite handle remains available
+internally for cleanup or a reset retry. A successful reset or a fresh
+connection restores access. Invalid reset values, outstanding children,
+async calls and active transactions retain their previous behavior.
+
+The full Windows launcher runs ATTRIBUTES, ODBC 3.8 and all 36 pool
+cases. The pool log records the order of reset, liveness check, close,
+open and client markers. BLOCKED REUSE means the driver refused access
+but the second client did not receive a fresh connection. This fails
+acceptance. Only successful isolation and a working second client pass.
+
+Local ASan/UBSan tests passed recovery from an exclusive lock, a moved
+database, a WAL conflict and rejected memory, URI and AttachAs sessions.
+An emulated manager that checked liveness reopened all 16 refused
+sessions. Skipping the check produced 16 blocked allocations. The tested
+unixODBC skipped reset entirely, so all 24 pooled cases still inherited
+state. Windows acceptance is pending.

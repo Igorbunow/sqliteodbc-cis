@@ -1,7 +1,7 @@
 """Measure ODBC manager reuse, including optional reset refusals.
 
 Exit 2 means every checkout reopened without a reset. Exit 3 means
-inherited state and exit 4 means incomplete evidence.
+inherited state, 4 means incomplete evidence and 5 means a blocked checkout.
 """
 import argparse
 from contextlib import contextmanager, redirect_stdout
@@ -63,7 +63,10 @@ def worker(dsn, version, mode, route, source):
     @contextmanager
     def handle(kind, parent):
         h = P()
-        require(alloc(kind, parent, C.byref(h)) in (0, 1), f'allocate {kind}')
+        rc = alloc(kind, parent, C.byref(h))
+        if parent and rc == -1:
+            check(rc, DBC if kind == STMT else ENV, parent, f'allocate {kind} on parent')
+        require(rc in (0, 1), f'allocate {kind}')
         try:
             yield h
         finally:
@@ -183,13 +186,29 @@ def classify(lines, clean, mode, source):
               if line.startswith(b'-- pool reset rc=')]
     print('driver connects', len(opens), 'manager resets', [rc for _, rc in resets],
           'driver disconnects', sum(x.startswith(b'-- sqlite3_close:') for x in lines))
+    # A reset after checkout 2 says nothing about the first handoff.
+    end = max((i for i, line in enumerate(lines) if FIRST_END.encode() in line), default=-1)
+    start = next((i for i, line in enumerate(lines) if SECOND_START.encode() in line), -1)
+    # Keep only driver events. Never copy SQL or filenames to the log.
+    events = []
+    for i, line in enumerate(lines):
+        if i == end:
+            events.append('first end')
+        elif i == start:
+            events.append('second start')
+        elif line.startswith(b'-- sqlite3_close:'):
+            events.append('close')
+        elif line.startswith(b'-- pool '):
+            events.append(line[8:].decode('ascii', 'replace'))
+    print('events', ' -> '.join(events))
+    if clean is None and mode and len(opens) == 1 and opens[0] < end and start == -1:
+        if any(i > end and rc == b'-1' for i, rc in resets) and (
+                b'-- pool child allocation rejected' in lines[end:]):
+            return 'BLOCKED'
     require(clean is not None, 'Incomplete checkout, inspect worker diagnostics')
     require(len(opens) in (1, 2), 'No reliable connect count')
     if not clean:
         return 'INHERITED'
-    # A reset after checkout 2 says nothing about the first handoff.
-    end = max((i for i, line in enumerate(lines) if FIRST_END.encode() in line), default=-1)
-    start = next((i for i, line in enumerate(lines) if SECOND_START.encode() in line), -1)
     require(opens[0] < end < start, 'Missing or unordered session markers')
     between = [rc for i, rc in resets if end < i < start]
     print('manager resets between clients', between)
@@ -267,6 +286,8 @@ def run(args):
         return 1
     if 'INHERITED' in results:
         return 3
+    if 'BLOCKED' in results:
+        return 5
     if all(result == 'REOPENED' for result in results):
         return 2
     if results.count('REUSED CLEAN') != 8 or (args.refusals and results.count('REFUSED REOPENED') != 16):
@@ -295,7 +316,7 @@ def main():
                 traceback.print_exc(file=stream)
                 code = 1
         result = ('PASS manager reuse', 'FAIL manager probe', 'NO REUSE',
-                  'INHERITED SESSION STATE', 'PARTIAL REUSE')[code]
+                  'INHERITED SESSION STATE', 'PARTIAL REUSE', 'BLOCKED REUSE')[code]
         print(result, file=stream)
         print(result)
         return code

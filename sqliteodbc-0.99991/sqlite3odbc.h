@@ -126,6 +126,7 @@ typedef struct dbc {
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
     int poolable;              /**< Plain file with reproducible open options */
+    int pool_reset_failed;     /**< Old session unavailable after a failed handoff */
     const char *pool_sync;     /**< Canonical synchronous setting (static) */
     const char *pool_journal;  /**< Requested journal mode (static) */
     SQLUINTEGER pool_query_timeout; /**< Effective QueryTimeout at open, seconds */
