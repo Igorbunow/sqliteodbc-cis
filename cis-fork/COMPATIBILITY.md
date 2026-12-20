@@ -22,6 +22,23 @@ integration/acceptance target, not the definition of the driver's semantics.
   validate database bytes/values independently where appropriate. Do not imply
   that a driver can correct a predicate a client already changed before ODBC.
 
+## Concurrent positioned updates
+
+Through alpha.366, SQL_CONCUR_LOCK permits positioned writes but does
+not reserve a fetched row against another connection. In a Linux test
+under both DELETE and WAL, a static cursor fetched 10, a peer committed
+20 and SQLSetPos(SQL_UPDATE) succeeded with 30. An unchanged key alone
+cannot detect this conflict. Requesting SQL_CONCUR_VALUES returned
+01S02 and the effective mode was still SQL_CONCUR_LOCK. The read-only
+cursor rejected the write and preserved 20.
+
+Until conflict checks are available, avoid concurrent positioned edits
+to the same rows. An application that controls its SQL can include the
+original version in the UPDATE predicate and check SQLRowCount before
+accepting the change. Treat a zero count as a conflict and reload the
+row. SQL_LOCK_NO_CHANGE in SQLSetPos does not acquire a reservation.
+See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17).
+
 ## Settings design after alpha.16
 
 - Alpha.17 opens the main database read-only when requested by the registered DSN, ReadOnly=1, a pre-connect ODBC access mode or UnicodeSearch. Missing ReadOnly defaults to off. See [Windows DSN policies](#windows-dsn-connection-policies) for explicit application compatibility exceptions. The Windows build checks [actual access](https://www.sqlite.org/c3ref/db_readonly.html) and refuses missing or memory-only targets in this mode. It skips JournalMode changes. TEMP stays available. ATTACH follows SQLite rules and this setting does not sandbox extensions or other files. UnicodeSearch keeps its stricter rules.

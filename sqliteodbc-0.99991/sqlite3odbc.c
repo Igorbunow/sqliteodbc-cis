@@ -20048,6 +20048,59 @@ overflow:
     return SQL_SUCCESS;
 }
 
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3024000 && defined(SQL_ODBC_KEYWORDS)
+/* SQL_KEYWORDS excludes the ODBC Appendix C list. The unixODBC and
+ * MinGW headers can concatenate ROWS and SCHEMA without a comma. */
+static int
+odbc_reserved_word(const char *word, int length)
+{
+    const char *p = SQL_ODBC_KEYWORDS;
+    if ((length == 4 && !sqlite3_strnicmp(word, "ROWS", 4)) ||
+        (length == 6 && !sqlite3_strnicmp(word, "SCHEMA", 6))) return 1;
+    while (*p) {
+        size_t n = strcspn(p, ",");
+        if (n == (size_t)length && !sqlite3_strnicmp(word, p, length)) return 1;
+        p += n;
+        if (*p) ++p;
+    }
+    return 0;
+}
+
+static SQLRETURN
+info_keywords(DBC *d, SQLPOINTER dest, SQLSMALLINT capacity,
+              SQLSMALLINT *length, int wide)
+{
+    int i, count = sqlite3_keyword_count(), rc, bytes;
+    sqlite3_str *list = sqlite3_str_new(NULL);
+    char *text;
+    SQLRETURN result;
+    for (i = 0; i < count; ++i) {
+        const char *word;
+        int n;
+        /* SQLite supplies a slice of its parser table, without a terminator. */
+        if (sqlite3_keyword_name(i, &word, &n) != SQLITE_OK) {
+            sqlite3_free(sqlite3_str_finish(list));
+            setstatd(d, -1, "cannot enumerate SQLite keywords", "HY000");
+            return SQL_ERROR;
+        }
+        if (odbc_reserved_word(word, n)) continue;
+        if (sqlite3_str_length(list)) sqlite3_str_append(list, ",", 1);
+        sqlite3_str_append(list, word, n);
+    }
+    rc = sqlite3_str_errcode(list);
+    bytes = sqlite3_str_length(list);
+    text = sqlite3_str_finish(list);
+    if (rc != SQLITE_OK || (bytes && !text)) {
+        sqlite3_free(text);
+        setstatd(d, -1, "cannot allocate SQLite keyword list", "HY001");
+        return SQL_ERROR;
+    }
+    result = info_text(d, dest, capacity, length, wide, text ? text : "");
+    sqlite3_free(text);
+    return result;
+}
+#endif
+
 /* SQLGetInfo describes engine capabilities regardless of PRAGMA foreign_keys. */
 static int
 foreign_key_capable(DBC *d)
@@ -20308,7 +20361,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         return info_text(d, dest, valMax, valLen, wide, DRIVER_VER_INFO);
     case SQL_FETCH_DIRECTION:
 	*((SQLUINTEGER *) val) = SQL_FD_FETCH_NEXT | SQL_FD_FETCH_FIRST |
-	    SQL_FD_FETCH_LAST | SQL_FD_FETCH_PRIOR | SQL_FD_FETCH_ABSOLUTE;
+	    SQL_FD_FETCH_LAST | SQL_FD_FETCH_PRIOR | SQL_FD_FETCH_ABSOLUTE |
+            SQL_FD_FETCH_RELATIVE | SQL_FD_FETCH_BOOKMARK;
 	*valLen = sizeof (SQLUINTEGER);
 	break;
     case SQL_ODBC_VER:
@@ -20813,12 +20867,16 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_KEYWORDS:
-        return info_text(d, dest, valMax, valLen, wide, "CREATE,SELECT,DROP,DELETE,UPDATE,INSERT,"
-	       "INTO,VALUES,TABLE,INDEX,FROM,SET,WHERE,AND,CURRENT,OF");
-    case SQL_SPECIAL_CHARACTERS:
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3024000 && defined(SQL_ODBC_KEYWORDS)
+        return info_keywords(d, dest, valMax, valLen, wide);
+#else
+        return info_text(d, dest, valMax, valLen, wide, "");
+#endif
 #ifdef SQL_COLLATION_SEQ
     case SQL_COLLATION_SEQ:
+        return info_text(d, dest, valMax, valLen, wide, "BINARY");
 #endif
+    case SQL_SPECIAL_CHARACTERS:
         return info_text(d, dest, valMax, valLen, wide, "");
     case SQL_PARAM_ARRAY_SELECTS:
         *((SQLUINTEGER *) val) = SQL_PAS_NO_BATCH;

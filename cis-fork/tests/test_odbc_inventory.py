@@ -373,6 +373,131 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
+# SQLGetInfoW reports text lengths in bytes, excluding the terminator.
+# All other successful items in INFO return a SQLUINTEGER.
+TEXT_INFO = {2, 6, 7, 10, 11, 13, 14, 16, 17, 18, 19, 20, 21, 25, 27, 29,
+             36, 37, 38, 39, 40, 41, 42, 45, 47, 73, 77, 87, 89, 90, 94,
+             103, 111, 113, 10000, 10002, 10003, 10004}
+SHORT_INFO = {0, 1, 9, 12, 15, 22, 23, 24, 28, 30, 31, 32, 33, 34, 35, 46,
+              74, 75, 84, 85, 88, 93, 97, 98, 99, 100, 101, 106, 107, 114, 116, 10005}
+
+
+def check_info_layout(info, dbc, code, raw, size):
+    name = INFO[str(code)]
+    length = S(-1)
+    require(info(dbc, code, None, 0, C.byref(length)) == 0 and length.value == size,
+            f'{name} length-only call {length.value} vs {size}')
+    if code in TEXT_INFO:
+        require(size % 2 == 0 and raw[size:size+2] == b'\0\0', f'{name} UTF-16 terminator')
+        used = size + 2
+        value = raw[:size].decode('utf-16le')
+        require('\0' not in value, f'{name} embedded terminator')
+    else:
+        used = 2 if code in SHORT_INFO else 4
+        require(size == used, f'{name} width {size} vs {used}')
+        value = int.from_bytes(raw[:size], sys.byteorder)
+    require(raw[used:] == b'\xa5' * (len(raw)-used), f'{name} guard changed')
+    return value
+
+
+def cursor_directions(fn, dbc, log):
+    # Use the ODBC 2.x API described by SQL_FETCH_DIRECTION. Read back a
+    # real fixed bookmark rather than assuming a particular numbering.
+    alloc = fn('SQLAllocHandle', S, P, P)
+    free = fn('SQLFreeHandle', S, P)
+    change = fn('SQLSetStmtAttrW', P, I, P, I)
+    execute = fn('SQLExecDirectW', P, P, I)
+    bind = fn('SQLBindCol', P, U, S, P, C.c_ssize_t, P)
+    fetch = fn('SQLExtendedFetch', P, U, C.c_ssize_t, P, P)
+    st, count, status = P(), C.c_size_t(), U()
+    mark, value, m, n = C.c_size_t(), I(), C.c_ssize_t(), C.c_ssize_t()
+    require(alloc(3, dbc, C.byref(st)) == 0, 'Allocate direction probe')
+    try:
+        require(change(st, 6, P(3), 0) == 0 and change(st, 12, P(1), 0) == 0,
+                'Static cursor with fixed bookmarks')
+        bookmark_type = -27 if C.sizeof(mark) == 8 else -18
+        require(bind(st, 0, bookmark_type, C.byref(mark), C.sizeof(mark), C.byref(m)) == 0,
+                'Bind bookmark')
+        require(bind(st, 1, 4, C.byref(value), 4, C.byref(n)) == 0, 'Bind sort result')
+        # Default BINARY ordering distinguishes case and trailing spaces.
+        sql = "WITH v(i,k) AS (VALUES(3,'a '),(2,'a'),(1,'A')) SELECT i FROM v ORDER BY k"
+        require(execute(st, (sql+'\0').encode('utf-16le'), -3) == 0, 'Order text with default collation')
+        saved = None
+        for direction, offset, expected in ((1, 0, 1), (3, 0, 3), (4, 0, 2), (2, 0, 1),
+                                            (5, 3, 3), (6, -2, 1), (8, None, 2)):
+            if offset is None:
+                offset = saved
+            require(fetch(st, direction, offset, C.byref(count), C.byref(status)) == 0,
+                    f'Extended fetch {direction} offset {offset}')
+            require(count.value == 1 and status.value == 0 and value.value == expected
+                    and n.value == 4 and m.value == C.sizeof(mark), f'Direction {direction} got {value.value}')
+            if direction == 4:
+                saved = mark.value
+        log('PASS EXTENDED FETCH 7')
+    finally:
+        require(free(3, st) == 0, 'Free direction probe')
+
+
+def check_keywords(text, version):
+    # SQLite 3.55.0 bundled in the acceptance build, minus ODBC Appendix C.
+    expected = set("""ABORT AFTER ALWAYS ANALYZE ATTACH AUTOINCREMENT BEFORE CONFLICT DATABASE
+        DETACH DO EACH EXCLUDE EXCLUSIVE EXPLAIN FAIL FILTER FOLLOWING GENERATED GLOB GROUPS
+        IF IGNORE INDEXED INSTEAD ISNULL LIMIT MATERIALIZED NOTHING NOTNULL NULLS OFFSET
+        OTHERS OVER PARTITION PLAN PRAGMA PRECEDING QUERY RAISE RANGE RECURSIVE REGEXP
+        REINDEX RELEASE RENAME REPLACE RETURNING ROW SAVEPOINT TEMP TIES TRIGGER UNBOUNDED
+        VACUUM VIRTUAL WINDOW WITHOUT""".split())
+    words = text.split(',') if text else []
+    require(len(words) == len(set(words)) and all(w.isascii() and w.isupper() for w in words),
+            'Empty, duplicate or malformed SQLite keyword')
+    if version == '03.55.0000':
+        require(set(words) == expected,
+                f'Keywords missing={sorted(expected-set(words))} extra={sorted(set(words)-expected)}')
+    else:
+        # Other SQLite profiles may have a different parser.
+        require(not set(words).intersection({'SELECT', 'CREATE', 'ROWS', 'INDEX', 'TABLE'}),
+                'Unexpected ODBC keyword')
+    return len(words)
+
+
+def check_sqlite_info(info, diag, dbc, values, log):
+    log('Reported fetch mask', hex(values[8]), 'collation', repr(values[10004]))
+    count = check_keywords(values[89], values[18])
+    require(values[8] == 0xbf, f'Fetch mask {values[8]:#x}')
+    require(values[10004] == 'BINARY', f'Collation {values[10004]!r}')
+    raw = values[89].encode('utf-16le')
+    for capacity in (0, 2, min(16, len(raw)), len(raw), len(raw)+2):
+        buf, length = C.create_string_buffer(b'\xa5' * (capacity+8)), S(-1)
+        rc = info(dbc, 89, buf, capacity, C.byref(length))
+        expected_rc = int(capacity <= len(raw))
+        payload = raw[:max(0, capacity-2)] + (b'\0\0' if capacity else b'')
+        require(rc == expected_rc and length.value == len(raw) and
+                buf.raw[:capacity+8] == payload + b'\xa5'*8, f'Keyword buffer {capacity}')
+        if expected_rc:
+            state, msg = C.create_string_buffer(12), C.create_string_buffer(512)
+            require(diag(2, dbc, 1, state, None, msg, 256, None) == 0 and
+                    state.raw[:10].decode('utf-16le') == '01004', 'Keyword truncation diagnostic')
+    log('PASS SQLITE INFO', count, 'keywords, BINARY, fetch mask, 5 buffers')
+
+
+def manager_strings(fn, dbc, log):
+    # SQLGetInfo on unixODBC and SQLGetInfoA on Windows expose narrow text.
+    previous = None
+    for suffix, codec in (('W', 'utf-16le'), ('A' if sys.platform == 'win32' else '', 'ascii')):
+        info = fn('SQLGetInfo' + suffix, P, U, P, S, P)
+        values = []
+        for code in (18, 89, 10004):
+            buf, size = C.create_string_buffer(8192), S(-1)
+            rc = info(dbc, code, buf, len(buf), C.byref(size))
+            require(rc == 0 and 0 <= size.value < len(buf), f'Manager {codec} info {code}')
+            values.append(buf.raw[:size.value].decode(codec))
+        version, words, collation = values
+        count = check_keywords(words, version)
+        require(collation == 'BINARY' and (previous is None or previous == values),
+                f'Manager {codec} keyword or collation mismatch')
+        previous = values
+        log('PASS MANAGER TEXT', codec, count, 'keywords,', collation)
+
+
 def audit(lib, log, driver="", baseline=None):
     def fn(name, *args):
         f = getattr(lib, name)
@@ -410,6 +535,7 @@ def audit(lib, log, driver="", baseline=None):
                 state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
                 check(diag(2, dbc, 1, state, None, msg, 512, None), 'Manager CLI year')
                 log('Manager CLI year', rc, state.raw[:10].decode('utf-16le'))
+            manager_strings(fn, dbc, log)
             # A manager can expose its own APIs and filter driver features.
             # Record those differences without attributing them to the DLL.
             def state_for(rc):
@@ -476,9 +602,10 @@ def audit(lib, log, driver="", baseline=None):
         log('PASS SQLCancelHandle individual and bitmap', *CANCEL_IDS)
         log('PASS FUNCTIONS', len(FUNCTIONS), 'supported', len(expected))
         failures = []
-        statuses = {}
+        statuses, values = {}, {}
         for key, name in INFO.items():
             buf, size = C.create_string_buffer(8192), S(-1)
+            C.memset(buf, 0xa5, len(buf))
             rc = info(dbc, int(key), buf, len(buf), C.byref(size))
             if rc == -1:
                 state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
@@ -489,10 +616,14 @@ def audit(lib, log, driver="", baseline=None):
             else:
                 require(rc == 0 and 0 <= size.value < len(buf), f'{name} {rc} {size.value}')
                 status = 'OK'
+                values[int(key)] = check_info_layout(info, dbc, int(key), buf.raw, size.value)
             statuses[key] = status
             log('Info', key, name, status, size.value)
         log('Info totals', len(INFO), 'unsupported', len(failures), *failures)
         require(failures == ["SQL_XOPEN_CLI_YEAR"], "Unexpected driver information gap")
+        log('PASS INFO LAYOUT', len(values))
+        cursor_directions(fn, dbc, log)
+        check_sqlite_info(info, diag, dbc, values, log)
         return {k: int(int(k) in expected) for k in FUNCTIONS}, statuses
     finally:
         if connected:

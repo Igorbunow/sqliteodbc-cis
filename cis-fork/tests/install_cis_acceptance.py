@@ -116,6 +116,7 @@ if __name__ == '__main__':
                 '--temporal-metadata': ('test_temporal_metadata.py', 'temporal metadata'),
                 '--catalog-clients': ('test_client_regression.py', 'client regression'),
                 '--computed-integers': ('test_managed_odbc.py', 'computed integer checks'),
+                '--odbc-inventory': ('test_odbc_inventory.py', 'ODBC inventory'),
             }
             options = ' | '.join(suites)
             require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
@@ -128,6 +129,7 @@ if __name__ == '__main__':
                     '--temporal-metadata': catalogs,
                     '--catalog-clients': catalogs + [selected],
                     '--computed-integers': catalogs + ['--catalog-clients', selected],
+                    '--odbc-inventory': catalogs + ['--catalog-clients', '--computed-integers', selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -139,7 +141,7 @@ if __name__ == '__main__':
                     required.extend(f'test_windows_{item[1]}.py' for item in SUITES)
                     source = ROOT.parents[1] / 'acceptance' / ROOT.name / 'types.db'
                     require(sha256(source.read_bytes()).hexdigest() == TYPES_HASH, 'Wrong synthetic CIS fixture')
-                if selected == '--computed-integers':
+                if '--computed-integers' in checks:
                     from test_pyodbc import checked_wheel
                     required.extend(['Test-ManagedOdbc.ps1', 'test_pyodbc.py'])
                     checked_wheel(source.parent / 'wheels', f'cp{sys.version_info.major}{sys.version_info.minor}')

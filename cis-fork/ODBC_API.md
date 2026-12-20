@@ -827,14 +827,60 @@ repeated execution and an evaluation error deferred to SQLFetch.
 The numeric suite also passed with ASan and UBSan. The .NET and pyodbc
 checks passed on normal and UBSan builds.
 
-Windows acceptance is pending. Run the candidate's
-`install_cis_acceptance.py MANIFEST_SHA256 --computed-integers` with
-the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
-synthetic types.db already staged. The launcher verifies the wheel before
-the upgrade, runs the catalog and client regression, then calls the
-provider controller. Check for `PASS STREAM EXPRESSIONS 18` in the numeric
-suite. The expected final line is
-`PASS CIS upgrade checks and computed integer checks`.
+Windows x64 accepted 1d1128e in run 20261220T215712.455166Z. The DLL
+and scripts matched the package. All 18 stream configurations passed.
+The three metadata and reuse logs matched 4788 Linux records. All 10
+managed and 88 pyodbc expression records matched, including streamed
+COUNT and integer CAST. The upgrade preserved 16 DSN settings. The 13
+client suites passed 504 groups with six known ANSI length exceptions.
+All 19 databases passed integrity checks. Replay preserved A and added
+only TMP-1 to B.
+
+## SQLGetInfo audit on alpha.366
+
+The [inventory](tests/test_odbc_inventory.py) compares the 78 function
+IDs with the legacy array and ODBC 3 bitmap and probes 179 information
+types. It now checks the width, length-only call and destination guard
+for every successful direct response. Text results also require a
+UTF-16 terminator. On Linux, 178 passed and the manager supplied
+SQL_XOPEN_CLI_YEAR. The three manager functions in the
+[interface inventory](#interface-inventory) remain manager-only.
+
+| Information type | alpha.365 | alpha.366 |
+| --- | --- | --- |
+| SQL_KEYWORDS | 16 words already reserved by ODBC | 58 SQLite-specific words on the bundled 3.55.0 build |
+| SQL_COLLATION_SEQ | Empty | BINARY |
+| SQL_FETCH_DIRECTION | 0x1f | 0xbf including relative and fixed bookmark fetches |
+
+The driver filters the [SQLite parser list](https://sqlite.org/c3ref/keyword_check.html)
+against [ODBC reserved words](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/reserved-keywords?view=sql-server-ver17).
+It handles the joined ROWSSCHEMA entry in the MinGW and unixODBC headers.
+The list depends on the linked SQLite build. Builds using headers before
+3.24.0, the optional dynamic loader or headers without SQL_ODBC_KEYWORDS
+return an empty list. SQL_COLLATION_SEQ reports the
+[default SQLite collation](https://sqlite.org/datatype3.html#collation),
+independent of explicit column or expression collations.
+
+All [seven legacy directions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/sqlgetinfo-support?view=sql-server-ver17)
+worked on the old and new static cursors, including a bookmark obtained
+from the query. Forward-only streams still support NEXT alone. The probe
+also checks case and trailing-space ordering, five keyword buffer sizes
+and diagnostic 01004. ANSI and Unicode calls through unixODBC agreed.
+The inventory passed normal, UBSan and ASan builds on Linux.
+
+An advertised function can still have restrictions. SQLProcedures and
+SQLProcedureColumns describe empty catalogs. Output parameters and named
+procedure parameters are unsupported. Positioned changes need a usable
+key. The [concurrency probe](COMPATIBILITY.md#concurrent-positioned-updates)
+found an overwrite with SQL_CONCUR_LOCK in both journal modes. This
+build changes only the three information types above.
+
+Windows acceptance is pending. Run
+`install_cis_acceptance.py MANIFEST_SHA256 --odbc-inventory` with the
+matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
+synthetic types.db. It runs the upgrade, replay, metadata, client and
+provider checks before the inventory. Expect `PASS INVENTORY` followed
+by `PASS CIS upgrade checks and ODBC inventory`.
 
 ## Remaining work
 
@@ -842,9 +888,8 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [streaming expression metadata](#streaming-numeric-expressions-on-alpha365)
-   with the Windows manager, .NET and pyodbc.
-2. Audit advertised ODBC operations and remaining partial implementations.
+1. Verify the [SQLGetInfo changes](#sqlgetinfo-audit-on-alpha366) on Windows.
+2. Address concurrent positioned writes and continue the capability audit.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including
