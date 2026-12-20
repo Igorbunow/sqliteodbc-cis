@@ -28336,10 +28336,10 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
     return ret;
 }
 
-/* Only prepare potential RETURNING statements early. Ordinary DML may
- * contain ODBC positioned syntax that SQLite cannot prepare directly. */
+/* Ignore quoted tokens and comments. FROM can be inside a CTE or subquery.
+ * SQLite also accepts an unparenthesized table name after IN. */
 static int
-has_returning_clause(char *p)
+prepare_has_clause(char *p, int tables)
 {
     int depth = 0;
     while (*(p = sql_skip_trivia(p))) {
@@ -28353,11 +28353,29 @@ has_returning_clause(char *p)
         while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
                (*p >= '0' && *p <= '9') || *p == '_' || *p == '$' ||
                (unsigned char)*p >= 128) ++p;
-        if (!depth && p - word == 9 && !strncasecmp(word, "returning", 9))
+        if (tables) {
+            if (p - word == 4 && !strncasecmp(word, "from", 4)) return 1;
+            if (p - word == 2 && !strncasecmp(word, "in", 2) &&
+                *sql_skip_trivia(p) != '(') return 1;
+        } else if (!depth && p - word == 9 && !strncasecmp(word, "returning", 9))
             return 1;
         if (p == word) ++p;
     }
     return 0;
+}
+
+static int
+prepare_reads_table(STMT *s)
+{
+    if (s->isselect != 1 && !s->nparams) return 0;
+    switch (s->prepared_function) {
+    case SQL_DIAG_INSERT:
+    case SQL_DIAG_UPDATE_WHERE:
+    case SQL_DIAG_DELETE_WHERE:
+        return 1;
+    default:
+        return prepare_has_clause((char *)s->query, 1);
+    }
 }
 
 /* Parameter bindings survive a new preparation, previous SQL does not. */
@@ -28390,6 +28408,7 @@ clear_preparation(STMT *s)
  * @param stmt statement handle
  * @param query query string
  * @param queryLen length of query string or SQL_NTS
+ * @param executing nonzero for immediate execution
  * @result ODBC error code
  */
 
@@ -28414,10 +28433,6 @@ noconn:
 	goto noconn;
     }
     clear_preparation(s);
-    sret = starttran(s);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
     s->query = (SQLCHAR *) fixupsql((char *) query, queryLen,
 				    (d->version >= 0x030805),
 				    &s->nparams, &s->isselect, &errp,
@@ -28435,8 +28450,28 @@ noconn:
 	replilike((char *) s->query);
     }
     errp = NULL;
-    if (s->isselect == 0 && has_returning_clause((char *)s->query))
+    if (s->isselect == 0 && prepare_has_clause((char *)s->query, 0))
         s->isselect = 1;
+    if (!executing && prepare_reads_table(s)) {
+        /* SQLite can defer noticing external DDL until sqlite3_step().
+         * Step only a fixed, unqualified schema query so SQLite checks
+         * attached schemas too. Do this before a new deferred BEGIN to
+         * avoid holding a read lock for a mere prepare. An existing
+         * transaction still sees its own snapshot. */
+        int rc = sqlite3_exec(d->sqlite, "PRAGMA table_info(sqlite_master)",
+                              NULL, NULL, NULL);
+        if (rc != SQLITE_OK) {
+            setstat(s, rc, "%s (%d)", *s->ov3 ? "HY000" : "S1000",
+                    sqlite3_errmsg(d->sqlite), rc);
+            clear_preparation(s);
+            return SQL_ERROR;
+        }
+    }
+    sret = starttran(s);
+    if (sret != SQL_SUCCESS) {
+        clear_preparation(s);
+        return sret;
+    }
     if (s->isselect == 1) {
 	int ret, ncols, nretry = 0;
 	const char *rest;
@@ -28496,7 +28531,7 @@ noconn:
         }
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
         if (ncols && !sqlite3_stmt_readonly(s3stmt) &&
-            has_returning_clause((char *)s->query)) s->returning_rows = 1;
+            prepare_has_clause((char *)s->query, 0)) s->returning_rows = 1;
 #endif
 	s->guessed_types = 0;
 	setupdyncols(s, s3stmt, &ncols);

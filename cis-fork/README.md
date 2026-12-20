@@ -4,9 +4,14 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.357 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.358 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
+
+Alpha.358 refreshes [prepared metadata after external schema changes](ODBC_API.md#prepared-metadata-after-external-schema-changes-on-alpha358).
+Reprepare a statement to obtain current parameter and result types before
+execution. An open transaction retains its snapshot. The schema read can
+wait for a lock during SQLPrepare.
 
 Alpha.357 fixes [catalog metadata with LongNames](ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
 Primary keys, foreign keys, indexes and columns in an explicitly selected
@@ -14,6 +19,7 @@ catalog retain their declared names, including embedded dots. Existing DSNs
 can keep their column naming settings. All 3,500 checks passed on Windows
 x64 and Linux. The [upgrade from alpha.356](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha357)
 preserved all 16 settings of the disposable User DSN and all optional components.
+All 480 additional type catalog, GUID and schema checks passed on Windows and Linux.
 
 ## ODBC 3.8
 

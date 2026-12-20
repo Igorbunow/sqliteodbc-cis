@@ -108,19 +108,25 @@ if __name__ == '__main__':
             print(*values, flush=True)
         try:
             require(sys.platform == 'win32' and sys.maxsize > 2**32, 'Use Windows x64 Python')
-            require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] == '--joins'),
-                    'Usage: install_cis_acceptance.py MANIFEST_SHA256 [--joins]')
-            joins = len(sys.argv) == 3
-            if joins:
-                for script in ('test_join_metadata.py', 'test_windows_trace.py'):
+            suites = {
+                '--joins': ('test_join_metadata.py', 'join metadata'),
+                '--default-reuse': ('test_default_reuse.py', 'prepared metadata and default bindings'),
+            }
+            require(len(sys.argv) == 2 or (len(sys.argv) == 3 and sys.argv[2] in suites),
+                    'Usage: install_cis_acceptance.py MANIFEST_SHA256 [--joins | --default-reuse]')
+            if len(sys.argv) == 3:
+                suite, description = suites[sys.argv[2]]
+                required = [suite, 'test_windows_trace.py']
+                if sys.argv[2] == '--default-reuse':
+                    required.append('test_windows_default_ctype.py')
+                for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
             run(winreg, folder, sys.argv[1], report)
-            if joins:
-                report('Starting join metadata and two-client checks')
-                subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / 'test_join_metadata.py')],
-                               check=True)
-                report('PASS CIS upgrade checks and join metadata')
+            if len(sys.argv) == 3:
+                report('Starting', description, 'and two-client checks')
+                subprocess.run([sys.executable, '-X', 'utf8', str(ROOT / suite)], check=True)
+                report('PASS CIS upgrade checks and', description)
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             report('FAIL CIS acceptance', 'See', folder / 'upgrade.log')

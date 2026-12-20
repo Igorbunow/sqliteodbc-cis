@@ -498,8 +498,54 @@ metadata. The test checks the original buffers, GUID byte order, NULL
 indicators and unbound values. After all ODBC connections close,
 SQLite verifies the journal mode, integrity and removal of test objects.
 
-Linux passed all 480 groups with the 349c04c driver and SQLite 3.55.0.
-Windows acceptance is pending. Expect `PASS TYPE CATALOG AND GUID 480`.
+Linux and Windows x64 build 22622 passed all 480 groups with the 349c04c
+driver and SQLite 3.55.0. The cf9b455 tests logged 20 complete configurations,
+120 expected GUID rejections and 240 schema checks on Windows. Both closed
+files passed a separate integrity check and contained no remaining test objects.
+The Windows session log from 20261220T193155.355596Z has SHA-256
+`fc79ff263c45bde7b52af38ed8315934754c3c3578cdecb55afc48c57aff4431`.
+
+## Prepared metadata after external schema changes on alpha.358
+
+On alpha.357 a second connection could replace a BIGINT column with
+VARCHAR(32) and a new SQLPrepare on the original connection could still
+describe BIGINT. [SQLite may recompile at the first step](https://www.sqlite.org/c3ref/prepare.html).
+That is too late for clients allocating buffers from SQLDescribeCol or
+SQLDescribeParam before execution.
+
+Explicit SQLPrepare now runs a fixed `PRAGMA table_info(sqlite_master)`
+before preparing a table query or inferring input types for table DML.
+With bundled SQLite this unqualified read checks the schema versions of
+main and attached databases. A lock on any of them can delay preparation.
+On timeout SQLPrepare reports the SQLite error. Retry on the same handle
+after releasing the lock. A constant SELECT needs no schema read.
+
+The driver never steps the application statement for this check. It does
+the read before starting a new deferred transaction and respects the
+[existing snapshot](https://www.sqlite.org/isolation.html) of an active one.
+To see another writer's committed schema, end the old snapshot and prepare
+again. Parameter metadata remains a snapshot until reprepare. Explicit
+bindings retain their normal precedence. In a prepared batch, table-based
+inference applies to the first command only. SQLExecDirect and repeated
+SQLExecute do not run this extra check. Concurrent DDL after preparation
+can still change the result at execution. Applications must provide buffers
+large enough for the actual C representation.
+
+Run `python3 -B tests/test_default_reuse.py --library /path/to/driver.so`
+from cis-fork on Linux. On Windows x64 the candidate's
+`install_cis_acceptance.py MANIFEST_SHA256 --default-reuse` runs the
+same suite after the upgrade and CIS replay. Each run writes a new
+`logs/<UTC>/session.log` and uses private DSN-less database files.
+
+The suite compares metadata before execution with SQL_C_DEFAULT bytes,
+lengths, NULLs and row status after fetch. It retains the original binding
+across 13 executions per scenario including a rolled-back replacement.
+Direct W and manager A/W cover ODBC 2.x, 3.0 and 3.8, NoWCHAR and StepAPI
+off and on, single rows and both array layouts for ODBC 3.x. Separate
+cases cover WAL snapshots in main and an attachment, rollback, an exclusive
+lock held by a second process, retry, DML, RETURNING, a prepared batch and
+an added column. Linux passed all three routes. Windows acceptance is pending.
+Expect `PASS DEFAULT REUSE 84 scenarios 1092 executions`.
 
 ## Remaining work
 
