@@ -270,7 +270,7 @@ def create_fixture(path):
 
 
 @contextmanager
-def user_dsn(winreg, path, dll, oem, force, nowchar):
+def user_dsn(winreg, path, dll, oem, force, nowchar, driver_name=DRIVER):
     # Only randomly named test keys are created/deleted. No admin rights needed.
     name = 'CIS_TEST_' + uuid.uuid4().hex[:16]
     keypath = ODBC_INI + '\\' + name
@@ -294,14 +294,14 @@ def user_dsn(winreg, path, dll, oem, force, nowchar):
                 pass
             else:
                 raise RuntimeError('Unexpected DSN list name collision')
-            winreg.SetValueEx(k,name,0,winreg.REG_SZ,DRIVER)
+            winreg.SetValueEx(k,name,0,winreg.REG_SZ,driver_name)
             listed = True
         yield name
     finally:
         if listed:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,listpath,0,winreg.KEY_READ|winreg.KEY_WRITE|view) as k:
                 try:
-                    if winreg.QueryValueEx(k, name)[0] != DRIVER:
+                    if winreg.QueryValueEx(k, name)[0] != driver_name:
                         raise RuntimeError("Temporary DSN registration changed")
                     winreg.DeleteValue(k, name)
                 except FileNotFoundError:

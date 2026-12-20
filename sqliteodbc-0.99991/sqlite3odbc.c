@@ -6440,6 +6440,13 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
+    } else {
+        d->pool_query_timeout = d->query_timeout;
+        /* A reset also opens SQLite. Count actual ODBC connects separately. */
+        if (d->trace) {
+            fputs("-- pool connection opened\n", d->trace);
+            fflush(d->trace);
+        }
     }
     return result;
 }
@@ -20740,7 +20747,8 @@ connection_defaults(DBC *d)
     d->intrans = 0;
     d->quiet_window = NULL;
     d->async_enable = 0;
-    d->query_timeout = d->bookmarks = d->cursor_readonly = 0;
+    d->query_timeout = d->pool_query_timeout;
+    d->bookmarks = d->cursor_readonly = 0;
     d->metadata_id = d->insensitive = 0;
     d->curtype = d->step_enable ? SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
     d->legacy_size = 1;
@@ -21294,8 +21302,14 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
-    case SQL_ATTR_RESET_CONNECTION:
-        return reset_connection(d, (SQLULEN)val);
+    case SQL_ATTR_RESET_CONNECTION: {
+        SQLRETURN rc = reset_connection(d, (SQLULEN)val);
+        if (d->trace) {
+            fprintf(d->trace, "-- pool reset rc=%d\n", (int)rc);
+            fflush(d->trace);
+        }
+        return rc;
+    }
     case SQL_ATTR_SIMULATE_CURSOR:
         if ((SQLULEN) val > SQL_SC_UNIQUE) goto invalid_default;
         if (val) goto adjusted_default;

@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.339
+# ODBC compatibility matrix — alpha.340
 
-The Windows x64 build at b8f4b61 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 5adb204 uses SQLite 3.55.0 and advertises ODBC
 03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -8,7 +8,7 @@ change records below describe earlier builds.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.339 | Scope and limits |
+| Area | Verified on alpha.340 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -41,7 +41,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify the direct alpha.340 reset contract on Windows before testing real manager pooling.
+1. Measure Windows manager reuse and reset requests with alpha.341.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
@@ -2315,4 +2315,40 @@ The local Unicode build passed the ATTRIBUTES and 3.8 probe suites under
 ASan/UBSan. The direct tests include repeated resets in DELETE and WAL,
 15 connection defaults, transaction recovery, read-only access and
 retry after a failed replacement. The missing-file test is Unix-only.
-Windows x64 acceptance remains pending.
+
+Windows x64 alpha.340 passed on 2026-12-20. The installed DLL hash matched.
+All four direct pool checks passed, including repeated reset in DELETE
+and WAL, refusal and retry, and recovery after transaction errors.
+INVENTORY and ATTRIBUTES passed. The initial matrix used QueryTimeout=0.
+
+## Manager pool observation and timeout recovery — alpha.341
+
+An additional direct test found that resetting a connection opened with
+QueryTimeout=23 and later changed to 17 restored zero. The driver now
+captures the effective limit at successful open. The regression checks
+the DBC and newly allocated statements after two resets for both 0 and
+23 seconds. Local ASan/UBSan runs passed ATTRIBUTES and the 3.8 probe.
+
+[Run-Pooling.ps1](tests/Run-Pooling.ps1) runs ATTRIBUTES and then the
+[manager test](tests/test_manager_pool.py). Each combination of ODBC 3.0
+or 3.8, SQLConnectW or SQLDriverConnectW and the three
+[pooling modes](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/driver-manager-connection-pooling)
+runs in its own process. Two logical connections use a unique disposable
+DSN and database. Compare TEMP, ATTACH, query_only, foreign_keys,
+last_insert_rowid() and the statement timeout on the second checkout.
+Driver tracing counts successful ODBC opens separately from SQLite opens
+during reset and records the actual reset return codes. The trace stays
+in the temporary test directory. Native handle equality alone is
+insufficient evidence of reuse.
+
+If all twelve checkouts reopen, the launcher requests elevation for a
+temporary driver alias with [CPTimeout](https://learn.microsoft.com/en-us/sql/odbc/admin/setting-odbc-connection-pooling-options)
+of 60 seconds. The helper verifies the installed DLL and removes its own
+alias after completion, parent exit or timeout. The original registration
+is unchanged. A failure or inherited state never triggers this retry.
+
+On local unixODBC all four unpooled controls reopened cleanly. All eight
+pooled cases inherited the previous state with zero reset requests.
+Avoid pooling on this configuration where clients require isolated sessions.
+Windows results and the UAC workflow remain unverified. DriverODBCVer
+remains 03.50.

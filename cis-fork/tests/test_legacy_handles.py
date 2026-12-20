@@ -9067,6 +9067,8 @@ def exercise(lib, driver, version, log, masks_only=False):
             seed.close()
             for step, journal in ((0, 'DELETE'), (1, 'WAL')):
                 options = f'StepAPI={step};FKSupport=1;SyncPragma=FULL;JournalMode={journal};'
+                timeout = 23 if step else 0
+                options += f'QueryTimeout={timeout};'
                 with session(path, options) as db:
                     require(get(db, reset, C.byref(I()), 4, None) == -1, 'Readable reset')
                     diagnostic(2, db, 'HY092')
@@ -9101,6 +9103,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                     changes = {0: 17, 1: 3, 2: 1, 3: 100, 4: 1, 5: 48, 6: 3 if step else 0,
                                7: 1, 9: 2, 11: 0, 12: 2, 18: 32, 10014: 1, 111: 123, 102: 0}
                     defaults = {code: value(db, code) for code in changes}
+                    require(defaults[0] == timeout, 'Initial QueryTimeout')
                     for code, changed in changes.items():
                         ok(attr, db, code, P(changed), 0)
                         require(value(db, code) == changed, f'Setting {code}')
@@ -9108,6 +9111,14 @@ def exercise(lib, driver, version, log, masks_only=False):
                         ok(attr, db, reset, P(1), 0)
                         for code, expected in defaults.items():
                             require(value(db, code) == expected, f'Reset {code} expected {expected}')
+                        st, seconds = P(), C.c_size_t()
+                        ok(alloc_st, db, C.byref(st))
+                        try:
+                            ok(fn('SQLGetStmtAttrW', P, I, P, I, P), st, 0,
+                               C.byref(seconds), C.sizeof(seconds), None)
+                            require(seconds.value == timeout, 'Statement did not inherit QueryTimeout')
+                        finally:
+                            ok(free_st, st, 1)
                         for query in (temp, attached, 'PRAGMA query_only', 'SELECT total_changes()'):
                             sql(db, query, 0)
                         sql(db, 'PRAGMA foreign_keys', 1)
@@ -9116,6 +9127,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                         sql(db, 'SELECT n FROM saved', 42)
                         sql(db, "SELECT {fn YEAR('2026-01-02')}", 2026)
                     log('PASS pool reset file', journal, 'StepAPI', step, 'defaults', len(defaults))
+                    log('PASS pool QueryTimeout', timeout, 'override 17 two resets and new statements')
 
             with session(path, 'ReadOnly=1;') as db:
                 ok(attr, db, reset, P(1), 0)

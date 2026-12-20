@@ -127,6 +127,7 @@ typedef struct dbc {
     int poolable;              /**< Plain file with reproducible open options */
     const char *pool_sync;     /**< Canonical synchronous setting (static) */
     const char *pool_journal;  /**< Requested journal mode (static) */
+    SQLUINTEGER pool_query_timeout; /**< Effective QueryTimeout at open, seconds */
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
     int legacy_params; /**< Disable automatic parameter type inference */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */
