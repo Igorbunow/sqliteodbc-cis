@@ -4,6 +4,7 @@ import ctypes as C
 from datetime import datetime, timezone
 import sqlite3
 import argparse
+from functools import partial
 from time import monotonic
 import traceback
 
@@ -27,7 +28,7 @@ def timed(api, stmt, label, operation, state='HYT00', seconds=1):
     print('PASS', label)
 
 
-def checks(reg, key, api, dbc, name):
+def checks(reg, key, api, dbc, name, *, dsn=False, interactive=True):
     dm = C.WinDLL('odbc32.dll')
     setter, getter = dm.SQLSetStmtAttrW, dm.SQLGetStmtAttrW
     setter.argtypes = [P, C.c_int, P, C.c_int]
@@ -42,14 +43,17 @@ def checks(reg, key, api, dbc, name):
                3, stmt, 'Get timeout')
         require(value.value == expected, f'Expected {expected}, got {value.value}')
 
-    if args.dsn:
-        dialog(name, '1/2. General: change Query (s, 0 = off) from 0 to 1. Click OK.',
-               True, 'Alpha.21')
-        dialog(name, '2/2. Check Query = 1. Change it to 2 and click Cancel.',
-               False, 'Alpha.21')
+    if dsn:
+        if interactive:
+            dialog(name, '1/2. General: change Query (s, 0 = off) from 0 to 1. Click OK.',
+                   True, 'Alpha.21')
+            dialog(name, '2/2. Check Query = 1. Change it to 2 and click Cancel.',
+                   False, 'Alpha.21')
+        else:
+            reg.SetValueEx(key, 'QueryTimeout', 0, reg.REG_SZ, '1')
         require(reg.QueryValueEx(key, 'QueryTimeout')[0] == '1', 'Save or Cancel')
         require(reg.QueryValueEx(key, 'Timeout')[0] == '1500', 'Lock timeout changed')
-        print('PASS GUI persistence')
+        print('PASS GUI persistence' if interactive else 'PASS DSN timeout setting')
         for mode, limit in [('A', 0), ('W', 3)]:
             options = f'DSN={name};QueryTimeout={limit};'
             out = C.create_unicode_buffer(4096) if mode == 'W' else C.create_string_buffer(4096)
@@ -73,11 +77,11 @@ def checks(reg, key, api, dbc, name):
                 def direct(sql):
                     return api.direct['W'](st, textbuf(sql, 'W'), -3)
 
-                verify(st, int(args.dsn))
-                if not args.dsn:
+                verify(st, int(dsn))
+                if not dsn:
                     api.ok(setter(st, QUERY_TIMEOUT, 1, 0), 3, st, 'Set deadline')
                 verify(st, 1)
-                verify(other, int(args.dsn))
+                verify(other, int(dsn))
                 if step:
                     api.ok(direct(LONG_SQL), 3, st, 'Start StepAPI')
                     timed(api, st, 'StepAPI fetch', lambda: api.fetch(st))
@@ -98,7 +102,7 @@ def checks(reg, key, api, dbc, name):
                         api.ok(setter(st, QUERY_TIMEOUT, None, 0), 3, st, 'Disable')
                         verify(st, 0)
                         timed(api, st, 'lock only', write, 'HY000', 1.5)
-                    if args.dsn:
+                    if dsn:
                         verify(other, 1)
                         api.ok(api.setattr(dbc, 102, P(0), 0), 2, dbc, 'Autocommit off')
                         try:
@@ -130,7 +134,7 @@ if __name__ == '__main__':
     with log.open('x', encoding='utf8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
-                main(checks)
+                main(partial(checks, dsn=args.dsn))
                 print('PASS', version)
             except Exception:
                 traceback.print_exc()

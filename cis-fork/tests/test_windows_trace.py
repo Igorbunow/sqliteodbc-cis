@@ -5,6 +5,7 @@ from ctypes import wintypes as W
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import re
 import sqlite3
 import traceback
 
@@ -96,19 +97,29 @@ def run_checks(reg, key, odbc, handle, name):
     print('PASS GUI disable and reconnect')
 
 
-def main(checks=run_checks):
+def verified_driver(package=None):
     import winreg as reg
-    import tempfile
 
     require(C.sizeof(P) == 8, 'Use x64 Python')
     require(str(ROOT).isascii(), 'Use an ASCII path')
-    pack = ROOT.parents[1] / 'packs' / ROOT.name
+    if package is not None:
+        require(re.fullmatch(r'(?:attr|cis)-[0-9a-f]{7,40}', package), 'Expected package folder')
+    pack = ROOT.parents[1] / 'packs' / (package or ROOT.name)
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
         dll = Path(reg.QueryValueEx(key, 'Driver')[0])
     digest = hashlib.sha256(dll.read_bytes()).hexdigest()
     print('DLL SHA256', digest)
-    require(digest + '  sqlite3odbc-cis.dll' in (pack / 'SHA256SUMS').read_text().splitlines(),
+    require(dll.is_absolute() and
+            digest + '  sqlite3odbc-cis.dll' in (pack / 'SHA256SUMS').read_text().splitlines(),
             'Wrong installed DLL')
+    return dll
+
+
+def main(checks=run_checks, *, package=None):
+    import winreg as reg
+    import tempfile
+
+    dll = verified_driver(package)
     odbc = ODBC()
     odbc.installed_dll = dll
     with tempfile.TemporaryDirectory(dir=ROOT) as folder, odbc.handle(1) as env:

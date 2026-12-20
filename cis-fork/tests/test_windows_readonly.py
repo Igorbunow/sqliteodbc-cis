@@ -13,7 +13,7 @@ ACCESS_MODE = 101
 DATA_SOURCE_READ_ONLY = 25
 
 
-def checks(reg, key, api, dbc, name):
+def checks(reg, key, api, dbc, name, *, interactive=True):
     path = Path(reg.QueryValueEx(key, 'Database')[0])
     aux = path.with_name('attached.db')
     with closing(sqlite3.connect(aux)) as db:
@@ -50,6 +50,7 @@ def checks(reg, key, api, dbc, name):
         if fail:
             print('Expected refusal', rc, api.diagnostics(2, dbc))
             require(rc == -1, 'Unexpected open')
+            print('PASS refused', label)
             return
         api.ok(rc, 2, dbc, label, allowed=(0, 1))
         try:
@@ -77,15 +78,21 @@ def checks(reg, key, api, dbc, name):
         print('PASS', label, mode)
 
     probe('missing key defaults to writable', ro=False)
-    dialog(name, '1. General: check Open read-only. Click OK.', True, 'Alpha.17')
+    if interactive:
+        dialog(name, '1. General: check Open read-only. Click OK.', True, 'Alpha.17')
+    else:
+        reg.SetValueEx(key, 'ReadOnly', 0, reg.REG_SZ, '1')
     require(reg.QueryValueEx(key, 'ReadOnly')[0] == '1', 'Expected saved ReadOnly=1')
     for mode in 'AW':
         probe('SQLConnect', mode)
         probe('stored policy', mode, f'DSN={name};ReadOnly=0;', extra=mode == 'W')
     require(aux.read_bytes() == before, 'Attached database changed')
-    dialog(name, '2. General: clear Open read-only. Click Cancel.', False, 'Alpha.17')
-    require(reg.QueryValueEx(key, 'ReadOnly')[0] == '1', 'Cancel changed ReadOnly')
-    dialog(name, '3. General: clear Open read-only. Click OK.', True, 'Alpha.17')
+    if interactive:
+        dialog(name, '2. General: clear Open read-only. Click Cancel.', False, 'Alpha.17')
+        require(reg.QueryValueEx(key, 'ReadOnly')[0] == '1', 'Cancel changed ReadOnly')
+        dialog(name, '3. General: clear Open read-only. Click OK.', True, 'Alpha.17')
+    else:
+        reg.SetValueEx(key, 'ReadOnly', 0, reg.REG_SZ, '0')
     require(reg.QueryValueEx(key, 'ReadOnly')[0] == '0', 'Expected saved ReadOnly=0')
     probe('reconnect after clearing policy', ro=False)
     probe('connection override', options=f'DSN={name};ReadOnly=1;')

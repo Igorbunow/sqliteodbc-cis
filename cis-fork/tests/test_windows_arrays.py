@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from test_windows_odbc import I, L, P, S, U, UL, require, textbuf
-from test_windows_trace import ROOT, main
+from test_windows_trace import ROOT, main, verified_driver as verified_driver_path
 
 BIND_OFFSET = 17
 BIND_TYPE, OPERATION, STATUS, PROCESSED, SIZE = 18, 19, 20, 21, 22
@@ -365,20 +365,28 @@ def embedded_reads(api, dbc, step, legacy, odd=False):
                 if odd:
                     size = (2, 4, 6, 32)[row % 4]
                 capacity = size + unit + int(odd)
-                for offset in range(0, len(expected), size):
+                offset = 0
+                while offset < len(expected):
+                    # A two-byte payload holds the initial NUL but not half of Ж.
+                    end = min(offset + size, len(expected))
+                    if codec == 'utf-8':
+                        while end > offset and end < len(expected) and (expected[end] & 0xc0) == 0x80:
+                            end -= 1
+                    require(end > offset, 'Test buffer cannot fit the next character')
                     buf = C.create_string_buffer(b'\xa5' * (capacity + 8), capacity + 8)
                     indicator = L(-999)
                     rc = api.get(stmt, 1, ctype, buf, capacity, C.byref(indicator))
                     left = len(expected) - offset
-                    part = expected[offset:offset + size]
+                    part = expected[offset:end]
                     detail = f'{step=} {legacy=} {ctype=} {row=} {offset=} {rc=} {indicator.value=}'
-                    require(rc == int(left > size) and indicator.value == left, detail)
+                    require(rc == int(end < len(expected)) and indicator.value == left, detail)
                     if rc == 1:
                         require(any(d[0] == '01004' for d in api.diagnostics(3, stmt)), detail)
                     require(buf.raw.startswith(part + b'\0' * unit), detail)
                     require(buf.raw[capacity:] == b'\xa5' * 8, detail)
                     if odd:
                         require(buf.raw[capacity - 1] == 0xa5, "Partial WCHAR overwritten " + detail)
+                    offset = end
                 require(api.get(stmt, 1, ctype, buf, capacity, C.byref(indicator)) == 100,
                         'Expected end of embedded text')
                 api.ok(api.get(stmt, 2, 1, buf, capacity, C.byref(indicator)), 3, stmt, 'Next column')
@@ -2068,6 +2076,9 @@ def cursor_state(api, dbc, dll, step):
         ("{t '12:34:56'}", "TYPE_TIME", b'12:34:56'),
         ("{fn CONVERT('0042',SQL_INTEGER)}", "VARCHAR", b'42'),
         ("NULL", "INTEGER", None), ("NULL", "BINARY", None)]
+    guid = 'f0112233-4455-6677-8899-aabbccddeeff'
+    conversions.extend([(f"'{guid.upper()}'", "GUID", guid.encode()),
+                        (f"{{fn CONVERT('{guid}',SQL_GUID)}}", "WVARCHAR", guid.encode())])
     expressions = [('{fn CONVERT(' + source + ', SQL_' + target + ')}', expected)
                    for source, target, expected in conversions]
     for target in ('CHAR', 'VARCHAR', 'LONGVARCHAR', 'WCHAR', 'WVARCHAR', 'WLONGVARCHAR'):
@@ -2089,14 +2100,16 @@ def cursor_state(api, dbc, dll, step):
             api.ok(api.get(st, idx, 1, out, 64, C.byref(size)), 3, st, 'Read CONVERT')
             actual = None if size.value == -1 else out.value
             require(actual == expected, f'{expr}: {actual} vs {expected}')
+    cvt_guid = 0x01000000
     for codes, expected in [((48,), 1), ((54, 69, 71), 0x40c00),
-                            ((56, 62, 70, 122, 125, 126), 0xe7ffff),
+                            ((56, 62, 70, 122, 125, 126), 0xe7ffff | cvt_guid),
+                            ((173,), 0xe00301 | cvt_guid),
                             ((53, 55, 58, 59, 60, 61, 63, 64, 65, 68), 0xe073ff),
                             ((57,), 0xe28301), ((66,), 0xe30301), ((67,), 0xe38301)]:
         for code in codes:
             api.ok(info(dbc, code, C.byref(caps), 4, C.byref(width)), 2, dbc, 'CONVERT mask')
             require(caps.value == expected, f'CONVERT info {code}: {caps.value:#x} vs {expected:#x}')
-    print('PASS ODBC CONVERT and 22 source masks, StepAPI', step)
+    print('PASS ODBC CONVERT and 23 source masks including GUID, StepAPI', step)
     with api.handle(3, dbc) as st:
         command = ("SELECT {fn REPEAT('ab',?)}, hex({fn SPACE(3)}), "
                    "hex({fn REPEAT(char(1046,128512),2)}), hex({fn REPEAT(char(65,0),3)}), "
@@ -4255,7 +4268,7 @@ def comment_checks(api, dbc, dll=None):
 
 def escape_marker_checks(api, dbc, dll=None):
     driver = dll if dll is not None else C.WinDLL('odbc32.dll')
-    mode = 'W' if sys.platform == 'win32' else 'A'
+    mode = 'W'
 
     def fn(name, *args):
         call = getattr(driver, name)
@@ -4278,7 +4291,7 @@ def escape_marker_checks(api, dbc, dll=None):
     ]
     for sql in cases:
         source = textbuf(sql, mode)
-        translated = C.create_unicode_buffer(512) if mode == 'W' else C.create_string_buffer(512)
+        translated = C.create_string_buffer(512 * 2)
         size = I()
         api.ok(native(dbc, source, -3, translated, 512, C.byref(size)), 2, dbc, 'Native escape')
         for query in (source, translated):
@@ -4297,7 +4310,7 @@ def escape_marker_checks(api, dbc, dll=None):
 
 def parameter_description_checks(api, dbc, dll=None):
     driver = dll if dll is not None else C.WinDLL('odbc32.dll')
-    mode = 'W' if sys.platform == 'win32' else 'A'
+    mode = 'W'
 
     def fn(name, *args):
         call = getattr(driver, name)
@@ -4670,7 +4683,7 @@ def parameter_description_checks(api, dbc, dll=None):
 
 
 def guid_text_inputs(api, dbc, step, dll=None):
-    mode = 'W' if sys.platform == 'win32' else 'A'
+    mode = 'W'
     sql = 'INSERT INTO guid145 VALUES(?)'
     command = textbuf(sql, mode)
     canonical = 'f0112233-4455-6677-8899-aabbccddeeff'
@@ -4756,7 +4769,7 @@ def guid_writes(api, dbc, step, dll=None):
         api.ok(api.get(st, 1, -11, result, 16, C.byref(length)), 3, st, 'GUID round trip')
         require(length.value == 16 and result.raw == first.bytes_le, 'GUID round trip bytes')
     if dll is not None:
-        mode = 'W' if sys.platform == 'win32' else 'A'
+        mode = 'W'
         query = textbuf('INSERT INTO guid144 VALUES(?)', mode)
         with api.handle(3, dbc) as st:
             api.ok(api.param(st, 1, 1, 99, -11, 36, 0, data, 0, lengths), 3, st, 'Default GUID')
@@ -4944,7 +4957,7 @@ def direct_rows(path):
             self.param = function('SQLBindParameter', P, U, S, S, S, UL, S, P, L, C.POINTER(L))
             self.get = function('SQLGetData', P, U, S, P, L, C.POINTER(L))
 
-    dll = C.WinDLL(str(path))
+    dll = C.WinDLL(str(path)) if sys.platform == 'win32' else C.CDLL(str(path))
     api = Driver(dll)
     if sys.platform == "win32":
         import tempfile
@@ -4970,6 +4983,8 @@ def direct_rows(path):
                 if sys.platform == "win32":
                     wide_sql_checks(api, dbc, dll, 0)
                     wide_name_checks(api, dbc, dll)
+                embedded_reads(api, dbc, 0, 0)
+                embedded_reads(api, dbc, 0, 0, odd=True)
                 shared_rows(api, dbc, dll, False)
                 guid_reads(api, dbc, 0, dll)
                 guid_writes(api, dbc, 0, dll)
@@ -4985,6 +5000,8 @@ def direct_rows(path):
             try:
                 if sys.platform == "win32":
                     wide_sql_checks(api, dbc, dll, 1)
+                embedded_reads(api, dbc, 1, 0)
+                embedded_reads(api, dbc, 1, 0, odd=True)
                 guid_reads(api, dbc, 1, dll)
                 guid_writes(api, dbc, 1, dll)
                 guid_text_inputs(api, dbc, 1, dll)
@@ -5915,21 +5932,6 @@ SAFE_CASES = tuple('safe-' + name for name in ARD_PROBES)
 RELEASE_CASES = DETACH_CASES + ARD_PROBES + SAFE_CASES + ('compare-safe', 'compare-implicit')
 
 
-def verified_driver_path():
-    import hashlib
-    import winreg
-    from test_windows_odbc import DRIVER, ODBC_INST
-
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
-        dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
-    digest = hashlib.sha256(dll.read_bytes()).hexdigest()
-    print('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
-    require(dll.is_absolute() and digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(),
-            'Wrong installed DLL')
-    return dll
-
-
 def implicit_dm_rows(mode=None):
     from test_windows_odbc import DRIVER, ODBC
 
@@ -5971,8 +5973,7 @@ def check_dsn_file(expected, stored, source):
     require(same, f'{source}: different database file')
 
 
-def unicode_dsn_checks(reg, api, dbc):
-    import os
+def unicode_dsn_checks(reg, api, dbc, *, interactive):
     import sqlite3
     import tempfile
     from contextlib import closing
@@ -6016,7 +6017,7 @@ def unicode_dsn_checks(reg, api, dbc):
                 return stored
 
             verify(first, b'1')
-            if os.environ.get('CIS_TEST_DSN_DIALOG') != '1':
+            if not interactive:
                 with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name,
                                  0, reg.KEY_SET_VALUE) as profile:
                     reg.SetValueEx(profile, 'Database', 0, reg.REG_SZ, str(second))
@@ -6051,6 +6052,12 @@ def unicode_dsn_checks(reg, api, dbc):
 
 
 def checks(reg, key, api, dbc, name):
+    import os
+    direct_rows(api.installed_dll)
+    manager_checks(reg, key, api, dbc, name, interactive=os.environ.get('CIS_TEST_DSN_DIALOG') == '1')
+
+
+def manager_checks(reg, key, api, dbc, name, *, interactive=False):
     from test_windows_odbc import DRIVER, ODBC_INST
 
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER, 0,
@@ -6058,10 +6065,9 @@ def checks(reg, key, api, dbc, name):
         version = reg.QueryValueEx(driver_key, 'DriverODBCVer')[0]
     print('Registered DriverODBCVer', version)
     require(version == '03.80', 'Expected x64 registration with DriverODBCVer 03.80')
-    direct_rows(api.installed_dll)
     unicode_path_checks(api, dbc)
     comment_checks(api, dbc)
-    unicode_dsn_checks(reg, api, dbc)
+    unicode_dsn_checks(reg, api, dbc, interactive=interactive)
     browse_checks(api, dbc, name)
     for step, legacy in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         reg.SetValueEx(key, "StepAPI", 0, reg.REG_SZ, str(step))

@@ -315,7 +315,7 @@ the expected schema and index, and the exact row contents. All 28
 committed BLOBs retained the full 4 MiB. All six WAL readers kept their
 original snapshots until the transaction ended.
 
-Windows x64 acceptance is pending. From the staged script directory,
+From the staged Windows x64 script directory,
 run `py -3-64 -X utf8 test_process_recovery.py --package cis-734905e`
 with ACP 1251. The test verifies the registered DLL against the package
 manifest and creates temporary User DSNs. Expect 42 successful recoveries,
@@ -323,6 +323,51 @@ manifest and creates temporary User DSNs. Expect 42 successful recoveries,
 17,010 cases, 659 DML cancellation checks and `PASS PROCESS RECOVERY`.
 Each run keeps its session log, writer logs and databases under
 `logs/<UTC timestamp>/`.
+
+Windows x64 build 22622 passed with scripts at `e0b015d` and package
+`cis-734905e` (run `20261220T183447.075767Z`). The installed DLL hash
+matched. All 60 group counts and the individual verification records
+matched the Linux run. The 659 DML cancellation checks passed and none
+of the 17,010 foreign key cases had a DEFERRABILITY mismatch. The 42
+writer logs matched their scenarios. Independent reads of all 42 closed
+databases verified integrity, row values, schema and indexes, including
+28 intact 4 MiB BLOBs. All 14 cases with a second unfinished transaction
+kept the first commit only. All six WAL snapshots were retained.
+
+### Statement regression on alpha.356
+
+Run [the statement suite](tests/test_statement_regression.py) with
+`py -3-64 -X utf8 test_statement_regression.py --package cis-734905e`
+in the staged test directory on Windows x64 with ACP 1251. This
+noninteractive run uses temporary User DSNs and local test files.
+Each group has its own log. The runner checks the exact number of
+pass records and continues with later groups after a failed assertion.
+Windows acceptance is pending.
+
+| Group | Expected checks | Coverage |
+|---|---:|---|
+| direct | 204 | Unicode DLL, cursors, conversions, deferred input, descriptors, Julian dates, Unicode paths and truncation |
+| manager | 142 | Windows manager, Unicode DSNs, arrays, bulk writes, positioned updates, metadata and rollback |
+| detach | 6 | Explicitly detach both statements before freeing a shared ARD in each case |
+| cancel | 6 | Cancel direct, prepared, waiting and streaming work, spare a peer and reuse the statement |
+| timeout | 6 | Statement deadline, lock timeout and StepAPI |
+| dsn-timeout | 10 | Saved deadline, ANSI and Unicode overrides, interrupted write, reuse and rollback |
+| readonly | 13 | Stored policy, connection overrides, TEMP, ATTACH, missing files, memory, URI and WAL |
+
+Expect `PASS STATEMENT REGRESSION 387 checks in 7 suites`. The Windows
+shared ARD limitation still applies. The suite exercises implicit
+release of the shared ARD only on a direct driver connection. It does
+not test the configuration dialog or implicit shared release through
+the Windows manager.
+
+On Linux, `python3 -B cis-fork/tests/test_statement_regression.py --library /path/to/unicode-driver.so`
+passed 195 direct checks on the alpha.356 sources with SQLite 3.55.0.
+The older array suite expected 22 conversion source masks and split
+the UTF-8 encoding of Ж after an embedded NUL. It now checks all 23
+source masks including GUID, executes conversions in both directions
+and requires the whole character on the next read. The remaining byte
+count, terminators, guard bytes and the following column are checked
+with StepAPI off and on.
 
 ## Remaining work
 

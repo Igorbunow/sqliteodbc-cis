@@ -64,12 +64,13 @@ class ODBC:
     def diagnostics(self, typ, h):
         result = []
         for i in range(1, 10):
-            state, msg = C.create_unicode_buffer(6), C.create_unicode_buffer(1024)
+            state, msg = C.create_string_buffer(12), C.create_string_buffer(2048)
             native, n = I(), S()
-            rc = self.diag(typ, h, i, state, C.byref(native), msg, len(msg), C.byref(n))
+            rc = self.diag(typ, h, i, state, C.byref(native), msg, 1024, C.byref(n))
             if rc not in (0, 1):
                 break
-            result.append((state.value, native.value, msg.value))
+            result.append((state.raw[:10].decode('utf-16le'), native.value,
+                           msg.raw.decode('utf-16le').split('\0', 1)[0]))
         return result
 
     def ok(self, rc, typ, h, label, allowed=(0,)):
@@ -257,6 +258,10 @@ class ODBC:
 
 
 def textbuf(text, mode):
+    if mode == 'W' and C.sizeof(C.c_wchar) != 2:
+        # SQLWCHAR remains two bytes in the Unicode unixODBC build.
+        raw = (text + '\0').encode('utf-16le')
+        return C.create_string_buffer(raw, len(raw))
     return C.create_unicode_buffer(text) if mode=='W' else C.create_string_buffer(text.encode('cp1251'))
 
 

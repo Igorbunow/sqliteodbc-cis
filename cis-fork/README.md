@@ -46,6 +46,9 @@ preserved the committed data and index. These checks used local files.
 The [ODBC writer exit test](ODBC_API.md#odbc-writer-exit) also passed
 all 112 Windows cases after explicit commits and commits triggered by
 enabling autocommit.
+The [process recovery suite](ODBC_API.md#process-recovery-and-metadata-on-alpha356)
+passed 42 writer exits and 61,985 checks on Windows x64 and Linux.
+Independent reads verified the contents and integrity of every closed file.
 The [Windows client checks](ODBC_API.md#windows-client-regression)
 passed 504 functional groups across four runs, including 32 replays
 after changing the DSN database and catalog mode and 144 cases of
