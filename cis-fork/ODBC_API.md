@@ -784,14 +784,56 @@ configurations cover repeated execution, the signed limits, default
 conversions, declared INTEGER and explicit SQL_C_LONG overflow. ODBC 3
 also tests an array with a wide value in its last parameter set. Both
 providers now require exact values and integer widths in buffered results.
-Streaming expressions retain their text representation.
+Streaming expressions retained their text representation in that build.
+
+Windows x64 acceptance passed on 3ef7dab. The upgrade preserved 16 DSN
+settings. The three .NET and twelve pyodbc overflow cases now returned
+the expected integers. The 36 numeric configurations, 72 catalog checks,
+756 temporal declarations and 1092 reuse executions matched Linux. All
+504 groups in 13 client suites passed with six known Windows ANSI length
+exceptions. All 19 test databases passed integrity checks. The CIS replay
+left A unchanged and added only the expected TMP-1 row to B.
+
+## Streaming numeric expressions on alpha.365
+
+SQLite [omits declarations for expressions](https://sqlite.org/c3ref/column_decltype.html).
+For forward-only StepAPI queries, the driver reuses the SQLDescribeParam
+tokenizer and operand rules on the translated outer SELECT. This adds no
+SQLite step. It also avoids inspecting a SQLite value outside a current row.
+The same rules apply after re-execution or SQLite schema recompilation.
+
+| Complete expression | Streamed SQL type |
+| --- | --- |
+| COUNT, ROW_NUMBER, RANK, DENSE_RANK, NTILE, supported integer functions such as LENGTH | SQL_BIGINT |
+| CAST to INT, INTEGER, TINYINT, SMALLINT or BIGINT | SQL_BIGINT |
+| AVG, TOTAL, PERCENT_RANK, CUME_DIST, supported floating functions such as ROUND | SQL_DOUBLE |
+| CAST to REAL, FLOAT, DOUBLE or DOUBLE PRECISION | SQL_DOUBLE |
+| Untyped arithmetic, SUM, mixed CASE, CAST to NUMERIC | Text |
+
+The rules assume standard SQLite [aggregates](https://sqlite.org/lang_aggfunc.html)
+and [CAST semantics](https://sqlite.org/lang_expr.html#castexpr). Extensions
+that redefine built-ins can change the values behind these names. The driver
+preserves declared column types. Compound SELECTs, wildcard projections,
+uncertain column positions and statements beyond the 512-token inspection
+limit keep the text fallback for undeclared outputs. See the
+[binding guidance](COMPATIBILITY.md#streaming-expression-types).
+
+On Linux, alpha.364 reported VARCHAR for the new COUNT, AVG and TOTAL
+test at SQLPrepare. The updated driver passed 18 stream configurations
+across direct Unicode and both unixODBC entry points, with ODBC 2, 3 and
+3.8. Tests cover empty and NULL results, aliases, CTEs, windows, metadata
+before and after fetch, a pre-bound default buffer across external DDL,
+repeated execution and an evaluation error deferred to SQLFetch.
+The numeric suite also passed with ASan and UBSan. The .NET and pyodbc
+checks passed on normal and UBSan builds.
 
 Windows acceptance is pending. Run the candidate's
 `install_cis_acceptance.py MANIFEST_SHA256 --computed-integers` with
 the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363) and
 synthetic types.db already staged. The launcher verifies the wheel before
 the upgrade, runs the catalog and client regression, then calls the
-provider controller. The expected final line is
+provider controller. Check for `PASS STREAM EXPRESSIONS 18` in the numeric
+suite. The expected final line is
 `PASS CIS upgrade checks and computed integer checks`.
 
 ## Remaining work
@@ -800,8 +842,8 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [buffered integer width](#computed-integer-width-on-alpha364)
-   on Windows and evaluate streaming metadata without stepping at prepare time.
+1. Verify [streaming expression metadata](#streaming-numeric-expressions-on-alpha365)
+   with the Windows manager, .NET and pyodbc.
 2. Audit advertised ODBC operations and remaining partial implementations.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.

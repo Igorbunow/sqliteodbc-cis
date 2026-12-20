@@ -882,7 +882,9 @@ static SQLRETURN resume_batch(STMT *s);
 static int extra_sql(const char *tail);
 static SQLRETURN freestmt(HSTMT stmt);
 static SQLRETURN mkbindcols(STMT *s, int ncols);
-static SQLRETURN setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp);
+enum column_source { META_INITIAL, META_STREAM, META_ROW };
+static SQLRETURN setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp,
+                              enum column_source source);
 static void getmd(const char *typename, int sqltype, int *mp, int *dp);
 static SQLRETURN setupparbuf(STMT *s, BINDPARM *p);
 static SQLRETURN starttran(STMT *s);
@@ -1827,7 +1829,9 @@ nomem:
 	if (t->s && (t->s->guessed_types || (t->s->isselect == 1 && t->s->ncols != ncol))) {
 	    int ncol2 = ncol;
 
-            if (setupdyncols(t->s, t->stmt, &ncol2) != SQL_SUCCESS) goto nomem;
+            if (setupdyncols(t->s, t->stmt, &ncol2,
+                             rc == SQLITE_ROW ? META_ROW : META_INITIAL) != SQL_SUCCESS)
+                goto nomem;
             /* Keep the flag for expressions. Recompute their metadata on
              * the next execution, once per result, not per parameter set. */
 	    t->s->ncols = ncol;
@@ -6998,23 +7002,27 @@ dbattas(DBC *d, char *attas)
  * @param s3stmt SQLite statement pointer
  * @param col column number
  * @param d connection for tracing and column type reporting
- * @param guessed_types flag array
+ * @param guessed_types number of expressions without a declared type
+ * @param source metadata available for this result
+ * @param inferred optional fixed type of a streaming expression
  * @result type name as string
  */
 
 static const char *
-s3stmt_coltype(sqlite3_stmt *s3stmt, int col, DBC *d, int *guessed_types)
+s3stmt_coltype(sqlite3_stmt *s3stmt, int col, DBC *d, int *guessed_types,
+               enum column_source source, const char *inferred)
 {
     const char *typename = sqlite3_column_decltype(s3stmt, col);
     char guess[64];
 
     guess[0] = '\0';
+    if (!typename) ++*guessed_types;
+    if (!typename && inferred) {
+        if (d->trace) fprintf(d->trace, "-- column %d stream type: '%s'\n", col+1, inferred);
+        return inferred;
+    }
     if (!typename) {
-	int coltype = sqlite3_column_type(s3stmt, col);
-
-	if (guessed_types) {
-	    guessed_types[0]++;
-	}
+        int coltype = source == META_ROW ? sqlite3_column_type(s3stmt, col) : SQLITE_NULL;
 	if (d->trace) {
 	    sprintf(guess, " (guessed from %d)", coltype);
 	}
@@ -7122,6 +7130,26 @@ result_column_name(COL *col, char *p, const char *name, int longnames)
     return p;
 }
 
+/* Keep prepare, re-execution and automatic SQLite reprepare on the same
+ * metadata path. A stream cannot choose its type from the first value. */
+static SQLRETURN
+stream_columns(STMT *s, int ncols)
+{
+    DBC *d = s->dbc;
+    if (setupdyncols(s, s->s3stmt, &ncols, META_STREAM) != SQL_SUCCESS ||
+        mkbindcols(s, ncols) != SQL_SUCCESS) {
+        s->ncols = 0;
+        dbtraceapi(d, "sqlite3_finalize", 0);
+        sqlite3_finalize(s->s3stmt);
+        s->s3stmt = NULL;
+        d->cur_s3stmt = NULL;
+        return nomem(s);
+    }
+    s->ncols = ncols;
+    d->s3stmt_needmeta = 0;
+    return SQL_SUCCESS;
+}
+
 /**
  * Do one sqlite statement step gathering one result row
  * @param s statement pointer
@@ -7151,120 +7179,8 @@ s3stmt_step(STMT *s)
             (result_reprepared(s->s3stmt) || s->ncols != ncols)) {
             d->s3stmt_needmeta = 1;
         }
-	if (d->s3stmt_needmeta && s->s3stmt_rownum == 0 && ncols > 0) {
-	    PTRDIFF_T size;
-	    char *p;
-	    COL *dyncols;
-	    const char *colname, *typename;
-#if defined(HAVE_SQLITE3COLUMNTABLENAME) && (HAVE_SQLITE3COLUMNTABLENAME)
-	    char *tblname;
-#endif
-#if defined(HAVE_SQLITE3COLUMNDATABASENAME) && (HAVE_SQLITE3COLUMNDATABASENAME)
-	    char *dbname;
-#endif
-
-	    for (i = size = 0; i < ncols; i++) {
-		colname = sqlite3_column_name(s->s3stmt, i);
-		size += 3 + 3 * strlen(colname);
-	    }
-#if defined(HAVE_SQLITE3COLUMNTABLENAME) && (HAVE_SQLITE3COLUMNTABLENAME)
-	    tblname = (char *) size;
-	    for (i = 0; i < ncols; i++) {
-		p = (char *) sqlite3_column_table_name(s->s3stmt, i);
-		size += 2 + (p ? strlen(p) : 0);
-	    }
-#endif
-#if defined(HAVE_SQLITE3COLUMNDATABASENAME) && (HAVE_SQLITE3COLUMNDATABASENAME)
-	    dbname = (char *) size;
-	    for (i = 0; i < ncols; i++) {
-		p = (char *) sqlite3_column_database_name(s->s3stmt, i);
-		size += 2 + (p ? strlen(p) : 0);
-	    }
-#endif
-	    dyncols = xmalloc(ncols * sizeof (COL) + size);
-	    if (!dyncols) {
-		freedyncols(s);
-		s->ncols = 0;
-		dbtraceapi(d, "sqlite3_finalize", 0);
-		sqlite3_finalize(s->s3stmt);
-		s->s3stmt = NULL;
-		d->cur_s3stmt = NULL;
-		return nomem(s);
-	    }
-	    p = (char *) (dyncols + ncols);
-#if defined(HAVE_SQLITE3COLUMNTABLENAME) && (HAVE_SQLITE3COLUMNTABLENAME)
-	    tblname = p + (PTRDIFF_T) tblname;
-#endif
-#if defined(HAVE_SQLITE3COLUMNDATABASENAME) && (HAVE_SQLITE3COLUMNDATABASENAME)
-	    dbname = p + (PTRDIFF_T) dbname;
-#endif
-	    for (i = 0; i < ncols; i++) {
-#if (defined(HAVE_SQLITE3COLUMNTABLENAME) && HAVE_SQLITE3COLUMNTABLENAME) || (defined(HAVE_SQLITE3COLUMNDATABASENAME) && HAVE_SQLITE3COLUMNDATABASENAME)
-		char *q;
-#endif
-
-		colname = sqlite3_column_name(s->s3stmt, i);
-		if (d->trace) {
-		    fprintf(d->trace, "-- column %d name: '%s'\n",
-			    i + 1, colname);
-		    fflush(d->trace);
-		}
-#if defined(HAVE_SQLITE3COLUMNTABLENAME) && (HAVE_SQLITE3COLUMNTABLENAME)
-		q = (char *) sqlite3_column_table_name(s->s3stmt, i);
-		strcpy(tblname, q ? q : "");
-		if (d->trace) {
-		    fprintf(d->trace, "-- table %d name: '%s'\n",
-			    i + 1, tblname);
-		    fflush(d->trace);
-		}
-		dyncols[i].table = tblname;
-		tblname += strlen(tblname) + 1;
-#endif
-#if defined(HAVE_SQLITE3COLUMNDATABASENAME) && (HAVE_SQLITE3COLUMNDATABASENAME)
-		q = (char *) sqlite3_column_database_name(s->s3stmt, i);
-		strcpy(dbname, q ? q : "");
-		if (d->trace) {
-		    fprintf(d->trace, "-- database %d name: '%s'\n",
-			    i + 1, dbname);
-		    fflush(d->trace);
-		}
-		dyncols[i].db = dbname;
-		dbname += strlen(dbname) + 1;
-#else
-		dyncols[i].db = ((DBC *) (s->dbc))->dbname;
-#endif
-		typename = s3stmt_coltype(s->s3stmt, i, d, 0);
-                p = result_column_name(dyncols + i, p, colname, s->longnames);
-#ifdef SQL_LONGVARCHAR
-		dyncols[i].type = SQL_LONGVARCHAR;
-		dyncols[i].size = 65535;
-#else
-		dyncols[i].type = SQL_VARCHAR;
-		dyncols[i].size = 255;
-#endif
-		dyncols[i].index = i;
-		dyncols[i].scale = 0;
-		dyncols[i].prec = 0;
-		dyncols[i].nosign = 1;
-		dyncols[i].autoinc = SQL_FALSE;
-		dyncols[i].notnull = SQL_NULLABLE;
-		dyncols[i].ispk = -1;
-		dyncols[i].isrowid = -1;
-                dyncols[i].direct_column = 0;
-                dyncols[i].origin = NULL;
-                dyncols[i].generated = 0;
-#ifdef FULL_METADATA
-		s3stmt_addmeta(s->s3stmt, i, d, &dyncols[i]);
-#endif
-		dyncols[i].typename = xstrdup(typename);
-	    }
-	    freedyncols(s);
-	    s->ncols = s->dcols = ncols;
-	    s->dyncols = s->cols = dyncols;
-	    fixupdyncols(s, d);
-	    mkbindcols(s, s->ncols);
-	    d->s3stmt_needmeta = 0;
-	}
+        if (d->s3stmt_needmeta && s->s3stmt_rownum == 0 && ncols > 0 &&
+            stream_columns(s, ncols) != SQL_SUCCESS) return SQL_ERROR;
 	if (ncols <= 0) {
 	    goto killstmt;
 	}
@@ -7510,6 +7426,9 @@ s3stmt_start(STMT *s)
 	s->s3stmt_noreset = 1;
 	d->s3stmt_needmeta = 1;
     }
+    if ((d->s3stmt_needmeta || (s->guessed_types && !s->stream_metadata)) &&
+        stream_columns(s, sqlite3_column_count(s->s3stmt)) != SQL_SUCCESS)
+        return SQL_ERROR;
     d->cur_s3stmt = s;
     s->s3stmt_rownum = -1;
     s3bind(d, s->s3stmt, s->nparams, s->bindparms);
@@ -11782,6 +11701,15 @@ param_alias_source(STMT *s, ParamToken *t, int first, int from, int pos,
     return found;
 }
 
+static int
+projection_boundary(ParamToken *t, int i)
+{
+    return PW(i,",") || PW(i,";") || PW(i,"returning") ||
+           PW(i,"where") || PW(i,"group") || PW(i,"order") ||
+           PW(i,"limit") || (PW(i,"on") && PW(i+1,"conflict")) ||
+           (PW(i,"from") && !PW(i-1,"distinct"));
+}
+
 /* Comparisons read source columns. Only a standalone marker in INSERT
  * SELECT inherits its destination type. After a star expansion those
  * positions are unknown. Return the FROM index or n without a source. */
@@ -11795,10 +11723,7 @@ param_projection(ParamToken *t, int i, int n, int insert)
         if (PW(i,"(")) ++depth;
         if (PW(i,")")) --depth;
         if (depth) continue;
-        if (i < n && !PW(i,",") && !PW(i,";") && !PW(i,"returning") &&
-            !PW(i,"where") && !PW(i,"group") && !PW(i,"order") &&
-            !PW(i,"limit") && !(PW(i,"on") && PW(i+1,"conflict")) &&
-            !(PW(i,"from") && !PW(i-1,"distinct"))) continue;
+        if (i < n && !projection_boundary(t, i)) continue;
         param_result_item(t, first, i);
         param_result_alias(t, first, i);
         if (PW(first,"*") || (PW(first+1,".") && PW(first+2,"*"))) pos = 0;
@@ -12849,6 +12774,120 @@ param_batch_expressions(STMT *s, ParamToken *tokens, int first_end, int n,
     xfree(t);
 }
 
+/* Callers provide a zero-filled token and skip SQL trivia between tokens. */
+static char *
+read_sql_token(char *sql, char *p, ParamToken *token, int *markers)
+{
+    char *a = p, *end = sql_token_end(p);
+    int j;
+    token->offset = (int)(p - sql);
+    if (end != p) {
+        char quote = *p;
+        token->quoted = quote == '\'' ? 2 : 1;
+        p = end;
+        if (quote == '\'') return p;
+        if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) return NULL;
+        ++a;
+        --end;
+    } else {
+        if (*p == '?' && p[1] >= '0' && p[1] <= '9') return NULL;
+        if (*p == '?') token->ordinal = (*markers)++;
+        if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
+        else ++p;
+        end = p;
+    }
+    if (end - a >= (int)sizeof(token->text)) return NULL;
+    for (j = 0; a < end; ++a) {
+        if (token->quoted && a + 1 < end && *a == a[1] && (*a == '"' || *a == 96)) ++a;
+        token->text[j++] = *a;
+    }
+    return p;
+}
+
+/* Accept one complete operand and an optional alias. Do not infer the
+ * result of a larger expression from its first operand or column label. */
+static const char *
+stream_operand(ParamToken *t, int first, int end)
+{
+    int pos, type, i = param_operand(t, first, end, 0, &pos);
+    if (!i) return NULL;
+    if (i != end && !(i+2 == end && PW(i,"as") && param_row_name(t+i+1)) &&
+        !(i+1 == end && param_row_name(t+i) && !PW(i,"isnull") && !PW(i,"notnull")))
+        return NULL;
+    type = t[pos].result_type;
+    if (type == PARAM_BIGINT_RESULT) return "bigint";
+    if (type == PARAM_DOUBLE_RESULT) return "double";
+    if (type <= 0) return NULL;
+    /* SQLite CAST to even a narrow integer name can yield all 64 bits. */
+    i = pos + type;
+    if (PW(i,"double") && PW(i+1,"precision") && PW(i+2,")")) return "double";
+    if (!PW(i+1,")")) return NULL;
+    if (PW(i,"integer") || PW(i,"int") || PW(i,"bigint") ||
+        PW(i,"smallint") || PW(i,"tinyint")) return "bigint";
+    if (PW(i,"real") || PW(i,"double") || PW(i,"float")) return "double";
+    return NULL;
+}
+
+/* StepAPI has no current row at describe time. Inspect the outer SELECT
+ * only when every item maps to one output, with no other compound arms. */
+static const char **
+stream_result_types(char *sql, int ncols)
+{
+    ParamToken *t;
+    const char **types = NULL;
+    char *p;
+    int capacity, i, first = 0, n = 0, col = 0, markers = 0;
+    if (!sql || ncols > PARAM_TOKEN_LIMIT) return NULL;
+    capacity = (int)min(strlen(sql), PARAM_TOKEN_LIMIT);
+    t = xmalloc((capacity+8) * sizeof(*t));
+    if (!t) return NULL;
+    memset(t, 0, (capacity+8) * sizeof(*t));
+    for (p = sql_skip_trivia(sql); *p; p = sql_skip_trivia(p)) {
+        if (n == capacity) goto done;
+        p = read_sql_token(sql, p, t+n, &markers);
+        if (!p || markers) goto done;
+        ++n;
+    }
+    if (!PW(0,"select") && !PW(0,"with")) goto done;
+    for (i = 0; i < n; ++i) {
+        if (PW(i,"(")) {
+            int next = param_after_list(t, i, n);
+            if (!next) goto done;
+            i = next-1;
+        } else if (PW(i,"select")) {
+            if (first) goto done;
+            first = i+1;
+        } else if (PW(i,"union") || PW(i,"intersect") || PW(i,"except") ||
+                   PW(i,"insert") || PW(i,"update") || PW(i,"delete")) goto done;
+    }
+    if (!first) goto done;
+    if (PW(first,"all") || PW(first,"distinct")) ++first;
+    types = xmalloc(ncols * sizeof(*types));
+    if (!types) goto done;
+    for (i = first; i <= n; ++i) {
+        if (PW(i,"(")) {
+            int next = param_after_list(t, i, n);
+            if (!next) goto mismatch;
+            i = next-1;
+            continue;
+        }
+        if (i < n && !projection_boundary(t, i) && !PW(i,"having") &&
+            !(PW(i,"window") && PW(i+2,"as"))) continue;
+        if (col >= ncols || i == first || PW(first,"*") ||
+            (PW(first+1,".") && PW(first+2,"*"))) goto mismatch;
+        types[col++] = stream_operand(t, first, i);
+        if (!PW(i,",")) break;
+        first = i+1;
+    }
+    if (col == ncols) goto done;
+mismatch:
+    xfree(types);
+    types = NULL;
+done:
+    xfree(t);
+    return types;
+}
+
 static void
 infer_parameters(STMT *s)
 {
@@ -12870,7 +12909,6 @@ infer_parameters(STMT *s)
     if (!t) return;
     memset(t, 0, capacity * sizeof(*t));
     for (;;) {
-        char *end, *a;
         p = sql_skip_trivia(p);
         if (!*p) {
             /* submit_sql retains a double-NUL-terminated command list.
@@ -12890,29 +12928,8 @@ infer_parameters(STMT *s)
             continue;
         }
         if (n == capacity - 8) goto done;
-        a = p;
-        end = sql_token_end(p);
-        t[n].offset = (int)(p - sql);
-        if (end != p) {
-            char quote = *p;
-            t[n].quoted = quote == '\'' ? 2 : 1;
-            p = end;
-            if (quote == '\'') { ++n; continue; }
-            if (end - a < 2 || end[-1] != (quote == '[' ? ']' : quote)) goto done;
-            ++a;
-            --end;
-        } else {
-            if (*p == '?' && p[1] >= '0' && p[1] <= '9') goto done;
-            if (*p == '?') t[n].ordinal = markers++;
-            if (fk_word_byte(*p)) while (fk_word_byte(*p)) ++p;
-            else ++p;
-            end = p;
-        }
-        if (end - a >= (int)sizeof(t[n].text)) goto done;
-        for (j = 0; a < end; ++a) {
-            if (t[n].quoted && a + 1 < end && *a == a[1] && (*a == '"' || *a == 96)) ++a;
-            t[n].text[j++] = *a;
-        }
+        p = read_sql_token(sql, p, t+n, &markers);
+        if (!p) goto done;
         ++n;
     }
     if (markers != expected || (batch && first_end < 0)) goto done;
@@ -28364,14 +28381,15 @@ SQLMoreResults(SQLHSTMT stmt)
 
 /**
  * Internal function to setup column name/type information
- * @param s statement poiner
+ * @param s statement pointer
  * @param s3stmt SQLite3 statement pointer
  * @param ncolsp pointer to preinitialized number of columns
+ * @param source metadata available for this result
  * @result ODBC error code
  */
 
 static SQLRETURN
-setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
+setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp, enum column_source source)
 {
     int ncols = *ncolsp, guessed_types = 0;
     SQLRETURN ret = SQL_SUCCESS;
@@ -28414,6 +28432,17 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 	    *ncolsp = 0;
 	    ret = SQL_ERROR;
 	} else {
+            const char **types = NULL;
+#ifdef FULL_METADATA
+            if (source == META_STREAM) {
+                for (i = 0; i < ncols; ++i) {
+                    if (!sqlite3_column_decltype(s3stmt, i)) {
+                        types = stream_result_types((char *)s->query, ncols);
+                        break;
+                    }
+                }
+            }
+#endif
 	    p = (char *) (dyncols + ncols);
 #if defined(HAVE_SQLITE3COLUMNTABLENAME) && (HAVE_SQLITE3COLUMNTABLENAME)
 	    tblname = p + (PTRDIFF_T) tblname;
@@ -28456,7 +28485,8 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 #else
 		dyncols[i].db = ((DBC *) (s->dbc))->dbname;
 #endif
-		typename = s3stmt_coltype(s3stmt, i, d, &guessed_types);
+                typename = s3stmt_coltype(s3stmt, i, d, &guessed_types, source,
+                                          types ? types[i] : NULL);
                 p = result_column_name(dyncols + i, p, colname, s->longnames);
 #ifdef SQL_LONGVARCHAR
 		dyncols[i].type = SQL_LONGVARCHAR;
@@ -28481,14 +28511,24 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp)
 #endif
 		dyncols[i].typename = xstrdup(typename);
 	    }
+            if (types) xfree(types);
 	    freedyncols(s);
 	    s->dyncols = s->cols = dyncols;
 	    s->dcols = ncols;
 	    fixupdyncols(s, d);
 	    s->guessed_types = guessed_types;
+            s->stream_metadata = source == META_STREAM;
 	}
     }
     return ret;
+}
+
+static int
+stream_candidate(STMT *s, DBC *d)
+{
+    return !s->returning_rows && s->isselect == 1 && !d->intrans &&
+           s->curtype == SQL_CURSOR_FORWARD_ONLY && d->step_enable &&
+           !s->insensitive && !s->nparams && !d->cur_s3stmt;
 }
 
 /* Ignore quoted tokens and comments. FROM can be inside a CTE or subquery.
@@ -28689,7 +28729,7 @@ noconn:
             prepare_has_clause((char *)s->query, 0)) s->returning_rows = 1;
 #endif
 	s->guessed_types = 0;
-	setupdyncols(s, s3stmt, &ncols);
+        setupdyncols(s, s3stmt, &ncols, stream_candidate(s, d) ? META_STREAM : META_INITIAL);
 	s->ncols = ncols;
 	s->s3stmt = s3stmt;
     } else {
@@ -29261,9 +29301,7 @@ execute_set:
 converted:
     append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
     if (!append) freeresult(s, 0);
-    if (!s->returning_rows && s->isselect == 1 && !d->intrans &&
-	s->curtype == SQL_CURSOR_FORWARD_ONLY &&
-	d->step_enable && !s->insensitive && s->nparams == 0 && d->cur_s3stmt == NULL) {
+    if (stream_candidate(s, d)) {
 	s->nrows = -1;
 	ret = s3stmt_start(s);
 	if (ret == SQL_SUCCESS) {

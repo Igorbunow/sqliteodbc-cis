@@ -151,7 +151,7 @@ if __name__ == '__main__':
             if len(sys.argv) == 3:
                 for key in checks:
                     suite, description = suites[key]
-                    report('Starting', description, 'checks')
+                    report('Starting', description)
                     command = [sys.executable, '-X', 'utf8', str(ROOT / suite)]
                     if key == '--catalog-clients':
                         command.extend(['--package', ROOT.name])

@@ -456,6 +456,7 @@ typedef struct stmt {
     char *bincache;		/**< Cache for blob data */
     int binlen;			/**< Length of blob data */
     int guessed_types;		/**< Flag for drvprepare()/drvexecute() */
+    int stream_metadata;        /**< Result described without sampling rows */
     int one_tbl;		/**< Flag for single table (> 0) */
     int has_pk;			/**< Flag for primary key (> 0) */
     int has_rowid;		/**< Flag for ROWID (>= 0 or -1) */

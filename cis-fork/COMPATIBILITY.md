@@ -1711,6 +1711,24 @@ to declared BIGINT columns only. Expressions initially classified as text
 with StepAPI can report text for an untyped expression before any row has
 been read. A parameterized query can still use buffering with StepAPI on.
 
+### Streaming expression types
+
+From [alpha.365](ODBC_API.md#streaming-numeric-expressions-on-alpha365),
+StepAPI describes a supported fixed numeric expression before fetching
+any row. Even a small COUNT or a CAST to SMALLINT can use an eight-byte
+SQL_C_DEFAULT buffer. Use SQL_C_SBIGINT for integer results or SQL_C_DOUBLE
+for floating results. Applications that need the previous text transfer
+can request SQL_C_CHAR or SQL_C_WCHAR explicitly. BigIntAsText continues
+to affect declared BIGINT columns only.
+
+The rules apply automatically to actual streams in full metadata builds.
+StepAPI stays optional. A query with parameters, a scrollable cursor or an
+active transaction can still take the buffered path. For example, COUNT
+of four rows can be SQL_INTEGER when buffered and SQL_BIGINT when streamed.
+SUM and arithmetic expressions can change storage class and retain the
+streaming text fallback. To request a fixed width across different values,
+use an explicit application C type and handle conversion diagnostics.
+
 ### BIGINT presentation
 
 **BIGINT as text** (`BigIntAsText=1`, alpha.354) is an independent

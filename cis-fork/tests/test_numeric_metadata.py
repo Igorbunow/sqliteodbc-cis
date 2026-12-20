@@ -171,6 +171,87 @@ def computed_integers(api, dbc, version, big, note):
     note('PASS computed integers', version, big)
 
 
+def stream_expressions(api, dbc, version, big, path, note):
+    integer, real, text = (-5, 19), (8, 15), (12, 255)
+    narrow = integer if big else (4, 10)
+    cases = [
+        ('SELECT COUNT(*) FILTER (WHERE id>1) AS "x,y", AVG(id), TOTAL(id), '
+         'COUNT(DISTINCT small) FROM Widths', [integer, real, real, integer], [(3, 2.5, 10., 4)]),
+        ('WITH c AS (SELECT * FROM Widths) SELECT ((CAST(extreme AS BIGINT))) v, '
+         'cast(id as double precision) /* , FROM */, row_number() OVER (ORDER BY id), '
+         "length('a,b') FROM c ORDER BY id", [integer, real, integer, integer],
+         [(v, float(i), i, 3) for i, v in enumerate((1, -(2**63), 2**63-1, 2), 1)]),
+        ('SELECT AVG(id), COUNT(*), SUM(id) FROM Widths WHERE 0', [real, integer, text],
+         [(None, 0, None)]),
+        ('SELECT CAST(5000000000 AS SMALLINT), CAST(2.5 AS FLOAT), rank() OVER w, '
+         'percent_rank() OVER w, round(1.25,1) FROM Widths WHERE id=1 WINDOW w AS (ORDER BY id)',
+         [integer, real, integer, real, real], [(5000000000, 2.5, 1, 0., 1.3)]),
+        ('SELECT DISTINCT CAST(id AS INT), CAST(small AS REAL), small FROM Widths WHERE 0',
+         [integer, real, narrow], []),
+        ("SELECT wide+0 AS \"COUNT(*)\", CASE WHEN id=2 THEN 3 ELSE 'z' END, "
+         'CAST(id AS NUMERIC), CAST(id AS INTEGER) ISNULL, COUNT(*)+0 FROM Widths WHERE id=2',
+         [text] * 5, [('-2147483649', '3', '2', '0', '1')]),
+        ("SELECT CAST(1 AS INTEGER) UNION ALL SELECT 'abc'", [text], [('1',), ('abc',)]),
+        ('SELECT w.*, CAST(id AS INT) FROM Widths w WHERE 0',
+         [narrow, narrow, integer, integer, narrow, text], []),
+    ]
+    for sql, expected, rows in cases:
+        with api.handle(3, dbc) as st:
+            def check(stage):
+                actual = [api.metadata(st, i+1)[:2] for i in range(len(expected))]
+                require(actual == expected, f'{stage} {sql}: {actual} vs {expected}')
+
+            api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare stream')
+            check('prepared')
+            for _ in range(2):
+                api.ok(api.execute(st), 'Execute stream')
+                check('executed')
+                if version != 2:
+                    for i, kind in enumerate(expected, 1):
+                        if kind in (integer, real):
+                            fields = api.descriptor(st, i)
+                            require(fields[:2] == (kind[0], 19 if kind == integer else 53),
+                                    f'Stream IRD {i} {fields}')
+                for index, row in enumerate(rows):
+                    api.ok(api.fetch(st), 'Fetch stream')
+                    if not index:
+                        check('first row')
+                    for i, value in enumerate(row, 1):
+                        if value is None:
+                            data = None
+                        elif isinstance(value, str):
+                            data = (value.encode() + b'\0', len(value))
+                        else:
+                            kind = C.c_double if isinstance(value, float) else C.c_int64
+                            data = (bytes(kind(value)), 8)
+                        api.read(st, i, DEFAULT, data)
+                require(api.fetch(st) == 100, 'Unexpected stream row')
+                api.ok(api.close(st, 0), 'Close stream')
+    # Force SQLite to recompile on first fetch. Keep the pre-bound 64-bit
+    # width even for the initial small value, and preserve the text fallback.
+    with closing(sqlite3.connect(path, isolation_level=None)) as writer, api.handle(3, dbc) as st:
+        sql = 'SELECT CAST(extreme AS INT), id+0 FROM Widths ORDER BY id'
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare before schema change')
+        dest, length = (C.c_int64 * 2)(-1, 123), L()
+        api.ok(api.bind(st, 1, DEFAULT, dest, 8, C.byref(length)), 'Bind before schema change')
+        api.ok(api.execute(st), 'Open before schema change')
+        writer.execute('CREATE INDEX StreamIndex ON Widths(small)')
+        for i, value in enumerate((1, -(2**63), 2**63-1, 2), 1):
+            api.ok(api.fetch(st), 'Fetch after schema change')
+            require(dest[:] == [value, 123] and length.value == 8, f'Stream binding {dest[:]}')
+            require(api.metadata(st, 2)[:2] == text, 'Fallback changed after reprepare')
+            api.read(st, 2, DEFAULT, (str(i).encode() + b'\0', 1))
+        require(api.fetch(st) == 100, 'Extra row after schema change')
+        writer.execute('DROP INDEX StreamIndex')
+    with api.handle(3, dbc) as st:
+        # Opening a stream must not evaluate even a constant expression.
+        sql = 'SELECT CAST(abs(-9223372036854775808) AS INTEGER) FROM Widths'
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare deferred overflow')
+        api.ok(api.execute(st), 'Open deferred overflow')
+        api.ok(api.fetch(st), 'Deferred overflow at first fetch', (-1,))
+    note('PASS stream expressions', version, big)
+
+
 def bound(api, dbc, version, note):
     with api.handle(3, dbc) as st:
         api.ok(api.prepare(st, api.inbuf('SELECT ?'), -3), 'Prepare binding')
@@ -298,7 +379,7 @@ def run(folder, note):
             (3, 2**31-1, 2**31, 2**63-1, 3), (4, 2, 2, 2, 4)])
         db.execute('CREATE TABLE FloatKey(a REAL,b DOUBLE PRECISION,c FLOAT(9),d NUMERIC(12,3),'
                    'PRIMARY KEY(a,b,c,d)) WITHOUT ROWID')
-    total = catalog_count = 0
+    total = catalog_count = stream_count = 0
     for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
         api = DecimalAPI(lib, mode, lib is direct)
         for version in (2, 3, 380):
@@ -310,6 +391,9 @@ def run(folder, note):
                     with api.opened(conn, version) as dbc:
                         inferred(api, dbc, version, big, note)
                         computed_integers(api, dbc, version, big, note)
+                        if step:
+                            stream_expressions(api, dbc, version, big, path, note)
+                            stream_count += 1
                         catalogs(api, dbc, version, False, note)
                         catalog_count += 1
                         bound(api, dbc, version, note)
@@ -322,12 +406,13 @@ def run(folder, note):
                         catalog_count += 1
                     total += 1
         note('PASS route', route, total)
-    require(total == 36 and catalog_count == 72, 'Incomplete matrix')
+    require(total == 36 and catalog_count == 72 and stream_count == 18, 'Incomplete matrix')
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
         require(db.execute('SELECT count(*) FROM Measurements').fetchone() == (0,), 'Unexpected writes')
     note('PASS FLOATING CATALOGS', catalog_count)
     note('PASS COMPUTED INTEGERS', total)
+    note('PASS STREAM EXPRESSIONS', stream_count)
     note('PASS NUMERIC METADATA', total)
 
 
@@ -339,7 +424,7 @@ if __name__ == '__main__':
         def report(*args):
             print(*args, file=log)
             if args[0] not in ('Parameter', 'Bound', 'Testing', 'Copy', 'Catalog', 'PASS computed integers',
-                               'PASS override, reset and casts'):
+                               'PASS override, reset and casts', 'PASS stream expressions'):
                 print(*args, flush=True)
         try:
             run(folder, report)

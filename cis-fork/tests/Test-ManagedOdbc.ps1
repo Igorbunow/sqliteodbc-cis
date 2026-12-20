@@ -96,8 +96,8 @@ function Test-IntegerExpressions($Connection) {
             $reader = $cmd.ExecuteReader()
             try {
                 $type = $reader.GetFieldType(0).Name
-                $wanted = if ($Step -and $expression -ne 'code') { 'String' }
-                          elseif ($expression -eq 'COUNT(*)') { 'Int32' }
+                $wanted = if ($Step -and ($expression -eq 'code + 0' -or $expression -like 'CASE *')) { 'String' }
+                          elseif (!$Step -and $expression -eq 'COUNT(*)') { 'Int32' }
                           else { 'Int64' }
                 Assert-ManagedResult ($type -ceq $wanted) "expression $expression type $type expected $wanted"
                 $values = @()

@@ -99,11 +99,11 @@ def check_expressions(cur, step):
         cur.execute(f'SELECT {expression} AS result FROM Lines ORDER BY part, rev')
         _, kind, _, size, *_ = cur.description[0]
         print('Expression', expression, kind.__name__, size)
-        if step and expression != 'code':
+        if step and (expression == 'code + 0' or expression.startswith('CASE ')):
             require(kind is str, f'Streamed expression type {kind}')
             expected = [str(number) for number in expected]
         else:
-            require(kind is int and size == (10 if expression == 'COUNT(*)' else 19),
+            require(kind is int and size == (10 if not step and expression == 'COUNT(*)' else 19),
                     f'Integer expression metadata {expression} {kind} {size}')
         actual = [row[0] for row in cur.fetchall()]
         require(actual == expected and all(type(v) is kind for v in actual),
