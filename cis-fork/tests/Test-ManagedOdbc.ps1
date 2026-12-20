@@ -87,6 +87,77 @@ function Test-GeneratedCommands($Connection) {
     }
 }
 
+function Write-ExpressionObservation($Connection) {
+    $cmd = $Connection.CreateCommand()
+    try {
+        foreach ($expression in 'COUNT(*)', 'code', 'code + 0', 'CAST(code AS BIGINT)',
+                 'CASE WHEN id=42 THEN 1 ELSE code END') {
+            $cmd.CommandText = "SELECT $expression AS result FROM parts ORDER BY id"
+            $reader = $cmd.ExecuteReader()
+            try {
+                $type = $reader.GetFieldType(0).Name
+                $values = @()
+                while ($reader.Read()) { $values += $reader.GetValue(0) }
+                $expected = switch ($expression) {
+                    'COUNT(*)' { '2' }
+                    'CASE WHEN id=42 THEN 1 ELSE code END' { '1,-5000000000' }
+                    default { '5000000000,-5000000000' }
+                }
+                Assert-ManagedResult (($values -join ',') -ceq $expected) "expression $expression"
+                Write-Host "OBSERVE expression $expression $type $expected"
+            } catch [System.Data.Odbc.OdbcException] {
+                $state = $_.Exception.Errors[0].SQLState
+                if ($state -ne '22003' -or $expression -in 'COUNT(*)', 'code') { throw }
+                Write-Host "OBSERVE computed integer overflow $expression $type $state"
+            } finally { $reader.Dispose() }
+        }
+    } finally { $cmd.Dispose() }
+}
+
+function Test-ManagedTypes([int]$DecimalTypes) {
+    $settings = [System.Data.Odbc.OdbcConnectionStringBuilder]::new()
+    $settings.Driver = $Driver
+    $settings['Database'] = $Database
+    $settings['NoCreat'] = 1
+    $settings['StepAPI'] = $Step
+    $settings['DecimalTypes'] = $DecimalTypes
+    $db = [System.Data.Odbc.OdbcConnection]::new($settings.ConnectionString)
+    $cmd = $db.CreateCommand()
+    try {
+        $db.Open()
+        $cmd.CommandText = 'SELECT rate, qty, stamp FROM readings WHERE bucket=?'
+        $key = $cmd.Parameters.Add('key', [System.Data.Odbc.OdbcType]::Int)
+        $key.Value = 1
+        $cmd.Prepare()
+        $type = if ($DecimalTypes) { [decimal] } else { [double] }
+        $stamp = [DateTime]::new(2024, 2, 29, 5, 6, 7).AddTicks(1234560)
+        foreach ($id in 1, 2, 1) {
+            $key.Value = $id
+            $reader = $cmd.ExecuteReader()
+            try {
+                Assert-ManagedResult ($reader.Read()) 'reading'
+                Assert-ManagedResult ($reader.GetFieldType(0) -eq [double]) 'DOUBLE type'
+                Assert-ManagedResult ($reader.GetFieldType(1) -eq $type) 'NUMERIC type'
+                if ($id -eq 1) {
+                    Assert-ManagedResult ($reader.GetDouble(0) -eq 1.125) 'DOUBLE value'
+                    $qty = $reader.GetValue(1)
+                    Assert-ManagedResult ($qty.GetType() -eq $type -and $qty -eq 1234.125) 'NUMERIC value'
+                    Assert-ManagedResult ($reader.GetDateTime(2) -eq $stamp) 'TIMESTAMP(6) value'
+                } else {
+                    foreach ($i in 0, 1, 2) {
+                        Assert-ManagedResult ($reader.IsDBNull($i)) 'NULL reading'
+                    }
+                }
+                Assert-ManagedResult (!$reader.Read()) 'reading count'
+            } finally { $reader.Dispose() }
+        }
+        Write-Host "PASS prepared DOUBLE, NUMERIC, TIMESTAMP(6) and NULL DecimalTypes=$DecimalTypes"
+    } finally {
+        $cmd.Dispose()
+        $db.Dispose()
+    }
+}
+
 function Test-ManagedConnection([bool]$ReadOnly) {
     $settings = [System.Data.Odbc.OdbcConnectionStringBuilder]::new()
     $settings.Driver = $Driver
@@ -113,6 +184,7 @@ function Test-ManagedConnection([bool]$ReadOnly) {
             }
             $cmd.CommandText = 'SELECT count(*) FROM parts'
             Assert-ManagedResult ($cmd.ExecuteScalar() -eq 2) 'read-only row count'
+            Write-ExpressionObservation $db
             return
         }
 
@@ -201,6 +273,8 @@ try {
     Write-Host ([System.Data.Odbc.OdbcConnection].Assembly.FullName)
     Test-ManagedConnection $false
     Test-ManagedConnection $true
+    Test-ManagedTypes 0
+    Test-ManagedTypes 1
     Write-Host 'PASS System.Data.Odbc'
 } catch {
     Write-Host "FAIL $($_.Exception.GetBaseException().Message)"

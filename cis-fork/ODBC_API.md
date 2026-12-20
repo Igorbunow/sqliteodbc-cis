@@ -719,14 +719,50 @@ composite keys and full versus filtered type rows. The same checks passed
 with UBSan, including a separate build forcing the pre-3.37 key lookup
 path on current SQLite. This does not establish support for older runtimes.
 
-Windows acceptance is pending. Close ODBC clients and run the candidate's
-`install_cis_acceptance.py MANIFEST_SHA256 --catalog-clients`. The script
-checks the synthetic fixture and suite files before the upgrade. The Capture
-replay, temporal, numeric and reuse tests precede 504 groups in 13 client
-suites. Each metadata suite writes `logs/<UTC>/session.log`. Client logs
-are under `logs/clients-<UTC>/`. Known Windows ANSI diagnostic field length
-deviations are counted separately. The expected final line is
-`PASS CIS upgrade checks and client regression`.
+Windows x64 build 22622 passed the `--catalog-clients` upgrade on ee2bd46
+(20261220T210520.222047Z). All 16 temporary DSN settings survived. The
+installed DLL matched the package. Capture connection replay, DBC and
+BIGINT checks passed. The 18 temporal, 36 numeric, 72 floating catalog
+and 84 reuse configurations matched Linux, including all 1,092 reuse
+executions. All 19 returned database copies passed integrity checks.
+The [client regression](#windows-client-regression) passed 504 groups in
+13 suites (20261220T210547.651598Z). The six known doubled ANSI diagnostic
+lengths remain XFAIL. This was a functional pass with those exceptions.
+
+## Managed and Python clients on alpha.363
+
+The [controller](tests/test_managed_odbc.py) accepts `--package cis-ee2bd46`
+on Windows to check the installed DLL against that package without another
+upgrade. The [managed provider](tests/Test-ManagedOdbc.ps1) exercises both
+StepAPI modes. A prepared reader alternates values and NULLs, checks six
+fractional digits and reads NUMERIC(12,3) as Double or Decimal depending on
+DecimalTypes. Generated writes use the full composite key. Partial key
+commands are observed only.
+
+Add `--with-pyodbc` to run the [Python provider](tests/test_pyodbc.py)
+in a separate process. Stage the original [pyodbc 5.5.0 wheel](https://pypi.org/project/pyodbc/5.5.0/#files)
+for regular CPython 3.11–3.15 x64 in `acceptance/<test directory>/wheels/`.
+The Python child checks its pinned hash before extracting the extension
+and DLL in a private directory. The parent removes it after the child exits.
+Linux uses the interpreter's installed pyodbc. For example, run
+`python3 -B tests/test_managed_odbc.py --library /path/to/driver.so --with-pyodbc`
+with pwsh on PATH. The combined run writes managed, provider and pyodbc
+logs with a shared UTC timestamp. No existing DSN or application data is used.
+
+On Linux, PowerShell 7.4.19 and pyodbc 5.5.0 passed the declared type
+checks. All eight StepAPI, DecimalTypes and fast_executemany combinations
+passed prepared lookups, nextset, optimistic writes, constraint failure,
+rollback, ReadOnly and independent SQLite checks. Separate computed-column
+probes reproduced 22003 three times in .NET and twelve times in pyodbc.
+These counts are reported separately from functional results.
+
+Direct SQLDescribeCol confirmed that buffered `code + 0` and
+`CAST(code AS BIGINT)` report SQL_INTEGER even when a later row contains
+5,000,000,000. SQL_C_SBIGINT reads the value exactly. SQL_C_LONG correctly
+rejects the overflow. The declared BIGINT column itself reports SQL_BIGINT.
+In the forward-only StepAPI path without parameters, the untyped expressions
+including COUNT(*) returned text before the first fetch. Windows provider
+confirmation is pending.
 
 ## Remaining work
 
@@ -734,8 +770,16 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-2. Compare event support and recovery behavior across Windows manager versions.
+1. Resolve [computed integer width](#managed-and-python-clients-on-alpha363)
+   and verify buffered and streaming metadata separately.
+2. Audit advertised ODBC operations and remaining partial implementations.
+   Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+   and the ANSI diagnostics exceptions.
+3. Repeat the live Capture 25.1 workflow on disposable files, including
+   switching, writes, Unicode and BIGINT. Compare older Capture and Windows
+   manager versions when available.
+4. Recheck packaging, upgrades, supported platforms and documentation
+   before a release candidate.
 
 ## Historical alpha.219 audit of alpha.218
 

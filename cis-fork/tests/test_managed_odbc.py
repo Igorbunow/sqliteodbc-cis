@@ -1,9 +1,10 @@
-"""Run System.Data.Odbc in fresh processes and verify the files independently."""
+"""Run System.Data.Odbc and optionally pyodbc against disposable databases."""
 import argparse
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+import re
 import sqlite3
 import struct
 import subprocess
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 DRIVER = 'SQLite3 ODBC Driver (CIS fork)'
 
 
-def driver_name(library):
+def driver_name(library, package=None):
     if sys.platform != 'win32':
         return str(library.resolve(strict=True))
     import winreg
@@ -26,7 +27,9 @@ def driver_name(library):
         dll = Path(winreg.QueryValueEx(key, 'Driver')[0])
     digest = sha256(dll.read_bytes()).hexdigest()
     print('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    if package is not None and not re.fullmatch(r'(?:attr|cis)-[0-9a-f]{7,40}', package):
+        raise ValueError('Expected package folder')
+    manifest = ROOT.parents[1] / 'packs' / (package or ROOT.name) / 'SHA256SUMS'
     if digest + '  sqlite3odbc-cis.dll' not in manifest.read_text().splitlines():
         raise RuntimeError('Wrong installed DLL')
     return DRIVER
@@ -50,8 +53,8 @@ def check_file(path):
         print('PASS independent SQLite read and integrity check')
 
 
-def run(args, stamp):
-    driver = driver_name(args.library)
+def run(args, stamp, driver):
+    overflows = 0
     for step in (0, 1):
         print('StepAPI', step, flush=True)
         with tempfile.TemporaryDirectory() as folder:
@@ -65,6 +68,10 @@ def run(args, stamp):
                 db.executemany("INSERT INTO revisions VALUES(?, ?, 'same', NULL)",
                                [(42, 1), (42, 2), (43, 1)])
                 db.execute('PRAGMA application_id=350042')
+                db.execute('CREATE TABLE readings(bucket INTEGER PRIMARY KEY, rate DOUBLE, '
+                           'qty NUMERIC(12,3), stamp TIMESTAMP(6))')
+                db.execute("INSERT INTO readings VALUES(1,1.125,1234.125,'2024-02-29 05:06:07.123456'),"
+                           "(2,NULL,NULL,NULL)")
                 db.commit()
             log = ROOT / 'logs' / f'provider-{stamp}-{step}.log'
             command = [args.pwsh, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
@@ -75,14 +82,34 @@ def run(args, stamp):
             print(proc.stdout.decode('utf-8', errors='replace'))
             if proc.returncode or b'PASS System.Data.Odbc' not in proc.stdout:
                 raise RuntimeError(f'PowerShell failed, exit {proc.returncode}, see {log.name}')
+            overflows += proc.stdout.count(b'OBSERVE computed integer overflow ')
             check_file(path)
     print('PASS MANAGED ODBC')
+    return overflows
+
+
+def run_pyodbc(driver, stamp):
+    log = ROOT / 'logs' / f'pyodbc-{stamp}.log'
+    print('Log', log, file=sys.__stdout__, flush=True)
+    # The child releases the native extension before we remove its directory.
+    with tempfile.TemporaryDirectory() as folder, log.open('xb') as stream:
+        command = [sys.executable, '-I', '-B', '-u', '-X', 'utf8', str(ROOT / 'test_pyodbc.py'),
+                   driver, folder]
+        result = subprocess.run(command, cwd=folder, timeout=120, stdout=stream, stderr=subprocess.STDOUT)
+    lines = log.read_text(encoding='utf8').splitlines()
+    if result.returncode or not lines or lines[-1] != 'PASS PYODBC 8 configurations':
+        raise RuntimeError(f'pyodbc failed, exit {result.returncode}, see {log.name}')
+    print(lines[-1], file=sys.__stdout__, flush=True)
+    return sum(line.startswith('OBSERVE computed integer overflow ') for line in lines)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.set_defaults(pwsh='powershell.exe', library=None)
-    if sys.platform != 'win32':
+    parser.add_argument('--with-pyodbc', action='store_true', help='Also run the isolated pyodbc checks')
+    parser.set_defaults(pwsh='powershell.exe', library=None, package=None)
+    if sys.platform == 'win32':
+        parser.add_argument('--package', help='Verify a previously installed candidate')
+    else:
         parser.add_argument('--library', type=Path, required=True)
         parser.add_argument('--pwsh', default='pwsh')
     args = parser.parse_args()
@@ -93,12 +120,36 @@ def main():
     with path.open('x', encoding='utf-8', buffering=1) as stream:
         with redirect_stdout(stream), redirect_stderr(stream):
             try:
-                run(args, stamp)
+                driver = driver_name(args.library, args.package)
             except Exception:
                 traceback.print_exc()
                 print('FAIL MANAGED ODBC', file=sys.__stdout__)
                 return 1
-    print('PASS MANAGED ODBC')
+            failed = False
+            try:
+                managed_count = run(args, stamp, driver)
+                print('PASS MANAGED ODBC', file=sys.__stdout__, flush=True)
+            except Exception:
+                traceback.print_exc()
+                print('FAIL MANAGED ODBC', file=sys.__stdout__, flush=True)
+                failed = True
+            if args.with_pyodbc:
+                try:
+                    python_count = run_pyodbc(driver, stamp)
+                except Exception:
+                    traceback.print_exc()
+                    print('FAIL PYODBC', file=sys.__stdout__, flush=True)
+                    failed = True
+                if failed:
+                    outcome = 'FAIL PROVIDER CHECKS'
+                elif managed_count or python_count:
+                    outcome = f'OBSERVED 22003 IN EXPRESSIONS (.NET {managed_count}, pyodbc {python_count})'
+                else:
+                    outcome = 'PASS PROVIDER CHECKS'
+                print(outcome)
+                print(outcome, file=sys.__stdout__)
+            if failed:
+                return 1
     return 0
 
 
