@@ -252,8 +252,8 @@ SQLite and byte comparisons.
 ### CIS switching with a live reader
 
 Run `py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite cis-switch`
-for the [live reader test](tests/test_windows_cis_switch.py). Windows
-acceptance is pending. Expect `SUITE PASS cis-switch 144 groups`.
+for the [live reader test](tests/test_windows_cis_switch.py).
+Expect `SUITE PASS cis-switch 144 groups`.
 The suite uses Windows ACP 1251 and disposable files with Cyrillic names
 and a semicolon. It does not require Capture.
 
@@ -282,8 +282,47 @@ Independent reads check transaction visibility, the exact stored integer
 
 On Linux, 24 explicit connection cases passed directly and through
 unixODBC with SQLite 3.55.0. These covered the two BIGINT presentations,
-read-only rejection, rollback and commit. Windows DSN policies and
-UnicodeSearch require the Windows run.
+read-only rejection, rollback and commit.
+
+Windows x64 build 22622 passed all 144 groups with scripts at `02fb39f`
+and package `cis-734905e` (run `20261220T182258.890096Z`). All original
+readers stayed on A and rejected both writes with 25006/8. Every fresh
+connection selected B. All 24 writable replays rolled back and then
+committed both changes on B, preserving the exact integer. Of the 120
+blocked replays, 24 selected A and 72 selected B with 25006/8. The other
+24 used UnicodeSearch on B and returned native code 23 with S1000 in
+ODBC 2 or HY000 in ODBC 3 and 3.8. File A remained byte-identical and
+both databases passed integrity checks in every case. This brings the
+client total to 504 functional passes across four runs on one DLL.
+The six known ANSI diagnostic length deviations remain.
+
+### Process recovery and metadata on alpha.356
+
+The [recovery suite](tests/test_process_recovery.py) runs with
+[the ODBC helper](tests/test_windows_odbc.py). It starts a separate
+writer for each disposable database. The writer exits without cleanup
+before commit, after commit or during a second uncommitted transaction.
+The reader reopens the file, keeps an idle connection, uses a streaming
+cursor or holds a WAL snapshot. The 42 cases cover ANSI and Unicode
+with DELETE and WAL journals. They test process exit on local files.
+Power loss and network filesystems are outside this test.
+
+On Linux with unixODBC and a Unicode build, run
+`python3 -B cis-fork/tests/test_process_recovery.py --library /path/to/unicode-driver.so`.
+The alpha.356 sources with SQLite 3.55.0 passed 18 DELETE and 24 WAL
+cases. Independent reads of all 42 closed files confirmed integrity,
+the expected schema and index, and the exact row contents. All 28
+committed BLOBs retained the full 4 MiB. All six WAL readers kept their
+original snapshots until the transaction ended.
+
+Windows x64 acceptance is pending. From the staged script directory,
+run `py -3-64 -X utf8 test_process_recovery.py --package cis-734905e`
+with ACP 1251. The test verifies the registered DLL against the package
+manifest and creates temporary User DSNs. Expect 42 successful recoveries,
+61,985 distinct checks in 60 groups, zero DEFERRABILITY mismatches in
+17,010 cases, 659 DML cancellation checks and `PASS PROCESS RECOVERY`.
+Each run keeps its session log, writer logs and databases under
+`logs/<UTC timestamp>/`.
 
 ## Remaining work
 

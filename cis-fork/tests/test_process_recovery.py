@@ -1,36 +1,97 @@
-"""Check recovery after abrupt writer exit on disposable Windows databases."""
+"""Check recovery after abrupt writer exit on Windows x64 and Linux with unixODBC."""
+import argparse
 import ctypes as C
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 import multiprocessing as mp
 import os
 from pathlib import Path
+import re
 import sqlite3
+import sys
 import traceback
 
-from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, textbuf, require, user_dsn
+from test_windows_odbc import DRIVER, ODBC_INST, ODBC, P, S, L, require, user_dsn
 
 ROOT = Path(__file__).resolve().parent
+WIN = sys.platform == 'win32'
 WRITER_EXIT = 73
 SIZE = 4194304
 
 
+def manager():
+    return C.WinDLL('odbc32.dll') if WIN else C.CDLL('libodbc.so.2')
+
+
+def textbuf(text, mode):
+    if mode == 'W':
+        # Both managers use two-byte SQLWCHAR even when wchar_t is wider.
+        return C.create_string_buffer((text + '\0').encode('utf-16le'))
+    return C.create_string_buffer(text.encode('cp1251' if WIN else 'utf-8'))
+
+
+class RecoveryAPI(ODBC):
+    def exec(self, st, sql, mode='W'):
+        self.ok(self.direct[mode](st, textbuf(sql, mode), -3), 3, st, 'SQLExecDirect' + mode)
+
+    def diagnostics(self, typ, h):
+        records = []
+        for i in range(1, 10):
+            state, msg = C.create_string_buffer(12), C.create_string_buffer(2048)
+            native, size = C.c_int(), S()
+            if self.diag(typ, h, i, state, C.byref(native), msg, 1024, C.byref(size)) not in (0, 1):
+                break
+            records.append((state.raw[:10].decode('utf-16le'), native.value,
+                            msg.raw[:size.value * 2].decode('utf-16le', errors='replace')))
+        return records
+
+
+def source(db, dll):
+    if WIN:
+        import winreg
+        return user_dsn(winreg, db, dll, 1, 1, 1)
+    # Keep the library and database paths local to the test and its spawned writer.
+    return nullcontext(f'DRIVER={{{dll}}};Database={{{db}}};NoWCHAR=1;NoCreat=1;')
+
+
+@contextmanager
 def connection(api, env, name, journal, mode, stream=False, catalog=False, readonly=False):
-    text = f'DSN={name};JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
+    text = (f'DSN={name};' if WIN else name) + f'JournalMode={journal};SyncPragma=FULL;Timeout=1000;'
     if readonly:
         text += "ReadOnly=1;"
     if catalog:
         text += "CatalogMode=Main;"
     if stream:
         text += "StepAPI=1;"
-    return api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text)
+    if WIN:
+        with api.connection(env, name, 'SQLDriverConnect'+mode, None, 1, 1, text) as session:
+            yield session
+        return
+    with api.handle(2, env) as h:
+        api.ok(api.driverconnect[mode](h, None, textbuf(text, mode), -3, None, 0, None, 0),
+               2, h, 'SQLDriverConnect' + mode, (0, 1))
+        try:
+            yield h, None
+        finally:
+            api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
+
+
+def column_name(api, st, mode, column):
+    buf, length = C.create_string_buffer(b'?' * 128, 128), S(-1)
+    api.ok(api.describe[mode](st, column, buf, 64, C.byref(length), None, None, None, None),
+           3, st, 'SQLDescribeCol' + mode)
+    require(0 <= length.value < 64, f'Unexpected column name length {length.value}')
+    unit = 2 if mode == 'W' else 1
+    end = length.value * unit
+    require(buf.raw[end:end + unit] == bytes(unit), 'Unterminated column name')
+    return buf.raw[:end].decode('utf-16le' if mode == 'W' else 'ascii')
 
 
 def writer(name, journal, mode, phase, path):
     with path.open('x', encoding='utf8', buffering=1) as log:
         try:
-            api = ODBC()
+            api = RecoveryAPI(manager())
             with api.handle(1) as env:
                 api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
                 with connection(api, env, name, journal, mode) as (h, _):
@@ -92,7 +153,7 @@ def run_writer(folder, db, name, label, journal, mode, phase, note):
 
 
 def check_catalog(api, h, mode, saved, note, label):
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     stats = getattr(dm, 'SQLStatistics' + mode)
     stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
     args = (None, 0, None, 0, textbuf('Recovery', mode), -3)
@@ -119,7 +180,7 @@ def check_catalog(api, h, mode, saved, note, label):
 
 def check_bound_shape(api, h, mode, note, label, stream):
     """Bind once, change the projection, then reuse the original buffers."""
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     close = dm.SQLCloseCursor
     close.argtypes, close.restype = [P], S
     count = dm.SQLNumResultCols
@@ -170,10 +231,7 @@ def check_bound_shape(api, h, mode, note, label, stream):
                 if expected is not None:
                     require(buf.raw[:size] == expected, f'{label} {ddl}: data {col+1}')
             if extra:
-                name = textbuf('?' * 64, mode)
-                api.ok(api.describe[mode](st, 4, name, len(name), None, None, None, None, None),
-                       3, st, 'Describe unbound column')
-                require(name.value == (extra if mode == 'W' else extra.encode()), 'Extra column name')
+                require(column_name(api, st, mode, 4) == extra, 'Extra column name')
                 buf, length = C.create_string_buffer(16), L()
                 api.ok(api.get(st, 4, 1, buf, len(buf), C.byref(length)), 3, st, 'Unbound data')
                 require(buf.value == b'new' and length.value == 3, 'Extra column value')
@@ -322,7 +380,7 @@ def check_bound_shape(api, h, mode, note, label, stream):
 
 def check_prepared_write(api, h, mode, note, label, stream, execute):
     """Reuse one INSERT across DDL, a duplicate key and savepoint rollback."""
-    count = C.WinDLL('odbc32.dll').SQLRowCount
+    count = manager().SQLRowCount
     count.argtypes, count.restype = [P, C.POINTER(L)], S
     execute('CREATE TEMP TABLE WriteShape(id INTEGER PRIMARY KEY, payload BLOB)')
     with api.handle(3, h) as st:
@@ -518,7 +576,7 @@ def check_prepared_write(api, h, mode, note, label, stream, execute):
 
 def check_parameter_shape(api, h, mode, note, label, stream, execute):
     """Retain output bindings across schema changes and SQL_RESET_PARAMS."""
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     close, reset, count = dm.SQLCloseCursor, dm.SQLFreeStmt, dm.SQLNumResultCols
     close.argtypes, close.restype = [P], S
     reset.argtypes, reset.restype = [P, C.c_ushort], S
@@ -572,7 +630,7 @@ def check_parameter_shape(api, h, mode, note, label, stream, execute):
 
 def check_fk_catalog(api, h, observer, mode, note, label):
     """Compare declared actions and timing on mixed single and composite keys."""
-    foreign = getattr(C.WinDLL('odbc32.dll'), 'SQLForeignKeys' + mode)
+    foreign = getattr(manager(), 'SQLForeignKeys' + mode)
     foreign.argtypes, foreign.restype = [P] + [P, S]*6, S
 
     def execute(sql):
@@ -620,7 +678,7 @@ def check_fk_catalog(api, h, observer, mode, note, label):
                 rows.append(fields)
         return rows
 
-    primary = getattr(C.WinDLL('odbc32.dll'), 'SQLPrimaryKeys' + mode)
+    primary = getattr(manager(), 'SQLPrimaryKeys' + mode)
     primary.argtypes, primary.restype = [P] + [P, S]*3, S
 
     def verify_primary(handle, case, table, key_columns, pk_name):
@@ -824,14 +882,14 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
 
     ctype, codec, term = (-8, "utf-16le", 2) if mode == "W" else (1, ansi, 1)
 
-    stats = getattr(C.WinDLL('odbc32.dll'), 'SQLStatistics' + mode)
+    stats = getattr(manager(), 'SQLStatistics' + mode)
     stats.argtypes, stats.restype = [P, P, S, P, S, P, S, S, S], S
 
-    special = getattr(C.WinDLL('odbc32.dll'), 'SQLSpecialColumns' + mode)
+    special = getattr(manager(), 'SQLSpecialColumns' + mode)
     special.argtypes, special.restype = [P, S, P, S, P, S, P, S, S, S], S
     catalogs = ('tables', 'columns', 'filter', 'special')
 
-    privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
+    privileges = getattr(manager(), 'SQLTablePrivileges' + mode)
     privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
 
     def check_privileges(handle, source, marker, name, wildcard, bound):
@@ -929,7 +987,7 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
         execute(f'DROP TABLE "{child}"')
         execute(f'DROP TABLE "{parent}"')
 
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     set_stmt, get_stmt = dm.SQLSetStmtAttr, dm.SQLGetStmtAttr
     set_stmt.argtypes, set_stmt.restype = [P, C.c_int, P, C.c_int], S
     get_stmt.argtypes, get_stmt.restype = [P, C.c_int, P, C.c_int, P], S
@@ -1268,7 +1326,7 @@ def check_key_text(api, writer, peer, mode, label, note, primary, foreign):
                     note('Metadata order verified', label, kind + '-' + case, explicit)
     execute('CREATE TABLE ViewAudit(op TEXT)')
     execute("INSERT INTO MetaZulu VALUES(1, 'seed')")
-    column_rights = getattr(C.WinDLL('odbc32.dll'), 'SQLColumnPrivileges' + mode)
+    column_rights = getattr(manager(), 'SQLColumnPrivileges' + mode)
     column_rights.argtypes, column_rights.restype = [P, P, S, P, S, P, S, P, S], S
 
     def verify_columns(table, pattern, expected, stage):
@@ -2010,7 +2068,7 @@ def check_manual_conflicts(api, h, mode, note, label, peer=None):
 
 
 def check_empty_shape(api, h, mode, note):
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     count = dm.SQLNumResultCols
     count.argtypes, count.restype = [P, C.POINTER(S)], S
     close = dm.SQLCloseCursor
@@ -2035,10 +2093,7 @@ def check_empty_shape(api, h, mode, note):
             api.ok(count(st, C.byref(n)), 3, st, 'Empty width')
             require(n.value == len(names), f'{ddl}: got {n.value} columns, expected {names}')
             for col, name in enumerate(names, 1):
-                buf = textbuf('?' * 64, mode)
-                api.ok(api.describe[mode](st, col, buf, len(buf), None, None, None, None, None),
-                       3, st, 'Describe empty result')
-                actual = buf.value if mode == 'W' else buf.value.decode('ascii')
+                actual = column_name(api, st, mode, col)
                 require(actual == name, f'{ddl}: expected {name}, got {actual}')
             require(api.fetch(st) == 100, 'Expected empty result')
             api.ok(close(st), 3, st, 'Close empty cursor')
@@ -2047,7 +2102,7 @@ def check_empty_shape(api, h, mode, note):
 
 
 def check_star(api, st, mode, saved, label, stream):
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     count = dm.SQLNumResultCols
     count.argtypes, count.restype = [P, C.POINTER(S)], S
     close = dm.SQLCloseCursor
@@ -2063,10 +2118,7 @@ def check_star(api, st, mode, saved, label, stream):
     api.ok(count(st, C.byref(n)), 3, st, 'Result width')
     require(n.value == len(expected), f'{label}: got {n.value} columns, expected {len(expected)}')
     for col, (name, _) in enumerate(expected, 1):
-        buf = textbuf('?' * 64, mode)
-        api.ok(api.describe[mode](st, col, buf, len(buf), None, None, None, None, None),
-               3, st, 'Describe SELECT *')
-        actual = buf.value if mode == 'W' else buf.value.decode('ascii')
+        actual = column_name(api, st, mode, col)
         require(actual == name, f'{label}: column {col} named {actual}, expected {name}')
     if not stream:
         api.ok(api.fetch(st), 3, st, 'Fetch SELECT *')
@@ -2081,7 +2133,7 @@ def check_star(api, st, mode, saved, label, stream):
 
 
 def repeat_query(api, h, mode, query, launch, phase, note, label):
-    close = C.WinDLL('odbc32.dll').SQLCloseCursor
+    close = manager().SQLCloseCursor
     close.argtypes, close.restype = [P], S
     with api.handle(3, h) as st:
         api.ok(api.prepare[mode](st, textbuf(query, mode), -3), 3, st, 'Prepare once')
@@ -2220,7 +2272,7 @@ def check_join_info(api, h, mode, label, note):
     for kind, value in (('d', '2024-02-29'), ('t', '12:34:56'), ('ts', '2024-02-29 12:34:56')):
         api.value(h, f"SELECT {{{kind} '{value}'}}", value.encode(), mode=mode)
         note('Info verified', label, 'escape', kind)
-    dm = C.WinDLL('odbc32.dll')
+    dm = manager()
     attr = dm.SQLSetStmtAttr
     attr.argtypes, attr.restype = [P, C.c_int, P, C.c_int], S
     sql = 'SELECT x FROM JoinA WHERE x <= ? ORDER BY x'
@@ -2304,14 +2356,14 @@ def check_join_info(api, h, mode, label, note):
 
 
 def check_access_privileges(api, env, name, journal, mode, label, note, db):
-    dm = C.WinDLL("odbc32.dll")
+    dm = manager()
     get_stmt = dm.SQLGetStmtAttr
     get_stmt.argtypes, get_stmt.restype = [P, C.c_int, P, C.c_int, P], S
     get_field = getattr(dm, "SQLGetDescField" + mode)
     get_field.argtypes, get_field.restype = [P, S, S, P, C.c_int, P], S
-    privileges = getattr(C.WinDLL('odbc32.dll'), 'SQLTablePrivileges' + mode)
+    privileges = getattr(manager(), 'SQLTablePrivileges' + mode)
     privileges.argtypes, privileges.restype = [P, P, S, P, S, P, S], S
-    columns = getattr(C.WinDLL("odbc32.dll"), "SQLColumnPrivileges" + mode)
+    columns = getattr(manager(), "SQLColumnPrivileges" + mode)
     columns.argtypes, columns.restype = [P, P, S, P, S, P, S, P, S], S
     rights = ('DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'UPDATE')
     scratch = db.with_suffix(".scratch.db")
@@ -2408,20 +2460,19 @@ def check_access_privileges(api, env, name, journal, mode, label, note, db):
 
 
 def scenario(folder, dll, journal, mode, phase, note, reader):
-    import winreg as reg
     label = f"{reader}-{journal}-{mode}-{phase}"
     db = folder / (label + '.db')
     with closing(sqlite3.connect(db)) as seed:
         seed.execute('CREATE TABLE Recovery(id INTEGER PRIMARY KEY, v INT, payload BLOB)')
         seed.execute("INSERT INTO Recovery VALUES(1,1,X'410042FF')")
         seed.commit()
-    with user_dsn(reg, db, dll, 1, 1, 1) as name:
+    with source(db, dll) as name:
         def launch():
             run_writer(folder, db, name, label, journal, mode, phase, note)
 
         if reader == 'reopen':
             launch()
-        api = ODBC()
+        api = RecoveryAPI(manager())
         with api.handle(1) as env:
             api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
             stream = reader == "stream"
@@ -2492,7 +2543,7 @@ def scenario(folder, dll, journal, mode, phase, note, reader):
 
 def direct_cancel(dll, note):
     """Exercise the Unicode driver without the manager filtering SQLFetch."""
-    lib = C.WinDLL(str(dll))
+    lib = C.WinDLL(str(dll)) if WIN else C.CDLL(str(dll))
 
     class UnicodeAPI:
         def __getattr__(self, name):
@@ -2502,7 +2553,7 @@ def direct_cancel(dll, note):
                 name += 'W'
             return getattr(lib, name)
 
-    api = ODBC(UnicodeAPI())
+    api = RecoveryAPI(UnicodeAPI())
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         with api.handle(2, env) as h:
@@ -2810,13 +2861,28 @@ def deferred_query(api, h, mode, label, note, dm, attr, sql, group, expected_row
 
 
 def run(folder, note):
-    import winreg as reg
-    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
-        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
-    digest = sha256(dll.read_bytes()).hexdigest()
-    note('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
-    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    parser = argparse.ArgumentParser(description=__doc__)
+    if WIN:
+        import winreg as reg
+        parser.add_argument('--package', default=ROOT.name)
+        package = parser.parse_args().package
+        require(C.sizeof(P) == 8 and C.WinDLL('kernel32').GetACP() == 1251,
+                'Use Windows x64 Python with ACP 1251')
+        # Historical recovery suites used their own package prefixes.
+        require(re.fullmatch(r'[a-z0-9][a-z0-9-]*-[0-9a-f]{7,40}', package),
+                'Expected package directory such as cis-734905e')
+        note('Windows build', sys.getwindowsversion().build, 'package', package)
+        with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + chr(92) + DRIVER) as key:
+            dll = Path(reg.QueryValueEx(key, 'Driver')[0])
+        digest = sha256(dll.read_bytes()).hexdigest()
+        note('DLL SHA256', digest)
+        manifest = ROOT.parents[1] / 'packs' / package / 'SHA256SUMS'
+        require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    else:
+        parser.add_argument('--library', required=True, type=Path)
+        dll = parser.parse_args().library.resolve(strict=True)
+        require(all(c not in str(dll) + str(folder) for c in ';{}'), 'Use paths without ; or braces')
+        note('unixODBC library SHA256', sha256(dll.read_bytes()).hexdigest())
     direct_cancel(dll, note)
     for journal in ('DELETE', 'WAL'):
         for mode in 'AW':
@@ -2871,16 +2937,23 @@ if __name__ == '__main__':
                   "Privileges verified": set(), "Spelling verified": set(),
                   'Catalog name verified': set(), 'Long key verified': set(), 'Width verified': set()}
         mismatches = set()
+        recovered = set()
         def note(*args):
             if args[0] == 'MISMATCH DEFERRABILITY':
                 mismatches.add(args[1:4])
             if args[0] in checks:
                 checks[args[0]].add(args[1:4])
-            print(*args, flush=True)
             print(*args, file=log)
+            if args[0] == 'PASS recovery':
+                recovered.add(args[1])
+                print(f'{len(recovered)}/42', *args, flush=True)
+            elif args[0].startswith(('PASS ', 'FAIL ', 'Suite ', 'DLL ', 'Windows ', 'unixODBC ',
+                                     'FK DEFERRABILITY', 'Unique checks')):
+                print(*args, flush=True)
         try:
             note('Suite CANCEL DML', Path(__file__).name, sha256(Path(__file__).read_bytes()).hexdigest())
             run(folder, note)
+            require(len(recovered) == 42, f'Expected 42 recovery scenarios, got {len(recovered)}')
             for name, cases in checks.items():
                 target = 168 if name in ("Commit verified", "Upgrade verified") else 336
                 if name == "Cancel DML verified":
@@ -2950,10 +3023,14 @@ if __name__ == '__main__':
                 if name in ("Long key verified", "Width verified"):
                     target = 756
                 require(len(cases) == target, f"{name}: {len(cases)} unique cases, expected {target}")
+                note('Count', name, len(cases))
+            note('Unique checks', sum(map(len, checks.values())), 'in', len(checks), 'groups')
             note('FK DEFERRABILITY mismatches', len(mismatches), 'of 17010')
             require(not mismatches, 'SQLForeignKeys DEFERRABILITY mismatch')
             note('PASS CANCEL DML 659')
-        except Exception:
+        except (Exception, SystemExit) as error:
+            if isinstance(error, SystemExit) and error.code == 0:
+                raise
             traceback.print_exc(file=log)
             note('FAIL PROCESS RECOVERY')
             raise
