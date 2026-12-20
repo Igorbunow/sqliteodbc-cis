@@ -1,4 +1,4 @@
-"""Overlap two locked SQLite operations in one ODBC environment.
+"""Exercise competing SQLite operations in isolated ODBC clients.
 
 Each case runs in a separate process with a private working directory.
 On Windows use --package cis-<revision> or attr-<revision> to check the installed x64 driver.
@@ -7,9 +7,11 @@ With --shared-writers, both clients update the same row under DELETE and
 WAL. This statement-only mode also works with a standard Linux driver.
 With --writer-exit, a disposable external SQLite process commits once
 and exits during its next transaction while an ODBC write is pending.
-Only that child skips normal shutdown.
+Only the designated lock holder skips normal shutdown.
 With --odbc-writer-exit, the exiting process also uses ODBC. It commits
 through SQLEndTran or by restoring autocommit before the final transaction.
+With --reader-exit, a separate ODBC reader exits with a streaming cursor
+or a read transaction open. Check blocked DELETE commits and concurrent WAL commits.
 """
 import argparse
 from contextlib import ExitStack, closing, contextmanager
@@ -29,7 +31,7 @@ import time
 import traceback
 
 from test_odbc38_compat import (
-    ASYNC_DBC, ASYNC_ENABLE, DBC, DBC_EVENT, DRIVER, DRIVER_VERSION, ENV,
+    ASYNC_DBC, ASYNC_ENABLE, CONNECTION_TIMEOUT, DBC, DBC_EVENT, DRIVER, DRIVER_VERSION, ENV,
     ERROR, I, INFO, L, ODBC3, ODBC380, ODBC_VERSION, P, S, STMT, STMT_EVENT,
     STILL, SUCCESS, U, require, wide, windows_event,
 )
@@ -45,6 +47,10 @@ EXIT_PHASES = tuple(phase + suffix for phase in SHARED_PHASES for suffix in ('-c
 ODBC_EXIT_PHASES = tuple(f'{method}-{phase}' for method in ('endtran', 'autocommit')
                          for phase in EXIT_PHASES)
 WRITER_EXIT = 73
+READER_EXIT = 74
+READER_PHASES = tuple(f'{method}-{reader}-{outcome}' for method in ('endtran', 'autocommit')
+                      for reader in ('stream', 'snapshot')
+                      for outcome in ('release-DELETE', 'cancel-DELETE', 'timeout-DELETE', 'publish-WAL'))
 SAVED = b'A\0B\xff'
 
 
@@ -99,7 +105,7 @@ def hold_lock(journal, spill, channel):
 
 
 @contextmanager
-def external_writer(target, spill):
+def lock_process(target, role, exit_code):
     # Spawn even on Linux to avoid inheriting any ODBC handles or SQLite locks.
     ctx = mp.get_context('spawn')
     parent, child = ctx.Pipe()
@@ -108,22 +114,28 @@ def external_writer(target, spill):
         process.start()
         child.close()
         try:
-            require(parent.poll(6), 'Writer did not acquire lock')
-            baseline, size, growth = parent.recv()
-            print('Journal bytes', baseline, '->', size, 'spill', spill, 'growth', growth)
+            require(parent.poll(6), f'{role} did not acquire lock')
 
             def release():
                 parent.send('exit')
                 process.join(4)
-                require(process.exitcode == WRITER_EXIT, f'Unexpected exit {process.exitcode}')
-                print('Writer exited with active transaction', process.exitcode)
+                require(process.exitcode == exit_code, f'Unexpected {role} exit {process.exitcode}')
+                print(role, 'exited with active transaction', process.exitcode)
 
-            yield release
+            yield parent, release
         finally:
             if process.is_alive():
                 process.terminate()
                 process.join(3)
             process.close()
+
+
+@contextmanager
+def external_writer(target, spill):
+    with lock_process(target, 'Writer', WRITER_EXIT) as (channel, release):
+        baseline, size, growth = channel.recv()
+        print('Journal bytes', baseline, '->', size, 'spill', spill, 'growth', growth)
+        yield release
 
 
 def exercise(lib, route, phase, source, resources, channel):
@@ -135,8 +147,11 @@ def exercise(lib, route, phase, source, resources, channel):
     prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
     if not WIN and not direct:
         prefix = 'DRIVER=' + source + ';'
-    method, writer = None, None
-    if phase in ODBC_EXIT_PHASES:
+    method, writer, reader = None, None, None
+    if phase in READER_PHASES:
+        start_reader = partial(run_case, route, phase, source)
+        method, reader, outcome, journal = phase.split('-')
+    elif phase in ODBC_EXIT_PHASES:
         writer = partial(run_case, route, phase, source)
         method, phase = phase.split('-', 1)
     recovery = phase in EXIT_PHASES
@@ -145,7 +160,8 @@ def exercise(lib, route, phase, source, resources, channel):
         phase = phase.rsplit('-', 1)[0]
     shared = phase in SHARED_PHASES
     initial = 1010 if recovery else 10
-    journal = phase.split('-')[1] if shared else 'DELETE'
+    if not reader:
+        journal = phase.split('-')[1] if shared else 'DELETE'
     timeout = phase.startswith('timeout-')
     kind = STMT if shared or phase == 'statement' else DBC
 
@@ -194,56 +210,105 @@ def exercise(lib, route, phase, source, resources, channel):
         return C.create_string_buffer(s.encode('ascii')) if ansi else wide(s)
 
     def opening(db, i, create=False, out=None, size=None):
-        name = 'shared.db' if shared else NAMES[i]
+        name = 'shared.db' if shared or reader else NAMES[i]
         options = f'Database={name};Timeout=8000;JournalMode={journal};NoCreat={int(not create)};'
+        if reader and channel is not None:
+            options += f'StepAPI={int(reader == "stream")};'
         return (db, None, text(prefix + options), -3, out, 4096 if out is not None else 0,
                 C.byref(size) if size is not None else None, 0)
+
+    def integer(st, column=1):
+        n, length = I(), L()
+        check(data(st, column, 4, C.byref(n), 4, C.byref(length)), STMT, st, 'value')
+        require(length.value == 4, f'Unexpected integer size {length.value}')
+        return n.value
 
     def sql(db, query, expected=None):
         st = new(STMT, db)
         check(execute(st, text(query), -3), STMT, st, query)
         if expected is not None:
             check(fetch(st), STMT, st, 'fetch')
-            n, length = I(), L()
-            check(data(st, 1, 4, C.byref(n), 4, C.byref(length)), STMT, st, 'value')
-            require((n.value, length.value) == (expected, 4), f'Expected {expected}, got {n.value}')
+            value = integer(st)
+            require(value == expected, f'Expected {expected}, got {value}')
         check(free(STMT, st), STMT, st, 'free statement')
+
+    def verify_mode(db, enabled):
+        get_db = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        value, size = C.c_uint32(99), I()
+        rc = get_db(db, AUTOCOMMIT, C.byref(value), C.sizeof(value), C.byref(size))
+        check(rc, DBC, db, 'read autocommit')
+        require(value.value == int(enabled), 'Unexpected autocommit mode')
+
+    def suspended(db):
+        # Probe HY117 on the parent handle before issuing any further SQL.
+        probe = P()
+        rc = alloc(STMT, db, C.byref(probe))
+        if rc == ERROR:
+            require(not direct and state(DBC, db) == 'HY117' and not probe.value,
+                    'Unexpected suspension after explicit commit')
+            return True
+        check(rc, DBC, db, 'probe transaction state')
+        check(free(STMT, probe), STMT, probe, 'release probe')
+        return False
 
     env = new(ENV, None)
     check(set_env(env, ODBC_VERSION, P(version), 0), ENV, env, 'application version')
+    if reader and channel is not None:
+        db = new(DBC, env)
+        check(connect(*opening(db, 0)), DBC, db, 'open ODBC reader')
+        sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+        if reader == 'stream':
+            # Leave a third row unread so the cursor never reaches EOF.
+            st = new(STMT, db)
+            check(set_st(st, 6, None, 0), STMT, st, 'forward-only cursor')
+            check(execute(st, text('SELECT n FROM sample ORDER BY id'), -3), STMT, st, 'stream')
+            check(fetch(st), STMT, st, 'first row')
+            require(integer(st) == 10, 'Unexpected first row')
+        else:
+            check(set_db(db, AUTOCOMMIT, None, 0), DBC, db, 'manual read')
+            sql(db, 'SELECT sum(n) FROM sample', 33)
+        channel.send('ready')
+        require(channel.poll(15) and channel.recv() == 'read', 'Missing snapshot check')
+        if reader == 'stream':
+            check(fetch(st), STMT, st, 'second row')
+            require(integer(st) == 11, 'Streaming cursor lost its snapshot')
+        else:
+            sql(db, 'SELECT sum(n) FROM sample', 33)
+        channel.send('unchanged')
+        require(channel.poll(10) and channel.recv() == 'exit', 'Missing reader exit request')
+        os._exit(READER_EXIT)
     if channel is not None:
         # Only the spawned lock holder follows this path. Start a new manual
         # transaction after an implicit commit, stay in manual mode after SQLEndTran.
         db = new(DBC, env)
         check(connect(*opening(db, 0)), DBC, db, 'open ODBC writer')
-        get_db = fn('SQLGetConnectAttrW', P, I, P, I, P)
-
-        def verify_mode(enabled):
-            value, size = C.c_uint32(99), I()
-            rc = get_db(db, AUTOCOMMIT, C.byref(value), C.sizeof(value), C.byref(size))
-            check(rc, DBC, db, 'read autocommit')
-            require(value.value == int(enabled), 'Unexpected autocommit mode')
 
         def begin():
             check(set_db(db, AUTOCOMMIT, None, 0), DBC, db, 'manual commit')
-            verify_mode(False)
+            verify_mode(db, False)
 
         def commit():
             if method == 'endtran':
                 check(end(DBC, db, COMMIT), DBC, db, 'commit first transaction')
             else:
                 check(set_db(db, AUTOCOMMIT, P(1), 0), DBC, db, 'restore autocommit')
-            verify_mode(method == 'autocommit')
+            verify_mode(db, method == 'autocommit')
             print('ODBC writer committed', method, route, flush=True)
 
         write_transactions(journal, spill, channel, partial(sql, db), begin, commit)
         raise AssertionError('Unexpected return from ODBC writer')
-    gates = [new(DBC, env) for _ in NAMES]
-    clients = [new(DBC, env) for _ in NAMES]
+    count = 1 if reader else 2
+    gates = [new(DBC, env) for _ in range(count)]
+    clients = [new(DBC, env) for _ in range(count)]
     for i, gate in enumerate(gates):
         check(connect(*opening(gate, i, create=True)), DBC, gate, 'open observer')
-        require(Path('shared.db' if shared else NAMES[i]).is_file(), 'Missing private database')
-        if not shared or i == 0:
+        require(Path('shared.db' if shared or reader else NAMES[i]).is_file(), 'Missing private database')
+        if reader:
+            sql(gate, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+            sql(gate, 'CREATE TABLE sample(id INTEGER PRIMARY KEY, n INTEGER, payload BLOB)')
+            sql(gate, "INSERT INTO sample VALUES(1,10,X'00'),(2,11,X'00'),(3,12,X'00')")
+            sql(gate, 'CREATE INDEX by_value ON sample(n)')
+        elif not shared or i == 0:
             sql(gate, 'CREATE TABLE sample(n INTEGER)')
             sql(gate, f'INSERT INTO sample VALUES({10 + i})')
         if shared:
@@ -278,7 +343,17 @@ def exercise(lib, route, phase, source, resources, channel):
         if events:
             check(change(h, event_key, signals[i][0], -4), kind, h, 'attach event')
 
-    if recovery:
+    if reader:
+        peer, release_reader = resources.enter_context(lock_process(start_reader, 'Reader', READER_EXIT))
+        require(peer.recv() == 'ready', 'Missing initial snapshot')
+        db = clients[0]
+        if outcome == 'timeout':
+            check(set_db(db, CONNECTION_TIMEOUT, P(1), 0), DBC, db, 'one-second connection timeout')
+        check(set_db(db, AUTOCOMMIT, None, 0), DBC, db, 'manual write')
+        sql(db, f"UPDATE sample SET n=n+100,payload=X'{SAVED.hex()}'")
+        sql(db, 'SELECT sum(n) FROM sample', 333)
+        sql(gates[0], 'SELECT sum(n) FROM sample', 33)
+    elif recovery:
         if writer is None:
             writer = partial(hold_lock, journal, spill)
         release_writer = resources.enter_context(external_writer(writer, spill))
@@ -296,7 +371,10 @@ def exercise(lib, route, phase, source, resources, channel):
 
     # Keep arguments and output buffers live until each operation is collected.
     outputs = [(C.create_string_buffer(8192), S(-1)) for _ in handles]
-    if phase == 'open':
+    if reader and method == 'autocommit':
+        call = set_db
+        args = [(clients[0], AUTOCOMMIT, P(1), 0)]
+    elif phase == 'open':
         call = connect
         args = [opening(h, i, False, *outputs[i]) for i, h in enumerate(handles)]
     elif shared:
@@ -352,6 +430,92 @@ def exercise(lib, route, phase, source, resources, channel):
                 require(0 < size.value == units < 4096 and NAMES[i] in value and
                         NAMES[1 - i] not in value, f'Wrong connection output {i}')
 
+    def cleanup():
+        for client, observer in zip(clients, gates):
+            for h in (client, observer):
+                check(disconnect(h), DBC, h, 'disconnect')
+                check(free(DBC, h), DBC, h, 'free connection')
+        for event, signaled, release in signals:
+            require(not signaled(0) and release(event), 'Unexpected event on cleanup')
+        check(free(ENV, env), ENV, env, 'free environment')
+
+    def commit_with_reader():
+        gate, db = gates[0], clients[0]
+        interrupted = outcome in ('cancel', 'timeout')
+        started = time.monotonic()
+        pending(0, True)
+        if journal == 'WAL':
+            finish(0)
+            sql(gate, 'SELECT sum(n) FROM sample', 333)
+            st = new(STMT, gate)
+            check(execute(st, text('PRAGMA wal_checkpoint(PASSIVE)'), -3), STMT, st, 'checkpoint')
+            check(fetch(st), STMT, st, 'checkpoint row')
+            busy, frames, copied = (integer(st, col) for col in (1, 2, 3))
+            check(free(STMT, st), STMT, st, 'free checkpoint')
+            require(busy == 0 and 0 <= copied < frames, 'Expected reader to pin WAL frames')
+            print('Published 333 with reader active, WAL frames', frames, 'copied', copied)
+        else:
+            time.sleep(0.06)
+            pending(0)
+            if outcome == 'cancel':
+                check(cancel(DBC, db), DBC, db, 'cancel commit')
+                finish(0, 'HY008')
+            elif outcome == 'timeout':
+                finish(0, 'HYT01')
+                elapsed = time.monotonic() - started
+                require(0.8 <= elapsed < 6, 'Unexpected connection timeout')
+                print('Connection timeout seconds', round(elapsed, 3))
+        peer.send('read')
+        require(peer.poll(4) and peer.recv() == 'unchanged', 'Reader snapshot changed')
+        print('Verified original reader snapshot', reader)
+        if outcome == 'release':
+            pending(0)
+            print('Commit still pending before reader exit')
+        release_reader()
+        if outcome == 'release':
+            finish(0)
+
+        # Autocommit retries the pending commit. Explicit failures roll back,
+        # including Windows managers that suspend the connection after SQLEndTran.
+        rollback = interrupted and method == 'endtran'
+        if rollback and suspended(db):
+            check(disconnect(db), DBC, db, 'disconnect with rollback')
+            check(free(DBC, db), DBC, db, 'free suspended connection')
+            db = clients[0] = new(DBC, env)
+            check(connect(*opening(db, 0)), DBC, db, 'reopen after rollback')
+            print('HY117 disconnect rollback and reconnect')
+        else:
+            if interrupted:
+                verify_mode(db, False)
+                sql(db, 'SELECT sum(n) FROM sample', 333)
+                if rollback:
+                    args[0] = (DBC, db, 1)
+                pending(0, True)
+                finish(0)
+                print('Explicit rollback' if rollback else 'Autocommit retry')
+            verify_mode(db, method == 'autocommit')
+            if events:
+                check(set_db(db, DBC_EVENT, None, -4), DBC, db, 'detach event')
+            check(set_db(db, ASYNC_DBC, None, 0), DBC, db, 'disable async')
+        expected = 33 if rollback else 333
+        # Check visibility before changing mode, which could itself commit.
+        sql(gate, 'SELECT sum(n) FROM sample', expected)
+        check(set_db(db, AUTOCOMMIT, P(1), 0), DBC, db, 'restore autocommit')
+        verify_mode(db, True)
+        sql(db, 'UPDATE sample SET n=n+1000 WHERE id=1')
+        sql(gate, 'SELECT sum(n) FROM sample INDEXED BY by_value', expected + 1000)
+        if journal == 'WAL':
+            sql(gate, 'PRAGMA wal_checkpoint(TRUNCATE)', 0)
+            wal = Path('shared.db-wal')
+            require(not wal.exists() or wal.stat().st_size == 0, 'Reader still pins WAL')
+            print('WAL truncated after reader exit')
+        print('Verified recovery sum', expected, 'after reuse', expected + 1000)
+
+    if reader:
+        commit_with_reader()
+        cleanup()
+        return
+
     victim = 1 if phase == 'commit' or timeout else 0
     other = 1 - victim
     started = time.monotonic()
@@ -385,15 +549,9 @@ def exercise(lib, route, phase, source, resources, channel):
         sql(gates[victim], 'ROLLBACK')
 
     if phase == 'commit':
-        # Probe HY117 without issuing SQL against a potentially suspended DBC.
-        child = P()
-        rc = alloc(STMT, target, C.byref(child))
-        if rc == ERROR:
-            require(state(DBC, target) == 'HY117' and not child.value, 'Unexpected suspension')
+        if suspended(target):
             print('HY117, disconnect with rollback')
         else:
-            check(rc, DBC, target, 'probe transaction')
-            check(free(STMT, child), STMT, child, 'release probe')
             args[victim] = (DBC, target, 1)
             pending(victim, True)
             finish(victim)
@@ -428,19 +586,15 @@ def exercise(lib, route, phase, source, resources, channel):
         if phase != 'commit' or i == victim:
             sql(db, 'SELECT n FROM sample', expected)
         print('Verified', i, 'value', expected)
-        for h in (db, gates[i]):
-            check(disconnect(h), DBC, h, 'disconnect')
-            check(free(DBC, h), DBC, h, 'free connection')
-    for event, signaled, release in signals:
-        require(not signaled(0) and release(event), 'Unexpected event on cleanup')
-    check(free(ENV, env), ENV, env, 'free environment')
+    cleanup()
 
 
 def run_case(route, phase, source, *, channel=None):
     if channel is None:
         require(not any(Path.cwd().iterdir()), 'Worker needs an empty private directory')
     else:
-        require(phase in ODBC_EXIT_PHASES and Path('shared.db').is_file(), 'Missing writer fixture')
+        require(phase in ODBC_EXIT_PHASES + READER_PHASES and Path('shared.db').is_file(),
+                'Missing lock holder fixture')
     if WIN:
         import winreg
         require(C.sizeof(P) == 8, 'Use x64 Python')
@@ -458,6 +612,19 @@ def run_case(route, phase, source, *, channel=None):
         lib = C.CDLL(source if route == 'directW' else 'libodbc.so.2')
     with ExitStack() as resources:
         exercise(lib, route, phase, source, resources, channel)
+
+
+def check_reader_file(directory, phase):
+    method, _, outcome, journal = phase.split('-')
+    rollback = method == 'endtran' and outcome in ('cancel', 'timeout')
+    delta, payload = (0, b'\0') if rollback else (100, SAVED)
+    expected = [(i, 9 + i + delta + (1000 if i == 1 else 0), payload) for i in (1, 2, 3)]
+    path = Path(directory).resolve() / 'shared.db'
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as con:
+        require(con.execute('PRAGMA journal_mode').fetchone()[0].upper() == journal, 'Journal mode')
+        rows = con.execute('SELECT * FROM sample INDEXED BY by_value ORDER BY id').fetchall()
+        require(rows == expected, f'Unexpected rows {rows}')
+        require(con.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity check')
 
 
 def check_shared_file(directory, recovery):
@@ -494,6 +661,7 @@ def main():
         group.add_argument('--shared-writers', action='store_true')
         group.add_argument('--writer-exit', action='store_true')
         group.add_argument('--odbc-writer-exit', action='store_true')
+        group.add_argument('--reader-exit', action='store_true')
         args = parser.parse_args()
         recovery = args.writer_exit or args.odbc_writer_exit
         shared = args.shared_writers or recovery
@@ -502,7 +670,8 @@ def main():
         if WIN:
             report('Windows build', sys.getwindowsversion().build)
             dm = C.WinDLL('odbc32.dll')
-            routes.extend(('legacyW', 'legacyA'))
+            if not args.reader_exit:
+                routes.extend(('legacyW', 'legacyA'))
             if hasattr(dm, 'SQLCancelHandle'):
                 routes.extend(('pollW', 'pollA'))
                 if hasattr(dm, 'SQLCompleteAsync'):
@@ -515,7 +684,10 @@ def main():
             routes.append('legacyW')
         phases = None
         suite = 'ASYNC ISOLATION'
-        if args.odbc_writer_exit:
+        if args.reader_exit:
+            phases, suite = READER_PHASES, 'ODBC READER EXIT'
+            report('ODBC readers with open cursor or snapshot, explicit and implicit commits')
+        elif args.odbc_writer_exit:
             phases, suite = ODBC_EXIT_PHASES, 'ODBC WRITER EXIT'
             report('ODBC writer exit, explicit and implicit commits, DELETE and WAL')
         elif args.writer_exit:
@@ -537,7 +709,10 @@ def main():
                         proc = subprocess.run(command, cwd=directory, stdout=log,
                                               stderr=subprocess.STDOUT, timeout=25)
                         require(proc.returncode == 0, f'Worker exit {proc.returncode}')
-                        if shared:
+                        if args.reader_exit:
+                            check_reader_file(directory, phase)
+                            print('Verified independent rows, BLOBs, index and integrity', file=log)
+                        elif shared:
                             value = check_shared_file(directory, recovery)
                             if recovery:
                                 print('Verified committed BLOB and index, no draft table', file=log)

@@ -54,6 +54,11 @@ passed 504 functional groups across four runs, including 32 replays
 after changing the DSN database and catalog mode and 144 cases of
 [CIS switching with a live reader](ODBC_API.md#cis-switching-with-a-live-reader).
 Six known ANSI diagnostic length deviations remain.
+The [statement suite](ODBC_API.md#statement-regression-on-alpha356)
+passed 387 Windows checks in seven groups, including parameter arrays,
+cursor updates, explicit shared descriptor detach, statement cancellation,
+timeout precedence and ReadOnly. The Windows manager limitation for
+implicit release of a shared ARD still applies.
 
 Alpha.350 reports [the running SQLite version](ODBC_API.md#runtime-version-and-managed-clients--alpha350)
 in `SQL_DBMS_VER` using the ODBC format, for example `03.55.0000`.

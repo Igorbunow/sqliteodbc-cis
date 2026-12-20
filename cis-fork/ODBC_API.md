@@ -342,7 +342,6 @@ in the staged test directory on Windows x64 with ACP 1251. This
 noninteractive run uses temporary User DSNs and local test files.
 Each group has its own log. The runner checks the exact number of
 pass records and continues with later groups after a failed assertion.
-Windows acceptance is pending.
 
 | Group | Expected checks | Coverage |
 |---|---:|---|
@@ -368,6 +367,54 @@ source masks including GUID, executes conversions in both directions
 and requires the whole character on the next read. The remaining byte
 count, terminators, guard bytes and the following column are checked
 with StepAPI off and on.
+
+Windows x64 build 22622 passed all 387 checks with scripts at `6b5383a`
+and package `cis-734905e` (run `statements-20261220T185246.550594Z`).
+The DLL hash matched. The 195 common direct checks agreed with Linux.
+All six shared ARD cases detached both statements and restored both
+row array sizes to one. The five cases with bound data also fetched
+the original buffers' next values, 30 and 31.
+
+Four active cancellations returned HY008. Canceling an idle statement
+left its busy peer running to completion. The nine one-second query
+deadlines returned HYT00 after 0.999–1.006 s. The four SQLite
+lock waits returned HY000 with native code 5 after 1.503–1.509 s.
+Reuse and rollback after interrupted DML succeeded. ReadOnly preserved
+TEMP access and rejected writes to the main and attached test files
+with 25006 and native code 8. The stored read-only setting survived an
+attempt to request write access. All four prohibited opens failed.
+
+### ODBC reader exit during commit
+
+Run `py -3-64 -X utf8 test_async_isolation.py --package cis-734905e --reader-exit`
+on the installed Windows x64 build. The [isolation suite](tests/test_async_isolation.py)
+uses a private local database per case. An ODBC reader in a separate
+process holds a forward-only StepAPI cursor or a manual read transaction.
+The writer updates all three rows and a BLOB, then calls SQLEndTran
+or enables autocommit. A third connection checks visibility.
+
+* DELETE holds the commit open until the reader exits, cancellation
+  returns HY008, or a one-second connection deadline returns HYT01.
+  After an interrupted explicit commit the application rolls back or
+  disconnects and reopens on HY117. After an interrupted switch to
+  autocommit the application retries the switch on the same connection.
+* WAL allows the writer to commit while the reader still sees the old
+  values. A passive checkpoint must leave frames pending. After exit
+  the test requires a successful truncating checkpoint and an empty WAL.
+
+The reader verifies the old values before exiting without cleanup
+with code 74. The writer performs another update after recovery.
+The final sum must be 1033 after rollback and 1333 after commit.
+An independent SQLite connection checks all rows, binary values, the
+index, journal mode and integrity after the ODBC worker closes.
+
+On Linux the Unicode build with `CIS_ASYNC_DBC=1` and
+`CIS_ASYNC_RESULTS=1` passed all 16 direct cases with
+`python3 -B cis-fork/tests/test_async_isolation.py --library /path/to/driver.so --reader-exit`.
+Windows acceptance is pending. Expect `PASS ODBC READER EXIT 80` for the
+direct DLL and ODBC 3.8 manager ANSI and Unicode polling and event routes.
+Missing manager APIs produce a partial result. This test covers process
+exit on the installed manager only.
 
 ## Remaining work
 
