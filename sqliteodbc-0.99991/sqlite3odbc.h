@@ -124,6 +124,9 @@ typedef struct dbc {
     char *dbname;		/**< SQLITE database name */
     char *dsn;			/**< ODBC data source name */
     int timeout;		/**< Lock timeout value */
+    int poolable;              /**< Plain file with reproducible open options */
+    const char *pool_sync;     /**< Canonical synchronous setting (static) */
+    const char *pool_journal;  /**< Requested journal mode (static) */
     int multi_sql;             /**< Explicit SQLExecDirect batches enabled */
     int legacy_params; /**< Disable automatic parameter type inference */
     int exact_binary_decimal; /**< Use exact binary values for decimal targets */

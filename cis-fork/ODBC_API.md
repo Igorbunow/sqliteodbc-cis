@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.338
+# ODBC compatibility matrix — alpha.339
 
-The Windows x64 build at 8f80c3e uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at b8f4b61 uses SQLite 3.55.0 and advertises ODBC
 03.50. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -8,7 +8,7 @@ change records below describe earlier builds.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.338 | Scope and limits |
+| Area | Verified on alpha.339 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -41,7 +41,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify alpha.339 C type rejection and recovery on Windows, then test pooled connection reset.
+1. Verify the direct alpha.340 reset contract on Windows before testing real manager pooling.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Treat ODBC 3.8 handle cancellation and notification as a separate
    interface decision. Keep the advertised version at 03.50.
@@ -2276,5 +2276,43 @@ The 3.8 probe now requires HY003 for all nine invalid type checks. The
 direct regression also checks S1003 on ODBC 2, unchanged bindings, output
 buffers, NULL reads and partial text retrieval. Local ASan/UBSan runs passed
 the ANSI and Unicode default C type harness, the Unicode ATTRIBUTES suite
-and the stricter probe. The driver still advertises 03.50. Windows
-acceptance of alpha.339 remains pending.
+and the stricter probe. The driver still advertises 03.50.
+
+Windows x64 alpha.339 passed both suites on 2026-12-20. The DLL hash
+matched. All nine invalid type checks returned HY003. Direct 2.x and 3.x
+binding recovery, all eight cursor and eight function configurations
+passed. The Windows manager explicitly attributed 01000 to the requested
+ODBC behavior version. SQLCompleteAsync and both cancellation paths passed.
+
+## Connection reset for pooling — alpha.340
+
+The [manager reset request](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/upgrading-a-3-5-driver-to-a-3-8-driver)
+uses SQLSetConnectAttr with SQL_ATTR_RESET_CONNECTION and
+SQL_RESET_CONNECTION_YES. It is write-only and has no DSN or GUI switch.
+The driver still reports 03.50. The direct test emulates the manager call.
+It does not establish that a Windows connection was actually pooled.
+
+For ordinary files the driver opens a fresh SQLite session at the
+[resolved main path](https://www.sqlite.org/c3ref/db_filename.html)
+without CREATE, checks effective access, then applies the connection
+settings and registers the functions. The original session stays open
+until the replacement is ready. A successful reset clears application
+defaults, temporary tables, runtime attachments, counters and local
+PRAGMA changes. StepAPI and the open access policy survive. Committed
+data and persistent file settings remain in place. A conflicting request
+to switch into or out of WAL fails without changing the journal policy.
+
+| Condition | ODBC 3 outcome |
+|---|---|
+| Invalid reset value or unopened connection | HY024 or 08003 |
+| Open statement, explicit descriptor or pending async call | HY010 |
+| Active SQLite transaction, including explicit BEGIN | 25000, control stays with the application |
+| In-memory or unnamed database, file URI, configured AttachAs or LoadExt, unsupported open policy | HYC00, original session retained |
+| Reopen or effective access check fails | 08001, no replacement file created |
+| Session initialization or journal policy failure | Error, previous session remains usable |
+
+The local Unicode build passed the ATTRIBUTES and 3.8 probe suites under
+ASan/UBSan. The direct tests include repeated resets in DELETE and WAL,
+15 connection defaults, transaction recovery, read-only access and
+retry after a failed replacement. The missing-file test is Unix-only.
+Windows x64 acceptance remains pending.

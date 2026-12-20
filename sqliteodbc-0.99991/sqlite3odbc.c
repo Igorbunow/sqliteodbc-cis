@@ -6216,13 +6216,30 @@ static const char *const journalModes[] = {
     "", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"
 };
 
+/* Only replay known settings. No DSN lookup, credentials or connection
+ * string are needed when the Driver Manager returns a handle to the pool. */
+static const char *
+pool_sync_mode(const char *value)
+{
+    static const char *const modes[] = { "OFF", "NORMAL", "FULL", "EXTRA" };
+    int i;
+    if (!value || !*value) return modes[1];
+    for (i = 0; i < (int)array_size(modes); ++i) {
+        if (!strcasecmp(value, modes[i]) ||
+            (value[0] == '0' + i && !value[1])) return modes[i];
+    }
+    return NULL;
+}
+
+static SQLRETURN configure_session(DBC *, const char *, const char *, int);
+
 static int
 journalResult(void *arg, int count, char **values, char **names)
 {
-    int *mode = (int *) arg;
+    const char **mode = (const char **)arg;
     (void) names;
-    if (count == 1 && values[0] && !strcasecmp(values[0], journalModes[*mode])) {
-        *mode = 0;
+    if (count == 1 && values[0] && *mode && !strcasecmp(values[0], *mode)) {
+        *mode = NULL;
     }
     return 0;
 }
@@ -6247,13 +6264,16 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 {
     char *endp = NULL;
     int rc, tmp, busyto = 100000;
-    int journalWarning = 0;
+    SQLRETURN result;
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     char *uname = name;
     const char *vfs_name = NULL;
 #endif
 
+    d->poolable = 0;
+    d->pool_sync = pool_sync_mode(spflag);
+    d->pool_journal = journalModes[0];
     if (d->sqlite) {
 	if (d->trace) {
 	    fprintf(d->trace, "-- sqlite3_close (deferred): '%s'\n",
@@ -6309,6 +6329,9 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 #ifdef SQLITE_OPEN_URI
     flags |= SQLITE_OPEN_URI;
 #endif
+    /* URI options are not part of sqlite3_db_filename(). Never silently
+     * reopen with a different VFS, cache, immutable or access policy. */
+    d->poolable = !vfs_name && d->pool_sync && strncasecmp(uname, "file:", 5) != 0;
     rc = sqlite3_open_v2(uname, &d->sqlite, flags, vfs_name);
 #if defined(WINTERFACE) || defined(_WIN32) || defined(_WIN64)
     if (uname != name) {
@@ -6371,7 +6394,6 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     }
 #endif
     if (rc != SQLITE_OK) {
-connfail:
 	setstatd(d, rc, "connect failed", (*d->ov3) ? "HY000" : "S1000");
 	if (d->sqlite) {
 	    sqlite3_close(d->sqlite);
@@ -6386,19 +6408,6 @@ connfail:
 #endif
     d->pwd = NULL;
     d->pwdLen = 0;
-#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
-    rc = cis_unicode_register(d->sqlite);
-    if (rc != SQLITE_OK) {
-        goto connfail;
-    }
-#endif
-    if (d->trace) {
-#if defined(HAVE_SQLITE3PROFILE) && (HAVE_SQLITE3PROFILE)
-	sqlite3_profile(d->sqlite, dbtrace, d);
-#else
-	sqlite3_trace(d->sqlite, dbtrace, d);
-#endif
-    }
     d->step_enable = getbool(sflag);
     d->trans_disable = getbool(ntflag);
     d->curtype = d->step_enable ?
@@ -6427,16 +6436,33 @@ connfail:
         setstatd(d, -1, "out of memory", "HY001");
         return SQL_ERROR;
     }
-    if ((rc = setsqliteopts(d->sqlite, d)) != SQLITE_OK) {
-	if (d->trace) {
-	    fprintf(d->trace, "-- sqlite3_close: '%s'\n",
-		    d->dbname);
-	    fflush(d->trace);
-	}
-	sqlite3_close(d->sqlite);
-	d->sqlite = NULL;
-	goto connfail;
+    result = configure_session(d, spflag, jmode, 0);
+    if (!SQL_SUCCEEDED(result)) {
+        sqlite3_close(d->sqlite);
+        d->sqlite = NULL;
     }
+    return result;
+}
+
+/* Register callbacks against the long-lived DBC, including when a new
+ * SQLite session is being prepared under the connection lock. */
+static SQLRETURN
+configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
+{
+    int rc, journalWarning = 0;
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
+    rc = cis_unicode_register(d->sqlite);
+    if (rc != SQLITE_OK) goto failed;
+#endif
+    if (d->trace) {
+#if defined(HAVE_SQLITE3PROFILE) && (HAVE_SQLITE3PROFILE)
+        sqlite3_profile(d->sqlite, dbtrace, d);
+#else
+        sqlite3_trace(d->sqlite, dbtrace, d);
+#endif
+    }
+    rc = setsqliteopts(d->sqlite, d);
+    if (rc != SQLITE_OK) goto failed;
     if (!spflag || spflag[0] == '\0') {
 	spflag = "NORMAL";
     }
@@ -6444,7 +6470,11 @@ connfail:
 	char syncp[128];
 
 	sprintf(syncp, "PRAGMA synchronous = %8.8s;", spflag);
-	sqlite3_exec(d->sqlite, syncp, NULL, NULL, NULL);
+        rc = sqlite3_exec(d->sqlite, syncp, NULL, NULL, NULL);
+        if (rc != SQLITE_OK) {
+            if (resetting) goto failed;
+            d->poolable = 0;
+        }
     }
     if (!d->main_ro && jmode[0] != '\0') {
         int i;
@@ -6453,8 +6483,22 @@ connfail:
         for (i = 1; i < (int) array_size(journalModes); ++i) {
             if (!strcasecmp(jmode, journalModes[i])) {
                 char sql[64];
-                int pending = i;
+                const char *pending = journalModes[i];
 
+                if (resetting) {
+                    /* Never switch a file into or out of persistent WAL
+                     * as a side effect of preparing a replacement. */
+                    const char *wal = "WAL";
+                    rc = sqlite3_exec(d->sqlite, "PRAGMA main.journal_mode",
+                                      journalResult, &wal, NULL);
+                    if (rc != SQLITE_OK) goto failed;
+                    if (!wal || !strcasecmp(jmode, "WAL")) {
+                        journalWarning = wal != NULL || strcasecmp(jmode, "WAL") != 0;
+                        break;
+                    }
+                } else {
+                    d->pool_journal = journalModes[i];
+                }
                 snprintf(sql, sizeof (sql), "PRAGMA main.journal_mode=%s", journalModes[i]);
                 journalWarning = sqlite3_exec(d->sqlite, sql, journalResult,
                                               &pending, NULL) != SQLITE_OK || pending;
@@ -6509,8 +6553,6 @@ connfail:
                                                        d, odbc_convert, 0, 0);
     if (rc != SQLITE_OK) {
         setstatd(d, rc, "cannot register ODBC scalar functions", (*d->ov3) ? "HY000" : "S1000");
-        sqlite3_close(d->sqlite);
-        d->sqlite = NULL;
         return SQL_ERROR;
     }
     sqlite3_create_function(d->sqlite, "blob_import", 1, SQLITE_UTF8,
@@ -6522,17 +6564,23 @@ connfail:
         rc = cis_unicode_preview(d->sqlite);
         if (rc != SQLITE_OK) {
             setstatd(d, rc, "Unicode search preview refused: requires a read-only database without LIKE/LOWER/UPPER schema dependencies", (*d->ov3) ? "HY000" : "S1000");
-            sqlite3_close(d->sqlite);
-            d->sqlite = NULL;
             return SQL_ERROR;
         }
     }
 #endif
     if (journalWarning) {
+        if (resetting) {
+            setstatd(d, -1, "cannot restore journal mode", *d->ov3 ? "HY000" : "S1000");
+            return SQL_ERROR;
+        }
+        d->poolable = 0;
         setstatd(d, -1, "requested JournalMode was not applied", "01S02");
         return SQL_SUCCESS_WITH_INFO;
     }
     return SQL_SUCCESS;
+failed:
+    setstatd(d, rc, "cannot initialize SQLite session", *d->ov3 ? "HY000" : "S1000");
+    return SQL_ERROR;
 }
 
 /**
@@ -6552,6 +6600,7 @@ dbloadext(DBC *d, char *exts)
     if (!d->sqlite) {
 	return;
     }
+    if (*exts) d->poolable = 0;
     sqlite3_enable_load_extension(d->sqlite, 1);
 #if defined(_WIN32) || defined(_WIN64)
     GetModuleFileName(hModule, path, sizeof (path));
@@ -6628,6 +6677,7 @@ dbattas(DBC *d, char *attas)
     if (!d->sqlite) {
 	return;
     }
+    if (*attas) d->poolable = 0;
     do {
 	p = strchr(attas, ',');
 	if (p) {
@@ -20681,6 +20731,26 @@ SQLFreeEnv(SQLHENV env)
     return drvfreeenv(env);
 }
 
+/* Reset only application-controlled defaults. Connection policies (including
+ * access mode and StepAPI) belong to the opened data source. */
+static void
+connection_defaults(DBC *d)
+{
+    d->autocommit = 1;
+    d->intrans = 0;
+    d->quiet_window = NULL;
+    d->async_enable = 0;
+    d->query_timeout = d->bookmarks = d->cursor_readonly = 0;
+    d->metadata_id = d->insensitive = 0;
+    d->curtype = d->step_enable ? SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
+    d->legacy_size = 1;
+    d->bind_type = SQL_BIND_BY_COLUMN;
+    d->parm_bind_type = SQL_PARAM_BIND_BY_COLUMN;
+    d->noscan = SQL_NOSCAN_OFF;
+    d->max_rows = d->max_length = 0;
+    d->retr_data = SQL_RD_ON;
+}
+
 /**
  * Internal allocate HDBC.
  * @param env environment handle
@@ -20705,13 +20775,7 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
 	return SQL_ERROR;
     }
     memset(d, 0, sizeof (DBC));
-    d->curtype = SQL_CURSOR_STATIC;
-    d->legacy_size = 1;
-    d->bind_type = SQL_BIND_BY_COLUMN;
-    d->parm_bind_type = SQL_PARAM_BIND_BY_COLUMN;
-    d->noscan = SQL_NOSCAN_OFF;
-    d->max_rows = d->max_length = 0;
-    d->retr_data = SQL_RD_ON;
+    connection_defaults(d);
     d->ov3 = &d->ov3val;
     verstr = sqlite3_libversion();
     sscanf(verstr, "%d.%d.%d", &maj, &min, &lev);
@@ -20749,7 +20813,6 @@ drvallocconnect(SQLHENV env, SQLHDBC *dbc)
     }
     d->oemcp = 1;
 #endif
-    d->autocommit = 1;
     d->magic = DBC_MAGIC;
     *dbc = (SQLHDBC) d;
     drvgetgpps(d);
@@ -21134,6 +21197,83 @@ drvsetdbcnoscan(DBC *d, SQLULEN value)
     return SQL_SUCCESS;
 }
 
+#ifndef SQL_ATTR_RESET_CONNECTION
+#define SQL_ATTR_RESET_CONNECTION 116
+#endif
+#ifndef SQL_RESET_CONNECTION_YES
+#define SQL_RESET_CONNECTION_YES 1UL
+#endif
+
+/* Driver Manager to driver only. A fresh SQLite connection also removes
+ * TEMP objects, ATTACHes, counters and session pragmas we cannot enumerate.
+ * Never commit, roll back or invalidate application handles to get here. */
+static SQLRETURN
+reset_connection(DBC *d, SQLULEN value)
+{
+    if (value != SQL_RESET_CONNECTION_YES) {
+        setstatd(d, -1, "invalid reset value", *d->ov3 ? "HY024" : "S1009");
+        return SQL_ERROR;
+    }
+    if (!d->sqlite) {
+        setstatd(d, -1, "connection not open", "08003");
+        return SQL_ERROR;
+    }
+    if (!sqlite3_get_autocommit(d->sqlite)) {
+        setstatd(d, -1, "transaction is active", "25000");
+        return SQL_ERROR;
+    }
+    if (d->stmt || d->descs || d->cur_s3stmt || d->active_stmt) {
+        setstatd(d, -1, "release statements and descriptors before reset",
+                 *d->ov3 ? "HY010" : "S1010");
+        return SQL_ERROR;
+    }
+#if !defined(SQLITE_DYNLOAD) && !defined(SQLITE_HAS_CODEC) && SQLITE_VERSION_NUMBER >= 3007011
+    if (d->poolable) {
+        sqlite3 *old = d->sqlite, *fresh = NULL;
+        const char *file = sqlite3_db_filename(old, "main");
+        if (file && *file) {
+            int flags = d->main_ro ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE;
+            int rc = sqlite3_open_v2(file, &fresh, flags, NULL);
+#ifdef SQLITE_FCNTL_HAS_MOVED
+            if (rc == SQLITE_OK) {
+                int moved = 0;
+                int check = sqlite3_file_control(old, "main", SQLITE_FCNTL_HAS_MOVED, &moved);
+                if (check != SQLITE_NOTFOUND && (check != SQLITE_OK || moved)) rc = SQLITE_CANTOPEN;
+            }
+#endif
+            if (rc == SQLITE_OK && sqlite3_db_readonly(fresh, "main") != d->main_ro)
+                rc = SQLITE_READONLY;
+            if (rc != SQLITE_OK) {
+                sqlite3_close(fresh);
+                setstatd(d, rc, "cannot reopen original database for reset", "08001");
+                return SQL_ERROR;
+            }
+            /* The connection lock excludes other DBC operations. Keep the
+             * original open until the replacement is completely configured. */
+            d->sqlite = fresh;
+            if (configure_session(d, d->pool_sync, d->pool_journal, 1) != SQL_SUCCESS)
+                goto restore;
+            if (!d->unicode_search) dbloadext(d, "");
+            rc = sqlite3_close(old);
+            if (rc != SQLITE_OK) {
+                setstatd(d, rc, "SQLite session still in use", *d->ov3 ? "HY010" : "S1010");
+                goto restore;
+            }
+            connection_defaults(d);
+            memset(d->browse, 0, sizeof(d->browse));
+            d->t0 = d->s3stmt_needmeta = 0;
+            return SQL_SUCCESS;
+restore:
+            d->sqlite = old;
+            sqlite3_close(fresh);
+            return SQL_ERROR;
+        }
+    }
+#endif
+    setstatd(d, -1, "cannot reproduce this SQLite session", *d->ov3 ? "HYC00" : "S1C00");
+    return SQL_ERROR;
+}
+
 /**
  * Internal set connect attribute of HDBC.
  * @param dbc database connection handle
@@ -21154,6 +21294,8 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+    case SQL_ATTR_RESET_CONNECTION:
+        return reset_connection(d, (SQLULEN)val);
     case SQL_ATTR_SIMULATE_CURSOR:
         if ((SQLULEN) val > SQL_SC_UNIQUE) goto invalid_default;
         if (val) goto adjusted_default;
@@ -21536,6 +21678,11 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 static SQLRETURN
 drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value, int wide)
 {
+    if (opt == SQL_ATTR_RESET_CONNECTION) {
+        DBC *d = (DBC *)dbc;
+        setstatd(d, -1, "invalid connection option", *d->ov3 ? "HY092" : "S1092");
+        return SQL_ERROR;
+    }
     return drvsetconnectattr(dbc, opt, (SQLPOINTER) value, SQL_NTS, wide);
 }
 

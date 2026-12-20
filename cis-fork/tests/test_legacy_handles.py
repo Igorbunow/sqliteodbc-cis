@@ -9023,6 +9023,157 @@ def exercise(lib, driver, version, log, masks_only=False):
                         free_db(db)
             log('PASS batch DSN and override')
 
+    def reset_connection():
+        """Emulate the manager's write-only reset request directly on the driver."""
+        from contextlib import contextmanager
+        import sqlite3
+        import tempfile
+
+        reset = 116
+        get = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        oldset = fn('SQLSetConnectOptionW', P, U, C.c_size_t)
+        allocate = fn('SQLAllocHandle', S, P, P)
+        release = fn('SQLFreeHandle', S, P)
+
+        def refuse(db, state, value=1):
+            require(attr(db, reset, P(value), 0) == -1, f'Reset should fail with {state}')
+            diagnostic(2, db, state)
+
+        def value(db, code):
+            out = C.c_size_t()
+            ok(get, db, code, C.byref(out), C.sizeof(out), None)
+            return out.value
+
+        @contextmanager
+        def session(name, options=''):
+            db = P()
+            ok(alloc_db, env, C.byref(db))
+            try:
+                refuse(db, '08003')
+                ok(connect, db, None, wide(f'Database={name};{options}'), -3, None, 0, None, 0)
+                try:
+                    yield db
+                finally:
+                    disconnect(db)
+            finally:
+                ok(free_db, db)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'reset-Ω.db'
+            seed = sqlite3.connect(path)
+            seed.execute('CREATE TABLE saved(n INTEGER)')
+            seed.execute('INSERT INTO saved VALUES (42)')
+            seed.commit()
+            seed.close()
+            for step, journal in ((0, 'DELETE'), (1, 'WAL')):
+                options = f'StepAPI={step};FKSupport=1;SyncPragma=FULL;JournalMode={journal};'
+                with session(path, options) as db:
+                    require(get(db, reset, C.byref(I()), 4, None) == -1, 'Readable reset')
+                    diagnostic(2, db, 'HY092')
+                    require(oldset(db, reset, 1) == -1, 'Legacy reset accepted')
+                    diagnostic(2, db, 'HY092')
+                    for bad in (0, 2, 0x100000001):
+                        refuse(db, 'HY024', bad)
+                    for kind in (3, 4):
+                        child = P()
+                        ok(allocate, kind, db, C.byref(child))
+                        try:
+                            refuse(db, 'HY010')
+                        finally:
+                            ok(release, kind, child)
+                    sql(db, 'BEGIN')
+                    sql(db, 'UPDATE saved SET n=99')
+                    refuse(db, '25000')
+                    sql(db, 'SELECT n FROM saved', 99)
+                    sql(db, 'ROLLBACK')
+                    sql(db, 'SELECT n FROM saved', 42)
+                    sql(db, 'CREATE TEMP TABLE scratch(v)')
+                    sql(db, "ATTACH ':memory:' AS aux")
+                    sql(db, 'PRAGMA foreign_keys=OFF')
+                    sql(db, 'PRAGMA synchronous=OFF')
+                    sql(db, 'PRAGMA query_only=ON')
+                    temp = "SELECT count(*) FROM sqlite_temp_master WHERE name='scratch'"
+                    attached = "SELECT count(*) FROM pragma_database_list WHERE name='aux'"
+                    for query in (temp, attached, 'PRAGMA query_only'):
+                        sql(db, query, 1)
+                    sql(db, 'PRAGMA foreign_keys', 0)
+                    sql(db, 'PRAGMA synchronous', 0)
+                    changes = {0: 17, 1: 3, 2: 1, 3: 100, 4: 1, 5: 48, 6: 3 if step else 0,
+                               7: 1, 9: 2, 11: 0, 12: 2, 18: 32, 10014: 1, 111: 123, 102: 0}
+                    defaults = {code: value(db, code) for code in changes}
+                    for code, changed in changes.items():
+                        ok(attr, db, code, P(changed), 0)
+                        require(value(db, code) == changed, f'Setting {code}')
+                    for repeat in range(2):
+                        ok(attr, db, reset, P(1), 0)
+                        for code, expected in defaults.items():
+                            require(value(db, code) == expected, f'Reset {code} expected {expected}')
+                        for query in (temp, attached, 'PRAGMA query_only', 'SELECT total_changes()'):
+                            sql(db, query, 0)
+                        sql(db, 'PRAGMA foreign_keys', 1)
+                        sql(db, 'PRAGMA synchronous', 2)
+                        sql(db, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+                        sql(db, 'SELECT n FROM saved', 42)
+                        sql(db, "SELECT {fn YEAR('2026-01-02')}", 2026)
+                    log('PASS pool reset file', journal, 'StepAPI', step, 'defaults', len(defaults))
+
+            with session(path, 'ReadOnly=1;') as db:
+                ok(attr, db, reset, P(1), 0)
+                require(value(db, 101) == 1, 'ReadOnly lost')
+                sql(db, 'SELECT n FROM saved', 42)
+                st = P()
+                ok(alloc_st, db, C.byref(st))
+                try:
+                    require(execute(st, wide('UPDATE saved SET n=5'), -3) == -1, 'ReadOnly write')
+                finally:
+                    ok(free_st, st, 1)
+            with session(path) as db:
+                ok(attr, db, 102, None, 0)
+                sql(db, 'UPDATE saved SET n=8')
+                refuse(db, '25000')
+                sql(db, 'SELECT n FROM saved', 8)
+                ok(transact, None, db, 1)
+                ok(attr, db, reset, P(1), 0)
+                sql(db, 'SELECT n FROM saved', 42)
+            # A failed replacement must leave the old session usable. Never
+            # change the persistent WAL policy just to return a handle.
+            with session(path, 'JournalMode=DELETE;') as db:
+                sql(db, 'CREATE TEMP TABLE scratch(v)')
+                sql(db, 'PRAGMA journal_mode=WAL')
+                sql(db, "SELECT upper(journal_mode)='WAL' FROM pragma_journal_mode", 1)
+                ok(attr, db, 0, P(17), 0)
+                refuse(db, 'HY000')
+                require(value(db, 0) == 17, 'Failed reset changed timeout')
+                sql(db, temp, 1)
+                sql(db, "SELECT upper(journal_mode)='WAL' FROM pragma_journal_mode", 1)
+                sql(db, 'PRAGMA journal_mode=DELETE')
+                ok(attr, db, reset, P(1), 0)
+                sql(db, temp, 0)
+                require(value(db, 0) == 0, 'Reset retry did not clear timeout')
+                log('PASS pool reset failed replacement and retry')
+            if sys.platform != 'win32':
+                # The Windows VFS normally prevents renaming an open file.
+                with session(path) as db:
+                    moved = path.with_suffix('.moved')
+                    path.rename(moved)
+                    try:
+                        refuse(db, '08001')
+                        require(not path.exists(), 'Reset created a database')
+                        sql(db, 'SELECT n FROM saved', 42)
+                    finally:
+                        moved.rename(path)
+                    log('PASS pool reset missing file')
+            with session(':memory:') as db:
+                sql(db, 'CREATE TABLE keep(n)')
+                sql(db, 'INSERT INTO keep VALUES(31)')
+                refuse(db, 'HYC00')
+                sql(db, 'SELECT n FROM keep', 31)
+            for name, options in ((path.as_uri() + '?mode=ro', ''), (path, 'AttachAs=copydb;')):
+                with session(name, options) as db:
+                    refuse(db, 'HYC00')
+                    sql(db, 'SELECT n FROM saved', 42)
+            log('PASS pool reset guardrails transactions handles ReadOnly memory URI AttachAs')
+
     def check_ipd(db, st):
         get = fn('SQLGetStmtAttrW', P, I, P, I, P)
         change = fn('SQLSetStmtAttrW', P, I, P, I)
@@ -9314,6 +9465,8 @@ def exercise(lib, driver, version, log, masks_only=False):
             return
 
         if version == 3:
+            if not driver:
+                reset_connection()
             floating_decimals(driver + "Database=:memory:;OEMCP=0;", False)
             floating_decimals(driver + "Database=:memory:;OEMCP=0;StepAPI=1;ExactBinaryDecimal=1;", True)
             if not driver:
