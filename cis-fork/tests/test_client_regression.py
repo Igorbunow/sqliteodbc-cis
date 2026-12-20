@@ -114,6 +114,8 @@ def main():
 
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument('--package', required=True)
+        parser.add_argument('--suite', choices=[s[0] for s in SUITES],
+                            help='Rerun a single suite with its original checks and group count')
         try:
             args = parser.parse_args()
             dll, digest = installed_driver(args.package)
@@ -133,6 +135,8 @@ def main():
         failed, groups, deviations = [], 0, 0
         for suite in SUITES:
             label, _, expected, _, _ = suite
+            if args.suite and label != args.suite:
+                continue
             report('Running', label)
             try:
                 count = run_suite(suite, folder, dll, digest)
@@ -149,8 +153,12 @@ def main():
         if failed:
             report('FAIL CLIENT REGRESSION', *failed)
             return 1
-        report('FUNCTIONAL PASS', groups, 'groups', len(SUITES), 'suites')
-        report('ANSI FIELD-LENGTH XFAIL', deviations)
+        if args.suite:
+            report('SUITE PASS', args.suite, groups, 'groups')
+        else:
+            report('FUNCTIONAL PASS', groups, 'groups', len(SUITES), 'suites')
+        if not args.suite or args.suite == 'diagnostics':
+            report('ANSI FIELD-LENGTH XFAIL', deviations)
         return 0
 
 

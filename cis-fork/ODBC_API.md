@@ -190,16 +190,29 @@ from the script directory. No existing DSN or Capture project is needed.
 
 Stage the output of [the synthetic fixture generator](tests/make_orcad_cis_types_fixture.py)
 as `acceptance/<test directory>/types.db`. The runner checks the reference
-hash, copies the data and registers temporary User DSNs. The original
-individual tests retain their assertions. Each suite must exit successfully
+hash, copies the data and registers temporary User DSNs. Each suite must exit successfully
 and report its expected group count. The runner keeps separate logs,
 continues after individual failures and reports any failure at the end.
 
-The Windows run is pending. A functional pass covers 267 groups across
-11 runs. The [known ANSI field-length deviations](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha10-final-acceptance)
-remain visible as a separate XFAIL count. A nonzero count precludes a
-clean conformance result. This tests the driver and manager with synthetic
-CIS data. It does not launch Capture.
+Windows x64 build 22622 passed 265 of 267 groups with scripts at
+`b04c499` and package `cis-734905e` (run `20261220T175914.477167Z`).
+All 11 suites reported the expected DLL hash. Diagnostics recorded six
+[known ANSI field-length deviations](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha10-final-acceptance)
+separately as XFAIL. A nonzero count precludes a clean conformance result.
+This test uses synthetic data and does not launch Capture.
+
+Both failures were in `cis-catalog`. The old test expected scale 10 and
+radix 0 for VARCHAR. ODBC 2 and 3 returned NULL for both fields, as
+specified for inapplicable [SQLColumns fields 9 and 10](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolumns-function?view=sql-server-ver17)
+and implemented in [alpha.103](COMPATIBILITY.md#alpha103-column-catalog).
+The revised check compares all six metadata fields for each of the 11
+EdgeTypes columns. It passed replay of both Windows results and direct
+Linux ODBC 2 and 3 checks. The Windows rerun is pending.
+
+To repeat only the affected suite, run
+`py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite cis-catalog`.
+Expect `SUITE PASS cis-catalog 12 groups`. A single suite never reports a
+full regression pass. Its logs go into a new run directory.
 
 ## Remaining work
 

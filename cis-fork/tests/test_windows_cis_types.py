@@ -60,11 +60,20 @@ def metadata(o, h, db, table):
 
 def numeric_catalog_details(o, h):
     # Read actual catalog rows, not SQLDescribeCol for the catalog result set.
+    # SQLColumns fields 9 and 10 are NULL for VARCHAR in ODBC 2 and 3.
+    required_text = (12, 64, 64, None, None, 0)
     expected = {
+        'PartNumber': required_text,
+        'PartType': required_text,
+        'SchematicPart': required_text,
+        'PCBFootprint': required_text,
+        'Value': required_text,
+        'Description': (12, 255, 255, None, None, 0),
         'Integer32': (4, 10, 4, 0, 10, 1),
         'Integer64': (-5, 19, 8, 0, 10, 1),
         'RealValue': (8, 53, 8, None, 2, 1),
         'DecimalValue': (8, 53, 8, None, 2, 1),
+        'Текст64': (12, 64, 64, None, None, 1),
     }
     with o.handle(3, h) as st:
         o.ok(o.columns['W'](st, None, 0, None, 0, textbuf('EdgeTypes', 'W'), -3, None, 0), 3, st, 'SQLColumnsW details')
@@ -89,12 +98,12 @@ def numeric_catalog_details(o, h):
             vals = tuple(None if indicator.value == -1 else b.value for b, indicator in fields)
             got[key] = vals
             print(f'DETAIL {key}: type,size,length,scale,radix,nullable={vals!r}')
+        require(got.keys() == expected.keys(),
+                f'EdgeTypes missing={expected.keys() - got.keys()} extra={got.keys() - expected.keys()}')
+        labels = ('DATA_TYPE', 'COLUMN_SIZE', 'BUFFER_LENGTH', 'DECIMAL_DIGITS', 'NUM_PREC_RADIX', 'NULLABLE')
         for key, vals in expected.items():
-            require(got.get(key) == vals, f'{key}: {got.get(key)!r} != {vals!r}')
-        # Existing character metadata is deliberately unchanged in this step.
-        require(got.get('PartNumber') == (12, 64, 64, 10, 0, 0), 'unexpected text catalog change')
-        require(got.get('Текст64') == (12, 64, 64, 10, 0, 1), 'unexpected Cyrillic catalog change')
-        require(len(got) == 11, 'unexpected catalog row count')
+            for label, actual, want in zip(labels, got[key], vals):
+                require(actual == want, f'EdgeTypes.{key} {label}: got {actual!r}, expected {want!r}')
 
 
 def result_metadata(o, h, version):
