@@ -124,7 +124,11 @@ typedef struct dbc {
     int version;		/**< SQLITE version number */
     char *dbname;		/**< SQLITE database name */
     char *dsn;			/**< ODBC data source name */
-    int timeout;		/**< Lock timeout value */
+    int timeout;		/**< SQLite busy timeout in milliseconds */
+    SQLUINTEGER login_timeout;      /**< Seconds for connection setup, zero disables */
+    SQLUINTEGER connection_timeout; /**< Seconds for transaction completion */
+    sqlite3_int64 wait_deadline;    /**< One monotonic deadline across busy retries */
+    int wait_timed_out;             /**< Busy callback acknowledged expiry */
     int poolable;              /**< Plain file with reproducible open options */
     int pool_reset_failed;     /**< Old session unavailable after a failed handoff */
     const char *pool_sync;     /**< Canonical synchronous setting (static) */
@@ -146,7 +150,7 @@ typedef struct dbc {
     int ov3val;			/**< Version when there is no environment */
     int autocommit;		/**< Auto commit state */
     int intrans;		/**< True when transaction started */
-    int commit_cancelled;       /**< Explicit commit cancelled, no subsequent SQL */
+    int commit_interrupted;     /**< Explicit commit interrupted, no subsequent SQL */
     struct stmt *stmt;		/**< STMT list of this DBC */
     int naterr;			/**< Native error code */
     char sqlstate[6];		/**< SQL state for SQLError() */

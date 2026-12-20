@@ -9060,11 +9060,13 @@ def exercise(lib, driver, version, log, masks_only=False):
             check_dead(db, 1)
 
         @contextmanager
-        def session(name, options=''):
+        def session(name, options='', login_timeout=0):
             db = P()
             ok(alloc_db, env, C.byref(db))
             try:
                 refuse(db, '08003')
+                if login_timeout:
+                    ok(attr, db, 103, P(login_timeout), 0)
                 ok(connect, db, None, wide(f'Database={name};{options}'), -3, None, 0, None, 0)
                 check_dead(db, 0)
                 try:
@@ -9085,7 +9087,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                 options = f'StepAPI={step};FKSupport=1;SyncPragma=FULL;JournalMode={journal};'
                 timeout = 23 if step else 0
                 options += f'QueryTimeout={timeout};'
-                with session(path, options) as db:
+                with session(path, options, login_timeout=27) as db:
+                    require(value(db, 103) == 27, 'Login timeout at open')
                     require(get(db, reset, C.byref(I()), 4, None) == -1, 'Readable reset')
                     diagnostic(2, db, 'HY092')
                     require(oldset(db, reset, 1) == -1, 'Legacy reset accepted')
@@ -9120,7 +9123,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                     sql(db, 'PRAGMA foreign_keys', 0)
                     sql(db, 'PRAGMA synchronous', 0)
                     changes = {0: 17, 1: 3, 2: 1, 3: 100, 4: 1, 5: 48, 6: 3 if step else 0,
-                               7: 1, 9: 2, 11: 0, 12: 2, 18: 32, 10014: 1, 111: 123, 102: 0}
+                               7: 1, 9: 2, 11: 0, 12: 2, 18: 32, 10014: 1, 111: 123,
+                               113: 11, 102: 0}
                     defaults = {code: value(db, code) for code in changes}
                     require(defaults[0] == timeout, 'Initial QueryTimeout')
                     for code, changed in changes.items():
@@ -9129,6 +9133,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                     for repeat in range(2):
                         ok(attr, db, reset, P(1), 0)
                         check_dead(db, 0)
+                        require(value(db, 103) == 0, 'Login timeout survived reset')
                         for code, expected in defaults.items():
                             require(value(db, code) == expected, f'Reset {code} expected {expected}')
                         st, seconds = P(), C.c_size_t()
@@ -9148,6 +9153,7 @@ def exercise(lib, driver, version, log, masks_only=False):
                         sql(db, "SELECT {fn YEAR('2026-01-02')}", 2026)
                     log('PASS pool reset file', journal, 'StepAPI', step, 'defaults', len(defaults))
                     log('PASS pool QueryTimeout', timeout, 'override 17 two resets and new statements')
+                    log('PASS pool login and connection timeouts cleared')
 
             with session(path, 'ReadOnly=1;') as db:
                 ok(attr, db, reset, P(1), 0)
@@ -9360,12 +9366,20 @@ def exercise(lib, driver, version, log, masks_only=False):
         cases = [(108, 8, 8, timing if phase == 'active' else None)]
         if phase != 'active':
             cases += [(108, 8, v, invalid) for v in (0, 1, 2, 4, 12)]
-            for code, actual, other in ((103, 0, 30), (110, 2, 1), (112, 16384, 1024)):
+            for code, actual, other in ((110, 2, 1), (112, 16384, 1024)):
                 cases.append((code, actual, actual, timing if phase == 'connected' else None))
                 cases.append((code, actual, other, timing if phase == 'connected' else '01S02'))
-            cases += [(113, 0, 0, None), (113, 0, 30, '01S02')]
             if phase == 'allocated':
                 cases.append((110, 2, 9, invalid))
+                cases += [(103, 0, 0, None), (103, 30, 30, None)]
+            else:
+                cases += [(103, 30, v, timing) for v in (0, 30, 77)]
+        for code in ([103, 113] if phase == 'allocated' else [113]):
+            cases.append((code, 0xffffffff, 0xffffffff, None))
+            if C.sizeof(P) > 4:
+                cases.append((code, 0xffffffff, 0x100000001, '01S02'))
+            cases.append((code, 30, 30, None))
+        cases.append((113, 0, 0, None))
         for code, actual, value, state in cases:
             for legacy in (False, True):
                 rc = oldset(db, code, value) if legacy else attr(db, code, P(value), 0)

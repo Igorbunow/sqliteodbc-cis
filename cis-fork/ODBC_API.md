@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.345 Windows baseline
+# ODBC compatibility matrix — alpha.346 Windows baseline
 
-The Windows x64 build at fd9e95d uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at 145f859 uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -11,17 +11,17 @@ for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.345 | Scope and limits |
+| Area | Verified on alpha.346 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
 | Row operations | Position, refresh, update, delete and four bulk operations on each scrollable cursor | Independent reads check database changes. Writes require an eligible target and usable keys. |
-| Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route | One active async statement per connection. No async connection operations or event notification. |
+| Async statements | Polling for prepare, fetch, scroll and more results, deferred cancellation, 11 catalog comparisons and lock timeout on each route. Direct callback and Windows event completion via SQLCompleteAsync in ODBC 3.8. | One active async statement per connection. No async connection operations. |
 | Parameter metadata | [SQLDescribeParam coverage](#sqldescribeparam-coverage), automatic and legacy modes, 296 base and 353 extended cases | SQLite does not declare a type for every marker. Ambiguous cases retain fallback metadata. |
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
 | Canceled commit | HY008 followed by HY117 through Windows in both 3.x modes. Disconnect rolled back and the same DBC reconnected. | Direct callers can also resume work. The usual 25000 protection then applies. |
-| Pool isolation | 12 controls, 8 successful file resets, 16 physical reopens for memory and AttachAs | With CPTimeout=60 on a temporary registration. Stock registration opened fresh connections. |
+| Pool isolation | Direct reset and refusal checks. The previous alpha.345 manager test passed 12 controls, 8 file resets and 16 physical reopens for memory and AttachAs. | CPTimeout=60 was tested on a temporary registration in alpha.345 only. |
 
 ## Interface inventory
 
@@ -37,6 +37,7 @@ columns describe the tested installations only.
 | SQLGetInfo successes | 178 of 179 | 178 of 179 | 179 of 179 |
 | SQL_XOPEN_CLI_YEAR | HYC00 | HYC00 | 1994 |
 | SQL_ASYNC_DBC_FUNCTIONS | 0 (no async connections) | 0 | Success |
+| SQL_ASYNC_NOTIFICATION | 1 on Windows, 0 on Linux | 1 | 0 |
 
 The [CLI year](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
 describes the manager. The inventory compares status codes for information
@@ -46,7 +47,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [statement notifications](#statement-notifications--alpha346) through the Windows Driver Manager.
+1. Verify [login and connection deadlines](#connection-deadlines--alpha347) through the Windows Driver Manager.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Keep asynchronous connection functions unadvertised until implemented and tested.
 
@@ -227,9 +228,8 @@ Windows alpha.223 passed the direct cursor simulation checks and both
 manager transaction tests. The new direct tests cover both connection
 APIs before login, after login, inside a transaction and after commit.
 
-* Login and connection timeouts read zero. No deadline interrupts a local
-  file open or network filesystem call. Nonzero requests receive 01S02.
-  The SQLite busy timeout and statement timeout are separate.
+* Until [alpha.347](#connection-deadlines--alpha347), login and connection
+  timeouts read zero and nonzero requests received 01S02.
 * Set login timeout, packet size and cursor library before connecting.
   Later attempts fail with HY011. Packet size remains a compatibility
   value of 16384 and the driver uses its own cursors.
@@ -2578,4 +2578,40 @@ The [ODBC 3.8 probe](tests/test_odbc38_compat.py) checks immediate
 collection inside a driver callback, then tests a real auto-reset event
 through the Windows manager. It covers prepared execution, quick queries,
 fetch through SQL_NO_DATA, a catalog call, error, cancellation, reuse and
-return to synchronous and polling modes. Windows acceptance is pending.
+return to synchronous and polling modes. Windows x64 passed both routes
+on 2026-12-20 at 145f859. Driver Manager 03.81.22621.0000 delivered
+the 16 queries, SQL_NO_DATA, catalog results, HY000 and HY008 as expected.
+The ODBC 3.0 polling and HY117 disconnect recovery tests also passed.
+
+## Connection deadlines — alpha.347
+
+The [ODBC timeout attributes](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetconnectattr-function)
+are independent unsigned 32-bit seconds. Zero disables the corresponding
+deadline. The modern and legacy accessors share values. Oversized inputs
+are capped at 4294967295 with 01S02. A successful pool reset clears both
+application settings. QueryTimeout remains a separate statement setting.
+
+| Attribute | Scope | On expiry |
+|---|---|---|
+| SQL_ATTR_LOGIN_TIMEOUT | Set before opening. One deadline across SQLite setup lock waits, including successive pragmas. | [HYT00](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldriverconnect-function). The failed session is closed and the DBC can retry. |
+| SQL_ATTR_CONNECTION_TIMEOUT | Set before or after opening. Transaction completion via SQLEndTran, SQLTransact or enabling autocommit. | [HYT01](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlendtran-function). A busy COMMIT leaves the transaction pending. |
+
+ODBC 2 reports S1T00 for either timeout. An explicit cancel acknowledged
+first retains HY008 in ODBC 3. The busy callback checks the deadline
+before and after sleeping. The SQLite Timeout in milliseconds still
+limits each lock wait and can expire first. A completed commit remains
+successful. After an interrupted explicit commit the same recovery rules
+apply as for [cancellation](#disconnect-after-a-canceled-commit--alpha344),
+including rollback on disconnect if a manager suspends the connection.
+A failed switch to autocommit leaves manual transaction control intact.
+
+These deadlines act only while SQLite calls the driver's busy handler.
+They cannot interrupt a blocking filesystem call, a dialog or an extension.
+SQLite may return BUSY immediately and an application that sets
+[PRAGMA busy_timeout](https://www.sqlite.org/c3ref/busy_handler.html)
+replaces that handler. No extra GUI or DSN override is required.
+
+Local ASan/UBSan runs passed direct and unixODBC 3.0 and 3.8 application
+tests for login, explicit and implicit commits, retry and data visibility.
+Direct tests also cover cancellation, the shorter SQLite busy limit and
+reset of both attributes. Windows acceptance is pending.

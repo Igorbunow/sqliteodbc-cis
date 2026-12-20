@@ -2511,7 +2511,7 @@ operation_begin(STMT *s)
     DBC *d = (DBC *) s->dbc;
 
     if (d && d->sqlite) {
-        d->commit_cancelled = 0;
+        d->commit_interrupted = 0;
         s->cancel_seen = 0;
         s->timed_out = 0;
         s->deadline = s->query_timeout ? elapsed_clock_ms() +
@@ -2564,7 +2564,7 @@ sync_transaction_state(DBC *d)
 {
     if (d->intrans && d->sqlite && sqlite3_get_autocommit(d->sqlite) == 1) {
         d->intrans = 0;
-        d->commit_cancelled = 0;
+        d->commit_interrupted = 0;
     }
 }
 
@@ -2594,21 +2594,51 @@ operation_end(STMT *s, SQLRETURN result)
     return result;
 }
 
-/* Only the SQLite caller acknowledges a connection cancellation. A late
+/* Unlike the per-lock SQLite timer, a connection deadline spans all busy
+ * callbacks in one operation, even when SQLite restarts the retry count. */
+static void
+begin_connection_wait(DBC *d, SQLUINTEGER seconds)
+{
+    d->wait_timed_out = 0;
+    d->wait_deadline = seconds ? elapsed_clock_ms() + (sqlite3_int64)seconds * 1000 : 0;
+    op_swap(d, OP_RUNNING);
+}
+
+static int
+end_connection_wait(DBC *d)
+{
+    d->wait_deadline = 0;
+    return op_swap(d, OP_IDLE) == OP_ABORTED;
+}
+
+/* Only the SQLite caller acknowledges cancellation or expiry. A late
  * request must never change a completed COMMIT into an error. */
 static int
-busy_cancelled(DBC *d)
+busy_stopped(DBC *d)
 {
+    long state;
+
     if (d->active_stmt) return operation_progress(d->active_stmt);
-    if (op_load(d) == OP_CANCEL) op_swap(d, OP_ABORTED);
-    return op_load(d) == OP_ABORTED;
+    state = op_load(d);
+    if (state == OP_CANCEL || (state == OP_RUNNING && d->wait_deadline &&
+                               elapsed_clock_ms() >= d->wait_deadline)) {
+        /* An explicit cancel arriving before acknowledgement wins. */
+        d->wait_timed_out = op_swap(d, OP_ABORTED) == OP_RUNNING;
+        return 1;
+    }
+    return state == OP_ABORTED;
 }
 
 static SQLRETURN
-connection_cancelled(DBC *d)
+connection_interrupted(DBC *d, int login)
 {
-    setstatd(d, SQLITE_INTERRUPT, "connection operation canceled",
-             *d->ov3 ? "HY008" : "S1008");
+    if (d->wait_timed_out) {
+        setstatd(d, SQLITE_INTERRUPT, login ? "login timeout expired" : "connection timeout expired",
+                 *d->ov3 ? (login ? "HYT00" : "HYT01") : "S1T00");
+    } else {
+        setstatd(d, SQLITE_INTERRUPT, "connection operation canceled",
+                 *d->ov3 ? "HY008" : "S1008");
+    }
     return SQL_ERROR;
 }
 
@@ -2632,7 +2662,7 @@ busy_handler(void *udata, int count)
 #endif
 #endif
 
-    if (busy_cancelled(d)) {
+    if (busy_stopped(d)) {
 	return ret;
     }
     if (d->timeout <= 0) {
@@ -2667,7 +2697,7 @@ busy_handler(void *udata, int count)
 #endif
     /* A lock released during the sleep must not let a cancelled write
      * through on the next SQLite retry. */
-    ret = !busy_cancelled(d);
+    ret = !busy_stopped(d);
 done:
     return ret;
 }
@@ -6489,9 +6519,9 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
         setstatd(d, -1, "out of memory", "HY001");
         return SQL_ERROR;
     }
-    op_swap(d, OP_RUNNING);
+    begin_connection_wait(d, d->login_timeout);
     result = configure_session(d, spflag, jmode, 0);
-    if (op_swap(d, OP_IDLE) == OP_ABORTED) result = connection_cancelled(d);
+    if (end_connection_wait(d)) result = connection_interrupted(d, 1);
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
@@ -16263,7 +16293,7 @@ starttran(STMT *s)
     DBC *d = (DBC *) s->dbc;
 
     /* Positioned writes can enter here without operation_begin(). */
-    d->commit_cancelled = 0;
+    d->commit_interrupted = 0;
     sync_transaction_state(d);
     if (!d->autocommit && !d->intrans && !d->trans_disable) {
 	rc = sqlite3_exec(d->sqlite, "BEGIN TRANSACTION", NULL, NULL, &errp);
@@ -16312,16 +16342,16 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     case SQL_ROLLBACK:
 	sql = "ROLLBACK TRANSACTION";
     doit:
-        d->commit_cancelled = 0;
-        op_swap(d, OP_RUNNING);
+        d->commit_interrupted = 0;
+        begin_connection_wait(d, d->connection_timeout);
 	ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
-        if (op_swap(d, OP_IDLE) == OP_ABORTED && ret == SQLITE_BUSY) {
+        if (end_connection_wait(d) && ret == SQLITE_BUSY) {
             sqlite3_free(errp);
             sync_transaction_state(d);
             /* A manager can suspend the DBC after SQLEndTran (HY117).
              * Keep the transaction available until the application acts. */
-            d->commit_cancelled = !force && comptype == SQL_COMMIT && d->intrans;
-            return connection_cancelled(d);
+            d->commit_interrupted = !force && comptype == SQL_COMMIT && d->intrans;
+            return connection_interrupted(d, 0);
         }
 	dbtracerc(d, ret, errp);
 	if (ret != SQLITE_OK) {
@@ -20849,10 +20879,12 @@ connection_defaults(DBC *d)
     d->pool_reset_failed = 0;
     d->autocommit = 1;
     d->intrans = 0;
-    d->commit_cancelled = 0;
+    d->commit_interrupted = 0;
     d->quiet_window = NULL;
     d->async_enable = 0;
     d->query_timeout = d->pool_query_timeout;
+    d->login_timeout = d->connection_timeout = 0;
+    d->wait_deadline = d->wait_timed_out = 0;
     d->bookmarks = d->cursor_readonly = 0;
     d->metadata_id = d->insensitive = 0;
     d->curtype = d->step_enable ? SQL_CURSOR_FORWARD_ONLY : SQL_CURSOR_STATIC;
@@ -21139,10 +21171,10 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	break;
     case SQL_ATTR_LOGIN_TIMEOUT:
     case SQL_ATTR_CONNECTION_TIMEOUT:
-        /* No login or network timer. SQLite lock waits use the DSN Timeout. */
-	*((SQLINTEGER *) val) = 0;
-	*buflen = sizeof (SQLINTEGER);
-	break;
+        *((SQLUINTEGER *)val) = attr == SQL_ATTR_LOGIN_TIMEOUT ?
+            d->login_timeout : d->connection_timeout;
+        *buflen = sizeof(SQLUINTEGER);
+        break;
     case SQL_ATTR_ODBC_CURSORS:
 	*((SQLINTEGER *) val) = SQL_CUR_USE_DRIVER;
 	*buflen = sizeof (SQLINTEGER);
@@ -21443,11 +21475,22 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         }
         setstatd(d, -1, "invalid async mode", *d->ov3 ? "HY024" : "S1009");
         return SQL_ERROR;
-    case SQL_ATTR_QUERY_TIMEOUT:
-        d->query_timeout = (SQLUINTEGER)(SQLULEN) val;
-        if (d->query_timeout == (SQLULEN) val) return SQL_SUCCESS;
-        d->query_timeout = (SQLUINTEGER) -1;
+    case SQL_ATTR_LOGIN_TIMEOUT:
+    case SQL_ATTR_CONNECTION_TIMEOUT:
+    case SQL_ATTR_QUERY_TIMEOUT: {
+        SQLUINTEGER *seconds;
+
+        if (attr == SQL_ATTR_LOGIN_TIMEOUT && d->sqlite) {
+            setstatd(d, -1, "set before connecting", *d->ov3 ? "HY011" : "S1011");
+            return SQL_ERROR;
+        }
+        seconds = attr == SQL_ATTR_LOGIN_TIMEOUT ? &d->login_timeout :
+            attr == SQL_ATTR_CONNECTION_TIMEOUT ? &d->connection_timeout : &d->query_timeout;
+        *seconds = (SQLUINTEGER)(SQLULEN)val;
+        if (*seconds == (SQLULEN)val) return SQL_SUCCESS;
+        *seconds = (SQLUINTEGER)-1;
         goto adjusted_default;
+    }
     case SQL_ATTR_CURSOR_SCROLLABLE:
         if ((SQLULEN) val != SQL_NONSCROLLABLE && (SQLULEN) val != SQL_SCROLLABLE)
             goto invalid_default;
@@ -21556,7 +21599,6 @@ invalid_default:
         setstatd(d, -1, "only serializable isolation is supported",
                  *d->ov3 ? "HY024" : "S1009");
         return SQL_ERROR;
-    case SQL_ATTR_LOGIN_TIMEOUT:
     case SQL_ATTR_ODBC_CURSORS:
     case SQL_ATTR_PACKET_SIZE:
         if (d->sqlite) {
@@ -21575,9 +21617,6 @@ invalid_default:
             if ((SQLULEN) val == actual) return SQL_SUCCESS;
         }
         goto adjusted_default;
-    case SQL_ATTR_CONNECTION_TIMEOUT:
-        if (val) goto adjusted_default;
-        return SQL_SUCCESS;
     case SQL_ATTR_QUIET_MODE:
         d->quiet_window = val;
         return SQL_SUCCESS;
@@ -22330,14 +22369,14 @@ drvdisconnect(SQLHDBC dbc)
     memset(d->browse,0,sizeof(d->browse));
     op_swap(d, OP_IDLE);
     sync_transaction_state(d);
-    if (d->intrans && !d->commit_cancelled) {
+    if (d->intrans && !d->commit_interrupted) {
 	setstatd(d, -1, "incomplete transaction", "25000");
 	return SQL_ERROR;
     }
     if (d->cur_s3stmt) {
 	s3stmt_end(d->cur_s3stmt);
     }
-    if (d->commit_cancelled) {
+    if (d->commit_interrupted) {
         STMT *s;
 
         /* SQLDisconnect may be the only recovery a suspended DBC permits.
@@ -22357,7 +22396,7 @@ drvdisconnect(SQLHDBC dbc)
 	    return SQL_ERROR;
 	}
 	d->sqlite = NULL;
-        d->intrans = d->commit_cancelled = 0;
+        d->intrans = d->commit_interrupted = 0;
     }
     desc_clear(d);
     SetTraceFile(d, NULL);

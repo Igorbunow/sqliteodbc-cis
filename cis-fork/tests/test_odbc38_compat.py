@@ -23,6 +23,7 @@ ENV, DBC, STMT = 1, 2, 3
 SUCCESS, INFO, STILL, ERROR = 0, 1, 2, -1
 ODBC_VERSION, ODBC3, ODBC380 = 200, 3, 380
 ASYNC_ENABLE, STMT_EVENT, NOTIFY_CALLBACK, NOTIFY_CONTEXT = 4, 29, 30, 31
+LOGIN_TIMEOUT, CONNECTION_TIMEOUT = 103, 113
 DRIVER_C_TYPE_BASE = 0x4000
 DRIVER = 'SQLite3 ODBC Driver (CIS fork)'
 DRIVER_VERSION = '03.80'
@@ -506,19 +507,40 @@ def probe(lib, prefix, version, workdir):
                     check(data(st, 1, 4, C.byref(out), 4, C.byref(n)), STMT, st, 'data')
                     require(out.value == expected, f'{text}: {out.value} != {expected}')
 
-        def cancel_commit(reader, writer, implicit, peer):
+        def set_seconds(db, key, seconds):
+            rc = change(db, key, P(seconds), 0)
+            diagnostic = state(DBC, db) if rc in (ERROR, INFO) else '-'
+            require(rc == SUCCESS, f'Set timeout {key}={seconds} rc {rc} {diagnostic}')
+
+        def timed_call(db, call, label, expected):
+            start = time.monotonic()
+            rc = call()
+            elapsed = time.monotonic() - start
+            status = state(DBC, db) if rc in (ERROR, INFO) else '-'
+            print(label, 'timeout rc', rc, status, 'seconds', round(elapsed, 3))
+            require(rc == ERROR and status == expected and 0.9 <= elapsed < 3.5,
+                    f'{label} expected {expected} at 1 s, SQLite busy timeout is 5 s')
+
+        def blocked_commit(reader, writer, implicit, peer, timeout):
             sql(reader, 'BEGIN')
             try:
                 sql(reader, 'SELECT n FROM sample', 0)
-                if implicit:
+                if timeout:
+                    if implicit:
+                        timed_call(writer, lambda: change(writer, 102, P(1), 0),
+                                   'Autocommit ON', 'HYT01')
+                    else:
+                        timed_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran', 'HYT01')
+                elif implicit:
                     blocked_call(writer, lambda: change(writer, 102, P(1), 0), 'Autocommit ON')
                 else:
                     blocked_call(writer, lambda: end(DBC, writer, 0), 'SQLEndTran', peer)
+                sql(reader, 'SELECT n FROM sample', 0)
             finally:
                 sql(reader, 'ROLLBACK')
             mode = C.c_size_t(99)
             check(read(writer, 102, C.byref(mode), C.sizeof(mode), None), DBC, writer, 'mode')
-            require(mode.value == 0, 'Canceled commit changed autocommit')
+            require(mode.value == 0, 'Interrupted commit changed autocommit')
 
         def suspended(db):
             # SQLAllocHandle reports the manager's diagnostic on the parent DBC.
@@ -533,6 +555,34 @@ def probe(lib, prefix, version, workdir):
                     f'Unexpected allocation failure {rc} {status}')
             return True
 
+        def short_busy_limit(reader, path):
+            # An earlier SQLite busy failure is not a connection deadline.
+            with handle(DBC, env) as db:
+                text = wide(f'Database={path};Timeout=80;JournalMode=DELETE;')
+                check(connect(db, None, text, -3, None, 0, None, 0), DBC, db, 'short busy limit')
+                try:
+                    check(change(db, 102, None, 0), DBC, db, 'short wait manual')
+                    for seconds in (1, 0, 0xffffffff):
+                        set_seconds(db, CONNECTION_TIMEOUT, seconds)
+                        sql(db, 'UPDATE sample SET n=9')
+                        sql(reader, 'BEGIN')
+                        try:
+                            sql(reader, 'SELECT n FROM sample', 0)
+                            start = time.monotonic()
+                            rc = end(DBC, db, 0)
+                            elapsed = time.monotonic() - start
+                            status = state(DBC, db) if rc == ERROR else '-'
+                            print('SQLite busy limit', seconds, rc, status, round(elapsed, 3))
+                            require(rc == ERROR and status == 'HY000' and 0.05 <= elapsed < 0.9,
+                                    'Expected the shorter SQLite lock timeout')
+                        finally:
+                            sql(reader, 'ROLLBACK')
+                        check(end(DBC, db, 1), DBC, db, 'rollback busy transaction')
+                        sql(reader, 'SELECT n FROM sample', 0)
+                    print('PASS SQLite busy limit with one, zero and maximum seconds')
+                finally:
+                    disconnect(db)
+
         with handle(DBC, env) as reader, handle(DBC, env) as writer:
             path = Path(tempfile.mkdtemp(dir=workdir)) / 'cancel.db'
             text = wide(prefix + f'Database={path};Timeout=5000;JournalMode=DELETE;')
@@ -543,27 +593,45 @@ def probe(lib, prefix, version, workdir):
                 sql(reader, 'CREATE TABLE sample(n INTEGER)')
                 sql(reader, 'INSERT INTO sample VALUES(0)')
                 if not prefix:
-                    sql(reader, 'BEGIN EXCLUSIVE')
-                    try:
+                    short_busy_limit(reader, path)
+                set_seconds(writer, LOGIN_TIMEOUT, 1)
+                set_seconds(writer, CONNECTION_TIMEOUT, 3)
+                sql(reader, 'BEGIN EXCLUSIVE')
+                try:
+                    timed_call(writer, lambda: open_db(writer), 'SQLDriverConnectW', 'HYT00')
+                    if not prefix:
                         blocked_call(writer, lambda: open_db(writer), 'SQLDriverConnectW')
-                    finally:
-                        sql(reader, 'ROLLBACK')
+                finally:
+                    sql(reader, 'ROLLBACK')
                 check(open_db(writer), DBC, writer, 'writer')
                 connected = True
                 try:
-                    require(by_handle(DBC, writer) == SUCCESS, 'Idle DBC')
+                    if not prefix:
+                        for key, expected in ((LOGIN_TIMEOUT, 1), (CONNECTION_TIMEOUT, 3)):
+                            seconds, size = C.c_uint32(), I()
+                            check(read(writer, key, C.byref(seconds), 4, C.byref(size)),
+                                  DBC, writer, 'timeout readback')
+                            require((seconds.value, size.value) == (expected, 4),
+                                    f'Timeout {key} changed on retry')
+                    if supported_id:
+                        require(by_handle(DBC, writer) == SUCCESS, 'Idle DBC')
+                    print('PASS login timeout and retry')
                     check(change(writer, 102, None, 0), DBC, writer, 'manual transaction')
-                    actions = ('rollback', 'retry') if prefix else ('disconnect', 'rollback', 'retry')
-                    for action in actions:
+                    actions = ['rollback', 'retry'] if prefix else ['disconnect', 'rollback', 'retry']
+                    cases = [(True, action) for action in actions]
+                    if supported_id:
+                        cases += [(False, action) for action in actions]
+                    for timeout, action in cases:
+                        set_seconds(writer, CONNECTION_TIMEOUT, 1 if timeout else 3)
                         implicit = action == 'retry'
                         sql(writer, 'UPDATE sample SET n=1')
                         with nullcontext() if prefix or implicit else handle(STMT, writer) as peer:
                             if action == 'disconnect':
                                 prepare = fn('SQLPrepareW', P, P, I)
                                 check(prepare(peer, wide('SELECT n FROM sample'), -3), STMT, peer, 'cache')
-                            cancel_commit(reader, writer, implicit, peer)
+                            blocked_commit(reader, writer, implicit, peer, timeout)
                             if action == 'disconnect' or (prefix and not implicit and suspended(writer)):
-                                check(disconnect(writer), DBC, writer, 'disconnect after canceled commit')
+                                check(disconnect(writer), DBC, writer, 'disconnect after interrupted commit')
                                 connected = False
                         if not connected:
                             sql(reader, 'SELECT n FROM sample', 0)
@@ -572,7 +640,8 @@ def probe(lib, prefix, version, workdir):
                             check(change(writer, 102, None, 0), DBC, writer, 'manual after reconnect')
                             sql(writer, 'SELECT n FROM sample', 0)
                             check(end(DBC, writer, 1), DBC, writer, 'end read')
-                            print('PASS', 'HY117' if prefix else 'direct', 'disconnect rollback and reconnect')
+                            print('PASS', 'HY117' if prefix else 'direct', 'disconnect rollback and reconnect',
+                                  'timeout' if timeout else 'cancel')
                             continue
                         if not prefix and implicit:
                             require(disconnect(writer) == ERROR and state(DBC, writer) == '25000',
@@ -585,9 +654,14 @@ def probe(lib, prefix, version, workdir):
                             sql(writer, 'SELECT n FROM sample', 2)
                             print('PASS resumed transaction protected by 25000')
                         check(end(DBC, writer, 0 if implicit else 1), DBC, writer, 'application recovery')
-                        require(by_handle(DBC, writer) == SUCCESS, 'Late cancel')
+                        if supported_id:
+                            require(by_handle(DBC, writer) == SUCCESS, 'Late cancel')
                         sql(reader, 'SELECT n FROM sample', int(implicit))
-                    print('PASS blocked commits, recovery, retry, late cancel and reuse')
+                        if implicit:
+                            print('PASS', 'timeout' if timeout else 'cancel', 'commit recovery and retry')
+                            sql(reader, 'UPDATE sample SET n=0')
+                    set_seconds(writer, CONNECTION_TIMEOUT, 0)
+                    print('PASS blocked commits, recovery, retry and reuse')
                 finally:
                     if connected:
                         if sys.exc_info()[0] is None:
@@ -644,10 +718,9 @@ def probe(lib, prefix, version, workdir):
                     print('disconnect rc', rc)
                     if sys.exc_info()[0] is None:
                         raise AssertionError('disconnect')
-        if supported_id:
-            connection_waits(env)
-        else:
-            print('Manager did not advertise connection cancellation, statement path only')
+        if not supported_id:
+            print('Manager did not advertise connection cancellation, testing timeouts only')
+        connection_waits(env)
 
 
 def worker(mode, workdir, args):
