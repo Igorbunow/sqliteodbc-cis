@@ -13,6 +13,22 @@ for flag in --source-ref --source-digest --signer-workflow --deny-self-hosted-ru
     [[ $help_text == *"$flag"* ]] || fail "Update GitHub CLI for $flag"
 done
 gh auth status
+# A desktop session can retain the old keyring socket after migration to GCR.
+# ssh-add returns 1 for an empty agent and 2 for a connection failure.
+runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$UID}
+if [[ ${SSH_AUTH_SOCK:-} == "$runtime_dir/keyring/ssh" ]]; then
+    if ssh-add -l >/dev/null 2>&1; then
+        :
+    elif [[ $? == 2 ]]; then
+        gcr_socket=$runtime_dir/gcr/ssh
+        [[ -O $runtime_dir && -O $runtime_dir/gcr && -S $gcr_socket && -O $gcr_socket ]] ||
+            fail 'Keyring SSH agent unreachable and no user-owned GCR socket found'
+        SSH_AUTH_SOCK=$gcr_socket ssh-add -l >/dev/null ||
+            fail 'GCR SSH agent unavailable or empty'
+        export SSH_AUTH_SOCK=$gcr_socket
+        echo "Keyring SSH agent unreachable, using $SSH_AUTH_SOCK" >&2
+    fi
+fi
 git fetch origin --prune --tags
 if [[ $# == 1 ]]; then
     tag=$1
