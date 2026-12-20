@@ -9312,6 +9312,98 @@ def exercise(lib, driver, version, log, masks_only=False):
         ok(fetch, st)
         log('PASS operation diagnostics', version)
 
+    def check_index_text(db, sql):
+        statistics = fn('SQLStatisticsW', P, P, S, P, S, P, S, U, U)
+        primary = fn('SQLPrimaryKeysW', P, P, S, P, S, P, S)
+        bind = fn('SQLBindCol', P, U, S, P, L, P)
+
+        def rows(table, columns, unique=None, catalog=None, bound=False):
+            st = P()
+            ok(alloc_st, db, C.byref(st))
+            try:
+                cat = (None, 0) if catalog is None else (wide(catalog), -3)
+                args = (*cat, None, 0, wide(table), -3)
+                if unique is None:
+                    ok(primary, st, *args)
+                else:
+                    ok(statistics, st, *args, unique, 0)
+                fields = [(n, C.create_string_buffer(4096), L()) for n in columns]
+                if bound:
+                    for n, buf, size in fields:
+                        ok(bind, st, n, -8, buf, len(buf), C.byref(size))
+                result = []
+                while True:
+                    rc = fetch(st)
+                    if rc == 100:
+                        return result
+                    require(rc == 0, f'index metadata fetch {rc}')
+                    row = []
+                    for n, buf, size in fields:
+                        if not bound:
+                            ok(data, st, n, -8, buf, len(buf), C.byref(size))
+                        row.append(None if size.value == -1 else buf.raw[:size.value].decode('utf-16le'))
+                    result.append(tuple(row))
+            finally:
+                ok(free_st, st, 1)
+
+        columns = (4, 6, 8, 9, 10, 13)
+        sql(db, 'CREATE TABLE Revisions(rev INTEGER, part INTEGER, name TEXT, '
+                'PRIMARY KEY(part,rev)) WITHOUT ROWID')
+        expected = [('part', '1'), ('rev', '2')]
+        sql(db, 'CREATE TABLE Stock(label TEXT, qty INTEGER, "x,y" TEXT)')
+        expr = """coalesce(substr("x,y", 1, 2), 'a,''b) WHERE Ω')"""
+        condition = """qty > 0 AND label <> 'WHERE , )' AND length("x,y") > 2"""
+        long_expr = "lower(label || '" + 'Ж' * 270 + "')"
+        long_filter = "label <> '" + '字' * 270 + "'"
+        sql(db, f'CREATE UNIQUE INDEX "A (WHERE)" ON Stock({expr} DESC, qty ASC) '
+                f'/* WHERE () */ wHeRe {condition}')
+        sql(db, f'CREATE INDEX B ON Stock({long_expr} ASC) WHERE {long_filter}')
+        sql(db, 'CREATE INDEX C ON Stock(label, (qty + 1) /* ) , */ DESC, lower(label))')
+        sql(db, 'CREATE INDEX D ON Stock(qty) WHERE qty IS NOT NULL')
+        sql(db, """CREATE INDEX "E""(()" ON Stock( [x,y] DESC,
+                   (qty * 2) COLLATE BINARY -- , WHERE
+                   ASC, 'WHERE , )' || label DESC) WHERE(label <> 'x''y')""")
+        wanted = [('0', 'A (WHERE)', '1', expr, 'D', condition),
+                  ('0', 'A (WHERE)', '2', 'qty', 'A', condition),
+                  ('1', 'B', '1', long_expr, 'A', long_filter),
+                  ('1', 'C', '1', 'label', 'A', None),
+                  ('1', 'C', '2', '(qty + 1)', 'D', None),
+                  ('1', 'C', '3', 'lower(label)', 'A', None),
+                  ('1', 'D', '1', 'qty', 'A', 'qty IS NOT NULL'),
+                  ('1', 'E"(()', '1', 'x,y', 'D', "(label <> 'x''y')"),
+                  ('1', 'E"(()', '2', '(qty * 2) COLLATE BINARY', 'A', "(label <> 'x''y')"),
+                  ('1', 'E"(()', '3', "'WHERE , )' || label", 'D', "(label <> 'x''y')")]
+        for bound in (False, True):
+            require(rows('Revisions', (4, 5), bound=bound) == expected, 'primary key order')
+            require(rows('Revisions', (8, 9, 13), 0, bound=bound) ==
+                    [(pos, col, None) for col, pos in expected], 'index key order')
+            for unique in (0, 1):
+                actual = rows('Stock', columns, unique, bound=bound)
+                require(actual == (wanted if unique else wanted[:2]), f'index text {actual!r}')
+        sql(db, "ATTACH ':memory:' AS aux")
+        sql(db, 'CREATE TABLE aux.Stock(other TEXT)')
+        sql(db, 'CREATE INDEX aux.B ON Stock(length(other)) WHERE other IS NOT NULL')
+        sql(db, 'CREATE TEMP TABLE Stock(other TEXT)')
+        sql(db, 'CREATE INDEX temp.B ON Stock(upper(other)) WHERE other IS NULL')
+        shadow = [('B', 'upper(other)', 'other IS NULL')]
+        require(rows('Stock', (6, 9, 13), 1) == shadow, 'temp precedence')
+        require(rows('Stock', columns, 1, 'main') == wanted, 'qualified main indexes')
+        require(rows('Stock', (6, 9, 13), 1, 'aux') ==
+                [('B', 'length(other)', 'other IS NOT NULL')], 'qualified attached indexes')
+        sql(db, 'DROP TABLE temp.Stock')
+        require(rows('Stock', columns, 1) == wanted, 'main after temp drop')
+        sql(db, 'CREATE TEMP TABLE OtherTable(different INTEGER)')
+        sql(db, 'CREATE INDEX temp.B ON OtherTable(different DESC)')
+        require(rows('Stock', columns, 1) == wanted, 'same index name in unrelated temp table')
+        sql(db, 'CREATE TABLE Edge(qty INTEGER, asc INTEGER, desc INTEGER)')
+        sql(db, 'CREATE INDEX edgeOrder ON Edge(qty IS asc, qty IS NOT desc, '
+                'qty + asc DESC, qty + desc ASC)')
+        require(rows('Edge', (9, 10), 1) == [('qty IS asc', 'A'), ('qty IS NOT desc', 'A'),
+                                             ('qty + asc', 'D'), ('qty + desc', 'A')],
+                'column name versus sort direction')
+        sql(db, 'DETACH aux')
+        log('PASS SQLStatistics expressions, filters and composite keys', route, version)
+
     def check_strings(db, catalog):
         get = fn('SQLGetConnectAttrW', P, I, P, I, P)
         oldget = fn('SQLGetConnectOptionW', P, U, P)
@@ -9576,6 +9668,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                 free_db(db)
                 raise
             dbs.append(db)
+            if mode == "Main":
+                check_index_text(db, sql)
             if not driver and mode == "Standard":
                 invalid_c_types(db)
                 parameter_api(db)

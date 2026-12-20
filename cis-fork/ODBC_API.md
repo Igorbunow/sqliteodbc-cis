@@ -50,7 +50,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [runtime version reporting and System.Data.Odbc](#runtime-version-and-managed-clients--alpha350) on Windows x64.
+1. Verify [index metadata and generated updates](#index-metadata-and-generated-updates--alpha351) on Windows x64.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2751,5 +2751,50 @@ each process exits. No existing DSN or database is required.
 
 With the same 3.46.1 headers, the previous Linux driver reported
 3.46.1 for a 3.55.0 runtime. The new test passed locally on PowerShell
-7.4.19 and unixODBC with SQLite 3.46.1, 3.53.4 and 3.55.0. Windows
-PowerShell acceptance is pending.
+7.4.19 and unixODBC with SQLite 3.46.1, 3.53.4 and 3.55.0.
+
+Windows x64 accepted 767eb83 on 2026-12-20. All six version probes
+returned 03.55.0000 for SQLite 3.55.0. Windows PowerShell 5.1.22621.436
+and System.Data 4.0.0.0 passed both StepAPI settings, including both
+independent file checks. Each read-only write returned 25006 and
+SQLite error 8. The regression and ODBC 3.8 suites also passed on
+the same DLL with manager 03.81.22621.0000.
+
+## Index metadata and generated updates — alpha.351
+
+[SQLStatistics](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlstatistics-function?view=sql-server-ver17)
+returns an expression in COLUMN_NAME (9) and its sort direction in
+ASC_OR_DESC (10). A [partial index](https://www.sqlite.org/partialindex.html)
+has its predicate without WHERE in FILTER_CONDITION (13) on every key row.
+Ordinary indexes have NULL in column 13. Unavailable expression text or
+an unavailable predicate on a known partial index yields an empty string.
+This supersedes the alpha.171 NULL for expression keys.
+
+The driver reads stored CREATE INDEX text in the table's schema.
+SQLite supplies column names, key positions and directions. The driver
+parses the remaining text without executing it. Quoted delimiters,
+nested expressions and comments do not split terms. Explicit catalogs
+remain subject to CatalogMode. SQL_INDEX_UNIQUE includes filtered
+unique indexes, whose uniqueness only holds inside the predicate.
+They cannot identify arbitrary rows for updates.
+
+The [native regression](tests/test_legacy_handles.py) checks both
+components of a WITHOUT ROWID primary key via SQLPrimaryKeys and
+SQLStatistics, plus expression and filtered indexes, long Unicode text,
+bound columns, SQLGetData, and name collisions across schemas.
+The [managed probe](tests/Test-ManagedOdbc.ps1) reorders both key fields
+and aliases a value column. It checks generated insert, update and delete
+commands and expects a DBConcurrencyException after a second connection
+changes a previously NULL field. Python checks every final row.
+
+**Application guidance.** Include the complete key in an editable SELECT
+and compare original values when detecting conflicts. The .NET
+[key discovery code](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Data.Odbc/src/System/Data/Odbc/OdbcDataReader.cs)
+can infer a key from provider metadata or index statistics. Locally,
+System.Data.Odbc 8.0.0.1 generated an UPDATE for either one-column
+projection of a two-column key, even with repeated values. For the first
+field it reported IsKey=false and IsUnique=true. For the second both
+were true. The probe logs these observations separately for each
+provider and never executes an incomplete-key command. Applications
+should keep such projections read-only or supply their own commands
+with the full key. Windows acceptance of alpha.351 is pending.

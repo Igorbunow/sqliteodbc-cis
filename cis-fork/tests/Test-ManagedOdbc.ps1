@@ -12,6 +12,81 @@ function Assert-ManagedResult([bool]$Condition, [string]$Label) {
     if (!$Condition) { throw "Unexpected $Label" }
 }
 
+# Observe the provider's inference only. Never submit a command for a partial key.
+function Write-PartialKeyObservation($Connection, [string]$Field) {
+    $query = "SELECT $Field, label FROM revisions"
+    $adapter = [System.Data.Odbc.OdbcDataAdapter]::new($query, $Connection)
+    $builder = [System.Data.Odbc.OdbcCommandBuilder]::new($adapter)
+    try {
+        $reader = $adapter.SelectCommand.ExecuteReader([System.Data.CommandBehavior]::KeyInfo)
+        try {
+            $column = $reader.GetSchemaTable().Rows[0]
+            $count = 0
+            while ($reader.Read()) { ++$count }
+            Assert-ManagedResult ($count -eq 3) 'partial key row count'
+        } finally { $reader.Dispose() }
+        try {
+            $null = $builder.GetUpdateCommand()
+            $generated = $true
+        } catch [System.InvalidOperationException] {
+            $generated = $false
+        }
+        Write-Host "OBSERVE partial $Field IsKey=$($column.IsKey) IsUnique=$($column.IsUnique) generated=$generated executed=False"
+    } finally {
+        $builder.Dispose()
+        $adapter.Dispose()
+    }
+}
+
+function Test-GeneratedCommands($Connection) {
+    Write-PartialKeyObservation $Connection 'part_id'
+    Write-PartialKeyObservation $Connection 'rev'
+
+    $query = 'SELECT rev, label AS display_name, part_id, note FROM revisions ORDER BY part_id, rev'
+    $adapter = [System.Data.Odbc.OdbcDataAdapter]::new($query, $Connection)
+    $builder = [System.Data.Odbc.OdbcCommandBuilder]::new($adapter)
+    $table = [System.Data.DataTable]::new()
+    try {
+        $builder.QuotePrefix = '"'
+        $builder.QuoteSuffix = '"'
+        $adapter.MissingSchemaAction = [System.Data.MissingSchemaAction]::AddWithKey
+        Assert-ManagedResult ($adapter.Fill($table) -eq 3) 'composite key row count'
+        $keys = $table.PrimaryKey | ForEach-Object { $_.ColumnName }
+        Assert-ManagedResult (($keys | Sort-Object) -join ',' -eq 'part_id,rev') 'composite primary key'
+        $adapter.InsertCommand = $builder.GetInsertCommand()
+        $adapter.UpdateCommand = $builder.GetUpdateCommand()
+        $adapter.DeleteCommand = $builder.GetDeleteCommand()
+        Write-Host "Generated $($adapter.UpdateCommand.CommandText)"
+        $table.Rows[0]['display_name'] = 'Резистор Ω'
+        $table.Rows[2].Delete()
+        $null = $table.Rows.Add(2, 'Конденсатор 漢字', 43, 'added')
+        Assert-ManagedResult ($adapter.Update($table) -eq 3) 'generated changes'
+        Write-Host 'PASS generated insert, update and delete with a complete composite key'
+
+        $other = [System.Data.Odbc.OdbcConnection]::new($Connection.ConnectionString)
+        $change = $other.CreateCommand()
+        try {
+            $other.Open()
+            $change.CommandText = "UPDATE revisions SET note='external' WHERE part_id=42 AND rev=2"
+            Assert-ManagedResult ($change.ExecuteNonQuery() -eq 1) 'second writer'
+        } finally {
+            $change.Dispose()
+            $other.Dispose()
+        }
+        $table.Rows[1]['note'] = 'stale'
+        try {
+            $null = $adapter.Update($table)
+            throw 'Stale update completed without a concurrency error'
+        } catch [System.Data.DBConcurrencyException] {
+            Write-Host 'PASS generated update detected concurrent change'
+        }
+    } finally {
+        $table.Dispose()
+        $builder.Dispose()
+        $adapter.Dispose()
+    }
+}
+
 function Test-ManagedConnection([bool]$ReadOnly) {
     $settings = [System.Data.Odbc.OdbcConnectionStringBuilder]::new()
     $settings.Driver = $Driver
@@ -113,6 +188,7 @@ function Test-ManagedConnection([bool]$ReadOnly) {
             $adapter.Dispose()
         }
         Write-Host 'PASS DataAdapter'
+        Test-GeneratedCommands $db
     } finally {
         $cmd.Dispose()
         $db.Dispose()

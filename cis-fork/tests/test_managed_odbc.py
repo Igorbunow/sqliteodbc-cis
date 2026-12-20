@@ -41,6 +41,12 @@ def check_file(path):
                      'Ж漢Ω' * 3000 + 'END'), (43, '', -5000000000, None, None)]
         if rows != expected:
             raise AssertionError('Stored values differ after commit, rollback or read-only attempt')
+        rows = db.execute('SELECT * FROM revisions ORDER BY part_id, rev').fetchall()
+        expected = [(42, 1, 'Резистор Ω', None), (42, 2, 'same', 'external'),
+                    (43, 2, 'Конденсатор 漢字', 'added')]
+        if rows != expected:
+            raise AssertionError(f'Generated commands or conflict changed unexpected rows: {rows!r}')
+        print('PASS independent composite keys and conflict')
         print('PASS independent SQLite read and integrity check')
 
 
@@ -53,6 +59,11 @@ def run(args, stamp):
             with closing(sqlite3.connect(path)) as db:
                 db.execute('CREATE TABLE parts(id INTEGER PRIMARY KEY, name VARCHAR(150), '
                            'code BIGINT, data BLOB, notes TEXT)')
+                db.execute('CREATE TABLE revisions(part_id INTEGER NOT NULL, rev INTEGER NOT NULL, '
+                           'label VARCHAR(120) NOT NULL, note VARCHAR(120), '
+                           'PRIMARY KEY(part_id, rev)) WITHOUT ROWID')
+                db.executemany("INSERT INTO revisions VALUES(?, ?, 'same', NULL)",
+                               [(42, 1), (42, 2), (43, 1)])
                 db.execute('PRAGMA application_id=350042')
                 db.commit()
             log = ROOT / 'logs' / f'provider-{stamp}-{step}.log'

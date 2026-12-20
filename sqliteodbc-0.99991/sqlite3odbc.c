@@ -16077,9 +16077,25 @@ nodata:
     return catalog_name_widths(s);
 }
 
-/* Resolve unqualified names in SQLite lookup order. The child fixes
- * the schema for both ends of a foreign key, even if main shadows its
- * parent. Use the parent for exported-key requests. */
+/* Resolve the table before looking up its indexes or foreign keys.
+ * Unqualified lookups by index name alone can hit a different schema. */
+static char *
+table_schema_query(DBC *d, const char *lookup)
+{
+    if (d->version >= verinfo(3,37,0)) {
+        return sqlite3_mprintf(
+            "SELECT t.schema FROM pragma_table_list t JOIN pragma_database_list d "
+            "ON d.name=t.schema WHERE t.name=%Q COLLATE NOCASE "
+            "ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END LIMIT 1", lookup);
+    }
+    return sqlite3_mprintf(
+        "SELECT 'temp' FROM sqlite_temp_master WHERE type IN ('table','view') "
+        "AND name=%Q COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master "
+        "WHERE type IN ('table','view') AND name=%Q COLLATE NOCASE LIMIT 1", lookup, lookup);
+}
+
+/* The child fixes the schema for both ends of a foreign key. Use the
+ * parent for exported-key requests. */
 static SQLRETURN
 foreign_key_rows(STMT *s, char *pname, char *fname,
                  const char *pcat, const char *fcat)
@@ -16101,16 +16117,8 @@ foreign_key_rows(STMT *s, char *pname, char *fname,
         sql = sqlite3_mprintf(
             "SELECT name FROM pragma_database_list WHERE name=%Q COLLATE NOCASE "
             "AND name=%Q COLLATE NOCASE", *pcat ? pcat : fcat, *fcat ? fcat : pcat);
-    } else if (d->version >= verinfo(3,37,0)) {
-        sql = sqlite3_mprintf(
-            "SELECT t.schema FROM pragma_table_list t JOIN pragma_database_list d "
-            "ON d.name=t.schema WHERE t.name=%Q COLLATE NOCASE "
-            "ORDER BY CASE t.schema WHEN 'temp' THEN -1 ELSE d.seq END LIMIT 1", lookup);
     } else {
-        sql = sqlite3_mprintf(
-            "SELECT 'temp' FROM sqlite_temp_master WHERE type IN ('table','view') "
-            "AND name=%Q COLLATE NOCASE UNION ALL SELECT 'main' FROM main.sqlite_master "
-            "WHERE type IN ('table','view') AND name=%Q COLLATE NOCASE LIMIT 1", lookup, lookup);
+        sql = table_schema_query(d, lookup);
     }
     if (!sql) return nomem(s);
     rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
@@ -26017,26 +26025,121 @@ statistics_order(const void *a, const void *b)
     return cmp;
 }
 
+/* ASC and DESC can also be unquoted column or collation names. After
+ * an operator the last word is an operand, as in "qty IS NOT desc". */
+static int
+index_direction_allowed(const char *before, const char *end)
+{
+    static const char *const operators[] = {
+        "and", "between", "collate", "escape", "from", "glob", "in",
+        "is", "like", "match", "not", "or", "regexp"
+    };
+    size_t i, length = end - before;
+
+    if (!length) return 0;
+    if (!fk_word_byte(end[-1])) return strchr(")'\"`]", end[-1]) != NULL;
+    for (i = 0; i < array_size(operators); ++i)
+        if (length == strlen(operators[i]) &&
+            !strncasecmp(before, operators[i], length)) return 0;
+    return 1;
+}
+
+/* Read one outer key term in CREATE INDEX. The schema text is data:
+ * never prepare or execute the expression. Keep nested calls, literals
+ * and collation text intact. Direction has its own ODBC column. */
+static char *
+index_term(char *p, char **expression)
+{
+    char *start = sql_skip_trivia(p), *end = start, *before = start;
+    int depth = 0;
+
+    p = start;
+    while (*(p = sql_skip_trivia(p))) {
+        char *token = p, *next = sql_token_end(p);
+        if (!depth && (*p == ',' || *p == ')')) break;
+        if (next != p) p = next;
+        else if (fk_word_byte(*p)) {
+            while (fk_word_byte(*p)) ++p;
+        } else {
+            if (*p == '(') ++depth;
+            if (*p == ')') --depth;
+            ++p;
+        }
+        if (!depth && end > start &&
+            ((p - token == 3 && !strncasecmp(token, "asc", 3)) ||
+             (p - token == 4 && !strncasecmp(token, "desc", 4))) &&
+            index_direction_allowed(before, end)) {
+            next = sql_skip_trivia(p);
+            if (*next == ',' || *next == ')') {
+                p = next;
+                break;
+            }
+        }
+        before = token;
+        end = p;
+    }
+    if (!*expression) {
+        char saved = *end;
+        *end = 0;
+        *expression = xstrdup(start);
+        *end = saved;
+    }
+    return p;
+}
+
+/* index_xinfo supplies real column names, positions and directions, but
+ * omits expressions and the partial-index predicate. Unknown text for
+ * either is an empty string. Only unfiltered indexes have a NULL filter. */
+static int
+index_details(STMT *s, int first, int last, char *ddl, int partial)
+{
+    char *p = ddl, *filter = "";
+    int row;
+
+    if (p) {
+        while (*p && *p != '(') {
+            char *next = sql_token_end(p);
+            p = next == p ? p + 1 : next;
+        }
+    }
+    for (row = first; row <= last; ++row) {
+        char **out = s->rows + (size_t)row * s->ncols;
+        if (p && *p == (row == first ? '(' : ','))
+            p = index_term(p + 1, &out[8]);
+        else if (!out[8]) out[8] = xstrdup("");
+        if (!out[8]) return 0;
+    }
+    if (partial) {
+        if (p && *p == ')') {
+            p = sql_skip_trivia(p + 1);
+            if (!strncasecmp(p, "where", 5) && !fk_word_byte(p[5]))
+                filter = sql_skip_trivia(p + 5);
+        }
+        for (row = first; row <= last; ++row) {
+            char **out = s->rows + (size_t)row * s->ncols;
+            out[12] = xstrdup(filter);
+            if (!out[12]) return 0;
+        }
+    }
+    return 1;
+}
+
 static SQLRETURN
-statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype, const char *catalog)
+statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype, const char *catalog,
+                const char *schema)
 {
     DBC *d = (DBC *) s->dbc;
-    SQLRETURN sret;
     int i, asize = s->ncols, ret, nrows, ncols, offs, namec, uniquec, addipk = 0;
+    int ddl, partial;
     PTRDIFF_T size;
     char **rowp, *errp = NULL, *sql;
-    if (!s->metadata_id) unescpat(tname);
-    sret = starttran(s);
-    if (sret != SQL_SUCCESS) {
-	return sret;
-    }
     /*
      * Try integer primary key (autoincrement) first
      */
     if (itype == SQL_INDEX_UNIQUE || itype == SQL_INDEX_ALL) {
 	rowp = 0;
 	ret = SQLITE_ERROR;
-        sql = key_pragma(d, "table_info", tname, catalog);
+        sql = key_pragma(d, "table_info", tname, schema);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
@@ -26070,7 +26173,10 @@ statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype, const char *catalog)
 noipk:
 	sqlite3_free_table(rowp);
     }
-    sql = key_pragma(d, "index_list", tname, catalog);
+    sql = schema ? sqlite3_mprintf(
+        "SELECT i.*, m.sql AS ddl FROM pragma_index_list(%Q,%Q) i "
+        "LEFT JOIN %Q.sqlite_master m ON m.type='index' AND m.name=i.name",
+        tname, schema, schema) : key_pragma(d, "index_list", tname, NULL);
     if (!sql) {
 	return nomem(s);
     }
@@ -26093,6 +26199,8 @@ noipk:
     size = 0;
     namec = findcol(rowp, ncols, "name");
     uniquec = findcol(rowp, ncols, "unique");
+    ddl = findcol(rowp, ncols, "ddl");
+    partial = findcol(rowp, ncols, "partial");
     if (namec < 0 || uniquec < 0) {
 	goto nodata;
     }
@@ -26111,7 +26219,7 @@ noipk:
 	isuniq = *rowp[i * ncols + uniquec] != '0';
 	if (isuniq || itype == SQL_INDEX_ALL) {
 	    ret = SQLITE_ERROR;
-            sql = key_pragma(d, "index_info", rowp[i * ncols + namec], catalog);
+            sql = key_pragma(d, "index_info", rowp[i * ncols + namec], schema);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -26148,7 +26256,7 @@ nodata:
 	char **rowpp = 0;
 	int nrows2, ncols2;
 
-        sql = key_pragma(d, "table_info", tname, catalog);
+        sql = key_pragma(d, "table_info", tname, schema);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
 	    ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -26207,7 +26315,7 @@ nodata2:
 
 	    ret = SQLITE_ERROR;
             sql = key_pragma(d, d->version >= verinfo(3,9,0) ? "index_xinfo" : "index_info",
-                             rowp[i * ncols + namec], catalog);
+                             rowp[i * ncols + namec], schema);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
 		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
@@ -26223,6 +26331,7 @@ nodata2:
                 int name = findcol(rowpp, nncols, "name");
                 int seq = findcol(rowpp, nncols, "seqno");
                 int unique = *rowp[i * ncols + uniquec] != '0';
+                int first = offs + addipk + 1;
 
                 for (m = 1; m <= nnrows; ++m) {
                     int roffs;
@@ -26249,6 +26358,14 @@ nodata2:
                     if (desc >= 0) {
                         s->rows[roffs + 9] = xstrdup(*field[desc] == '1' ? "D" : "A");
                     }
+                }
+                if (!index_details(s, first, offs + addipk,
+                                   ddl >= 0 ? rowp[i * ncols + ddl] : NULL,
+                                   partial >= 0 && *rowp[i * ncols + partial] == '1')) {
+                    sqlite3_free_table(rowpp);
+                    sqlite3_free_table(rowp);
+                    freeresult(s, 0);
+                    return nomem(s);
                 }
             }
 	    sqlite3_free_table(rowpp);
@@ -26302,8 +26419,28 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     if (sret != SQL_SUCCESS) return sret;
     sret = key_catalog(s, cat, catLen, &catalog);
     if (sret == SQL_SUCCESS) {
-        sret = statistics_rows(s, tname, itype, catalog);
-        if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, catalog);
+        DBC *d = (DBC *)s->dbc;
+        const char *schema = catalog;
+        char **names = NULL;
+
+        if (!s->metadata_id) unescpat(tname);
+        sret = starttran(s);
+        if (sret == SQL_SUCCESS && !schema && d->version >= verinfo(3,16,0)) {
+            char *sql = table_schema_query(d, tname);
+            int nr, nc;
+            if (!sql) sret = nomem(s);
+            else {
+                int rc = sqlite3_get_table(d->sqlite, sql, &names, &nr, &nc, NULL);
+                sqlite3_free(sql);
+                if (rc != SQLITE_OK) {
+                    setstat(s, rc, "schema lookup failed", "HY000");
+                    sret = SQL_ERROR;
+                } else if (nr == 1 && nc == 1) schema = names[1];
+            }
+        }
+        if (sret == SQL_SUCCESS) sret = statistics_rows(s, tname, itype, catalog, schema);
+        if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, schema);
+        sqlite3_free_table(names);
     } else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
     xfree(catalog);
     xfree(tname);

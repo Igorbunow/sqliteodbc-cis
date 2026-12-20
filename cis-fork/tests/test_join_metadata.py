@@ -646,7 +646,7 @@ def checks(api, h, mode, note, longnames, peer, journal):
                           ('0', 'zUnique', '1', 'v', 'D'), ('0', 'zUnique', '2', 'id', 'A')]
                 if all_indexes:
                     wanted += [('1', 'bMixed', '1', 'id', 'A'), ('1', 'bMixed', '2', 'v', 'D'),
-                               ('1', 'cExpr', '1', None, 'D')]
+                               ('1', 'cExpr', '1', 'lower(v)', 'D')]
                 require(rows == wanted, f'Index {table}/{all_indexes}: {rows} expected {wanted}')
                 note('PASS index', table, all_indexes, rows, mode)
         with api.handle(3, h) as st:
