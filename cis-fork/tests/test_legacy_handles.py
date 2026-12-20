@@ -8663,6 +8663,10 @@ def exercise(lib, driver, version, log, masks_only=False):
                     advance(100)
                     if not driver:
                         run('SELECT 1; INSERT INTO u VALUES(10)')
+                        run('SELECT count(*) FROM u', -1)
+                        diagnostic(3, st, '24000')
+                        value(1)
+                        ok(free_st, st, 0)
                         run('SELECT count(*) FROM u')
                         value(1)
                         advance(100)

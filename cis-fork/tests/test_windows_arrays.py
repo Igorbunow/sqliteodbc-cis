@@ -1630,6 +1630,7 @@ def cursor_state(api, dbc, dll, step, write_dbc):
         total, size = I(), L()
         api.ok(api.get(writer, 1, 4, C.byref(total), 4, C.byref(size)), 3, writer, 'Final total')
         require(total.value == 32, 'Positioned writes changed unrelated rows')
+        api.ok(close(writer), 3, writer, 'Close aggregate before reusing writer')
         api.ok(close(st), 3, st, 'Close ascending cursor')
         api.exec(st, 'SELECT v,id FROM live62 WHERE visible=1 ORDER BY id DESC')
         api.ok(api.fetch(st), 3, st, 'Descending rowset')

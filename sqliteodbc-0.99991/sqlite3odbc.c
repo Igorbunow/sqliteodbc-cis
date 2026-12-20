@@ -28806,6 +28806,7 @@ clear_preparation(STMT *s)
     if (!s->prepared_batch) freep(&s->inferred);
     freep(&s->query);
     s->prepared_function = SQL_DIAG_UNKNOWN_STATEMENT;
+    s->explicitly_prepared = 0;
     s->batch_pending_count = 0;
     if (s->batch) {
         release_batch_inputs(s);
@@ -28943,8 +28944,10 @@ noconn:
 	ncols = sqlite3_column_count(s3stmt);
         /* WITH may prefix DML. Let SQLite distinguish it from a query
          * or a statement with RETURNING before choosing the cursor path. */
-        if (!ncols && strncasecmp(sql_skip_trivia((char *)s->query), "pragma", 6)) {
-            s->isselect = 0;
+        if (!ncols) {
+            /* A PRAGMA assignment without columns completes like DDL.
+             * It has neither a fetchable cursor nor a DML row count. */
+            s->isselect = !strncasecmp(sql_skip_trivia((char *)s->query), "pragma", 6) ? 2 : 0;
         }
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3035000
         if (ncols && !sqlite3_stmt_readonly(s3stmt) &&
@@ -28960,6 +28963,7 @@ noconn:
     mkbindcols(s, s->ncols);
     s->paramset_count = 0;
     s->prepared_ipd_count = s->auto_ipd ? max(0, s->nparams) : 0;
+    s->explicitly_prepared = !executing;
     return SQL_SUCCESS;
 }
 #ifdef FULL_METADATA
@@ -29740,6 +29744,17 @@ batch_step(STMT *s, char *storage, char *sql, int total)
     return rc;
 }
 
+/* The operation mask was frozen at execution. Ignored sets do not
+ * produce results, even if the application has since changed the mask. */
+static int
+next_batch_set(const STMT *s)
+{
+    int i = s->batch_index + 1;
+    while (i < s->batch_sets && !s->batch_values[i * s->batch_total].bound)
+        ++i;
+    return i;
+}
+
 static SQLRETURN
 advance_batch(STMT *s)
 {
@@ -29750,10 +29765,7 @@ advance_batch(STMT *s)
         return SQL_ERROR;
     }
     if (!next && s->batch_sets > 1) {
-        do {
-            ++s->batch_index;
-        } while (s->batch_index < s->batch_sets &&
-                 !s->batch_values[s->batch_index * s->batch_total].bound);
+        s->batch_index = next_batch_set(s);
         if (s->batch_index < s->batch_sets) {
             next = storage;
             s->batch_offset = 0;
@@ -30012,12 +30024,6 @@ statement_body(STMT *s, const STMT_REQUEST *request)
         break;
     }
     s->diag_function = s->prepared_function;
-    /* SQL_NO_DATA from fetch leaves the cursor open. In particular, a
-     * repeated SQLExecute must not repeat the DML behind RETURNING. */
-    if (cursor_open(s)) {
-        setstat(s, -1, "cursor is open", "24000");
-        return SQL_ERROR;
-    }
     if (!s->prepared_batch) return drvexecute(s, 1);
     return batch_step(s, s->prepared_batch, s->prepared_batch, s->batch_total);
 }
@@ -30390,6 +30396,22 @@ statement_api(SQLHSTMT stmt, STMT_CALL kind, SQLPOINTER query, SQLINTEGER length
         return rc;
     }
     HSTMT_READY_LOCKED(stmt);
+    /* Check before copying SQL, clearing a preparation or queuing a job.
+     * SQL_NO_DATA from fetch leaves the cursor open. A row count may
+     * also have more results waiting behind it. */
+    if (kind == CALL_PREPARE || kind == CALL_DIRECT || kind == CALL_EXECUTE) {
+        if (kind == CALL_EXECUTE && !s->explicitly_prepared && !s->prepared_batch) {
+            setstat(s, -1, "no query prepared", *s->ov3 ? "HY010" : "S1010");
+            HSTMT_UNLOCK(stmt);
+            return SQL_ERROR;
+        }
+        if (cursor_open(s) ||
+            (s->batch && (s->batch_next || next_batch_set(s) < s->batch_sets))) {
+            setstat(s, -1, "close or finish the current result first", "24000");
+            HSTMT_UNLOCK(stmt);
+            return SQL_ERROR;
+        }
+    }
     pollable = s->async_enable;
 #if !defined(_WIN32) && !defined(_WIN64) && !defined(CIS_ASYNC_RESULTS)
     /* unixODBC 2.3.12 rejects a repeated SQLMoreResults and retains

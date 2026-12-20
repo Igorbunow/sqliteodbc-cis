@@ -398,6 +398,7 @@ typedef struct stmt {
     SQLCHAR logmsg[1024];       /**< Last diagnostic message, UTF-8 */
     int diag_consumed;         /**< Legacy SQLError cursor advanced */
     SQLINTEGER prepared_function; /**< SQL command of the prepared text */
+    int explicitly_prepared;    /**< Single statement eligible for SQLExecute */
     SQLINTEGER diag_function;     /**< Command in the current diagnostic header */
     SQLLEN diag_row_count;        /**< Affected rows for this call, independent of SQLRowCount */
     SQLLEN diag_row;           /**< One-based position within the fetched rowset */

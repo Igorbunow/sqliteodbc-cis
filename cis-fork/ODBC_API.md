@@ -1107,13 +1107,48 @@ The same suite passed with ASan and UBSan driver builds. Separate
 direct and manager probes verified a bookmark mask of 0x48 with
 transactions enabled and 0x40 with NoTXN=1.
 
+Windows x64 acceptance passed on f660102. All 518 lifetime records
+matched the Linux run, including 432 transactions, 36 RETURNING cases,
+24 catalog replacements and 12 retries. Independent reads of the 12
+databases confirmed the original keys, journal modes, counter values
+and exactly six intentional inserts per database. All 43 databases
+passed integrity checks, 4,788 metadata records matched and the 504
+client groups retained six known ANSI length exceptions. The upgrade
+preserved 16 DSN settings and removed the temporary DSN.
+
+## Statement replacement on alpha.373
+
+Alpha.372 could accept SQLPrepare and SQLExecDirect during an open
+query. On Linux 13 of 18 attempts resulted in an unintended write
+when the replacement was executed. The driver could also repeat a
+direct insert through SQLExecute or restart a prepared batch after a
+row count while later commands were still pending.
+
+Alpha.373 checks the [ODBC statement state](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/statement-transitions?view=sql-server-ver17)
+before processing new SQL or starting asynchronous work. It remembers
+whether SQLPrepare established the command. Only active parameter sets
+in the original batch snapshot count as pending results. A rejected
+call preserves the current cursor and pending work in the driver.
+See [application guidance](COMPATIBILITY.md#statement-replacement-since-alpha373).
+
+The [replacement suite](tests/test_cursor_replacement.py) passed on
+Linux directly in Unicode and through unixODBC in ANSI and Unicode,
+with StepAPI off and on. It also passed with ASan and UBSan driver
+builds. The 60 cursor cases cover results before the first fetch, on a
+row, after the last fetch, empty results and open catalogs. Each case
+checks for unexpected writes and verifies a single deliberate insert
+after closing. Bound inputs survive replacement. Further checks cover
+12 direct writes, 30 unfinished batches, two direct parameter arrays
+and six PRAGMA cases. A separate asynchronous probe confirmed immediate
+rejection, continued reading and reuse after close.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py --cursor-lifetime MANIFEST_SHA256` on alpha.371
+`install_cis_acceptance.py --cursor-replacement MANIFEST_SHA256` on alpha.372
 with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. The runner prints the selected suite and includes
-the previous --cursor-retrieval checks. Expect
-`PASS CURSOR LIFETIME 432 transactions 36 RETURNING 24 catalog replacements 12 retries`
-and `PASS CIS upgrade checks and cursor lifetime`.
+and synthetic types.db. This includes --cursor-lifetime and runs the
+new checks in memory. Expect
+`PASS CURSOR REPLACEMENT 60 cursors 12 direct writes 30 batches 2 arrays 6 pragmas`
+and `PASS CIS upgrade checks and cursor replacement`.
 
 ## Remaining work
 
@@ -1121,9 +1156,10 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [cursor lifetime](#cursor-lifetime-on-alpha372) on Windows.
-2. Check SQLPrepare and SQLExecDirect on an open result, including
-   rejected writes, subsequent close and reuse of bound parameters.
+1. Verify [statement replacement](#statement-replacement-on-alpha373) on Windows.
+2. Check catalog calls on an open result. A Linux probe found that
+   SQLColumns and SQLGetTypeInfo can still replace an open query.
+   Cover the remaining catalog functions and pending batch results.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

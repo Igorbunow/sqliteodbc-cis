@@ -839,6 +839,27 @@ After a failed input conversion, correct the parameter and retry directly.
 Prepare the SQL again after using the same handle for a catalog result.
 See the [cursor lifetime tests](ODBC_API.md#cursor-lifetime-on-alpha372).
 
+### Statement replacement since alpha.373
+
+SQLPrepare and SQLExecDirect return 24000 while a cursor is open. This
+includes catalogs, empty results and a fetch that returned SQL_NO_DATA.
+SQLExecute on an explicitly prepared statement follows the same rule.
+A row count with more commands or active parameter sets pending also
+blocks these calls. A final row count permits reuse. A PRAGMA assignment
+that returns no columns completes without opening a cursor.
+
+Use SQLMoreResults to continue a batch. Use SQLFreeStmt(SQL_CLOSE) to
+discard the remaining results and commands. A rejected replacement
+leaves the driver's result and parameter bindings in place. Some managers
+can change their own statement state after forwarding the error. For
+portable recovery close the result and prepare the intended SQL again.
+
+SQLExecDirect does not establish a reusable preparation. A subsequent
+SQLExecute returns HY010 in ODBC 3 or S1010 in ODBC 2. Applications that
+previously used this sequence to repeat a write should prepare it once
+with SQLPrepare and then call SQLExecute for each intended execution.
+See the [acceptance matrix](ODBC_API.md#statement-replacement-on-alpha373).
+
 ## Alpha.68 SQLGetData streams
 
 Consecutive reads of a completed column return SQL_NO_DATA until another
@@ -2879,8 +2900,9 @@ semicolons in trigger bodies, strings and comments do not split commands.
 SQLExecDirect executes the first command. Each SQLMoreResults discards
 unread rows and executes the next command. Check SQLNumResultCols and
 SQLRowCount per result, including zero-row changes. SQL_NO_DATA marks the
-end. Closing the cursor, SQLFreeStmt(SQL_CLOSE), replacement or an execution
-error discards pending commands. Auto-commit can leave earlier changes in
+end. Closing the cursor, SQLFreeStmt(SQL_CLOSE) or an execution error
+discards pending commands. Since alpha.373 a replacement attempt with
+pending results returns 24000. Auto-commit can leave earlier changes in
 place. Use a manual transaction and roll back on error for atomic updates.
 
 Multi-command SQLPrepare and parameterized batches are rejected. Single
@@ -2895,8 +2917,9 @@ starts at command one on each run. SQLMoreResults prepares and executes
 each following command on demand. Later errors can therefore occur after
 earlier writes. Closing or exhausting the results discards pending work
 and preserves the batch for reuse. Finish or close an open cursor before
-restarting. Preparing replacement SQL invalidates the old batch even if
-the replacement fails. Parameterized batches remain unsupported.
+restarting. After the last result or an explicit close, preparing a new
+command invalidates the old batch even if SQL validation fails.
+Parameterized batches remain unsupported in alpha.228.
 
 ## Alpha.229 Parameterized batches
 
