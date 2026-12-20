@@ -317,3 +317,22 @@ The x64 CLI produced the verified B mapping. Both expected SQL_C_LONG
 overflows, 14 exact BIGINT results including NULL, rollback and integrity
 checks passed. The source database and DBC hashes were unchanged. Neither
 installed DBC component nor the Windows GUI was exercised in this run.
+
+### Windows x64 follow-up on alpha.355
+
+On 2026-12-20 Windows PowerShell 5.1.22621.436 ran the scripts from
+7cbb037 against package 40507e9. All eight handoff files matched the
+commit. At 18:59:25 [Install-CIS.ps1](Install-CIS.ps1) with `-VerifyOnly`
+confirmed the installed CIS x64 version, ODBC 03.80 and DLL SHA-256
+`2823e34d0cfd1366e8e0d6be674de7cb558d8067e130d95d1e0cc0c0a26a057d`.
+The package passed its manifest checks. Neither wizard ran.
+
+At 18:59:38 [Test-CisUpgrade.ps1](Test-CisUpgrade.ps1) passed all 26 cases.
+The 20 recorded exceptions correspond to expected refusals. The simulation
+checked wizard order, cancellation, delayed cleanup, a locked DLL, stale
+registration, version checks and changed files. A real upgrade through
+both wizards remains to be tested with the next package.
+
+The operator confirmed the Windows GUI worked. Independent checks of
+the original CIS_TYPES.DBC and database matched the recorded hashes.
+The earlier byte-for-byte B comparison on Windows used the portable CLI.
