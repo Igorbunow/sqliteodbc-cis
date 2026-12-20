@@ -145,4 +145,28 @@ The GUI step selects OrCAD CIS and checks all three persisted switches.
 The final wide SQL_DRIVER_COMPLETE call has no access hint. Independent
 SQLite reads must find the edit and new row in B only. Both databases
 must pass integrity_check. This script does not launch Capture.
-Windows acceptance is pending.
+
+Windows x64 passed on 2026-12-20 with edb77f7. The installed DLL matched
+the manifest. The replay test passed with the preset. Independent reads
+confirmed A retained 10k and B contained 22k and TMP-1 with 33k. Both
+integrity checks passed.
+
+### Capture CIS 25.1, ORCIS-6245 and BIGINT on alpha.354
+
+The separate Capture trace on the types fixture showed SQL_BIGINT for
+Integer64 and a four-byte SQL_C_LONG binding. The first SQLExtendedFetch
+of the full EdgeTypes selection returned 22003 and Capture rolled back
+before INSERT. The selected zero row did not limit that query. Three
+rows exceed the 32-bit range. The same connection also reported
+SQL_DATA_SOURCE_READ_ONLY=Y. Check write access independently.
+
+Run [test_cis_bigint.py](test_cis_bigint.py) with the verified synthetic
+types database and matching DBC in the transfer root. Only the disposable
+copy and a temporary User DSN participate in writes. Enable BIGINT as
+text on Compatibility when prompted. Expect the 32-bit negative control
+to return 22003. Wait for READY before opening the generated EdgeText.DBC
+in Capture. Add a temporary resistor with Value 33k, Description TEST-6245
+and Integer64 2147483648. Restore the previous DBC and close Capture
+before pressing Enter. Check the part, SQLite integer storage, TMPPRTS,
+all five original rows and both source hashes. Native driver tests passed
+for narrow and wide metadata. Windows and Capture acceptance are pending.

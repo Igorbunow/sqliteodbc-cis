@@ -2869,6 +2869,19 @@ freerows(char **rowp)
     freep(&rowp);
 }
 
+/* Presentation only. Preserve the real SQLite declaration for parameter
+ * targets and the native type of synthetic row identifiers. */
+static const char *
+reported_column_decl(const DBC *d, const char *decl)
+{
+    if (d->bigint_as_text && decl && !strncasecmp(decl, "bigint", 6) &&
+        (!decl[6] || decl[6] == '(' || ISSPACE(decl[6]))) {
+        /* The sign and all digits of INT64_MIN fit in 20 characters. */
+        return "VARCHAR(20)";
+    }
+    return decl;
+}
+
 /**
  * Map SQL field type from string to ODBC integer type code.
  * @param typename field type string
@@ -4309,7 +4322,7 @@ fixupdyncols(STMT *s, DBC *d)
 		if (!flagp[m] &&
 		    strcmp(colname, rowp[r * ncols + k]) == 0 &&
 		    strcmp(s->dyncols[m].table, s->dyncols[i].table) == 0) {
-		    char *typename = rowp[r * ncols + t];
+		    const char *typename = reported_column_decl(d, rowp[r * ncols + t]);
 
 		    flagp[m] = i + 1;
 		    freep(&s->dyncols[m].typename);
@@ -6884,15 +6897,15 @@ dbattas(DBC *d, char *attas)
  * Find out column type
  * @param s3stmt SQLite statement pointer
  * @param col column number
- * @param d DBC pointer (for tracing only)
+ * @param d connection for tracing and column type reporting
  * @param guessed_types flag array
  * @result type name as string
  */
 
-static char *
+static const char *
 s3stmt_coltype(sqlite3_stmt *s3stmt, int col, DBC *d, int *guessed_types)
 {
-    char *typename = (char *) sqlite3_column_decltype(s3stmt, col);
+    const char *typename = sqlite3_column_decltype(s3stmt, col);
     char guess[64];
 
     guess[0] = '\0';
@@ -6921,7 +6934,7 @@ s3stmt_coltype(sqlite3_stmt *s3stmt, int col, DBC *d, int *guessed_types)
 		guess, typename);
 	fflush(d->trace);
     }
-    return typename;
+    return reported_column_decl(d, typename);
 }
 
 #ifdef FULL_METADATA
@@ -15037,11 +15050,12 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width, const char *cata
     for (i = 1; i <= count; ++i) {
         char **src = rows + i * cols, **out = s->rows + i * width;
         int pseudo = *src[2] == '1', mm, dd, type, nosign = 0, scale;
+        const char *decl = pseudo ? src[1] : reported_column_decl(d, src[1]);
         char buf[32];
 
-        type = pseudo ? SQL_BIGINT : mapsqltype(src[1], &nosign, *s->ov3,
-                                                s->nowchar[0], s->dobigint);
-        getmd(src[1], type, &mm, &dd);
+        type = pseudo ? SQL_BIGINT : mapsqltype(decl, &nosign, *s->ov3,
+                                              s->nowchar[0], s->dobigint);
+        getmd(decl, type, &mm, &dd);
         if (type == SQL_VARCHAR && mm > 255) type = SQL_LONGVARCHAR;
 #ifdef SQL_WLONGVARCHAR
         if (type == SQL_WVARCHAR && mm > 255) type = SQL_WLONGVARCHAR;
@@ -15051,7 +15065,7 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width, const char *cata
         out[1] = xstrdup(src[0]);
         sprintf(buf, "%d", type);
         out[2] = xstrdup(buf);
-        out[3] = xstrdup(src[1]);
+        out[3] = xstrdup(decl);
         sprintf(buf, "%d", catalog_precision(type, nosign, mm, dd, &scale));
         out[4] = xstrdup(buf);
         sprintf(buf, "%d", cis_default_transfer_size(type, nosign, s->nowchar[0], mm));
@@ -15277,7 +15291,7 @@ nodata_but_rowid:
 			    for (ii = 1; ii <= nnnrows; ii++) {
 				if (strcmp(rowppp[ii * nnncols + namecc],
 					   rowpp[m * nncols + k]) == 0) {
-				    char *typen = rowppp[ii * nnncols + typecc];
+				    const char *typen = reported_column_decl(d, rowppp[ii * nnncols + typecc]);
 				    int sqltype, mm, dd, isnullable = 0;
 				    char buf[32];
 
@@ -22238,6 +22252,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char buf[SQL_MAX_MESSAGE_LENGTH * 6], dbname[1040];
     char seconds[32];
     char exactdec[32] = "";
+    char bigtext[32] = "";
     char metadata_mode[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
@@ -22305,6 +22320,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
+    getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
@@ -22359,6 +22375,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "database", "", dbname, sizeof(dbname), ODBC_INI);
 #endif
     SQLGetPrivateProfileString(buf, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
@@ -22435,6 +22452,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #endif
     SetTraceFile(d, tracef);
     d->exact_binary_decimal = multi_enabled(exactdec);
+    d->bigint_as_text = multi_enabled(bigtext);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
@@ -22661,6 +22679,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
     char seconds[32];
     char exactdec[32] = "";
+    char bigtext[32] = "";
+    int bigtext_supplied;
     char metadata_mode[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
@@ -22750,17 +22770,21 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     sflag[0] = '\0';
     getdsnattr(buf, "stepapi", sflag, sizeof (sflag));
     getdsnattr(buf, "ExactBinaryDecimal", exactdec, sizeof(exactdec));
+    bigtext_supplied = getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !exactdec[0])
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", exactdec, sizeof(exactdec), ODBC_INI);
+    if (dsn[0] && !bigtext[0])
+        SQLGetPrivateProfileString(dsn, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     if (dsn[0] && !metadata_mode[0])
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
         SQLGetPrivateProfileString(dsn, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
 #endif
     d->exact_binary_decimal = multi_enabled(exactdec);
+    d->bigint_as_text = multi_enabled(bigtext);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
@@ -22921,6 +22945,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"StepAPI", sflag},
             {"MultiStatements", d->multi_sql ? "1" : "0"},
             {"ExactBinaryDecimal", d->exact_binary_decimal ? "1" : "0"},
+            {"BigIntAsText", bigtext_supplied ? (d->bigint_as_text ? "1" : "0") : NULL},
             {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
@@ -25463,7 +25488,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 		    }
 		} else if (strcmp(rowp[k], "type") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
-			char *typename = rowp[m * ncols + k];
+			const char *typename = reported_column_decl(d, rowp[m * ncols + k]);
 			int sqltype, mm, dd, ir, nosign = 0;
 			char buf[256];
 
@@ -29980,7 +30005,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_EXACT_DECIMAL      29
 #define KEY_PARAM_METADATA     30
 #define KEY_IGNORE_CONNECTION_RO 31
-#define NUMOFKEYS              32
+#define KEY_BIGINT_TEXT        32
+#define NUMOFKEYS              33
 
 typedef struct {
     BOOL supplied;
@@ -30013,6 +30039,7 @@ static struct {
     { "Driver", KEY_DRIVER },
     { "StepAPI", KEY_STEPAPI },
     { "ExactBinaryDecimal", KEY_EXACT_DECIMAL },
+    { "BigIntAsText", KEY_BIGINT_TEXT },
     { "ParameterMetadata", KEY_PARAM_METADATA },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
@@ -30279,6 +30306,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_EXACT_DECIMAL].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ExactBinaryDecimal",
                              multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_BIGINT_TEXT].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "BigIntAsText",
+                             multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
                              legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
@@ -30439,6 +30469,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_EXACT_DECIMAL].supplied)
         SQLGetPrivateProfileString(dsn, "ExactBinaryDecimal", "0", setupdlg->attr[KEY_EXACT_DECIMAL].attr,
                                    sizeof(setupdlg->attr[KEY_EXACT_DECIMAL].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_BIGINT_TEXT].supplied)
+        SQLGetPrivateProfileString(dsn, "BigIntAsText", "0", setupdlg->attr[KEY_BIGINT_TEXT].attr,
+                                   sizeof(setupdlg->attr[KEY_BIGINT_TEXT].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
                                    sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
@@ -30970,6 +31003,7 @@ static const struct {
     { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
     { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
     { IDC_NOWCHAR, PAGE_COMPAT, "Report ANSI SQL text types to legacy clients. This can change default buffers and does not select a code page." },
+    { IDC_BIGINT_TEXT, PAGE_COMPAT, "Report declared BIGINT columns as 20-character text for clients that read integers into 32 bits. INTEGER columns and stored values stay unchanged." },
     { IDC_CATALOGTEXT, PAGE_COMPAT, NULL },
     { IDC_CATALOGMODE, PAGE_COMPAT, "Standard omits the catalog. Main reports main. Auto uses legacy Excel and MS Query detection." },
     { IDC_BIGINT, PAGE_COMPAT, "Report integer columns as BIGINT for clients that expect 64-bit integers." },
@@ -31163,6 +31197,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
+        CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -31320,6 +31355,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -31478,6 +31514,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SendDlgItemMessage(hdlg, IDC_LOADEXT, EM_LIMITTEXT,
 			   (WPARAM) (MAXPATHLEN*4 - 1), (LPARAM) 0);
         CheckDlgButton(hdlg, IDC_EXACT_DECIMAL, multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr));
+        CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -31571,6 +31608,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 				   (LPARAM) setupdlg->attr[KEY_SYNCP].attr);
 	    }
             strcpy(setupdlg->attr[KEY_EXACT_DECIMAL].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_DECIMAL) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -31773,6 +31811,9 @@ retry:
             {"StepAPI", setupdlg->attr[KEY_STEPAPI].attr},
             {"MultiStatements", multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr) ? "1" : "0"},
             {"ExactBinaryDecimal", multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr) ? "1" : "0"},
+            /* Replaying a DSN must pick up later changes to its column policy. */
+            {"BigIntAsText", prompt || setupdlg->attr[KEY_BIGINT_TEXT].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr) ? "1" : "0") : NULL},
             {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
@@ -31826,6 +31867,7 @@ retry:
         }
     }
     d->exact_binary_decimal = multi_enabled(setupdlg->attr[KEY_EXACT_DECIMAL].attr);
+    d->bigint_as_text = multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr);
     d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);

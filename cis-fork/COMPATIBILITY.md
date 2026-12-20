@@ -1656,6 +1656,28 @@ and `ignored_connection_ro` in the driver trace alongside `stored_ro`,
 `explicit_ro`, `option_ro` and `actual_ro`. Ignoring a connection option
 does not guarantee writable access.
 
+### BIGINT presentation
+
+**BIGINT as text** (`BigIntAsText=1`, alpha.354) is an independent
+Compatibility option for clients that use a 32-bit buffer for SQL_BIGINT.
+By default it is off, including on new OrCAD CIS profiles. Selecting a
+preset preserves the checkbox. The connection string can explicitly
+override the saved value with 0 or 1. A silent connection that inherits
+the setting omits it from the completed string so a later replay reads
+the current DSN setting.
+
+The driver presents declared BIGINT columns as VARCHAR(20) with ANSI
+metadata or WVARCHAR(20) with wide metadata. A sign and all 19 digits
+fit. Client-side text sorting may differ from numeric ordering in SQL.
+The SQLite schema, stored values, NULLs and server-side comparisons
+remain unchanged. This option does not affect INTEGER columns promoted
+by **Always report BIGINT**, implicit rowids or expression type guesses.
+
+Reconnect and refresh cached column mappings. For Capture, use a copy
+of the DBC with the matching field set to type 12 and width 20 when
+NoWCHAR is on. If the client still binds SQL_C_LONG, inspect the binding
+in the trace. Values outside the signed 32-bit range still return 22003.
+
 ### Alpha.161 GUID conversion escape
 
 With SQL_C_GUID support, {fn CONVERT(expression, SQL_GUID)} accepts

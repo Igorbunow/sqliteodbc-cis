@@ -1,0 +1,358 @@
+"""Replay the Capture 25.1 EdgeTypes fetch against a private fixture copy."""
+import argparse
+from contextlib import closing, contextmanager
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import sqlite3
+import sys
+import traceback
+
+from test_windows_odbc import DRIVER, I, L, ODBC_INI, ODBC_INST, P, S, U, UL, require, user_dsn
+
+ROOT = Path(__file__).resolve().parent
+DB_HASH = 'e917ab7028209a24f3c58be78fc8b1a137b1574c80086adda1c93a4322b83220'
+DBC_HASH = 'c4f0440c90735e45744b6f9157353bb9837b5196a328cfbde332e4ebaead5c67'
+QUERY = ('SELECT "PartNumber","PartType","SchematicPart","PCBFootprint","Value","Description",'
+         '"Integer32","Integer64","RealValue","DecimalValue","Текст64" FROM "EdgeTypes"')
+FLAGS = ('ReadOnly', 'UnicodeSearch', 'ForceDSNDatabase', 'AdvisoryAccessMode',
+         'IgnoreConnectionReadOnly', 'NoWCHAR', 'BigInt', 'BigIntAsText')
+
+
+def wide(value):
+    return C.create_string_buffer((value + '\0').encode('utf-16le'))
+
+
+def fixture_file(path, digest):
+    data = path.read_bytes()
+    require(sha256(data).hexdigest() == digest, f'Unexpected fixture {path}. Leave it unchanged.')
+    return data
+
+
+def copy_dbc(data, name, target):
+    # Only the known synthetic template is accepted. Keep its encoding and layout.
+    old = b'<DSNName>CIS_TYPES</DSNName>'
+    require(data.count(old) == 1, 'Expected one fixture DSN')
+    data = data.replace(old, f'<DSNName>{name}</DSNName>'.encode('ascii'))
+    start = data.index(b'<DBFieldName>Integer64</DBFieldName>')
+    end = data.index(b'</DbFieldDef>', start)
+    field = data[start:end]
+    for key, before, after in (('DBFieldType', -5, 12), ('DBFieldPrecision', 19, 20)):
+        tag = f'<{key}>{before}</{key}>'.encode()
+        require(field.count(tag) == 1, 'Unexpected Integer64 mapping')
+        field = field.replace(tag, f'<{key}>{after}</{key}>'.encode())
+    with target.open('xb') as out:
+        out.write(data[:start] + field + data[end:])
+
+
+def inspect_copy(db, note, capture=False):
+    with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
+        require(con.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity check')
+        rows = con.execute(QUERY + ' ORDER BY PartNumber').fetchall()
+        links = con.execute('SELECT TMPPRTNO FROM TMPPRTS').fetchall()
+        note('EdgeTypes', len(rows), 'TMPPRTS', links, 'integrity OK')
+        if capture:
+            new = con.execute('SELECT PartNumber, PartType, SchematicPart, PCBFootprint, "Value", '
+                              'Description, Integer64, typeof(Integer64) FROM EdgeTypes '
+                              "WHERE PartNumber LIKE 'TMP-%'").fetchall()
+            note('Capture rows', new)
+            require(len(new) == 1 and new[0][4:] == ('33k', 'TEST-6245', 2147483648, 'integer'),
+                    'Check the new part, trace and screenshot')
+            require(links == [(new[0][0],)], 'Missing temporary part link')
+        else:
+            require(len(rows) == 5 and not links, 'Unexpected fixture contents')
+        return rows
+
+
+class Probe:
+    def __init__(self, module, note):
+        self.lib, self.note = module, note
+
+    def fn(self, name, *types):
+        f = getattr(self.lib, 'SQL' + name)
+        f.restype, f.argtypes = S, types
+        return f
+
+    def state(self, kind, h):
+        code, msg, length = C.create_string_buffer(12), C.create_string_buffer(1024), S()
+        diag = self.fn('GetDiagRecW', S, P, S, P, P, P, S, P)
+        rc = diag(kind, h, 1, code, None, msg, 512, C.byref(length))
+        require(rc in (0, 1), f'SQLGetDiagRecW rc={rc}')
+        state = code.raw[:10].decode('utf-16le')
+        self.note('Diagnostic', state, msg.raw[:length.value * 2].decode('utf-16le'))
+        return state
+
+    def ok(self, rc, kind, h, label):
+        if rc not in (0, 1):
+            raise AssertionError(f'{label} rc={rc} {self.state(kind, h)}')
+
+    @contextmanager
+    def handle(self, kind, parent=None):
+        h = P()
+        require(self.fn('AllocHandle', S, P, P)(kind, parent, C.byref(h)) == 0, f'Alloc {kind}')
+        try:
+            yield h
+        finally:
+            require(self.fn('FreeHandle', S, P)(kind, h) == 0, f'Free {kind}')
+
+    def catalog(self, h, expected):
+        with self.handle(3, h) as st:
+            columns = self.fn('ColumnsW', P, P, S, P, S, P, S, P, S)
+            self.ok(columns(st, None, 0, None, 0, wide('EdgeTypes'), -3, wide('Integer64'), -3),
+                    3, st, 'SQLColumns')
+            self.ok(self.fn('Fetch', P)(st), 3, st, 'Catalog fetch')
+            actual = tuple(int(self.text(st, i)) for i in (5, 7))
+            self.note('SQLColumns type/size', actual)
+            require(actual == expected, 'Catalog type/size')
+
+    def identifiers(self, h, expected):
+        for name, decl, typ in [('KeyTest', 'bIgInT(19) NOT NULL PRIMARY KEY', expected[0]),
+                                ('RowTest', 'TEXT', -5)]:
+            with self.handle(3, h) as st:
+                sql = wide(f'CREATE TEMP TABLE {name}(v {decl})')
+                self.ok(self.fn('ExecDirectW', P, P, I)(st, sql, -3), 3, st, 'Temporary key')
+            with self.handle(3, h) as st:
+                special = self.fn('SpecialColumnsW', P, U, P, S, P, S, P, S, U, U)
+                self.ok(special(st, 1, None, 0, None, 0, wide(name), -3, 2, 0),
+                        3, st, 'SQLSpecialColumns')
+                self.ok(self.fn('Fetch', P)(st), 3, st, 'Best row identifier')
+                require(int(self.text(st, 3)) == typ, f'Wrong key type for {name}')
+        self.note('PASS declared key and synthetic rowid')
+
+    def text(self, st, col):
+        buf, n = C.create_string_buffer(128), L()
+        self.ok(self.fn('GetData', P, U, S, P, L, P)(st, col, 1, buf, len(buf), C.byref(n)),
+                3, st, 'SQLGetData')
+        return buf.value
+
+    def describe(self, st, col, expected):
+        typ, size, name = S(), UL(), C.create_string_buffer(256)
+        desc = self.fn('DescribeColW', P, U, P, S, P, P, P, P, P)
+        self.ok(desc(st, col, name, 128, None, C.byref(typ), C.byref(size), None, None),
+                3, st, 'SQLDescribeCol')
+        require((typ.value, size.value) == expected, f'Column {col} got {typ.value}/{size.value}')
+        if col == 8:
+            column_type = L()
+            colattr = self.fn('ColAttributeW', P, U, U, P, S, P, P)
+            self.ok(colattr(st, col, 2, None, 0, None, C.byref(column_type)), 3, st, 'Column type')
+            require(I(column_type.value).value == expected[0], 'SQLColAttribute')
+            descriptor = P()
+            attr = self.fn('GetStmtAttrW', P, I, P, I, P)
+            self.ok(attr(st, 10012, C.byref(descriptor), C.sizeof(P), None), 3, st, 'IRD')
+            get = self.fn('GetDescFieldW', P, S, S, P, I, P)
+            size_field = (1005, S(), 19) if expected[0] == -5 else (1003, UL(), 20)
+            for field, value, want in ((2, S(), expected[0]), size_field):
+                self.ok(get(descriptor, col, field, C.byref(value), C.sizeof(value), None),
+                        4, descriptor, 'SQLGetDescField')
+                require(value.value == want, f'IRD {field} returned {value.value}')
+
+    def scan(self, h, refs, expected, target):
+        with self.handle(3, h) as st:
+            attr = self.fn('SetStmtAttrW', P, I, P, I)
+            self.ok(attr(st, 6, P(3), 0), 3, st, 'Static cursor')
+            self.ok(attr(st, 7, P(1), 0), 3, st, 'Read-only cursor')
+            if sys.platform == 'win32' and expected[0] != -9:
+                sql = self.fn('PrepareA', P, P, I)(st, QUERY.encode('mbcs'), -3)
+            else:
+                sql = self.fn('PrepareW', P, P, I)(st, wide(QUERY), -3)
+            self.ok(sql, 3, st, 'Prepare EdgeTypes')
+            self.describe(st, 7, (4, 10))
+            self.describe(st, 8, expected)
+            self.ok(self.fn('Execute', P)(st), 3, st, 'Execute')
+            self.describe(st, 8, expected)
+            buffers, lengths = [], []
+            bind = self.fn('BindCol', P, U, S, P, L, P)
+            for col, ctype in enumerate([1] * 6 + [4, target, 8, 8, 1], 1):
+                n = {4: 4, -25: 8, 8: 8}.get(ctype, 256)
+                data, length = C.create_string_buffer(n), L()
+                buffers.append(data)
+                lengths.append(length)
+                self.ok(bind(st, col, ctype, data, n, C.byref(length)), 3, st, 'SQLBindCol')
+            fetch = self.fn('ExtendedFetch', P, U, L, P, P)
+            count, status = UL(), U()
+            for ref in refs:
+                rc = fetch(st, 1, 1, C.byref(count), C.byref(status))
+                if target == 4:
+                    require(rc == -1 and self.state(3, st) == '22003', 'Expected LONG overflow')
+                    self.note('PASS explicit SQL_C_LONG overflow', ref[0], 'row status', status.value)
+                    return
+                self.ok(rc, 3, st, 'SQLExtendedFetch')
+                require(count.value == 1 and status.value == 0, 'Expected one successful row')
+                require(buffers[0].value == ref[0].encode(), 'PartNumber')
+                n, data = lengths[7].value, buffers[7].raw
+                if ref[7] is None:
+                    require(n == -1, 'SQL_NULL_DATA')
+                elif target == -25:
+                    require(n == 8 and int.from_bytes(data, 'little', signed=True) == ref[7],
+                            'SQL_C_SBIGINT')
+                else:
+                    enc = 'utf-16le' if target == 99 and expected[0] == -9 else 'ascii'
+                    raw = str(ref[7]).encode(enc)
+                    require(n == len(raw) and data[:n] == raw, f'{ref[0]} got {n} bytes {data[:42]!r}')
+            require(fetch(st, 1, 1, C.byref(count), C.byref(status)) == 100, 'Expected SQL_NO_DATA')
+            self.note('PASS five rows incl. NULL', expected, 'C type', target)
+
+    def write(self, h):
+        with self.handle(3, h) as st:
+            sql = ("INSERT INTO EdgeTypes (PartNumber, PartType, SchematicPart, PCBFootprint, "
+                   "\"Value\", Description, Integer64) VALUES "
+                   "('TMP-PROBE', 'Resistor', 'R', 'RES_0603', '33k', 'TEST-6245', ?)")
+            self.ok(self.fn('PrepareW', P, P, I)(st, wide(sql), -3), 3, st, 'Prepare insert')
+            value, n = C.create_string_buffer(b'-9223372036854775808'), L(20)
+            bind = self.fn('BindParameter', P, U, S, S, S, UL, S, P, L, P)
+            self.ok(bind(st, 1, 1, 1, 12, 20, 0, value, len(value), C.byref(n)), 3, st, 'Bind')
+            self.ok(self.fn('Execute', P)(st), 3, st, 'Insert')
+        with self.handle(3, h) as st:
+            sql = "SELECT Integer64, typeof(Integer64) FROM EdgeTypes WHERE PartNumber='TMP-PROBE'"
+            self.ok(self.fn('ExecDirectW', P, P, I)(st, wide(sql), -3), 3, st, 'Check insert')
+            self.ok(self.fn('Fetch', P)(st), 3, st, 'Inserted row')
+            require((self.text(st, 1), self.text(st, 2)) == (value.value, b'integer'), 'Value/storage')
+            self.note('PASS bound text stored exactly as integer')
+
+    def check(self, connection, refs, enabled, unicode=False):
+        expected = ((-9 if unicode else 12), 20) if enabled else (-5, 19)
+        with self.handle(1) as env:
+            self.ok(self.fn('SetEnvAttr', P, I, P, I)(env, 200, P(3), 0), 1, env, 'ODBC 3')
+            with self.handle(2, env) as h:
+                connect = self.fn('DriverConnectW', P, P, P, S, P, S, P, U)
+                out, length = C.create_string_buffer(8192), S()
+                self.ok(connect(h, None, wide(connection), -3, out, 4096, C.byref(length), 0),
+                        2, h, 'SQLDriverConnect')
+                try:
+                    result = out.raw[:length.value * 2].decode('utf-16le')
+                    if 'BigIntAsText=' in connection:
+                        require(f'BigIntAsText={int(enabled)};' in result, 'Completed BigIntAsText')
+                    else:
+                        require('BigIntAsText=' not in result, 'Cached DSN option')
+                    info = C.create_string_buffer(16)
+                    self.ok(self.fn('GetInfoW', P, U, P, S, P)(h, 25, info, len(info), None),
+                            2, h, 'SQL_DATA_SOURCE_READ_ONLY')
+                    self.note('SQL_DATA_SOURCE_READ_ONLY', info.raw[:2].decode('utf-16le'))
+                    require(info.raw[:2] == b'N\0', 'Expected writable private copy')
+                    self.ok(self.fn('SetConnectAttrW', P, I, P, I)(h, 102, None, 0),
+                            2, h, 'Autocommit off')
+                    try:
+                        self.catalog(h, expected)
+                        self.identifiers(h, expected)
+                        for target in ((1, 99, -25, 4) if enabled else (4, -25)):
+                            self.scan(h, refs, expected, target)
+                        if enabled:
+                            self.write(h)
+                    finally:
+                        self.ok(self.fn('EndTran', S, P, S)(2, h, 1), 2, h, 'Rollback')
+                finally:
+                    self.ok(self.fn('Disconnect', P)(h), 2, h, 'Disconnect')
+                return result
+
+
+def flags(reg, key):
+    saved = {}
+    for field in FLAGS:
+        try:
+            value = str(reg.QueryValueEx(key, field)[0])
+            saved[field] = value if value in ('0', '1') else 'other'
+        except FileNotFoundError:
+            saved[field] = 'unset'
+    return saved
+
+
+def station(db, template, refs, note):
+    import winreg as reg
+    from test_windows_trace import dialog
+
+    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
+        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
+    digest = sha256(dll.read_bytes()).hexdigest()
+    note('DLL SHA256', digest)
+    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    for hive, label in ((reg.HKEY_CURRENT_USER, 'User'), (reg.HKEY_LOCAL_MACHINE, 'System')):
+        try:
+            with reg.OpenKey(hive, ODBC_INI + '\\CIS_TYPES') as key:
+                note('CIS_TYPES', label, flags(reg, key))
+        except FileNotFoundError:
+            note('CIS_TYPES', label, 'absent')
+    probe = Probe(C.WinDLL('odbc32.dll'), note)
+    with user_dsn(reg, db, dll, 1, 1, 1) as name:
+        keypath = ODBC_INI + '\\' + name
+        note('Temporary DSN', name)
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+            for field, value in dict(ReadOnly=0, UnicodeSearch=0, ForceDSNDatabase=1,
+                                     AdvisoryAccessMode=1, IgnoreConnectionReadOnly=1, BigInt=0,
+                                     CatalogMode='Standard', Tracefile=db.parent / 'driver.log').items():
+                reg.SetValueEx(key, field, 0, reg.REG_SZ, str(value))
+        connection = f'DSN={name};ReadOnly=1;'
+        replay = probe.check(connection, refs, False)
+        note('PASS default BIGINT')
+        dialog(name, 'Compatibility → BIGINT as text. Включите только этот флажок.\n'
+               'Оставьте три настройки доступа включёнными. Нажмите OK.',
+               True, 'Capture CIS — проверка BIGINT')
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath) as key:
+            saved = flags(reg, key)
+            note('Temporary settings', saved)
+            require(saved == dict(zip(FLAGS, '00111101')), 'Unexpected Compatibility settings')
+            require(Path(reg.QueryValueEx(key, 'Database')[0]) == db, 'Wrong database')
+        probe.check(replay, refs, True)
+        probe.check(connection, refs, True)
+        probe.check(connection + 'BigIntAsText=0;', refs, False)
+        require(inspect_copy(db, note) == refs, 'Rollback')
+        note('PASS ODBC and rollback')
+        dbc = db.with_name('EdgeText.DBC')
+        copy_dbc(template, name, dbc)
+        note('READY Capture', name, dbc)
+        note('Выберите эту DBC. Создайте одну деталь по инструкции. Верните прежнюю DBC.')
+        note('Закройте Capture и только затем нажмите Enter здесь, в том числе при ошибке.')
+        input()
+        rows = inspect_copy(db, note, capture=True)
+        require(rows[:5] == refs and len(rows) == 6, 'Original rows or row count changed')
+    note('PASS Capture part and TMPPRTS, temporary DSN removed')
+
+
+def run(folder, note):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--library', type=Path, help='Local native driver for direct tests')
+    parser.add_argument('--fixtures', type=Path, default=ROOT.parents[1])
+    args = parser.parse_args()
+    require(C.sizeof(P) == 8, 'Use 64-bit Python')
+    source, dbc = args.fixtures / 'orcad_cis_types.db', args.fixtures / 'CIS_TYPES.DBC'
+    template = fixture_file(dbc, DBC_HASH)
+    db = folder / 'Edge.db'
+    with db.open('xb') as out:
+        out.write(fixture_file(source, DB_HASH))
+    refs = inspect_copy(db, note)
+    try:
+        if args.library:
+            copy_dbc(template, 'CIS_TEST_NATIVE', folder / 'EdgeText.DBC')
+            probe = Probe(C.CDLL(str(args.library.resolve())), note)
+            base = f'Database={db};NoCreat=1;'
+            probe.check(base + 'NoWCHAR=1;', refs, False)
+            probe.check(base + 'NoWCHAR=1;BigIntAsText=1;', refs, True)
+            probe.check(base + 'NoWCHAR=0;BigIntAsText=1;', refs, True, unicode=True)
+            require(inspect_copy(db, note) == refs, 'Rollback')
+            note('PASS native ODBC and rollback')
+        else:
+            station(db, template, refs, note)
+    finally:
+        fixture_file(source, DB_HASH)
+        fixture_file(dbc, DBC_HASH)
+        note('Source DB and DBC hashes unchanged')
+
+
+if __name__ == '__main__':
+    folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    (folder / 'screenshots').mkdir()
+    with (folder / 'bigint.log').open('x', encoding='utf-8') as log:
+        def note(*values):
+            print(*values, flush=True)
+            print(*values, file=log, flush=True)
+
+        note('Log', log.name)
+        try:
+            run(folder, note)
+        except BaseException:
+            traceback.print_exc(file=log)
+            note('FAIL CIS BIGINT')
+            raise
+        note('PASS CIS BIGINT')

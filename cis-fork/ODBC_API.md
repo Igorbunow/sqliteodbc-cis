@@ -2845,3 +2845,22 @@ key cases on 2026-12-20 with alpha.352 (671169f). The installed DLL
 matched the local build. Direct access, the 3.0 and 3.8 manager probes
 and both StepAPI runs of System.Data.Odbc passed. The partial key
 observations in .NET still used no generated writes.
+
+## Optional BIGINT result mapping — alpha.354
+
+[BigIntAsText](COMPATIBILITY.md#bigint-presentation) uses the same type
+and size rules as a VARCHAR(20) declaration in result metadata,
+SQLColumns and declared SQLSpecialColumns identifiers. SQLDescribeCol,
+SQLColAttribute, the IRD and SQL_C_DEFAULT reflect the reported type.
+SQLGetTypeInfo, inferred parameter targets, explicitly bound C types
+and synthetic row identifiers keep their original behavior. In particular,
+an explicit SQL_C_SBIGINT can still fetch the signed integer. A request
+for SQL_C_LONG that loses whole digits still reports 22003 as specified
+by [ODBC numeric conversions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/sql-to-c-numeric?view=sql-server-ver17).
+
+The [Capture regression](tests/test_cis_bigint.py) checks a static cursor
+with eleven bound columns, explicit overflow, narrow and wide text
+defaults in the direct driver, NULLs, best row identifiers and a text
+parameter inserted into BIGINT followed by rollback. The Windows path
+also checks a saved User DSN, replay and an explicit opt-out before the
+operator creates a part in Capture.
