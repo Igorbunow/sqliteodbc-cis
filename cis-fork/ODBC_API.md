@@ -188,7 +188,8 @@ from the script directory. No existing DSN or Capture project is needed.
 | Explicit Unicode functions and read-only search preview | 4 + 6 |
 | CIS values, catalog metadata and LIKE escapes in preview and standard modes | 21 + 12 + 4 + 4 |
 | Catalog modes and saved connection strings | 93 |
-| Full run with the new suite | 360 |
+| CIS file switching with a live read-only connection and BIGINT data | 144 |
+| Expected full run with all 13 suites | 504 |
 
 Stage the output of [the synthetic fixture generator](tests/make_orcad_cis_types_fixture.py)
 as `acceptance/<test directory>/types.db`. The runner checks the reference
@@ -219,7 +220,10 @@ deviations still apply.
 
 Run `py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite catalog-mode`
 to check only the new [catalog suite](tests/test_windows_catalog_mode.py).
-Expect `SUITE PASS catalog-mode 93 groups`. The Windows run is pending.
+Windows x64 build 22622 passed all 93 groups with scripts at `83ef93a`
+and package `cis-734905e` (run `20261220T181353.194503Z`). This brings
+the cumulative result to 360 functional passes over three runs, with
+the same six ANSI diagnostic length deviations.
 Each invocation writes new logs. A single suite never reports a full
 regression pass.
 
@@ -239,6 +243,47 @@ directions. The saved string retains its explicit mode. With
 With `ForceDSNDatabase=1` it opens the replacement (84). A fresh DSN
 connection always uses the new mode and marker 84. The suite verifies
 the saved settings, both file hashes, row contents and integrity.
+
+All 32 replays matched these expectations. The cached string selected
+42 in the 16 cases without forced routing and 84 in the other 16.
+All 32 fresh connections selected 84. Both files passed the independent
+SQLite and byte comparisons.
+
+### CIS switching with a live reader
+
+Run `py -3-64 -X utf8 test_client_regression.py --package cis-734905e --suite cis-switch`
+for the [live reader test](tests/test_windows_cis_switch.py). Windows
+acceptance is pending. Expect `SUITE PASS cis-switch 144 groups`.
+The suite uses Windows ACP 1251 and disposable files with Cyrillic names
+and a semicolon. It does not require Capture.
+
+A client requests read-only access to file A and keeps the connection
+open. The test redirects the DSN to B and reverses its inherited
+`BigIntAsText` setting. Another connection replays the completed
+string containing the original path and `ReadOnly=1`. After disconnect
+it reuses the same handle for SQLConnect with the DSN name alone.
+
+| Saved policy after switching | Replay | Fresh connection |
+|---|---|---|
+| All three CIS switches on | B writable | B writable |
+| ForceDSNDatabase off | A read-only | B writable |
+| AdvisoryAccessMode off | B read-only | B writable |
+| IgnoreConnectionReadOnly off | B read-only | B writable |
+| Stored ReadOnly on | B read-only | B read-only |
+| UnicodeSearch on | B read-only | B read-only |
+
+The six cases run with ODBC 2, 3 and 3.8, four ANSI/Unicode route
+combinations and both BIGINT presentations. The original connection
+must retain its metadata and reject writes. The suite checks both
+signed 64-bit limits as text and, for 3.x, as SQL_C_SBIGINT. In writable
+replays an update and an insert are rolled back, repeated and committed.
+Independent reads check transaction visibility, the exact stored integer
+9007199254740993, integrity of both databases and the original file hash.
+
+On Linux, 24 explicit connection cases passed directly and through
+unixODBC with SQLite 3.55.0. These covered the two BIGINT presentations,
+read-only rejection, rollback and commit. Windows DSN policies and
+UnicodeSearch require the Windows run.
 
 ## Remaining work
 
