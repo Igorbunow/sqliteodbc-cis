@@ -1678,19 +1678,56 @@ first. The [alpha.354 comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-
 used a writable test DSN with both **Always report BIGINT** and
 **BIGINT as text** off.
 
-1. Close Capture. Copy the DBC and keep the original for rollback.
-2. Locate the DbFieldDef for the affected table and DBFieldName.
-   For EdgeTypes.Integer64, change DBFieldType from -5 to 12
-   (SQL_VARCHAR) and DBFieldPrecision from 19 to 20. DBFieldLength
-   was already 20. Leave the other fields and the SQLite schema alone.
-3. Open the copy in a fresh Capture session. Verify the selected DSN
-   and test a part on a disposable database. Check the stored value
-   and its SQLite type. Recheck the mapping if the DBC is regenerated.
-
 Reserve **BIGINT as text** for applications that need the driver to
 advertise text across all declared BIGINT columns. It does not grant
 write access. If a client explicitly binds SQL_C_LONG, values outside
 the signed 32-bit range still return 22003.
+
+### Signed BIGINT client bindings
+
+In an ODBC 3 application that controls its own buffers, use SQL_C_SBIGINT
+with SQLBIGINT storage for a signed SQL_BIGINT column. For example, bind
+column 8 with `SQLBindCol(stmt, 8, SQL_C_SBIGINT, &value, sizeof value, &ind)`
+where `value` is SQLBIGINT and `ind` is SQLLEN. Keep both alive while bound.
+Check the return codes and SQL_NULL_DATA before reading the value.
+For SQLBindParameter use SQL_C_SBIGINT as ValueType and SQL_BIGINT as
+ParameterType. Avoid conversion through a double for large integers.
+
+The application selects the [C target and buffer](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindcol-function?view=sql-server-ver17).
+SQL_C_DEFAULT also selects a signed 64-bit target for native SQL_BIGINT
+in this driver. The driver cannot widen a four-byte application buffer.
+SQL_C_SBIGINT is a [C type](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-data-types?view=sql-server-ver17).
+A Capture DBFieldType holds an SQL type.
+
+### Capture DBC utility
+
+1. Close Capture. Run [cis_dbc_bigint.py](tools/cis_dbc_bigint.py) with
+   Python 3 and Tk. From the repository root use
+   `py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py`.
+2. Open the original UTF-8 CFGManager DBC. Select the affected table
+   and DB column, for example EdgeTypes and Integer64. Use Ctrl for more
+   fields. A single candidate is preselected.
+3. Click **Сохранить копию…** and choose an unused .DBC name. The tool
+   verifies the copy. Existing files are never replaced.
+4. Open the copy in a fresh Capture session. Verify the selected DSN
+   and test a part on a disposable database. Check the stored value and
+   its SQLite type. Reselect the original DBC to restore the mapping.
+   Repeat the conversion if Capture regenerates the DBC.
+
+For command-line use, list the eligible pairs and repeat `--field`
+for each exact TableName and DBFieldName to convert. Tk is optional here.
+
+```powershell
+py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py "C:\333\CIS_TYPES.DBC" --list
+py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py "C:\333\CIS_TYPES.DBC" --field EdgeTypes Integer64 --output "C:\333\CIS_TYPES_Copy.DBC"
+```
+
+For each selected DbFieldDef the tool changes DBFieldType from -5 to
+12 (SQL_VARCHAR), sets DBFieldPrecision to 20 and increases DBFieldLength
+to 20 only if smaller. All other bytes, including the DSN, are preserved.
+The utility works offline and never opens the database. It rejects DTDs,
+ambiguous BIGINT mappings and edits to a source changed during selection.
+Each run logs its status under `logs/dbc-*.log` beside the script.
 
 ### Alpha.161 GUID conversion escape
 

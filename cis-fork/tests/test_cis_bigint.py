@@ -12,6 +12,13 @@ import traceback
 from test_windows_odbc import DRIVER, I, L, ODBC_INI, ODBC_INST, P, S, U, UL, require, user_dsn
 
 ROOT = Path(__file__).resolve().parent
+# The Windows handoff places the standalone converter alongside this probe.
+if not (ROOT / 'cis_dbc_bigint.py').is_file():
+    sys.path.insert(0, str(ROOT.parent / 'tools'))
+from cis_dbc_bigint import convert
+
+SQL_C_SBIGINT, SQL_BIGINT, SQL_C_CHAR = -25, -5, 1
+MAPPED_HASH = 'a01f93c801f9e4574725b37f6f63d5670b8bbf785222dd486ab3cb1bb76028cb'
 DB_HASH = 'e917ab7028209a24f3c58be78fc8b1a137b1574c80086adda1c93a4322b83220'
 DBC_HASH = 'c4f0440c90735e45744b6f9157353bb9837b5196a328cfbde332e4ebaead5c67'
 QUERY = ('SELECT "PartNumber","PartType","SchematicPart","PCBFootprint","Value","Description",'
@@ -31,23 +38,13 @@ def fixture_file(path, digest):
 
 
 def copy_dbc(data, name, target, *, text=True):
-    # Only the known synthetic template is accepted. Keep its encoding and layout.
+    if text:
+        data = convert(data, [('EdgeTypes', 'Integer64')])
+        require(sha256(data).hexdigest() == MAPPED_HASH, 'Unexpected changes to the verified DBC')
     old = b'<DSNName>CIS_TYPES</DSNName>'
     require(data.count(old) == 1, 'Expected one fixture DSN')
-    data = data.replace(old, f'<DSNName>{name}</DSNName>'.encode('ascii'))
-    if not text:
-        with target.open('xb') as out:
-            out.write(data)
-        return
-    start = data.index(b'<DBFieldName>Integer64</DBFieldName>')
-    end = data.index(b'</DbFieldDef>', start)
-    field = data[start:end]
-    for key, before, after in (('DBFieldType', -5, 12), ('DBFieldPrecision', 19, 20)):
-        tag = f'<{key}>{before}</{key}>'.encode()
-        require(field.count(tag) == 1, 'Unexpected Integer64 mapping')
-        field = field.replace(tag, f'<{key}>{after}</{key}>'.encode())
     with target.open('xb') as out:
-        out.write(data[:start] + field + data[end:])
+        out.write(data.replace(old, f'<DSNName>{name}</DSNName>'.encode('ascii')))
 
 
 def inspect_copy(db, note, capture=False):
@@ -214,6 +211,49 @@ class Probe:
             require((self.text(st, 1), self.text(st, 2)) == (value.value, b'integer'), 'Value/storage')
             self.note('PASS bound text stored exactly as integer')
 
+    def integer_io(self, h):
+        """Compare 8-byte C bindings to the text-to-BIGINT input seen in Capture B."""
+        values = (-(1 << 63), -(1 << 31) - 1, 0, 1 << 31, (1 << 53) + 1, (1 << 63) - 1, None)
+        direct = self.fn('ExecDirectW', P, P, I)
+        with self.handle(3, h) as st:
+            self.ok(direct(st, wide('CREATE TEMP TABLE CIS64(v BIGINT)'), -3), 3, st, 'Temp table')
+        for ctype in (SQL_C_SBIGINT, SQL_C_CHAR):
+            with self.handle(3, h) as st:
+                sql = wide('INSERT INTO temp.CIS64 VALUES (?)')
+                self.ok(self.fn('PrepareW', P, P, I)(st, sql, -3), 3, st, 'Prepare BIGINT')
+                buf = C.c_int64() if ctype == SQL_C_SBIGINT else C.create_string_buffer(21)
+                length = L()
+                bind = self.fn('BindParameter', P, U, S, S, S, UL, S, P, L, P)
+                self.ok(bind(st, 1, 1, ctype, SQL_BIGINT, 19, 0, C.byref(buf), C.sizeof(buf),
+                             C.byref(length)), 3, st, 'Bind BIGINT')
+                for value in values:
+                    if value is None:
+                        length.value = -1
+                    elif ctype == SQL_C_SBIGINT:
+                        buf.value, length.value = value, C.sizeof(buf)
+                    else:
+                        buf.value = str(value).encode('ascii')
+                        length.value = len(buf.value)
+                    self.ok(self.fn('Execute', P)(st), 3, st, 'Insert BIGINT')
+        with self.handle(3, h) as st:
+            sql = wide('SELECT v, typeof(v) FROM temp.CIS64 ORDER BY rowid')
+            self.ok(direct(st, sql, -3), 3, st, 'Read integers')
+            self.describe(st, 1, (SQL_BIGINT, 19))
+            number, length = C.c_int64(), L()
+            bind = self.fn('BindCol', P, U, S, P, L, P)
+            self.ok(bind(st, 1, SQL_C_SBIGINT, C.byref(number), C.sizeof(number), C.byref(length)),
+                    3, st, 'Bind 64-bit result')
+            fetch = self.fn('Fetch', P)
+            for value in values * 2:
+                self.ok(fetch(st), 3, st, 'Fetch integer')
+                if value is None:
+                    require(length.value == -1 and self.text(st, 2) == b'null', 'BIGINT NULL')
+                else:
+                    require(length.value == 8 and number.value == value, f'BIGINT mismatch {value}')
+                    require(self.text(st, 2) == b'integer', 'Expected integer storage')
+            require(fetch(st) == 100, 'Unexpected extra BIGINT row')
+        self.note('PASS SQL_C_SBIGINT and SQL_C_CHAR to SQL_BIGINT, 14 exact results incl. NULLs')
+
     def check(self, connection, refs, enabled, unicode=False):
         expected = ((-9 if unicode else 12), 20) if enabled else (-5, 19)
         with self.handle(1) as env:
@@ -243,6 +283,8 @@ class Probe:
                             self.scan(h, refs, expected, target)
                         if enabled:
                             self.write(h)
+                        else:
+                            self.integer_io(h)
                     finally:
                         self.ok(self.fn('EndTran', S, P, S)(2, h, 1), 2, h, 'Rollback')
                 finally:
@@ -297,23 +339,34 @@ def compare_dbc(db, template, name, refs, note):
     return False
 
 
-def station(db, template, refs, note, compare_package):
+def station(db, template, refs, note, compare_package, verify_package):
     import winreg as reg
-    from test_windows_trace import dialog
 
     with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
         dll = Path(reg.QueryValueEx(key, 'Driver')[0])
     digest = sha256(dll.read_bytes()).hexdigest()
     note('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / (compare_package or ROOT.name) / 'SHA256SUMS'
+    package = verify_package or compare_package or ROOT.name
+    manifest = ROOT.parents[1] / 'packs' / package / 'SHA256SUMS'
     require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
+    probe = Probe(C.WinDLL('odbc32.dll'), note)
+    if verify_package:
+        copy_dbc(template, 'CIS_TYPES', db.with_name('CIS_TYPES_Integer64.DBC'))
+        note('PASS DBC copy matches verified B mapping')
+        base = f'Driver={{{DRIVER}}};Database={db};NoCreat=1;NoWCHAR=1;OEMCP=1;'
+        probe.check(base + 'BigIntAsText=0;', refs, False)
+        probe.check(base + 'BigIntAsText=1;', refs, True)
+        require(inspect_copy(db, note) == refs, 'Unexpected changes after rollback')
+        note('PASS Windows ODBC and rollback')
+        return True
+
+    from test_windows_trace import dialog
     for hive, label in ((reg.HKEY_CURRENT_USER, 'User'), (reg.HKEY_LOCAL_MACHINE, 'System')):
         try:
             with reg.OpenKey(hive, ODBC_INI + '\\CIS_TYPES') as key:
                 note('CIS_TYPES', label, flags(reg, key))
         except FileNotFoundError:
             note('CIS_TYPES', label, 'absent')
-    probe = Probe(C.WinDLL('odbc32.dll'), note)
     with user_dsn(reg, db, dll, 1, 1, 1) as name:
         keypath = ODBC_INI + '\\' + name
         note('Temporary DSN', name)
@@ -365,6 +418,8 @@ def run(folder, note):
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--library', type=Path, help='Local native driver for direct tests')
+    mode.add_argument('--verify-only', metavar='PACKAGE',
+                      help='Check the converter and Windows ODBC without Capture or a DSN')
     mode.add_argument('--compare-dbc', metavar='PACKAGE',
                       help='Keep native BIGINT on Windows and compare the two DBC mappings')
     parser.add_argument('--fixtures', type=Path, default=ROOT.parents[1])
@@ -387,7 +442,7 @@ def run(folder, note):
             require(inspect_copy(db, note) == refs, 'Rollback')
             note('PASS native ODBC and rollback')
             return True
-        return station(db, template, refs, note, args.compare_dbc)
+        return station(db, template, refs, note, args.compare_dbc, args.verify_only)
     finally:
         fixture_file(source, DB_HASH)
         fixture_file(dbc, DBC_HASH)

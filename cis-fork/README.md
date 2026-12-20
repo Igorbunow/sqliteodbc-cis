@@ -94,7 +94,9 @@ with **BIGINT as text** off when just the DBC field used VARCHAR(20).
 Keep ordinary INTEGER columns unchanged. Reserve the DSN-wide option
 for clients that still need it. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
 for the exact mapping and [the comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
-for the tested scope.
+for the tested scope. The [DBC utility](tools/cis_dbc_bigint.py) creates
+a separate file for selected BIGINT fields without changing the DSN.
+See [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
 
 ## Why this fork exists
 
