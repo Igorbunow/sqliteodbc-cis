@@ -793,6 +793,27 @@ remains available. Scrollable cursors support SQLSetPos and SQLGetData.
 An unpositioned result returns 24000 and negative buffer lengths return
 HY090 in ODBC 3. An actual NULL still reports SQL_NULL_DATA.
 
+### Position-only fetches since alpha.371
+
+Set SQL_ATTR_RETRIEVE_DATA to SQL_RD_OFF to advance with SQLFetch,
+SQLFetchScroll or SQLExtendedFetch and receive bookmarks, row counts
+and status. Ordinary bound values and length or indicator fields stay
+untouched. SQLite still evaluates the query and the driver retains its
+normal cursor data. This option controls delivery to application buffers.
+
+Use SQLGetData for an explicit column read. For a scrollable rowset use
+SQLSetPos with SQL_POSITION to select a row first. SQL_REFRESH fills the
+selected bindings and SQL_FETCH_BY_BOOKMARK fills the requested slots,
+including when SQL_RD_OFF is still set. Earlier versions could report
+success without copying data in these calls. Applications that need only
+the position should use SQL_POSITION. Set SQL_RD_ON to resume automatic
+delivery at the next fetch.
+
+Scrollable catalog results support positioning, refresh from the cached
+catalog and reading by ordinal bookmarks. Rerun the catalog function for
+new schema information. Catalog writes remain unavailable.
+See the [test matrix](ODBC_API.md#cursor-retrieval-on-alpha371).
+
 ## Alpha.68 SQLGetData streams
 
 Consecutive reads of a completed column return SQL_NO_DATA until another

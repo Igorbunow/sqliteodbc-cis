@@ -1029,13 +1029,50 @@ five-row writes with a two-row RETURNING cap. A separate SQLite process
 confirmed the release boundary at limits one, two and three on all
 three routes.
 
+Windows x64 passed the upgrade from alpha.369 on 2026-12-20 UTC
+(`bc9f3d9`). The installed DLL matched the package and the temporary DSN
+retained its 16 settings before cleanup. All 432 scans, 24 catalog calls
+and six peer commits matched the Linux run. Independent reads of the six
+limits databases found only the expected change of 20 to 21 on row two.
+All 31 databases passed integrity checks. All 4,788 metadata records
+matched. The 504 client groups retained six known ANSI length exceptions.
+
+## Cursor retrieval on alpha.371
+
+With SQL_ATTR_RETRIEVE_DATA set to SQL_RD_OFF on alpha.370, SQLGetData
+returned SQL_SUCCESS for the second row but left the original buffer and
+length at -77 and -88. A repeat returned SQL_NO_DATA. Explicit refresh
+and bulk bookmark reads also reported success without copying values.
+SQLSetPos could not position a scrollable catalog result.
+
+Alpha.371 applies [SQL_RD_OFF](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/scrolling-and-fetching-rows-odbc?view=sql-server-ver17)
+when fetching into ordinary bound columns. Bookmarks, statuses and counts
+are still delivered. Applications can explicitly request a column with
+[SQLGetData](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdata-function?view=sql-server-ver17),
+refresh bound slots with [SQLSetPos](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetpos-function?view=sql-server-ver17)
+or fetch them by bookmark with [SQLBulkOperations](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbulkoperations-function?view=sql-server-ver17).
+Forward-only multirow fetches still restrict SQLGetData to bookmarks.
+Scrollable catalogs use ordinal bookmarks and cached data. They remain
+read-only. See [retrieval semantics](COMPATIBILITY.md#position-only-fetches-since-alpha371).
+
+The [retrieval suite](tests/test_cursor_retrieval.py) reproduced the
+failure on alpha.370 and passed on Linux with direct Unicode and
+unixODBC ANSI and Unicode calls, including ASan and UBSan driver builds.
+With StepAPI off and on, 96 scans cover all four cursor types, both
+binding layouts, nonzero offsets, one- and two-row fetches and partial
+final rowsets. Tests exercise all four advertised SQL_GETDATA_EXTENSIONS
+bits, SQL_ARD_TYPE, UTF-16 chunks, embedded binary zeros, NULL, conversion
+errors with successful retries, 36 reordered bookmark batches and six
+catalogs after keyed statements. A separate direct SQLExtendedFetch
+probe passed eight cases with independent length and indicator arrays.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py MANIFEST_SHA256 --cursor-limits` on alpha.369
+`install_cis_acceptance.py MANIFEST_SHA256 --cursor-retrieval` on alpha.370
 with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. This includes the previous `--cursor-policy`
-checks with noninteractive ConfigDSN. Expect
-`PASS CURSOR LIMITS 432 scans 24 catalogs 6 peer commits` and
-`PASS CIS upgrade checks and cursor limits`.
+and synthetic types.db. This includes the previous `--cursor-limits`
+checks, then uses in-memory databases. Expect
+`PASS CURSOR RETRIEVAL 96 scans 36 bookmark batches 6 catalogs` and
+`PASS CIS upgrade checks and cursor retrieval`.
 
 ## Remaining work
 
@@ -1043,9 +1080,9 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [cursor limits](#cursor-limits-on-alpha370) on Windows.
-2. Continue the capability audit with SQLGetData on forward-only and
-   scrollable rowsets, including bound columns and SQL_ATTR_RETRIEVE_DATA.
+1. Verify [cursor retrieval](#cursor-retrieval-on-alpha371) on Windows.
+2. Continue the capability audit with cursor and bookmark lifetime across
+   commit, rollback, close and reexecution.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including

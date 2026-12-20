@@ -14128,6 +14128,8 @@ noconn:
     s->nrows = 0;
     s->rowp = s->rowprs = -1;
     s->isselect = -1;
+    /* A catalog always uses ordinal bookmarks, even after a keyed SELECT. */
+    s->has_rowid = -1;
     if (nret) {
 	*nret = s->ncols;
     }
@@ -19214,7 +19216,7 @@ bound:
     return SQL_SUCCESS;
 }
 
-static SQLRETURN dofetchbind(STMT *s, int rsi, int *row_errors);
+static SQLRETURN dofetchbind(STMT *s, int rsi, int *row_errors, int retrieve);
 
 /* A deleted static slot has no usable storage classes. Reserve a value
  * outside SQLite's type range in its first cell until result teardown. */
@@ -19663,8 +19665,11 @@ row_operation(STMT *s, int op, int bulk, SQLSETPOSIROW row)
         return SQL_ERROR;
     }
     s->changed_rows = 0;
-    if (s->isselect != 1 || s->curtype == SQL_CURSOR_FORWARD_ONLY || s->nrows < 0) {
-        setstat(s, -1, "static cursor required", "HY010");
+    /* Catalog rows support positioning and reading from the cached result.
+     * They never provide a target for an update, insertion or deletion. */
+    if ((s->isselect != 1 && !(s->isselect == -1 && (reading || op == SQL_POSITION))) ||
+        s->curtype == SQL_CURSOR_FORWARD_ONLY || s->nrows < 0) {
+        setstat(s, -1, "scrollable cursor required", "HY010");
         return SQL_ERROR;
     }
     if (bulk && op != SQL_ADD && !bound) {
@@ -19741,7 +19746,7 @@ badrow:
         columns = xmalloc(s->ncols);
         if (!columns) return nomem(s);
         memset(columns, 0, s->ncols);
-    } else if (!reading || !bulk || s->curtype == SQL_CURSOR_KEYSET_DRIVEN) {
+    } else if (s->isselect == 1 && (!reading || !bulk || s->curtype == SQL_CURSOR_KEYSET_DRIVEN)) {
         if (prepare_row_operation(s, op, &stmt, NULL) != SQL_SUCCESS) {
             return SQL_ERROR;
         }
@@ -19831,7 +19836,7 @@ resume_write:
                 }
             }
             s->rowp = index;
-            ret = dofetchbind(s, slot, NULL);
+            ret = dofetchbind(s, slot, NULL, 1);
             s->rowp = bulk || !row ? saved : index;
             row_result(s, slot, s->row_status0[slot]);
         } else {
@@ -24513,9 +24518,6 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
 	setstat(s, -1, "invalid column", (*s->ov3) ? "07009" : "S1002");
 	return SQL_ERROR;
     }
-    if (s->retr_data != SQL_RD_ON) {
-	return SQL_SUCCESS;
-    }
     if (!s->rows) {
 	*lenp = SQL_NULL_DATA;
 	goto done;
@@ -27086,11 +27088,13 @@ done:
  * Internal: fetch and bind from statement's current row
  * @param s statement pointer
  * @param rsi rowset index
+ * @param row_errors optional counter of per-row conversion errors
+ * @param retrieve copy ordinary columns in addition to bookmarks
  * @result ODBC error code
  */
 
 static SQLRETURN
-dofetchbind(STMT *s, int rsi, int *row_errors)
+dofetchbind(STMT *s, int rsi, int *row_errors, int retrieve)
 {
     int ret, i, withinfo = 0;
     if (snapshot_deleted(s, s->rowp)) {
@@ -27142,6 +27146,9 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
             row_bookmark(s, rsi, &bookmark, 1);
         }
     }
+    /* SQL_RD_OFF suppresses only automatic delivery on fetch. Explicit
+     * SQLGetData, SQL_REFRESH and SQL_FETCH_BY_BOOKMARK still return data. */
+    if (!retrieve) return SQL_SUCCESS;
     ret = SQL_SUCCESS;
     for (i = 0; s->bindcols && i < s->ncols; i++) {
 	BINDCOL *b = &s->bindcols[i];
@@ -27175,7 +27182,7 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
             SQLLEN length = 0;
             int split = b->indp != b->lenp;
             /* Reject before conversion can overwrite the application buffer. */
-            if (!b->indp && s->retr_data == SQL_RD_ON && s->rows &&
+            if (!b->indp && s->rows &&
                 s->rowp >= 0 && s->rowp < s->nrows &&
                 !s->rows[((size_t)s->rowp + 1) * s->ncols + i]) {
                 setstat(s, -1, "indicator required for NULL", "22002");
@@ -27188,9 +27195,9 @@ dofetchbind(STMT *s, int rsi, int *row_errors)
             }
             ret = getrowdata(s, (SQLUSMALLINT) i, type, dp,
                              width > INT_MAX ? INT_MAX : (int)width, &length, 0);
-            if (!split && lp && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON)
+            if (!split && lp && SQL_SUCCEEDED(ret))
                 memcpy(lp, &length, sizeof(length));
-            if (split && SQL_SUCCEEDED(ret) && s->retr_data == SQL_RD_ON) {
+            if (split && SQL_SUCCEEDED(ret)) {
                 SQLLEN ind = length == SQL_NULL_DATA ? SQL_NULL_DATA : 0;
                 if (b->indp) {
                     SQLULEN delta = (s->bind_offs ? *s->bind_offs : 0) +
@@ -27515,7 +27522,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	    if (s->nrows < 1) {
 		break;
 	    }
-	    ret = dofetchbind(s, i, &row_errors);
+	    ret = dofetchbind(s, i, &row_errors, s->retr_data == SQL_RD_ON);
             if (s->cursor_limit && (SQLULEN)s->s3stmt_rownum + 1 >= s->cursor_limit) {
                 /* Release the SQLite read lock now, without stepping past
                  * the bound or discarding the copied row and its bookmark. */
@@ -27643,7 +27650,7 @@ after_end:
                     break;
                 }
             }
-	    ret = dofetchbind(s, i, &row_errors);
+	    ret = dofetchbind(s, i, &row_errors, s->retr_data == SQL_RD_ON);
 	    if (!SQL_SUCCEEDED(ret)) {
 		break;
 	    } else if (ret == SQL_SUCCESS_WITH_INFO) {
