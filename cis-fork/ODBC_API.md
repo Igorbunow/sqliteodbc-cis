@@ -1,6 +1,6 @@
-# ODBC compatibility matrix — alpha.346 Windows baseline
+# ODBC compatibility matrix — alpha.347 Windows baseline
 
-The Windows x64 build at 145f859 uses SQLite 3.55.0 and advertises ODBC
+The Windows x64 build at ab2dd8f uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
 2026-12-20. The installed SHA-256 matched the local DLL. These results
 cover the listed scenarios. The historical inventory and subsequent
@@ -11,7 +11,7 @@ for recovery after a canceled commit.
 
 ## Windows x64 acceptance
 
-| Area | Verified on alpha.346 | Scope and limits |
+| Area | Verified on alpha.347 | Scope and limits |
 |---|---|---|
 | Scalar functions and conversions | 73 scalar cases, 18 interval operations and 339 conversion pairs per configuration, 3440 result checks total | Direct DLL and Windows Driver Manager, StepAPI off/on, direct SQL and prepared execution. Representative values only. |
 | Cursor reporting | All four cursor types on both routes with StepAPI off/on | Forward-only supports NEXT. Keyset reports bulk add. Tests use an ordered integer primary key. |
@@ -21,6 +21,7 @@ for recovery after a canceled commit.
 | Descriptors | Cross-connection and cross-environment ARD/APD copies, writable input IPD, 3 datetime and 13 interval subtypes, decimal conversion, reprepare, rebind and reset | IRD records are read-only. Output parameters and IPD names remain outside the writable subset. |
 | SQL translation | 14 translation cases per route, marker order, three batch modes and 25 direct rejection cases | MultiStatements is opt-in. Escape nesting is limited to 64. |
 | Canceled commit | HY008 followed by HY117 through Windows in both 3.x modes. Disconnect rolled back and the same DBC reconnected. | Direct callers can also resume work. The usual 25000 protection then applies. |
+| Connection deadlines | HYT00 on login and HYT01 on explicit and implicit commits after 1.001–1.020 s | ODBC 3.0 permitted recovery in the same transaction after an explicit timeout. ODBC 3.8 suspended the connection with HY117. |
 | Pool isolation | Direct reset and refusal checks. The previous alpha.345 manager test passed 12 controls, 8 file resets and 16 physical reopens for memory and AttachAs. | CPTimeout=60 was tested on a temporary registration in alpha.345 only. |
 
 ## Interface inventory
@@ -47,9 +48,9 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [login and connection deadlines](#connection-deadlines--alpha347) through the Windows Driver Manager.
+1. Verify [asynchronous connections](#asynchronous-connections--alpha348) through the Windows Driver Manager.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
-3. Keep asynchronous connection functions unadvertised until implemented and tested.
+3. Compare event support and recovery behavior across Windows manager versions.
 
 ## Historical alpha.219 audit of alpha.218
 
@@ -2614,4 +2615,47 @@ replaces that handler. No extra GUI or DSN override is required.
 Local ASan/UBSan runs passed direct and unixODBC 3.0 and 3.8 application
 tests for login, explicit and implicit commits, retry and data visibility.
 Direct tests also cover cancellation, the shorter SQLite busy limit and
-reset of both attributes. Windows acceptance is pending.
+reset of both attributes. Windows x64 passed on 2026-12-20 at ab2dd8f.
+The installed DLL matched the local build. Direct calls and both manager
+modes reached one-second deadlines in 1.001–1.020 s. A shorter SQLite
+limit of 80 ms returned HY000 in 87–94 ms in the direct tests. After a
+timed-out SQLEndTran, manager 03.81.22621.0000 allowed the 3.0 application
+to resume the transaction and reported HY117 in 3.8. Both modes reported
+HY117 after explicit cancellation. A separate reader verified the data
+after retry or disconnect with rollback.
+
+## Asynchronous connections — alpha.348
+
+The Windows Unicode DLL reports SQL_ASYNC_DBC_FUNCTIONS = 1. Set
+SQL_ATTR_ASYNC_DBC_FUNCTIONS_ENABLE to SQL_ASYNC_DBC_ENABLE_ON before or
+after connecting. The default is OFF. A successful pool reset clears the
+setting and notification registration. SQL_ATTR_ASYNC_ENABLE continues
+to control statements separately. The standard Unix build reports 0.
+
+| Call | Work submitted to the connection worker |
+|---|---|
+| SQLConnectW | Open a named data source. |
+| SQLDriverConnectW | Open a nonempty string with SQL_DRIVER_NOPROMPT. |
+| SQLBrowseConnectW | Open after all required fields have been supplied. Earlier calls return SQL_NEED_DATA immediately. |
+| SQLEndTran on a DBC | Commit or roll back a pending manual transaction. |
+| SQLSetConnectAttrW | Switch to autocommit when the switch must finish a transaction. |
+
+Dialogs, ordinary disconnect, short attribute changes and environment-wide
+transaction completion remain synchronous. After SQL_STILL_EXECUTING, keep
+all buffers and handles valid through collection. Use the [polling
+protocol](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/asynchronous-execution-polling-method)
+by repeating the same function with the original arguments. With
+SQL_ATTR_ASYNC_DBC_EVENT, wait for the event and call SQLCompleteAsync
+on the DBC. The manager supplies the driver's [notification callback
+and context](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-driver/notification-of-asynchronous-function-completion).
+
+One connection or statement operation can be pending per DBC. The slot
+remains occupied until collection. Conflicting calls return HY010.
+Permitted metadata reads see the pre-operation values. Foreground
+diagnostics do not replace the worker result. SQLCancelHandle requests
+cancellation on the DBC. The [deadline and recovery rules](#connection-deadlines--alpha347)
+still apply. A late cancel cannot undo a successful commit.
+
+The [compatibility probe](tests/test_odbc38_compat.py) checks temporary
+DSN and connection string opens, browse completion, lock waits, cancellation,
+retry, transaction visibility and reuse. Windows acceptance is pending.

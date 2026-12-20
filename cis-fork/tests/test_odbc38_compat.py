@@ -24,6 +24,8 @@ SUCCESS, INFO, STILL, ERROR = 0, 1, 2, -1
 ODBC_VERSION, ODBC3, ODBC380 = 200, 3, 380
 ASYNC_ENABLE, STMT_EVENT, NOTIFY_CALLBACK, NOTIFY_CONTEXT = 4, 29, 30, 31
 LOGIN_TIMEOUT, CONNECTION_TIMEOUT = 103, 113
+ASYNC_DBC, DBC_EVENT, DBC_CALLBACK, DBC_CONTEXT = 117, 119, 120, 121
+DBC_SUPPORTED = sys.platform == 'win32'
 DRIVER_C_TYPE_BASE = 0x4000
 DRIVER = 'SQLite3 ODBC Driver (CIS fork)'
 DRIVER_VERSION = '03.80'
@@ -38,7 +40,26 @@ def wide(text):
     return C.create_string_buffer((text + '\0').encode('utf-16le'))
 
 
-def probe(lib, prefix, version, workdir):
+def windows_event():
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateEventW
+    create.argtypes, create.restype = (P, I, I, P), P
+    wait = kernel.WaitForSingleObject
+    wait.argtypes, wait.restype = (P, C.c_uint32), C.c_uint32
+    release = kernel.CloseHandle
+    release.argtypes, release.restype = (P,), I
+    event = create(None, False, False, None)  # Auto-reset, initially clear.
+    require(event, 'CreateEventW')
+
+    def signaled(ms):
+        status = wait(event, ms)
+        require(status in (0, 258), f'WaitForSingleObject {status}')
+        return status == 0
+
+    return event, signaled, release
+
+
+def probe(lib, prefix, version, workdir, dll=None):
     def fn(name, *args):
         f = getattr(lib, name)
         f.argtypes, f.restype = args, S
@@ -120,8 +141,8 @@ def probe(lib, prefix, version, workdir):
                 require(value == ('03.80' if version == ODBC380 else '03.00'), label)
             if key == 10021:
                 require(value == 2, 'Expected statement async')
-            if key == 10023:
-                require(value == 0, 'Unexpected async connection support')
+            if key == 10023 and (not prefix or (complete and version == ODBC380)):
+                require(value == int(DBC_SUPPORTED), 'Unexpected async connection support')
             if key == 10025 and (not prefix or (complete and version == ODBC380)):
                 require(value == int(sys.platform == 'win32'), 'Unexpected notification support')
         selected = None
@@ -214,20 +235,7 @@ def probe(lib, prefix, version, workdir):
             if not complete:
                 print('Manager has no SQLCompleteAsync, polling only')
                 return
-            kernel = C.WinDLL('kernel32', use_last_error=True)
-            create = kernel.CreateEventW
-            create.argtypes, create.restype = (P, I, I, P), P
-            wait = kernel.WaitForSingleObject
-            wait.argtypes, wait.restype = (P, C.c_uint32), C.c_uint32
-            release = kernel.CloseHandle
-            release.argtypes, release.restype = (P,), I
-            event = create(None, False, False, None)  # Auto-reset, initially clear.
-            require(event, 'CreateEventW')
-
-            def signaled(ms):
-                status = wait(event, ms)
-                require(status in (0, 258), f'WaitForSingleObject {status}')
-                return status == 0
+            event, signaled, release = windows_event()
         else:
             ready, replies = threading.Event(), []
             caller = threading.get_ident()
@@ -493,6 +501,223 @@ def probe(lib, prefix, version, workdir):
         finally:
             thread.join()
 
+    def async_connections(env, sql, suspended):
+        """Exercise real file locks. Never poll the original API in DM event mode."""
+        change = fn('SQLSetConnectAttrW', P, I, P, I)
+        read = fn('SQLGetConnectAttrW', P, I, P, I, P)
+        end = fn('SQLEndTran', S, P, S)
+        browse = fn('SQLBrowseConnectW', P, P, S, P, S, P)
+        by_name = fn('SQLConnectW', P, P, S, P, S, P, S)
+        path = Path(tempfile.mkdtemp(dir=workdir)) / 'async.db'
+        text = prefix + f'Database={path};Timeout=5000;JournalMode=DELETE;StepAPI=0;'
+
+        def set_attr(db, key, value, size=0):
+            check(change(db, key, value, size), DBC, db, f'Async DBC setting {key}')
+
+        def guards(db):
+            # The manager has not collected the result yet, even for a fast worker.
+            value, size = C.c_uint32(), I()
+            require(disconnect(db) == ERROR and state(DBC, db) == 'HY010', 'Pending disconnect')
+            require(change(db, ASYNC_DBC, None, 0) == ERROR and state(DBC, db) == 'HY010',
+                    'Disabled while pending')
+            require(free(DBC, db) == ERROR and state(DBC, db) == 'HY010', 'Freed pending DBC')
+            require(read(db, ASYNC_DBC, C.byref(value), 4, C.byref(size)) == SUCCESS and
+                    (value.value, size.value) == (1, 4), 'Pending async mode')
+            require(read(db, ASYNC_ENABLE, C.byref(value), 4, None) == SUCCESS and
+                    value.value == 0, 'Async statement enabled by DBC')
+            flag = U()
+            require(functions(db, 5, C.byref(flag)) == SUCCESS and flag.value, 'Pending functions')
+            require(info(db, 10023, C.byref(value), 4, None) == SUCCESS and value.value == 1,
+                    'Pending capabilities')
+            require(state(DBC, db) == 'no diagnostic record', 'Stale sequence error')
+
+        def run(db, func, *args, expected=None, cancel_now=False, conflict=False, peer=None):
+            label = func.__name__
+            start = time.monotonic()
+            rc = func(db, *args) if func is not end else end(DBC, db, *args)
+            launch = time.monotonic() - start
+            if rc != STILL:
+                status = state(DBC, db) if rc in (ERROR, INFO) else '-'
+                raise AssertionError(f'{mode} {label} first rc {rc} {status}, expected STILL')
+            if not prefix and conflict:
+                guards(db)
+            if cancel_now:
+                request = by_handle(DBC, db)
+                print('Async DBC', mode, label, 'cancel rc', request,
+                      state(DBC, db) if request == ERROR else '-')
+                require(request == SUCCESS, f'{label} cancellation request')
+            if event and prefix:
+                require(signaled(8000), f'Missing connection event for {label}')
+                result = S(-99)
+                status = complete(DBC, db, C.byref(result))
+                require(status == SUCCESS and result.value != STILL,
+                        f'{label} SQLCompleteAsync rc {status} result {result.value}')
+                rc = result.value
+                require(not signaled(0), f'Duplicate connection event for {label}')
+            elif event:
+                require(ready.wait(8), f'Missing callback for {label}')
+                ready.clear()
+                require(replies == [(event, 1, False)], f'Wrong DBC callback {replies}')
+                replies.clear()
+                if peer:
+                    require(by_handle(STMT, peer) == ERROR and state(STMT, peer) == 'HY010',
+                            'Statement cancellation accepted before DBC collection')
+                    require(by_handle(DBC, db) == SUCCESS, 'Late DBC cancel')
+                rc = func(db, *args) if func is not end else end(DBC, db, *args)
+                require(rc != STILL, 'DBC callback before completion')
+            else:
+                while rc == STILL:
+                    if time.monotonic() - start > 8:
+                        by_handle(DBC, db)
+                        raise TimeoutError(label)
+                    time.sleep(0.002)
+                    rc = func(db, *args) if func is not end else end(DBC, db, *args)
+            elapsed = time.monotonic() - start
+            status = state(DBC, db) if rc in (ERROR, INFO) else '-'
+            print('Async DBC', mode, label, 'launch', round(launch, 3), 'total',
+                  round(elapsed, 3), 'rc', rc, status)
+            if expected:
+                require(rc == ERROR and status == expected, f'Expected {expected} on {label}')
+                if expected in ('HYT00', 'HYT01'):
+                    require(launch < 0.8 and 0.9 <= elapsed < 3.5, f'Blocked {label}')
+            else:
+                require(rc == SUCCESS, f'{label} failed with {status}')
+
+        def open_writer(db, **options):
+            out, length = C.create_string_buffer(8192), S()
+            run(db, connect, None, wide(text), -3, out, 4096, C.byref(length), 0, **options)
+            if not options.get('expected'):
+                require(0 < length.value < 4096 and out.raw[:2] != b'\0\0', 'Missing output string')
+
+        def enable(db):
+            set_attr(db, ASYNC_DBC, P(1))
+            if event and prefix:
+                set_attr(db, DBC_EVENT, event, -4)
+            elif event:
+                set_attr(db, DBC_CONTEXT, P(event), -4)
+                set_attr(db, DBC_CALLBACK, callback, -4)
+
+        def exercise(reader, db):
+            set_attr(db, LOGIN_TIMEOUT, P(1))
+            set_attr(db, CONNECTION_TIMEOUT, P(1))
+            enable(db)
+            sql(reader, 'BEGIN EXCLUSIVE')
+            try:
+                open_writer(db, expected='HYT00', conflict=True)
+                # Reapply before retry in case the manager discarded the failed DBC.
+                enable(db)
+                open_writer(db, expected='HY008', cancel_now=True)
+            finally:
+                sql(reader, 'ROLLBACK')
+            enable(db)
+            open_writer(db)
+            try:
+                set_attr(db, CONNECTION_TIMEOUT, P(1))
+                set_attr(db, 102, None)
+                sql(db, 'UPDATE sample SET n=9')
+                run(db, end, 1)
+                sql(reader, 'SELECT n FROM sample', 0)
+                sql(db, 'UPDATE sample SET n=1')
+                sql(reader, 'BEGIN')
+                try:
+                    sql(reader, 'SELECT n FROM sample', 0)
+                    run(db, change, 102, P(1), 0, expected='HYT01', conflict=True)
+                finally:
+                    sql(reader, 'ROLLBACK')
+                sql(db, 'SELECT n FROM sample', 1)
+                run(db, change, 102, P(1), 0)
+                sql(reader, 'SELECT n FROM sample', 1)
+                set_attr(db, 102, None)
+                sql(db, 'UPDATE sample SET n=2')
+                if event and not prefix:
+                    with handle(STMT, db) as peer:
+                        run(db, end, 0, peer=peer)
+                else:
+                    run(db, end, 0)
+                sql(reader, 'SELECT n FROM sample', 2)
+                sql(db, 'UPDATE sample SET n=3')
+                sql(reader, 'BEGIN')
+                try:
+                    sql(reader, 'SELECT n FROM sample', 2)
+                    run(db, end, 0, expected='HY008', cancel_now=True)
+                finally:
+                    sql(reader, 'ROLLBACK')
+                if not prefix or not suspended(db):
+                    run(db, end, 1)
+                    if event and prefix:
+                        set_attr(db, DBC_EVENT, None, -4)
+                    elif event:
+                        set_attr(db, DBC_CALLBACK, None, -4)
+                        set_attr(db, DBC_CONTEXT, None, -4)
+                    set_attr(db, ASYNC_DBC, None)
+                    sql(db, 'SELECT n FROM sample', 2)
+                    check(end(DBC, db, 1), DBC, db, 'sync rollback')
+            finally:
+                rc = disconnect(db)
+                if sys.exc_info()[0] is None:
+                    check(rc, DBC, db, 'async disconnect')
+            sql(reader, 'SELECT n FROM sample', 2)
+            sql(reader, 'UPDATE sample SET n=0')
+            print('PASS async DBC', mode, 'login timeout cancel transaction retry and reuse')
+
+        with handle(DBC, env) as reader:
+            check(connect(reader, None, wide(text), -3, None, 0, None, 0), DBC, reader, 'async peer')
+            try:
+                sql(reader, 'CREATE TABLE sample(n INTEGER)')
+                sql(reader, 'INSERT INTO sample VALUES(0)')
+                mode, event = 'poll', None
+                if not prefix:
+                    with handle(DBC, env) as db:
+                        legacy = fn('SQLSetConnectOptionW', P, U, C.c_size_t)
+                        for key in (DBC_CALLBACK, DBC_CONTEXT):
+                            require(legacy(db, key, 1) == ERROR and state(DBC, db) == 'HY092',
+                                    'Notification attribute accepted as a legacy option')
+                        require(change(db, ASYNC_DBC, P(2), 0) == ERROR and
+                                state(DBC, db) == 'HY024', 'Invalid async setting')
+                        set_attr(db, ASYNC_DBC, P(1))
+                        out, size = C.create_string_buffer(8192), S()
+                        require(browse(db, wide('Database=?;'), -3, out, 4096, C.byref(size)) == 99,
+                                'Async browse first level')
+                        run(db, browse, wide(f'Database={path};'), -3, out, 4096, C.byref(size))
+                        sql(db, 'SELECT n FROM sample', 0)
+                        check(disconnect(db), DBC, db, 'async browse disconnect')
+                        print('PASS async DBC browse completion')
+                if dll:
+                    import winreg
+                    from test_windows_odbc import user_dsn
+                    with user_dsn(winreg, path, dll, 0, 0, 0) as name, handle(DBC, env) as db:
+                        set_attr(db, ASYNC_DBC, P(1))
+                        run(db, by_name, wide(name), -3, None, 0, None, 0)
+                        sql(db, 'SELECT n FROM sample', 0)
+                        check(disconnect(db), DBC, db, 'async DSN disconnect')
+                    print('PASS async DBC SQLConnectW temporary user DSN removed')
+                with handle(DBC, env) as db:
+                    exercise(reader, db)
+                if prefix and complete:
+                    mode = 'event'
+                    event, signaled, release = windows_event()
+                    with handle(DBC, env) as db:
+                        exercise(reader, db)
+                    require(not signaled(10), 'Unexpected synchronous signal')
+                    require(release(event), 'Release DBC event')
+                elif not prefix and sys.platform == 'win32':
+                    mode, event = 'callback', 0x100000345
+                    caller, ready, replies = threading.get_ident(), threading.Event(), []
+
+                    @C.WINFUNCTYPE(S, P, I)
+                    def callback(context, last):
+                        replies.append((context, last, threading.get_ident() == caller))
+                        ready.set()
+                        return SUCCESS
+
+                    lib.connection_callback = callback
+                    with handle(DBC, env) as db:
+                        exercise(reader, db)
+                    require(not ready.wait(0.01), 'Duplicate callback')
+                    del lib.connection_callback
+            finally:
+                check(disconnect(reader), DBC, reader, 'async peer disconnect')
+
     def connection_waits(env):
         change = fn('SQLSetConnectAttrW', P, I, P, I)
         read = fn('SQLGetConnectAttrW', P, I, P, I, P)
@@ -675,6 +900,9 @@ def probe(lib, prefix, version, workdir):
             finally:
                 check(disconnect(reader), DBC, reader, 'reader disconnect')
 
+        if DBC_SUPPORTED and version == ODBC380 and (not prefix or supported_id):
+            async_connections(env, sql, suspended)
+
     with handle(ENV, None) as env:
         setenv = fn('SQLSetEnvAttr', P, I, P, I)
         getenv = fn('SQLGetEnvAttr', P, I, P, I, P)
@@ -724,6 +952,7 @@ def probe(lib, prefix, version, workdir):
 
 
 def worker(mode, workdir, args):
+    dll = None
     if sys.platform == 'win32':
         import winreg
         require(C.sizeof(P) == 8, 'Use x64 Python')
@@ -743,10 +972,10 @@ def worker(mode, workdir, args):
         lib = C.CDLL(args[0] if mode == 'direct' else 'libodbc.so.2')
         prefix = 'DRIVER=' + args[0] + ';'
     if mode == 'direct':
-        probe(lib, '', ODBC380, workdir)
+        probe(lib, '', ODBC380, workdir, dll)
         probe(lib, '', ODBC3, workdir)
     else:
-        probe(lib, prefix, int(mode), workdir)
+        probe(lib, prefix, int(mode), workdir, dll)
 
 
 def main():

@@ -106,6 +106,14 @@ typedef struct {
     struct dbc *dbcs;		/**< Pointer to first DBC */
 } ENV;
 
+#if defined(_WIN32) || defined(_WIN64)
+/* SQL_ASYNC_NOTIFICATION_CALLBACK from the ODBC 3.8 driver SPI. */
+typedef SQLRETURN (SQL_API *CIS_NOTIFY)(SQLPOINTER, BOOL);
+#if !defined(WITHOUT_WINTERFACE) && !defined(WITHOUT_DRIVERMGR)
+#define CIS_ASYNC_DBC 1
+#endif
+#endif
+
 /**
  * @typedef DBC
  * @struct dbc
@@ -142,7 +150,14 @@ typedef struct dbc {
     int insensitive;            /**< Snapshot default for new statements */
     SQLULEN legacy_size, bind_type, parm_bind_type; /**< New statement array defaults */
     sqlite3_int64 t0;			/**< Start time for SQLITE busy handler */
-    struct asyncjob *job;       /**< Outstanding statement until final poll */
+    struct asyncjob *job;       /**< One outstanding operation until collection */
+#ifdef CIS_ASYNC_DBC
+    SQLUINTEGER async_dbc;      /**< Independent of statement asynchrony */
+#if defined(_WIN32) || defined(_WIN64)
+    CIS_NOTIFY notify;         /**< Connection callback supplied by the manager */
+    SQLPOINTER notify_context;
+#endif
+#endif
     int async_enable;           /**< Default for new statements */
     int async_rejected;         /**< Foreground HY010, 1 unread or 2 consumed */
     struct stmt *active_stmt;   /**< Worker for the SQLite busy callback */
@@ -320,17 +335,12 @@ typedef struct {
     char state[6], message[1024];
 } FETCHDIAG;
 
-#if defined(_WIN32) || defined(_WIN64)
-/* SQL_ASYNC_NOTIFICATION_CALLBACK from the ODBC 3.8 driver SPI. */
-typedef SQLRETURN (SQL_API *CIS_STMT_NOTIFY)(SQLPOINTER, BOOL);
-#endif
-
 typedef struct stmt {
     int magic;                  /**< Handle type tag */
     CISDESC automatic[4], *active[4];
     int async_enable;           /**< Execute on a worker when enabled */
 #if defined(_WIN32) || defined(_WIN64)
-    CIS_STMT_NOTIFY notify;     /**< Driver Manager callback, NULL for polling */
+    CIS_NOTIFY notify;          /**< Driver Manager callback, NULL for polling */
     SQLPOINTER notify_context;  /**< Opaque, owned by the Driver Manager */
 #endif
     int async_rejected;         /**< Foreground HY010, 1 unread or 2 consumed */

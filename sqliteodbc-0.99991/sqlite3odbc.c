@@ -30,6 +30,7 @@
 #endif
 
 #include "sqlite3odbc.h"
+#include <stddef.h>
 #include <limits.h>
 #include <float.h>
 #include <math.h>
@@ -47,6 +48,15 @@
 #ifndef SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK
 #define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK 30
 #define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CONTEXT  31
+#endif
+#endif
+#ifdef CIS_ASYNC_DBC
+#ifndef SQL_ATTR_ASYNC_DBC_FUNCTIONS_ENABLE
+#define SQL_ATTR_ASYNC_DBC_FUNCTIONS_ENABLE 117
+#endif
+#ifndef SQL_ATTR_ASYNC_DBC_NOTIFICATION_CALLBACK
+#define SQL_ATTR_ASYNC_DBC_NOTIFICATION_CALLBACK 120
+#define SQL_ATTR_ASYNC_DBC_NOTIFICATION_CONTEXT  121
 #endif
 #endif
 
@@ -660,10 +670,44 @@ typedef struct asyncjob {
 #if defined(_WIN32) || defined(_WIN64)
     HANDLE thread;
     HMODULE module;
+    DBC *connection;
+    CIS_NOTIFY notify;
+    SQLPOINTER context;
 #else
     pthread_t thread;
 #endif
 } ASYNCJOB;
+
+#ifdef CIS_ASYNC_DBC
+typedef enum { DBC_CONNECT, DBC_DRIVER, DBC_BROWSE, DBC_END, DBC_AUTOCOMMIT } DBC_CALL;
+
+/* Only connection jobs need the pre-operation view. Keep statement jobs
+ * small and use the same slot, worker and completion protocol for both. */
+typedef struct {
+    ASYNCJOB base;               /* stmt == NULL */
+    DBC *dbc;
+    DBC_CALL kind;
+    SQLSMALLINT action;
+    char *input, *password;
+    size_t input_bytes;
+    SQLWCHAR *output;
+    SQLSMALLINT capacity, *length;
+    DBC view;
+    int readonly, columns, row_size, sql_length;
+} DBCJOB;
+
+static SQLRETURN dbc_launch(DBC *, DBC_CALL, SQLSMALLINT, const char *,
+                            const char *, SQLWCHAR *, SQLSMALLINT, SQLSMALLINT *);
+static SQLRETURN dbc_poll(DBC *, DBC_CALL, SQLSMALLINT);
+
+static DBC *
+dbc_view(DBC *d)
+{
+    return d->job && !d->job->stmt ? &((DBCJOB *)d->job)->view : d;
+}
+#else
+#define dbc_view(d) (d)
+#endif
 
 /* Keep foreground sequence errors separate from worker diagnostics. */
 static SQLRETURN
@@ -685,15 +729,46 @@ async_conflict(int *rejected)
 
 /* A new non-diagnostic operation replaces the previous diagnostic area.
  * Lock before clearing on Windows; do not clear the parent DBC of a STMT. */
-#define HDBC_API_LOCK(hdbc) do {                                    \
-    HDBC_LOCK(hdbc);                                                \
-    if ((hdbc) == SQL_NULL_HDBC) return SQL_INVALID_HANDLE;          \
-    CHECK_ASYNC(hdbc, (DBC *)hdbc);                                        \
+#define CLEAR_DBC_DIAG(hdbc) do {                                  \
     ((DBC *) (hdbc))->logmsg[0] = 0;                                \
     ((DBC *) (hdbc))->sqlstate[0] = 0;                              \
     ((DBC *) (hdbc))->naterr = 0;                                    \
     ((DBC *) (hdbc))->diag_consumed = 0;                           \
 } while (0)
+
+#define HDBC_API_LOCK(hdbc) do {                                    \
+    HDBC_LOCK(hdbc);                                                \
+    if ((hdbc) == SQL_NULL_HDBC) return SQL_INVALID_HANDLE;          \
+    CHECK_ASYNC(hdbc, (DBC *)hdbc);                                 \
+    CLEAR_DBC_DIAG(hdbc);                                          \
+} while (0)
+
+/* Reads permitted by the ODBC 3.8 connection polling protocol. */
+#define HDBC_READ_LOCK(hdbc) do {                                   \
+    DBC *reader = (DBC *)(hdbc);                                    \
+    HDBC_LOCK(hdbc);                                                \
+    if (!reader) return SQL_INVALID_HANDLE;                          \
+    if (reader->job && reader->job->stmt) CHECK_ASYNC(reader, reader); \
+    reader->async_rejected = 0;                                     \
+    CLEAR_DBC_DIAG(dbc_view(reader));                               \
+} while (0)
+
+#ifdef CIS_ASYNC_DBC
+#define HDBC_CALL_LOCK(hdbc, kind, action) do {                      \
+    DBC *target = (DBC *)(hdbc);                                    \
+    HDBC_LOCK(hdbc);                                                \
+    if (!target) return SQL_INVALID_HANDLE;                          \
+    if (target->job) {                                              \
+        SQLRETURN status = dbc_poll(target, kind, action);           \
+        HDBC_UNLOCK(hdbc);                                          \
+        return status;                                              \
+    }                                                               \
+    target->async_rejected = 0;                                     \
+    CLEAR_DBC_DIAG(target);                                         \
+} while (0)
+#else
+#define HDBC_CALL_LOCK(hdbc, kind, action) HDBC_API_LOCK(hdbc)
+#endif
 
 static void release_cancelled_parameters(STMT *s);
 #define HSTMT_TRANSFER_LOCK(h) do { HSTMT_LOCK(h); HSTMT_TRANSFER_LOCKED(h); } while (0)
@@ -2430,7 +2505,7 @@ namematch(const char *str, const char *pat)
 
 /* SQLCancel must not wait for the connection lock held by the worker.
  * Only the worker touches SQLite and writes diagnostics. */
-enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED, OP_STATEMENT };
+enum { OP_IDLE, OP_RUNNING, OP_CANCEL, OP_NEED_DATA, OP_ABORTED, OP_STATEMENT, OP_DBC_DONE };
 
 #if defined(_WIN32) || defined(_WIN64)
 #define op_swap(s, value) InterlockedExchange(&(s)->operation, (value))
@@ -2599,6 +2674,8 @@ operation_end(STMT *s, SQLRETURN result)
 static void
 begin_connection_wait(DBC *d, SQLUINTEGER seconds)
 {
+    /* An asynchronous call already owns its deadline and cancellation flag. */
+    if (d->job && !d->job->stmt) return;
     d->wait_timed_out = 0;
     d->wait_deadline = seconds ? elapsed_clock_ms() + (sqlite3_int64)seconds * 1000 : 0;
     op_swap(d, OP_RUNNING);
@@ -2608,7 +2685,8 @@ static int
 end_connection_wait(DBC *d)
 {
     d->wait_deadline = 0;
-    return op_swap(d, OP_IDLE) == OP_ABORTED;
+    /* Keep ownership until the application collects the final result. */
+    return op_swap(d, d->job && !d->job->stmt ? OP_DBC_DONE : OP_IDLE) == OP_ABORTED;
 }
 
 /* Only the SQLite caller acknowledges cancellation or expiry. A late
@@ -6520,7 +6598,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
         return SQL_ERROR;
     }
     begin_connection_wait(d, d->login_timeout);
-    result = configure_session(d, spflag, jmode, 0);
+    result = busy_stopped(d) ? SQL_ERROR : configure_session(d, spflag, jmode, 0);
     if (end_connection_wait(d)) result = connection_interrupted(d, 1);
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
@@ -7666,6 +7744,10 @@ browse_connect(DBC *d, const char *input, SQLSMALLINT size,
         strcpy(d->browse,request);
     } else {
         memset(d->browse,0,sizeof(d->browse));
+#ifdef CIS_ASYNC_DBC
+        if (wide && d->async_dbc)
+            return dbc_launch(d, DBC_BROWSE, 0, request, NULL, output, cap, length);
+#endif
 #if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
         if (wide) {
             return win_driver_connect(d, NULL, (SQLCHAR *)request, SQL_NTS,
@@ -7719,7 +7801,7 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 {
     SQLRETURN rc;
     char *text = NULL;
-    HDBC_API_LOCK(dbc);
+    HDBC_CALL_LOCK(dbc, DBC_BROWSE, 0);
     if (!valid_connection_text((DBC *)dbc, in, size)) {
         DBC *d = (DBC *)dbc;
         memset(d->browse, 0, sizeof(d->browse));
@@ -7735,7 +7817,8 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 #endif
     }
     rc = browse_connect(dbc,text,SQL_NTS,out,cap,len,1);
-    op_swap((DBC *)dbc, rc == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
+    if (rc != SQL_STILL_EXECUTING)
+        op_swap((DBC *)dbc, rc == SQL_NEED_DATA ? OP_NEED_DATA : OP_IDLE);
     uc_free(text);
     HDBC_UNLOCK(dbc);
     return rc;
@@ -16344,7 +16427,7 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     doit:
         d->commit_interrupted = 0;
         begin_connection_wait(d, d->connection_timeout);
-	ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
+        ret = busy_stopped(d) ? SQLITE_BUSY : sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
         if (end_connection_wait(d) && ret == SQLITE_BUSY) {
             sqlite3_free(errp);
             sync_transaction_state(d);
@@ -16394,12 +16477,18 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 
     switch (type) {
     case SQL_HANDLE_DBC:
-	HDBC_API_LOCK((SQLHDBC) handle);
+        HDBC_CALL_LOCK((SQLHDBC)handle, DBC_END, comptype);
 	if (handle == SQL_NULL_HDBC) {
 	    return SQL_INVALID_HANDLE;
 	}
 	dbc = (DBC *) handle;
-	ret = endtran(dbc, comptype, 0);
+#ifdef CIS_ASYNC_DBC
+        if (dbc->async_dbc && dbc->sqlite && !dbc->autocommit && dbc->intrans &&
+            (comptype == SQL_COMMIT || comptype == SQL_ROLLBACK))
+            ret = dbc_launch(dbc, DBC_END, comptype, NULL, NULL, NULL, 0, NULL);
+        else
+#endif
+            ret = endtran(dbc, comptype, 0);
 	HDBC_UNLOCK((SQLHDBC) handle);
 	return ret;
     case SQL_HANDLE_ENV:
@@ -17199,7 +17288,8 @@ drvgetdiagrec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_DBC: {
         DBC *d = (DBC *) handle;
         HDBC_LOCK((SQLHDBC) handle);
-        if (d->job || d->async_rejected) { rejected = &d->async_rejected; break; }
+        if (d->async_rejected || (d->job && d->job->stmt)) { rejected = &d->async_rejected; break; }
+        d = dbc_view(d);
         logmsg = (const char *) d->logmsg;
         sqlst = d->sqlstate;
         naterr = d->naterr;
@@ -17437,7 +17527,8 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     case SQL_HANDLE_DBC:
         HDBC_LOCK((SQLHDBC) handle);
         d = (DBC *) handle;
-        if (d->job || d->async_rejected) { rejected = &d->async_rejected; break; }
+        if (d->async_rejected || (d->job && d->job->stmt)) { rejected = &d->async_rejected; break; }
+        d = dbc_view(d);
         logmsg = (const char *) d->logmsg;
         sqlst = d->sqlstate;
         naterr = d->naterr;
@@ -17539,6 +17630,7 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         break;
     case SQL_DIAG_CONNECTION_NAME:
     case SQL_DIAG_SERVER_NAME:
+        if (d) d = dbc_view(d);
         text = d && d->dsn ? d->dsn : "No DSN";
         break;
     case SQL_DIAG_SQLSTATE:
@@ -18027,7 +18119,7 @@ invalid_cursor_option:
 	return SQL_SUCCESS;
 #if defined(_WIN32) || defined(_WIN64)
     case SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK:
-        s->notify = (CIS_STMT_NOTIFY)val;
+        s->notify = (CIS_NOTIFY)val;
         return SQL_SUCCESS;
     case SQL_ATTR_ASYNC_STMT_NOTIFICATION_CONTEXT:
         s->notify_context = val;
@@ -19776,6 +19868,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     SQLUINTEGER dummy_value;
     SQLPOINTER dest = val;
     SQLSMALLINT dummy;
+#ifdef CIS_ASYNC_DBC
+    DBCJOB *pending = NULL;
+#endif
 #if defined(_WIN32) || defined(_WIN64)
     char pathbuf[301], *drvname;
 #else
@@ -19786,6 +19881,12 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	return SQL_INVALID_HANDLE;
     }
     d = (DBC *) dbc;
+#ifdef CIS_ASYNC_DBC
+    if (d->job && !d->job->stmt) {
+        pending = (DBCJOB *)d->job;
+        d = &pending->view;
+    }
+#endif
     if (!valLen) {
 	valLen = &dummy;
     }
@@ -19830,11 +19931,18 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #endif
     case SQL_ASYNC_NOTIFICATION:
 #if defined(_WIN32) || defined(_WIN64)
-        *((SQLUINTEGER *) val) = 1; /* Statement notifications via the DM. */
+        *((SQLUINTEGER *) val) = 1; /* Notifications via the DM. */
+#else
+        *((SQLUINTEGER *) val) = 0;
+#endif
         *valLen = sizeof (SQLUINTEGER);
         break;
-#endif
     case SQL_ASYNC_DBC_FUNCTIONS:
+#ifdef CIS_ASYNC_DBC
+        *((SQLUINTEGER *)val) = 1;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
+#endif
     case SQL_DRIVER_AWARE_POOLING_SUPPORTED:
         *((SQLUINTEGER *) val) = 0;
         *valLen = sizeof (SQLUINTEGER);
@@ -20056,6 +20164,10 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_DATA_SOURCE_READ_ONLY: {
         int readonly = d->requested_ro;
         /* Report effective access without changing SQL_ATTR_ACCESS_MODE. */
+#ifdef CIS_ASYNC_DBC
+        if (pending) readonly = pending->readonly;
+        else
+#endif
         if (d->sqlite) {
             int rc = database_readonly(d, "main", &readonly);
             if (rc != SQLITE_OK) {
@@ -20403,7 +20515,11 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         *((SQLUSMALLINT *) val) = 0;
 #ifdef SQLITE_LIMIT_COLUMN
         if (d->sqlite) {
-            int limit = sqlite3_limit(d->sqlite, SQLITE_LIMIT_COLUMN, -1);
+            int limit =
+#ifdef CIS_ASYNC_DBC
+                pending ? pending->columns :
+#endif
+                sqlite3_limit(d->sqlite, SQLITE_LIMIT_COLUMN, -1);
             if (limit > 0 && limit <= USHRT_MAX)
                 *((SQLUSMALLINT *) val) = (SQLUSMALLINT) limit;
         }
@@ -20421,7 +20537,11 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #if defined(SQLITE_LIMIT_LENGTH) && defined(SQLITE_LIMIT_SQL_LENGTH)
         if (d->sqlite) {
             int category = type == SQL_MAX_ROW_SIZE ? SQLITE_LIMIT_LENGTH : SQLITE_LIMIT_SQL_LENGTH;
-            int limit = sqlite3_limit(d->sqlite, category, -1);
+            int limit =
+#ifdef CIS_ASYNC_DBC
+                pending ? (category == SQLITE_LIMIT_LENGTH ? pending->row_size : pending->sql_length) :
+#endif
+                sqlite3_limit(d->sqlite, category, -1);
             if (limit > 0) *((SQLUINTEGER *) val) = (SQLUINTEGER) limit;
         }
 #endif
@@ -20599,7 +20719,7 @@ SQLGetInfoW(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 {
     SQLRETURN ret;
 
-    HDBC_API_LOCK(dbc);
+    HDBC_READ_LOCK(dbc);
     ret = drvgetinfo(dbc, type, val, valMax, valLen, 1);
     HDBC_UNLOCK(dbc);
     return ret;
@@ -20621,7 +20741,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
     int i;
     SQLUSMALLINT exists[100];
 
-    HDBC_API_LOCK(dbc);
+    HDBC_READ_LOCK(dbc);
     for (i = 0; i < array_size(exists); i++) {
 	exists[i] = SQL_FALSE;
     }
@@ -20881,6 +21001,13 @@ connection_defaults(DBC *d)
     d->intrans = 0;
     d->commit_interrupted = 0;
     d->quiet_window = NULL;
+#ifdef CIS_ASYNC_DBC
+    d->async_dbc = 0;
+#if defined(_WIN32) || defined(_WIN64)
+    d->notify = NULL;
+    d->notify_context = NULL;
+#endif
+#endif
     d->async_enable = 0;
     d->query_timeout = d->pool_query_timeout;
     d->login_timeout = d->connection_timeout = 0;
@@ -21146,6 +21273,12 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	buflen = &dummy;
     }
     switch (attr) {
+#ifdef CIS_ASYNC_DBC
+    case SQL_ATTR_ASYNC_DBC_FUNCTIONS_ENABLE:
+        *((SQLUINTEGER *)val) = d->async_dbc;
+        *buflen = sizeof(SQLUINTEGER);
+        break;
+#endif
     case SQL_ATTR_AUTO_IPD:
         *(SQLUINTEGER *)val = SQL_TRUE;
         *buflen = sizeof(SQLUINTEGER);
@@ -21308,8 +21441,8 @@ SQLGetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HDBC_API_LOCK(dbc);
-    ret = drvgetconnectattr(dbc, attr, val, bufmax, buflen, 1);
+    HDBC_READ_LOCK(dbc);
+    ret = drvgetconnectattr(dbc_view((DBC *)dbc), attr, val, bufmax, buflen, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -21450,6 +21583,20 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
     }
     d = (DBC *) dbc;
     switch (attr) {
+#ifdef CIS_ASYNC_DBC
+    case SQL_ATTR_ASYNC_DBC_FUNCTIONS_ENABLE:
+        if ((SQLULEN)val > 1) goto invalid_setting;
+        d->async_dbc = val != NULL;
+        return SQL_SUCCESS;
+#if defined(_WIN32) || defined(_WIN64)
+    case SQL_ATTR_ASYNC_DBC_NOTIFICATION_CALLBACK:
+        d->notify = (CIS_NOTIFY)val;
+        return SQL_SUCCESS;
+    case SQL_ATTR_ASYNC_DBC_NOTIFICATION_CONTEXT:
+        d->notify_context = val;
+        return SQL_SUCCESS;
+#endif
+#endif
     case SQL_ATTR_RESET_CONNECTION: {
         SQLRETURN rc = reset_connection(d, (SQLULEN)val);
         if (d->trace) {
@@ -21705,8 +21852,15 @@ SQLSetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 {
     SQLRETURN ret;
 
-    HDBC_API_LOCK(dbc);
-    ret = drvsetconnectattr(dbc, attr, val, len, 1);
+    HDBC_CALL_LOCK(dbc, DBC_AUTOCOMMIT,
+                   attr == SQL_ATTR_AUTOCOMMIT && val == (SQLPOINTER)SQL_AUTOCOMMIT_ON);
+#ifdef CIS_ASYNC_DBC
+    if (attr == SQL_ATTR_AUTOCOMMIT && val == (SQLPOINTER)SQL_AUTOCOMMIT_ON &&
+        ((DBC *)dbc)->async_dbc && ((DBC *)dbc)->sqlite && ((DBC *)dbc)->intrans)
+        ret = dbc_launch(dbc, DBC_AUTOCOMMIT, 1, NULL, NULL, NULL, 0, NULL);
+    else
+#endif
+        ret = drvsetconnectattr(dbc, attr, val, len, 1);
     HDBC_UNLOCK(dbc);
     return ret;
 }
@@ -21850,7 +22004,12 @@ SQLGetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param)
 static SQLRETURN
 drvsetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN value, int wide)
 {
-    if (opt == SQL_ATTR_RESET_CONNECTION) {
+    if (opt == SQL_ATTR_RESET_CONNECTION
+#ifdef CIS_ASYNC_DBC
+        || opt == SQL_ATTR_ASYNC_DBC_NOTIFICATION_CALLBACK
+        || opt == SQL_ATTR_ASYNC_DBC_NOTIFICATION_CONTEXT
+#endif
+    ) {
         DBC *d = (DBC *)dbc;
         setstatd(d, -1, "invalid connection option", *d->ov3 ? "HY092" : "S1092");
         return SQL_ERROR;
@@ -22312,7 +22471,7 @@ SQLConnectW(SQLHDBC dbc, SQLWCHAR *dsn, SQLSMALLINT dsnLen,
     char *pwda = NULL;
     SQLRETURN ret;
 
-    HDBC_API_LOCK(dbc);
+    HDBC_CALL_LOCK(dbc, DBC_CONNECT, 0);
     if (!valid_connection_text((DBC *)dbc, dsn, dsnLen) ||
         !valid_connection_text((DBC *)dbc, pwd, pwdLen)) {
         HDBC_UNLOCK(dbc);
@@ -22338,7 +22497,12 @@ SQLConnectW(SQLHDBC dbc, SQLWCHAR *dsn, SQLSMALLINT dsnLen,
 	    goto done;
 	}
     }
-    ret = drvconnect(dbc, (SQLCHAR *) dsna, SQL_NTS, pwda, SQL_NTS, 1);
+#ifdef CIS_ASYNC_DBC
+    if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && dsna && *dsna)
+        ret = dbc_launch(dbc, DBC_CONNECT, 0, dsna, pwda, NULL, 0, NULL);
+    else
+#endif
+        ret = drvconnect(dbc, (SQLCHAR *) dsna, SQL_NTS, pwda, SQL_NTS, 1);
 done:
     HDBC_UNLOCK(dbc);
     uc_free(dsna);
@@ -23052,7 +23216,7 @@ cancel_statement(SQLHSTMT stmt)
         return SQL_INVALID_HANDLE;
     }
     state = op_load((DBC *)s->dbc);
-    if (state == OP_RUNNING || state == OP_CANCEL || state == OP_ABORTED)
+    if (state == OP_RUNNING || state == OP_CANCEL || state == OP_ABORTED || state == OP_DBC_DONE)
         return async_conflict(&s->async_rejected);
     state = op_request(s, OP_RUNNING, OP_CANCEL);
     if (state == OP_NEED_DATA) {
@@ -29188,12 +29352,65 @@ statement_body(STMT *s, const STMT_REQUEST *request)
     return batch_step(s, s->prepared_batch, s->prepared_batch, s->batch_total);
 }
 
+#ifdef CIS_ASYNC_DBC
+static void
+dbc_clear_input(DBCJOB *job)
+{
+    volatile char *p = (volatile char *)(job + 1);
+    size_t n = job->input_bytes;
+    while (n--) *p++ = 0;
+}
+
+static SQLRETURN
+dbc_run(DBCJOB *job)
+{
+    DBC *d = job->dbc;
+    if (job->kind == DBC_END)
+        return endtran(d, job->action, 0);
+    if (job->kind == DBC_AUTOCOMMIT)
+        return drvsetconnectattr(d, SQL_ATTR_AUTOCOMMIT, (SQLPOINTER)SQL_AUTOCOMMIT_ON, 0, 1);
+    if (busy_stopped(d)) return connection_interrupted(d, 1);
+    if (job->kind == DBC_CONNECT)
+        return drvconnect(d, (SQLCHAR *)job->input, SQL_NTS, job->password, SQL_NTS, 1);
+#if defined(_WIN32) || defined(_WIN64)
+    return win_driver_connect(d, NULL, (SQLCHAR *)job->input, SQL_NTS,
+                              (SQLCHAR *)job->output, job->capacity, job->length,
+                              SQL_DRIVER_NOPROMPT, 1);
+#else
+    {
+        char result[SQL_MAX_MESSAGE_LENGTH * 8];
+        SQLRETURN rc = drvdriverconnect(d, NULL, (SQLCHAR *)job->input, SQL_NTS,
+                                        (SQLCHAR *)result, sizeof(result), NULL,
+                                        SQL_DRIVER_NOPROMPT);
+        if (SQL_SUCCEEDED(rc) && (job->output || job->length)) {
+            SQLRETURN copied = diag_copy_text(result, job->output, job->capacity,
+                                              job->length, 1, 0);
+            if (copied == SQL_SUCCESS_WITH_INFO)
+                setstatd(d, 0, "connection string truncated", "01004");
+            if (copied != SQL_SUCCESS) rc = copied;
+        }
+        return rc;
+    }
+#endif
+}
+#endif
+
 static void
 async_run(ASYNCJOB *job)
 {
     STMT *s = job->stmt;
     SQLRETURN rc;
 
+#ifdef CIS_ASYNC_DBC
+    if (!s) {
+        DBCJOB *request = (DBCJOB *)job;
+        job->result = dbc_run(request);
+        request->dbc->pwd = NULL;
+        request->dbc->pwdLen = 0;
+        dbc_clear_input(request);
+        return;
+    }
+#endif
     if (operation_progress(s)) {
         /* Cancellation before dispatch must also discard queued writes. */
         if (job->request.kind == CALL_PREPARE || job->request.kind == CALL_DIRECT) {
@@ -29214,9 +29431,9 @@ static void CALLBACK
 async_notify(PTP_CALLBACK_INSTANCE instance, void *arg)
 {
     ASYNCJOB *job = arg;
-    DBC *d = (DBC *)job->stmt->dbc;
-    CIS_STMT_NOTIFY notify = job->stmt->notify;
-    SQLPOINTER context = job->stmt->notify_context;
+    DBC *d = job->connection;
+    CIS_NOTIFY notify = job->notify;
+    SQLPOINTER context = job->context;
 
     /* The manager may release the last connection before we return. */
     FreeLibraryWhenCallbackReturns(instance, job->module);
@@ -29246,28 +29463,30 @@ async_worker(void *arg)
     return 0;
 }
 
+static int
+async_ready(ASYNCJOB *job)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    if (job->module) return job->done;
+    if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0) return 0;
+    CloseHandle(job->thread);
+#else
+    if (!__atomic_load_n(&job->done, __ATOMIC_ACQUIRE)) return 0;
+    pthread_join(job->thread, NULL);
+#endif
+    return 1;
+}
+
 static SQLRETURN
 async_poll(DBC *d, STMT *s, STMT_CALL kind)
 {
     ASYNCJOB *job = d->job;
     SQLRETURN rc;
 
-    if (job->stmt != s || job->request.kind != kind) {
+    if (job->stmt != s || job->request.kind != kind)
         return async_conflict(&s->async_rejected);
-    }
     s->async_rejected = 0;
-#if defined(_WIN32) || defined(_WIN64)
-    if (job->module) {
-        if (!job->done) return SQL_STILL_EXECUTING;
-    } else {
-        if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0)
-            return SQL_STILL_EXECUTING;
-        CloseHandle(job->thread);
-    }
-#else
-    if (!__atomic_load_n(&job->done, __ATOMIC_ACQUIRE)) return SQL_STILL_EXECUTING;
-    pthread_join(job->thread, NULL);
-#endif
+    if (!async_ready(job)) return SQL_STILL_EXECUTING;
     rc = job->result;
     if (rc == SQL_NEED_DATA && op_swap(s, OP_NEED_DATA) == OP_CANCEL) {
         op_swap(s, OP_ABORTED);
@@ -29280,6 +29499,108 @@ async_poll(DBC *d, STMT *s, STMT_CALL kind)
     xfree(job);
     return rc;
 }
+
+static int
+async_submit(DBC *d, ASYNCJOB *job)
+{
+    d->job = job;
+#if defined(_WIN32) || defined(_WIN64)
+    job->connection = d;
+    if (job->notify) {
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                               (LPCWSTR)&hModule, &job->module)) {
+            if (TrySubmitThreadpoolCallback(async_notify, job, NULL)) return 1;
+            FreeLibrary(job->module);
+        }
+    } else {
+        job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
+        if (job->thread) return 1;
+    }
+#else
+    if (!pthread_create(&job->thread, NULL, async_worker, job)) return 1;
+#endif
+    d->job = NULL;
+    return 0;
+}
+
+#ifdef CIS_ASYNC_DBC
+static SQLRETURN
+dbc_poll(DBC *d, DBC_CALL kind, SQLSMALLINT action)
+{
+    DBCJOB *job;
+    SQLRETURN rc;
+
+    if (d->job->stmt) return async_conflict(&d->async_rejected);
+    job = (DBCJOB *)d->job;
+    if (kind != job->kind || action != job->action)
+        return async_conflict(&d->async_rejected);
+    d->async_rejected = 0;
+    CLEAR_DBC_DIAG(&job->view);
+    if (!async_ready(&job->base)) return SQL_STILL_EXECUTING;
+    rc = job->base.result;
+    d->job = NULL;
+    d->wait_deadline = 0;
+    op_swap(d, OP_IDLE);
+    xfree(job);
+    return rc;
+}
+
+static SQLRETURN
+dbc_launch(DBC *d, DBC_CALL kind, SQLSMALLINT action, const char *input,
+           const char *password, SQLWCHAR *output, SQLSMALLINT capacity,
+           SQLSMALLINT *length)
+{
+    size_t n = input ? strlen(input) + 1 : 0;
+    size_t m = password ? strlen(password) + 1 : 0;
+    DBCJOB *job;
+    DBC *view;
+
+    if (n > INT_MAX - sizeof(*job) || m > INT_MAX - sizeof(*job) - n) goto failed;
+    job = xmalloc(sizeof(*job) + n + m);
+    if (!job) goto failed;
+    memset(job, 0, sizeof(*job));
+    job->dbc = d;
+    job->kind = kind;
+    job->action = action;
+    job->input_bytes = n + m;
+    if (n) job->input = memcpy(job + 1, input, n);
+    if (m) job->password = memcpy((char *)(job + 1) + n, password, m);
+    job->output = output;
+    job->capacity = capacity;
+    job->length = length;
+
+    /* Read-only metadata plus an independent diagnostic area for permitted
+     * foreground getters. Never copy locks, trace or password ownership.
+     * An open job starts disconnected. Transaction jobs keep names stable. */
+    view = &job->view;
+    memcpy((char *)view + offsetof(DBC, sqlite), (char *)d + offsetof(DBC, sqlite),
+           offsetof(DBC, trace) - offsetof(DBC, sqlite));
+    job->readonly = d->requested_ro;
+    if (!d->sqlite) {
+        view->dbname = view->dsn = NULL;
+    } else {
+        if (database_readonly(d, "main", &job->readonly) != SQLITE_OK)
+            job->readonly = d->main_ro;
+        job->columns = sqlite3_limit(d->sqlite, SQLITE_LIMIT_COLUMN, -1);
+        job->row_size = sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1);
+        job->sql_length = sqlite3_limit(d->sqlite, SQLITE_LIMIT_SQL_LENGTH, -1);
+    }
+    view->quiet_window = d->quiet_window;
+#if defined(_WIN32) || defined(_WIN64)
+    view->xcelqrx = d->xcelqrx;
+    job->base.notify = d->notify;
+    job->base.context = d->notify_context;
+#endif
+    begin_connection_wait(d, d->sqlite ? d->connection_timeout : d->login_timeout);
+    if (async_submit(d, &job->base)) return SQL_STILL_EXECUTING;
+    end_connection_wait(d);
+    dbc_clear_input(job);
+    xfree(job);
+failed:
+    setstatd(d, -1, "cannot start asynchronous connection operation", "HY001");
+    return SQL_ERROR;
+}
+#endif
 
 static SQLRETURN
 async_launch(DBC *d, STMT *s, const STMT_REQUEST *request)
@@ -29313,23 +29634,11 @@ async_launch(DBC *d, STMT *s, const STMT_REQUEST *request)
     job->request.text = job + 1;
     if (units) memcpy(job->request.text, query, units * sizeof(UNIT));
     ((UNIT *)job->request.text)[units] = 0;
-    d->job = job;
 #if defined(_WIN32) || defined(_WIN64)
-    if (s->notify) {
-        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                               (LPCWSTR)&hModule, &job->module)) {
-            if (TrySubmitThreadpoolCallback(async_notify, job, NULL))
-                return SQL_STILL_EXECUTING;
-            FreeLibrary(job->module);
-        }
-    } else {
-        job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
-        if (job->thread) return SQL_STILL_EXECUTING;
-    }
-#else
-    if (!pthread_create(&job->thread, NULL, async_worker, job)) return SQL_STILL_EXECUTING;
+    job->notify = s->notify;
+    job->context = s->notify_context;
 #endif
-    d->job = NULL;
+    if (async_submit(d, job)) return SQL_STILL_EXECUTING;
     xfree(job);
     setstat(s, -1, "cannot start asynchronous worker", "HY001");
     return SQL_ERROR;
@@ -31389,7 +31698,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
     SQLRETURN ret;
     char *ci = NULL;
 
-    HDBC_API_LOCK(dbc);
+    HDBC_CALL_LOCK(dbc, DBC_DRIVER, 0);
     if (!valid_connection_text((DBC *)dbc, connIn, connInLen)) {
         HDBC_UNLOCK(dbc);
         return SQL_ERROR;
@@ -31407,8 +31716,14 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
             HDBC_UNLOCK(dbc);
             return SQL_ERROR;
         }
-        ret = win_driver_connect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,
-                                 (SQLCHAR *)connOut, connOutMax, connOutLen, drvcompl, 1);
+#ifdef CIS_ASYNC_DBC
+        if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && ci && *ci &&
+            drvcompl == SQL_DRIVER_NOPROMPT)
+            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut, connOutMax, connOutLen);
+        else
+#endif
+            ret = win_driver_connect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,
+                                     (SQLCHAR *)connOut, connOutMax, connOutLen, drvcompl, 1);
         uc_free(ci);
         HDBC_UNLOCK(dbc);
         return ret;
@@ -31436,7 +31751,13 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
         if (connOutMax < 0) {
             setstatd((DBC *)dbc, -1, "invalid connection string length", "HY090");
             ret = SQL_ERROR;
-        } else {
+        }
+#ifdef CIS_ASYNC_DBC
+        else if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && ci && *ci &&
+                 drvcompl == SQL_DRIVER_NOPROMPT)
+            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut, connOutMax, connOutLen);
+#endif
+        else {
             ret = drvdriverconnect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,
                                    connOut || connOutLen ? (SQLCHAR *)result : NULL,
                                    sizeof(result), NULL, drvcompl);

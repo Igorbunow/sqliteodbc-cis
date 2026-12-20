@@ -99,7 +99,7 @@ def exercise(lib, driver, version, log, masks_only=False):
         flags(10021, 2)
         flags(10022, 1)
         if not driver:
-            flags(10023, 0)
+            flags(10023, int(sys.platform == 'win32'))
             flags(10025, int(sys.platform == 'win32'))
         for kind, key, sensitivity in ((0, 146, 0), (1, 150, 96), (2, 144, 112), (3, 167, 0)):
             # NEXT only, or all scroll directions, no-change locking,
@@ -9125,6 +9125,8 @@ def exercise(lib, driver, version, log, masks_only=False):
                     changes = {0: 17, 1: 3, 2: 1, 3: 100, 4: 1, 5: 48, 6: 3 if step else 0,
                                7: 1, 9: 2, 11: 0, 12: 2, 18: 32, 10014: 1, 111: 123,
                                113: 11, 102: 0}
+                    if sys.platform == 'win32':
+                        changes[117] = 1  # Async DBC mode must not survive a reset.
                     defaults = {code: value(db, code) for code in changes}
                     require(defaults[0] == timeout, 'Initial QueryTimeout')
                     for code, changed in changes.items():
