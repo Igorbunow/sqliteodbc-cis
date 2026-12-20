@@ -1,0 +1,18 @@
+#include <windows.h>
+#include <commctrl.h>
+#include "controls.h"
+1 RT_MANIFEST "gui.manifest"
+
+IDD_FIELDS DIALOGEX 0, 0, 322, 192
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
+CAPTION "Capture CIS — BIGINT"
+FONT 9, "Tahoma"
+BEGIN
+    LTEXT "", IDC_PATH, 8, 7, 306, 12, SS_PATHELLIPSIS | SS_NOPREFIX
+    LTEXT "Отметьте поля для замены на VARCHAR(20) в копии DBC.", -1, 8, 23, 306, 13
+    CONTROL "", IDC_TABLE, "SysListView32", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL, 8, 40, 306, 119
+    PUSHBUTTON "Выбрать все", IDC_ALL, 8, 166, 63, 18
+    PUSHBUTTON "Снять все", IDC_CLEAR, 76, 166, 54, 18
+    DEFPUSHBUTTON "Сохранить копию…", IDOK, 166, 166, 88, 18
+    PUSHBUTTON "Отмена", IDCANCEL, 259, 166, 55, 18
+END

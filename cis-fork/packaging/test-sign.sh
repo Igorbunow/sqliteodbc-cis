@@ -9,6 +9,7 @@ version=$2
 installer=sqliteodbc-cis-win64-$version.exe
 cd "$out"
 sha256sum -c SHA256SUMS
+sha256sum -c DBC-SHA256SUMS
 [[ ! -e build-info.txt && ! -e authenticode.txt && ! -e timestamp.txt ]]
 status=unsigned
 mode=${CIS_SIGN_MODE:-optional}
@@ -58,11 +59,15 @@ prepare_signed(){
     cd "$stage" &&
     sign_one "$out/sqlite3odbc-cis.dll" sqlite3odbc-cis.dll &&
     sign_one "$out/sqlite3.exe" sqlite3.exe &&
+    sign_one "$out/cis-dbc.exe" cis-dbc.exe &&
+    sign_one "$out/cis-dbc-gui.exe" cis-dbc-gui.exe &&
+    cp "$out"/{DBC.md,EXPAT-LICENSE.txt} . &&
     cp "$out"/{license.terms,UNICODE-LICENSE.txt,README-upstream.txt,README.md} . &&
     cp "$here/installer-win64.nsi" . &&
     makensis -DCIS_VERSION="$version" installer-win64.nsi &&
     mv "$installer" unsigned.exe &&
     sign_one unsigned.exe "$installer" &&
+    sha256sum cis-dbc{,-gui}.exe DBC.md EXPAT-LICENSE.txt > DBC-SHA256SUMS &&
     sha256sum sqlite3odbc-cis.dll sqlite3.exe "$installer" > SHA256SUMS
 }
 case "$mode" in
@@ -90,7 +95,9 @@ case "$mode" in
         if [[ -n $stage ]]; then
             # Output I/O failures must stop the build, never publish a partial copy.
             cp "$stage"/{sqlite3odbc-cis.dll,sqlite3.exe,"$installer",SHA256SUMS} .
+            cp "$stage"/{cis-dbc.exe,cis-dbc-gui.exe,DBC-SHA256SUMS} .
             sha256sum -c SHA256SUMS
+            sha256sum -c DBC-SHA256SUMS
             status=test-signed
         elif [[ $mode == required ]]; then
             echo 'Test signing required but unavailable or unsuccessful.' >&2

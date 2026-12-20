@@ -6,16 +6,15 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
 import sys
 import traceback
 
 from test_windows_odbc import DRIVER, I, L, ODBC_INI, ODBC_INST, P, S, U, UL, require, user_dsn
 
 ROOT = Path(__file__).resolve().parent
-# The Windows handoff places the standalone converter alongside this probe.
-if not (ROOT / 'cis_dbc_bigint.py').is_file():
-    sys.path.insert(0, str(ROOT.parent / 'tools'))
-from cis_dbc_bigint import convert
+DEFAULT_CLI = ROOT.parents[1] / 'dist' / 'dbc' / ('cis-dbc.exe' if sys.platform == 'win32' else 'cis-dbc')
 
 SQL_C_SBIGINT, SQL_BIGINT, SQL_C_CHAR = -25, -5, 1
 MAPPED_HASH = 'a01f93c801f9e4574725b37f6f63d5670b8bbf785222dd486ab3cb1bb76028cb'
@@ -37,10 +36,8 @@ def fixture_file(path, digest):
     return data
 
 
-def copy_dbc(data, name, target, *, text=True):
-    if text:
-        data = convert(data, [('EdgeTypes', 'Integer64')])
-        require(sha256(data).hexdigest() == MAPPED_HASH, 'Unexpected changes to the verified DBC')
+def copy_dbc(template, name, target, *, text=True):
+    data = template[1 if text else 0]
     old = b'<DSNName>CIS_TYPES</DSNName>'
     require(data.count(old) == 1, 'Expected one fixture DSN')
     with target.open('xb') as out:
@@ -422,11 +419,21 @@ def run(folder, note):
                       help='Check the converter and Windows ODBC without Capture or a DSN')
     mode.add_argument('--compare-dbc', metavar='PACKAGE',
                       help='Keep native BIGINT on Windows and compare the two DBC mappings')
+    parser.add_argument('--converter', type=Path, help='Native cis-dbc executable')
     parser.add_argument('--fixtures', type=Path, default=ROOT.parents[1])
     args = parser.parse_args()
     require(C.sizeof(P) == 8, 'Use 64-bit Python')
     source, dbc = args.fixtures / 'orcad_cis_types.db', args.fixtures / 'CIS_TYPES.DBC'
-    template = fixture_file(dbc, DBC_HASH)
+    original = fixture_file(dbc, DBC_HASH)
+    package = args.verify_only or args.compare_dbc or ROOT.name
+    cli = args.converter or (DEFAULT_CLI if args.library else
+                             ROOT.parents[1] / 'packs' / package / 'cis-dbc.exe')
+    with TemporaryDirectory(dir=folder) as tmp:
+        mapped = Path(tmp) / 'Verified.DBC'
+        subprocess.run([str(cli.resolve()), str(dbc), '--field', 'EdgeTypes', 'Integer64',
+                        '--output', str(mapped)], check=True)
+        template = (original, fixture_file(mapped, MAPPED_HASH))
+    note('PASS native converter matches verified B mapping')
     db = folder / 'Edge.db'
     with db.open('xb') as out:
         out.write(fixture_file(source, DB_HASH))

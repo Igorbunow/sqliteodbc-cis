@@ -64,14 +64,27 @@ cp "$work/source.log" "$out/build.log"
  for sym in SQLDriverConnectW SQLColumnsW SQLBindCol SQLFetch SQLGetData ConfigDSN; do
    grep -Eq "[[:space:]]${sym}$" "$out/pe-info.txt" || { echo "Missing export: $sym" >&2; exit 1; }
  done
+ # The DBC tools have no runtime dependency on SQLite or Python.
+ make -C "$root/cis-fork/tools/dbc" -j"${JOBS:-2}" OUT="$work/dbc64" MINGW="$prefix"
+ cp dbc64/cis-dbc{,-gui}.exe .
+ cp "$root/third_party/expat/COPYING" EXPAT-LICENSE.txt
+ cp "$root/cis-fork/tools/dbc/README.md" DBC.md
+ if [[ ${DBC_WIN32:-0} == 1 ]]; then
+    make -C "$root/cis-fork/tools/dbc" -j"${JOBS:-2}" OUT="$work/dbc32" MINGW=i686-w64-mingw32-
+    mkdir "$out/win32"
+    cp dbc32/cis-dbc{,-gui}.exe DBC.md EXPAT-LICENSE.txt "$out/win32/"
+    (cd "$out/win32" && sha256sum *.exe DBC.md EXPAT-LICENSE.txt > SHA256SUMS)
+ fi
  cp "$src/license.terms" license.terms
  cp "$root/cis-fork/unicode/UNICODE-LICENSE.txt" .
  cp "$src/README" README-upstream.txt
  cp "$here/../README.md" README.md
  cp "$here/installer-win64.nsi" installer-win64.nsi
  makensis -DCIS_VERSION="$version" installer-win64.nsi
+ cp cis-dbc{,-gui}.exe DBC.md EXPAT-LICENSE.txt "$out/"
  cp sqlite3odbc-cis.dll sqlite3.exe "$installer" license.terms UNICODE-LICENSE.txt README-upstream.txt README.md "$out/"
  cd "$out"
+ sha256sum cis-dbc{,-gui}.exe DBC.md EXPAT-LICENSE.txt > DBC-SHA256SUMS
  sha256sum sqlite3odbc-cis.dll sqlite3.exe "$installer" > SHA256SUMS
  cat SHA256SUMS
 ) 2>&1 | tee -a "$out/build.log"

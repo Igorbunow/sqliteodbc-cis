@@ -264,10 +264,9 @@ test the DSN option alone with A, or establish full-range Capture writes.
 
 ### Reproduce the DBC mapping and verify signed BIGINT I/O
 
-Deploy [the converter](../tools/cis_dbc_bigint.py) next to
-[test_cis_bigint.py](test_cis_bigint.py) and its existing helpers for a
-flat Windows handoff. Keep the two original fixtures at the share root.
-With alpha.354 installed, run the following from the candidate test folder.
+The historical e1ecc99 handoff used the Python prototype alongside
+[test_cis_bigint.py](test_cis_bigint.py) and its helpers. The command
+below applies to that archived folder with alpha.354 installed.
 
 ```powershell
 py -3-64 -X utf8 .\test_cis_bigint.py --verify-only cis-33ff17d
@@ -288,3 +287,23 @@ binding include both signed 64-bit limits, -2147483649, zero, 2147483648,
 storage class for every result. The generated DBC matched the verified
 copy byte for byte. These round trips exercise the ODBC client in the
 test script. The traced Capture writes above cover 2147483648.
+
+Windows x64 run 20261220T141331.342546Z passed on alpha.354. The DLL
+and script hashes matched. Both intentional 22003 cases, all 14 round
+trips and rollback passed. Independent checks found five original rows,
+zero TMPPRTS links, integrity_check ok and the exact verified B mapping.
+
+### Native DBC programs in alpha.355
+
+The [native CLI](../tools/dbc/README.md) replaces the prototype. Current
+test_cis_bigint.py expects cis-dbc.exe in the candidate package or an
+explicit `--converter PATH`. The Windows helper runs the new CLI tests and
+checks the mapping against the verified B hash before the ODBC checks.
+The converter is independent of the optional DSN-wide BIGINT flag.
+
+GTK 3 and the 32-bit WinAPI program under Wine in XP mode saved byte-exact
+copies at 640x480. In an isolated Wine test using dummy files and a
+private registry key, all eight combinations of optional NSIS sections
+installed and uninstalled the expected files, retaining user files.
+The fixture declares CIS Version 17.2. These results do not establish
+execution on real Windows XP or in Capture 17.x.

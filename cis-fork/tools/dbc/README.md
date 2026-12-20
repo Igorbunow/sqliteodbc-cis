@@ -1,0 +1,78 @@
+# Capture CIS DBC converter
+
+This offline tool changes how Capture describes selected BIGINT columns.
+It never connects to a database or modifies a DSN. It requires no Python,
+ODBC, SQLite or Capture installation.
+
+## Windows
+
+In **Choose Components** the driver is required. The SQLite shell is
+selected by default. Select either or both **OrCAD CIS DBC converter**
+components if needed. Their EXEs run directly from the installation folder.
+For standalone use copy the desired EXE, DBC.md and EXPAT-LICENSE.txt
+from one architecture together. Use the win32 pair on Windows XP x86.
+The driver installer itself requires x64 and is not an XP installer.
+
+## Graphical interface
+
+1. Close Capture. Run `cis-dbc-gui.exe` on Windows or `cis-dbc-gui` on Linux.
+   Select the original .DBC file. A file path may also be passed at startup.
+2. Check the table and column pairs to convert. A single candidate is
+   checked automatically. **Выбрать все** and **Снять все** select all
+   fields and clear all checks.
+3. Click **Сохранить копию…**, enter an unused .DBC name and wait for the
+   verification message. Existing files are never replaced.
+4. Keep the original DBC. In a test project select the copy under
+   **Options → CIS Configuration**. Verify the DSN and inspect the
+   affected parts. To revert, select the original DBC again.
+
+## Command line
+
+Run these examples in the directory containing the CLI and the source
+DBC. On Windows use `.\cis-dbc.exe` in place of `./cis-dbc`.
+
+```sh
+./cis-dbc "CIS_TYPES.DBC" --list
+./cis-dbc "CIS_TYPES.DBC" --field "EdgeTypes" "Integer64" --output "Copy.DBC"
+./cis-dbc "CIS_TYPES.DBC" --all --output "All.DBC"
+```
+
+The list is tab-separated UTF-8 when redirected. Repeat `--field` for
+multiple exact table and database column names. Exit codes are 0 for
+success, 1 for a file, XML or selection error and 2 for invalid syntax.
+An empty list means the file has tables but no BIGINT candidates.
+
+## File compatibility
+
+The tool reads UTF-8 CFGManager XML (up to 64 MiB, depth 128) including
+the tested CIS Version 17.2 layout. No version upgrade is performed.
+For each selected DbTableCfg / DbFieldDef it changes DBFieldType from
+-5 to 12 (SQL_VARCHAR), sets DBFieldPrecision to 20 and raises
+DBFieldLength to at least 20. Other bytes, BOM, comments and line
+endings are preserved. Repeated BIGINT pairs, ambiguous properties,
+DTD declarations and missing or malformed numeric spans are rejected.
+The source is checked again before exclusive output creation. A write
+or verification failure can leave an incomplete new file. Discard that
+copy and retry with a fresh name.
+
+The mapping is for clients that request SQL_C_LONG for native BIGINT.
+Keep **BIGINT as text** off when using this mapping. Test sorting and
+editing on a copy. Existing read-only restrictions remain in effect.
+
+## Building from the repository root on Debian
+
+Linux CLI needs a C11 compiler, make, pkg-config and libexpat1-dev.
+Add libgtk-3-dev for the graphical interface. These commands put Linux
+binaries in dist/dbc. The first command builds only the console tool.
+
+```sh
+make -C cis-fork/tools/dbc cli
+make -C cis-fork/tools/dbc
+DBC_WIN32=1 bash cis-fork/packaging/build-win64.sh
+```
+
+The Windows package includes x64 tools. DBC_WIN32=1 additionally builds
+portable x86 tools under win32 with the i686 MinGW-w64 GCC and windres.
+Both Windows builds link the bundled Expat statically. The x86 build
+targets Win32 5.01, x64 targets 5.02. Verify on the intended OS before
+deployment. Keep build directories separate for different targets.

@@ -1701,33 +1701,26 @@ A Capture DBFieldType holds an SQL type.
 
 ### Capture DBC utility
 
-1. Close Capture. Run [cis_dbc_bigint.py](tools/cis_dbc_bigint.py) with
-   Python 3 and Tk. From the repository root use
-   `py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py`.
-2. Open the original UTF-8 CFGManager DBC. Select the affected table
-   and DB column, for example EdgeTypes and Integer64. Use Ctrl for more
-   fields. A single candidate is preselected.
+Alpha.355 offers optional GUI and CLI components in the installer.
+See [native Windows and Linux instructions](tools/dbc/README.md).
+
+1. Close Capture. Open the original UTF-8 CFGManager DBC in
+   `cis-dbc-gui.exe` (Linux `cis-dbc-gui`).
+2. Check the affected pairs of TableName and DBFieldName, for example
+   EdgeTypes and Integer64. A single candidate is checked automatically.
 3. Click **Сохранить копию…** and choose an unused .DBC name. The tool
-   verifies the copy. Existing files are never replaced.
+   checks for a changed source and verifies the new copy. It preserves
+   the DSN, CIS version, other mappings, BOM and line endings.
 4. Open the copy in a fresh Capture session. Verify the selected DSN
    and test a part on a disposable database. Check the stored value and
    its SQLite type. Reselect the original DBC to restore the mapping.
    Repeat the conversion if Capture regenerates the DBC.
 
-For command-line use, list the eligible pairs and repeat `--field`
-for each exact TableName and DBFieldName to convert. Tk is optional here.
-
-```powershell
-py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py "C:\333\CIS_TYPES.DBC" --list
-py -3-64 -X utf8 cis-fork\tools\cis_dbc_bigint.py "C:\333\CIS_TYPES.DBC" --field EdgeTypes Integer64 --output "C:\333\CIS_TYPES_Copy.DBC"
-```
-
-For each selected DbFieldDef the tool changes DBFieldType from -5 to
-12 (SQL_VARCHAR), sets DBFieldPrecision to 20 and increases DBFieldLength
-to 20 only if smaller. All other bytes, including the DSN, are preserved.
-The utility works offline and never opens the database. It rejects DTDs,
-ambiguous BIGINT mappings and edits to a source changed during selection.
-Each run logs its status under `logs/dbc-*.log` beside the script.
+For each selected DbFieldDef the converter changes DBFieldType from -5
+to 12 (SQL_VARCHAR), sets DBFieldPrecision to 20 and increases
+DBFieldLength to 20 only if smaller. The tool never opens the database.
+The tested template declares CIS Version 17.2. The mapping was exercised
+in Capture 25.1. An actual Capture 17.x run remains to be verified.
 
 ### Alpha.161 GUID conversion escape
 

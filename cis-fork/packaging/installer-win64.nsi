@@ -2,6 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "Sections.nsh"
 !ifndef CIS_VERSION
   !error "CIS_VERSION must be supplied by build-win64.sh"
 !endif
@@ -16,6 +17,7 @@ RequestExecutionLevel admin
 ShowInstDetails show
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "license.terms"
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -39,18 +41,42 @@ Function .onInit
   MessageBox MB_ICONSTOP "A registration for the CIS fork already exists. Remove it first."
   Abort
 FunctionEnd
-Section "Driver and SQLite CLI"
+Section "SQLite3 ODBC CIS driver (required)" SecDriver
+  SectionIn RO
   SetRegView 64
   IfFileExists "$INSTDIR\*.*" 0 +3
   MessageBox MB_ICONSTOP "Choose an empty installation directory."
   Abort
   SetOutPath "$INSTDIR"
   File "sqlite3odbc-cis.dll"
-  File "sqlite3.exe"
   File "license.terms"
   File "UNICODE-LICENSE.txt"
   File "README.md"
   File "README-upstream.txt"
+SectionEnd
+Section "SQLite command line (sqlite3.exe)" SQLiteCLI
+  File "sqlite3.exe"
+SectionEnd
+Section /o "OrCAD CIS DBC converter (GUI)" DbcGUI
+  File "cis-dbc-gui.exe"
+SectionEnd
+Section /o "OrCAD CIS DBC converter (command line)" DbcCLI
+  File "cis-dbc.exe"
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDriver} "Register the 64-bit SQLite ODBC driver. Existing databases and DSNs are preserved."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SQLiteCLI} "Run SQL from the console. Includes CIS Unicode support."
+  !insertmacro MUI_DESCRIPTION_TEXT ${DbcGUI} "Select BIGINT fields and save a new Capture configuration with VARCHAR(20) mappings. No database connection required."
+  !insertmacro MUI_DESCRIPTION_TEXT ${DbcCLI} "List or convert BIGINT fields from the command line. Works independently of the GUI."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+Section -Register
+  ${If} ${SectionIsSelected} ${DbcGUI}
+  ${OrIf} ${SectionIsSelected} ${DbcCLI}
+    File "EXPAT-LICENSE.txt"
+    File "DBC.md"
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
   ClearErrors
   WriteRegStr HKLM "${DKEY}" "Driver" "$INSTDIR\sqlite3odbc-cis.dll"
@@ -62,12 +88,26 @@ Section "Driver and SQLite CLI"
   WriteRegStr HKLM "${UKEY}" "DisplayVersion" "${CIS_VERSION}"
   WriteRegStr HKLM "${UKEY}" "UninstallString" '$\"$INSTDIR\uninstall.exe$\"'
   WriteRegStr HKLM "${UKEY}" "InstallLocation" "$INSTDIR"
+  ; Remember exactly which optional files belong to this installation.
+  ${If} ${SectionIsSelected} ${SQLiteCLI}
+    WriteRegDWORD HKLM "${UKEY}" "SQLiteCLI" 1
+  ${EndIf}
+  ${If} ${SectionIsSelected} ${DbcGUI}
+    WriteRegDWORD HKLM "${UKEY}" "DbcGUI" 1
+  ${EndIf}
+  ${If} ${SectionIsSelected} ${DbcCLI}
+    WriteRegDWORD HKLM "${UKEY}" "DbcCLI" 1
+  ${EndIf}
   IfErrors 0 done
     DeleteRegValue HKLM "${ROOT}\ODBC Drivers" "${DRIVER}"
     DeleteRegKey HKLM "${DKEY}"
     DeleteRegKey HKLM "${UKEY}"
     Delete "$INSTDIR\sqlite3odbc-cis.dll"
     Delete "$INSTDIR\sqlite3.exe"
+    Delete "$INSTDIR\cis-dbc.exe"
+    Delete "$INSTDIR\cis-dbc-gui.exe"
+    Delete "$INSTDIR\EXPAT-LICENSE.txt"
+    Delete "$INSTDIR\DBC.md"
     Delete "$INSTDIR\license.terms"
     Delete "$INSTDIR\UNICODE-LICENSE.txt"
     Delete "$INSTDIR\README.md"
@@ -96,8 +136,25 @@ Section "Uninstall"
   Abort
   DeleteRegValue HKLM "${ROOT}\ODBC Drivers" "${DRIVER}"
   DeleteRegKey HKLM "${DKEY}"
+  ReadRegDWORD $0 HKLM "${UKEY}" "SQLiteCLI"
+  ReadRegDWORD $1 HKLM "${UKEY}" "DbcGUI"
+  ReadRegDWORD $2 HKLM "${UKEY}" "DbcCLI"
+  ClearErrors
   DeleteRegKey HKLM "${UKEY}"
-  Delete "$INSTDIR\sqlite3.exe"
+  ${If} $0 == 1
+    Delete "$INSTDIR\sqlite3.exe"
+  ${EndIf}
+  ${If} $1 == 1
+    Delete "$INSTDIR\cis-dbc-gui.exe"
+  ${EndIf}
+  ${If} $2 == 1
+    Delete "$INSTDIR\cis-dbc.exe"
+  ${EndIf}
+  ${If} $1 == 1
+  ${OrIf} $2 == 1
+    Delete "$INSTDIR\EXPAT-LICENSE.txt"
+    Delete "$INSTDIR\DBC.md"
+  ${EndIf}
   Delete "$INSTDIR\license.terms"
   Delete "$INSTDIR\UNICODE-LICENSE.txt"
   Delete "$INSTDIR\README.md"
