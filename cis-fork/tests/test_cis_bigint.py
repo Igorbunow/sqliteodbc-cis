@@ -30,11 +30,15 @@ def fixture_file(path, digest):
     return data
 
 
-def copy_dbc(data, name, target):
+def copy_dbc(data, name, target, *, text=True):
     # Only the known synthetic template is accepted. Keep its encoding and layout.
     old = b'<DSNName>CIS_TYPES</DSNName>'
     require(data.count(old) == 1, 'Expected one fixture DSN')
     data = data.replace(old, f'<DSNName>{name}</DSNName>'.encode('ascii'))
+    if not text:
+        with target.open('xb') as out:
+            out.write(data)
+        return
     start = data.index(b'<DBFieldName>Integer64</DBFieldName>')
     end = data.index(b'</DbFieldDef>', start)
     field = data[start:end]
@@ -183,9 +187,9 @@ class Probe:
                 n, data = lengths[7].value, buffers[7].raw
                 if ref[7] is None:
                     require(n == -1, 'SQL_NULL_DATA')
-                elif target == -25:
-                    require(n == 8 and int.from_bytes(data, 'little', signed=True) == ref[7],
-                            'SQL_C_SBIGINT')
+                elif target == -25 or (target == 99 and expected[0] == -5):
+                    require(n == 8 and int.from_bytes(data[:8], 'little', signed=True) == ref[7],
+                            f'Expected signed 64-bit data for C type {target}')
                 else:
                     enc = 'utf-16le' if target == 99 and expected[0] == -9 else 'ascii'
                     raw = str(ref[7]).encode(enc)
@@ -235,7 +239,7 @@ class Probe:
                     try:
                         self.catalog(h, expected)
                         self.identifiers(h, expected)
-                        for target in ((1, 99, -25, 4) if enabled else (4, -25)):
+                        for target in (1, 99, -25, 4):
                             self.scan(h, refs, expected, target)
                         if enabled:
                             self.write(h)
@@ -257,7 +261,43 @@ def flags(reg, key):
     return saved
 
 
-def station(db, template, refs, note):
+def compare_dbc(db, template, name, refs, note):
+    """Keep the same writable DSN and SQL_BIGINT metadata across fresh Capture runs."""
+    trace = db.with_name('driver.log')
+    for tag, text in (('A', False), ('B', True)):
+        dbc = db.with_name(f'Edge{tag}.DBC')
+        copy_dbc(template, name, dbc, text=text)
+        original = dbc.read_bytes()
+        offset = trace.stat().st_size
+        note('READY', tag, name, dbc)
+        note('Откройте Capture, выберите эту DBC и создайте одну деталь по инструкции.')
+        note('Верните прежнюю DBC и полностью закройте Capture.')
+        note('Успех — Enter. Ошибка — введите только её номер, например 6245, и нажмите Enter.')
+        note('Если выполнить проверку не удалось, введите ! и нажмите Enter.')
+        answer = input('> ').strip()
+        note('Capture', tag, answer if answer.isdecimal() else ('stopped' if answer else 'OK'))
+        with trace.open('rb') as source:
+            source.seek(offset)
+            activity = source.read()
+        with db.with_name(f'capture-{tag}.log').open('xb') as out:
+            out.write(activity)
+        note('DBC unchanged', dbc.read_bytes() == original, 'Capture trace bytes', len(activity))
+        require(not answer or answer.isdecimal(), 'Stopped before completing the Capture test')
+        require(b'actual_ro=0' in activity and b'actual_ro=1' not in activity,
+                'Check the selected DSN and access mode')
+        require(b'EdgeTypes' in activity, 'Missing EdgeTypes activity')
+        if not answer:
+            rows = inspect_copy(db, note, capture=True)
+            require(len(rows) == 6 and rows[:5] == refs, 'Original rows or row count changed')
+            note('PASS Capture', tag, 'BigIntAsText=0')
+            return True
+        require(inspect_copy(db, note) == refs, 'Unexpected changes after Capture error')
+        require(answer == '6245', f'Unexpected Capture error {answer}')
+        note('ORCIS-6245', tag, 'database unchanged')
+    return False
+
+
+def station(db, template, refs, note, compare_package):
     import winreg as reg
     from test_windows_trace import dialog
 
@@ -265,7 +305,7 @@ def station(db, template, refs, note):
         dll = Path(reg.QueryValueEx(key, 'Driver')[0])
     digest = sha256(dll.read_bytes()).hexdigest()
     note('DLL SHA256', digest)
-    manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
+    manifest = ROOT.parents[1] / 'packs' / (compare_package or ROOT.name) / 'SHA256SUMS'
     require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
     for hive, label in ((reg.HKEY_CURRENT_USER, 'User'), (reg.HKEY_LOCAL_MACHINE, 'System')):
         try:
@@ -282,6 +322,17 @@ def station(db, template, refs, note):
                                      AdvisoryAccessMode=1, IgnoreConnectionReadOnly=1, BigInt=0,
                                      CatalogMode='Standard', Tracefile=db.parent / 'driver.log').items():
                 reg.SetValueEx(key, field, 0, reg.REG_SZ, str(value))
+            if compare_package:
+                reg.SetValueEx(key, 'BigIntAsText', 0, reg.REG_SZ, '0')
+        if compare_package:
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath) as key:
+                saved = flags(reg, key)
+                note('Temporary settings', saved)
+                require(saved == dict(zip(FLAGS, '00111100')), 'Unexpected comparison settings')
+            probe.check(f'DSN={name};', refs, False)
+            require(inspect_copy(db, note) == refs, 'Unexpected changes during ODBC test')
+            note('PASS SQL_BIGINT control')
+            return compare_dbc(db, template, name, refs, note)
         connection = f'DSN={name};ReadOnly=1;'
         replay = probe.check(connection, refs, False)
         note('PASS default BIGINT')
@@ -307,11 +358,15 @@ def station(db, template, refs, note):
         rows = inspect_copy(db, note, capture=True)
         require(rows[:5] == refs and len(rows) == 6, 'Original rows or row count changed')
     note('PASS Capture part and TMPPRTS, temporary DSN removed')
+    return True
 
 
 def run(folder, note):
     parser = argparse.ArgumentParser()
-    parser.add_argument('--library', type=Path, help='Local native driver for direct tests')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--library', type=Path, help='Local native driver for direct tests')
+    mode.add_argument('--compare-dbc', metavar='PACKAGE',
+                      help='Keep native BIGINT on Windows and compare the two DBC mappings')
     parser.add_argument('--fixtures', type=Path, default=ROOT.parents[1])
     args = parser.parse_args()
     require(C.sizeof(P) == 8, 'Use 64-bit Python')
@@ -331,8 +386,8 @@ def run(folder, note):
             probe.check(base + 'NoWCHAR=0;BigIntAsText=1;', refs, True, unicode=True)
             require(inspect_copy(db, note) == refs, 'Rollback')
             note('PASS native ODBC and rollback')
-        else:
-            station(db, template, refs, note)
+            return True
+        return station(db, template, refs, note, args.compare_dbc)
     finally:
         fixture_file(source, DB_HASH)
         fixture_file(dbc, DBC_HASH)
@@ -350,9 +405,12 @@ if __name__ == '__main__':
 
         note('Log', log.name)
         try:
-            run(folder, note)
+            passed = run(folder, note)
         except BaseException:
             traceback.print_exc(file=log)
             note('FAIL CIS BIGINT')
             raise
-        note('PASS CIS BIGINT')
+        if passed:
+            note('PASS CIS BIGINT')
+        else:
+            note('COLLECTED ORCIS-6245 A+B. Check the Capture ODBC trace.')

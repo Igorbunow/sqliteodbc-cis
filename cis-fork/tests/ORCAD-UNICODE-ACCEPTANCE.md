@@ -169,4 +169,44 @@ in Capture. Add a temporary resistor with Value 33k, Description TEST-6245
 and Integer64 2147483648. Restore the previous DBC and close Capture
 before pressing Enter. Check the part, SQLite integer storage, TMPPRTS,
 all five original rows and both source hashes. Native driver tests passed
-for narrow and wide metadata. Windows and Capture acceptance are pending.
+for narrow and wide metadata.
+
+Windows x64 passed on 2026-12-20 with 33ff17d. The installed DLL
+matched the build. The four 22003 diagnostics belonged to intentional
+SQL_C_LONG checks by the Python process. The Capture selection described
+column 8 as SQL_VARCHAR(20), bound SQL_C_CHAR with a 256-byte buffer
+and fetched the first row successfully. The INSERT also bound parameter
+8 as SQL_C_CHAR and SQL_VARCHAR(20). Both INSERTs succeeded, the component
+row count was one and SQLTransact committed. SQLite confirmed TMP-1,
+33k, TEST-6245, 2147483648 stored as integer and its TMPPRTS link. All
+five initial rows, source hashes and integrity checks passed.
+
+Capture still issued seven SQLNumResultCols calls before preparation
+with S1010. Its access hint produced 01S02 on five calls. Neither
+prevented the commit. The temporary DSN had Unicode search disabled
+and reported writable. The original test DSN had Unicode search enabled,
+which independently forces read-only access. A successful text-mode
+test changed both the reported column type and the cached DBC type.
+It does not establish that the driver option is necessary.
+
+### Isolate the DBC mapping on installed alpha.354
+
+Run the same script with `--compare-dbc cis-33ff17d`. It creates a
+fresh writable copy and a temporary User DSN with BigInt and BigIntAsText
+both off. The driver must report SQL_BIGINT with precision 19. The control
+checks SQL_C_CHAR, SQL_C_DEFAULT and SQL_C_SBIGINT, then expects 22003
+for an explicit SQL_C_LONG. Leave the driver and DSN unchanged.
+
+1. Open EdgeA.DBC in a fresh Capture session. Only the template DSN
+   name changes. Create the same test part as above. Restore the previous
+   DBC and exit Capture. Press Enter for success or type the error number.
+2. Only after 6245 with unchanged rows and no temporary link, repeat
+   using EdgeB.DBC. Only the cached Integer64 type and precision change
+   relative to A. Use the same DSN, database and input values.
+3. Verify the stored integer and temporary link on success. After two
+   failures, COLLECTED means evidence only. Compare the manager trace
+   for the actual SQLDescribeCol, SQLBindCol and fetch diagnostics.
+   The driver trace alone cannot establish the requested C type.
+
+The comparison is pending on Capture. Keep the compatibility option
+off by default and use it only on a dedicated DSN where needed.
