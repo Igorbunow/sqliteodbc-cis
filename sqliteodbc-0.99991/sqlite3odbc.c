@@ -680,6 +680,9 @@ typedef struct asyncjob {
 
 #ifdef CIS_ASYNC_DBC
 typedef enum { DBC_CONNECT, DBC_DRIVER, DBC_BROWSE, DBC_END, DBC_AUTOCOMMIT } DBC_CALL;
+/* The completed UTF-8 connection string fits in this many bytes, so the
+ * same number of SQLWCHARs also holds it without truncation. */
+#define DBC_RESULT_UNITS (SQL_MAX_MESSAGE_LENGTH * 8)
 
 /* Only connection jobs need the pre-operation view. Keep statement jobs
  * small and use the same slot, worker and completion protocol for both. */
@@ -690,15 +693,16 @@ typedef struct {
     SQLSMALLINT action;
     char *input, *password;
     size_t input_bytes;
-    SQLWCHAR *output;
-    SQLSMALLINT capacity, *length;
+    SQLWCHAR *output;            /* Private until the collecting call */
+    SQLSMALLINT length;
     DBC view;
     int readonly, columns, row_size, sql_length;
 } DBCJOB;
 
 static SQLRETURN dbc_launch(DBC *, DBC_CALL, SQLSMALLINT, const char *,
-                            const char *, SQLWCHAR *, SQLSMALLINT, SQLSMALLINT *);
-static SQLRETURN dbc_poll(DBC *, DBC_CALL, SQLSMALLINT);
+                            const char *, int);
+static SQLRETURN dbc_poll(DBC *, DBC_CALL, SQLSMALLINT, SQLWCHAR *,
+                          SQLSMALLINT, SQLSMALLINT *);
 
 static DBC *
 dbc_view(DBC *d)
@@ -754,12 +758,12 @@ async_conflict(int *rejected)
 } while (0)
 
 #ifdef CIS_ASYNC_DBC
-#define HDBC_CALL_LOCK(hdbc, kind, action) do {                      \
+#define HDBC_RESULT_LOCK(hdbc, kind, action, out, cap, len) do {     \
     DBC *target = (DBC *)(hdbc);                                    \
     HDBC_LOCK(hdbc);                                                \
     if (!target) return SQL_INVALID_HANDLE;                          \
     if (target->job) {                                              \
-        SQLRETURN status = dbc_poll(target, kind, action);           \
+        SQLRETURN status = dbc_poll(target, kind, action, out, cap, len); \
         HDBC_UNLOCK(hdbc);                                          \
         return status;                                              \
     }                                                               \
@@ -767,8 +771,9 @@ async_conflict(int *rejected)
     CLEAR_DBC_DIAG(target);                                         \
 } while (0)
 #else
-#define HDBC_CALL_LOCK(hdbc, kind, action) HDBC_API_LOCK(hdbc)
+#define HDBC_RESULT_LOCK(hdbc, kind, action, out, cap, len) HDBC_API_LOCK(hdbc)
 #endif
+#define HDBC_CALL_LOCK(hdbc, kind, action) HDBC_RESULT_LOCK(hdbc, kind, action, NULL, 0, NULL)
 
 static void release_cancelled_parameters(STMT *s);
 #define HSTMT_TRANSFER_LOCK(h) do { HSTMT_LOCK(h); HSTMT_TRANSFER_LOCKED(h); } while (0)
@@ -7746,7 +7751,7 @@ browse_connect(DBC *d, const char *input, SQLSMALLINT size,
         memset(d->browse,0,sizeof(d->browse));
 #ifdef CIS_ASYNC_DBC
         if (wide && d->async_dbc)
-            return dbc_launch(d, DBC_BROWSE, 0, request, NULL, output, cap, length);
+            return dbc_launch(d, DBC_BROWSE, 0, request, NULL, output || length);
 #endif
 #if defined(WINTERFACE) && (defined(_WIN32) || defined(_WIN64)) && !defined(WITHOUT_DRIVERMGR)
         if (wide) {
@@ -7801,7 +7806,7 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 {
     SQLRETURN rc;
     char *text = NULL;
-    HDBC_CALL_LOCK(dbc, DBC_BROWSE, 0);
+    HDBC_RESULT_LOCK(dbc, DBC_BROWSE, 0, out, cap, len);
     if (!valid_connection_text((DBC *)dbc, in, size)) {
         DBC *d = (DBC *)dbc;
         memset(d->browse, 0, sizeof(d->browse));
@@ -16485,7 +16490,7 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 #ifdef CIS_ASYNC_DBC
         if (dbc->async_dbc && dbc->sqlite && !dbc->autocommit && dbc->intrans &&
             (comptype == SQL_COMMIT || comptype == SQL_ROLLBACK))
-            ret = dbc_launch(dbc, DBC_END, comptype, NULL, NULL, NULL, 0, NULL);
+            ret = dbc_launch(dbc, DBC_END, comptype, NULL, NULL, 0);
         else
 #endif
             ret = endtran(dbc, comptype, 0);
@@ -17149,6 +17154,25 @@ SQLSetEnvAttr(SQLHENV env, SQLINTEGER attr, SQLPOINTER val, SQLINTEGER len)
     return ret;
 }
 
+/* Source length and destination capacity in complete character units. */
+static SQLRETURN
+copy_text_units(const void *src, int len, int unit, SQLPOINTER out, int cap)
+{
+    if (out && cap > 0) {
+        int n = min(len, cap - 1);
+#ifdef WINTERFACE
+        /* Do not leave a half surrogate in truncated UTF-16 text. */
+        if (unit == 2 && n > 0 && n < len) {
+            SQLWCHAR last = ((const SQLWCHAR *)src)[n - 1];
+            if (last >= 0xd800 && last <= 0xdbff) --n;
+        }
+#endif
+        memcpy(out, src, n * unit);
+        memset((char *)out + n * unit, 0, unit);
+    }
+    return out && len >= cap ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+}
+
 /* Diagnostic string lengths: record/SQLError buffers are in characters;
  * SQLGetDiagField buffers are in bytes, including for the W entry point.
  * Convert the full stored message before truncating, never the caller's
@@ -17157,7 +17181,8 @@ static SQLRETURN
 diag_copy_text(const char *text, SQLPOINTER out, SQLSMALLINT capacity,
                SQLSMALLINT *length, int wide, int bytes)
 {
-    int len, cap = capacity, unit = 1, n;
+    int len, cap = capacity, unit = 1;
+    SQLRETURN rc;
     const void *src = text;
 #ifdef WINTERFACE
     SQLWCHAR *wtext = NULL;
@@ -17201,24 +17226,13 @@ diag_copy_text(const char *text, SQLPOINTER out, SQLSMALLINT capacity,
     if (length) {
         *length = (SQLSMALLINT) (len * (bytes ? unit : 1));
     }
-    if (out && cap > 0) {
-        n = min(len, cap - 1);
-#ifdef WINTERFACE
-        /* Do not leave a half surrogate in a truncated UTF-16 message. */
-        if (wide && unit == 2 && n > 0 && n < len &&
-            wtext[n - 1] >= 0xd800 && wtext[n - 1] <= 0xdbff) {
-            --n;
-        }
-#endif
-        memcpy(out, src, n * unit);
-        memset((char *) out + n * unit, 0, unit);
-    }
+    rc = copy_text_units(src, len, unit, out, cap);
 #ifdef WINTERFACE
     if (wtext) {
         uc_free(wtext);
     }
 #endif
-    return out && len >= cap ? SQL_SUCCESS_WITH_INFO : SQL_SUCCESS;
+    return rc;
 }
 
 /* Only SQLError advances the legacy cursor. SQLGetDiagRec and
@@ -21857,7 +21871,7 @@ SQLSetConnectAttrW(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 #ifdef CIS_ASYNC_DBC
     if (attr == SQL_ATTR_AUTOCOMMIT && val == (SQLPOINTER)SQL_AUTOCOMMIT_ON &&
         ((DBC *)dbc)->async_dbc && ((DBC *)dbc)->sqlite && ((DBC *)dbc)->intrans)
-        ret = dbc_launch(dbc, DBC_AUTOCOMMIT, 1, NULL, NULL, NULL, 0, NULL);
+        ret = dbc_launch(dbc, DBC_AUTOCOMMIT, 1, NULL, NULL, 0);
     else
 #endif
         ret = drvsetconnectattr(dbc, attr, val, len, 1);
@@ -22499,7 +22513,7 @@ SQLConnectW(SQLHDBC dbc, SQLWCHAR *dsn, SQLSMALLINT dsnLen,
     }
 #ifdef CIS_ASYNC_DBC
     if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && dsna && *dsna)
-        ret = dbc_launch(dbc, DBC_CONNECT, 0, dsna, pwda, NULL, 0, NULL);
+        ret = dbc_launch(dbc, DBC_CONNECT, 0, dsna, pwda, 0);
     else
 #endif
         ret = drvconnect(dbc, (SQLCHAR *) dsna, SQL_NTS, pwda, SQL_NTS, 1);
@@ -29354,10 +29368,9 @@ statement_body(STMT *s, const STMT_REQUEST *request)
 
 #ifdef CIS_ASYNC_DBC
 static void
-dbc_clear_input(DBCJOB *job)
+dbc_clear_bytes(void *data, size_t n)
 {
-    volatile char *p = (volatile char *)(job + 1);
-    size_t n = job->input_bytes;
+    volatile char *p = data;
     while (n--) *p++ = 0;
 }
 
@@ -29374,19 +29387,18 @@ dbc_run(DBCJOB *job)
         return drvconnect(d, (SQLCHAR *)job->input, SQL_NTS, job->password, SQL_NTS, 1);
 #if defined(_WIN32) || defined(_WIN64)
     return win_driver_connect(d, NULL, (SQLCHAR *)job->input, SQL_NTS,
-                              (SQLCHAR *)job->output, job->capacity, job->length,
+                              (SQLCHAR *)job->output, DBC_RESULT_UNITS,
+                              job->output ? &job->length : NULL,
                               SQL_DRIVER_NOPROMPT, 1);
 #else
     {
         char result[SQL_MAX_MESSAGE_LENGTH * 8];
         SQLRETURN rc = drvdriverconnect(d, NULL, (SQLCHAR *)job->input, SQL_NTS,
-                                        (SQLCHAR *)result, sizeof(result), NULL,
+                                        job->output ? (SQLCHAR *)result : NULL, sizeof(result), NULL,
                                         SQL_DRIVER_NOPROMPT);
-        if (SQL_SUCCEEDED(rc) && (job->output || job->length)) {
-            SQLRETURN copied = diag_copy_text(result, job->output, job->capacity,
-                                              job->length, 1, 0);
-            if (copied == SQL_SUCCESS_WITH_INFO)
-                setstatd(d, 0, "connection string truncated", "01004");
+        if (SQL_SUCCEEDED(rc) && job->output) {
+            SQLRETURN copied = diag_copy_text(result, job->output, DBC_RESULT_UNITS,
+                                              &job->length, 1, 0);
             if (copied != SQL_SUCCESS) rc = copied;
         }
         return rc;
@@ -29407,7 +29419,7 @@ async_run(ASYNCJOB *job)
         job->result = dbc_run(request);
         request->dbc->pwd = NULL;
         request->dbc->pwdLen = 0;
-        dbc_clear_input(request);
+        dbc_clear_bytes(request->input ? request->input : request->password, request->input_bytes);
         return;
     }
 #endif
@@ -29525,7 +29537,8 @@ async_submit(DBC *d, ASYNCJOB *job)
 
 #ifdef CIS_ASYNC_DBC
 static SQLRETURN
-dbc_poll(DBC *d, DBC_CALL kind, SQLSMALLINT action)
+dbc_poll(DBC *d, DBC_CALL kind, SQLSMALLINT action, SQLWCHAR *output,
+         SQLSMALLINT capacity, SQLSMALLINT *length)
 {
     DBCJOB *job;
     SQLRETURN rc;
@@ -29536,8 +29549,25 @@ dbc_poll(DBC *d, DBC_CALL kind, SQLSMALLINT action)
         return async_conflict(&d->async_rejected);
     d->async_rejected = 0;
     CLEAR_DBC_DIAG(&job->view);
+    if (capacity < 0) {
+        setstatd(&job->view, -1, "invalid connection string length", "HY090");
+        return SQL_ERROR;
+    }
     if (!async_ready(&job->base)) return SQL_STILL_EXECUTING;
     rc = job->base.result;
+    /* Publish only on the call returning the result. The manager may
+     * initialize its output parameters again on each poll. */
+    if (job->output) {
+        if (SQL_SUCCEEDED(rc)) {
+            if (length) *length = job->length;
+            if (copy_text_units(job->output, job->length, sizeof(SQLWCHAR),
+                                output, capacity) == SQL_SUCCESS_WITH_INFO) {
+                setstatd(d, 0, "connection string truncated", "01004");
+                rc = SQL_SUCCESS_WITH_INFO;
+            }
+        }
+        dbc_clear_bytes(job->output, DBC_RESULT_UNITS * sizeof(SQLWCHAR));
+    }
     d->job = NULL;
     d->wait_deadline = 0;
     op_swap(d, OP_IDLE);
@@ -29547,27 +29577,28 @@ dbc_poll(DBC *d, DBC_CALL kind, SQLSMALLINT action)
 
 static SQLRETURN
 dbc_launch(DBC *d, DBC_CALL kind, SQLSMALLINT action, const char *input,
-           const char *password, SQLWCHAR *output, SQLSMALLINT capacity,
-           SQLSMALLINT *length)
+           const char *password, int want_output)
 {
     size_t n = input ? strlen(input) + 1 : 0;
     size_t m = password ? strlen(password) + 1 : 0;
+    size_t extra = want_output ? DBC_RESULT_UNITS * sizeof(SQLWCHAR) : 0;
+    size_t fixed = sizeof(DBCJOB) + extra;
+    char *args;
     DBCJOB *job;
     DBC *view;
 
-    if (n > INT_MAX - sizeof(*job) || m > INT_MAX - sizeof(*job) - n) goto failed;
-    job = xmalloc(sizeof(*job) + n + m);
+    if (n > INT_MAX - fixed || m > INT_MAX - fixed - n) goto failed;
+    job = xmalloc(fixed + n + m);
     if (!job) goto failed;
     memset(job, 0, sizeof(*job));
     job->dbc = d;
     job->kind = kind;
     job->action = action;
     job->input_bytes = n + m;
-    if (n) job->input = memcpy(job + 1, input, n);
-    if (m) job->password = memcpy((char *)(job + 1) + n, password, m);
-    job->output = output;
-    job->capacity = capacity;
-    job->length = length;
+    if (want_output) job->output = (SQLWCHAR *)(job + 1);
+    args = (char *)job + fixed;
+    if (n) job->input = memcpy(args, input, n);
+    if (m) job->password = memcpy(args + n, password, m);
 
     /* Read-only metadata plus an independent diagnostic area for permitted
      * foreground getters. Never copy locks, trace or password ownership.
@@ -29594,7 +29625,7 @@ dbc_launch(DBC *d, DBC_CALL kind, SQLSMALLINT action, const char *input,
     begin_connection_wait(d, d->sqlite ? d->connection_timeout : d->login_timeout);
     if (async_submit(d, &job->base)) return SQL_STILL_EXECUTING;
     end_connection_wait(d);
-    dbc_clear_input(job);
+    dbc_clear_bytes(args, job->input_bytes);
     xfree(job);
 failed:
     setstatd(d, -1, "cannot start asynchronous connection operation", "HY001");
@@ -31698,7 +31729,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
     SQLRETURN ret;
     char *ci = NULL;
 
-    HDBC_CALL_LOCK(dbc, DBC_DRIVER, 0);
+    HDBC_RESULT_LOCK(dbc, DBC_DRIVER, 0, connOut, connOutMax, connOutLen);
     if (!valid_connection_text((DBC *)dbc, connIn, connInLen)) {
         HDBC_UNLOCK(dbc);
         return SQL_ERROR;
@@ -31719,7 +31750,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 #ifdef CIS_ASYNC_DBC
         if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && ci && *ci &&
             drvcompl == SQL_DRIVER_NOPROMPT)
-            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut, connOutMax, connOutLen);
+            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut || connOutLen);
         else
 #endif
             ret = win_driver_connect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,
@@ -31755,7 +31786,7 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 #ifdef CIS_ASYNC_DBC
         else if (((DBC *)dbc)->async_dbc && !((DBC *)dbc)->sqlite && ci && *ci &&
                  drvcompl == SQL_DRIVER_NOPROMPT)
-            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut, connOutMax, connOutLen);
+            ret = dbc_launch(dbc, DBC_DRIVER, 0, ci, NULL, connOut || connOutLen);
 #endif
         else {
             ret = drvdriverconnect(dbc, hwnd, (SQLCHAR *)ci, SQL_NTS,

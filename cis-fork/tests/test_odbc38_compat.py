@@ -510,6 +510,7 @@ def probe(lib, prefix, version, workdir, dll=None):
         by_name = fn('SQLConnectW', P, P, S, P, S, P, S)
         path = Path(tempfile.mkdtemp(dir=workdir)) / 'async.db'
         text = prefix + f'Database={path};Timeout=5000;JournalMode=DELETE;StepAPI=0;'
+        output_errors = []
 
         def set_attr(db, key, value, size=0):
             check(change(db, key, value, size), DBC, db, f'Async DBC setting {key}')
@@ -531,7 +532,8 @@ def probe(lib, prefix, version, workdir, dll=None):
                     'Pending capabilities')
             require(state(DBC, db) == 'no diagnostic record', 'Stale sequence error')
 
-        def run(db, func, *args, expected=None, cancel_now=False, conflict=False, peer=None):
+        def run(db, func, *args, expected=None, cancel_now=False, conflict=False,
+                peer=None, before_collect=None):
             label = func.__name__
             start = time.monotonic()
             rc = func(db, *args) if func is not end else end(DBC, db, *args)
@@ -550,6 +552,8 @@ def probe(lib, prefix, version, workdir, dll=None):
                 require(signaled(8000), f'Missing connection event for {label}')
                 result = S(-99)
                 status = complete(DBC, db, C.byref(result))
+                if status == ERROR:
+                    print('SQLCompleteAsync', label, 'SQLSTATE', state(DBC, db))
                 require(status == SUCCESS and result.value != STILL,
                         f'{label} SQLCompleteAsync rc {status} result {result.value}')
                 rc = result.value
@@ -559,6 +563,8 @@ def probe(lib, prefix, version, workdir, dll=None):
                 ready.clear()
                 require(replies == [(event, 1, False)], f'Wrong DBC callback {replies}')
                 replies.clear()
+                if before_collect:
+                    before_collect()
                 if peer:
                     require(by_handle(STMT, peer) == ERROR and state(STMT, peer) == 'HY010',
                             'Statement cancellation accepted before DBC collection')
@@ -577,17 +583,30 @@ def probe(lib, prefix, version, workdir, dll=None):
             print('Async DBC', mode, label, 'launch', round(launch, 3), 'total',
                   round(elapsed, 3), 'rc', rc, status)
             if expected:
-                require(rc == ERROR and status == expected, f'Expected {expected} on {label}')
+                wanted = INFO if expected == '01004' else ERROR
+                require(rc == wanted and status == expected, f'Expected {expected} on {label}')
                 if expected in ('HYT00', 'HYT01'):
                     require(launch < 0.8 and 0.9 <= elapsed < 3.5, f'Blocked {label}')
             else:
                 require(rc == SUCCESS, f'{label} failed with {status}')
 
+        def check_output(label, out, length):
+            # Log only counts and flags, never a connection string or a path.
+            raw = out.raw
+            units = next((i for i in range(len(raw) // 2) if raw[2*i:2*i+2] == b'\0\0'), -1)
+            database = path.name.encode('utf-16le') in raw[:max(0, units) * 2]
+            print('Async output', mode, label, 'reported', length.value, 'units', units,
+                  'database present', database)
+            if not (0 < units == length.value < 4096 and database):
+                output_errors.append((mode, label, length.value, units, database))
+
         def open_writer(db, **options):
-            out, length = C.create_string_buffer(8192), S()
+            out, length = C.create_string_buffer(8192), S(-1)
             run(db, connect, None, wide(text), -3, out, 4096, C.byref(length), 0, **options)
             if not options.get('expected'):
-                require(0 < length.value < 4096 and out.raw[:2] != b'\0\0', 'Missing output string')
+                check_output('retry', out, length)
+            elif not prefix:
+                require(length.value == -1 and not any(out.raw), 'Output on failed async open')
 
         def enable(db):
             set_attr(db, ASYNC_DBC, P(1))
@@ -596,6 +615,41 @@ def probe(lib, prefix, version, workdir, dll=None):
             elif event:
                 set_attr(db, DBC_CONTEXT, P(event), -4)
                 set_attr(db, DBC_CALLBACK, callback, -4)
+
+        def output_cases():
+            # At the driver boundary simulate a manager initializing its outputs
+            # again when it calls the original API after notification.
+            for func in (connect, browse):
+                total = None
+                for capacity in (4096, 8, 0, None):
+                    with handle(DBC, env) as db:
+                        enable(db)
+                        out, length = C.create_string_buffer(8194), S(-1)
+                        C.memset(out, 0x55, len(out))
+
+                        def initialize():
+                            require(length.value == -1 and out.raw == b'\x55' * len(out),
+                                    'Worker published output before collection')
+                            length.value = 0
+
+                        args = (wide(text), -3, out if capacity is not None else None,
+                                capacity or 0, C.byref(length))
+                        if func is connect:
+                            args = (None, *args, 0)
+                        run(db, func, *args, before_collect=initialize,
+                            expected='01004' if capacity in (8, 0) else None)
+                        try:
+                            if capacity == 4096:
+                                check_output(func.__name__, out, length)
+                                total = length.value
+                            require(length.value == total and total > 8, 'Untruncated length')
+                            if capacity == 8:
+                                require(out.raw[14:16] == b'\0\0', 'Short output terminator')
+                            used = 2 * (capacity or 0)
+                            require(out.raw[used:] == b'\x55' * (len(out) - used), 'Output guard')
+                        finally:
+                            check(disconnect(db), DBC, db, 'output case disconnect')
+                print('PASS async DBC', mode, func.__name__, 'full short zero length-only')
 
         def exercise(reader, db):
             set_attr(db, LOGIN_TIMEOUT, P(1))
@@ -679,6 +733,7 @@ def probe(lib, prefix, version, workdir, dll=None):
                         require(browse(db, wide('Database=?;'), -3, out, 4096, C.byref(size)) == 99,
                                 'Async browse first level')
                         run(db, browse, wide(f'Database={path};'), -3, out, 4096, C.byref(size))
+                        check_output('browse', out, size)
                         sql(db, 'SELECT n FROM sample', 0)
                         check(disconnect(db), DBC, db, 'async browse disconnect')
                         print('PASS async DBC browse completion')
@@ -713,10 +768,13 @@ def probe(lib, prefix, version, workdir, dll=None):
                     lib.connection_callback = callback
                     with handle(DBC, env) as db:
                         exercise(reader, db)
+                    output_cases()
                     require(not ready.wait(0.01), 'Duplicate callback')
                     del lib.connection_callback
             finally:
                 check(disconnect(reader), DBC, reader, 'async peer disconnect')
+        # A bad output must fail the probe, but still collect transaction and event evidence.
+        require(not output_errors, f'Async output mismatches {output_errors}')
 
     def connection_waits(env):
         change = fn('SQLSetConnectAttrW', P, I, P, I)

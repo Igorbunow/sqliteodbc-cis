@@ -48,7 +48,7 @@ PASS INVENTORY checks the direct baseline and completion of the probe.
 
 ## Remaining work
 
-1. Verify [asynchronous connections](#asynchronous-connections--alpha348) through the Windows Driver Manager.
+1. Verify [asynchronous connection output](#asynchronous-connection-output--alpha349) and transaction completion through the Windows Driver Manager.
 2. Preserve the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime).
 3. Compare event support and recovery behavior across Windows manager versions.
 
@@ -2658,4 +2658,29 @@ still apply. A late cancel cannot undo a successful commit.
 
 The [compatibility probe](tests/test_odbc38_compat.py) checks temporary
 DSN and connection string opens, browse completion, lock waits, cancellation,
-retry, transaction visibility and reuse. Windows acceptance is pending.
+retry, transaction visibility and reuse. On 2026-12-20 at ff0559f the
+Windows x64 regression, direct DLL polling and callbacks, and the 3.0
+manager probe passed. With the 3.8 application, manager 03.81.22621.0000
+passed the temporary DSN, login timeout and cancellation tests. The retry
+returned SQL_SUCCESS but the output string or its length failed validation.
+The probe stopped before the manager's asynchronous transaction and event
+tests. Its combined assertion did not distinguish the two outputs.
+
+## Asynchronous connection output — alpha.349
+
+Alpha.348 wrote both outputs on the worker. A local manager model reproduced
+the failure by clearing the length before the final poll. The Windows log
+does not establish what the manager did internally.
+
+SQLDriverConnectW and the final SQLBrowseConnectW now keep the converted
+string in the pending job. The call that collects success writes the text,
+terminator and full [output length](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqldriverconnect-function)
+to its own buffers. A short buffer gets 01004. A null output pointer can
+request just the length. Failed opens do not publish the staged string.
+The driver wipes this private copy when it releases the job.
+
+The probe compares reported and actual UTF-16 lengths and checks the test
+database name without logging the string. Output mismatches still fail
+the probe after the transaction and event cases run. Local polling and
+callback tests passed with cleared outputs. Windows x64 verification is
+pending.
