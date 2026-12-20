@@ -1,4 +1,6 @@
 # Run driver, ODBC 3.8 and managed client tests without changing pooling.
+param([switch]$SharedWriters)
+
 $ErrorActionPreference = 'Stop'
 $Logs = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Path $Logs -Force | Out-Null
@@ -6,6 +8,12 @@ $Log = Join-Path $Logs ('attributes-run-' + (Get-Date -Format 'yyyyMMdd-HHmmss-f
 Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
 try {
     if (![Environment]::Is64BitProcess) { throw 'Use x64 PowerShell.' }
+    if ($SharedWriters) {
+        $Isolation = Join-Path $PSScriptRoot 'test_async_isolation.py'
+        $Package = Split-Path -Path $PSScriptRoot -Leaf
+        py -3-64 -X utf8 $Isolation --package $Package --shared-writers
+        if ($LASTEXITCODE -ne 0) { throw 'Shared writer checks failed or incomplete. See isolation log.' }
+    }
     $Regression = Join-Path $PSScriptRoot 'test_legacy_handles.py'
     $Compatibility = Join-Path $PSScriptRoot 'test_odbc38_compat.py'
     $Managed = Join-Path $PSScriptRoot 'test_managed_odbc.py'

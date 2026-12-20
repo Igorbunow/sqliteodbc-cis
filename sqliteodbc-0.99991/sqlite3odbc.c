@@ -14331,7 +14331,6 @@ done2:
 }
 #endif
 
-#if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 #ifdef WINTERFACE
 /**
  * Retrieve privileges on tables and/or views (UNICODE version).
@@ -14358,7 +14357,6 @@ SQLTablePrivilegesW(SQLHSTMT stmt,
     };
     return catalog_api(stmt, CALL_TABLE_PRIV, names, array_size(names), 0, 0, 0);
 }
-#endif
 #endif
 
 #if !defined(WINTERFACE) || (defined(HAVE_UNIXODBC) && (HAVE_UNIXODBC))
@@ -14420,7 +14418,6 @@ done:
 }
 #endif
 
-#if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 #ifdef WINTERFACE
 /**
  * Retrieve privileges on columns (UNICODE version).
@@ -14451,7 +14448,6 @@ SQLColumnPrivilegesW(SQLHSTMT stmt,
     };
     return catalog_api(stmt, CALL_COLUMN_PRIV, names, array_size(names), 0, 0, 0);
 }
-#endif
 #endif
 
 /**
@@ -17424,7 +17420,6 @@ SQLGetDiagRec(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
 }
 #endif
 
-#if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 #ifdef WINTERFACE
 SQLRETURN SQL_API
 SQLGetDiagRecW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
@@ -17434,7 +17429,6 @@ SQLGetDiagRecW(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
     return drvgetdiagrec(htype, handle, recno, sqlstate, nativeerr,
                          msg, buflen, msglen, 1, 0);
 }
-#endif
 #endif
 
 /* Keep only a standard code in the diagnostic header, never SQL text.
@@ -20895,12 +20889,9 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	SET_EXISTS(SQL_API_SQLSETENVATTR);
 	SET_EXISTS(SQL_API_SQLCLOSECURSOR);
 	SET_EXISTS(SQL_API_SQLBINDPARAM);
-#if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
-	/*
-	 * Some unixODBC versions have problems with
-	 * SQLError() vs. SQLGetDiagRec() with loss
-	 * of error/warning messages.
-	 */
+	/* Keep the historical SQLError fallback for ANSI-only unixODBC.
+	 * Unicode managers need SQLGetDiagRecW to retain record positions. */
+#if defined(WINTERFACE) || !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 	SET_EXISTS(SQL_API_SQLGETDIAGREC);
 #endif
 	SET_EXISTS(SQL_API_SQLGETDIAGFIELD);
@@ -20930,12 +20921,7 @@ SQLGetFunctions(SQLHDBC dbc, SQLUSMALLINT func,
 	    case SQL_API_SQLSETENVATTR:
 	    case SQL_API_SQLCLOSECURSOR:
 	    case SQL_API_SQLBINDPARAM:
-#if !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
-	    /*
-	     * Some unixODBC versions have problems with
-	     * SQLError() vs. SQLGetDiagRec() with loss
-	     * of error/warning messages.
-	     */
+#if defined(WINTERFACE) || !defined(HAVE_UNIXODBC) || !(HAVE_UNIXODBC)
 	    case SQL_API_SQLGETDIAGREC:
 #endif
 	    case SQL_API_SQLGETDIAGFIELD:

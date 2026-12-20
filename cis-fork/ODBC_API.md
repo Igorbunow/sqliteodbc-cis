@@ -48,6 +48,56 @@ types and individual function availability. It does not equate a successful
 return with a correct value. Manager differences are logged for review.
 PASS INVENTORY checks the direct baseline and completion of the probe.
 
+## Alpha.356 manager and client checks
+
+The [Windows matrix](tests/test_manager_matrix.py) passed on build 22622
+with manager 03.81.22621.0000, package `cis-734905e` and scripts at
+`39c75fd` (run `20261220T164429.544371Z`). The DLL matched the package.
+All 80 exports resolved. The driver advertised 75 of 78 function IDs.
+Only SQLDataSources, SQLDrivers and SQLAllocHandleStd were manager-only.
+Both routes returned success for 178 of 179 information types and HYC00
+for SQL_XOPEN_CLI_YEAR. Both SQLCancelHandle IDs passed directly.
+
+The direct, manager 3.0 and manager 3.8 probes passed. In all 17 cases
+on separate files only the selected operation returned HY008. Its peer
+completed and all 34 stored values matched. Four canceled commits through
+the 3.8 manager returned HY117 on recovery and rolled back on disconnect.
+These results cover one installed Windows manager.
+
+### Unicode builds with unixODBC
+
+With `HAVE_UNIXODBC=1` and wide entry points enabled (`--enable-winterface`),
+unixODBC 2.3.12 returned row -1 and column 0 for a 22018 error at row 1,
+column 2. Advertising SQLGetDiagRec alone reproduced the same error.
+Exporting SQLGetDiagRecW restored the record positions. The driver now
+reports that API in the individual and bitmap queries and exports
+SQLTablePrivilegesW and SQLColumnPrivilegesW for the same configuration.
+The ANSI exports remain available. Windows x64 and ANSI-only unixODBC
+preprocessor output stayed unchanged.
+
+The Linux [handle tests](tests/test_legacy_handles.py) passed with bundled
+SQLite 3.55.0, including repeated diagnostic reads and both privilege
+catalogs. The direct polling build enabled `CIS_ASYNC_RESULTS`. The
+[3.8 probe](tests/test_odbc38_compat.py) and [System.Data.Odbc
+tests](tests/test_managed_odbc.py) also passed, including both StepAPI modes.
+
+### Two writers on one database
+
+Run [Run-Attributes.ps1](tests/Run-Attributes.ps1) with `-SharedWriters`
+on the installed alpha.356 for the [shared-file cases](tests/test_async_isolation.py)
+followed by the handle, ODBC 3.8 and managed client suites. The Windows
+run is pending. A manager with polling and event support runs 28 cases
+across seven routes. Missing manager APIs produce a partial result.
+
+On Linux all eight direct and unixODBC cases passed with
+`test_async_isolation.py --shared-writers --library /path/to/driver.so`.
+Under DELETE and WAL a third connection holds a write lock while two
+writers attempt to add 1 and 100 to the same value of 10. Canceling the
+first writer (HY008) leaves 110 after its peer completes. Timing out the
+second writer (HYT00) leaves 11. Retrying the failed statement once
+produces 111 in both cases. After the worker exits a separate SQLite
+reader verifies the only row and runs integrity_check.
+
 ## Remaining work
 
 The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)

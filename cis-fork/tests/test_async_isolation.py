@@ -3,13 +3,17 @@
 Each case runs in a separate process with a private working directory.
 On Windows use --package cis-<revision> or attr-<revision> to check the installed x64 driver.
 On Linux use --library with a Unicode test build enabling CIS_ASYNC_DBC.
+With --shared-writers, both clients update the same row under DELETE and
+WAL. This statement-only mode also works with a standard Linux driver.
 """
 import argparse
+from contextlib import closing
 import ctypes as C
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,16 +29,23 @@ from test_odbc38_compat import (
 ROOT = Path(__file__).resolve().parent
 WIN = sys.platform == 'win32'
 NAMES = ('left.db', 'right.db')
+QUERY_TIMEOUT = 0
+SHARED_PHASES = ('cancel-DELETE', 'timeout-DELETE', 'cancel-WAL', 'timeout-WAL')
 
 
-def exercise(lib, route, phase):
+def exercise(lib, route, phase, unix_driver=None):
     direct = route == 'directW'
     legacy = route.startswith('legacy')
     events = route.startswith('event')
     ansi = route.endswith('A')
     version = ODBC3 if legacy else ODBC380
     prefix = '' if direct else 'DRIVER={' + DRIVER + '};'
-    kind = STMT if phase == 'statement' else DBC
+    if unix_driver:
+        prefix = 'DRIVER=' + unix_driver + ';'
+    shared = phase in SHARED_PHASES
+    journal = phase.split('-')[1] if shared else 'DELETE'
+    timeout = phase.startswith('timeout-')
+    kind = STMT if shared or phase == 'statement' else DBC
 
     def fn(name, *args):
         f = getattr(lib, name)
@@ -81,7 +92,8 @@ def exercise(lib, route, phase):
         return C.create_string_buffer(s.encode('ascii')) if ansi else wide(s)
 
     def opening(db, i, create=False, out=None, size=None):
-        options = f'Database={NAMES[i]};Timeout=8000;JournalMode=DELETE;NoCreat={int(not create)};'
+        name = 'shared.db' if shared else NAMES[i]
+        options = f'Database={name};Timeout=8000;JournalMode={journal};NoCreat={int(not create)};'
         return (db, None, text(prefix + options), -3, out, 4096 if out is not None else 0,
                 C.byref(size) if size is not None else None, 0)
 
@@ -101,9 +113,13 @@ def exercise(lib, route, phase):
     clients = [new(DBC, env) for _ in NAMES]
     for i, gate in enumerate(gates):
         check(connect(*opening(gate, i, create=True)), DBC, gate, 'open observer')
-        require(Path(NAMES[i]).is_file(), 'Missing private database')
-        sql(gate, 'CREATE TABLE sample(n INTEGER)')
-        sql(gate, f'INSERT INTO sample VALUES({10 + i})')
+        require(Path('shared.db' if shared else NAMES[i]).is_file(), 'Missing private database')
+        if not shared or i == 0:
+            sql(gate, 'CREATE TABLE sample(n INTEGER)')
+            sql(gate, f'INSERT INTO sample VALUES({10 + i})')
+        if shared:
+            sql(gate, f"SELECT upper(journal_mode)='{journal}' FROM pragma_journal_mode", 1)
+            sql(gate, 'SELECT n FROM sample', 10)
         if phase != 'open':
             check(connect(*opening(clients[i], i)), DBC, clients[i], 'open client')
     if not direct:
@@ -127,12 +143,17 @@ def exercise(lib, route, phase):
     change, enable, event_key = ((set_st, ASYNC_ENABLE, STMT_EVENT) if kind == STMT
                                  else (set_db, ASYNC_DBC, DBC_EVENT))
     for i, h in enumerate(handles):
+        if timeout and i == 1:
+            check(set_st(h, QUERY_TIMEOUT, P(1), 0), STMT, h, 'one-second query timeout')
         check(change(h, enable, P(1), 0), kind, h, 'enable async')
         if events:
             check(change(h, event_key, signals[i][0], -4), kind, h, 'attach event')
 
     for i, gate in enumerate(gates):
-        if phase == 'commit':
+        if shared:
+            if i == 0:
+                sql(gate, 'BEGIN IMMEDIATE')
+        elif phase == 'commit':
             check(set_db(clients[i], 102, None, 0), DBC, clients[i], 'manual commit')
             sql(clients[i], 'UPDATE sample SET n=n+100')
             sql(gate, 'BEGIN')
@@ -145,6 +166,12 @@ def exercise(lib, route, phase):
     if phase == 'open':
         call = connect
         args = [opening(h, i, False, *outputs[i]) for i, h in enumerate(handles)]
+    elif shared:
+        # Different increments distinguish an extra write from a lost write.
+        increments = (1, 100)
+        call = execute
+        args = [(h, text(f'UPDATE sample SET n=n+{increments[i]}'), -3)
+                for i, h in enumerate(handles)]
     elif phase == 'statement':
         call = execute
         args = [(h, text('UPDATE sample SET n=n+100'), -3) for h in handles]
@@ -161,7 +188,7 @@ def exercise(lib, route, phase):
             check(rc, kind, handles[i], f'pending {i}')
             raise AssertionError(f'Unexpected synchronous completion {i}')
 
-    def finish(i, canceled=False):
+    def finish(i, expected_error=None):
         h = handles[i]
         if events:
             require(signals[i][1](5000), f'Missing event {i}')
@@ -178,8 +205,8 @@ def exercise(lib, route, phase):
                 rc = call(*args[i])
         status = state(kind, h) if rc in (ERROR, INFO) else '-'
         print('Result', i, 'rc', rc, 'SQLSTATE', status)
-        if canceled:
-            require((rc, status) == (ERROR, 'HY008'), f'Cancel failed on {i}')
+        if expected_error:
+            require((rc, status) == (ERROR, expected_error), f'Expected {expected_error} on {i}')
         else:
             require(rc == SUCCESS, f'Completion failed on {i}')
             if phase == 'open':
@@ -192,21 +219,32 @@ def exercise(lib, route, phase):
                 require(0 < size.value == units < 4096 and NAMES[i] in value and
                         NAMES[1 - i] not in value, f'Wrong connection output {i}')
 
-    victim = 1 if phase == 'commit' else 0
+    victim = 1 if phase == 'commit' or timeout else 0
     other = 1 - victim
+    started = time.monotonic()
     for i in (0, 1):
         pending(i, True)
     time.sleep(0.06)
     for i in (0, 1):
         pending(i)
-    print('Both pending, cancel', victim)
     target = handles[victim]
-    check(cancel(target) if legacy else cancel(kind, target), kind, target, 'cancel')
-    finish(victim, True)
+    if timeout:
+        print('Both pending, timeout', victim)
+        finish(victim, 'HYT00')
+        elapsed = time.monotonic() - started
+        print('Query timeout seconds', round(elapsed, 3))
+        require(0.8 <= elapsed < 6, 'Unexpected timeout duration')
+    else:
+        print('Both pending, cancel', victim)
+        check(cancel(target) if legacy else cancel(kind, target), kind, target, 'cancel')
+        finish(victim, 'HY008')
     pending(other)
-    sql(gates[other], 'ROLLBACK')
+    if shared:
+        sql(gates[1], 'SELECT n FROM sample', 10)
+    sql(gates[0 if shared else other], 'ROLLBACK')
     finish(other)
-    sql(gates[victim], 'ROLLBACK')
+    if not shared:
+        sql(gates[victim], 'ROLLBACK')
 
     if phase == 'commit':
         # Probe HY117 without issuing SQL against a potentially suspended DBC.
@@ -234,7 +272,10 @@ def exercise(lib, route, phase):
         pending(victim, True)
         finish(victim)
     else:
-        sql(gates[victim], 'SELECT n FROM sample', 10 + victim)
+        before_retry = 10 + (increments[other] if shared else victim)
+        sql(gates[victim], 'SELECT n FROM sample', before_retry)
+        if shared:
+            print('Verified before retry', before_retry)
         pending(victim, True)
         finish(victim)
         for st in handles:
@@ -242,7 +283,7 @@ def exercise(lib, route, phase):
 
     for i, db in enumerate(clients):
         changed = phase == 'statement' or (phase == 'commit' and i == other)
-        expected = 10 + i + 100 * int(changed)
+        expected = 111 if shared else 10 + i + 100 * int(changed)
         sql(gates[i], 'SELECT n FROM sample', expected)
         if phase != 'commit' or i == victim:
             sql(db, 'SELECT n FROM sample', expected)
@@ -271,8 +312,16 @@ def run_case(route, phase, source):
         require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
         lib = C.WinDLL(str(dll) if route == 'directW' else 'odbc32.dll')
     else:
-        lib = C.CDLL(source)
-    exercise(lib, route, phase)
+        lib = C.CDLL(source if route == 'directW' else 'libodbc.so.2')
+    exercise(lib, route, phase, source if not WIN and route != 'directW' else None)
+
+
+def check_shared_file(directory):
+    # Check with a separate SQLite library after the worker closed all handles.
+    db = Path(directory).resolve() / 'shared.db'
+    with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as con:
+        require(con.execute('SELECT n FROM sample').fetchall() == [(111,)], 'Wrong final row')
+        require(con.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity check')
 
 
 def main():
@@ -290,6 +339,7 @@ def main():
 
         parser = argparse.ArgumentParser()
         parser.add_argument('--package' if WIN else '--library', required=True)
+        parser.add_argument('--shared-writers', action='store_true')
         args = parser.parse_args()
         source = args.package if WIN else str(Path(args.library).resolve())
         routes, unavailable = ['directW'], []
@@ -305,9 +355,15 @@ def main():
                     unavailable.append('SQLCompleteAsync')
             else:
                 unavailable.append('SQLCancelHandle')
+        elif args.shared_writers:
+            routes.append('legacyW')
+        if args.shared_writers:
+            report('Shared writers, DELETE and WAL, cancellation and timeout')
         passed, failed = 0, []
         for route in routes:
             phases = ('statement',) if route.startswith('legacy') else ('open', 'statement', 'commit')
+            if args.shared_writers:
+                phases = SHARED_PHASES
             for phase in phases:
                 print('Probe', route, phase, file=log, flush=True)
                 try:
@@ -317,7 +373,10 @@ def main():
                                    '--worker', route, phase, source]
                         proc = subprocess.run(command, cwd=directory, stdout=log,
                                               stderr=subprocess.STDOUT, timeout=25)
-                    require(proc.returncode == 0, f'Worker exit {proc.returncode}')
+                        require(proc.returncode == 0, f'Worker exit {proc.returncode}')
+                        if args.shared_writers:
+                            check_shared_file(directory)
+                            print('Verified independent value 111 and integrity', file=log)
                 except Exception:
                     traceback.print_exc(file=log)
                     failed.append((route, phase))
@@ -327,13 +386,14 @@ def main():
                     report('PASS', route, phase)
         if unavailable:
             report('Unavailable manager APIs', unavailable)
+        suite = 'SHARED WRITERS' if args.shared_writers else 'ASYNC ISOLATION'
         if failed:
-            report('FAIL ASYNC ISOLATION', failed)
+            report('FAIL', suite, failed)
             return 1
         if unavailable:
-            report('PARTIAL ASYNC ISOLATION', passed)
+            report('PARTIAL', suite, passed)
             return 2
-        report('PASS ASYNC ISOLATION', passed)
+        report('PASS', suite, passed)
         return 0
 
 
