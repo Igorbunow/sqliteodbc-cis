@@ -4,14 +4,15 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**0.2.0 for local Windows x64 acceptance.** The [RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+**0.2.0 for Windows x64.** The [upgrade and live Capture checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#local-020-windows-x64-upgrade)
+passed on the local 0.2.0 package. The [RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
 passed on build 22622 with bundled SQLite 3.55.0. They covered the upgrade,
 runtime tests, Capture CIS, installer cancellation and recovery. Results
 apply to the recorded binaries. See the [driver guide](cis-fork/README.md)
 for installation and the [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
 for the remaining Windows manager and client limitations.
 
-On RC1 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
+On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-capture-cis-251-on-020)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)

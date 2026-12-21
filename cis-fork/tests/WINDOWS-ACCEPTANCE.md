@@ -16,6 +16,26 @@ The [manager limitations](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics) still
 apply. The automated replay is separate from the two live Capture checks
 on the final DLL. Keep the RC1 evidence below scoped to its own binaries.
 
+### Live Capture CIS 25.1 on 0.2.0
+
+Both runs on 2026-12-21 used the matching DLL and scripts from `20c8a31`.
+
+- Run `20261221T193749.900802Z` switched the DSN from A to B despite
+  the replayed connection string. A retained its original five EdgeTypes
+  rows. B gained one part with integer 2147483648, Cyrillic text and
+  one TMPPRTS link. All six read-only Unicode searches matched.
+- Run `20261221T195217.542409Z` used the VARCHAR(20) DBC mapping together
+  with BigIntAsText. The operator reported 9007199254740993 in both the
+  list and form and 9223372036854775807 in the list. No screenshots were
+  available in the run folders. Derive New Database Part committed the
+  new row and link. SQLite retained 9007199254740993 as INTEGER.
+
+Both write traces showed the two inserts in a single transaction followed
+by COMMIT. Independent read-only integrity checks passed on A, B, Search
+and Derive. The source fixtures stayed unchanged and all three temporary
+User DSNs were removed. The ODBC update, rollback and commit checks passed.
+Editing an existing record inside Capture remains unverified.
+
 ## Windows x64 candidate checklist
 
 The Windows x64 station on build 22622 used Driver Manager
