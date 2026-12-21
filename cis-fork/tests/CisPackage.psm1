@@ -167,4 +167,86 @@ function Install-CisPackage {
     return $State
 }
 
-Export-ModuleMember -Function Read-CisPackage,Install-CisPackage,Assert-CisHash
+# Audit the state returned by Install-CisPackage without executing any
+# installed program. Earlier acceptance packages kept the four mandatory
+# documents only inside NSIS. Use hashes from the matching build directory.
+function Test-CisComponents {
+    param(
+        [Parameter(Mandatory=$true)]$State,
+        [Parameter(Mandatory=$true)]$Package,
+        [ValidateRange(-1,7)][int]$ExpectedComponents = -1,
+        [string]$DocumentsManifest,
+        [string]$DocumentsHash
+    )
+    $Product = $State.Product
+    $Dir = $Product.InstallLocation
+    if ($State.Driver.DriverODBCVer -ne '03.80' -or $State.Driver.UsageCount -ne 1) {
+        throw 'Expected DriverODBCVer 03.80 and UsageCount 1.'
+    }
+    $Exe = Join-Path $Dir 'uninstall.exe'
+    if ($Product.UninstallString -ne ('"' + $Exe + '"') -or
+        !(Test-Path -LiteralPath $Exe -PathType Leaf) -or (Get-Item -LiteralPath $Exe).Length -eq 0) {
+        throw 'Missing or unexpected CIS uninstaller.'
+    }
+    Write-Host 'PASS registration ODBC 03.80, UsageCount 1 and uninstaller path'
+
+    $Required = 'README.md','README-upstream.txt','license.terms','UNICODE-LICENSE.txt'
+    $Hashes = $Package.Files.Clone()
+    if ($DocumentsHash -or $DocumentsManifest) {
+        if (!$DocumentsManifest -or $DocumentsHash -notmatch '^[a-f0-9]{64}$') {
+            throw 'Provide both the documents manifest and its SHA-256.'
+        }
+        Assert-CisHash $DocumentsManifest $DocumentsHash
+        $Docs = @{}
+        foreach ($Line in Get-Content -LiteralPath $DocumentsManifest) {
+            if ($Line -notmatch '^([a-f0-9]{64})  (.+)$' -or $Matches[2] -notin $Required) {
+                throw 'Unexpected documents manifest entry.'
+            }
+            $Docs.Add($Matches[2], $Matches[1])
+        }
+        foreach ($Name in $Required) {
+            if (!$Docs.ContainsKey($Name) -or ($Hashes.ContainsKey($Name) -and $Hashes[$Name] -ne $Docs[$Name])) {
+                throw "Missing or conflicting document hash for $Name"
+            }
+            $Hashes[$Name] = $Docs[$Name]
+        }
+    }
+    foreach ($Name in $Required) {
+        $Path = Join-Path $Dir $Name
+        if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Missing document $Name" }
+        if ($Hashes.ContainsKey($Name)) {
+            Assert-CisHash $Path $Hashes[$Name]
+            Write-Host "PASS document $Name SHA256 $($Hashes[$Name])"
+        } else {
+            Write-Host "Present $Name (no reference hash)"
+        }
+    }
+
+    $Mask = 0
+    $Bits = @{ SQLiteCLI = 1; DbcGUI = 2; DbcCLI = 4 }
+    foreach ($Flag in $Bits.Keys) {
+        if ($null -eq $Product.$Flag) { continue }
+        if ($Product.$Flag -isnot [int] -or $Product.$Flag -ne 1) { throw "Invalid component flag $Flag" }
+        $Mask += $Bits[$Flag]
+    }
+    if ($ExpectedComponents -ge 0 -and $Mask -ne $ExpectedComponents) {
+        throw "Expected component selection $ExpectedComponents, found $Mask"
+    }
+    $Optional = @{
+        'sqlite3.exe' = 1
+        'cis-dbc-gui.exe' = 2
+        'cis-dbc.exe' = 4
+        'EXPAT-LICENSE.txt' = 6
+        'DBC.md' = 6
+    }
+    foreach ($Name in $Optional.Keys) {
+        $Path = Join-Path $Dir $Name
+        $Selected = ($Mask -band $Optional[$Name]) -ne 0
+        if ((Test-Path -LiteralPath $Path) -ne $Selected) { throw "Component mismatch for $Name" }
+        if ($Selected) { Assert-CisHash $Path $Hashes[$Name] }
+        Write-Host "Component $Name installed=$Selected"
+    }
+    Write-Host "PASS installed component selection $Mask"
+}
+
+Export-ModuleMember -Function Read-CisPackage,Install-CisPackage,Assert-CisHash,Test-CisComponents

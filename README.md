@@ -4,9 +4,17 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.18 candidate; SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+The experimental Windows x64 driver is in alpha testing. See the
+[driver guide](cis-fork/README.md) for the current build, installation
+and compatibility settings. The [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
+tracks release preparation and known limitations.
 
-Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection. Windows verification is pending.
+On alpha.375 [Capture CIS 25.1](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+passed a database switch, creation of a temporary part with a BIGINT and
+Cyrillic text, and six read-only Unicode searches. Review the
+[dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
+before enabling write compatibility. The application requests different
+C types when browsing and creating parts.
 
 ## Why this fork exists
 
@@ -99,7 +107,7 @@ sudo apt install build-essential mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
-Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Before uninstalling, close clients and remove DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
+Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Close clients and preserve DSNs during a [scripted upgrade](cis-fork/README.md#updating-the-windows-acceptance-station). For permanent removal, retire unused DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
 
 The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
 

@@ -209,7 +209,13 @@ For ORCIS-6245 with an out-of-range BIGINT, first check the affected
 field in a copy of the DBC. Capture CIS 25.1 created a part on alpha.354
 with **BIGINT as text** off when just the DBC field used VARCHAR(20).
 Keep ordinary INTEGER columns unchanged. Reserve the DSN-wide option
-for clients that still need it. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
+for clients that still need it. On alpha.375 the
+[live Capture check](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+confirmed exact storage of 2147483648. Capture requested a double
+for the filtered list even with the DBC mapping. Some integers above
+2^53 lose precision in that buffer. For exact identifiers, use a text
+field or a client that requests SQL_C_SBIGINT and check the stored
+value before relying on the list display. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
 for the exact mapping and [the comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
 for the tested scope. The [native DBC utility](tools/dbc/README.md) creates
 a separate file for selected BIGINT fields without changing the DSN.
@@ -352,6 +358,11 @@ The standalone NSIS installer still refuses an existing registration.
 `Install-CIS.ps1 -VerifyOnly` skips both wizards. For DBC acceptance,
 `Test-DBC.ps1 -Install` uses the same upgrade checks after the portable
 tests. Without the switch that test never changes the installation.
+To check a particular installation, use `-ExpectedComponents` with the
+selection from the last setup and `-DocumentsHash` with the matching
+[document manifest](tests/ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up).
+Without reference hashes the four required documents are checked for
+presence only.
 `Test-CisUpgrade.ps1` exercises the upgrade decisions with simulated
 registrations and process results. Each script writes a new log under
 `tests/<candidate>/logs/`.

@@ -1235,7 +1235,10 @@ upgrade preserved 16 DSN settings and removed the temporary DSN. The
 504 client groups retained six known ANSI length exceptions. The
 automated Capture replay preserved A and committed changes only in B.
 The [live Capture check](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
-is a separate acceptance step.
+passed on the same DLL. The saved DSN switch, temporary part creation,
+signed BIGINT storage and six read-only Unicode searches were verified.
+Capture used SQL_C_DOUBLE in the filtered list and SQL_C_CHAR for the
+same field when creating a part. Keep those paths separate in regression tests.
 
 ## Remaining work
 
@@ -1243,15 +1246,18 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [Capture CIS 25.1](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
-   with the installed alpha.375, the same DBC before and after a DSN
-   switch, a temporary part with a BIGINT and Cyrillic text, and read-only
-   Unicode search.
-2. Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
-   and the ANSI diagnostics exceptions.
-3. Compare older Capture and Windows manager versions when available.
-4. Recheck packaging, upgrades, supported platforms and documentation
-   before a release candidate.
+1. Verify [installed files and BIGINT precision](tests/ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up)
+   on alpha.375 without reinstalling. Compare the signed 64-bit and text
+   targets with the floating-point target seen in Capture.
+2. Review the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+   and six ANSI diagnostic length exceptions against the current matrix.
+   Keep the explicit detach guidance visible for affected applications.
+3. Consolidate package, upgrade, rollback and client regression results
+   for the Windows x64 candidate. Document the supported platforms and
+   the remaining manual checks before proposing a release candidate.
+4. Compare another Windows manager and older Capture when available.
+   Verify existing-part editing and display of large identifiers in
+   Capture separately from the successful creation test.
 
 ## Historical alpha.219 audit of alpha.218
 

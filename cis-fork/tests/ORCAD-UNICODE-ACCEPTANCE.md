@@ -406,7 +406,7 @@ The replay used ODBC calls without launching Capture.
 
 The Windows x64 upgrade to 88c22a8 passed on 2026-12-21, including
 the native DBC converter, BIGINT rollback and [cursor close tests](../ODBC_API.md#cursor-close-on-alpha375).
-Live Capture acceptance is pending. Keep the installed x64 driver and
+Live Capture acceptance passed on the same build. Keep the installed x64 driver and
 CLI. Use [test_capture_live.py](test_capture_live.py) with test_cis_bigint.py,
 test_windows_odbc.py, test_windows_trace.py and make_orcad_unicode_fixture.py
 in a new test directory. In its matching acceptance directory supply the
@@ -446,3 +446,66 @@ access mode, the two INSERTs and commit, the matching TMPPRTS link, all
 original rows, integer storage, six LIKE predicates and source hashes.
 At an error enter the ORCIS number or ! and follow the cleanup prompt.
 Keep the logs and generated fixtures out of Git.
+
+#### Verified run on 2026-12-21
+
+Capture CIS 25.1 passed with the x64 driver from `88c22a8` and scripts
+from `8fe022d`. Both working DBC files matched the expected copies.
+The original fixtures were unchanged. All three database integrity
+checks passed and the script removed both temporary User DSNs.
+
+* With the same User DSN and Switch.DBC, the operator read A-N-003
+  before Browse and B-N-003 after saving and restarting Capture. Only
+  B gained TMP-1 and one matching TMPPRTS link. Every original row
+  matched, including both signed 64-bit limits. TMP-1 stored 33k,
+  TEST-375, Ёж and the integer 2147483648. Capture created a new part.
+  Editing an existing one remains untested.
+* The scripted reconnect explicitly requested A and ReadOnly=1 and got
+  writable B. The six live post-connect read-only requests on writable
+  connections produced 01S02. These calls do not prove that Capture sent
+  the same connection string as the script.
+* The separate Unicode DSN opened read-only five times. All six
+  Description Contains predicates matched the operator's results.
+  Both резистор and Резистор returned rows 001–003, ёж returned 001
+  and 002, еж returned 003, resistor returned 004 and 005, and
+  несуществующий returned no rows. The search database was unchanged.
+
+The Windows manager trace contained 1,061 Capture calls and 492 test
+calls. The two 22003 failures came from deliberate SQL_C_LONG controls
+in the test. All 13 Capture S1010 diagnostics followed SQLAllocStmt
+with SQLNumResultCols before preparation. Capture continued in each
+case. Four one-byte SQLGetData requests produced 01004 and immediate
+successful reads of the complete Capacitor or Resistor value.
+
+With BigIntAsText off and only Integer64 mapped to VARCHAR(20) in the
+DBC, Capture selected three different paths for that field.
+
+| Operation | C binding | Observation |
+| --- | --- | --- |
+| Filtered Resistor list | SQL_C_DOUBLE | Bound before SQLExecute, five rows via SQLFetch in both databases |
+| Unfiltered query during creation | SQL_C_CHAR | 256-byte buffer, successful SQLExtendedFetch |
+| INSERT parameter 8 | SQL_C_CHAR to SQL_BIGINT | Row count 1, successful SQLTransact commit |
+
+The trace shows buffer types. It does not establish exactly what Capture
+displayed for the largest values. A local replay using the native driver
+confirmed that binary64 represents 9007199254740993 as 9007199254740992
+and 9223372036854775807 as 9223372036854775808. Both SQL_C_CHAR and
+SQL_C_SBIGINT returned all seven boundary values exactly. Do not rely
+on the numeric list display for exact identifiers above 2^53.
+
+#### Installed files and precision follow-up
+
+Use [Test-DBC.ps1](Test-DBC.ps1) without `-Install` on the same x64
+station. Pass the package directory name as `-Candidate`, the SHA-256
+of its SHA256SUMS as `-ManifestHash`, and `-ExpectedComponents 7` for
+the shell and both DBC tools. For `-DocumentsHash`, pin the SHA-256 of
+`acceptance/<test directory>/DOCS.sha256` containing the four mandatory
+document hashes from the original build. An uninstaller path and file
+existence check does not run or verify the contents of the uninstaller.
+
+Expect both portable converter suites, registration and document hashes,
+the installed component selection, seven precision comparisons, exact
+BIGINT transfers and rollback. The test uses a disposable database copy
+without creating a DSN. Keep the PowerShell transcript, both converter
+logs and the timestamped BIGINT directory under `logs`. Windows verification
+of these additional checks is pending.

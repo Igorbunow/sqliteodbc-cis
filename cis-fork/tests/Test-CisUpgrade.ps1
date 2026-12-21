@@ -132,6 +132,83 @@ try {
         Test-Case damaged $Older '' 'SHA-256 mismatch'
         Test-Case changed $Older 'Uninstaller' 'SHA-256 mismatch'
         Test-Case wrong-dll $Version '' 'SHA-256 mismatch'
+
+        # Model the files actually installed by NSIS, separately from its
+        # initial selection. Omitted options have no registry value.
+        $Docs = Join-Path $Root 'DOCS.sha256'
+        $Mandatory = 'README.md','README-upstream.txt','license.terms','UNICODE-LICENSE.txt'
+        $DocLines = foreach ($Name in $Mandatory) {
+            $Path = Join-Path $Dir $Name
+            [IO.File]::WriteAllText($Path, $Name)
+            $Digest = (Get-FileHash -LiteralPath $Path).Hash
+            "$Digest  $Name"
+        }
+        Set-Content -LiteralPath $Docs -Encoding ASCII -Value $DocLines
+        $DocsHash = (Get-FileHash -LiteralPath $Docs).Hash
+        $Package = Read-CisPackage -Directory $Root -ManifestHash $Pin
+        $script:Calls = @()
+        foreach ($Selection in 0..7) {
+            Set-Registration $Version
+            $script:Registration.Driver | Add-Member DriverODBCVer '03.80'
+            $script:Registration.Driver | Add-Member UsageCount 1
+            $State = Install-CisPackage -Package $Package -VerifyOnly
+            $Files = @()
+            if ($Selection -band 1) {
+                $State.Product | Add-Member SQLiteCLI 1
+                $Files += 'sqlite3.exe'
+            }
+            if ($Selection -band 2) {
+                $State.Product | Add-Member DbcGUI 1
+                $Files += 'cis-dbc-gui.exe'
+            }
+            if ($Selection -band 4) {
+                $State.Product | Add-Member DbcCLI 1
+                $Files += 'cis-dbc.exe'
+            }
+            if ($Selection -band 6) { $Files += 'DBC.md','EXPAT-LICENSE.txt' }
+            foreach ($Name in $Files) {
+                $Path = Join-Path $Dir $Name
+                [IO.File]::WriteAllText($Path, $Name)
+                $Package.Files[$Name] = (Get-FileHash -LiteralPath $Path).Hash
+            }
+            Test-CisComponents $State $Package $Selection $Docs $DocsHash
+            foreach ($Name in $Files) { [IO.File]::Delete((Join-Path $Dir $Name)) }
+        }
+        function Test-Refusal($Case, $Pattern) {
+            $Failure = ''
+            try {
+                Test-CisComponents $State $Package $Selection $Docs $DocsHash
+            } catch {
+                $Failure = $_.Exception.Message
+            }
+            if ($Failure -notmatch $Pattern) { throw "Case $Case failed [$Failure]" }
+            Write-Host "PASS audit refusal $Case"
+        }
+        Test-Refusal missing-option 'Component mismatch'
+        $Selection = 0
+        Test-Refusal changed-selection 'Expected component selection'
+        $State.Product.PSObject.Properties.Remove('SQLiteCLI')
+        $State.Product.PSObject.Properties.Remove('DbcGUI')
+        $State.Product.PSObject.Properties.Remove('DbcCLI')
+        $Shell = Join-Path $Dir 'sqlite3.exe'
+        [IO.File]::WriteAllText($Shell, 'stale')
+        Test-Refusal stray-file 'Component mismatch'
+        $State.Product | Add-Member SQLiteCLI '1'
+        Test-Refusal flag-type 'Invalid component flag'
+        $State.Product.SQLiteCLI = 1
+        $Selection = 1
+        Test-Refusal damaged-option 'SHA-256 mismatch'
+        [IO.File]::WriteAllText((Join-Path $Dir 'README.md'), 'stale')
+        Test-Refusal damaged-doc 'SHA-256 mismatch.*README.md'
+        Set-Content -LiteralPath $Docs -Encoding ASCII -Value $DocLines[0]
+        Test-Refusal unpinned-docs 'SHA-256 mismatch.*DOCS.sha256'
+        $DocsHash = (Get-FileHash -LiteralPath $Docs).Hash
+        Test-Refusal incomplete-docs 'Missing or conflicting'
+        $State.Product.UninstallString += ' /S'
+        Test-Refusal uninstaller 'unexpected CIS uninstaller'
+        $State.Driver.UsageCount = 2
+        Test-Refusal registration 'UsageCount'
+        if ($script:Calls.Count) { throw 'Audit launched a wizard' }
     } $Temp
     Write-Host 'PASS CIS upgrade simulation'
 } catch {

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_CLI = ROOT.parents[1] / 'dist' / 'dbc' / ('cis-dbc.exe' if sys.platform == 'win32' else 'cis-dbc')
 
 SQL_C_SBIGINT, SQL_BIGINT, SQL_C_CHAR = -25, -5, 1
+SQL_C_DOUBLE = 8
 MAPPED_HASH = 'a01f93c801f9e4574725b37f6f63d5670b8bbf785222dd486ab3cb1bb76028cb'
 DB_HASH = 'e917ab7028209a24f3c58be78fc8b1a137b1574c80086adda1c93a4322b83220'
 DBC_HASH = 'c4f0440c90735e45744b6f9157353bb9837b5196a328cfbde332e4ebaead5c67'
@@ -146,19 +147,23 @@ class Probe:
                 require(value.value == want, f'IRD {field} returned {value.value}')
 
     def scan(self, h, refs, expected, target):
+        # Capture binds the filtered browser query before SQLExecute.
+        browse = target == SQL_C_DOUBLE
+        query = QUERY + (" WHERE PartType = 'Resistor'" if browse else '')
         with self.handle(3, h) as st:
             attr = self.fn('SetStmtAttrW', P, I, P, I)
             self.ok(attr(st, 6, P(3), 0), 3, st, 'Static cursor')
             self.ok(attr(st, 7, P(1), 0), 3, st, 'Read-only cursor')
             if sys.platform == 'win32' and expected[0] != -9:
-                sql = self.fn('PrepareA', P, P, I)(st, QUERY.encode('mbcs'), -3)
+                sql = self.fn('PrepareA', P, P, I)(st, query.encode('mbcs'), -3)
             else:
-                sql = self.fn('PrepareW', P, P, I)(st, wide(QUERY), -3)
+                sql = self.fn('PrepareW', P, P, I)(st, wide(query), -3)
             self.ok(sql, 3, st, 'Prepare EdgeTypes')
             self.describe(st, 7, (4, 10))
             self.describe(st, 8, expected)
-            self.ok(self.fn('Execute', P)(st), 3, st, 'Execute')
-            self.describe(st, 8, expected)
+            if not browse:
+                self.ok(self.fn('Execute', P)(st), 3, st, 'Execute')
+                self.describe(st, 8, expected)
             buffers, lengths = [], []
             bind = self.fn('BindCol', P, U, S, P, L, P)
             for col, ctype in enumerate([1] * 6 + [4, target, 8, 8, 1], 1):
@@ -167,20 +172,29 @@ class Probe:
                 buffers.append(data)
                 lengths.append(length)
                 self.ok(bind(st, col, ctype, data, n, C.byref(length)), 3, st, 'SQLBindCol')
-            fetch = self.fn('ExtendedFetch', P, U, L, P, P)
+            if browse:
+                self.ok(self.fn('Execute', P)(st), 3, st, 'Execute browser query')
+                self.describe(st, 8, expected)
+            fetch = self.fn('Fetch', P) if browse else self.fn('ExtendedFetch', P, U, L, P, P)
             count, status = UL(), U()
+            args = (st,) if browse else (st, 1, 1, C.byref(count), C.byref(status))
             for ref in refs:
-                rc = fetch(st, 1, 1, C.byref(count), C.byref(status))
+                rc = fetch(*args)
                 if target == 4:
                     require(rc == -1 and self.state(3, st) == '22003', 'Expected LONG overflow')
                     self.note('PASS explicit SQL_C_LONG overflow', ref[0], 'row status', status.value)
                     return
-                self.ok(rc, 3, st, 'SQLExtendedFetch')
-                require(count.value == 1 and status.value == 0, 'Expected one successful row')
+                self.ok(rc, 3, st, 'SQLFetch' if browse else 'SQLExtendedFetch')
+                if not browse:
+                    require(count.value == 1 and status.value == 0, 'Expected one successful row')
                 require(buffers[0].value == ref[0].encode(), 'PartNumber')
                 n, data = lengths[7].value, buffers[7].raw
                 if ref[7] is None:
                     require(n == -1, 'SQL_NULL_DATA')
+                elif browse:
+                    value = C.c_double.from_buffer_copy(data).value
+                    require(n == 8 and value == float(ref[7]), f'Incorrect DOUBLE for {ref[7]}')
+                    self.note('Browser SQL_C_DOUBLE', ref[7], 'represented as', int(value))
                 elif target == -25 or (target == 99 and expected[0] == -5):
                     require(n == 8 and int.from_bytes(data[:8], 'little', signed=True) == ref[7],
                             f'Expected signed 64-bit data for C type {target}')
@@ -188,7 +202,7 @@ class Probe:
                     enc = 'utf-16le' if target == 99 and expected[0] == -9 else 'ascii'
                     raw = str(ref[7]).encode(enc)
                     require(n == len(raw) and data[:n] == raw, f'{ref[0]} got {n} bytes {data[:42]!r}')
-            require(fetch(st, 1, 1, C.byref(count), C.byref(status)) == 100, 'Expected SQL_NO_DATA')
+            require(fetch(*args) == 100, 'Expected SQL_NO_DATA')
             self.note('PASS five rows incl. NULL', expected, 'C type', target)
 
     def write(self, h):
@@ -250,6 +264,39 @@ class Probe:
                     require(self.text(st, 2) == b'integer', 'Expected integer storage')
             require(fetch(st) == 100, 'Unexpected extra BIGINT row')
         self.note('PASS SQL_C_SBIGINT and SQL_C_CHAR to SQL_BIGINT, 14 exact results incl. NULLs')
+        self.compare_targets(h)
+
+    def compare_targets(self, h):
+        """Read the same SQLite integers as binary64, signed 64-bit and text."""
+        samples = (-(1 << 53) - 1, (1 << 31), (1 << 53) - 1, 1 << 53,
+                   (1 << 53) + 1, (1 << 53) + 2, (1 << 63) - 1)
+        rows = ','.join(f'({v})' for v in samples)
+        direct = self.fn('ExecDirectW', P, P, I)
+        for sql in ('CREATE TEMP TABLE CISPrecision(v BIGINT)',
+                    f'INSERT INTO temp.CISPrecision VALUES {rows}'):
+            with self.handle(3, h) as st:
+                self.ok(direct(st, wide(sql), -3), 3, st, 'Prepare precision data')
+        with self.handle(3, h) as st:
+            sql = 'SELECT v,v,v FROM temp.CISPrecision ORDER BY rowid'
+            self.ok(direct(st, wide(sql), -3), 3, st, 'Precision query')
+            self.describe(st, 1, (SQL_BIGINT, 19))
+            real, integer, text = C.c_double(), C.c_int64(), C.create_string_buffer(21)
+            sizes = [L() for _ in range(3)]
+            bind = self.fn('BindCol', P, U, S, P, L, P)
+            for col, (ctype, buf) in enumerate(((SQL_C_DOUBLE, real), (SQL_C_SBIGINT, integer),
+                                                (SQL_C_CHAR, text)), 1):
+                self.ok(bind(st, col, ctype, C.byref(buf), C.sizeof(buf), C.byref(sizes[col - 1])),
+                        3, st, 'Bind precision target')
+            fetch = self.fn('Fetch', P)
+            for value in samples:
+                self.ok(fetch(st), 3, st, 'Read precision targets')
+                raw = str(value).encode('ascii')
+                require([n.value for n in sizes] == [8, 8, len(raw)], 'Precision result lengths')
+                require(integer.value == value and text.value == raw, f'Exact target lost {value}')
+                require(real.value == float(value), f'Incorrect DOUBLE for {value}')
+                self.note('Exact integer and text', value, 'DOUBLE represents', int(real.value))
+            require(fetch(st) == 100, 'Unexpected precision row')
+        self.note('PASS seven precision cases across SQL_C_DOUBLE, SQL_C_SBIGINT and SQL_C_CHAR')
 
     def check(self, connection, refs, enabled, unicode=False):
         expected = ((-9 if unicode else 12), 20) if enabled else (-5, 19)
@@ -276,7 +323,7 @@ class Probe:
                     try:
                         self.catalog(h, expected)
                         self.identifiers(h, expected)
-                        for target in (1, 99, -25, 4):
+                        for target in (1, 99, -25, SQL_C_DOUBLE, 4):
                             self.scan(h, refs, expected, target)
                         if enabled:
                             self.write(h)
