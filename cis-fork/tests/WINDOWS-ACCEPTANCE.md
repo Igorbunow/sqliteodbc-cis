@@ -63,6 +63,11 @@ RC1 on Windows x64 passed on 2026-12-21 (run 20261221T174425.861437Z,
 descriptions, exact BIGINT and text values and rollback. The known Windows
 ANSI diagnostic length XFAIL remains (six cases in the client suite).
 
+The installed-only run 20261221T180404.823147Z (scripts 173109e) passed on
+RC1 with the same DLL digest. All 504 client groups and 42 process recovery
+cases completed. Six known ANSI diagnostic length deviations remained.
+MSDASQL verified both external edits, native BIGINT, text and rollback.
+
 ### Local RC1 automation
 
 The first candidate is a local Windows x64 test build. No release tag
