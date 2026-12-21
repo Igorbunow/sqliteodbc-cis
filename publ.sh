@@ -7,7 +7,22 @@ fail(){ echo "ERROR: $*" >&2; exit 1; }
 confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
 usage(){
     cat <<'HELP'
-Usage: ./publ.sh [--pre-release | --release | --auto] [--plan] [existing-release-tag]
+Usage: ./publ.sh [--pre-release | --release | --auto] [stage] [existing-release-tag]
+
+Without a stage, run the entire interactive process as before.
+Select at most one stage:
+  --draft        Create or resume a draft and stop before downloading.
+  --status TAG   Show GitHub release state and assets (read only).
+  --download TAG Download a draft into dist and write a sibling .publ receipt.
+  --verify TAG --from DIR
+                 Download again and compare with DIR and DIR.publ, then stop.
+  --publish TAG --from DIR
+                 Verify as above, then confirm publication of that same draft.
+Keep the downloaded directory and its receipt together and unchanged.
+Only the full process and --draft can start builds or push tags.
+A draft is private but its Git tag and build may already be public.
+
+Options:
 
   --pre-release  Publish a pre-release without changing Latest (default).
   --release      Publish a stable version as Latest. Requires X.Y.Z.
@@ -27,16 +42,32 @@ Examples:
   ./publ.sh --auto --plan
   ./publ.sh --release
   ./publ.sh --release v0.2.0
+
+Separate stages (replace DIR with the printed absolute directory):
+  ./publ.sh --auto --draft
+  ./publ.sh --status v0.2.0
+  ./publ.sh --auto --download v0.2.0
+  ./publ.sh --auto --verify v0.2.0 --from DIR
+  ./publ.sh --auto --publish v0.2.0 --from DIR
 HELP
 }
 mode=
-plan=0
+stage=full
+from=
 resume=
 tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
-for arg in "$@"; do
+while (($#)); do
+    arg=$1
+    shift
     case "$arg" in
         -h|--help) usage; exit 0 ;;
-        --plan) plan=1 ;;
+        --plan|--draft|--download|--verify|--publish|--status)
+            [[ $stage == full ]] || fail 'Select only one stage'
+            stage=$arg ;;
+        --from)
+            [[ -z $from && $# -gt 0 && -n $1 ]] || fail 'Expected --from DIR once'
+            from=$(realpath -e -- "$1")
+            shift ;;
         --pre-release|--release|--auto)
             [[ -z $mode ]] || fail 'Select only one publication mode'
             mode=$arg ;;
@@ -46,6 +77,18 @@ for arg in "$@"; do
             resume=$arg ;;
     esac
 done
+case $stage in
+    --download|--verify|--publish|--status)
+        [[ -n $resume ]] || fail "$stage requires an existing version tag" ;;
+esac
+if [[ $stage == --verify || $stage == --publish ]]; then
+    [[ -d $from && -f $from.publ ]] || fail 'Supply --from DIR with its sibling DIR.publ receipt'
+elif [[ -n $from ]]; then
+    fail '--from requires --verify or --publish'
+fi
+if [[ $stage == --status ]]; then
+    exec gh release view "$resume" -R "$repo" --json tagName,isDraft,isPrerelease,url,assets --jq '{tagName,isDraft,isPrerelease,url,assets:[.assets[].name]}'
+fi
 if [[ -z $mode ]]; then mode=--pre-release; fi
 
 select_kind(){
@@ -60,7 +103,7 @@ select_kind(){
     echo "Publication: $kind ($mode), tag $tag"
 }
 cd "$(git rev-parse --show-toplevel)"
-if ((plan)); then
+if [[ $stage == --plan ]]; then
     if [[ -n $resume ]]; then
         tag=$resume
         [[ $(git show "refs/tags/$tag:cis-fork/VERSION") == "${tag#v}" ]] || fail 'Missing local tag or version mismatch'
@@ -128,8 +171,20 @@ else
     git tag -v "$tag"
 fi
 # Read all releases, including drafts. API errors must stop the script.
-release_state(){ gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | if .draft then \"draft\" elif .prerelease then \"pre-release\" else \"stable\" end"; }
-state=$(release_state)
+release_snapshot(){
+    gh api --paginate "repos/$repo/releases?per_page=100" --jq \
+        ".[] | select(.tag_name == \"$tag\") | [(if .draft then \"draft\" elif .prerelease then \"pre-release\" else \"stable\" end), .id, (.assets | map(.id) | sort | join(\",\"))] | @tsv"
+}
+read_release(){
+    snapshot=$(release_snapshot)
+    [[ $snapshot != *$'\n'* ]] || fail 'Multiple releases for tag'
+    IFS=$'\t' read -r state release_id _ <<< "$snapshot"
+    [[ -z $snapshot || $release_id =~ ^[0-9]+$ ]] || fail 'Invalid release ID'
+}
+read_release
+if [[ $stage != full && $stage != --draft && $state != draft ]]; then
+    fail "Expected an existing draft for $tag"
+fi
 if [[ -z $state ]]; then
     runs(){ gh run list -R "$repo" --workflow "$workflow" --branch "$tag" --event workflow_dispatch --commit "$target" --limit 100 --json databaseId,status,conclusion --jq '.[] | [.databaseId,.status,(.conclusion // "")] | @tsv'; }
     rows=$(runs)
@@ -151,12 +206,24 @@ if [[ -z $state ]]; then
         gh run watch "$id" -R "$repo" --exit-status
     fi
     for ((i=0;i<24;i++)); do
-        state=$(release_state)
+        read_release
         [[ -z $state ]] || break
         sleep 5
     done
 fi
 [[ $state == draft || $state == pre-release || $state == stable ]] || fail 'No unique release found; inspect Actions'
+if [[ $stage == --draft ]]; then
+    [[ $state == draft ]] || fail "Already published as $state"
+    echo "Draft $release_id ready. Next: ./publ.sh $mode --download $tag"
+    exit 0
+fi
+check_snapshot(){
+    local current remote
+    current=$(release_snapshot)
+    [[ $current == "$snapshot" ]] || fail 'Release or assets changed'
+    remote=$(git ls-remote origin "refs/tags/$tag")
+    [[ $remote == "$remote_tag" && -n $remote ]] || fail 'Remote tag changed'
+}
 mkdir -p dist
 out=$(mktemp -d "$PWD/dist/release-${version}.XXXXXX")
 gh release download "$tag" -R "$repo" --dir "$out"
@@ -174,21 +241,47 @@ done
 for entry in "package=$version" "commit=$target" mode=release sqlite_source=bundled; do
     grep -Fxq "$entry" "$out/build-info.txt" || fail "Provenance mismatch: $entry"
 done
+check_snapshot
+receipt(){
+    printf '%s\n' "$repo" "$tag" "$target" "$snapshot"
+    (
+        cd "$1" || exit 1
+        export LC_ALL=C
+        shopt -s dotglob
+        sha256sum -- *
+    )
+}
+receipt "$out" > "$out.publ"
+compare_copy(){
+    cmp -s "$from.publ" "$out.publ" || fail 'Draft differs from tested download'
+    receipt "$from" | cmp -s - "$from.publ" || fail 'Tested directory differs from receipt'
+}
+if [[ -n $from ]]; then compare_copy; fi
 cat "$out/build-info.txt"
 echo "Verified artifacts: $out"
+if [[ $stage == --download || $stage == --verify ]]; then
+    echo "Verified draft $release_id. Keep the matching .publ receipt."
+    exit 0
+fi
 if [[ $state == draft ]]; then
     confirm "Have these exact binaries passed acceptance? Publish $tag as $kind now?"
-    if [[ $kind == pre-release ]]; then
-        gh release edit "$tag" -R "$repo" --draft=false --prerelease --latest=false
-    else
-        gh release edit "$tag" -R "$repo" --draft=false --prerelease=false --latest
-    fi
+    check_snapshot
+    if [[ -n $from ]]; then compare_copy; fi
+    receipt "$out" | cmp -s - "$out.publ" || fail 'Download changed'
+    prerelease=true
+    latest=false
+    if [[ $kind == stable ]]; then prerelease=false; latest=true; fi
+    gh api --method PATCH "repos/$repo/releases/$release_id" --silent \
+        -F draft=false -F prerelease="$prerelease" -f make_latest="$latest"
 elif [[ $state == pre-release && $mode == --release ]]; then
     confirm "Have these exact binaries passed acceptance? Promote $tag to stable and Latest?"
+    check_snapshot
     gh release edit "$tag" -R "$repo" --prerelease=false --latest
 elif [[ $state != "$kind" ]]; then
     fail "Already published as $state. No change made. Use --release for a stable version."
 fi
-[[ $(release_state) == "$kind" ]] || fail "Expected a published $kind"
+published_id=$release_id
+read_release
+[[ $state == "$kind" && $release_id == "$published_id" ]] || fail "Expected a published $kind"
 gh release view "$tag" -R "$repo" --json tagName,isDraft,isPrerelease,url
 echo "Release complete: $tag ($kind)"
