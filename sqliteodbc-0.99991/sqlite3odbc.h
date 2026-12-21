@@ -369,6 +369,7 @@ typedef struct stmt {
     int *ilike;			/**< True for ILIKE fixup */
     int isselect;		/**< > 0 if query is a SELECT statement */
     int returning_rows;         /**< DML with a materialized RETURNING result */
+    int row_count_result;       /**< Executed without a cursor, even for an unknown count */
     int ncols;			/**< Number of result columns */
     COL *cols;			/**< Result column array */
     COL *dyncols;		/**< Column array, but malloc()ed */

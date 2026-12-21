@@ -1176,13 +1176,57 @@ frozen parameter masks, deferred input, asynchronous polling and recovery
 from invalid arguments. Additional native probes covered all functions
 in Unicode and ANSI-only builds with ODBC 2, 3 and 3.8 environments.
 
+Windows x64 passed on 8d65dd3 after upgrading from alpha.373. All 516
+catalog log records matched the Linux run after accounting for the DLL
+digest. Direct Unicode and manager ANSI and Unicode covered all eleven
+functions with StepAPI disabled and enabled. The run matched 118
+replacement, 518 lifetime, 152 retrieval and 4,788 metadata records.
+All 43 databases passed integrity checks. Replay left A unchanged and
+added only the intended TMP-1 row in B. The upgrade preserved 16 DSN
+settings and removed the temporary DSN. The 504 client groups retained
+six known Windows manager ANSI length exceptions.
+
+## Cursor close on alpha.375
+
+On alpha.374 two consecutive INSERT commands exposed an inconsistency.
+SQLCloseCursor returned 24000 after a single INSERT but succeeded after
+either batch row count. Closing the first count silently discarded the
+second INSERT. The [ODBC statement transitions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/statement-transitions?view=sql-server-ver17)
+distinguish execution without a cursor (S4) from open cursors (S5–S7).
+
+- [SQLCloseCursor](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlclosecursor-function?view=sql-server-ver17)
+  requires an open cursor. At a row count, 24000 leaves the current
+  count, pending SQL and frozen array inputs intact.
+- [SQLFreeStmt(SQL_CLOSE)](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlfreestmt-function?view=sql-server-ver17)
+  discards the current result and the rest of the execution. It is safe
+  to repeat. A successful SQLCloseCursor shares this cleanup.
+- [SQLMoreResults](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlmoreresults-function?view=sql-server-ver17)
+  advances to the next command or active parameter set. At the end it
+  releases the last result and returns SQL_NO_DATA.
+
+SQLFetch and SQLFetchScroll check state before accessing row buffers.
+A row count, even an unknown one from an INSTEAD OF trigger, gives
+24000. An allocated, prepared or closed statement gives HY010 in ODBC 3.
+All three result operations reject pending input with HY010. This also
+protects partial SQLPutData chunks during SQLSetPos. On a failed SQLite
+step the driver discards pending commands and parameter sets while
+retaining a closable cursor, including on a first-row error.
+
+The [cursor close suite](tests/test_cursor_close.py) passed on Linux
+directly in Unicode and via unixODBC in ANSI and Unicode with StepAPI
+off and on. Six independent database reads verified the ordered ledger
+and updated fields. Cases include partially consumed SQLGetData, empty
+catalogs, RETURNING, retained bindings, manual rollback, errors before
+and after the first row, cancellation and prepared batch restart. Direct
+tests cover SQLExtendedFetch, arrays and polling. A separate build with
+CIS_ASYNC_RESULTS also polled SQLFetch and SQLMoreResults.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py --catalog-state MANIFEST_SHA256` on alpha.373
+`install_cis_acceptance.py --cursor-close MANIFEST_SHA256` on alpha.374
 with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. This includes --cursor-replacement and runs
-the new checks in memory. Expect
-`PASS CATALOG STATE 11 functions 330 cursors 132 batches 22 arrays 22 deferred 22 async`
-and `PASS CIS upgrade checks and catalog state`.
+and synthetic types.db. This includes --catalog-state. Expect
+`PASS CURSOR CLOSE 132 readers 180 batches 18 binding checks 6 rollbacks 36 stream errors`
+and `PASS CIS upgrade checks and cursor close`.
 
 ## Remaining work
 
@@ -1190,10 +1234,8 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [catalog state](#catalog-state-on-alpha374) on Windows.
-2. Check close, end-of-results and reuse after errors with SQLCloseCursor,
-   SQLFreeStmt(SQL_CLOSE) and SQLMoreResults on the same statement.
-   Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+1. Verify [cursor close](#cursor-close-on-alpha375) on Windows.
+2. Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including
    switching, writes, Unicode and BIGINT. Compare older Capture and Windows

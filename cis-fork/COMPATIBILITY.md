@@ -880,6 +880,28 @@ in the driver, it replaces the previous preparation even if conversion
 of a filter later fails. Prepare the intended SQL again before calling
 SQLExecute. See the [catalog tests](ODBC_API.md#catalog-state-on-alpha374).
 
+### Cursor close since alpha.375
+
+| Current result | SQLCloseCursor | SQLFreeStmt(SQL_CLOSE) | SQLMoreResults |
+| --- | --- | --- | --- |
+| Open cursor, even empty or exhausted | Close and discard the rest | Close and discard the rest | Discard unread rows and advance |
+| Row count, including zero or unknown | 24000, leave the result in place | Discard the count and the rest | Advance |
+| Allocated, prepared or already closed | 24000 | Success | SQL_NO_DATA |
+| Waiting for parameter or column data | HY010 | HY010 | HY010 |
+
+With MultiStatements enabled, **advancing can execute another write**.
+Alpha.374 incorrectly accepted SQLCloseCursor at a batch row count
+and dropped the rest of the batch. Applications that relied on this
+must use SQLFreeStmt(SQL_CLOSE) to stop. Neither close operation rolls
+back completed writes. Explicit preparations and bindings survive close.
+
+During an update with deferred column data, finish the transfer or
+call SQLCancel before closing. After a SQLite error while fetching a
+StepAPI result, the cursor still needs to be closed or advanced. The
+failed run has no more commands to execute. SQLMoreResults returns
+SQL_NO_DATA. Repeating SQLExecute starts a prepared batch from the
+beginning. See the [close tests](ODBC_API.md#cursor-close-on-alpha375).
+
 ## Alpha.68 SQLGetData streams
 
 Consecutive reads of a completed column return SQL_NO_DATA until another
@@ -1724,7 +1746,8 @@ Statement attribute and option reads, cursor name access, SQLSetScrollOptions
 and SQLFreeStmt with SQL_CLOSE, SQL_UNBIND or SQL_RESET_PARAMS return HY010
 during deferred parameter input. SQLCancel marks the operation for cleanup
 under the connection lock. Bindings can then be reset and the statement reused.
-SQL_DROP and deferred row transfers keep their existing cleanup behavior.
+SQL_DROP keeps its existing cleanup behavior. See the [alpha.375 change
+for deferred column data](#cursor-close-since-alpha375).
 
 ### Alpha.159 shared descriptor reset
 
@@ -2920,8 +2943,8 @@ semicolons in trigger bodies, strings and comments do not split commands.
 SQLExecDirect executes the first command. Each SQLMoreResults discards
 unread rows and executes the next command. Check SQLNumResultCols and
 SQLRowCount per result, including zero-row changes. SQL_NO_DATA marks the
-end. Closing the cursor, SQLFreeStmt(SQL_CLOSE) or an execution error
-discards pending commands. Since alpha.373 a replacement attempt with
+end. A successful cursor close, SQLFreeStmt(SQL_CLOSE) or an execution
+error discards pending commands. Since alpha.373 a replacement attempt with
 pending results returns 24000. Auto-commit can leave earlier changes in
 place. Use a manual transaction and roll back on error for atomic updates.
 
@@ -3004,8 +3027,9 @@ With MultiStatements and StepAPI enabled, a SQLite execution error during
 fetch discards the remaining statements and parameter sets. SQLMoreResults
 returns SQL_NO_DATA. The current array element reports SQL_PARAM_ERROR,
 even if the last SELECT initially opened successfully. Earlier writes
-remain subject to the application's transaction. SQLExecute can restart
-the prepared batch from the beginning, including any earlier writes.
+remain subject to the application's transaction. After closing or
+advancing the failed cursor, SQLExecute can restart the prepared batch
+from the beginning, including any earlier writes.
 
 ### Alpha.234 — asynchronous statement execution
 

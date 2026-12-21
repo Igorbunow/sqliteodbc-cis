@@ -23590,6 +23590,19 @@ SQLAllocStmt(SQLHDBC dbc, SQLHSTMT *stmt)
     return ret;
 }
 
+/* Discard the current result and any unexecuted commands. Retain the
+ * application's bindings and any explicit preparation for SQLExecute. */
+static void
+close_result(STMT *s)
+{
+    if (s->batch) {
+        clear_preparation(s);
+    } else {
+        s3stmt_end_if(s);
+        freeresult(s, 0);
+    }
+}
+
 /**
  * Internal function to perform certain kinds of free/close on STMT.
  * @param stmt statement handle
@@ -23615,7 +23628,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
     }
-    if (row_transfer_busy(s) && opt != SQL_DROP && opt != SQL_CLOSE) {
+    if (row_transfer_busy(s) && opt != SQL_DROP) {
         setstat(s, -1, "column transfer in progress", "HY010");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
@@ -23638,9 +23651,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
             memset(&s->active[0]->bookmark, 0, sizeof(s->active[0]->bookmark));
 	break;
     case SQL_CLOSE:
-        if (s->batch) { clear_preparation(s); break; }
-	s3stmt_end_if(s);
-	freeresult(s, 0);
+        close_result(s);
 	break;
     case SQL_DROP:
 	s3stmt_end_if(s);
@@ -23964,18 +23975,14 @@ SQLCloseCursor(SQLHSTMT stmt)
 
     if (!s) return SQL_INVALID_HANDLE;
     HSTMT_NO_PENDING_LOCK(stmt);
-    if (!cursor_open(s) && !s->batch) {
+    /* A batch can have pending commands but only a row count here.
+     * Reject the close without consuming or discarding those commands. */
+    if (!cursor_open(s)) {
         setstat(s, -1, "no open cursor", "24000");
         HSTMT_UNLOCK(stmt);
         return SQL_ERROR;
     }
-    if (s->batch) {
-        clear_preparation(s);
-        HSTMT_UNLOCK(stmt);
-        return SQL_SUCCESS;
-    }
-    s3stmt_end_if(s);
-    freeresult(s, 0);
+    close_result(s);
     HSTMT_UNLOCK(stmt);
     return SQL_SUCCESS;
 }
@@ -24143,6 +24150,7 @@ freeresult(STMT *s, int clrcols)
     }
     s->row_count0 = 0;
     s->changed_rows = 0;
+    s->row_count_result = 0;
     s->stream_total = 0;
     freep(&s->cellbytes);
     freep(&s->celltypes);
@@ -27448,7 +27456,12 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
         setstat(s, -1, "parameter transfer in progress", "HY010");
         return SQL_ERROR;
     }
-    if ((s->isselect == 1 || s->isselect == -1) && !cursor_open(s)) {
+    /* Check the statement state before touching bound buffers. */
+    if (s->row_count_result) {
+        setstat(s, -1, "no result set available", "24000");
+        return SQL_ERROR;
+    }
+    if (!cursor_open(s)) {
         setstat(s, -1, "no open cursor", *s->ov3 ? "HY010" : "S1010");
         return SQL_ERROR;
     }
@@ -27512,16 +27525,6 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	i = 0;
 	goto done2;
     }
-    if (s->isselect != 1 && s->isselect != -1) {
-	if (s->isselect != 0 || s->ncols <= 0) {
-	    setstat(s, -1, "no result set available", "24000");
-	    ret = SQL_ERROR;
-	    i = s->nrows;
-	    goto done2;
-	} else {
-	    /* INSERT/UPDATE/DELETE ... RETURNING ... has columns */
-	}
-    }
     ret = SQL_SUCCESS;
     i = 0;
     /* A capped stream still owns the last row for SQLGetData. */
@@ -27533,7 +27536,9 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
 	    ret = s3stmt_step(s);
 	    if (ret != SQL_SUCCESS) {
 		s->row_status0[i] = SQL_ROW_ERROR;
-                /* A failed SQLite step must not leave later writes executable. */
+                /* Stop this run, including later writes and parameter sets.
+                 * The application still owns an open ODBC cursor, even if
+                 * SQLite failed before producing its first row. */
                 if (s->batch) {
                     int index = s->batch_index;
                     if (s->batch_sets > 1 && index < s->batch_sets) {
@@ -27541,8 +27546,12 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
                         if (s->parm_status && s->paramset_size == (SQLULEN)s->batch_sets)
                             s->parm_status[index] = SQL_PARAM_ERROR;
                     }
-                    clear_preparation(s);
+                    s->batch_next = NULL;
+                    release_batch_inputs(s);
                 }
+                s3stmt_end_if(s);
+                freeresult(s, 0);
+                s->nrows = 0;
 		break;
 	    }
 	    if (s->nrows < 1) {
@@ -29497,6 +29506,7 @@ noconn:
 	setstat(s, -1, "no query prepared", (*s->ov3) ? "HY010" : "S1010");
 	return SQL_ERROR;
     }
+    s->row_count_result = 0;
     if (s->batch_values) {
         s->paramset_count = s->paramset_nrows = 0;
         ret = starttran(s);
@@ -29680,8 +29690,10 @@ cleanup:
 	ret == SQL_SUCCESS && nrows == 0) {
 	ret = SQL_NO_DATA;
     }
-    if (SQL_SUCCEEDED(ret) || ret == SQL_NO_DATA)
+    if (SQL_SUCCEEDED(ret) || ret == SQL_NO_DATA) {
+        s->row_count_result = !cursor_open(s);
         s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
+    }
     return ret;
 }
 
@@ -30037,10 +30049,7 @@ statement_body(STMT *s, const STMT_REQUEST *request)
         return drvfetchscroll(s, request->orient, request->offset);
     case CALL_MORE:
         if (s->batch) return advance_batch(s);
-        if (cursor_open(s)) {
-            s3stmt_end_if(s);
-            freeresult(s, 0);
-        }
+        if (s->row_count_result || cursor_open(s)) close_result(s);
         return SQL_NO_DATA;
     case CALL_DIRECT:
     case CALL_PREPARE:
