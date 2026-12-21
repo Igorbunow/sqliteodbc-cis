@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import traceback
@@ -60,6 +61,32 @@ def verify_connection(name):
                 require(status.value == 'Y', f'{route} lost DSN read-only protection')
                 api.value(h, 'SELECT PartNumber FROM Component', b'UPGRADE')
                 api.value(h, 'SELECT "Value" FROM Component', b'10k')
+
+
+def installed_suite(reg, folder, source, scripts, report):
+    """Isolate this run's observed DLL hash from all release manifests."""
+    dll = registration(reg)
+    require(dll and dll.is_absolute() and dll.is_file(), 'Missing registered CIS driver')
+    digest = sha256(dll.read_bytes()).hexdigest()
+    report('Installed DLL SHA256', digest)
+    name = 'cis-' + digest[:12]
+    tests = folder / 'tests' / name
+    pack = folder / 'packs' / name
+    data = folder / 'acceptance' / name
+    for directory in (tests, pack, data / 'wheels'):
+        directory.mkdir(parents=True)
+    # Existing children independently compare the registered DLL to this
+    # snapshot. It identifies a run, never authorizes an installation.
+    (pack / 'SHA256SUMS').write_text(digest + '  sqlite3odbc-cis.dll\n', encoding='ascii')
+    for script in set(scripts):
+        shutil.copyfile(ROOT / script, tests / script)
+    shutil.copyfile(source, data / source.name)
+    tag = f'cp{sys.version_info.major}{sys.version_info.minor}'
+    wheel = f'pyodbc-5.5.0-{tag}-{tag}-win_amd64.whl'
+    shutil.copyfile(source.parent / 'wheels' / wheel, data / 'wheels' / wheel)
+    report('Runtime logs', tests / 'logs')
+    subprocess.run([sys.executable, '-X', 'utf8', str(tests / 'test_cis_replay.py')], check=True)
+    return tests, dll, digest
 
 
 def run(reg, folder, pin, note):
@@ -135,11 +162,15 @@ if __name__ == '__main__':
             # Put the suite before the long pin in new instructions. Keep
             # accepting older commands with the suite after the pin.
             args = sys.argv[1:]
-            if len(args) == 2 and args[0] in suites:
-                args.reverse()
-            require(len(args) == 1 or (len(args) == 2 and args[1] in suites),
-                    f'Usage: install_cis_acceptance.py [{options}] MANIFEST_SHA256')
-            selected = args[1] if len(args) == 2 else None
+            installed = args == ['--installed']
+            if installed:
+                selected = '--rc'
+            else:
+                if len(args) == 2 and args[0] in suites:
+                    args.reverse()
+                require(len(args) == 1 or (len(args) == 2 and args[1] in suites),
+                        f'Usage: install_cis_acceptance.py --installed | [{options}] MANIFEST_SHA256')
+                selected = args[1] if len(args) == 2 else None
             if selected:
                 report('Selected suite', selected)
                 catalogs = ['--temporal-metadata', '--numeric-metadata', '--default-reuse']
@@ -187,7 +218,10 @@ if __name__ == '__main__':
                     required.append('test_odbc_inventory.py')
                 if '--guid' in checks:
                     required.append('test_join_metadata.py')
-                if selected == '--rc':
+                if installed:
+                    required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
+                                     'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
+                elif selected == '--rc':
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
                                      'test_cis_replay.py', 'test_altium_dblib.py',
@@ -198,22 +232,27 @@ if __name__ == '__main__':
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
-            run(winreg, folder, args[0], report)
+            tests = ROOT
+            if installed:
+                report('Installed runtime only, no installer or package verification')
+                tests, dll, digest = installed_suite(winreg, folder, source, required, report)
+            else:
+                run(winreg, folder, args[0], report)
             if selected:
                 for key in checks:
                     suite, description = suites[key]
                     report('Starting', description)
-                    command = [sys.executable, '-X', 'utf8', str(ROOT / suite)]
+                    command = [sys.executable, '-X', 'utf8', str(tests / suite)]
                     if key == '--catalog-clients':
-                        command.extend(['--package', ROOT.name])
+                        command.extend(['--package', tests.name])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':
                         command.append('--auto-dsn')
                     elif key == '--diagnostics-ard':
-                        command.extend(['--package', ROOT.name, '--allow-dm-ansi-field-length'])
+                        command.extend(['--package', tests.name, '--allow-dm-ansi-field-length'])
                     elif key == '--rc':
-                        command.extend([ROOT.name, '--providers-only'])
+                        command.extend([tests.name, '--providers-only'])
                     if key == '--legacy-handles':
                         # Keep thousands of detailed checks out of the operator console.
                         with (folder / 'handles-console.log').open('xb') as stream:
@@ -221,7 +260,12 @@ if __name__ == '__main__':
                         report('PASS legacy handles')
                     else:
                         subprocess.run(command, check=True)
-                report('PASS CIS upgrade checks and', suites[selected][1])
+                if installed:
+                    require(registration(winreg) == dll and sha256(dll.read_bytes()).hexdigest() == digest,
+                            'Registered driver changed during testing')
+                    report('PASS CIS installed runtime regression')
+                else:
+                    report('PASS CIS upgrade checks and', suites[selected][1])
             else:
                 report('Installation and replay only. No additional test suite selected.')
         except (Exception, KeyboardInterrupt):

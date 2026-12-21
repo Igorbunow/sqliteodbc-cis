@@ -24,6 +24,45 @@ Testing other Windows versions and Capture 17.x is deferred to later
 releases. No compatibility claim is made for them. A 17.2 DBC
 file test does not establish application compatibility.
 
+### Full automated Windows x64 regression
+
+Use a trusted installed SQLite3 ODBC Driver (CIS fork). Close clients first.
+Use Windows ANSI code page 1251 and regular 64-bit CPython 3.11 through 3.15 and Windows PowerShell with
+System.Data.Odbc and MSDASQL. Use a writable short ASCII path.
+
+1. Keep the supplied suite together. The example uses `C:\333\tests\full`
+   for scripts and `C:\333\acceptance\full` for types.db and wheels.
+   To stage another copy, use the same folder name under tests and acceptance.
+   Copy the scripts listed in the suite's SHA256SUMS from one revision.
+   Use the synthetic types.db checked by test_client_regression.py and
+   the matching win_amd64 pyodbc wheel checked by test_pyodbc.py.
+2. Run from an ordinary PowerShell window.
+
+~~~powershell
+py -3-64 -X utf8 "C:\333\tests\full\install_cis_acceptance.py" --installed
+~~~
+
+3. Wait for `PASS CIS installed runtime regression`. Inspect
+   `tests\full\logs\<UTC>\upgrade.log` and the child logs under
+   `tests\cis-<digest prefix>\logs` inside that run. The suite creates
+   disposable User DSNs and test databases. Recovery tests deliberately
+   terminate child processes. No GUI interaction is needed.
+4. Keep failed logs. Older drivers may lack required behavior. The suite
+   uses the same assertions for every build. It records the observed DLL
+   SHA-256, gives child checks an isolated snapshot and checks registration
+   and bytes again at completion. This does not authenticate the driver.
+
+Use `--rc MANIFEST_SHA256` below for release qualification. Only that mode
+also checks package identity, installer components and DBC tools and can
+exercise DSN preservation across an upgrade. Neither mode tests live
+Capture or Altium UI.
+
+RC1 on Windows x64 passed on 2026-12-21 (run 20261221T174425.861437Z,
+81abfa4). The installed DLL matched the build, all 16 DSN settings survived,
+42 process recovery cases passed and MSDASQL confirmed both committed
+descriptions, exact BIGINT and text values and rollback. The known Windows
+ANSI diagnostic length XFAIL remains (six cases in the client suite).
+
 ### Local RC1 automation
 
 The first candidate is a local Windows x64 test build. No release tag
