@@ -4,15 +4,15 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**0.2.0 for Windows x64.** The [upgrade and live Capture checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#local-020-windows-x64-upgrade)
-passed on the local 0.2.0 package. The [RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+**[0.2.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0).** The [released package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020) passed automated and live Capture checks.
+The [RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
 passed on build 22622 with bundled SQLite 3.55.0. They covered the upgrade,
 runtime tests, Capture CIS, installer cancellation and recovery. Results
 apply to the recorded binaries. See the [driver guide](cis-fork/README.md)
 for installation and the [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
 for the remaining Windows manager and client limitations.
 
-On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-capture-cis-251-on-020)
+On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -161,7 +161,7 @@ the repository default branch.
   and bundled sources. Dispatch on that tag, not a branch. It creates a draft
   GitHub Release only after a warning-clean build, harness tests and checksum
   verification; prerelease versions are marked as such. It refuses to replace
-  an existing release. Review and publish the draft manually after acceptance.
+  an existing release. Run `./publ.sh --help` at the repository root for the interactive and staged publication procedures.
 - For both modes, `CIS_BUILD_VERSION` controls the package version (default:
   `cis-fork/VERSION`). The same validated value is embedded in the DLL and
   shown in the read-only, copyable `CIS build version` field in the DSN
@@ -175,7 +175,9 @@ the repository default branch.
   The container tag and apt packages are not immutable toolchain pins; do not
   assume byte-identical binaries. Windows runtime tests are not executed by
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
-  and verify the installer/OrCAD manually before publishing. Binaries are unsigned.
+  and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
+  The 0.2.0 release uses a self-signed test certificate with an RFC 3161
+  timestamp. Windows may report an unknown publisher.
 
 ## Acceptance tests
 

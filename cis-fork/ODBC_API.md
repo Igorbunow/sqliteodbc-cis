@@ -1279,13 +1279,27 @@ switching builds. Test each new DLL and installer before distribution.
    did not restore editing. Keep the limitation scoped to this setup.
    External ODBC updates committed successfully. The final visual check
    was inconclusive. Do not change catalog semantics for this observation.
-2. The [automated RC1 checks](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation)
-   passed, including independent MSDASQL readback. For the final package
-   repeat the automated checks on the exact Windows x64 artifacts and
-   verify Capture with that installed DLL. Preserve the [manager exceptions](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
-   The ANSI length discrepancy and implicit shared ARD release remain open.
-3. Schedule other Windows versions and Capture 17.x for later releases.
-   They are outside the acceptance scope of 0.2.0.
+2. The [published 0.2.0 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
+   passed automation and live Capture checks. The [manager exceptions](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics)
+   remain open.
+
+### Proposed 0.3.0 verification plan
+
+1. Compare direct DLL and Windows Driver Manager diagnostics with ODBC
+   2.x, 3.0 and 3.8. Check ANSI and Unicode lengths for empty, truncated
+   and full buffers. Keep exceptions scoped to reproduced manager cases.
+2. Repeat shared ARD teardown in isolated client processes. Compare
+   explicit detach with implicit release and record the manager version,
+   exit status and ability to reconnect. Preserve the explicit detach
+   guidance until implicit release passes on the affected manager.
+3. On another Windows build, repeat both probes and the pool reset tests
+   before recommending pooling. Verify that a new borrower cannot see
+   the previous session's TEMP tables or attached databases.
+4. Keep Capture 17.x and XP as separate compatibility investigations.
+   Check the driver, SQLite runtime, installer and DBC tools independently.
+   Require live connect, read, write and rollback on each claimed platform.
+   Recheck Capture switching and exact BIGINT derivation with a disposable
+   DBC before extending the 25.1 results to an older Capture version.
 
 ## Historical alpha.219 audit of alpha.218
 

@@ -1,5 +1,34 @@
 # Windows x64 release acceptance
 
+## GitHub release v0.2.0
+
+On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)
+from [Actions run 50893043069](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/50893043069)
+passed acceptance on the Windows test station. The tested draft was
+published without rebuilding. Source and scripts used commit
+`4d5f00d0165c39f902d64bd7b64a2a913b407461`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-win64-0.2.0.exe | `8df19e3023f7f16de94daa8a639c6701eb311ecd68cbdead2950853904dbb4c3` |
+| Installed sqlite3odbc-cis.dll | `ec5ca9a4d04f6121c4729a269debbae6124173f79fd75533f7437f496c9202a4` |
+
+- The local build had the same version and was uninstalled first. Run
+  `20261221T204759.378295Z` verified the installed DLL and all optional
+  components (selection 7). The additional portable x86 DBC tool came
+  from the local test kit and is outside the x64 release claim.
+- 504 functional groups across 13 suites, 42 process recovery scenarios,
+  pyodbc, .NET and ODBC/MSDASQL checks passed. The expanded diagnostic
+  run recorded nine [known ANSI length exceptions](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics),
+  including the six seen by the client suite.
+- Capture CIS 25.1 run `20261221T205439.436355Z` verified the database
+  switch, BIGINT insertion, six Unicode searches and temporary DSN cleanup.
+- Run `20261221T210632.144524Z` verified Derive New Database Part with
+  BigIntAsText and the text field mapping. The transaction committed
+  both inserts and preserved integer 9007199254740993 and Cyrillic text.
+  The source fixture hashes were unchanged. Editing an existing row
+  in the Capture UI remains unverified.
+
 ## Local 0.2.0 Windows x64 upgrade
 
 The upgrade from RC1 passed on 2026-12-21 (run `20261221T193010.846984Z`,

@@ -551,7 +551,7 @@ the repository default branch.
   and bundled sources. Dispatch on that tag, not a branch. It creates a draft
   GitHub Release only after a warning-clean build, harness tests and checksum
   verification; prerelease versions are marked as such. It refuses to replace
-  an existing release. Review and publish the draft manually after acceptance.
+  an existing release. Run `./publ.sh --help` at the repository root for the interactive and staged publication procedures.
 - For both modes, `CIS_BUILD_VERSION` controls the package version (default:
   `cis-fork/VERSION`). The same validated value is embedded in the DLL and
   shown in the read-only, copyable `CIS build version` field in the DSN
@@ -565,7 +565,9 @@ the repository default branch.
   The container tag and apt packages are not immutable toolchain pins; do not
   assume byte-identical binaries. Windows runtime tests are not executed by
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
-  and verify the installer/OrCAD manually before publishing. Binaries are unsigned.
+  and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
+  The 0.2.0 release uses a self-signed test certificate with an RFC 3161
+  timestamp. Windows may report an unknown publisher.
 
 ## Acceptance tests
 
