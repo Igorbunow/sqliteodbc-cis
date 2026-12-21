@@ -146,7 +146,7 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | NoTXN | Advanced → Disable transactions. Leave off for manual commits and rollback. In 0.3.0-alpha.1 enabling it requires ODBC autocommit and reports SQL_TC_NONE. Explicit SQL transaction commands remain available. | Connection and execution |
 | SyncPragma, JournalMode | Advanced. The default synchronization is NORMAL. An empty journal choice sends no request. WAL may persist. | Storage |
 | AttachAs, LoadExt | Advanced. Empty by default. Aliases attach the same file. Load extensions only from trusted sources. | Connection |
-| Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. [Binding diagnostics](#parameter-binding-diagnostics) include types and sizes. Logs may include SQL and values. | DSN, connection string |
+| Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. [Binding diagnostics](#parameter-binding-diagnostics) include types and sizes. Logs may include SQL and values. | Registered DSN on Windows, connection string on Unix |
 | ILike, BigInt, ShortNames, LongNames, JDConv | Existing independent upstream settings | Opt-in conventions |
 | CatalogMode | Standard for new ConfigDSN-created DSNs; Auto if absent on older DSNs or DSN-less connections | Catalog compatibility |
 | Versioned cis_* functions / CIS_NOCASE_U16_0 | Registered on the connection, but explicitly invoked; built-ins unchanged outside preview | Optional query extension |
@@ -1460,6 +1460,7 @@ These rules concern C structures. Text parameters follow the separate
 
 ## Parameter binding diagnostics
 
+Windows reads `Tracefile` from the registered DSN. A connection string cannot redirect it.
 With `Tracefile` enabled, alpha.7 logs one record per public binding
 request reaching the driver. A manager or provider can translate an
 application request before it reaches this point. For example, this

@@ -208,7 +208,17 @@ py -3-64 -X utf8 .\test_temporal_text.py --gui
 
 ## 0.3.0-alpha.7 client bindings
 
-Windows acceptance is pending. Use the pinned `--clients` command in
+The upgrade to `58f05b1` and existing provider checks passed on Windows.
+The initial binding probe stopped before the client cases because it
+requested a trace through the connection string. Windows deliberately
+ignores this override. From the corrected test directory repeat only
+the last step on the installed DLL.
+
+```powershell
+py -3-64 -X utf8 .\test_client_bindings.py --package cis-58f05b1
+```
+
+For a new build with corrected scripts use the pinned `--clients` command in
 the kit's UPGRADE.md. It checks the matching x64 pyodbc wheel before
 removing the previous build. Use regular CPython 3.11 through 3.15,
 Windows PowerShell 5.1, System.Data.Odbc and ADO with MSDASQL. No pip
@@ -224,8 +234,8 @@ py -3-64 -X utf8 .\test_client_bindings.py
 2. Check `logs/<UTC run>/bindings.log` for direct API coverage and
    `PASS CLIENT BINDINGS 9 configurations`. Each client runs with
    StepAPI off and on, then with NoTXN enabled and StepAPI off.
-   ADO uses temporary user DSNs. Each process has its own log and
-   database. Traces contain only synthetic test data.
+   All Windows clients use temporary user DSNs to enable tracing.
+   Each client has its own log and database with synthetic data.
 3. Verify the requested timestamp scale and the committed row with
    Unicode, embedded zero bytes, leap day and time. The second row
    must disappear on rollback. NoTXN must refuse a manual transaction

@@ -1,6 +1,6 @@
 """Observe actual ODBC bindings and check durable writes from isolated clients."""
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import ctypes as C
 from datetime import datetime, time, timezone
 from hashlib import sha256
@@ -48,7 +48,17 @@ def direct(dll, folder, note):
     width = 2**32 + 7 if C.sizeof(UL) == 8 else 123
     value, length = C.create_string_buffer(b'x'), L(1)
     for enabled in (True, False):
-        with api.opened(cs + (f'Tracefile={trace};' if enabled else '')) as db, api.handle(3, db) as st:
+        with ExitStack() as stack:
+            request = cs
+            if enabled and WINDOWS:
+                path = folder / 'direct.db'
+                path.touch(exist_ok=False)
+                name = stack.enter_context(trace_dsn(dll, path, 0, 0, trace))
+                request = f'DSN={name};'
+            elif enabled:
+                request += f'Tracefile={trace};'
+            db = stack.enter_context(api.opened(request))
+            st = stack.enter_context(api.handle(3, db))
             api.ok(api.prepare(st, api.inbuf('SELECT ?'), -3), 'Prepare direct bind')
             api.ok(api.bindparam(st, 1, 1, 1, 12, width, 0, value, 2, C.byref(length)), 'Wide ColumnSize')
             for fn in (lib.SQLBindParam, lib.SQLSetParam):
@@ -99,7 +109,7 @@ def python_client(connection, modules, no_txn):
 
 
 @contextmanager
-def ado_dsn(dll, path, step, no_txn, trace):
+def trace_dsn(dll, path, step, no_txn, trace):
     import winreg as reg
     from test_windows_odbc import ODBC_INI, user_dsn
     with user_dsn(reg, path, dll, 0, 0, 0) as name:
@@ -140,7 +150,12 @@ def run_client(provider, step, no_txn, folder, args, dll, modules, note):
     driver = DRIVER if WINDOWS else dll
     connection = (f'DRIVER={{{driver}}};Database={path};NoCreat=1;Tracefile={trace};'
                   f'StepAPI={step};NoTXN={no_txn};')
-    with output.open('xb') as log:
+    with output.open('xb') as log, ExitStack() as stack:
+        if WINDOWS:
+            dsn = stack.enter_context(trace_dsn(dll, path, step, no_txn, trace))
+            connection = f'DSN={dsn};'
+            note(stem, 'temporary DSN', dsn)
+
         def invoke(cmd):
             result = subprocess.run(cmd, timeout=90, stdout=log, stderr=subprocess.STDOUT)
             require(result.returncode == 0, f'{stem} exit {result.returncode}, see {output.name}')
@@ -154,8 +169,7 @@ def run_client(provider, step, no_txn, folder, args, dll, modules, note):
                        '-File', str(ROOT / 'Test-ClientBindings.ps1'), '-Provider', provider,
                        '-NoTxn', str(no_txn)]
                 if provider == 'ado':
-                    with ado_dsn(dll, path, step, no_txn, trace) as dsn:
-                        invoke(cmd + ['-Dsn', dsn])
+                    invoke(cmd + ['-Dsn', dsn])
                 else:
                     invoke(cmd + ['-ConnectionString', connection])
         finally:
@@ -176,8 +190,9 @@ def run(folder, note):
     if WINDOWS:
         from test_windows_trace import verified_driver
         parser.set_defaults(pwsh=str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'))
+        parser.add_argument('--package', help='Verify an earlier installed build against its manifest')
         args = parser.parse_args()
-        dll = verified_driver()
+        dll = verified_driver(args.package)
     else:
         parser.add_argument('--library', type=Path, required=True)
         parser.add_argument('--pwsh', default='pwsh')
