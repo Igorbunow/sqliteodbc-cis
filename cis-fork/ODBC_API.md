@@ -192,6 +192,28 @@ verification of 18 databases across direct W and manager A/W. It also
 checked legacy TIME and TIMESTAMP identifiers in ODBC 2.x, invalid
 calendar input, array retry, SQLSetPos and bulk writes by bookmark.
 
+### Provider parameter bindings in 0.3.0-alpha.7
+
+The [binding suite](tests/test_client_bindings.py) checks the public
+entry points directly, then runs each client in its own process.
+To repeat on Linux x64, use Python with pyodbc and PowerShell with
+System.Data.Odbc, both using unixODBC.
+
+```sh
+python3 test_client_bindings.py --library /absolute/path/to/sqlite3odbc.so --pwsh /absolute/path/to/pwsh
+```
+
+The six Linux cases passed with pyodbc 5.5.0 and System.Data.Odbc
+8.0.0.1. For a value ending in .123, pyodbc requested size 29 and scale
+9. The default .NET DateTime binding requested size 23 and scale 0,
+which produced 22008 on execution. Setting Scale to 3 stored .123.
+The suite checks the exact value independently of client formatting.
+
+Windows also runs ADO through MSDASQL with explicit
+[parameter types](https://learn.microsoft.com/en-us/office/client-developer/access/desktop-database-reference/datatypeenum)
+and [positional parameters](https://learn.microsoft.com/en-us/office/client-developer/access/desktop-database-reference/createparameter-method-ado).
+See [Windows acceptance](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings).
+
 ### Repeat the audit
 
 Run from the directory containing the script and its test dependencies.
@@ -1485,11 +1507,11 @@ detachment through the Windows manager remains necessary on this host.
 
 ### 0.3.0 conversion and client checks
 
-1. Verify [alpha.6 temporal text](tests/WINDOWS-ACCEPTANCE.md#030-alpha6-time-and-timestamp-text)
-   with the Windows manager, including persisted policy and overrides.
-2. Repeat parameter and transaction checks with pyodbc, System.Data.Odbc
-   and ADO on Windows. Record the types and widths requested by each
-   client and compare persisted values through an independent reader.
+1. [Alpha.6 temporal text](tests/WINDOWS-ACCEPTANCE.md#030-alpha6-time-and-timestamp-text)
+   passed on Windows, including persisted policy and overrides.
+2. Run [alpha.7 client bindings](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings)
+   on Windows. Compare provider requests, transaction results and
+   stored values. Investigate any differences before the next step.
 3. Run the combined regression, Capture 25.1 derivation and database
    switching, Altium browsing, installer upgrade and recovery before
    selecting a release candidate.

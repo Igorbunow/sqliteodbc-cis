@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Development version 0.3.0-alpha.6** targets Windows x64 with SQLite 3.55.0. The installer
+**Development version 0.3.0-alpha.7** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
@@ -62,6 +62,12 @@ including custom SQLite formats, enable **Compatibility → Legacy time
 text** on its DSN or specify `LegacyTimeText=1`. This also allows invalid
 values. Explicit `LegacyTimeText=0` restores checking on that connection.
 This option leaves DATE parameters and C structures unchanged.
+
+For System.Data.Odbc DateTime parameters carrying milliseconds, set
+`OdbcParameter.Scale = 3` explicitly. Some providers request whole
+seconds even when the value includes milliseconds. Starting with
+0.3.0-alpha.7, [binding diagnostics](COMPATIBILITY.md#parameter-binding-diagnostics)
+show the requested scale and buffer sizes. Use synthetic data for tracing.
 
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)

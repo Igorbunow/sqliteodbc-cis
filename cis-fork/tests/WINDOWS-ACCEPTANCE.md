@@ -168,10 +168,23 @@ is evaluated on the Windows computer.
 
 ## 0.3.0-alpha.6 TIME and TIMESTAMP text
 
-Installed Windows acceptance is pending. Use the pinned `--time-text`
-command in the new package's UPGRADE.md. The suite runs the new checks
-before the alpha.5 tests. To repeat only the new checks after installation,
-run from the matching package's test directory.
+Windows x64 build 22622 passed the upgrade from alpha.5 to
+`5834242` (run `20261221T233103.237697Z`). Both wizards exited 0.
+Component mask 7, all 16 disposable DSN settings, read-only protection,
+DSN cleanup, BIGINT and Capture replay passed. The installed DLL SHA-256
+was `97c0a2d0d40fe00f7f357db2891cee0b9cf2434b9c3ba2ae692aa95a92082bb5`.
+
+Run `20261221T233118.609194Z` passed 16,992 checks in 18 databases
+through direct W and manager A/W, including ODBC 2.x, 3 and 3.8,
+LegacyTimeText persistence, override, replay and cleanup. The earlier
+suites passed, including 1,728 deferred transfers, 84 conversions,
+3,216 text inputs, 48 CP1251 checks, 72 transaction cases, 12 timestamp
+configurations, 756 temporal declarations, 432 cursor transactions,
+36 RETURNING cases, 24 catalog replacements, 12 retries and legacy
+handles. All 55 checked database contents matched the native run.
+The optional visual check is separate.
+
+To repeat the focused checks, run from the matching test directory.
 
 ```powershell
 py -3-64 -X utf8 .\test_temporal_text.py
@@ -192,6 +205,36 @@ py -3-64 -X utf8 .\test_temporal_text.py --gui
    and click **OK**. Leave all other fields unchanged.
 2. At the second prompt confirm the check mark, clear it and click **OK**.
    The script verifies both saved values and removes the disposable DSN.
+
+## 0.3.0-alpha.7 client bindings
+
+Windows acceptance is pending. Use the pinned `--clients` command in
+the kit's UPGRADE.md. It checks the matching x64 pyodbc wheel before
+removing the previous build. Use regular CPython 3.11 through 3.15,
+Windows PowerShell 5.1, System.Data.Odbc and ADO with MSDASQL. No pip
+installation is needed. To repeat after installation, run these commands
+from the matching kit's test directory, in order.
+
+```powershell
+py -3-64 -X utf8 .\test_managed_odbc.py --with-pyodbc
+py -3-64 -X utf8 .\test_client_bindings.py
+```
+
+1. Expect `PASS PROVIDER CHECKS` for the existing client suite.
+2. Check `logs/<UTC run>/bindings.log` for direct API coverage and
+   `PASS CLIENT BINDINGS 9 configurations`. Each client runs with
+   StepAPI off and on, then with NoTXN enabled and StepAPI off.
+   ADO uses temporary user DSNs. Each process has its own log and
+   database. Traces contain only synthetic test data.
+3. Verify the requested timestamp scale and the committed row with
+   Unicode, embedded zero bytes, leap day and time. The second row
+   must disappear on rollback. NoTXN must refuse a manual transaction
+   and still permit reads. The default .NET scale probe can return
+   22008. The explicit scale 3 write must preserve .123. ADO uses
+   whole seconds.
+4. In case of a failure, keep the entire run directory with the
+   `.trace`, `.log` and `.db` files. The controller attempts the
+   remaining client cases before reporting the failed configurations.
 
 ## GitHub release v0.2.0
 

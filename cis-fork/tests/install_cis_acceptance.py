@@ -169,6 +169,7 @@ if __name__ == '__main__':
                 '--parameters': ('probe_odbc_contracts.py', 'parameter inputs'),
                 '--lengths': ('test_deferred_lengths.py', 'deferred lengths'),
                 '--time-text': ('test_temporal_text.py', 'temporal text'),
+                '--clients': ('test_client_bindings.py', 'client bindings'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
@@ -221,6 +222,7 @@ if __name__ == '__main__':
                                      '--cursor-lifetime', '--legacy-handles'],
                     '--lengths': inputs,
                     '--time-text': [selected] + inputs,
+                    '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
                     '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
                                             '--legacy-handles', '--process-recovery', selected],
                 }.get(selected, [selected])
@@ -237,8 +239,11 @@ if __name__ == '__main__':
                 if '--computed-integers' in checks:
                     from test_pyodbc import checked_wheel
                     required.extend(['Test-ManagedOdbc.ps1', 'test_pyodbc.py'])
-                    checked_wheel(source.parent / 'wheels', f'cp{sys.version_info.major}{sys.version_info.minor}')
+                    wheels = ROOT.parents[1] / 'acceptance' / ROOT.name / 'wheels'
+                    checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
                     report('PASS pyodbc wheel digest')
+                if '--clients' in checks:
+                    required.append('Test-ClientBindings.ps1')
                 if '--diagnostics-ard' in checks:
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
                 if '--legacy-handles' in checks:
@@ -252,7 +257,8 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters', '--lengths', '--time-text'):
+                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters',
+                                  '--lengths', '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
                                      'test_cis_replay.py'])

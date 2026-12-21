@@ -146,7 +146,7 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | NoTXN | Advanced → Disable transactions. Leave off for manual commits and rollback. In 0.3.0-alpha.1 enabling it requires ODBC autocommit and reports SQL_TC_NONE. Explicit SQL transaction commands remain available. | Connection and execution |
 | SyncPragma, JournalMode | Advanced. The default synchronization is NORMAL. An empty journal choice sends no request. WAL may persist. | Storage |
 | AttachAs, LoadExt | Advanced. Empty by default. Aliases attach the same file. Load extensions only from trusted sources. | Connection |
-| Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. Logs may include SQL and values. | Registered DSN |
+| Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. [Binding diagnostics](#parameter-binding-diagnostics) include types and sizes. Logs may include SQL and values. | DSN, connection string |
 | ILike, BigInt, ShortNames, LongNames, JDConv | Existing independent upstream settings | Opt-in conventions |
 | CatalogMode | Standard for new ConfigDSN-created DSNs; Auto if absent on older DSNs or DSN-less connections | Catalog compatibility |
 | Versioned cis_* functions / CIS_NOCASE_U16_0 | Registered on the connection, but explicitly invoked; built-ins unchanged outside preview | Optional query extension |
@@ -1457,6 +1457,33 @@ targets use Julian days. Standalone times use 2000-01-01 as their epoch.
 Character targets still receive formatted text. Other targets return 07006.
 These rules concern C structures. Text parameters follow the separate
 [character input policy](#character-parameter-input).
+
+## Parameter binding diagnostics
+
+With `Tracefile` enabled, alpha.7 logs one record per public binding
+request reaching the driver. A manager or provider can translate an
+application request before it reaches this point. For example, this
+request binds a timestamp with millisecond precision.
+
+```text
+-- bind SQLBindParameter param=6 io=1 c=93 sql=93 size=23 scale=3 buffer=16 rc=0
+```
+
+The fields give the parameter number, direction, C and SQL type IDs,
+ColumnSize, DecimalDigits, buffer length in bytes and binding return code.
+The legacy interfaces have no buffer length argument. SQLBindParam
+uses 0 and SQLSetParam uses -1 here. Binding can succeed before a
+conversion fails at execution. Internal descriptor work adds no extra
+binding records. The record contains no pointers or parameter values.
+Other trace lines can expose SQL, paths and data. Use a disposable
+database, disable tracing after the test and reconnect.
+
+For a structured TIMESTAMP with nonzero milliseconds, check whether
+the provider requested scale 0. In strict mode this can cause 22008.
+Set the parameter scale to the required precision before preparing it,
+for example `OdbcParameter.Scale = 3` for milliseconds in System.Data.Odbc.
+TruncateTimestamp discards excess digits. LegacyTimeText only applies
+to character input.
 
 ## Structured timestamp conversions
 

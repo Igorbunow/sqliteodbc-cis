@@ -10098,6 +10098,29 @@ outofmem:
     return SQL_SUCCESS;
 }
 
+/* Record only public binding requests. Descriptor staging also calls
+ * drvbindparam and must not look like another request from the client.
+ * Never dereference application data or indicators for diagnostics. */
+static SQLRETURN
+bind_request(STMT *s, const char *api, SQLUSMALLINT number, SQLSMALLINT direction,
+             SQLSMALLINT ctype, SQLSMALLINT sqltype, SQLULEN size, SQLSMALLINT scale,
+             SQLPOINTER value, SQLLEN capacity, SQLLEN *indicator)
+{
+    DBC *d = (DBC *)s->dbc;
+    SQLRETURN rc = drvbindparam(s, number, direction, ctype, sqltype, size,
+                                scale, value, capacity, indicator);
+
+    if (rc == SQL_SUCCESS) rc = desc_publish(s, 1);
+    if (d && d->trace) {
+        fprintf(d->trace, "-- bind %s param=%u io=%d c=%d sql=%d size=%" ODBC_I64U
+                " scale=%d buffer=%" ODBC_I64D " rc=%d\n", api, (unsigned)number,
+                (int)direction, (int)ctype, (int)sqltype, (sqlite_uint64)size,
+                (int)scale, (sqlite_int64)capacity, (int)rc);
+        fflush(d->trace);
+    }
+    return rc;
+}
+
 /**
  * Bind parameter on HSTMT.
  * @param stmt statement handle
@@ -10122,9 +10145,8 @@ SQLBindParameter(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
     SQLRETURN ret;
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    ret = drvbindparam(stmt, pnum, iotype, buftype, ptype, coldef,
-		       scale, data, buflen, len);
-    if (ret == SQL_SUCCESS) ret = desc_publish((STMT *)stmt, 1);
+    ret = bind_request((STMT *)stmt, "SQLBindParameter", pnum, iotype,
+                       buftype, ptype, coldef, scale, data, buflen, len);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -10152,9 +10174,8 @@ SQLBindParam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT vtype,
     SQLRETURN ret;
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    ret = drvbindparam(stmt, pnum, SQL_PARAM_INPUT, vtype, ptype,
-		       lenprec, scale, val, 0, lenp);
-    if (ret == SQL_SUCCESS) ret = desc_publish((STMT *)stmt, 1);
+    ret = bind_request((STMT *)stmt, "SQLBindParam", pnum, SQL_PARAM_INPUT,
+                       vtype, ptype, lenprec, scale, val, 0, lenp);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -10379,10 +10400,8 @@ SQLSetParam(SQLHSTMT stmt, SQLUSMALLINT par, SQLSMALLINT type,
     SQLRETURN ret;
 
     HSTMT_NO_PENDING_LOCK(stmt);
-    ret = drvbindparam(stmt, par, SQL_PARAM_INPUT,
-		       type, sqltype, coldef, scale, val,
-		       SQL_SETPARAM_VALUE_MAX, nval);
-    if (ret == SQL_SUCCESS) ret = desc_publish((STMT *)stmt, 1);
+    ret = bind_request((STMT *)stmt, "SQLSetParam", par, SQL_PARAM_INPUT,
+                       type, sqltype, coldef, scale, val, SQL_SETPARAM_VALUE_MAX, nval);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
