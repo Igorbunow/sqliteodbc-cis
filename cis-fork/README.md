@@ -40,6 +40,14 @@ returns 22001. For DATE parameters use YYYY-MM-DD. Invalid date text
 returns 22018 and converting a timestamp with a nonzero time to DATE
 returns 22008. Correct the input before retrying the statement.
 
+Starting with 0.3.0-alpha.4, applications can send long data without a
+total length. SQLGetInfo reports `SQL_NEED_LONG_DATA_LEN=N`. The driver
+stores the bytes actually sent with SQLPutData, even if a different total
+was supplied. If a client depends on errors for incomplete or excess data,
+enable **Compatibility → Strict data lengths** on its DSN or specify
+`StrictDataLength=1` before connecting. This restores the previous checks
+on declared byte counts. Parameter width and encoding checks still apply.
+
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)
   before deriving a part. When installed, the converter guide is `DBC.md`

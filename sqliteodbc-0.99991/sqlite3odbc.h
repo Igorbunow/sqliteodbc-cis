@@ -149,6 +149,7 @@ typedef struct dbc {
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */
     int truncate_timestamp;  /**< Allow loss of excess fractional digits on TIMESTAMP writes */
+    int strict_data_length;  /**< Check declared byte counts on deferred text and binary inputs */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, concurrency; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */

@@ -69,15 +69,42 @@ py -3-64 -X utf8 .\test_timestamp_conversions.py --gui
 
 ## 0.3.0-alpha.3 parameter acceptance
 
-Windows acceptance is pending. Run the candidate's pinned upgrade command
-with `--previous` and `--parameters`. Check the package and DLL digests,
-temporary DSN preservation and cleanup in `logs/<UTC run>/upgrade.log`.
-The new `contracts.log` must show 84 conversion matches, 3,216 text inputs,
-seven stored-row checks and 72 transactions. On the Russian CP1251 station
-look for six `PASS CP1251 widths` entries. Compare the seven `inputs-*.db`
-files with the recorded rows. The remaining suites check timestamp writes,
-metadata, cursor lifetime, inventory and legacy handles. Expected final
-line is `PASS CIS upgrade checks and parameter inputs`.
+Windows x64 build 22622 passed the `587f9bc` upgrade from alpha.2 in
+`20261221T223514.151201Z`. All 40 handoff files matched. Both wizards
+exited with zero. The installed DLL matched
+`2f53dc85fcc5023de4b93e521702617dcc5258feef534ff88b0e3e902bf2e82a`.
+The simulation, component mask 7, all 16 disposable DSN settings,
+read-only checks, cleanup, CIS BIGINT and replay passed.
+
+Run `20261221T223541.389191Z` matched all 84 conversions, 3,216 text inputs,
+48 CP1251 cases and 72 transaction controls. Independent read-only checks
+confirmed integrity and exact values in seven databases, including the
+invalid-date array retry without duplicates. All 18 unknown-length
+transfers succeeded despite a Y flag. The 12 timestamp configurations,
+756 temporal declarations, 432 cursor transaction cases, 36 RETURNING
+cases, 24 catalog replacements, 12 retries and legacy handle tests passed.
+
+## 0.3.0-alpha.4 deferred lengths
+
+Windows acceptance is pending. The installed suite `--lengths` includes
+the alpha.3 checks. A standalone rerun on the matching installation
+needs the candidate test directory and its verified package.
+
+```powershell
+py -3-64 -X utf8 .\test_deferred_lengths.py
+```
+
+Expect `PASS DEFERRED LENGTHS 1728 transfers` in `logs/<UTC run>/lengths.log`.
+Each default or explicit zero database should contain 96 rows and report
+N. Strict mode should retain 78 rows and report Y. The test checks the
+saved option on a temporary User DSN, SQLConnect, replay, overrides and
+cleanup. The optional `--gui` switch opens that DSN on each change. On
+Compatibility, first check **Strict data lengths** and click **OK**.
+On the second opening, confirm the check mark, clear it and click **OK**.
+
+The separate `--portable DLL_SHA256` form loads only the pinned packaged
+DLL. Expect 576 direct transfers. It skips installation, manager calls
+and DSN configuration. Do not count this as full Windows acceptance.
 
 ## GitHub release v0.2.0
 

@@ -8605,7 +8605,9 @@ def exercise(lib, driver, version, log, masks_only=False):
                     run('DELETE FROM stream_log')
                 log('PASS batch transaction', route, setting, action)
 
-        for setting in ('', 'MultiStatements=1;', 'MultiStatements=1;StepAPI=1;'):
+        # The short-transfer diagnostics below require exact byte counts.
+        for setting in ('', 'MultiStatements=1;StrictDataLength=1;',
+                        'MultiStatements=1;StepAPI=1;StrictDataLength=1;'):
             ok(alloc_db, env, C.byref(db))
             try:
                 ok(connect, db, None, wide(driver + 'Database=:memory:;' + setting),

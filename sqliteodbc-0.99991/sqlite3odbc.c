@@ -8026,11 +8026,23 @@ deferred_text_input(BINDPARM *p)
     return p->type == SQL_C_CHAR;
 }
 
+/* SQL_LEN_DATA_AT_EXEC encodes a byte count. With SQL_NEED_LONG_DATA_LEN=N
+ * it is only a deferred input marker. SQL_DATA_AT_EXEC never has a count. */
+static SQLLEN
+declared_transfer_bytes(STMT *s, const BINDPARM *p)
+{
+    if (((DBC *)s->dbc)->strict_data_length &&
+        *p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET)
+        return SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp;
+    return -1;
+}
+
 /* Keep capacity in len until SQLParamData finishes the value. */
 static SQLRETURN
 append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
 {
     int required;
+    SQLLEN declared = declared_transfer_bytes(s, p);
     int text = deferred_text_input(p);
 
     if (text && len == SQL_NTS && data) {
@@ -8058,8 +8070,7 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
     required = p->offs + (int) len;
     if (p->type == SQL_C_BINARY && binary_size(s, p, required) != SQL_SUCCESS)
         return SQL_ERROR;
-    if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
-        required > SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
+    if (declared >= 0 && required > declared) {
         setstat(s, -1, "parameter data exceeds declared length", "22001");
         return SQL_ERROR;
     }
@@ -10138,28 +10149,13 @@ SQLNumParams(SQLHSTMT stmt, SQLSMALLINT *nparam)
 static SQLRETURN
 setupparbuf(STMT *s, BINDPARM *p)
 {
-    if (!p->parbuf) {
-	if (p->type == SQL_C_BINARY || deferred_text_input(p)) {
-            p->len = 0;
-        } else if (*p->lenp == SQL_DATA_AT_EXEC) {
-            p->len = p->max;
-	} else {
-	    p->len = SQL_LEN_DATA_AT_EXEC(*p->lenp);
-	}
-	if (p->len < 0 && p->len != SQL_NTS &&
-	    p->len != SQL_NULL_DATA) {
-	    setstat(s, -1, "invalid length", "HY009");
-	    return SQL_ERROR;
-	}
-	if (p->len >= 0) {
-	    p->parbuf = xmalloc(p->len + 2);
-	    if (!p->parbuf) {
-		return nomem(s);
-	    }
-	    p->param = p->parbuf;
-	} else {
-	    p->param = NULL;
-	}
+    /* Keep empty variable data distinct from NULL. Fixed values are
+     * allocated at their C width by SQLPutData, regardless of any hint. */
+    if (!p->parbuf && (p->type == SQL_C_BINARY || deferred_text_input(p))) {
+        p->len = 0;
+        p->parbuf = xmalloc(2);
+        if (!p->parbuf) return nomem(s);
+        p->param = p->parbuf;
     }
     /* SQLParamData returns the original token. Identify the active set
      * separately on every request, including after skipped positions. */
@@ -10217,8 +10213,7 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	    int type = mapdeftype(p->type, p->stype, -1, 0);
 
             if ((type == SQL_C_BINARY && p->lenp) || deferred_text_input(p)) {
-                if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
-                    p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp) {
+                if (p->offs < declared_transfer_bytes(s, p)) {
                     setstat(s, -1, "parameter data shorter than declared length", "22026");
                     ret = abort_parameter_transfer(s, i);
                     goto done;
@@ -20128,8 +20123,7 @@ column_data(STMT *s, SQLPOINTER *token)
             return SQL_ERROR;
         }
         if (p->len != SQL_NULL_DATA && !cis_ctype_size(p->type)) {
-            if (*p->lenp <= SQL_LEN_DATA_AT_EXEC_OFFSET &&
-                p->offs < SQL_LEN_DATA_AT_EXEC_OFFSET - *p->lenp)
+            if (p->offs < declared_transfer_bytes(s, p))
                 return column_failure(s, "22026", "short column data");
             p->len = p->offs;
         }
@@ -20676,8 +20670,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         }
         return info_text(d, dest, valMax, valLen, wide, runtime);
     }
-    case SQL_COLUMN_ALIAS:
     case SQL_NEED_LONG_DATA_LEN:
+        return info_text(d, dest, valMax, valLen, wide, d->strict_data_length ? "Y" : "N");
+    case SQL_COLUMN_ALIAS:
     case SQL_OUTER_JOINS:
     case SQL_EXPRESSIONS_IN_ORDERBY:
     case SQL_LIKE_ESCAPE_CLAUSE:
@@ -22753,6 +22748,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char decimals[32] = "";
     char checkvalues[32] = "";
     char trunc_ts[32] = "";
+    char strict_len[32] = "";
     char metadata_mode[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
@@ -22824,6 +22820,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
+    getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
@@ -22882,6 +22879,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
@@ -22962,6 +22960,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->truncate_timestamp = multi_enabled(trunc_ts);
+    d->strict_data_length = multi_enabled(strict_len);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
@@ -23197,6 +23196,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int checkvalues_supplied;
     char trunc_ts[32] = "";
     int trunc_ts_supplied;
+    char strict_len[32] = "";
+    int strict_len_supplied;
     char metadata_mode[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
@@ -23290,6 +23291,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
+    strict_len_supplied = getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
@@ -23303,6 +23305,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     if (dsn[0] && !trunc_ts_supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
+    if (dsn[0] && !strict_len_supplied)
+        SQLGetPrivateProfileString(dsn, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     if (dsn[0] && !metadata_mode[0])
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
@@ -23313,6 +23317,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->truncate_timestamp = multi_enabled(trunc_ts);
+    d->strict_data_length = multi_enabled(strict_len);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
@@ -23477,6 +23482,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
+            {"StrictDataLength", strict_len_supplied ? (d->strict_data_length ? "1" : "0") : NULL},
             {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
@@ -30681,7 +30687,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_DECIMAL_TYPES      33
 #define KEY_CURSOR_VALUES      34
 #define KEY_TRUNCATE_TS        35
-#define NUMOFKEYS              36
+#define KEY_STRICT_LENGTH      36
+#define NUMOFKEYS              37
 
 typedef struct {
     BOOL supplied;
@@ -30718,6 +30725,7 @@ static struct {
     { "DecimalTypes", KEY_DECIMAL_TYPES },
     { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "TruncateTimestamp", KEY_TRUNCATE_TS },
+    { "StrictDataLength", KEY_STRICT_LENGTH },
     { "ParameterMetadata", KEY_PARAM_METADATA },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
@@ -30996,6 +31004,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_TRUNCATE_TS].supplied) &&
         !WriteVerifiedOption(parent, dsn, "TruncateTimestamp",
                              multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_STRICT_LENGTH].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "StrictDataLength",
+                             multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
                              legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
@@ -31168,6 +31179,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_TRUNCATE_TS].supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", setupdlg->attr[KEY_TRUNCATE_TS].attr,
                                    sizeof(setupdlg->attr[KEY_TRUNCATE_TS].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_STRICT_LENGTH].supplied)
+        SQLGetPrivateProfileString(dsn, "StrictDataLength", "0", setupdlg->attr[KEY_STRICT_LENGTH].attr,
+                                   sizeof(setupdlg->attr[KEY_STRICT_LENGTH].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
                                    sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
@@ -31728,6 +31742,7 @@ static const struct {
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_CURSOR_VALUES, PAGE_ADVANCED, "Default to SQL_CONCUR_VALUES. Cursor updates and deletes compare all selected columns. On conflict (01001), refresh before retrying. Explicit application settings take priority." },
     { IDC_TRUNCATE_TS, PAGE_COMPAT, "Allow timestamp structures to lose excess fractional seconds on TIMESTAMP writes. Off returns 22008. DATE, TIME and text conversions are unchanged." },
+    { IDC_STRICT_LENGTH, PAGE_COMPAT, "Check declared byte counts for text and binary SQLPutData transfers. Off accepts the actual size. On reports Y for SQL_NEED_LONG_DATA_LEN and rejects excess or missing bytes." },
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
     { IDC_PARAM_METADATA, PAGE_COMPAT, "Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
@@ -31909,6 +31924,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
+        CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -32077,6 +32093,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -32239,6 +32256,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
+        CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -32336,6 +32354,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -32547,6 +32566,8 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0") : NULL},
             {"TruncateTimestamp", prompt || setupdlg->attr[KEY_TRUNCATE_TS].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0") : NULL},
+            {"StrictDataLength", prompt || setupdlg->attr[KEY_STRICT_LENGTH].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr) ? "1" : "0") : NULL},
             {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
@@ -32604,6 +32625,7 @@ retry:
     d->decimal_types = multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr);
     d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
     d->truncate_timestamp = multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr);
+    d->strict_data_length = multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr);
     d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);

@@ -270,12 +270,42 @@ one-based parameter set, including skipped positions in the numbering.
 SQLParamData returns the original parameter token. Use both values to
 select the input for SQLPutData. See [ODBC parameter arrays](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/using-arrays-of-parameters?view=sql-server-ver17).
 
+## Deferred input length policy
+
+In 0.3.0-alpha.4 the same connection option applies to variable text and
+binary inputs in prepared and direct statements, parameter sets, SQLSetPos
+and SQLBulkOperations. The [ODBC definition of SQL_NEED_LONG_DATA_LEN](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
+describes whether a driver needs a total before the first chunk.
+
+| StrictDataLength | SQLGetInfo | SQL_LEN_DATA_AT_EXEC(n) |
+| --- | --- | --- |
+| 0 (default) | N | Ignore n. Finish with the bytes actually received, including when n is zero. |
+| 1 (compatibility) | Y | Require an exact declared source byte count when supplied. SQLPutData reports 22001 on excess. SQLParamData reports 22026 on early completion. |
+
+Use **Compatibility → Strict data lengths** in the Windows setup dialog
+or set the DSN keyword. An explicit connection string value, including
+zero, overrides the saved setting. A completed connection string omits
+an inherited setting so replay can pick up a later DSN change.
+
+Use SQL_DATA_AT_EXEC to omit the total in default mode. For compatibility
+the driver still accepts this marker directly in strict mode, but a
+manager can require an exact count for long values when the flag is Y.
+Use SQL_LEN_DATA_AT_EXEC(n) for those values in strict mode. Counts are
+source bytes, before transcoding, excluding terminators. The compatibility
+check also covers explicitly sized short variable inputs as in alpha.3.
+Fixed C types use their C width. Parameter ColumnSize, the lengths of
+individual chunks, NULL handling and conversion rules remain independent.
+A zero-byte chunk is an empty value. Send SQL_NULL_DATA alone for NULL.
+The driver buffers incoming chunks in memory and does not reserve a
+declared total up front. The historical checks below describe strict mode.
+
 ## Alpha.25 binary input
 
 SQL_C_BINARY with SQL_DATA_AT_EXEC accumulates SQLPutData chunks in
 memory until SQLParamData advances. The original binding buffer size
 does not limit the payload. Empty BLOB and SQL_NULL_DATA remain distinct.
-SQL_NEED_LONG_DATA_LEN remains Y. Supply the length for long SQL types.
+This version reported SQL_NEED_LONG_DATA_LEN=Y. See the
+[current policy](#deferred-input-length-policy) for 0.3.0-alpha.4 and later.
 This change covers binary input only, with no change to text handling.
 
 ## Alpha.26 declared binary lengths
@@ -1052,7 +1082,8 @@ call SQLParamData for the field address (including the bind offset and
 row stride), send SQLPutData chunks, then call SQLParamData again until
 completion. Keep bindings and row buffers stable throughout the operation.
 Send fixed C values once. Text and binary values may span chunks. Use a
-single SQL_NULL_DATA for NULL. Declared variable lengths count bytes.
+single SQL_NULL_DATA for NULL. The [connection policy](#deferred-input-length-policy)
+controls validation of declared variable lengths.
 
 The driver buffers deferred values for one row and applies complete rows
 in order. SQLCancel discards the pending write. Earlier rows remain applied

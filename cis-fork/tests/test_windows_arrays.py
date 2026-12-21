@@ -5021,7 +5021,7 @@ def direct_rows(path):
                     api.ok(api.disconnect(defaults), 2, defaults, 'Cursor default disconnect')
 
         with api.handle(2, env) as dbc:
-            api.ok(api.open(dbc, None, textbuf('Database=:memory:;', 'W'), -3,
+            api.ok(api.open(dbc, None, textbuf('Database=:memory:;StrictDataLength=1;', 'W'), -3,
                             None, 0, None, 0), 2, dbc, 'Direct connection')
             try:
                 if sys.platform == "win32":
@@ -5039,7 +5039,7 @@ def direct_rows(path):
             finally:
                 api.ok(api.disconnect(dbc), 2, dbc, 'Direct disconnect')
         with api.handle(2, env) as dbc:
-            api.ok(api.open(dbc, None, textbuf("Database=:memory:;StepAPI=1;", "W"), -3,
+            api.ok(api.open(dbc, None, textbuf("Database=:memory:;StepAPI=1;StrictDataLength=1;", "W"), -3,
                             None, 0, None, 0), 2, dbc, "Direct StepAPI connection")
             try:
                 if sys.platform == "win32":
@@ -5120,7 +5120,13 @@ def julian_reads(api, dbc, step):
                                                   (91, values[0]), (91, values[0]),
                                                   (92, (U * 3)(12, 34, 56))), 3):
             actual, size = (U * 8)(), L()
-            api.ok(api.get(st, idx, target, actual, 16, C.byref(size)), 3, st, f'Julian noon {idx}')
+            rc = api.get(st, idx, target, actual, 16, C.byref(size))
+            if idx == 6:
+                # Converting the declared noon TIMESTAMP to DATE loses its time.
+                require(rc == 1 and any(d[0] == '01S07' for d in api.diagnostics(3, st)),
+                        'Missing Julian timestamp truncation warning')
+            else:
+                api.ok(rc, 3, st, f'Julian noon {idx}')
             require(size.value == C.sizeof(expected) and bytes(actual)[:size.value] == bytes(expected),
                     f'Julian noon {idx}: {list(actual)}')
     print('PASS JDConv integer noon round trip, StepAPI', step)
@@ -6132,6 +6138,8 @@ def manager_checks(reg, key, api, dbc, name, *, interactive=False):
             api.ok(api.disconnect(dbc), 2, dbc, "Disconnect")
     for field in ("StepAPI", "OEMCP"):
         reg.SetValueEx(key, field, 0, reg.REG_SZ, "0")
+    # The sized transfer regressions exercise the legacy mismatch diagnostics.
+    reg.SetValueEx(key, "StrictDataLength", 0, reg.REG_SZ, "1")
     info = C.WinDLL("odbc32.dll").SQLGetInfoW
     info.argtypes, info.restype = [P, U, P, S, C.POINTER(S)], S
     api.ok(api.connect['W'](dbc, textbuf(name, 'W'), -3, None, 0, None, 0), 2, dbc, 'Connect')
@@ -6165,6 +6173,7 @@ def manager_checks(reg, key, api, dbc, name, *, interactive=False):
 
 
     # This key belongs to the disposable DSN used by the test harness.
+    reg.DeleteValue(key, "StrictDataLength")
     reg.SetValueEx(key, "ReadOnly", 0, reg.REG_SZ, "1")
     api.ok(api.connect["W"](dbc, textbuf(name, "W"), -3, None, 0, None, 0), 2, dbc, "ReadOnly")
     try:

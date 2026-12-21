@@ -167,6 +167,7 @@ if __name__ == '__main__':
                 '--transactions': ('probe_odbc_contracts.py', 'transaction policy'),
                 '--timestamps': ('test_timestamp_conversions.py', 'timestamp conversions'),
                 '--parameters': ('probe_odbc_contracts.py', 'parameter inputs'),
+                '--lengths': ('test_deferred_lengths.py', 'deferred lengths'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
@@ -215,6 +216,8 @@ if __name__ == '__main__':
                                      '--cursor-lifetime', '--legacy-handles'],
                     '--parameters': [selected, '--timestamps', '--temporal-metadata',
                                      '--cursor-lifetime', '--legacy-handles'],
+                    '--lengths': [selected, '--parameters', '--timestamps', '--temporal-metadata',
+                                  '--cursor-lifetime', '--legacy-handles'],
                     '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
                                             '--legacy-handles', '--process-recovery', selected],
                 }.get(selected, [selected])
@@ -246,7 +249,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters'):
+                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters', '--lengths'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
                                      'test_cis_replay.py'])

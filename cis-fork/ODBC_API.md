@@ -124,8 +124,33 @@ and [timestamp outputs](https://learn.microsoft.com/en-us/sql/odbc/reference/app
 
 SQL_NEED_LONG_DATA_LEN reported Y while 18 SQL_DATA_AT_EXEC transfers
 of long text, wide text and binary values in two pieces succeeded without
-a declared transfer length. Check positioned and bulk paths before
-changing this [capability flag](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).
+a declared transfer length. The same result was observed on alpha.3.
+
+### Deferred input lengths
+
+The [length matrix](tests/test_deferred_lengths.py) exercised 576 transfers
+on the Linux alpha.3 library. Parameter inserts, positioned updates, bulk
+adds and bookmark updates accepted unknown lengths. Explicitly sized
+transfers enforced a byte count. The [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17),
+[SQLSetPos](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetpos-function?view=sql-server-ver17)
+and [SQLBulkOperations](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbulkoperations-function?view=sql-server-ver17)
+contracts specify that a driver reporting N ignores the length hint.
+
+Starting in 0.3.0-alpha.4, [StrictDataLength](COMPATIBILITY.md#deferred-input-length-policy)
+selects the policy. The Linux test covers the default, explicit 1 and
+explicit 0 through direct W and manager A/W in ODBC 3.0 and 3.8. Across
+1,728 transfers it checks the flag, return codes, token identities, row
+status and persisted bytes including empty data, embedded NUL, NULL,
+split Unicode sequences and payloads larger than 64 KiB. It also checks
+target width errors and retry, and a fixed integer with a large length
+hint. Separate readers verify all 18 SQLite files.
+
+To run on Linux from the tests directory, supply the driver path.
+Add `--baseline` when checking the previous alpha.3 library.
+
+```sh
+python3 test_deferred_lengths.py --library /absolute/path/to/sqlite3odbc.so
+```
 
 ### Repeat the audit
 
