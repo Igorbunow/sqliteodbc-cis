@@ -2,11 +2,11 @@
 
 ## Windows x64 candidate checklist
 
-The latest installed baseline is `0.2.0-alpha.376.test.cis.5a2dca9`.
+The previous installed baseline was `0.2.0-alpha.376.test.cis.5a2dca9`.
 Earlier full-suite results refer to alpha.375. Both builds use bundled
 SQLite 3.55.0. The tested station runs Windows x64 build
 22622, ODBC manager 03.81.22621.0000, ANSI code page 1251 and Capture
-CIS 25.1. No release candidate has been installed in this series yet.
+CIS 25.1. The installed candidate is RC1 (81abfa4).
 
 | Check | Evidence on the installed alpha | Required on the selected candidate |
 |---|---|---|
@@ -100,7 +100,33 @@ classes and integrity. No Altium UI is involved.
 Require **PASS CIS upgrade checks and RC automated regression** and review
 the individual logs. The only accepted ANSI length differences are the
 [documented manager cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375).
-Real installer recovery and live Capture remain separate checks.
+Live Capture passed on RC1. Real installer recovery remains separate.
+
+### Capture and recovery on RC1
+
+Capture CIS 25.1 passed with scripts 2f7d795. Run 20261221T183046.014939Z
+switched A to B, wrote 2147483648 and Cyrillic text to B and passed all six
+read-only searches. Run 20261221T184755.265507Z with BigIntAsText=1
+reported exact digits in the list and form. Capture committed one TMPPRTS
+link and one EdgeTypes part. SQLite stored 9007199254740993 as INTEGER.
+Both runs removed disposable DSNs. Existing-row editing in Capture remains
+unverified.
+
+On the authorized Windows test station only, stage test_cis_recovery.py,
+Test-CisRecovery.ps1, CisPackage.psm1, install_cis_acceptance.py,
+test_windows_odbc.py and test_cis_replay.py together. Keep the pinned
+cis-81abfa4 and cis-5a2dca9 packages. Close clients. The driver becomes
+unavailable machine-wide between steps. From that folder run
+
+~~~powershell
+py -3-64 -X utf8 .\test_cis_recovery.py
+~~~
+
+Each Enter starts one wizard. Remove full RC1, cancel RC1 on Welcome,
+restore alpha.376 with just the driver, remove it and reinstall full RC1
+in the original default directory. Expect PASS CIS RC1 recovery. On error
+keep logs and verify registration before any manual recovery. Do not
+delete keys or files to force a retry.
 
 ### Upgrade preview
 
