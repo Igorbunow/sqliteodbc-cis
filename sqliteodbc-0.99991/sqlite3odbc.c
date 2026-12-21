@@ -878,6 +878,7 @@ static void s3stmt_drop(STMT *s);
 
 static SQLRETURN drvexecute(SQLHSTMT stmt, int initial);
 static void clear_preparation(STMT *s);
+static int can_replace_result(STMT *s);
 static SQLRETURN advance_batch(STMT *s);
 static SQLRETURN resume_batch(STMT *s);
 static int extra_sql(const char *tail);
@@ -14072,11 +14073,34 @@ discard_prepared_batch(STMT *s)
     s->batch_total = 0;
 }
 
-/* Apply the bound after metadata filtering and sorting. The row allocator
- * keeps its own size, so all hidden rows are still released on close. */
-static void
-limit_catalog(STMT *s, SQLRETURN rc)
+/* A state error preserves the current result. Once replacement is legal,
+ * even a name conversion error must leave no old SQL available to run. */
+static int
+begin_catalog(STMT *s)
 {
+    if (!can_replace_result(s)) return 0;
+    clear_preparation(s);
+    discard_prepared_batch(s);
+    s->prepared_ipd_count = 0;
+    return 1;
+}
+
+/* ANSI entry points include the two privilege functions on unixODBC
+ * even when the rest of the catalog API uses Unicode entry points. */
+#define HSTMT_CATALOG_LOCK(stmt) do {                   \
+    HSTMT_NO_PENDING_LOCK(stmt);                         \
+    if (!begin_catalog((STMT *)(stmt))) {               \
+        HSTMT_UNLOCK(stmt);                              \
+        return SQL_ERROR;                                \
+    }                                                    \
+} while (0)
+
+/* Discard partial results on failure. Apply the row limit only after
+ * filtering and sorting, leaving the allocation size intact. */
+static void
+finish_catalog(STMT *s, SQLRETURN rc)
+{
+    if (rc == SQL_ERROR && s->isselect == -1) freeresult(s, -1);
     if (SQL_SUCCEEDED(rc) && s->max_rows && s->nrows > 0 &&
         (SQLULEN)s->nrows > s->max_rows)
         s->nrows = (int)s->max_rows;
@@ -14112,10 +14136,6 @@ noconn:
     if (!d->sqlite) {
 	goto noconn;
     }
-    /* A catalog replaces the previously prepared SQL on this handle.
-     * Closing the catalog must never make an old write executable again. */
-    clear_preparation(s);
-    discard_prepared_batch(s);
     if (colspec3 && *s->ov3) {
 	s->ncols = ncols3;
 	s->cols = colspec3;
@@ -14490,7 +14510,7 @@ SQLTablePrivileges(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtableprivileges(stmt, catalog, catalogLen, schema, schemaLen,
@@ -14533,7 +14553,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -14597,7 +14617,7 @@ SQLColumnPrivileges(SQLHSTMT stmt,
     int i;
 #endif
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (((STMT *) stmt)->oemcp[0]) {
         for (i = 0; i < 4; ++i) {
@@ -14621,7 +14641,7 @@ done:
 #endif
     ret = drvprivileges(stmt, catalog, catalogLen, schema, schemaLen,
                         table, tableLen, 1, column, columnLen);
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -15068,7 +15088,7 @@ SQLPrimaryKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvprimarykeys(stmt, cat, catLen, schema, schemaLen,
@@ -15110,7 +15130,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -15607,7 +15627,7 @@ SQLSpecialColumns(SQLHSTMT stmt, SQLUSMALLINT id,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvspecialcolumns(stmt, id, cat, catLen, schema, schemaLen,
@@ -15650,7 +15670,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -16470,7 +16490,7 @@ SQLForeignKeys(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvforeignkeys(stmt,
@@ -16546,7 +16566,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -17072,7 +17092,7 @@ SQLProcedures(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
     ret = mkresultset(stmt, procSpec2, array_size(procSpec2),
 		      procSpec3, array_size(procSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -17180,7 +17200,7 @@ SQLProcedureColumns(SQLHSTMT stmt,
 {
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
     ret = mkresultset(stmt, procColSpec2, array_size(procColSpec2),
 		      procColSpec3, array_size(procColSpec3), NULL);
     HSTMT_UNLOCK(stmt);
@@ -25382,7 +25402,7 @@ SQLTables(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvtables(stmt, cat, catLen, schema, schemaLen,
@@ -25432,7 +25452,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -25952,7 +25972,7 @@ SQLColumns(SQLHSTMT stmt,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvcolumns(stmt, cat, catLen, schema, schemaLen,
@@ -26002,7 +26022,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -26371,9 +26391,9 @@ SQLGetTypeInfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 {
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
     ret = drvgettypeinfo(stmt, sqltype);
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -26890,7 +26910,7 @@ SQLStatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
 #endif
     SQLRETURN ret;
 
-    HSTMT_NO_PENDING_LOCK(stmt);
+    HSTMT_CATALOG_LOCK(stmt);
 #if defined(_WIN32) || defined(_WIN64)
     if (!((STMT *) stmt)->oemcp[0]) {
 	ret = drvstatistics(stmt, cat, catLen, schema, schemaLen,
@@ -26932,7 +26952,7 @@ done:
 done2:
     ;
 #endif
-    limit_catalog((STMT *)stmt, ret);
+    finish_catalog((STMT *)stmt, ret);
     HSTMT_UNLOCK(stmt);
     return ret;
 }
@@ -29755,6 +29775,20 @@ next_batch_set(const STMT *s)
     return i;
 }
 
+/* SQL_NO_DATA from fetch leaves the cursor open. A row count may
+ * also have more results waiting behind it. Check before converting
+ * inputs, clearing a preparation or queuing an asynchronous job. */
+static int
+can_replace_result(STMT *s)
+{
+    if (cursor_open(s) ||
+        (s->batch && (s->batch_next || next_batch_set(s) < s->batch_sets))) {
+        setstat(s, -1, "close or finish the current result first", "24000");
+        return 0;
+    }
+    return 1;
+}
+
 static SQLRETURN
 advance_batch(STMT *s)
 {
@@ -29978,8 +30012,7 @@ catalog_body(STMT *s, const STMT_REQUEST *request)
 
     /* Interrupted metadata scans must not publish partial or empty results. */
     if (operation_progress(s)) rc = SQL_ERROR;
-    if (rc == SQL_ERROR && s->isselect == -1) freeresult(s, -1);
-    limit_catalog(s, rc);
+    finish_catalog(s, rc);
     return rc;
 }
 
@@ -30359,6 +30392,10 @@ catalog_api(SQLHSTMT stmt, STMT_CALL kind, const CATALOG_NAME *names, int count,
         return rc;
     }
     HSTMT_READY_LOCKED(stmt);
+    if (!begin_catalog(s)) {
+        HSTMT_UNLOCK(stmt);
+        return SQL_ERROR;
+    }
     request.kind = kind;
     request.option = option;
     request.scope = scope;
@@ -30396,18 +30433,13 @@ statement_api(SQLHSTMT stmt, STMT_CALL kind, SQLPOINTER query, SQLINTEGER length
         return rc;
     }
     HSTMT_READY_LOCKED(stmt);
-    /* Check before copying SQL, clearing a preparation or queuing a job.
-     * SQL_NO_DATA from fetch leaves the cursor open. A row count may
-     * also have more results waiting behind it. */
     if (kind == CALL_PREPARE || kind == CALL_DIRECT || kind == CALL_EXECUTE) {
         if (kind == CALL_EXECUTE && !s->explicitly_prepared && !s->prepared_batch) {
             setstat(s, -1, "no query prepared", *s->ov3 ? "HY010" : "S1010");
             HSTMT_UNLOCK(stmt);
             return SQL_ERROR;
         }
-        if (cursor_open(s) ||
-            (s->batch && (s->batch_next || next_batch_set(s) < s->batch_sets))) {
-            setstat(s, -1, "close or finish the current result first", "24000");
+        if (!can_replace_result(s)) {
             HSTMT_UNLOCK(stmt);
             return SQL_ERROR;
         }

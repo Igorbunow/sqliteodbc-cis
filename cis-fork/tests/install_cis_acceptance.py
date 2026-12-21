@@ -123,6 +123,7 @@ if __name__ == '__main__':
                 '--cursor-retrieval': ('test_cursor_retrieval.py', 'cursor retrieval'),
                 '--cursor-lifetime': ('test_cursor_lifetime.py', 'cursor lifetime'),
                 '--cursor-replacement': ('test_cursor_replacement.py', 'cursor replacement'),
+                '--catalog-state': ('test_catalog_state.py', 'catalog state'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
@@ -139,6 +140,7 @@ if __name__ == '__main__':
                 inventory = catalogs + ['--catalog-clients', '--computed-integers', '--odbc-inventory']
                 limits = inventory + ['--cursor-policy', '--cursor-limits']
                 lifetime = limits + ['--cursor-retrieval', '--cursor-lifetime']
+                replacement = lifetime + ['--cursor-replacement']
                 checks = {
                     '--numeric-metadata': catalogs[1:],
                     '--temporal-metadata': catalogs,
@@ -150,7 +152,8 @@ if __name__ == '__main__':
                     '--cursor-limits': limits,
                     '--cursor-retrieval': limits + [selected],
                     '--cursor-lifetime': lifetime,
-                    '--cursor-replacement': lifetime + [selected],
+                    '--cursor-replacement': replacement,
+                    '--catalog-state': replacement + [selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':

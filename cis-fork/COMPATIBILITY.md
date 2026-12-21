@@ -860,6 +860,26 @@ previously used this sequence to repeat a write should prepare it once
 with SQLPrepare and then call SQLExecute for each intended execution.
 See the [acceptance matrix](ODBC_API.md#statement-replacement-on-alpha373).
 
+### Catalog state since alpha.374
+
+All eleven catalog functions check the statement before replacing its
+SQL. Calling one on an open query or catalog returns 24000, including
+before the first fetch and after SQL_NO_DATA. This also covers empty
+procedure catalogs. A result with further commands or active parameter
+sets pending has the same protection. An outstanding request for input
+data retains the usual sequence error and the original parameter token.
+
+Use another statement handle to inspect metadata while reading rows.
+To reuse the current handle, call SQLMoreResults to process remaining
+commands or SQLFreeStmt(SQL_CLOSE) to discard them. A final update
+count permits a catalog call immediately.
+
+The driver preserves the original result when it rejects the operation
+for invalid cursor state. Once a catalog operation is allowed to start
+in the driver, it replaces the previous preparation even if conversion
+of a filter later fails. Prepare the intended SQL again before calling
+SQLExecute. See the [catalog tests](ODBC_API.md#catalog-state-on-alpha374).
+
 ## Alpha.68 SQLGetData streams
 
 Consecutive reads of a completed column return SQL_NO_DATA until another

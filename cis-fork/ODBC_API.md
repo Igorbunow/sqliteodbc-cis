@@ -1142,13 +1142,47 @@ after closing. Bound inputs survive replacement. Further checks cover
 and six PRAGMA cases. A separate asynchronous probe confirmed immediate
 rejection, continued reading and reuse after close.
 
+Windows x64 acceptance passed on 06f9adb. The replacement suite matched
+all 118 records including 110 cases. All 43 databases passed integrity
+checks. The 518 lifetime records and 4,788 metadata records matched the
+Linux results. The 504 client groups retained six known ANSI length
+exceptions. The upgrade preserved 16 DSN settings, removed the temporary
+DSN and left both the original database and DBC unchanged.
+
+## Catalog state on alpha.374
+
+The [ODBC statement transitions](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/statement-transitions?view=sql-server-ver17)
+apply the same rules to SQLTables, SQLColumns, SQLPrimaryKeys,
+SQLForeignKeys, SQLStatistics, SQLSpecialColumns, SQLTablePrivileges,
+SQLColumnPrivileges, SQLGetTypeInfo, SQLProcedures and SQLProcedureColumns.
+With alpha.373 on Linux, 138 of 165 invalid calls succeeded. The other
+27 were blocked by unixODBC. Direct SQLExecute also ran a previously
+prepared insert after SQLColumns failed to convert a filter length.
+
+Alpha.374 checks the current result before converting filters or
+dispatching work. An accepted catalog call clears the old preparation,
+including a retained batch. Errors discard partial catalog results.
+The same probe returned 24000 in all 165 invalid cases. All 33 calls
+after close succeeded and the old insert could no longer execute.
+See [application guidance](COMPATIBILITY.md#catalog-state-since-alpha374).
+
+The [catalog state suite](tests/test_catalog_state.py) passed on Linux
+directly in Unicode and through unixODBC in ANSI and Unicode with
+StepAPI off and on, including ASan and UBSan driver builds. It checks
+330 cursor cases and 132 direct or prepared batches. Successful retries
+verify column counts, representative values and empty procedure catalogs.
+Direct calls check original data and chunk offsets, SQLExtendedFetch,
+frozen parameter masks, deferred input, asynchronous polling and recovery
+from invalid arguments. Additional native probes covered all functions
+in Unicode and ANSI-only builds with ODBC 2, 3 and 3.8 environments.
+
 Windows acceptance is pending. Run
-`install_cis_acceptance.py --cursor-replacement MANIFEST_SHA256` on alpha.372
+`install_cis_acceptance.py --catalog-state MANIFEST_SHA256` on alpha.373
 with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. This includes --cursor-lifetime and runs the
-new checks in memory. Expect
-`PASS CURSOR REPLACEMENT 60 cursors 12 direct writes 30 batches 2 arrays 6 pragmas`
-and `PASS CIS upgrade checks and cursor replacement`.
+and synthetic types.db. This includes --cursor-replacement and runs
+the new checks in memory. Expect
+`PASS CATALOG STATE 11 functions 330 cursors 132 batches 22 arrays 22 deferred 22 async`
+and `PASS CIS upgrade checks and catalog state`.
 
 ## Remaining work
 
@@ -1156,10 +1190,9 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [statement replacement](#statement-replacement-on-alpha373) on Windows.
-2. Check catalog calls on an open result. A Linux probe found that
-   SQLColumns and SQLGetTypeInfo can still replace an open query.
-   Cover the remaining catalog functions and pending batch results.
+1. Verify [catalog state](#catalog-state-on-alpha374) on Windows.
+2. Check close, end-of-results and reuse after errors with SQLCloseCursor,
+   SQLFreeStmt(SQL_CLOSE) and SQLMoreResults on the same statement.
    Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
 3. Repeat the live Capture 25.1 workflow on disposable files, including
