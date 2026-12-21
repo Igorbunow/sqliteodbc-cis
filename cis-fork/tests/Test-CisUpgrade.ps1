@@ -242,7 +242,7 @@ try {
         if ($script:Calls.Count) { throw 'Audit launched a wizard' }
 
         # Exercise the real manifest reader and installation decision at the
-        # alpha/RC boundary. All installer files here still contain dummy text.
+        # alpha, RC and final release boundaries. All installer files here still contain dummy text.
         function Test-Transition($Name, $From, $Version, $Order, $Pattern = '', [int]$Mask = 7) {
             $Setup = "sqliteodbc-cis-win64-$Version.exe"
             $Installer = Join-Path $Root $Setup
@@ -267,7 +267,21 @@ try {
         Test-Transition rc-numeric '0.2.0-rc.9' '0.2.0-rc.10' 'Uninstaller,Installer' -Mask 5
         Test-Transition rc-downgrade '0.2.0-rc.10' '0.2.0-rc.9' '' 'Not a newer'
         Test-Transition rc-series $Rc '0.3.0-rc.2' '' 'Not a newer'
-        Test-Transition stable '0.2.0' $Rc '' 'Cannot order'
+        $Final = '0.2.0'
+        foreach ($Selection in 0..7) {
+            Test-Transition "rc-final-$Selection" $Rc $Final 'Uninstaller,Installer' -Mask $Selection
+        }
+        Test-Transition alpha-final $Alpha $Final 'Uninstaller,Installer' -Mask 3
+        Test-Transition rc-final-patch '0.2.0-rc.10.2' $Final 'Uninstaller,Installer'
+        Test-Transition final-same $Final $Final ''
+        Test-Transition wrong-dll $Final $Final '' 'SHA-256 mismatch'
+        Test-Transition final-rc $Final $Rc '' 'Not a newer'
+        Test-Transition final-alpha $Final $Alpha '' 'Not a newer'
+        Test-Transition final-series $Rc '0.2.1' '' 'Not a newer'
+        Test-Transition final-next $Final '0.2.1' '' 'Not a newer'
+        Test-Transition final-label $Rc '0.2.0.test.cis.fixture' '' 'Cannot order'
+        Test-Transition final-patch $Rc '0.2.0.1' '' 'Cannot order'
+        Test-Transition final-invalid $Rc '0.2.00' '' 'Cannot order'
         Test-Transition unknown-stage $Alpha '0.2.0-beta.1' '' 'Cannot order'
         Test-Transition malformed-rc $Alpha '0.2.0-rc.1.test..bad' '' 'Cannot order'
         Test-Transition rc-old $Older $Rc 'Uninstaller,Installer' -Mask -1

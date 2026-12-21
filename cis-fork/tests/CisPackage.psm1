@@ -77,7 +77,11 @@ function Get-CisRegistration {
     return $State
 }
 
-function Get-CisPrerelease([string]$Version) {
+function Get-CisVersionOrder([string]$Version) {
+    # A bare release follows every preview of exactly the same base version.
+    if ($Version -match '\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z') {
+        return [pscustomobject]@{ Base = [version]$Version; Order = [version]'2.0.0' }
+    }
     # A build label identifies an artifact but never establishes upgrade order.
     if ($Version -notmatch '\A([0-9]+\.[0-9]+\.[0-9]+)-(alpha|rc)\.([0-9]+)(?:\.([0-9]+))?(?:\.test(?:\.[a-z0-9-]+)+)?\z') {
         throw "Cannot order CIS version $Version. Automatic removal refused."
@@ -114,10 +118,10 @@ function Get-CisComponentMask($Product) {
 
 function Get-CisUpgradePlan($State, [string]$Target) {
     $Product = $State.Product
-    $Old = Get-CisPrerelease $Product.DisplayVersion
-    $New = Get-CisPrerelease $Target
+    $Old = Get-CisVersionOrder $Product.DisplayVersion
+    $New = Get-CisVersionOrder $Target
     if ($Old.Base -ne $New.Base -or $Old.Order -ge $New.Order) {
-        throw 'Not a newer alpha or RC in the same release series. Automatic removal refused.'
+        throw 'Not a newer version in the same release series. Automatic removal refused.'
     }
     # Only launch the exact installed program. Never evaluate a registry command.
     $Exe = Join-Path $Product.InstallLocation 'uninstall.exe'
@@ -128,7 +132,7 @@ function Get-CisUpgradePlan($State, [string]$Target) {
     # Older installers always included sqlite3.exe and recorded no choices.
     # Since alpha.355 an absent flag means that component was deselected.
     $Components = -1
-    # The sort key is stage (alpha 0, RC 1), sequence and patch.
+    # The sort key is stage (alpha 0, RC 1, release 2), sequence and patch.
     if ($Old.Order -ge [version]'0.355.0' -and $New.Order -ge [version]'0.356.0') {
         $Components = Get-CisComponentMask $Product
     }

@@ -1,7 +1,7 @@
 # ODBC compatibility matrix
 
 The [Windows x64 release checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-collects the alpha.375 and alpha.376 results and the remaining RC checks.
+records the RC1 upgrade, runtime, Capture and installer recovery results.
 See [remaining work](#remaining-work) for scope and limitations.
 
 ## Alpha.349 Windows baseline
@@ -1262,15 +1262,15 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-The alpha.375 [display and derivation checks](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
+The alpha.375 and RC1 [display and derivation checks](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
 passed with the field mapping and BigIntAsText enabled. The prepared
 ODBC UPDATE, rollback and commit passed separately. The Capture menu
 offered a derived copy. In-place editing of an existing row from Capture
 remains unverified.
 
-The [Windows upgrade preview](tests/WINDOWS-ACCEPTANCE.md#upgrade-preview)
-passed on alpha.375. It exercised the decision to offer the same optional
-components on an RC upgrade without replacing the installed driver.
+The [Windows upgrade and recovery](tests/WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
+checks passed on RC1. Keep a verified copy of the previous package when
+switching builds. Test each new DLL and installer before distribution.
 
 1. [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
    passed read-only browsing on alpha.375. The alpha.376 preset and
@@ -1279,10 +1279,11 @@ components on an RC upgrade without replacing the installed driver.
    did not restore editing. Keep the limitation scoped to this setup.
    External ODBC updates committed successfully. The final visual check
    was inconclusive. Do not change catalog semantics for this observation.
-2. Run [RC1 automation](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation)
-   on the exact local Windows x64 installer and DLL. Then check live Capture,
-   the manager limitations, real removal, recovery and clean reinstall.
-   Review the evidence on the same binaries before a release decision.
+2. The [automated RC1 checks](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation)
+   passed, including independent MSDASQL readback. For the final package
+   repeat the automated checks on the exact Windows x64 artifacts and
+   verify Capture with that installed DLL. Preserve the [manager exceptions](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
+   The ANSI length discrepancy and implicit shared ARD release remain open.
 3. Schedule other Windows versions and Capture 17.x for later releases.
    They are outside the acceptance scope of 0.2.0.
 

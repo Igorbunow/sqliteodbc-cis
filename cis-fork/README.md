@@ -4,7 +4,42 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-rc.1 for local Windows x64 acceptance with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+## Start here
+
+**Version 0.2.0** targets Windows x64 with SQLite 3.55.0. The installer
+registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+
+For a 64-bit application on Windows, install the x64 driver and follow
+[Windows configuration](#windows-configuration). Keep the previous
+installer and close clients before changing versions. In a standalone
+setup, remove the previous CIS fork with its own uninstaller first.
+Leave unrelated drivers and application databases in place.
+
+- [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
+  DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)
+  before deriving a part. When installed, the converter guide is `DBC.md`
+  in the installation directory.
+- [Altium Designer 22.9.1](#altium-designer-dblib-on-windows-x64) supports
+  the tested DbLib browsing workflow. Edit records with a separate client.
+- For other clients, start with **Standard Unicode**. Use **Custom** to
+  adjust individual options. **Open read-only** protects the main database.
+  TEMP remains available and attached files follow SQLite access rules.
+
+The [Windows x64 tests](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+for 0.2.0 RC1 ran with SQLite 3.55.0 on build 22622. The **Diagnostics**
+tab shows the installed build and SQLite runtime. Detailed test records
+and source links refer to the repository. They are outside the installer.
+
+**Known Windows manager limits.** In the ANSI diagnostic length cases,
+the tested manager returned twice the expected byte count. Detach a shared
+application row descriptor from every associated statement with
+`SQLSetStmtAttr(stmt, SQL_ATTR_APP_ROW_DESC, SQL_NULL_HDESC, 0)` before
+freeing it. Implicit release through this manager can cause a fault on
+statement reuse. See [diagnostic results](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
+
+## Selected changes by version
+
+Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
 
@@ -211,8 +246,8 @@ Enabling writes on the DSN and disabling table name quoting did not make
 these commands appear. Update Values synchronizes a placed component
 from the database. Use a separate writable client to edit a test copy
 and verify the result before relying on it. The [external ODBC test](tests/WINDOWS-ACCEPTANCE.md#dblib-table-names-and-external-edits)
-confirmed both changes in SQLite. Visual confirmation of those changes
-after reopening DbLib is still pending.
+confirmed both changes in SQLite. Independent MSDASQL readback passed on RC1.
+Visual confirmation after reopening DbLib remains inconclusive.
 
 ## Capture CIS 25.1 on Windows x64
 
@@ -263,7 +298,7 @@ use the [tested configuration](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-mat
 3. Reopen Capture, select the converted DBC in **Options → CIS Configuration**
    and check both the list and a derived part on a test database.
 
-On alpha.375 this preserved 9007199254740993 in the list, form and
+On alpha.375 and RC1 this preserved 9007199254740993 in the list, form and
 stored integer. The list also showed 9223372036854775807 exactly.
 The DBC mapping alone was sufficient to create a part with 2147483648,
 but the list rounded larger integers and the derivation failed with
@@ -303,7 +338,7 @@ This is caseless code-point ordering, not linguistic sorting or Unicode normaliz
 
 ### DSN Unicode search preview (alpha.5)
 
-Enable **Unicode search preview (read-only)** in the Windows DSN dialog (`UnicodeSearch=1` in the DSN registry key). It is off by default and applies only to named DSNs. The DSN value is read again at each connection; a connection-string `UnicodeSearch` value does not override it. Reconnect after changing this option. This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries, without overriding NOCASE or BINARY. Explicit versioned functions remain available in both modes; CLI behavior is unchanged.
+Enable **Compatibility → Unicode search (read-only)** in the Windows DSN dialog (`UnicodeSearch=1` in the DSN registry key). It is off by default and applies only to named DSNs. The DSN value is read again at each connection; a connection-string `UnicodeSearch` value does not override it. Reconnect after changing this option. This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries, without overriding NOCASE or BINARY. Explicit versioned functions remain available in both modes; CLI behavior is unchanged.
 
 **For testing only, on an isolated copy of a database.** The driver opens the main database read-only, rejects nonempty LoadExt, AttachAs and JournalMode, and blocks writes, DDL (including temporary tables), ATTACH and mutable PRAGMAs. A conservative scan of stored schema SQL rejects any occurrence of `like`, `lower` or `upper` (including unrelated names/comments). Do not use a database whose schema other processes can change while this mode is active. This is not a general ODBC read-only security feature or an automatic migration of expression indexes. Clients that need temporary tables or writes can fail in preview mode. Test database still checks only database readability, not preview compatibility. The regular read/write path is unchanged; disable the option and reconnect to restore upstream behavior. See `cis-fork/unicode/README.md` for details and focused tests.
 
@@ -313,10 +348,11 @@ The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows C
 
 1. Install the separate CIS fork x64 package. Do not overwrite or uninstall the original Werner driver.
 2. Open `%SystemRoot%\System32\odbcad32.exe` and create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
-3. Enable **Windows code-page translation (OEMCP)**, leave **Report ANSI SQL types (NoWCHAR)** unchecked, and enable **Force OEMCP translation (DSN)** if the client supplies a stale OEMCP=0 connection value. The latter setting is optional and disabled by default. Close/reopen the configuration to verify persistence. Both encoding values are saved and read back; a detected write failure no longer reports success. Other upstream DSN writes are not transactional.
-4. Close all client processes, start OrCAD, create a fresh DBC configuration using the new DSN. Check the column names and real values, then save and reopen the DBC.
+3. On **General**, browse to an existing test database. Select **Do not create database** and **Open read-only** for a browsing test. Use **Test database** to check readability.
+4. On **Compatibility**, select the preset for the client. Review its preview and choose **Yes**. Use Standard Unicode for Unicode applications or Legacy ANSI for applications using the Windows ANSI code page. Choose OrCAD CIS only on a dedicated DSN after reviewing the write policy. Altium Designer (DbLib) uses native BIGINT.
+5. Save with **OK**, reopen the DSN and check the individual values. **Custom** is expected on reopening. Restart the client to establish a new connection. For a Capture test, select a DBC matching that DSN and check actual rows.
 
-The new `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
+The `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
 
 Alpha.16 adds General, Compatibility, Advanced and Diagnostics tabs.
 Hover over a setting or focus it and press F1 for help. Use the arrow keys
@@ -377,7 +413,7 @@ bash build-win64.sh
 
 Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Close ODBC clients before changing the installation. For permanent removal, also retire DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
 
-The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-0.1.0-rc2-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
+The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-local-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
 
 ### Updating the Windows acceptance station
 
@@ -404,8 +440,10 @@ The installer script needs no Python or extra installation switch.
    If setup is cancelled after removal, rerun the command and select
    components again to restore access. There is no automatic rollback.
 
-The script orders alpha builds before release candidates within one
-major.minor.patch series. Sequence and patch numbers compare numerically.
+The script orders alpha builds, release candidates and the final version within one
+major.minor.patch series. A bare release such as `0.2.0` follows all RC builds
+of that version. An exact version match requires the expected DLL digest.
+Sequence and patch numbers compare numerically.
 A different test label at the same rank does not qualify as an upgrade.
 An ambiguous registration, downgrade, unrecognized version or failed
 removal stops automatic replacement. Keep the previous verified installer,
@@ -431,7 +469,7 @@ and needs no target binary. Each script writes a new log under
 `tests/<candidate>/logs/`.
 
 For a full station test, run [install_cis_acceptance.py](tests/install_cis_acceptance.py)
-with the manifest hash instead of launching either wizard separately.
+with `--rc` and the manifest hash. The hash alone selects only installation and replay.
 It calls the DBC installer test with installation enabled, verifies a
 disposable User DSN across the upgrade and runs the Capture replay probe.
 It requires the x86 and x64 DBC tools, test helpers and synthetic fixtures
@@ -521,7 +559,7 @@ the repository default branch.
   driver version stays unchanged. A build outside our packaging script shows
   `unversioned` rather than claiming an official fork version.
   Normal local builds remain `./build-win64.sh`; e.g. for local experiments
-  `CIS_BUILD_VERSION=0.1.0-rc2.test.local ./build-win64.sh dist/local-test`.
+  `CIS_BUILD_VERSION=0.2.0-rc.1.test.local ./build-win64.sh dist/local-test`.
 - Artifacts include the DLL, SQLite CLI, installer, licenses, build log,
   PE details, `SHA256SUMS` and `build-info.txt` with source commit and toolchain.
   The container tag and apt packages are not immutable toolchain pins; do not
@@ -529,15 +567,17 @@ the repository default branch.
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
   and verify the installer/OrCAD manually before publishing. Binaries are unsigned.
 
-Example release-candidate build (after committing the workflow and version):
-
-```bash
-git tag -a v0.1.0-rc2 -m "CIS fork 0.1.0-rc2"
-git push origin v0.1.0-rc2
-gh workflow run build-win64.yml --ref v0.1.0-rc2 -f build_type=release -f sqlite_source=bundled
-```
-
 ## Acceptance tests
+
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md) for
+the current [installed-driver suite](tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
+and [package verification and upgrade](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation).
+The first uses `--installed` with a trusted installed driver. The second
+uses `--rc` with the SHA-256 of the package manifest, including when
+the target is a final version. Both require the prepared test files.
+Live Capture and installer recovery are separate tests.
+
+### Historical encoding and type probes
 
 For alpha.13, see the focused default C-type harness and Windows acceptance steps in `cis-fork/tests/DEFAULT-CTYPE-ACCEPTANCE.md`. Alpha.12 NOSCAN acceptance is recorded in `cis-fork/tests/NOSCAN-ACCEPTANCE.md`. Alpha.11 SQLNativeSql acceptance is recorded in `cis-fork/tests/SQLNATIVESQL-ACCEPTANCE.md`; alpha.10 diagnostic results are recorded in `cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md`.
 
@@ -548,10 +588,10 @@ On Windows x64, install side by side and use an ASCII-named test DSN. With 64-bi
 0. In the DSN dialog verify `SQLite runtime: 3.55.0` and that `CIS build version` matches the installer version (including any test suffix). Test a valid existing database, a missing filename (verify no database is created), and a non-SQLite file. Change the filename without saving, test it, then cancel and verify the registered DSN is unchanged.
 1. In GUI enable OEMCP, disable Force OEMCP. Reopen dialog and inspect registry values (REG_SZ). Run `py -X utf8 odbc_raw_probe.py --dsn TEST_CIS_FORK --expect-force 0 --expect-sqlite-version 3.55.0` from a directory containing the test script. For explicit OEMCP=0 CHAR must remain UTF-8; explicit OEMCP=1 CHAR must be CP1251 on the measured locale; WCHAR stays UTF-16LE.
 2. Set Force OEMCP=1 and optionally OEMCP=0. Reopen dialog, inspect registry, run the same test with `--expect-force 1 --expect-sqlite-version 3.55.0`. Explicit OEMCP=0 and 1 must both return CP1251 for CHAR. WCHAR and SQL type selection must remain unchanged. Disable Force again and rerun step 1.
-3. Test the OrCAD 25.1 integration (then 17.3): Cyrillic names, values, save/reopen DBC, exact Cyrillic search and filtering, transfer of properties to a schematic. Do not use a production database for the first test. Check standard Werner still works alongside the fork. Check uninstallation removes only the fork registration and files.
+3. Test the Capture CIS 25.1 integration on a copy: Cyrillic names, values, save/reopen DBC, exact Cyrillic search and filtering, transfer of properties to a schematic. Do not use a production database for the first test. Check standard Werner still works alongside the fork. Check uninstallation removes only the fork registration and files.
 4. For SQLConnect(A/W), confirm the same registered DSN policy using a client that uses SQLConnect rather than SQLDriverConnect. The release acceptance suite now covers this path; see `cis-fork/tests/WINDOWS-ACCEPTANCE.md` in the repository.
 
-Known limitations: the upstream GUI persistence root cause was not established; the patch adds checked writes but cannot guarantee that a stale DBC is refreshed. SQL_C_DEFAULT now follows the reported SQL type and fixed-width transfers; applications that depended on the former BIGINT-as-text or WCHAR-as-CHAR behavior must use an explicit C type. Unsigned SQLite INTEGER writes above INT64_MAX are rejected rather than wrapped. Other existing conversion limitations are not comprehensively audited in this step. Case-insensitive Cyrillic LIKE/NOCASE and Unicode collation are separate features, not solved by this patch. Never publish logs containing real paths, database records or connection strings.
+Known limitations: the upstream GUI persistence root cause was not established; the patch adds checked writes but cannot guarantee that a stale DBC is refreshed. SQL_C_DEFAULT now follows the reported SQL type and fixed-width transfers; applications that depended on the former BIGINT-as-text or WCHAR-as-CHAR behavior must use an explicit C type. Unsigned SQLite INTEGER writes above INT64_MAX are rejected rather than wrapped. Other existing conversion limitations are not comprehensively audited in this step. For Unicode matching, see [explicit comparison functions](#experimental-unicode-comparison) and the read-only search preview. Never publish logs containing real paths, database records or connection strings.
 
 ## Licensing and attribution
 

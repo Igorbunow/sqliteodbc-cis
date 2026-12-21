@@ -2,21 +2,21 @@
 
 ## Windows x64 candidate checklist
 
-The previous installed baseline was `0.2.0-alpha.376.test.cis.5a2dca9`.
-Earlier full-suite results refer to alpha.375. Both builds use bundled
-SQLite 3.55.0. The tested station runs Windows x64 build
-22622, ODBC manager 03.81.22621.0000, ANSI code page 1251 and Capture
-CIS 25.1. The installed candidate is RC1 (81abfa4).
+The Windows x64 station on build 22622 used Driver Manager
+03.81.22621.0000, ANSI code page 1251 and Capture CIS 25.1.
+The local candidate `0.2.0-rc.1.test.cis.81abfa4` used bundled SQLite
+3.55.0. These results identify the tested files. A new installer or
+DLL needs its own verification.
 
-| Check | Evidence on the installed alpha | Required on the selected candidate |
+| Check | Evidence on RC1 | Scope |
 |---|---|---|
-| Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
-| Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The RC preview passed with selection 7. | Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
-| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed reading on 22.9.1. [Preset and ADO rollback](#altium-preset-and-edits-on-alpha376) passed. Table Browser editing unavailable with both quoting modes. | Verify external commits and exact data via a fresh ADO connection. Keep the UI limitation documented separately. |
-| Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
-| Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
-| Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
-| Capture | [Switch, creation and six Unicode searches](ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375) and [large integer derivation](ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata) passed. | Check the UI steps below on synthetic copies. Verify both read-only protection and the dedicated writable DSN. Compare list, form, SQLite integer and temporary link. |
+| Package | [Full installation](#local-rc1-automation) matched the DLL, four required documents, shell and both DBC tools. Both x86 and x64 DBC command-line tools passed. | The Windows ODBC driver is x64 only. |
+| Upgrade | The alpha.376 to RC1 upgrade retained all 16 temporary DSN settings and selection 7. SQLConnectW and SQLDriverConnectA retained read-only protection. | The operator confirmed both wizards. |
+| Recovery | [Removal, cancellation, restore and clean reinstall](#capture-and-recovery-on-rc1) passed. | The operator restored alpha.376 with just the driver, then reinstalled full RC1. |
+| Clients | The [installed run](#full-automated-windows-x64-regression) repeated all 504 client groups and 42 process recovery cases. | Includes direct DLL calls, the Windows manager, pyodbc and System.Data.Odbc. |
+| Diagnostics | [Retries and descriptor restoration](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics) passed with known ANSI field length differences. | Detach shared ARDs explicitly on this manager. |
+| Capture | [Database switch, part creation, read-only Unicode searches and derivation](#capture-and-recovery-on-rc1) passed. | The UI created a copy. Existing-row edits were verified separately via ODBC. |
+| Altium | An independent MSDASQL client read both external ODBC edits and exact 64-bit data and verified rollback. | [Altium 22.9.1 UI](#altium-designer-and-msdasql) evidence is from alpha.375 and alpha.376. The tested Table Browser offered no component editing. |
 
 The driver candidate targets Windows x64. The x86 artifacts are portable
 DBC tools only. Linux and unixODBC checks are additional regressions.
@@ -70,7 +70,7 @@ MSDASQL verified both external edits, native BIGINT, text and rollback.
 
 ### Local RC1 automation
 
-The first candidate is a local Windows x64 test build. No release tag
+The same `--rc` suite also accepts the local 0.2.0 package. No release tag
 or publication is part of this check. Stage the matching scripts,
 bundled package, synthetic fixtures and pinned pyodbc wheels on the
 acceptance station. Close applications using the driver. Keep the
@@ -99,8 +99,8 @@ classes and integrity. No Altium UI is involved.
 
 Require **PASS CIS upgrade checks and RC automated regression** and review
 the individual logs. The only accepted ANSI length differences are the
-[documented manager cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375).
-Live Capture passed on RC1. Real installer recovery remains separate.
+[documented manager cases](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
+The following two checks ran separately from the automated suite.
 
 ### Capture and recovery on RC1
 
@@ -112,7 +112,19 @@ link and one EdgeTypes part. SQLite stored 9007199254740993 as INTEGER.
 Both runs removed disposable DSNs. Existing-row editing in Capture remains
 unverified.
 
-On the authorized Windows test station only, stage test_cis_recovery.py,
+Installer recovery passed on 2026-12-21 (run `20261221T190617.980259Z`,
+scripts `38c025e`). Removal cleared the registration and installed files.
+Cancelling RC1 on the welcome page returned exit code 1 and left both
+absent. Restoring alpha.376 with selection 0 and reinstalling RC1 with
+selection 7 after a second removal both returned 0. The initial and
+final DLL SHA-256 was
+`d92c09ffc6226a90b7b5a0752cbbebead312069a654bf4665eba72873070ae99`.
+The registration reported ODBC 03.80 and UsageCount 1. All six checkpoints
+preserved the test DSN and database bytes. Both read-only connection routes
+passed on all three installed states. The temporary DSN was removed.
+A separate integrity check returned `ok` and the single row `UPGRADE / 10k`.
+
+To repeat this specific RC1 recovery test on an isolated station, stage test_cis_recovery.py,
 Test-CisRecovery.ps1, CisPackage.psm1, install_cis_acceptance.py,
 test_windows_odbc.py and test_cis_replay.py together. Keep the pinned
 cis-81abfa4 and cis-5a2dca9 packages. Close clients. The driver becomes
@@ -136,9 +148,11 @@ component mask and proposed target version. The [upgrade guide](../README.md#upd
 describes the parameters. Preview only reads the actual installation.
 The subsequent simulation uses temporary files and replaces the wizard
 calls in the test. It covers all eight component selections, ordered
-alpha and RC transitions, refusal of downgrades, invalid flags, cancelled
+alpha, RC and final transitions, refusal of downgrades, invalid flags, cancelled
 wizards, changed payloads and explicit recovery with the previous package.
-These cases do not prove that Windows can complete a real installation.
+On Debian the simulated transition from the installed RC1 version to
+`0.2.0` selected all three optional components. All 78 wizard cases and
+ten audit refusals passed. Real Windows installation is checked separately.
 
 The Windows PowerShell 5.1 run on 2026-12-21 at 18:21:15 passed with
 tests from `b693203`. The package, installed DLL, four document hashes,

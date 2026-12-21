@@ -340,3 +340,14 @@ handles and accepted new bindings. The direct library exercised implicit
 restoration. All 16 manager cases used explicit detachment, so the
 [implicit release limitation](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
 remains open.
+
+### RC1 diagnostics
+
+Run `contracts-20261221T174538.387518Z` on build 22622 used the
+RC1 DLL from `81abfa4`. The 27 retries, 36 sharing cases and eight
+early exits passed. The expanded test recorded nine expected ANSI
+SQL_DIAG_MESSAGE_TEXT length discrepancies across ODBC 2, 3 and 3.8.
+The 504-group client suite uses only the first two application versions
+and reports six of the same observations. Do not add these counts.
+The [shared ARD restriction](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+still applies. This result covers explicit detachment on this manager.

@@ -1,10 +1,16 @@
 # OrCAD CIS Unicode search comparison
 
+For the current [RC1 Capture results](WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
+and [configuration guide](../README.md#capture-cis-251-on-windows-x64),
+use the linked sections. The following entries document previous tests.
+
+## Original alpha.18 procedure
+
 The first alpha.18 run on Capture 25.1 passed 12 direct queries, then
 failed in configuration (ORCIS-6233 on PartNumber). The old fixture
 lacked Value and exposed VARCHAR(64). The trace only showed metadata.
 The corrected fixture uses TEXT, a separate Value and pre-created TMPPRTS.
-Capture acceptance of the revised mapping is pending.
+The corrected mapping passed the six searches recorded below.
 
 Copy run_orcad.py, make_orcad_unicode_fixture.py and test_windows_odbc.py
 together. Use the installed alpha.18 16ed1d1 DLL and x64 Python on Windows.
@@ -51,7 +57,7 @@ four answers: equality and Contains were both used for ёж and the final
 three predicates are absent from the trace. Direct ODBC checks passed
 six cases per mode. This session covers search only.
 
-## Capture 25.1 path and write diagnosis (pending)
+## Capture 25.1 path and write diagnosis (historical)
 
 Use the 920ea23 diagnostic build and diagnose_cis.py alongside the fixture
 generator, ODBC and trace helpers, and the verified prior synthetic OFF.DBC

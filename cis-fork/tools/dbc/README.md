@@ -10,7 +10,7 @@ In **Choose Components** the driver is required. The SQLite shell is
 selected by default. Select either or both **OrCAD CIS DBC converter**
 components if needed. Their EXEs run directly from the installation folder.
 For standalone use copy the desired EXE, DBC.md and EXPAT-LICENSE.txt
-from one architecture together. Use the win32 pair on Windows XP x86.
+from one architecture together. The win32 pair targets XP x86. Runtime testing on XP is still pending.
 The driver installer itself requires x64 and is not an XP installer.
 
 ## Graphical interface
@@ -68,7 +68,7 @@ The field-specific mapping let Capture CIS 25.1 create a part with 2147483648 an
 **BIGINT as text** off. For large identifiers in the parts list and
 **Derive New Database Part**, also enable **Compatibility → BIGINT as text**
 on a dedicated OrCAD CIS DSN. Reconnect and select the converted DBC.
-On alpha.375 the combination preserved 9007199254740993 when deriving
+On alpha.375 and RC1 the combination preserved 9007199254740993 when deriving
 a part. With the DBC change alone, the list rounded this value and the
 derivation failed with ORCIS-6245.
 

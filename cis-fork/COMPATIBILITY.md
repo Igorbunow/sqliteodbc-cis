@@ -1,4 +1,4 @@
-# Application compatibility policy (alpha.9)
+# Application compatibility policy
 
 The fork is a general-purpose SQLite ODBC driver. OrCAD Capture CIS is one
 integration/acceptance target, not the definition of the driver's semantics.
@@ -124,11 +124,25 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 
 | Setting or feature | Default / scope | Classification |
 | --- | --- | --- |
+| DSN, Description, Database | General. Display name, optional notes and database path. Use distinct DSN names across User and System scopes. | Connection |
+| NoCreat, ReadOnly | General. Both off by default. NoCreat refuses missing files. ReadOnly protects the main database and still allows TEMP. | Access |
+| FKSupport | General. Requests foreign key enforcement on this connection. | Integrity |
+| Timeout | General. SQLite lock wait in milliseconds. The Default button selects 100000. | Execution |
 | QueryTimeout | General, seconds (0 disables). New statements inherit the connection string value or the DSN default (0 if absent). Statement attributes override it, including explicit zero. Independent of Timeout in ms. | Execution |
 | OEMCP | Existing upstream behavior and DSN/connection-string option; leave unchecked for a UTF-8 CHAR client | Encoding compatibility |
 | ForceOEMCP | Off by default; registered DSN wins over a cached OEMCP=0; not a connection-string policy | Opt-in |
 | NoWCHAR | Existing upstream option, off for ordinary newly created DSNs | Legacy ANSI metadata compatibility |
 | UnicodeSearch | Off; registered DSN only; experimental read-only preview | Opt-in, changes LIKE/LOWER/UPPER |
+| ForceDSNDatabase, AdvisoryAccessMode, IgnoreConnectionReadOnly | Off unless configured. The OrCAD CIS preset enables all three. Read the [write policy](#windows-dsn-connection-policies) before use. | Registered DSN only |
+| BigIntAsText | Off. [BIGINT as text](#bigint-presentation) affects declared BIGINT columns throughout the connection. | Legacy clients |
+| DecimalTypes, ExactBinaryDecimal | Off. The former controls [declared decimal metadata](#declared-decimal-types). The latter uses the exact binary input for fractional decimal conversion. | Numeric |
+| ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
+| MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
+| CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
+| StepAPI, NoTXN | Advanced. Enable stepping on eligible queries or disable driver-managed transactions. | Execution |
+| SyncPragma, JournalMode | Advanced. The default synchronization is NORMAL. An empty journal choice sends no request. WAL may persist. | Storage |
+| AttachAs, LoadExt | Advanced. Empty by default. Aliases attach the same file. Load extensions only from trusted sources. | Connection |
+| Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. Logs may include SQL and values. | Registered DSN |
 | ILike, BigInt, ShortNames, LongNames, JDConv | Existing independent upstream settings | Opt-in conventions |
 | CatalogMode | Standard for new ConfigDSN-created DSNs; Auto if absent on older DSNs or DSN-less connections | Catalog compatibility |
 | Versioned cis_* functions / CIS_NOCASE_U16_0 | Registered on the connection, but explicitly invoked; built-ins unchanged outside preview | Optional query extension |
