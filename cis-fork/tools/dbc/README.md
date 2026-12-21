@@ -55,7 +55,16 @@ The source is checked again before exclusive output creation. A write
 or verification failure can leave an incomplete new file. Discard that
 copy and retry with a fresh name.
 
-This mapping let Capture CIS 25.1 create a part with 2147483648 and
+## Choosing a BIGINT mapping
+
+* For a dedicated DSN, turn on **Compatibility → BIGINT as text** before
+  configuring the library. With NoWCHAR on, check that the DBC uses
+  VARCHAR(20). The checkbox leaves cached DBC entries untouched.
+* To change only selected fields in an existing DBC, use **cis-dbc-gui.exe**
+  as described above. Select the saved copy in Capture. The DSN can keep
+  its native BIGINT setting for other fields and applications.
+
+The field-specific mapping let Capture CIS 25.1 create a part with 2147483648 and
 **BIGINT as text** off. For large identifiers in the parts list and
 **Derive New Database Part**, also enable **Compatibility → BIGINT as text**
 on a dedicated OrCAD CIS DSN. Reconnect and select the converted DBC.

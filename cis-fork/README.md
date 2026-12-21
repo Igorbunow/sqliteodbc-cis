@@ -205,6 +205,23 @@ Clear it to restore the earlier behavior. Alternatively, use a fresh
 DSN name with a matching DBC. See [connection policies](COMPATIBILITY.md#windows-dsn-connection-policies)
 and [acceptance evidence](tests/ORCAD-UNICODE-ACCEPTANCE.md).
 
+### BIGINT options for Capture
+
+Choose the scope of the mapping first. Neither method changes the SQLite schema.
+
+* **Dedicated DSN** — enable **Compatibility → BIGINT as text** before
+  creating or refreshing a DBC. This presents all declared BIGINT fields
+  as text. With NoWCHAR enabled the SQL type is VARCHAR(20). Check the
+  resulting DBC field type. The DSN cannot rewrite an existing cached DBC.
+* **Selected fields in an existing DBC** — run **cis-dbc-gui.exe**, select
+  the affected table and field pairs and save a new file. Keep the original
+  DBC. Open the copy under **Options → CIS Configuration**. Start with the
+  DSN checkbox off to leave the driver's metadata unchanged.
+
+These are two ways to configure text mapping. They are not interchangeable
+for every Capture operation. With a stale BIGINT mapping in the DBC,
+the checkbox alone was not isolated in a successful test.
+
 For large BIGINT identifiers in the list and **Derive New Database Part**,
 use the [tested configuration](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata).
 
@@ -224,6 +241,8 @@ The DBC mapping alone was sufficient to create a part with 2147483648,
 but the list rounded larger integers and the derivation failed with
 ORCIS-6245. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
 and [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
+
+### Optional tools
 
 Alpha.355 adds a **Choose Components** page. The x64 driver is required,
 the SQLite console defaults to selected, and the independent WinAPI GUI

@@ -1949,7 +1949,12 @@ The SQLite schema, stored values, NULLs and server-side comparisons
 remain unchanged. This option does not affect INTEGER columns promoted
 by **Always report BIGINT**, implicit rowids or expression type guesses.
 
-For Capture CIS 25.1 with NoWCHAR enabled, choose according to the operation.
+For Capture CIS 25.1 with NoWCHAR enabled, choose between a dedicated
+DSN with **BIGINT as text** and a copy of the DBC made with
+**cis-dbc-gui.exe** for selected fields. See the [setup steps](README.md#bigint-options-for-capture).
+The driver checkbox controls discovery and cannot update a cached DBC.
+An unchanged native BIGINT entry with the checkbox on was not tested
+in isolation. The following results are specific to each operation.
 
 | Operation tested | DBC field | BIGINT as text | Result |
 |---|---|---|---|

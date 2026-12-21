@@ -10,7 +10,8 @@ CIS 25.1. No release candidate has been installed in this series yet.
 | Check | Evidence on the installed alpha | Required on the selected candidate |
 |---|---|---|
 | Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
-| Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The previous component selection was 7. | Start with the preview below. Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
+| Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The RC preview passed with selection 7. | Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
+| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) pending on 22.9.1. | Recheck both tables, saved library, Cyrillic and exact digits. |
 | Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
 | Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
 | Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
@@ -18,8 +19,8 @@ CIS 25.1. No release candidate has been installed in this series yet.
 
 The driver candidate targets Windows x64. The x86 artifacts are portable
 DBC tools only. Linux and unixODBC checks are additional regressions.
-Other Windows managers, Windows XP and older Capture releases require
-their own evidence before extending a compatibility claim. A 17.2 DBC
+Testing other Windows versions and Capture 17.x is deferred to later
+releases. No compatibility claim is made for them. A 17.2 DBC
 file test does not establish application compatibility.
 
 ### Upgrade preview
@@ -33,6 +34,55 @@ calls in the test. It covers all eight component selections, ordered
 alpha and RC transitions, refusal of downgrades, invalid flags, cancelled
 wizards, changed payloads and explicit recovery with the previous package.
 These cases do not prove that Windows can complete a real installation.
+
+The Windows PowerShell 5.1 run on 2026-12-21 at 18:21:15 passed with
+tests from `b693203`. The package, installed DLL, four document hashes,
+driver registration and component selection 7 matched alpha.375.
+The preview proposed selection 7 for 0.2.0-rc.1. All 82 outcome lines
+matched the Debian test reference. These covered 60 wizard cases,
+10 audit refusals, eight installed component combinations, the live
+component selection, the preview, recovery simulation and final result.
+Expected exceptions were recorded inside the simulation. No actual
+installer or uninstaller ran.
+
+### Altium Designer and MSDASQL
+
+The [Altium DbLib guide](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/creating-defining)
+describes connection through ADO and the [Microsoft OLE DB provider for
+ODBC](https://learn.microsoft.com/en-us/office/client-developer/access/desktop-database-reference/microsoft-ole-db-provider-for-odbc).
+The [Altium release history](https://www.altium.com/documentation/altium-designer/public-historical-release-notes)
+lists version 22.9.1 build 49. Use that installation for the live test.
+The current guide may differ from the older UI.
+
+Ship [test_altium_dblib.py](test_altium_dblib.py), [Test-AltiumAdo.ps1](Test-AltiumAdo.ps1),
+test_windows_odbc.py and test_windows_trace.py together. Start only the
+Python entry point. The argument identifies the verified driver package.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_dblib.py cis-88c22a8
+~~~
+
+1. The script creates a fresh read-only User DSN for a synthetic database,
+   using the Standard Unicode encoding settings. It checks SQLTablesW,
+   SQLColumnsW, the engine access report, Unicode data, BIGINT and text.
+   A separate PowerShell process reads both tables using ADODB.Connection
+   and MSDASQL. A provider error is retained for review even if Altium works.
+2. At READY ALTIUM create a standard Database Library. Under Use Connection
+   String enter the printed string. Connect, enable Resistors and Capacitors,
+   and set Single key lookup to PartNumber for each. Read the 47k row in
+   Table Browser. Check its key and Cyrillic description.
+3. Save Demo.DbLib to the printed location, close its tab and reopen the file.
+   Report whether the DSN and keys persisted. Read the 100n row and record
+   its key and both displayed values. Integer64 is a native BIGINT, CodeText
+   contains the same digits in VARCHAR(20). Preserve rounding as observed.
+4. On error save the dialog under screenshots and enter !. Close Altium
+   before acknowledging cleanup. The test compares both driver traces
+   and checks file identity and integrity. Keep session.log, ado.log,
+   powershell.log and driver-*.log with the synthetic database and library.
+
+This check covers library connectivity and browsing only. The example
+symbol and footprint names are placeholders. Do not install the file as
+a global library, place parts or change the database. A live result is pending.
 
 ## Connection and encoding suite
 
@@ -102,8 +152,7 @@ or upstream SQLite conformance.
    check column names and actual Cyrillic values including Ё/ё, exact-case
    filtering and searching, placement on a schematic and property transfer.
    Verify an ASCII part too. Test Unicode search on a separate read-only
-   DSN. Capture the actual queries and record the product version. Repeat
-   on 17.3 before claiming support for it.
+   DSN. Capture the actual queries and record the product version.
 3. Check installed driver registration, CLI version, and uninstallation on a
    test system after removing only its test DSNs. Confirm the database file and
    unrelated drivers/DSNs remain unchanged. Reinstall the tested installer and

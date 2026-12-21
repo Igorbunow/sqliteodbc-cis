@@ -1268,13 +1268,18 @@ ODBC UPDATE, rollback and commit passed separately. The Capture menu
 offered a derived copy. In-place editing of an existing row from Capture
 remains unverified.
 
-1. Run the upgrade preview on the installed alpha.375. Review the
-   [candidate checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-   before selecting a Windows x64 candidate.
+The [Windows upgrade preview](tests/WINDOWS-ACCEPTANCE.md#upgrade-preview)
+passed on alpha.375. It exercised the decision to offer the same optional
+components on an RC upgrade without replacing the installed driver.
+
+1. Check [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
+   on this Windows x64 baseline. Review any differences between ODBC,
+   ADO and the DbLib editor before building the candidate.
 2. Repeat the acceptance suites on that exact installer and DLL, including
    the real upgrade, removal, reinstall and recovery checks. Recheck live
    Capture and the manager limitations before a release decision.
-3. Compare another Windows manager and older Capture when available.
+3. Schedule other Windows versions and Capture 17.x for later releases.
+   They are outside the acceptance scope of 0.2.0.
 
 ## Historical alpha.219 audit of alpha.218
 

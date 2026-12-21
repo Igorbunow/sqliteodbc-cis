@@ -601,6 +601,11 @@ Do not silently remove separators or guess missing digits in the driver.
 
 #### Derive with matching text metadata
 
+The [DSN and DBC alternatives](../README.md#bigint-options-for-capture)
+act at different layers. For this exact-integer derivation keep both
+layers configured as text. An existing DBC can retain a previously
+discovered type after a DSN option changes.
+
 Use the same verified package, fixtures and scripts as above with a new
 temporary writable User DSN. The only changed DSN option is BigIntAsText.
 The mapped DBC and the driver now both report VARCHAR(20) for Integer64.
