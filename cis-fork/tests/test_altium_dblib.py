@@ -40,11 +40,11 @@ def fixture(path, token):
     return sha256(path.read_bytes()).digest()
 
 
-def profile(reg, name, database, trace):
+def profile(reg, name, database, trace, *, readonly=True):
     with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
                      reg.KEY_READ | reg.KEY_SET_VALUE | reg.KEY_WOW64_64KEY) as key:
         require(Path(reg.QueryValueEx(key, 'Database')[0]) == database, 'Wrong database path')
-        for field, value in dict(SETTINGS, Tracefile=trace).items():
+        for field, value in dict(SETTINGS, ReadOnly=int(readonly), Tracefile=trace).items():
             reg.SetValueEx(key, field, 0, reg.REG_SZ, str(value))
             require(reg.QueryValueEx(key, field) == (str(value), reg.REG_SZ), f'DSN option {field}')
 

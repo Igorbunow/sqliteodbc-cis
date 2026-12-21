@@ -14,14 +14,17 @@ TEMPLATE_HASH = '9cdc1651f8efe331ea8f1fdf7b52f26b67ce4d482928ae21b8659cbefa6dc7e
 CHANGES = (('Resistors', '47k', 'AD-47k'), ('Capacitors', '100n', 'AD-100n Ёж'))
 
 
-def library(folder, name):
+def library(folder, name, *, quote_tables=True):
     # The sanitized fixture has no library paths and only one connection.
     data = (ROOT.parents[1] / 'acceptance' / ROOT.name / 'Template.DbLib').read_bytes()
     require(sha256(data).hexdigest() == TEMPLATE_HASH, 'Unexpected DbLib template')
     marker = b'CIS_TEST_0000000000000000'
     require(data.count(marker) == 1 and re.fullmatch(r'CIS_TEST_[0-9a-f]{16}', name),
             'Unexpected test DSN')
-    path = folder / 'Edit.DbLib'
+    if not quote_tables:
+        require(data.count(b'QuoteTableNames=1') == 1, 'Missing table quote option')
+        data = data.replace(b'QuoteTableNames=1', b'QuoteTableNames=0')
+    path = folder / ('Edit.DbLib' if quote_tables else 'Plain.DbLib')
     with path.open('xb') as output:
         output.write(data.replace(marker, name.encode('ascii')))
     return path

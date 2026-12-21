@@ -11,7 +11,7 @@ CIS 25.1. No release candidate has been installed in this series yet.
 |---|---|---|
 | Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
 | Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The RC preview passed with selection 7. | Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
-| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed read-only on 22.9.1. Preset and edits pending. | Recheck both tables, saved library, Cyrillic, exact digits and saved edits. |
+| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed reading on 22.9.1. [Preset and ADO rollback](#altium-preset-and-edits-on-alpha376) passed. Table Browser editing unavailable in the tested setup. | Recheck both tables, saved library, Cyrillic, exact digits and external changes. Record editor availability separately. |
 | Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
 | Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
 | Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
@@ -119,7 +119,55 @@ py -3-64 -X utf8 .\test_altium_edit.py
 4. Review screenshots, the separate provider and editor traces, SQLite
    values, storage classes, schema and integrity. Expect exactly those
    two changes. An ADO update alone cannot confirm Table Browser editing.
-   Windows verification is pending.
+
+**Windows result on alpha.376** (5a2dca9, run 20261221T164800.294830Z).
+The real upgrade preserved selection 7 and 16 settings on a disposable
+DSN. Both ODBC connections, component hashes and CIS replay passed.
+The Altium preset cleared both BIGINT options and the three Capture
+overrides. The read-only setting survived until explicitly cleared.
+ADO updated a row, read the change and rolled it back. All four Altium
+opens logged app_ro=0, unicode_search=0 and actual_ro=0. No SQLite
+write statement appeared in its trace. The two descriptions were unchanged
+and integrity_check returned ok. The edit acceptance failed as expected
+for an inaccessible editor. Do not count the ADO update as a DbLib edit.
+
+The context menu screenshot for the follow-up run 20261221T171631.494785Z
+shows Open Symbol, Open Footprint, Edit Supplier Links and Options.
+The [documented Edit Component command](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/modifying-database-table)
+and the add and delete commands are absent. Under Database Library Options,
+[Update Values](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/creating-defining)
+controls synchronization from the database to placed components.
+It does not enable editing of database rows.
+
+### DbLib table names and external edits
+
+On the verified alpha.376 installation run [test_altium_plain.py](test_altium_plain.py)
+with test_altium_edit.py, test_altium_dblib.py, test_windows_trace.py,
+test_windows_odbc.py and the same pinned Template.DbLib in the matching
+acceptance folder. No upgrade or manual DSN setup is needed.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_plain.py cis-5a2dca9
+~~~
+
+1. The initial trace shows index lookups with literal square brackets.
+   Direct and unixODBC controls returned PartNumber for the bare names
+   and no key for bracketed names in SQLPrimaryKeysW and SQLStatisticsW.
+   Both SELECT forms worked. The effect on the editor is unknown.
+   In a fresh copy the script sets QuoteTableNames=0. Only use this
+   experiment with the two simple table names in this fixture.
+2. Open Plain.DbLib at READY. View both tables and check the menu on the
+   47k resistor. Report missing (N), disabled (D) or blocked (R).
+   If available, use Edit Component to change both Description fields as
+   above and report Y. Report errors or partial edits as E. Exit Altium.
+3. With N, D or R and unchanged data the script makes both changes
+   through a separate ODBC transaction. The script skips that write if
+   any data changed, an error occurred or the operator reported Y.
+4. At REOPEN check both tables again. Confirm exact descriptions and
+   16-digit values. Close Altium. Check each stage's trace, the actual
+   SELECT syntax and stored rows. EXTERNAL EDIT ONLY confirms external
+   changes and readback. Only ALTIUM EDIT VERIFIED confirms writes
+   through the editor. Windows verification of this variant is pending.
 
 ## Connection and encoding suite
 
