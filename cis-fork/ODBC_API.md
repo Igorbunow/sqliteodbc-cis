@@ -1,4 +1,10 @@
-# ODBC compatibility matrix — alpha.349 Windows baseline
+# ODBC compatibility matrix
+
+The [Windows x64 release checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+collects the alpha.375 results and the tests still needed on a candidate.
+See [remaining work](#remaining-work) for scope and limitations.
+
+## Alpha.349 Windows baseline
 
 The Windows x64 build at 5d0a26e uses SQLite 3.55.0 and advertises ODBC
 03.80. The [acceptance suite](tests/test_legacy_handles.py) passed on
@@ -1256,13 +1262,18 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Run the [existing-row and display check](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-display-and-existing-row-check-on-alpha375).
-   Distinguish a prepared ODBC UPDATE, an in-place UI edit and a derived
-   temporary part. Check every stored field and record the displayed
-   values independently.
-2. Consolidate package, upgrade, rollback and client regression results
-   for the Windows x64 candidate. Document the supported platforms and
-   the remaining manual checks before proposing a release candidate.
+The alpha.375 [display and derivation checks](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
+passed with the field mapping and BigIntAsText enabled. The prepared
+ODBC UPDATE, rollback and commit passed separately. The Capture menu
+offered a derived copy. In-place editing of an existing row from Capture
+remains unverified.
+
+1. Run the upgrade preview on the installed alpha.375. Review the
+   [candidate checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+   before selecting a Windows x64 candidate.
+2. Repeat the acceptance suites on that exact installer and DLL, including
+   the real upgrade, removal, reinstall and recovery checks. Recheck live
+   Capture and the manager limitations before a release decision.
 3. Compare another Windows manager and older Capture when available.
 
 ## Historical alpha.219 audit of alpha.218

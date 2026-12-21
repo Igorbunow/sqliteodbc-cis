@@ -1,5 +1,41 @@
 # Windows x64 release acceptance
 
+## Windows x64 candidate checklist
+
+The acceptance baseline is `0.2.0-alpha.375.test.cis.88c22a8`, built locally
+with bundled SQLite 3.55.0. The tested station runs Windows x64 build
+22622, ODBC manager 03.81.22621.0000, ANSI code page 1251 and Capture
+CIS 25.1. No release candidate has been installed in this series yet.
+
+| Check | Evidence on the installed alpha | Required on the selected candidate |
+|---|---|---|
+| Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
+| Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The previous component selection was 7. | Start with the preview below. Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
+| Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
+| Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
+| Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
+| Capture | [Switch, creation and six Unicode searches](ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375) and [large integer derivation](ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata) passed. | Check the UI steps below on synthetic copies. Verify both read-only protection and the dedicated writable DSN. Compare list, form, SQLite integer and temporary link. |
+
+The driver candidate targets Windows x64. The x86 artifacts are portable
+DBC tools only. Linux and unixODBC checks are additional regressions.
+Other Windows managers, Windows XP and older Capture releases require
+their own evidence before extending a compatibility claim. A 17.2 DBC
+file test does not establish application compatibility.
+
+### Upgrade preview
+
+Run `Test-CisUpgrade.ps1` with the installed package folder name and
+its pinned manifest, the corresponding DOCS.sha256 digest, expected
+component mask and proposed target version. The [upgrade guide](../README.md#updating-the-windows-acceptance-station)
+describes the parameters. Preview only reads the actual installation.
+The subsequent simulation uses temporary files and replaces the wizard
+calls in the test. It covers all eight component selections, ordered
+alpha and RC transitions, refusal of downgrades, invalid flags, cancelled
+wizards, changed payloads and explicit recovery with the previous package.
+These cases do not prove that Windows can complete a real installation.
+
+## Connection and encoding suite
+
 Run on a test Windows system with Russian ANSI code page 1251 (as used in the
 original OrCAD reproduction), 64-bit Python 3, and the installed CIS fork.
 No pyodbc or administrator access is required for the automated tests. Use an
@@ -49,10 +85,11 @@ error produces a nonzero exit status.
   reports read/write regardless of the requested mode; this is an observation,
   not a read-only guarantee. Do not use that attribute as a write barrier.
 
-The suite targets the changed driver and shared SQLite dependency. It is not a
-full ODBC compliance or upstream SQLite conformance suite. Known SQL_C_DEFAULT
-behavior is intentionally not a passing criterion; Unicode case-insensitive
-collation and LIKE are not provided by this release.
+This suite targets connection and encoding behavior. Run the separate
+[default type tests](DEFAULT-CTYPE-ACCEPTANCE.md) and [Unicode search
+checks](ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+for those features. The combined results do not establish full ODBC
+or upstream SQLite conformance.
 
 ## Manual release gates
 
@@ -61,12 +98,12 @@ collation and LIKE are not provided by this release.
    DSN. Set/clear both encoding options, save, reopen and inspect registry
    strings. Confirm actual OrCAD behavior with OEMCP=1, then with ForceOEMCP=1
    and OEMCP=0. Use a disposable copy of a mapped CIS database.
-2. OrCAD 25.1 and 17.3: create a fresh DBC for the installed fork; save/reopen;
+2. In Capture CIS 25.1, create a fresh DBC for the installed fork, save and reopen,
    check column names and actual Cyrillic values including Ё/ё, exact-case
    filtering and searching, placement on a schematic and property transfer.
-   Verify an ASCII part too. A case-insensitive Cyrillic search is a separate
-   feature and must not be claimed for this release. Capture a trace for actual
-   queries, not just Configure Database; record each product version.
+   Verify an ASCII part too. Test Unicode search on a separate read-only
+   DSN. Capture the actual queries and record the product version. Repeat
+   on 17.3 before claiming support for it.
 3. Check installed driver registration, CLI version, and uninstallation on a
    test system after removing only its test DSNs. Confirm the database file and
    unrelated drivers/DSNs remain unchanged. Reinstall the tested installer and

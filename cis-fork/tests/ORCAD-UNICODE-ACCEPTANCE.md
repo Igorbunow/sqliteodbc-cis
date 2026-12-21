@@ -623,4 +623,28 @@ py -3-64 -X utf8 .\test_capture_precision.py cis-88c22a8 --derive-text
    part with the original integer and storage class, its matching link
    and unchanged original rows. A reported error still fails the run,
    even if all tables were restored. Review session.log, capture-DERIVE.log
-   and Derive.db in the timestamped directory. Live verification is pending.
+   and Derive.db in the timestamped directory.
+
+Windows x64 run `20261221T145022.467194Z` passed with the installed
+alpha.375 from `88c22a8` and scripts from `9f992d6`. The DBC converter
+output matched the earlier mapping. SQLColumns reported VARCHAR(20).
+The operator entered 9007199254740993 and 9223372036854775807 from
+the list and 9007199254740993 from the prefilled derivation form.
+There were no screenshots in this run. Display evidence is based on
+the recorded responses.
+
+All 11 Capture opens used the test file in writable mode. The trace
+shows a single BEGIN, an INSERT into TMPPRTS, an INSERT into EdgeTypes
+and a COMMIT. Parameter 8 contained the quoted digits '9007199254740993'.
+This driver trace does not identify the application's C binding.
+
+An independent read of all six tables found six parts, one matching
+TMP-1 link and no changes to original rows after the ODBC controls.
+The copy retained 47k, Ёж and the exact SQLite integer 9007199254740993.
+Only PartNumber and Description differed from the source. Integrity and
+foreign key checks passed. The script reported temporary DSN cleanup.
+
+The two runs isolate the DSN option with the same field mapping. They
+establish a working configuration for this derivation. They do not
+establish the SQLSTATE behind the earlier ORCIS-6245, an in-place
+Capture edit, a write of INT64_MAX or behavior with an unmapped DBC.

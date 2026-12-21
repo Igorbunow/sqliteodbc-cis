@@ -55,8 +55,16 @@ The source is checked again before exclusive output creation. A write
 or verification failure can leave an incomplete new file. Discard that
 copy and retry with a fresh name.
 
-The mapping is for clients that request SQL_C_LONG for native BIGINT.
-Keep **BIGINT as text** off when using this mapping. Test sorting and
+This mapping let Capture CIS 25.1 create a part with 2147483648 and
+**BIGINT as text** off. For large identifiers in the parts list and
+**Derive New Database Part**, also enable **Compatibility → BIGINT as text**
+on a dedicated OrCAD CIS DSN. Reconnect and select the converted DBC.
+On alpha.375 the combination preserved 9007199254740993 when deriving
+a part. With the DBC change alone, the list rounded this value and the
+derivation failed with ORCIS-6245.
+
+The checkbox changes metadata for every declared BIGINT on the DSN.
+The converter only changes selected DBC fields. Check sorting and
 editing on a copy. Existing read-only restrictions remain in effect.
 
 ## Building from the repository root on Debian

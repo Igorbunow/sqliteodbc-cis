@@ -13,8 +13,10 @@ On alpha.375 [Capture CIS 25.1](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#live-
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
-before enabling write compatibility. The application requests different
-C types when browsing and creating parts.
+before enabling write compatibility. To preserve large BIGINT identifiers
+in the parts list and **Derive New Database Part**, use the
+[tested combination](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
+of a VARCHAR(20) field in the DBC and **BIGINT as text** on the dedicated DSN.
 
 ## Why this fork exists
 

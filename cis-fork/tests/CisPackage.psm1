@@ -77,11 +77,16 @@ function Get-CisRegistration {
     return $State
 }
 
-function Get-CisAlpha([string]$Version) {
-    if ($Version -notmatch '^(\d+\.\d+\.\d+)-alpha\.(\d+)(?:\.(\d+))?(?:\.test\.[a-z0-9.-]+)?$') {
+function Get-CisPrerelease([string]$Version) {
+    # A build label identifies an artifact but never establishes upgrade order.
+    if ($Version -notmatch '\A([0-9]+\.[0-9]+\.[0-9]+)-(alpha|rc)\.([0-9]+)(?:\.([0-9]+))?(?:\.test(?:\.[a-z0-9-]+)+)?\z') {
         throw "Cannot order CIS version $Version. Automatic removal refused."
     }
-    [pscustomobject]@{ Base = [version]$Matches[1]; Alpha = [int]$Matches[2]; Patch = [int]$Matches[3] }
+    $Stage = if ($Matches[2] -eq 'rc') { 1 } else { 0 }
+    [pscustomobject]@{
+        Base = [version]$Matches[1]
+        Order = [version]::new($Stage, [int]$Matches[3], [int]$Matches[4])
+    }
 }
 
 function Start-CisWizard([string]$Path, [string]$Action, [int]$Components = -1) {
@@ -96,13 +101,23 @@ function Start-CisWizard([string]$Path, [string]$Action, [int]$Components = -1) 
     if ($Process.ExitCode -ne 0) { throw "$Action cancelled or failed." }
 }
 
-function Remove-PreviousCis($State, [string]$Target) {
+function Get-CisComponentMask($Product) {
+    $Mask = 0
+    $Bits = @{ SQLiteCLI = 1; DbcGUI = 2; DbcCLI = 4 }
+    foreach ($Flag in $Bits.Keys) {
+        if ($null -eq $Product.$Flag) { continue }
+        if ($Product.$Flag -isnot [int] -or $Product.$Flag -ne 1) { throw "Invalid component flag $Flag" }
+        $Mask += $Bits[$Flag]
+    }
+    return $Mask
+}
+
+function Get-CisUpgradePlan($State, [string]$Target) {
     $Product = $State.Product
-    $Old = Get-CisAlpha $Product.DisplayVersion
-    $New = Get-CisAlpha $Target
-    if ($Old.Base -ne $New.Base -or $Old.Alpha -gt $New.Alpha -or
-        ($Old.Alpha -eq $New.Alpha -and $Old.Patch -ge $New.Patch)) {
-        throw 'Not a newer alpha in the same release series. Automatic removal refused.'
+    $Old = Get-CisPrerelease $Product.DisplayVersion
+    $New = Get-CisPrerelease $Target
+    if ($Old.Base -ne $New.Base -or $Old.Order -ge $New.Order) {
+        throw 'Not a newer alpha or RC in the same release series. Automatic removal refused.'
     }
     # Only launch the exact installed program. Never evaluate a registry command.
     $Exe = Join-Path $Product.InstallLocation 'uninstall.exe'
@@ -113,11 +128,18 @@ function Remove-PreviousCis($State, [string]$Target) {
     # Older installers always included sqlite3.exe and recorded no choices.
     # Since alpha.355 an absent flag means that component was deselected.
     $Components = -1
-    if ($Old.Alpha -ge 355 -and $New.Alpha -ge 356) {
-        $Components = 0
-        if ($Product.SQLiteCLI -eq 1) { $Components += 1 }
-        if ($Product.DbcGUI -eq 1) { $Components += 2 }
-        if ($Product.DbcCLI -eq 1) { $Components += 4 }
+    # The sort key is stage (alpha 0, RC 1), sequence and patch.
+    if ($Old.Order -ge [version]'0.355.0' -and $New.Order -ge [version]'0.356.0') {
+        $Components = Get-CisComponentMask $Product
+    }
+    [pscustomobject]@{ Uninstaller = $Exe; Components = $Components }
+}
+
+function Remove-PreviousCis($State, [string]$Target) {
+    $Plan = Get-CisUpgradePlan $State $Target
+    $Exe = $Plan.Uninstaller
+    $Components = $Plan.Components
+    if ($Components -ge 0) {
         Write-Host "Previous component selection $Components. You can change it in setup."
     }
     Write-Host 'Close all ODBC clients and installed CIS tools. Complete the CIS uninstall wizard to continue.'
@@ -222,13 +244,7 @@ function Test-CisComponents {
         }
     }
 
-    $Mask = 0
-    $Bits = @{ SQLiteCLI = 1; DbcGUI = 2; DbcCLI = 4 }
-    foreach ($Flag in $Bits.Keys) {
-        if ($null -eq $Product.$Flag) { continue }
-        if ($Product.$Flag -isnot [int] -or $Product.$Flag -ne 1) { throw "Invalid component flag $Flag" }
-        $Mask += $Bits[$Flag]
-    }
+    $Mask = Get-CisComponentMask $Product
     if ($ExpectedComponents -ge 0 -and $Mask -ne $ExpectedComponents) {
         throw "Expected component selection $ExpectedComponents, found $Mask"
     }

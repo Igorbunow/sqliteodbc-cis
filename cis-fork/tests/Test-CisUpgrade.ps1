@@ -1,5 +1,19 @@
 # Exercise the real package checks with temporary files and simulated Windows
-# registration and wizard results. No installer, registry writes or UAC.
+# registration and wizard results. Optionally preview an upgrade from a
+# verified installed build. No installer, registry writes or UAC.
+[CmdletBinding(DefaultParameterSetName='Simulation')]
+param(
+    [Parameter(Mandatory=$true,ParameterSetName='Preview')]
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Candidate,
+    [Parameter(Mandatory=$true,ParameterSetName='Preview')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestHash,
+    [Parameter(Mandatory=$true,ParameterSetName='Preview')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$DocumentsHash,
+    [Parameter(Mandatory=$true,ParameterSetName='Preview')]
+    [ValidateRange(0,7)][int]$ExpectedComponents,
+    [Parameter(Mandatory=$true,ParameterSetName='Preview')]
+    [string]$TargetVersion
+)
 $ErrorActionPreference = 'Stop'
 $Logs = Join-Path $PSScriptRoot 'logs'
 New-Item -Path $Logs -ItemType Directory -Force | Out-Null
@@ -8,6 +22,22 @@ Start-Transcript -LiteralPath $Log -NoClobber | Out-Null
 $Temp = Join-Path ([IO.Path]::GetTempPath()) ('CIS upgrade ' + [guid]::NewGuid())
 try {
     $Module = Import-Module (Join-Path $PSScriptRoot 'CisPackage.psm1') -Force -PassThru
+    if ($PSCmdlet.ParameterSetName -eq 'Preview') {
+        Write-Host 'Checking the installed package. No wizard will run.'
+        $Station = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+        $Suite = Split-Path $PSScriptRoot -Leaf
+        $Current = Read-CisPackage (Join-Path $Station "packs\$Candidate") $ManifestHash
+        $State = Install-CisPackage -Package $Current -VerifyOnly
+        $Docs = Join-Path $Station "acceptance\$Suite\DOCS.sha256"
+        Test-CisComponents $State $Current $ExpectedComponents $Docs $DocumentsHash
+        $Plan = & $Module {
+            param($Installed, $Target)
+            Get-CisUpgradePlan $Installed $Target
+        } $State $TargetVersion
+        if ($Plan.Components -ne $ExpectedComponents) { throw 'Unexpected planned component selection.' }
+        Write-Host "PASS upgrade preview $($Current.Version) to $TargetVersion components $($Plan.Components)"
+    }
+    Write-Host 'Simulating wizards using temporary files only.'
     & $Module {
         param($Root)
         $Dir = Join-Path $Root 'Program Files'
@@ -86,6 +116,7 @@ try {
                 'partial' { $script:Registration.Product = $null }
                 'wrong-path' { $script:Registration.Driver.Setup = $Exe }
                 'arguments' { $script:Registration.Product.UninstallString += ' /S' }
+                'bad-flag' { $script:Registration.Product.DbcCLI = '1' }
                 'missing' { [IO.File]::Delete($Exe) }
                 'wrong-dll' { [IO.File]::WriteAllText($Dll, 'wrong driver') }
             }
@@ -209,6 +240,60 @@ try {
         $State.Driver.UsageCount = 2
         Test-Refusal registration 'UsageCount'
         if ($script:Calls.Count) { throw 'Audit launched a wizard' }
+
+        # Exercise the real manifest reader and installation decision at the
+        # alpha/RC boundary. All installer files here still contain dummy text.
+        function Test-Transition($Name, $From, $Version, $Order, $Pattern = '', [int]$Mask = 7) {
+            $Setup = "sqliteodbc-cis-win64-$Version.exe"
+            $Installer = Join-Path $Root $Setup
+            Set-Content -LiteralPath $Manifest -Encoding ASCII -Value @(
+                "$SetupHash  $Setup", "$DllHash  sqlite3odbc-cis.dll"
+            )
+            $Pin = (Get-FileHash -LiteralPath $Manifest).Hash
+            Test-Case $Name $From $Order $Pattern -Mask $Mask
+        }
+        $Alpha = '0.2.0-alpha.375.test.cis.88c22a8'
+        $Rc = '0.2.0-rc.1.test.cis.fixture'
+        foreach ($Selection in 0..7) {
+            Test-Transition "alpha-rc-$Selection" $Alpha $Rc 'Uninstaller,Installer' -Mask $Selection
+        }
+        Test-Transition alpha-rc $Alpha '0.2.0-rc.1' 'Uninstaller,Installer'
+        Test-Transition rc-same $Rc $Rc ''
+        Test-Transition rc-rebuild $Rc '0.2.0-rc.1.test.other' '' 'Not a newer'
+        Test-Transition rc-to-alpha $Rc '0.2.0-alpha.999' '' 'Not a newer'
+        Test-Transition rc-next $Rc '0.2.0-rc.2' 'Uninstaller,Installer' -Mask 0
+        Test-Transition rc-patch $Rc '0.2.0-rc.1.1' 'Uninstaller,Installer' -Mask 3
+        Test-Transition bad-flag $Alpha $Rc '' 'Invalid component flag'
+        Test-Transition rc-numeric '0.2.0-rc.9' '0.2.0-rc.10' 'Uninstaller,Installer' -Mask 5
+        Test-Transition rc-downgrade '0.2.0-rc.10' '0.2.0-rc.9' '' 'Not a newer'
+        Test-Transition rc-series $Rc '0.3.0-rc.2' '' 'Not a newer'
+        Test-Transition stable '0.2.0' $Rc '' 'Cannot order'
+        Test-Transition unknown-stage $Alpha '0.2.0-beta.1' '' 'Cannot order'
+        Test-Transition malformed-rc $Alpha '0.2.0-rc.1.test..bad' '' 'Cannot order'
+        Test-Transition rc-old $Older $Rc 'Uninstaller,Installer' -Mask -1
+        Test-Transition cancel $Alpha $Rc 'Uninstaller' 'Uninstaller cancelled'
+        Test-Transition setup-cancel $Alpha $Rc 'Uninstaller,Installer' 'Installer cancelled'
+        # Simulate the operator explicitly choosing the previous pinned package
+        # after a cancelled setup. No component flags survive removal.
+        if ($null -ne (Get-CisState) -or (Test-Path -LiteralPath $Dll) -or (Test-Path -LiteralPath $Exe)) {
+            throw 'Expected no installation after completed removal and cancelled setup.'
+        }
+        $Version = $Alpha
+        $Installer = Join-Path $Root "sqliteodbc-cis-win64-$Alpha.exe"
+        [IO.File]::WriteAllText($Installer, 'installer')
+        Set-Content -LiteralPath $Manifest -Encoding ASCII -Value @(
+            "$SetupHash  sqliteodbc-cis-win64-$Alpha.exe", "$DllHash  sqlite3odbc-cis.dll"
+        )
+        $Restore = Read-CisPackage $Root (Get-FileHash -LiteralPath $Manifest).Hash
+        $Mask = -1
+        $script:Calls = @()
+        $Restored = Install-CisPackage -Package $Restore
+        if (($script:Calls -join ',') -ne 'Installer' -or $Restored.Product.DisplayVersion -ne $Alpha) {
+            throw 'Expected a fresh installation of the previous package.'
+        }
+        Write-Host 'PASS manual recovery simulation after cancelled RC setup'
+        Test-Transition changed $Alpha $Rc 'Uninstaller' 'SHA-256 mismatch'
+        Test-Transition damaged $Alpha $Rc '' 'SHA-256 mismatch'
     } $Temp
     Write-Host 'PASS CIS upgrade simulation'
 } catch {

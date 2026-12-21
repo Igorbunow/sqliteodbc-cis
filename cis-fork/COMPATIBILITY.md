@@ -1949,15 +1949,19 @@ The SQLite schema, stored values, NULLs and server-side comparisons
 remain unchanged. This option does not affect INTEGER columns promoted
 by **Always report BIGINT**, implicit rowids or expression type guesses.
 
-For Capture CIS 25.1 with NoWCHAR enabled, try the field-specific mapping
-first. The [alpha.354 comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
-used a writable test DSN with both **Always report BIGINT** and
-**BIGINT as text** off.
+For Capture CIS 25.1 with NoWCHAR enabled, choose according to the operation.
 
-Reserve **BIGINT as text** for applications that need the driver to
-advertise text across all declared BIGINT columns. It does not grant
-write access. If a client explicitly binds SQL_C_LONG, values outside
-the signed 32-bit range still return 22003.
+| Operation tested | DBC field | BIGINT as text | Result |
+|---|---|---|---|
+| [Create a part](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354) | VARCHAR(20) | Off | Stored 2147483648 exactly |
+| [Browse and derive](tests/ORCAD-UNICODE-ACCEPTANCE.md#observed-derivation-failure-on-alpha375) | VARCHAR(20) | Off | List rounded two large integers. Derivation returned ORCIS-6245 and rolled back. |
+| [Browse and derive](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata) | VARCHAR(20) | On | List and form preserved the digits. TMP-1 stored 9007199254740993 as an integer. |
+
+Keep **Always report BIGINT** off for these configurations. For exact
+large identifiers in Capture use the last combination on a dedicated DSN.
+The metadata setting does not grant write access or override an explicit
+C binding. SQL_C_LONG still returns 22003 for values outside its range.
+SQL_C_DOUBLE can still lose integer precision above 2^53.
 
 ### Signed BIGINT client bindings
 

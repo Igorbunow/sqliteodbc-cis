@@ -205,21 +205,25 @@ Clear it to restore the earlier behavior. Alternatively, use a fresh
 DSN name with a matching DBC. See [connection policies](COMPATIBILITY.md#windows-dsn-connection-policies)
 and [acceptance evidence](tests/ORCAD-UNICODE-ACCEPTANCE.md).
 
-For ORCIS-6245 with an out-of-range BIGINT, first check the affected
-field in a copy of the DBC. Capture CIS 25.1 created a part on alpha.354
-with **BIGINT as text** off when just the DBC field used VARCHAR(20).
-Keep ordinary INTEGER columns unchanged. Reserve the DSN-wide option
-for clients that still need it. On alpha.375 the
-[live Capture check](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
-confirmed exact storage of 2147483648. Capture requested a double
-for the filtered list even with the DBC mapping. Some integers above
-2^53 lose precision in that buffer. For exact identifiers, use a text
-field or a client that requests SQL_C_SBIGINT and check the stored
-value before relying on the list display. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
-for the exact mapping and [the comparison](tests/ORCAD-UNICODE-ACCEPTANCE.md#isolate-the-dbc-mapping-on-installed-alpha354)
-for the tested scope. The [native DBC utility](tools/dbc/README.md) creates
-a separate file for selected BIGINT fields without changing the DSN.
-See [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
+For large BIGINT identifiers in the list and **Derive New Database Part**,
+use the [tested configuration](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata).
+
+1. Close Capture. Use the [native DBC utility](tools/dbc/README.md) to map
+   the affected BIGINT fields to VARCHAR(20) in a new DBC file. Keep ordinary
+   INTEGER columns unchanged.
+2. In the dedicated DSN select **Compatibility → BIGINT as text**. Leave
+   **Always report BIGINT** off and save with **OK**. The preset preserves
+   this separate checkbox. It defaults to off and affects all declared
+   BIGINT columns on this DSN. Client-side sorting can change.
+3. Reopen Capture, select the converted DBC in **Options → CIS Configuration**
+   and check both the list and a derived part on a test database.
+
+On alpha.375 this preserved 9007199254740993 in the list, form and
+stored integer. The list also showed 9223372036854775807 exactly.
+The DBC mapping alone was sufficient to create a part with 2147483648,
+but the list rounded larger integers and the derivation failed with
+ORCIS-6245. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
+and [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
 
 Alpha.355 adds a **Choose Components** page. The x64 driver is required,
 the SQLite console defaults to selected, and the independent WinAPI GUI
@@ -340,7 +344,7 @@ The installer script needs no Python or extra installation switch.
 1. Close Capture and other ODBC clients. The script checks the package,
    the x64 driver and its Windows uninstall registration. A matching build
    only gets its DLL checked. An absent driver goes straight to setup.
-2. For an older alpha in the same release series, complete the registered
+2. For an older alpha or RC in the same release series, complete the registered
    CIS uninstall wizard. The script waits for the DLL, uninstaller and
    registrations to disappear before starting setup. Leave DSNs and data
    in place for the upgrade. Windows may request elevation for each wizard.
@@ -353,7 +357,15 @@ The installer script needs no Python or extra installation switch.
    If setup is cancelled after removal, rerun the command and select
    components again to restore access. There is no automatic rollback.
 
-An ambiguous registration, downgrade or failed removal stops the upgrade.
+The script orders alpha builds before release candidates within one
+major.minor.patch series. Sequence and patch numbers compare numerically.
+A different test label at the same rank does not qualify as an upgrade.
+An ambiguous registration, downgrade, unrecognized version or failed
+removal stops automatic replacement. Keep the previous verified installer,
+its manifest hash and the component selection available. If setup fails
+after a complete removal, restore the previous package as a fresh install
+and reselect those components. Check the installed DLL and reconnect the
+test DSN. A partial registration requires inspection before retrying.
 The standalone NSIS installer still refuses an existing registration.
 `Install-CIS.ps1 -VerifyOnly` skips both wizards. For DBC acceptance,
 `Test-DBC.ps1 -Install` uses the same upgrade checks after the portable
@@ -364,7 +376,11 @@ selection from the last setup and `-DocumentsHash` with the matching
 Without reference hashes the four required documents are checked for
 presence only.
 `Test-CisUpgrade.ps1` exercises the upgrade decisions with simulated
-registrations and process results. Each script writes a new log under
+registrations and process results. With `-Candidate`, `-ManifestHash`,
+`-DocumentsHash`, `-ExpectedComponents` and `-TargetVersion` it first
+checks the actual installed package and previews the initial component
+selection. The target is a version string only. This check starts no wizard
+and needs no target binary. Each script writes a new log under
 `tests/<candidate>/logs/`.
 
 For a full station test, run [install_cis_acceptance.py](tests/install_cis_acceptance.py)
