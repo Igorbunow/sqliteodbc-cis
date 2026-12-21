@@ -154,6 +154,8 @@ def capture(reg, name, path, dbc, tag, note, *, settings=None):
     note('Выберите существующий файл', dbc)
     if tag in ('MAIN', 'TEXT'):
         note('При ошибке сделайте скриншот и введите ! вместо ответа. Не вводите код ошибки как значение.')
+    elif tag == 'DERIVE':
+        note('Код ORCIS вводите только по запросу после Place Part. До этого при ошибке введите !.')
     else:
         note('При ошибке введите номер ORCIS без букв или ! вместо ответа.')
     try:

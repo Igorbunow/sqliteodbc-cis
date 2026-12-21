@@ -1,4 +1,4 @@
-"""Check a real ODBC UPDATE and distinguish a Capture edit from a derived part."""
+"""Check Capture edits, derived parts and the optional text metadata comparison."""
 from contextlib import closing
 import ctypes as C
 from pathlib import Path
@@ -171,7 +171,30 @@ def choose(note):
     return action, precise
 
 
-def verify_action(path, before, key, action, trace, note):
+def derive_text(note):
+    note('Выделите 47k → Edit → Derive New Database Part. Проверьте EdgeTypes и новый номер TMP-…')
+    note('Сохраните снимок формы. Не исправляйте Integer64 и не меняйте номер детали.')
+    precise = observe('В окне New Database Part прочитайте Integer64 до изменения полей.', NUMBER, note)
+    note('Измените только Description в Contents на', DESCRIPTION)
+    note('Нажмите Place Part один раз. Если появился символ, поставьте его на тестовый лист и нажмите Esc.')
+    note('Успех — Enter. При ошибке запишите код ORCIS цифрами, например 6245. Для остановки введите !.')
+    while True:
+        reply = input('Enter / ORCIS / ! > ').strip().upper()
+        if reply == '!':
+            raise RuntimeError('Operator stopped the Capture check')
+        if not reply:
+            return precise, ''
+        match = re.fullmatch(r'(?:ORCIS-)?([0-9]{4,6})', reply)
+        if match:
+            code = match.group(1)
+            note('Capture reported ORCIS-' + code)
+            note('Сохраните снимок ошибки. Нажмите OK и Cancel. Не повторяйте запись.')
+            note('Сохраните в screenshots фрагмент вкладки Session Log с этой ошибкой и строками ODBC.')
+            return precise, code
+        note('Введите только цифры кода, Enter без текста при успехе или ! для остановки.')
+
+
+def verify_action(path, before, key, action, trace, note, *, error=''):
     after = snapshot(path)
     data = trace.read_bytes().decode('utf-8', errors='replace')
     writes = re.findall(r'(?im)^\s*(UPDATE|INSERT\s+INTO|DELETE\s+FROM)\s+"?EdgeTypes\b', data)
@@ -183,7 +206,13 @@ def verify_action(path, before, key, action, trace, note):
         require(after == changed(before, key, DESCRIPTION), 'Unexpected changes outside Description')
         note('PASS Capture UPDATE one existing row, Integer64 and all other data exact')
     elif action == 'D':
-        require(any(w.upper().startswith('INSERT') for w in writes), 'No Capture INSERT in trace')
+        events = re.findall(r'(?m)^(BEGIN|INSERT INTO "(?:TMPPRTS|EDGETYPES)"|COMMIT|ROLLBACK)(?=[\s;])',
+                            data.upper())
+        note('Derive transaction', events, 'parts', len(after['EdgeTypes']), 'links', len(after['TMPPRTS']))
+        if error:
+            require(after == before, 'Data changed despite ORCIS-' + error)
+            note('PASS unchanged tables after ORCIS-' + error)
+            raise AssertionError('Capture failed to derive a part, ORCIS-' + error)
         rows = after['EdgeTypes']
         require(len(rows) == len(before['EdgeTypes']) + 1, 'Expected one derived part')
         derived = rows.pop()
@@ -195,6 +224,8 @@ def verify_action(path, before, key, action, trace, note):
         note('Derived part', derived)
         exact(path, derived[0], DESCRIPTION)
         require(derived[1:5] == original[1:5] and derived[6:] == original[6:], 'Derived fields changed')
+        require(events == ['BEGIN', 'INSERT INTO "TMPPRTS"', 'INSERT INTO "EDGETYPES"', 'COMMIT']
+                and len(writes) == 1, 'Expected one committed Capture derivation')
         note('PASS Capture INSERT derived copy exact. Existing-row UI UPDATE untested.')
     else:
         require(action == 'N' and not writes and after == before, 'Unexpected writes while browsing')
@@ -204,24 +235,40 @@ def verify_action(path, before, key, action, trace, note):
 def run(folder, note):
     import winreg
 
-    require(len(sys.argv) == 2, 'Usage: test_capture_precision.py cis-<driver revision>')
+    text_write = sys.argv[2:] == ['--derive-text']
+    require(len(sys.argv) == 2 or text_write,
+            'Usage: test_capture_precision.py cis-<driver revision> [--derive-text]')
+    settings = dict(WRITE, BigIntAsText=1) if text_write else WRITE
+    tag = 'DERIVE' if text_write else 'MAIN'
+    error = ''
     dll, cli = station_tools(sys.argv[1], note)
     note('Папка для снимков экрана', folder / 'screenshots')
     token = uuid.uuid4().hex[:6].upper()
     key = 'P-' + token
-    path, dbc = folder / 'Edit.db', folder / 'Edit.DBC'
+    base = 'Derive' if text_write else 'Edit'
+    path, dbc = folder / (base + '.db'), folder / (base + '.DBC')
     try:
         template = mapped_dbc(folder, FIXTURES, cli, note)
         initial = make_database(FIXTURES, path, key)
-        with temporary(winreg, path, dll, WRITE, note) as name:
+        with temporary(winreg, path, dll, settings, note) as name:
             copy_dbc(template, name, dbc)
             original = dbc.read_bytes()
             before = controls(Probe(C.WinDLL('odbc32.dll'), note), f'DSN={name};', path, key, initial, note)
-            check_profile(name, key, WRITE, note)
-            with capture(winreg, name, path, dbc, 'MAIN', note):
+            check_profile(name, key, settings, note)
+            with capture(winreg, name, path, dbc, tag, note, settings=settings):
                 shown = browse(key, note)
-                action, dialog = choose(note)
-            require(dbc.read_bytes() == original, 'Edit.DBC changed')
+                if text_write:
+                    action = 'D'
+                    dialog, error = derive_text(note)
+                else:
+                    action, dialog = choose(note)
+            require(dbc.read_bytes() == original, f'{dbc.name} changed')
+        if text_write:
+            note('DERIVE exact digits in list', shown, 'dialog', dialog)
+            verify_action(path, before, key, action, folder / 'capture-DERIVE.log', note, error=error)
+            require(shown and dialog, 'Derived integer stored exactly, display precision unconfirmed')
+            note('PASS Derive with BigIntAsText=1, both list values and prefilled digits exact')
+            return
         if not (shown and dialog):
             note('Нужна сверка с BIGINT as text. Дождитесь READY TEXT. Откройте Text.DBC только для просмотра.')
             other, other_dbc = folder / 'Text.db', folder / 'Text.DBC'

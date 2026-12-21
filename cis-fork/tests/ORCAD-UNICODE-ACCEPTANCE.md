@@ -569,4 +569,58 @@ These controls finish before enabling the Capture trace.
 The session log, Capture-only driver traces, DBC files and databases stay
 under the timestamped logs directory. COLLECTED requires review of the
 observed values and action. FAIL indicates an error or a data mismatch.
-Windows verification is pending.
+
+#### Observed derivation failure on alpha.375
+
+Windows run `20261221T142532.914073Z` with tests from `cc41c7f` failed.
+The independent parameterized UPDATE controls passed, including rollback
+and commit. Capture 25.1 offered Edit → Derive New Database Part. The
+displayed integers in the list differed from the stored values.
+
+| Row | Stored SQLite integer | Capture list | New Database Part |
+| --- | ---: | ---: | ---: |
+| 47k | 9007199254740993 | 9007199254740992 | 9007199254740992 |
+| Maximum | 9223372036854775807 | 9223372036854775808 | Unobserved |
+
+The grouped digits agree with the previous binary64 replay. Place Part
+reported ORCIS-6245. The operator stopped the script before the read-only
+comparison. All 14 traced opens used the expected file with actual_ro=0.
+The driver traced BEGIN, one TMPPRTS insert and ROLLBACK. There was no
+SQLite prepare or execution of the EdgeTypes insert. Integrity, all five
+parts and every other table matched the committed ODBC control. No
+temporary link remained. An in-place edit in Capture is still untested.
+
+A local replay used the previous working INSERT binding for parameter 8
+with SQL_C_CHAR input. As SQL_BIGINT, plain digits stored the exact
+supplied integer. Both space and nonbreaking-space grouping produced
+22018 before SQLite preparation. As SQL_VARCHAR, grouped digits reached
+SQLite as text. Neither target restored the lost unit from plain rounded
+digits. This is a possible explanation for the failure. The driver trace
+alone does not establish the failed binding, input bytes or SQLSTATE.
+Do not silently remove separators or guess missing digits in the driver.
+
+#### Derive with matching text metadata
+
+Use the same verified package, fixtures and scripts as above with a new
+temporary writable User DSN. The only changed DSN option is BigIntAsText.
+The mapped DBC and the driver now both report VARCHAR(20) for Integer64.
+This comparison affects all declared BIGINT columns in the temporary DSN.
+
+~~~powershell
+py -3-64 -X utf8 .\test_capture_precision.py cis-88c22a8 --derive-text
+~~~
+
+1. Wait for READY DERIVE and open the printed Derive.DBC. Check the
+   temporary DSN, enter the 47k PartNumber and report the two list values.
+2. Select 47k, use Edit → Derive New Database Part and report the
+   prefilled integer. Keep the automatic TMP number. Change Description
+   alone to CIS-EDIT-375 and click Place Part once on a disposable sheet.
+3. Press Enter on success. On error enter the ORCIS number, save the
+   message and the relevant Session Log excerpt under screenshots and
+   cancel the form. Restore the original DBC and close Capture before
+   confirming cleanup. No second Capture launch is required.
+4. Verify the displayed digits, one committed pair of inserts, one new
+   part with the original integer and storage class, its matching link
+   and unchanged original rows. A reported error still fails the run,
+   even if all tables were restored. Review session.log, capture-DERIVE.log
+   and Derive.db in the timestamped directory. Live verification is pending.
