@@ -9270,73 +9270,152 @@ hex_parameter(STMT *s, BINDPARM *p)
     return SQL_SUCCESS;
 }
 
-/* Character DATE input has an explicit extent. A permissive result parser
- * could accept a prefix and silently discard a time or an embedded NUL. */
-static SQLRETURN
-date_text_parameter(STMT *s, BINDPARM *p, const char *v, const char *end)
+/* Use the complete byte extent, including any embedded NUL. The permissive
+ * result parser also accepts prefixes and cannot diagnose lost precision. */
+static int
+take_pair(const char **text, const char *end, int *value)
 {
-    const char *q;
-    int literal = 0, i;
+    const char *p = *text;
+    if (end - p < 2 || !ISDIGIT(p[0]) || !ISDIGIT(p[1])) return 0;
+    *value = digit_pair(p);
+    *text += 2;
+    return 1;
+}
 
-    while (v < end && ISSPACE(*v)) ++v;
-    while (v < end && ISSPACE(end[-1])) --end;
-    if (v < end && *v == '{') {
-        ++v;
-        while (v < end && ISSPACE(*v)) ++v;
-        if (end - v < 5 || *--end != '}') goto invalid;
-        if (*v == 'd' || *v == 'D') {
+static int
+checked_time_text(const DBC *d, int target)
+{
+    return !d->legacy_time_text &&
+           (target == SQL_CODE_TIME || target == SQL_CODE_TIMESTAMP);
+}
+
+/* Character bindings stay text, even under JDConv. Keep the DATE grammar
+ * and accept minute precision and ISO offsets for TIME and TIMESTAMP. */
+static SQLRETURN
+temporal_text(STMT *s, int target, int scale, SQLULEN width, const char *p,
+              const char *end, char *out)
+{
+    TIMESTAMP_STRUCT v = {0};
+    int literal = 0, has_date, has_clock, hour, minute, second = 0;
+    int offset = 0, digits = 0, lost = 0, minute_only;
+    const DBC *d = s->dbc;
+
+    while (p < end && ISSPACE(*p)) ++p;
+    while (p < end && ISSPACE(end[-1])) --end;
+    if (p < end && *p == '{') {
+        ++p;
+        while (p < end && ISSPACE(*p)) ++p;
+        if (end - p < 5 || *--end != '}') goto invalid;
+        if (*p == 'd' || *p == 'D') {
             literal = SQL_CODE_DATE;
-            ++v;
-        } else if (!strncasecmp(v, "ts", 2)) {
-            literal = SQL_CODE_TIMESTAMP;
-            v += 2;
-        } else goto invalid;
-        while (v < end && ISSPACE(*v)) ++v;
-        while (v < end && ISSPACE(end[-1])) --end;
-        if (end - v < 2 || *v++ != '\'' || *--end != '\'') goto invalid;
-    }
-    if (end - v < 10) goto invalid;
-    for (i = 0; i < 10; ++i) {
-        if (i == 4 || i == 7) {
-            if (v[i] != '-') goto invalid;
-        } else if (!ISDIGIT(v[i])) goto invalid;
-    }
-    if (!valid_calendar_day(100 * digit_pair(v) + digit_pair(v + 2),
-                            digit_pair(v + 5), digit_pair(v + 8))) goto invalid;
-    if (end - v == 10) {
-        if (literal == SQL_CODE_TIMESTAMP) goto invalid;
-    } else {
-        int nonzero = 0;
-        if (literal == SQL_CODE_DATE || end - v < 19 ||
-            (v[10] != ' ' && v[10] != 'T')) goto invalid;
-        for (i = 11; i < 19; ++i) {
-            if (i == 13 || i == 16) {
-                if (v[i] != ':') goto invalid;
-            } else if (!ISDIGIT(v[i])) goto invalid;
-            else if (v[i] != '0') nonzero = 1;
-        }
-        if (digit_pair(v + 11) >= 24 || digit_pair(v + 14) >= 60 ||
-            digit_pair(v + 17) >= 60) goto invalid;
-        q = v + 19;
-        if (q < end) {
-            if (*q++ != '.' || q == end) goto invalid;
-            for (; q < end; ++q) {
-                if (!ISDIGIT(*q)) goto invalid;
-                if (*q != '0') nonzero = 1;
+            ++p;
+        } else if (*p == 't' || *p == 'T') {
+            ++p;
+            literal = SQL_CODE_TIME;
+            if (*p == 's' || *p == 'S') {
+                literal = SQL_CODE_TIMESTAMP;
+                ++p;
             }
+        } else goto invalid;
+        while (p < end && ISSPACE(*p)) ++p;
+        while (p < end && ISSPACE(end[-1])) --end;
+        if (end - p < 2 || *p++ != '\'' || *--end != '\'') goto invalid;
+    }
+    has_date = end - p >= 10 && p[4] == '-';
+    if (has_date) {
+        int century, year, month, day;
+        if (!take_pair(&p, end, &century) || !take_pair(&p, end, &year) ||
+            *p++ != '-' || !take_pair(&p, end, &month) || *p++ != '-' ||
+            !take_pair(&p, end, &day)) goto invalid;
+        v.year = century * 100 + year;
+        v.month = month;
+        v.day = day;
+        if (!valid_calendar_day(v.year, month, day)) goto invalid;
+    }
+    has_clock = p < end;
+    if ((!has_date && (!has_clock || target == SQL_CODE_DATE)) ||
+        (!has_clock && target == SQL_CODE_TIME) ||
+        (literal == SQL_CODE_DATE && (!has_date || has_clock)) ||
+        (literal == SQL_CODE_TIME && (has_date || !has_clock)) ||
+        (literal == SQL_CODE_TIMESTAMP && (!has_date || !has_clock))) goto invalid;
+
+    if (scale < 0 || scale > 9) scale = target == SQL_CODE_TIMESTAMP ? 3 : 0;
+    minute_only = target == SQL_CODE_TIMESTAMP && scale == 0 && width == 16;
+    if (has_clock) {
+        if (has_date) {
+            if (*p != ' ' && *p != 'T') goto invalid;
+            ++p;
+        } else if (target == SQL_CODE_TIMESTAMP) {
+            if (!local_timestamp(&v)) {
+                setstat(s, -1, "local clock unavailable", "HY000");
+                return SQL_ERROR;
+            }
+            v.fraction = 0;
+        } else {
+            v.year = 2000;
+            v.month = v.day = 1;
         }
-        if (nonzero) {
-            setstat(s, -1, "time would be lost converting to DATE", "22008");
-            return SQL_ERROR;
+        if (!take_pair(&p, end, &hour) || hour > 23 || p == end || *p++ != ':' ||
+            !take_pair(&p, end, &minute) || minute > 59) goto invalid;
+        if (p < end && *p == ':') {
+            ++p;
+            if (!take_pair(&p, end, &second) || second > 59) goto invalid;
+            if (p < end && *p == '.') {
+                const char *start = ++p;
+                while (p < end && ISDIGIT(*p)) {
+                    if (digits < scale) {
+                        v.fraction = 10 * v.fraction + (*p - '0');
+                        ++digits;
+                    } else if (*p != '0') lost = 1;
+                    ++p;
+                }
+                if (start == p) goto invalid;
+            }
+        } else if (target == SQL_CODE_DATE) goto invalid;
+        v.hour = hour;
+        v.minute = minute;
+        v.second = second;
+        if (p < end && target != SQL_CODE_DATE) {
+            while (p < end && ISSPACE(*p)) ++p;
+            if (p < end && (*p == 'Z' || *p == 'z')) {
+                ++p;
+            } else if (p < end && (*p == '+' || *p == '-')) {
+                int sign = *p++ == '+' ? 1 : -1;
+                if (!take_pair(&p, end, &hour) || hour > 23 ||
+                    p == end || *p++ != ':' || !take_pair(&p, end, &minute) ||
+                    minute > 59) goto invalid;
+                offset = sign * (hour * 60 + minute);
+            } else goto invalid;
+        }
+        if (p != end) goto invalid;
+        if (offset && timestamp_utc(&v, offset)) goto loss;
+    }
+    /* A timestamp projected to TIME discards the date and requires a
+     * zero fractional part. Standalone TIME(p) can carry its own fraction. */
+    if ((target == SQL_CODE_DATE && (v.hour || v.minute || v.second || v.fraction)) ||
+        (target == SQL_CODE_TIME && has_date && v.fraction) ||
+        (minute_only && v.second) ||
+        (lost && (target != SQL_CODE_TIMESTAMP || !d->truncate_timestamp))) goto loss;
+    if (target == SQL_CODE_DATE) {
+        sprintf(out, "%04d-%02d-%02d", v.year, v.month, v.day);
+    } else {
+        if (target == SQL_CODE_TIMESTAMP) {
+            sprintf(out, "%04d-%02d-%02d ", v.year, v.month, v.day);
+            out += 11;
+        }
+        sprintf(out, "%02d:%02d:%02d", v.hour, v.minute, v.second);
+        if (minute_only) out[5] = '\0';
+        if (scale) {
+            while (digits++ < scale) v.fraction *= 10;
+            sprintf(out + 8, ".%0*u", scale, (unsigned)v.fraction);
         }
     }
-    memcpy(p->strbuf, v, 10);
-    p->strbuf[10] = '\0';
-    p->s3val = p->strbuf;
-    p->s3size = 10;
     return SQL_SUCCESS;
 invalid:
-    setstat(s, -1, "invalid date text", "22018");
+    setstat(s, -1, "invalid date or time text", *s->ov3 ? "22018" : "22005");
+    return SQL_ERROR;
+loss:
+    setstat(s, -1, "date or time text loses significant fields", "22008");
     return SQL_ERROR;
 }
 
@@ -9348,9 +9427,16 @@ check_text_parameter(STMT *s, BINDPARM *p)
     const char *text = p->s3val;
     size_t bytes = p->s3size < 0 ? strlen(text) : (size_t)p->s3size;
     SQLULEN left = p->coldef;
+    int target = catalog_datetime(p->stype);
 
-    if (catalog_datetime(p->stype) == SQL_CODE_DATE)
-        return date_text_parameter(s, p, text, text + bytes);
+    if (target) {
+        if (target != SQL_CODE_DATE && !checked_time_text(s->dbc, target)) return SQL_SUCCESS;
+        if (temporal_text(s, target, p->scale, p->coldef, text, text + bytes,
+                          p->strbuf) != SQL_SUCCESS) return SQL_ERROR;
+        p->s3val = p->strbuf;
+        p->s3size = (int)strlen(p->strbuf);
+        return SQL_SUCCESS;
+    }
     if (!left) return SQL_SUCCESS;
     while (bytes > left) {
         int n;
@@ -9755,7 +9841,7 @@ setupparam(STMT *s, char *sql, int pnum)
 	return SQL_ERROR;
     }
     if ((type == SQL_C_CHAR || type == SQL_C_WCHAR) &&
-        (desc_character(p->stype) || catalog_datetime(p->stype) == SQL_CODE_DATE))
+        (desc_character(p->stype) || catalog_datetime(p->stype)))
         return check_text_parameter(s, p);
     if ((p->stype == SQL_NUMERIC || p->stype == SQL_DECIMAL) &&
         (type == SQL_C_FLOAT || type == SQL_C_DOUBLE || type == SQL_C_CHAR
@@ -18971,11 +19057,8 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     SQLLEN width = cis_bound_width(b, type);
     int fixed = cis_ctype_size(type);
     FIXED_INPUT aligned;
-    char strbuf[CIS_SCALAR_BYTES], *cp;
+    char strbuf[CIS_SCALAR_BYTES];
     int rc;
-#if defined(WCHARSUPPORT) || defined(_WIN32) || defined(_WIN64)
-    int bytes;
-#endif
 
     if (b->valp) {
 	if (s->bind_type != SQL_BIND_BY_COLUMN) {
@@ -19181,50 +19264,46 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 	break;
 #ifdef WCHARSUPPORT
     case SQL_C_WCHAR:
-        if (wide_input(s, dp, *lp, &cp, &bytes) != SQL_SUCCESS) return SQL_ERROR;
-	rc = sqlite3_bind_text(stmt, si, cp, bytes, SQLITE_TRANSIENT);
-	if (d->trace) {
-	    fprintf(d->trace, "-- parameter %d: '%s'\n", si, cp);
-	    fflush(d->trace);
-	}
-	uc_free(cp);
-	break;
 #endif
-    case SQL_C_CHAR:
+    case SQL_C_CHAR: {
+        const char *text = dp;
+        int target = catalog_datetime(c->type);
+        int bytes = *lp == SQL_NTS ? -1 : (int)*lp;
+        char *converted = NULL;
+        SQLRETURN status = SQL_SUCCESS;
+
+#ifdef WCHARSUPPORT
+        if (type == SQL_C_WCHAR) {
+            if (wide_input(s, dp, *lp, &converted, &bytes) != SQL_SUCCESS) return SQL_ERROR;
+            text = converted;
+        }
+#endif
 #if defined(_WIN32) || defined(_WIN64)
-	if (*s->oemcp) {
-	    cp = wmb_to_utf_sized((char *) dp, *lp == SQL_NTS ? (int) strlen(dp) : (int) *lp, &bytes);
-	    if (!cp) {
-		return nomem(s);
-	    }
-	    rc = sqlite3_bind_text(stmt, si, cp, bytes, SQLITE_TRANSIENT);
-	    if (d->trace) {
-		fprintf(d->trace, "-- parameter %d: '%s'\n", si, cp);
-		fflush(d->trace);
-	    }
-	    uc_free(cp);
-	} else
+        if (type == SQL_C_CHAR && *s->oemcp) {
+            converted = wmb_to_utf_sized(dp, bytes < 0 ? (int)strlen(dp) : bytes, &bytes);
+            if (!converted) return nomem(s);
+            text = converted;
+        }
 #endif
-	{
-	    if (*lp == SQL_NTS) {
-		rc = sqlite3_bind_text(stmt, si, (char *) dp, -1,
-				  SQLITE_STATIC);
-		if (d->trace) {
-		    fprintf(d->trace, "-- parameter %d: '%s'\n", si,
-			    (char *) dp);
-		    fflush(d->trace);
-		}
-	    } else {
-		rc = sqlite3_bind_text(stmt, si, (char *) dp, *lp,
-				  SQLITE_STATIC);
-		if (d->trace) {
-		    fprintf(d->trace, "-- parameter %d: '%.*s'\n", si,
-			    (int) *lp, (char *) dp);
-		    fflush(d->trace);
-		}
-	    }
-	}
-	break;
+        if (checked_time_text(d, target)) {
+            size_t length = bytes < 0 ? strlen(text) : (size_t)bytes;
+            status = temporal_text(s, target, c->prec, c->size > 0 ? (SQLULEN)c->size : 0,
+                                   text, text + length, strbuf);
+            text = strbuf;
+            bytes = -1;
+        }
+        if (status == SQL_SUCCESS) {
+            rc = sqlite3_bind_text(stmt, si, text, bytes,
+                                   text == dp ? SQLITE_STATIC : SQLITE_TRANSIENT);
+            if (d->trace) {
+                fprintf(d->trace, "-- parameter %d: '%.*s'\n", si, bytes, text);
+                fflush(d->trace);
+            }
+        }
+        if (converted) xfree(converted);
+        if (status != SQL_SUCCESS) return status;
+        break;
+    }
 #ifdef SQL_C_TYPE_DATE
     case SQL_C_TYPE_DATE:
 #endif
@@ -22655,6 +22734,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char checkvalues[32] = "";
     char trunc_ts[32] = "";
     char strict_len[32] = "";
+    char legacy_time[32] = "";
     char metadata_mode[32] = "";
     char multi[32] = "";
     char busy[SQL_MAX_MESSAGE_LENGTH / 4], tracef[SQL_MAX_MESSAGE_LENGTH];
@@ -22727,6 +22807,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
+    getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
     spflag[0] = '\0';
@@ -22786,6 +22867,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     SQLGetPrivateProfileString(buf, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     SQLGetPrivateProfileString(buf, "MultiStatements", "0", multi, sizeof(multi), ODBC_INI);
     SQLGetPrivateProfileString(buf, "stepapi", "",
@@ -22867,6 +22949,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->check_cursor_values = multi_enabled(checkvalues);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
+    d->legacy_time_text = multi_enabled(legacy_time);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
     d->nowchar = getbool(nwflag);
@@ -23104,6 +23187,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int trunc_ts_supplied;
     char strict_len[32] = "";
     int strict_len_supplied;
+    char legacy_time[32] = "";
+    int legacy_time_supplied;
     char metadata_mode[32] = "";
     char multi[32] = "";
     char dsn[SQL_MAX_MESSAGE_LENGTH], busy[SQL_MAX_MESSAGE_LENGTH / 4];
@@ -23198,6 +23283,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     strict_len_supplied = getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
+    legacy_time_supplied = getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
     getdsnattr(buf, "ParameterMetadata", metadata_mode, sizeof(metadata_mode));
     getdsnattr(buf, "MultiStatements", multi, sizeof(multi));
 #ifndef WITHOUT_DRIVERMGR
@@ -23213,6 +23299,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     if (dsn[0] && !strict_len_supplied)
         SQLGetPrivateProfileString(dsn, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
+    if (dsn[0] && !legacy_time_supplied)
+        SQLGetPrivateProfileString(dsn, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
     if (dsn[0] && !metadata_mode[0])
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", metadata_mode, sizeof(metadata_mode), ODBC_INI);
     if (dsn[0] && !multi[0])
@@ -23224,6 +23312,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->check_cursor_values = multi_enabled(checkvalues);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
+    d->legacy_time_text = multi_enabled(legacy_time);
     d->legacy_params = legacy_metadata(metadata_mode);
     d->multi_sql = multi_enabled(multi);
 #ifndef WITHOUT_DRIVERMGR
@@ -23389,6 +23478,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
             {"StrictDataLength", strict_len_supplied ? (d->strict_data_length ? "1" : "0") : NULL},
+            {"LegacyTimeText", legacy_time_supplied ? (d->legacy_time_text ? "1" : "0") : NULL},
             {"ParameterMetadata", d->legacy_params ? "Legacy" : "Auto"},
             {"Timeout", busy},
             {"QueryTimeout", timeout},
@@ -30594,7 +30684,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_CURSOR_VALUES      34
 #define KEY_TRUNCATE_TS        35
 #define KEY_STRICT_LENGTH      36
-#define NUMOFKEYS              37
+#define KEY_LEGACY_TIME_TEXT   37
+#define NUMOFKEYS              38
 
 typedef struct {
     BOOL supplied;
@@ -30632,6 +30723,7 @@ static struct {
     { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "TruncateTimestamp", KEY_TRUNCATE_TS },
     { "StrictDataLength", KEY_STRICT_LENGTH },
+    { "LegacyTimeText", KEY_LEGACY_TIME_TEXT },
     { "ParameterMetadata", KEY_PARAM_METADATA },
     { "MultiStatements", KEY_MULTI_SQL },
     { "SyncPragma", KEY_SYNCP },
@@ -30913,6 +31005,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_STRICT_LENGTH].supplied) &&
         !WriteVerifiedOption(parent, dsn, "StrictDataLength",
                              multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "LegacyTimeText",
+                             multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_PARAM_METADATA].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ParameterMetadata",
                              legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto")) return FALSE;
@@ -31088,6 +31183,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_STRICT_LENGTH].supplied)
         SQLGetPrivateProfileString(dsn, "StrictDataLength", "0", setupdlg->attr[KEY_STRICT_LENGTH].attr,
                                    sizeof(setupdlg->attr[KEY_STRICT_LENGTH].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied)
+        SQLGetPrivateProfileString(dsn, "LegacyTimeText", "0", setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr,
+                                   sizeof(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_PARAM_METADATA].supplied)
         SQLGetPrivateProfileString(dsn, "ParameterMetadata", "Auto", setupdlg->attr[KEY_PARAM_METADATA].attr,
                                    sizeof(setupdlg->attr[KEY_PARAM_METADATA].attr), ODBC_INI);
@@ -31647,8 +31745,9 @@ static const struct {
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_CURSOR_VALUES, PAGE_ADVANCED, "Default to SQL_CONCUR_VALUES. Cursor updates and deletes compare all selected columns. On conflict (01001), refresh before retrying. Explicit application settings take priority." },
-    { IDC_TRUNCATE_TS, PAGE_COMPAT, "Allow timestamp structures to lose excess fractional seconds on TIMESTAMP writes. Off returns 22008. DATE, TIME and text conversions are unchanged." },
+    { IDC_TRUNCATE_TS, PAGE_COMPAT, "Allow excess fractional seconds to be truncated on TIMESTAMP writes from text or a timestamp structure. Off returns 22008 on precision loss." },
     { IDC_STRICT_LENGTH, PAGE_COMPAT, "Check declared byte counts for text and binary SQLPutData transfers. Off accepts the actual size. On reports Y for SQL_NEED_LONG_DATA_LEN and rejects excess or missing bytes." },
+    { IDC_LEGACY_TIME_TEXT, PAGE_COMPAT, "Pass text to TIME and TIMESTAMP unchanged, including invalid dates, offsets and excess digits. Off checks these inputs and converts offsets to UTC." },
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
     { IDC_PARAM_METADATA, PAGE_COMPAT, "Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
@@ -31831,6 +31930,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
+        CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -32000,6 +32100,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -32163,6 +32264,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
+        CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
         CheckDlgButton(hdlg, IDC_PARAM_METADATA, legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr));
         CheckDlgButton(hdlg, IDC_MULTI_SQL, multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr));
 	CheckDlgButton(hdlg, IDC_STEPAPI,
@@ -32261,6 +32363,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_PARAM_METADATA].attr, IsDlgButtonChecked(hdlg, IDC_PARAM_METADATA) == BST_CHECKED ? "Legacy" : "Auto");
             strcpy(setupdlg->attr[KEY_MULTI_SQL].attr, IsDlgButtonChecked(hdlg, IDC_MULTI_SQL) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_STEPAPI].attr,
@@ -32474,6 +32577,8 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0") : NULL},
             {"StrictDataLength", prompt || setupdlg->attr[KEY_STRICT_LENGTH].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr) ? "1" : "0") : NULL},
+            {"LegacyTimeText", prompt || setupdlg->attr[KEY_LEGACY_TIME_TEXT].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr) ? "1" : "0") : NULL},
             {"ParameterMetadata", legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr) ? "Legacy" : "Auto"},
             {"Timeout", setupdlg->attr[KEY_BUSY].attr},
             {"QueryTimeout", timeout},
@@ -32532,6 +32637,7 @@ retry:
     d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
     d->truncate_timestamp = multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr);
     d->strict_data_length = multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr);
+    d->legacy_time_text = multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr);
     d->legacy_params = legacy_metadata(setupdlg->attr[KEY_PARAM_METADATA].attr);
     d->multi_sql = multi_enabled(setupdlg->attr[KEY_MULTI_SQL].attr);
     d->nowchar = getbool(setupdlg->attr[KEY_NOWCHAR].attr);

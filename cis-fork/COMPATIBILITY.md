@@ -136,7 +136,8 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | ForceDSNDatabase, AdvisoryAccessMode, IgnoreConnectionReadOnly | Off unless configured. The OrCAD CIS preset enables all three. Read the [write policy](#windows-dsn-connection-policies) before use. | Registered DSN only |
 | BigIntAsText | Off. [BIGINT as text](#bigint-presentation) affects declared BIGINT columns throughout the connection. | Legacy clients |
 | DecimalTypes, ExactBinaryDecimal | Off. The former controls [declared decimal metadata](#declared-decimal-types). The latter uses the exact binary input for fractional decimal conversion. | Numeric |
-| TruncateTimestamp | Off. Allow truncation of fractional seconds when writing [timestamp structures](#structured-timestamp-conversions) to TIMESTAMP. | Compatibility |
+| TruncateTimestamp | Off. Allow truncation of fractional seconds when writing [timestamp structures](#structured-timestamp-conversions) or checked text to TIMESTAMP. | Compatibility |
+| LegacyTimeText | Off. Pass [text for TIME and TIMESTAMP](#time-and-timestamp-text-input) through without checking the calendar, precision or offsets. | Compatibility |
 | StrictDataLength | Off. Enforce declared byte counts for [deferred input](#deferred-input-length-policy). | Compatibility |
 | ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
@@ -1257,12 +1258,56 @@ and YYYY-MM-DD hh:mm:ss with optional fractional seconds. An uppercase T
 can replace the space. Outer whitespace and matching ODBC date or timestamp
 [escapes](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/date-time-and-timestamp-literals?view=sql-server-ver17)
 are accepted. Invalid calendar days, invalid clocks, incomplete input and
-trailing data return 22018. A valid nonzero time returns 22008 even with
+trailing data return 22018 (22005 for ODBC 2.x since 0.3.0-alpha.6).
+A valid nonzero time returns 22008 even with
 TruncateTimestamp enabled. Midnight yields the date alone. The SQLite
 binding stays text even with JDConv. NULL bypasses these conversions.
 The rules apply to the effective parameter type and size, including
 descriptor overrides. They do not enforce SQLite column declarations on
 SQL literals, text bound as VARCHAR into a DATE column or positioned writes.
+
+## TIME and TIMESTAMP text input
+
+Starting with 0.3.0-alpha.6, the default rules apply to SQL_C_CHAR and
+SQL_C_WCHAR parameters bound to TIME or TIMESTAMP and to text supplied
+for those result types in SQLSetPos and SQLBulkOperations. Validation runs
+after the last SQLPutData chunk. NULL bypasses the conversion. An explicit
+length includes embedded NULs, which make the literal invalid. The value
+passed to SQLite remains text even with JDConv enabled.
+
+| Input | TIME(p) | TIMESTAMP(p) |
+| --- | --- | --- |
+| 2024-02-29 | 22018 | Midnight on that day |
+| 12:34 or 12:34:00 | 12:34:00 | That time on the local date at conversion |
+| 2024-02-29 12:34:56 | 12:34:56 | Same date and time |
+| 2024-03-01T00:30:00+01:00 | 23:30:00 | 2024-02-29 23:30:00 |
+| 2024-02-29 12:34:56.1 | 22008 | 12:34:56.100 on that day at scale 3 |
+| 25:61:62 or 1900-02-29 12:00:00 | 22018 | 22018 |
+
+Leading and trailing whitespace and matching ODBC d, t and ts escapes
+are accepted. Use a space or uppercase T between date and clock. A clock
+can include a Z or signed hh:mm offset. Offsets are applied before
+projecting the fields. UTC conversion outside years 1 through 9999
+returns 22008. The driver uses the local date for a time-only TIMESTAMP
+before applying the offset. Without an offset, the supplied clock is
+unchanged. Invalid syntax or calendar fields return 22018 (22005 for
+ODBC 2.x).
+
+Standalone time and timestamp values use the target precision, 0 through
+9. Shorter fractions gain trailing zeros. Excess zero digits fit. Losing
+nonzero digits returns 22008. A timestamp projected to TIME requires a
+zero fractional part. A TIMESTAMP parameter with width 16 and scale 0
+omits seconds and rejects nonzero seconds. `TruncateTimestamp=1` permits
+dropping fractional digits on TIMESTAMP writes only.
+
+**Compatibility → Legacy time text** or `LegacyTimeText=1` restores the
+previous TIME and TIMESTAMP text path. It preserves the supplied format
+after encoding conversion and skips temporal validation, UTC conversion
+and fractional truncation. SQLite column affinity can still change the
+stored value. Existing rows, SQL literals, VARCHAR bindings, DATE
+parameters and C date/time structures are unaffected. The setting is
+off by default. Explicit 0 or 1 overrides the DSN. A completed connection
+string omits inherited settings so that replay can follow later DSN edits.
 
 ## Alpha.99 Column widths
 
@@ -1433,8 +1478,8 @@ targets report 22008 for an invalid structure. SQL NULL bypasses conversion.
 JDConv uses the same temporal checks before converting to floating-point
 Julian days, which cannot preserve nanoseconds in general. With JDConv
 enabled, floating-point targets also accept a Julian day. Character targets
-remain text. Unsupported target types return 07006. This change does not
-validate textual input as a timestamp.
+remain text. Unsupported target types return 07006. For text bindings see
+[TIME and TIMESTAMP text input](#time-and-timestamp-text-input).
 
 For 0.2.0 applications that depend on cutting fractional seconds, enable
 **Compatibility → Truncate timestamps** or use `TruncateTimestamp=1`.

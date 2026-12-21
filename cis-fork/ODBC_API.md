@@ -169,6 +169,29 @@ local dates with the same driver. Run from the tests directory.
 python3 test_timestamp_conversions.py --library /absolute/path/to/sqlite3odbc.so
 ```
 
+### Character input to TIME and TIMESTAMP
+
+On alpha.5 the driver accepted 25:61:62 as TIME and 2023-02-29 12:34:56
+as TIMESTAMP. Both passed through unchanged in all 48 combinations of
+route, ODBC version, C encoding and transfer method per value.
+
+The [alpha.6 policy](COMPATIBILITY.md#time-and-timestamp-text-input)
+uses the ODBC [character conversion table](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17)
+and [SQLSTATE mappings](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/sqlstate-mappings?view=sql-server-ver17).
+It also accepts [SQLite clock formats and offsets](https://www.sqlite.org/lang_datefunc.html#time_values).
+The previous text path is available through LegacyTimeText.
+
+Run the [focused suite](tests/test_temporal_text.py) from the tests directory.
+
+```sh
+python3 test_temporal_text.py --library /absolute/path/to/sqlite3odbc.so
+```
+
+The Linux x64 run passed 16,992 parameter checks and independent
+verification of 18 databases across direct W and manager A/W. It also
+checked legacy TIME and TIMESTAMP identifiers in ODBC 2.x, invalid
+calendar input, array retry, SQLSetPos and bulk writes by bookmark.
+
 ### Repeat the audit
 
 Run from the directory containing the script and its test dependencies.
@@ -1462,9 +1485,8 @@ detachment through the Windows manager remains necessary on this host.
 
 ### 0.3.0 conversion and client checks
 
-1. Audit character input to TIME and TIMESTAMP. Compare narrow and wide
-   parameters, split input, cursor writes, precision loss, invalid dates,
-   time zone suffixes and values accepted by existing SQLite clients.
+1. Verify [alpha.6 temporal text](tests/WINDOWS-ACCEPTANCE.md#030-alpha6-time-and-timestamp-text)
+   with the Windows manager, including persisted policy and overrides.
 2. Repeat parameter and transaction checks with pyodbc, System.Data.Odbc
    and ADO on Windows. Record the types and widths requested by each
    client and compare persisted values through an independent reader.

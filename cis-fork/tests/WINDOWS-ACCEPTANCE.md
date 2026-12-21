@@ -134,8 +134,24 @@ and DSN configuration. Do not count this as full Windows acceptance.
 
 ## 0.3.0-alpha.5 structured date and time inputs
 
-The installed Windows upgrade from alpha.4 is pending. Use the candidate's
-UPGRADE.md for the pinned command. The `--lengths` suite includes the
+The `d9c4d78` upgrade from alpha.4 passed on Windows x64 build 22622 in
+`20261221T231422.350861Z`. All 41 files matched. The installed DLL matched
+`eadebfc47f6f0435bd7b73591a666a51e51cc637a6371d15d5bc0f7009f2d988`.
+Both wizards exited with zero. Simulation, component mask 7, all 16
+temporary DSN settings, read-only connections, cleanup, CIS BIGINT and
+replay passed.
+
+Run `20261221T231503.372102Z` passed all 12 timestamp configurations,
+including Julian storage, scales 0 through 9, array and cursor retries
+and saved settings. Both calendar tables retained exactly five rows in
+each database. Independent read-only checks confirmed integrity and
+matching values against Linux for 12 timestamp, 18 length and seven
+parameter files. Other suites passed 1,728 deferred transfers, 84
+conversions, 3,216 text inputs, 48 CP1251 cases, 72 transaction controls,
+756 temporal declarations, 432 cursor transaction cases, 36 RETURNING
+cases, 24 catalog replacements, 12 retries and legacy handles.
+
+The `--lengths` suite includes the
 expanded timestamp test. To rerun just that test from the matching
 candidate directory after installation, use
 
@@ -149,6 +165,33 @@ must retain five rows in each of calendar and julian. The corrected
 array retry skips the completed row and preserves NULL. The cursor retry
 stores exactly eight characters after a rejected date. The current date
 is evaluated on the Windows computer.
+
+## 0.3.0-alpha.6 TIME and TIMESTAMP text
+
+Installed Windows acceptance is pending. Use the pinned `--time-text`
+command in the new package's UPGRADE.md. The suite runs the new checks
+before the alpha.5 tests. To repeat only the new checks after installation,
+run from the matching package's test directory.
+
+```powershell
+py -3-64 -X utf8 .\test_temporal_text.py
+```
+
+Expect `PASS TEMPORAL TEXT 16992 parameter checks, 18 databases` in
+`logs/<UTC run>/temporal-text.log`. Check the three ODBC 2.x results,
+saved option, SQLConnect, replay, override and temporary DSN cleanup.
+
+To check the GUI separately, run the following command instead.
+
+```powershell
+py -3-64 -X utf8 .\test_temporal_text.py --gui
+```
+
+1. In the disposable DSN dialog open **Compatibility**. Check that
+   **Legacy time text** is clear. Read its tooltip, enable the option
+   and click **OK**. Leave all other fields unchanged.
+2. At the second prompt confirm the check mark, clear it and click **OK**.
+   The script verifies both saved values and removes the disposable DSN.
 
 ## GitHub release v0.2.0
 

@@ -319,14 +319,14 @@ def check_error(api, st, rc, expected):
     require(rc == -1 and actual == expected, f'Expected {expected}, got {rc} {actual}')
 
 
-def text_value(api, dbc, ctype, target, width, value, expected, transfer, narrow='utf-8'):
+def text_value(api, dbc, ctype, target, width, value, expected, transfer, narrow='utf-8', *, scale=0):
     """Check the actual SQLite bytes even when the input contains U+0000."""
     raw = value.encode('utf-16le' if ctype == -8 else narrow)
     length = L({'bytes': len(raw), 'nts': -3, 'unknown': -2, 'known': -100 - len(raw)}[transfer])
     buf = C.create_string_buffer(raw, len(raw) + 2)
     with api.handle(STMT, dbc) as st:
         api.ok(api.prepare(st, api.inbuf('SELECT hex(?)'), -3), 'Prepare text')
-        api.ok(api.bindparam(st, 1, 1, ctype, target, width, 0, buf, len(buf), C.byref(length)), 'Bind text')
+        api.ok(api.bindparam(st, 1, 1, ctype, target, width, scale, buf, len(buf), C.byref(length)), 'Bind text')
         rc = api.execute(st)
         if transfer in ('known', 'unknown'):
             token = P()
@@ -337,7 +337,7 @@ def text_value(api, dbc, ctype, target, width, value, expected, transfer, narrow
             for chunk in (raw[:cut], raw[cut:]) if len(raw) > cut else (raw,):
                 api.ok(api.putdata(st, chunk, len(chunk)), 'Send text')
             rc = api.paramdata(st, C.byref(token))
-        if expected in ('22001', '22018', '22008'):
+        if expected in ('22001', '22005', '22018', '22008'):
             check_error(api, st, rc, expected)
         else:
             api.ok(rc, 'Execute text')
