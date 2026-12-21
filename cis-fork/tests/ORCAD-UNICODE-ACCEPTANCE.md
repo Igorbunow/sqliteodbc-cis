@@ -401,3 +401,48 @@ and TMP-1 at 33k in the second replay file. Integrity checks passed on
 all six closed files, including both databases used by the
 [3,500 join and catalog checks](../ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
 The replay used ODBC calls without launching Capture.
+
+### Live Capture CIS 25.1 on alpha.375
+
+The Windows x64 upgrade to 88c22a8 passed on 2026-12-21, including
+the native DBC converter, BIGINT rollback and [cursor close tests](../ODBC_API.md#cursor-close-on-alpha375).
+Live Capture acceptance is pending. Keep the installed x64 driver and
+CLI. Use [test_capture_live.py](test_capture_live.py) with test_cis_bigint.py,
+test_windows_odbc.py, test_windows_trace.py and make_orcad_unicode_fixture.py
+in a new test directory. In its matching acceptance directory supply the
+verified synthetic CIS_TYPES.DBC, orcad_cis_types.db and the alpha.18
+Component mapping as template.DBC. The script checks their hashes.
+
+From the new test directory run the following command in Windows
+PowerShell as the same user who runs Capture. Use a disposable project.
+Record the original configuration file before selecting a test DBC.
+
+```powershell
+py -3-64 -X utf8 .\test_capture_live.py cis-88c22a8
+```
+
+1. At READY A open Switch.DBC in Capture. In EdgeTypes / Resistor enter
+   the PartNumber of the Zero row in PowerShell. Expect A-N-003. Leave
+   this DBC selected, exit Capture completely and press Enter. In the
+   temporary DSN dialog use General / Browse to select B.db and save.
+2. The script checks that a connection requesting A with ReadOnly=1
+   reads B writable under the three explicit compatibility policies.
+   Native SQL_BIGINT and SQL_C_SBIGINT remain in use for the controls.
+   Only the copied DBC maps Integer64 to text. At READY B reopen the
+   same configuration. Verify B-N-003 before starting New Database Part.
+   Create one temporary resistor with symbol R, footprint RES_0603,
+   Value 33k, Description TEST-375, Integer32 123, Integer64 2147483648,
+   RealValue and DecimalValue 1, and Текст64 set to Ёж. Restore the
+   original DBC and exit Capture before pressing Enter.
+3. At READY U select Search.DBC on the second, read-only User DSN.
+   For each prompted term query Description with Contains. Enter the
+   observed part numbers separated by commas or 0 for an empty result.
+   Restore the original DBC, exit Capture and press Enter.
+
+Expect `PASS CAPTURE LIVE switch, BIGINT, Unicode and cleanup`. The
+timestamped log directory contains the session log, three driver traces
+and the disposable databases. The script checks actual file selection,
+access mode, the two INSERTs and commit, the matching TMPPRTS link, all
+original rows, integer storage, six LIKE predicates and source hashes.
+At an error enter the ORCIS number or ! and follow the cleanup prompt.
+Keep the logs and generated fixtures out of Git.

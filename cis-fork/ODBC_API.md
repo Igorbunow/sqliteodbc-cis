@@ -1221,12 +1221,21 @@ and after the first row, cancellation and prepared batch restart. Direct
 tests cover SQLExtendedFetch, arrays and polling. A separate build with
 CIS_ASYNC_RESULTS also polled SQLFetch and SQLMoreResults.
 
-Windows acceptance is pending. Run
-`install_cis_acceptance.py --cursor-close MANIFEST_SHA256` on alpha.374
-with the matching [pyodbc wheel](#managed-and-python-clients-on-alpha363)
-and synthetic types.db. This includes --catalog-state. Expect
-`PASS CURSOR CLOSE 132 readers 180 batches 18 binding checks 6 rollbacks 36 stream errors`
-and `PASS CIS upgrade checks and cursor close`.
+Windows x64 passed on 88c22a8 after upgrading from 8d65dd3. The
+`--cursor-close` run on 2026-12-21 matched all 392 close log records
+after accounting for the DLL digest. The six databases matched all 210
+ledger writes in order, including 41 per direct run and 32 per manager
+run. The suite covered 132 readers, 180 batches, 18 binding checks,
+six rollbacks and 36 streaming error cases. None of the pending writes
+after a failed fetch appeared in the ledger.
+
+All 49 databases passed integrity checks. Catalog, replacement, lifetime,
+retrieval, limit and metadata results matched the Linux reference. The
+upgrade preserved 16 DSN settings and removed the temporary DSN. The
+504 client groups retained six known ANSI length exceptions. The
+automated Capture replay preserved A and committed changes only in B.
+The [live Capture check](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+is a separate acceptance step.
 
 ## Remaining work
 
@@ -1234,12 +1243,13 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [cursor close](#cursor-close-on-alpha375) on Windows.
+1. Verify [Capture CIS 25.1](tests/ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+   with the installed alpha.375, the same DBC before and after a DSN
+   switch, a temporary part with a BIGINT and Cyrillic text, and read-only
+   Unicode search.
 2. Track the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
    and the ANSI diagnostics exceptions.
-3. Repeat the live Capture 25.1 workflow on disposable files, including
-   switching, writes, Unicode and BIGINT. Compare older Capture and Windows
-   manager versions when available.
+3. Compare older Capture and Windows manager versions when available.
 4. Recheck packaging, upgrades, supported platforms and documentation
    before a release candidate.
 
