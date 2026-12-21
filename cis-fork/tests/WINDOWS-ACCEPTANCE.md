@@ -1,5 +1,21 @@
 # Windows x64 release acceptance
 
+## Local 0.2.0 Windows x64 upgrade
+
+The upgrade from RC1 passed on 2026-12-21 (run `20261221T193010.846984Z`,
+build and scripts `20c8a31`). The registered 0.2.0 DLL matched SHA-256
+`53945d8cab5770c011a3963e62e8aca5e9018bd2509f05c7933c71b758702356`.
+Both wizards retained selection 7. All 16 settings of the temporary User
+DSN survived, both read-only connection routes worked and cleanup passed.
+
+The run covered 80 exports, 504 functional groups in 13 suites, 42 process
+recovery cases and independent MSDASQL readback of committed ODBC changes,
+native BIGINT, text and rollback. The nine expanded ANSI diagnostic
+observations matched RC1, including the six client-suite cases.
+The [manager limitations](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics) still
+apply. The automated replay is separate from the two live Capture checks
+on the final DLL. Keep the RC1 evidence below scoped to its own binaries.
+
 ## Windows x64 candidate checklist
 
 The Windows x64 station on build 22622 used Driver Manager
