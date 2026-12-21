@@ -144,6 +144,8 @@ int main(void) {
     SQL_NUMERIC_STRUCT exact;
     assert(drvbindparam(&s,65535,1,0x4000,SQL_INTEGER,10,0,v,0,n)==SQL_ERROR);
     assert(!strcmp(s.state,"HY003") && !s.bindparms && !s.nbindparms);
+    assert(drvbindparam(&s,65535,1,SQL_C_CHAR,42,10,0,v,0,n)==SQL_ERROR);
+    assert(!strcmp(s.state,"HY004") && !s.bindparms && !s.nbindparms);
     assert(drvbindcol(&s,65535,0x4000,v,0,n)==SQL_ERROR);
     assert(!strcmp(s.state,"HY003"));
     for (int t=SQL_C_INTERVAL_YEAR; t<=SQL_C_INTERVAL_MINUTE_TO_SECOND; ++t)
@@ -222,7 +224,7 @@ def main():
     src=SOURCE.read_text()
     shapes=src[src.index("/* ODBC 3 concise interval codes"):src.index("/**\n * Map SQL_C_DEFAULT")]
     routines='\n'.join(function(src,n) for n in ('freep','mapdeftype','cis_ctype_size',
-        'cis_valid_ctype','cis_invalid_ctype',
+        'cis_valid_ctype','cis_invalid_ctype','desc_parameter_name',
         'cis_result_ctype','cis_bound_width','cis_default_transfer_size','drvbindcol','drvbindparam'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'

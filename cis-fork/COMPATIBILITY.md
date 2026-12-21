@@ -1200,6 +1200,36 @@ SQLBindParameter retains SQLULEN ColumnSize and SQLLEN BufferLength through
 binding and descriptor reads. Column-wise arrays use the full binding stride.
 The SQLite value length and conversion limits still apply to actual data.
 
+## Character parameter input
+
+Since 0.3.0-alpha.3 the SQL type passed to SQLBindParameter, SQLBindParam
+or SQLSetParam must be a supported concise SQL type. An unknown type
+returns HY004 (S1004 for ODBC 2) before replacing an existing binding.
+
+For SQL_C_CHAR and SQL_C_WCHAR bound to CHAR, VARCHAR, LONGVARCHAR and
+their wide equivalents, a positive ColumnSize limits the number of Unicode
+scalars in the complete value. This follows the character units of
+[Column Size](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/column-size?view=sql-server-ver17).
+Both Ё and 😀 fit VARCHAR(1). An e followed by a combining acute accent
+requires two positions. Windows code page translation precedes the check.
+Each unrecognized byte in raw narrow input counts as one position.
+ColumnSize zero leaves the character count unrestricted. BufferLength,
+explicit indicators and SQL_LEN_DATA_AT_EXEC still count **bytes**.
+SQL_NTS stops at the first NUL. An explicit length includes embedded NULs.
+Overlong text fails with 22001 at execution or deferred completion.
+
+Character parameters targeting SQL_DATE or SQL_TYPE_DATE accept YYYY-MM-DD
+and YYYY-MM-DD hh:mm:ss with optional fractional seconds. An uppercase T
+can replace the space. Outer whitespace and matching ODBC date or timestamp
+[escapes](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/date-time-and-timestamp-literals?view=sql-server-ver17)
+are accepted. Invalid calendar days, invalid clocks, incomplete input and
+trailing data return 22018. A valid nonzero time returns 22008 even with
+TruncateTimestamp enabled. Midnight yields the date alone. The SQLite
+binding stays text even with JDConv. NULL bypasses these conversions.
+The rules apply to the effective parameter type and size, including
+descriptor overrides. They do not enforce SQLite column declarations on
+SQL literals, text bound as VARCHAR into a DATE column or positioned writes.
+
 ## Alpha.99 Column widths
 
 Variable-length SQLBindCol buffers and descriptor octet lengths retain

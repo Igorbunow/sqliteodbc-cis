@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Development version 0.3.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
+**Development version 0.3.0-alpha.3** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
@@ -31,6 +31,14 @@ timestamps** on its DSN or pass `TruncateTimestamp=1`. An explicit
 `TruncateTimestamp=0` selects strict writes on that connection. The switch
 does not relax DATE, TIME or character width checks. When a timestamp read
 drops significant fields, the driver returns the converted value with 01S07.
+
+Starting with 0.3.0-alpha.3, SQLBindParameter rejects unsupported SQL
+types with HY004. For character parameters, specify ColumnSize in Unicode
+characters and supply buffer and transfer lengths in bytes. A zero
+ColumnSize keeps the previous unlimited character width. Oversize text
+returns 22001. For DATE parameters use YYYY-MM-DD. Invalid date text
+returns 22018 and converting a timestamp with a nonzero time to DATE
+returns 22008. Correct the input before retrying the statement.
 
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)

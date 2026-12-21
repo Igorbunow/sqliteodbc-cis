@@ -1,4 +1,4 @@
-"""Collect ODBC evidence, or enforce transaction behavior with --transactions."""
+"""Collect ODBC evidence or enforce transaction and parameter contracts."""
 import argparse
 from contextlib import ExitStack, closing, nullcontext, redirect_stdout, redirect_stderr
 import ctypes as C
@@ -287,6 +287,8 @@ def parameters(api, dbc, label):
             matches = actual == expected and rc == expected_rc
             if name == 'invalid-type':
                 matches = matches and stage == 'bind'
+            elif expected_rc == -1:
+                matches = matches and stage == 'execute'
             differences += not matches
             print('MATCH' if matches else 'DIFF', label, name, stage, rc, repr(actual), 'expected', repr(expected))
             if name in ('control-text', 'control-stamp'):
@@ -310,6 +312,124 @@ def parameters(api, dbc, label):
                 require(n.value == 16 and rc == 0 and buf.raw == stamp, 'Timestamp control failed')
 
     return differences
+
+
+def check_error(api, st, rc, expected):
+    actual = api.state(STMT, st)
+    require(rc == -1 and actual == expected, f'Expected {expected}, got {rc} {actual}')
+
+
+def text_value(api, dbc, ctype, target, width, value, expected, transfer, narrow='utf-8'):
+    """Check the actual SQLite bytes even when the input contains U+0000."""
+    raw = value.encode('utf-16le' if ctype == -8 else narrow)
+    length = L({'bytes': len(raw), 'nts': -3, 'unknown': -2, 'known': -100 - len(raw)}[transfer])
+    buf = C.create_string_buffer(raw, len(raw) + 2)
+    with api.handle(STMT, dbc) as st:
+        api.ok(api.prepare(st, api.inbuf('SELECT hex(?)'), -3), 'Prepare text')
+        api.ok(api.bindparam(st, 1, 1, ctype, target, width, 0, buf, len(buf), C.byref(length)), 'Bind text')
+        rc = api.execute(st)
+        if transfer in ('known', 'unknown'):
+            token = P()
+            api.ok(rc, 'Start transfer', (99,))
+            api.ok(api.paramdata(st, C.byref(token)), 'Request data', (99,))
+            require(token.value == C.addressof(buf), 'Wrong text parameter token')
+            cut = 2 if ctype == -8 else 1
+            for chunk in (raw[:cut], raw[cut:]) if len(raw) > cut else (raw,):
+                api.ok(api.putdata(st, chunk, len(chunk)), 'Send text')
+            rc = api.paramdata(st, C.byref(token))
+        if expected in ('22001', '22018', '22008'):
+            check_error(api, st, rc, expected)
+        else:
+            api.ok(rc, 'Execute text')
+            api.ok(api.fetch(st), 'Fetch text')
+            payload = expected.encode().hex().upper().encode()
+            api.read(st, 1, 1, (payload + b'\0', len(payload)))
+
+
+def check_text(api, dbc, label):
+    cases = [(12, 1, '', ''), (91, 10, '', '22018')]
+    for target in (1, 12, -1, -8, -9, -10):
+        for width, value, expected in ((1, 'Ё', 'Ё'), (1, '😀', '😀'), (1, '😀Z', '22001'),
+                                       (2, 'e\u0301', 'e\u0301'), (1, 'e\u0301', '22001'),
+                                       (0, '😀ab', '😀ab'), (6, '😀Ё', '😀Ё')):
+            cases.append((target, width, value, expected))
+    for value, expected in (
+            (' 2000-02-29 ', '2000-02-29'), ("{d '2024-02-29'}", '2024-02-29'),
+            ('2024-12-31T00:00:00', '2024-12-31'),
+            ("{TS '2024-01-31 00:00:00.000'}", '2024-01-31'),
+            ('2024-02-29 00:00:00.0000000001', '22008'), ('2024-02-29 12:30:00', '22008')):
+        cases.append((91, 10, value, expected))
+    for value in ('1900-02-29', '2024-04-31', '2024-00-01', '2024-10-00', '2024-02-2',
+                  '2024-02-29x', '2024-02-29 24:00:00', '2024-02-29 00:00:00.',
+                  '2024-02-29 00:60:00', '2024-02-29 00:00:60', "{ts '2024-02-29'}",
+                  "{d '2024-02-29 00:00:00'}", "{d '2024-02-29}", '     '):
+        cases.append((91, 10, value, '22018'))
+    total = 0
+    for ctype in (1, -8):
+        for transfer in ('bytes', 'nts', 'unknown', 'known'):
+            extra = [(12, 2, 'a\0b', 'a' if transfer == 'nts' else '22001'),
+                     (12, 3, 'a\0b', 'a' if transfer == 'nts' else 'a\0b'),
+                     (91, 10, '2024-02-29\0x', '2024-02-29' if transfer == 'nts' else '22018')]
+            for case in cases + extra:
+                try:
+                    text_value(api, dbc, ctype, *case, transfer)
+                except Exception as exc:
+                    raise AssertionError(f'{label} C type {ctype}, {transfer}, {case!r}') from exc
+                total += 1
+    print('PASS Unicode widths, dates, NTS, embedded NUL and deferred data', label, total)
+    return total
+
+
+def windows_code_page(api, driver, version, label):
+    kernel = C.WinDLL('kernel32')
+    if (kernel.GetACP() != 1251 or kernel.GetThreadLocale() & 0xffff != 0x0419
+            or not kernel.AreFileApisANSI()):
+        print('SKIP CP1251 extension, requires Russian ANSI locale', label)
+        return
+    with api.opened(f'DRIVER={{{driver}}};Database=:memory:;OEMCP=1;', version) as dbc:
+        for transfer in ('bytes', 'nts', 'unknown', 'known'):
+            text_value(api, dbc, 1, 12, 1, 'Ё', 'Ё', transfer, 'cp1251')
+            text_value(api, dbc, 1, 12, 1, 'ЁЯ', '22001', transfer, 'cp1251')
+    print('PASS CP1251 widths', label, 8)
+
+
+def parameter_writes(api, path, driver, version, label):
+    """Observe failures and retries from a separate read-only SQLite connection."""
+    with api.opened(f'DRIVER={{{driver}}};Database={path};OEMCP=0;', version) as dbc:
+        api.statement(dbc, 'CREATE TABLE sample(v TEXT)')
+        with api.handle(STMT, dbc) as st:
+            api.ok(api.prepare(st, api.inbuf('INSERT INTO sample VALUES(?)'), -3), 'Prepare insert')
+            data, length = C.create_string_buffer(b'abc'), L(3)
+            api.ok(api.bindparam(st, 1, 1, 1, 12, 2, 0, data, 4, C.byref(length)), 'Initial binding')
+            bad = C.create_string_buffer(b'xyz')
+            rc = api.bindparam(st, 1, 1, 1, 42, 3, 0, bad, 4, C.byref(length))
+            check_error(api, st, rc, 'S1004' if version == 2 else 'HY004')
+            check_error(api, st, api.execute(st), '22001')
+            length.value = 2
+            api.ok(api.execute(st), 'Retry with original binding')
+            length.value = -1
+            api.ok(api.execute(st), 'NULL parameter')
+        if version != 2:
+            with api.handle(STMT, dbc) as st:
+                api.ok(api.prepare(st, api.inbuf('INSERT INTO sample VALUES(?)'), -3), 'Prepare date array')
+                data = C.create_string_buffer(b'2024-02-292023-02-292024-03-01')
+                sizes, states, done = (L * 3)(10, 10, 10), (U * 3)(), UL()
+                ops = (U * 3)()
+                for attr, arg in ((22, P(3)), (19, ops), (20, states), (21, C.byref(done))):
+                    api.ok(api.setattr(st, attr, arg, 0), f'Set {attr}')
+                api.ok(api.bindparam(st, 1, 1, 1, 91, 10, 0, data, 10, sizes), 'Bind date array')
+                check_error(api, st, api.execute(st), '22018')
+                require(done.value == 2 and states[:] == [0, 5, 7], f'Array error {done.value} {states[:]}')
+                ops[0] = ops[1] = 1
+                api.ok(api.execute(st), 'Skip completed and invalid rows')
+                require(done.value == 3 and states[:] == [7, 7, 0], f'Array retry {done.value} {states[:]}')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        rows = db.execute('SELECT v FROM sample ORDER BY rowid').fetchall()
+        expected = [('ab',), (None,)]
+        if version != 2:
+            expected += [('2024-02-29',), ('2024-03-01',)]
+        require(rows == expected, f'Unexpected parameter writes {rows!r}')
+    print('PASS failed rebind, retry and stored rows', label, rows)
 
 
 def deferred(api, dbc, label):
@@ -340,7 +460,9 @@ def deferred(api, dbc, label):
 
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--transactions', action='store_true', help='Strict transaction checks only')
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--transactions', action='store_true', help='Strict transaction checks only')
+    suite.add_argument('--parameters', action='store_true', help='Strict transaction and parameter checks')
     if WINDOWS:
         from test_windows_trace import verified_driver
         parser.add_argument('--package', default=ROOT.name)
@@ -357,23 +479,33 @@ def run(folder):
     driver = DRIVER if WINDOWS else dll
     results = {}
     differences = 0
+    strict = args.transactions or args.parameters
+    text_checks = 0
     total = 0
     for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
         api = ContractAPI(lib, mode, lib is direct)
-        if args.transactions and WINDOWS:
+        if strict and WINDOWS:
             windows_dsn(api, folder / f'dsn-{route}.db', dll)
-        if args.transactions and api.direct:
+        if strict and api.direct:
             for version in (2, 3, 380):
                 direct_policy(api, folder, driver, version)
                 if version != 2:
                     environment_error(api, folder, driver, version)
+                elif args.parameters:
+                    parameter_writes(api, folder / 'inputs-2.db', driver, version, 'directW-2')
         for version in (3, 380):
             label = f'{route}-{version}'
             print('Start', label)
             if not args.transactions:
-                with api.opened(f'DRIVER={{{driver}}};Database=:memory:;', version) as dbc:
+                with api.opened(f'DRIVER={{{driver}}};Database=:memory:;OEMCP=0;', version) as dbc:
                     differences += parameters(api, dbc, label)
                     deferred(api, dbc, label)
+                    if args.parameters:
+                        text_checks += check_text(api, dbc, label)
+                if args.parameters:
+                    parameter_writes(api, folder / f'inputs-{label}.db', driver, version, label)
+                    if WINDOWS:
+                        windows_code_page(api, driver, version, label)
             for no_txn, scope, before in ((0, 'dbc', False), (0, 'env', False),
                                           (0, 'env-idle', False), (0, 'legacy-idle', False),
                                           (1, 'dbc', False), (1, 'dbc', True)):
@@ -383,13 +515,17 @@ def run(folder):
                           'before connect' if before else 'after connect',
                           'rollback' if action else 'commit')
                     result = probe(api, folder / f'case-{total}.db', driver,
-                                   version, no_txn, scope, action, before, args.transactions)
+                                   version, no_txn, scope, action, before, strict)
                     print('Observed', result)
                     results[result] = results.get(result, 0) + 1
     require(total == 72, 'Incomplete probe')
-    if args.transactions:
+    if strict:
         require(results.get('ok') == 48 and results.get('refused', 0) +
                 results.get('connect-refused', 0) == 24, f'Unexpected outcomes {results}')
+        if args.parameters:
+            require(not differences, f'{differences} conversion differences in 84 cases')
+            require(text_checks == 3216, f'Incomplete input coverage {text_checks}')
+            return f'PASS 84 conversions, {text_checks} text inputs, 7 write checks, 72 transactions'
         return f'PASS transaction policy 72 checks {results}'
     return (f'COLLECTED {total} transaction checks {results}, '
             f'{differences} conversion differences in 84 cases')

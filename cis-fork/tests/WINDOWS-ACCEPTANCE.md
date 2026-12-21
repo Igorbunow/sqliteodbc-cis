@@ -36,12 +36,21 @@ the inventory and legacy handles suites passed.
 
 ## 0.3.0-alpha.2 timestamp acceptance
 
-Windows acceptance is pending. Use the candidate's pinned upgrade command
-with `--previous` and `--timestamps` to check both packages and preserve
-the temporary DSN. This suite adds timestamp conversions and temporal
-metadata to the alpha.1 transaction, lifetime and legacy handle checks.
-Expect `PASS CIS upgrade checks and timestamp conversions`. The DSN
-checks use SQLConfigDataSource without opening a dialog.
+Windows x64 build 22622 passed the `9455605` upgrade from alpha.1 in
+`20261221T221519.662615Z`. The installed DLL matched
+`a88ca40d02bbbab712b9e25182d0cb9cc7d774af171c5cd0a7684aec5ad04f56`.
+The simulation, both wizards, component mask 7, all 16 temporary DSN
+settings and cleanup passed. The CIS replay and BIGINT checks passed.
+
+Runs `20261221T221535.901318Z` and `20261221T221741.826426Z` each passed
+12 configurations, saved settings, overrides and replay. Independent
+read-only checks of all 24 databases confirmed integrity and exact values.
+Strict mode stored only the first batch row and rejected lossy cursor
+writes. Truncation mode stored all three rows and the expected cursor
+changes. The automated logs do not establish tooltip appearance. The other
+suites passed 756 temporal declarations, 72 transaction checks, 432 cursor
+transaction cases, 36 RETURNING cases, 24 replacements, 12 retries,
+inventory and legacy handles.
 
 For an optional visual check after installation, run from the candidate's
 test folder in Windows PowerShell x64.
@@ -57,6 +66,18 @@ py -3-64 -X utf8 .\test_timestamp_conversions.py --gui
    The test verifies both stored values and removes the temporary DSN.
 3. Check `logs/<UTC run>/timestamps.log` for
    `PASS TIMESTAMP CONVERSIONS 12 configurations`.
+
+## 0.3.0-alpha.3 parameter acceptance
+
+Windows acceptance is pending. Run the candidate's pinned upgrade command
+with `--previous` and `--parameters`. Check the package and DLL digests,
+temporary DSN preservation and cleanup in `logs/<UTC run>/upgrade.log`.
+The new `contracts.log` must show 84 conversion matches, 3,216 text inputs,
+seven stored-row checks and 72 transactions. On the Russian CP1251 station
+look for six `PASS CP1251 widths` entries. Compare the seven `inputs-*.db`
+files with the recorded rows. The remaining suites check timestamp writes,
+metadata, cursor lifetime, inventory and legacy handles. Expected final
+line is `PASS CIS upgrade checks and parameter inputs`.
 
 ## GitHub release v0.2.0
 

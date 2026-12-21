@@ -98,7 +98,7 @@ in both transfer directions.
 The [conversion policy](COMPATIBILITY.md#structured-timestamp-conversions)
 defaults to strict writes. TruncateTimestamp=1 permits only fractional
 precision loss on TIMESTAMP writes. The Linux probe now matches all 42
-previously divergent timestamp cases. The remaining 24 differences involve
+previously divergent timestamp cases. Its remaining 24 differences involve
 unsupported parameter types, excess character input and malformed text dates.
 The [focused test](tests/test_timestamp_conversions.py) exercises the
 direct driver and manager, both StepAPI modes and both precision policies.
@@ -106,6 +106,16 @@ It checks immediate and deferred input, partially completed parameter
 arrays, SQLSetPos, SQLBulkOperations, projected fields, row status and
 independently observed SQLite values. Windows also checks saved DSN
 settings, connection overrides and replay of a completed string.
+
+**0.3.0-alpha.3** addresses those 24 differences. The same Linux probe
+now matches all 84 cases. The new `--parameters` mode requires those
+matches and all 72 transaction controls. It adds 3,216 checks of
+[character input](COMPATIBILITY.md#character-parameter-input) including
+split UTF-8 and UTF-16, empty values, NULs, calendar limits and timestamp
+loss. Seven independent SQLite checks cover invalid rebinding, reuse,
+NULL and stored rows. ODBC 3.x also checks partial arrays and retry with
+SQL_PARAM_IGNORE. Russian Windows ANSI sessions run 48 additional CP1251
+checks. Other locales log the skipped extension.
 
 References: [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17),
 [character inputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17),
@@ -138,6 +148,21 @@ Each run creates private databases and `logs/<UTC run>/contracts.log`
 beside the script. COLLECTED means the probe finished. Inspect DIFF,
 completion states and persisted rows separately. FAIL indicates a failed
 control or an incomplete run.
+
+For a strict regression run from the alpha.3 or later candidate directory
+after installing its matching DLL, use the following command. It creates
+and removes temporary User DSNs, and logs the SQL_NEED_LONG_DATA_LEN
+observations separately from the conversion checks.
+
+```powershell
+py -3-64 -X utf8 .\probe_odbc_contracts.py --parameters
+```
+
+On Linux, use the same strict mode with a local driver.
+
+```sh
+python3 probe_odbc_contracts.py --parameters --library /absolute/path/to/sqlite3odbc.so
+```
 
 ## Alpha.349 Windows baseline
 

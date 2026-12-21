@@ -166,6 +166,7 @@ if __name__ == '__main__':
                 '--rc': ('test_altium_plain.py', 'RC automated regression'),
                 '--transactions': ('probe_odbc_contracts.py', 'transaction policy'),
                 '--timestamps': ('test_timestamp_conversions.py', 'timestamp conversions'),
+                '--parameters': ('probe_odbc_contracts.py', 'parameter inputs'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
@@ -212,6 +213,8 @@ if __name__ == '__main__':
                     '--transactions': [selected, '--cursor-lifetime', '--legacy-handles'],
                     '--timestamps': [selected, '--temporal-metadata', '--transactions',
                                      '--cursor-lifetime', '--legacy-handles'],
+                    '--parameters': [selected, '--timestamps', '--temporal-metadata',
+                                     '--cursor-lifetime', '--legacy-handles'],
                     '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
                                             '--legacy-handles', '--process-recovery', selected],
                 }.get(selected, [selected])
@@ -234,7 +237,7 @@ if __name__ == '__main__':
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
                 if '--legacy-handles' in checks:
                     required.append('test_odbc_inventory.py')
-                if '--transactions' in checks:
+                if '--transactions' in checks or '--parameters' in checks:
                     required.extend(['test_cursor_limits.py', 'test_cursor_values.py', 'test_decimal_types.py'])
                 if recovery:
                     required.append('Test-CisUpgrade.ps1')
@@ -243,7 +246,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--rc', '--transactions', '--timestamps'):
+                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
                                      'test_cis_replay.py'])
@@ -275,8 +278,8 @@ if __name__ == '__main__':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':
                         command.append('--auto-dsn')
-                    elif key == '--transactions':
-                        command.append('--transactions')
+                    elif key in ('--transactions', '--parameters'):
+                        command.append(key)
                     elif key == '--diagnostics-ard':
                         command.extend(['--package', tests.name, '--allow-dm-ansi-field-length'])
                     elif key == '--rc':

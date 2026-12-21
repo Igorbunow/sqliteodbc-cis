@@ -3807,21 +3807,32 @@ scan_sql_batch(char *storage, int enabled, int *marker_count, char **error)
     return multiple;
 }
 
+/* Return zero for an incomplete or malformed scalar. U+0000 counts as one. */
+static int
+utf8_scalar_bytes(const unsigned char *s, size_t bytes)
+{
+    int n, i;
+    if (!bytes) return 0;
+    if (*s < 0x80) return 1;
+    if (*s < 0xc2 || *s > 0xf4) return 0;
+    n = *s < 0xe0 ? 2 : *s < 0xf0 ? 3 : 4;
+    if (bytes < (size_t)n) return 0;
+    for (i = 1; i < n; ++i) if ((s[i] & 0xc0) != 0x80) return 0;
+    if ((*s == 0xe0 && s[1] < 0xa0) || (*s == 0xed && s[1] >= 0xa0) ||
+        (*s == 0xf0 && s[1] < 0x90) || (*s == 0xf4 && s[1] >= 0x90)) return 0;
+    return n;
+}
+
 /* A quoted apostrophe is doubled. All other LIKE escapes must contain
  * exactly one UTF-8 character in the driver's internal representation. */
 static int
 sql_like_character(char *literal, char *after)
 {
     const unsigned char *s = (unsigned char *)literal + 1;
-    int n = (int)(after - literal) - 2, i;
+    int n = (int)(after - literal) - 2;
     if (n < 1 || n > 4) return 0;
     if (*s == '\'') return n == 2 && s[1] == '\'';
-    if (*s < 0x80) return n == 1;
-    if (*s < 0xc2 || *s > 0xf4 ||
-        n != (*s < 0xe0 ? 2 : *s < 0xf0 ? 3 : 4)) return 0;
-    for (i = 1; i < n; ++i) if ((s[i] & 0xc0) != 0x80) return 0;
-    return !((*s == 0xe0 && s[1] < 0xa0) || (*s == 0xed && s[1] >= 0xa0) ||
-             (*s == 0xf0 && s[1] < 0x90) || (*s == 0xf4 && s[1] >= 0x90));
+    return utf8_scalar_bytes(s, n) == n;
 }
 
 /* Translate one complete FN body with its nested escapes already resolved.
@@ -8572,6 +8583,7 @@ write_interval(STMT *s, int type, const SQL_INTERVAL_STRUCT *v,
 }
 
 static int desc_character(int);
+static const char *desc_parameter_name(int);
 
 /* Row-wise bindings may point into packed application records. */
 typedef union {
@@ -9238,6 +9250,103 @@ hex_parameter(STMT *s, BINDPARM *p)
     return SQL_SUCCESS;
 }
 
+/* Character DATE input has an explicit extent. A permissive result parser
+ * could accept a prefix and silently discard a time or an embedded NUL. */
+static SQLRETURN
+date_text_parameter(STMT *s, BINDPARM *p, const char *v, const char *end)
+{
+    const char *q;
+    int literal = 0, i;
+
+    while (v < end && ISSPACE(*v)) ++v;
+    while (v < end && ISSPACE(end[-1])) --end;
+    if (v < end && *v == '{') {
+        ++v;
+        while (v < end && ISSPACE(*v)) ++v;
+        if (end - v < 5 || *--end != '}') goto invalid;
+        if (*v == 'd' || *v == 'D') {
+            literal = SQL_CODE_DATE;
+            ++v;
+        } else if (!strncasecmp(v, "ts", 2)) {
+            literal = SQL_CODE_TIMESTAMP;
+            v += 2;
+        } else goto invalid;
+        while (v < end && ISSPACE(*v)) ++v;
+        while (v < end && ISSPACE(end[-1])) --end;
+        if (end - v < 2 || *v++ != '\'' || *--end != '\'') goto invalid;
+    }
+    if (end - v < 10) goto invalid;
+    for (i = 0; i < 10; ++i) {
+        if (i == 4 || i == 7) {
+            if (v[i] != '-') goto invalid;
+        } else if (!ISDIGIT(v[i])) goto invalid;
+    }
+    if (!valid_calendar_day(100 * digit_pair(v) + digit_pair(v + 2),
+                            digit_pair(v + 5), digit_pair(v + 8))) goto invalid;
+    if (end - v == 10) {
+        if (literal == SQL_CODE_TIMESTAMP) goto invalid;
+    } else {
+        int nonzero = 0;
+        if (literal == SQL_CODE_DATE || end - v < 19 ||
+            (v[10] != ' ' && v[10] != 'T')) goto invalid;
+        for (i = 11; i < 19; ++i) {
+            if (i == 13 || i == 16) {
+                if (v[i] != ':') goto invalid;
+            } else if (!ISDIGIT(v[i])) goto invalid;
+            else if (v[i] != '0') nonzero = 1;
+        }
+        if (digit_pair(v + 11) >= 24 || digit_pair(v + 14) >= 60 ||
+            digit_pair(v + 17) >= 60) goto invalid;
+        q = v + 19;
+        if (q < end) {
+            if (*q++ != '.' || q == end) goto invalid;
+            for (; q < end; ++q) {
+                if (!ISDIGIT(*q)) goto invalid;
+                if (*q != '0') nonzero = 1;
+            }
+        }
+        if (nonzero) {
+            setstat(s, -1, "time would be lost converting to DATE", "22008");
+            return SQL_ERROR;
+        }
+    }
+    memcpy(p->strbuf, v, 10);
+    p->strbuf[10] = '\0';
+    p->s3val = p->strbuf;
+    p->s3size = 10;
+    return SQL_SUCCESS;
+invalid:
+    setstat(s, -1, "invalid date text", "22018");
+    return SQL_ERROR;
+}
+
+/* ColumnSize is in characters, even if SQLPutData split the encoding
+ * across chunks. Preserve opaque legacy narrow bytes as one unit each. */
+static SQLRETURN
+check_text_parameter(STMT *s, BINDPARM *p)
+{
+    const char *text = p->s3val;
+    size_t bytes = p->s3size < 0 ? strlen(text) : (size_t)p->s3size;
+    SQLULEN left = p->coldef;
+
+    if (catalog_datetime(p->stype) == SQL_CODE_DATE)
+        return date_text_parameter(s, p, text, text + bytes);
+    if (!left) return SQL_SUCCESS;
+    while (bytes > left) {
+        int n;
+        if (!left) {
+            setstat(s, -1, "text exceeds parameter column size", "22001");
+            return SQL_ERROR;
+        }
+        n = utf8_scalar_bytes((const unsigned char *)text, bytes);
+        if (!n) n = 1;
+        text += n;
+        bytes -= n;
+        --left;
+    }
+    return SQL_SUCCESS;
+}
+
 /**
  * Setup SQLite3 parameter for statement parameter.
  * @param s statement pointer
@@ -9670,6 +9779,9 @@ setupparam(STMT *s, char *sql, int pnum)
 		(*s->ov3) ? "07009" : "S1093");
 	return SQL_ERROR;
     }
+    if ((type == SQL_C_CHAR || type == SQL_C_WCHAR) &&
+        (desc_character(p->stype) || catalog_datetime(p->stype) == SQL_CODE_DATE))
+        return check_text_parameter(s, p);
     if ((p->stype == SQL_NUMERIC || p->stype == SQL_DECIMAL) &&
         (type == SQL_C_FLOAT || type == SQL_C_DOUBLE || type == SQL_C_CHAR
 #ifdef WCHARSUPPORT
@@ -9849,6 +9961,11 @@ drvbindparam(SQLHSTMT stmt, SQLUSMALLINT pnum, SQLSMALLINT iotype,
     }
     /* Reject before allocating a slot or discarding a previous binding. */
     if (!cis_valid_ctype(buftype)) return cis_invalid_ctype(s, buftype);
+    if (!*desc_parameter_name(ptype)) {
+        setstat(s, -1, "invalid SQL parameter type %d",
+                *s->ov3 ? "HY004" : "S1004", (int)ptype);
+        return SQL_ERROR;
+    }
     if (!data && !len) {
 	setstat(s, -1, "invalid buffer", "HY003");
 	return SQL_ERROR;

@@ -107,7 +107,7 @@ def main():
     routines='\n'.join(function(src,n) for n in
                        ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia',
                         'scan_sql_batch','temporal_prefix','position_prefix','convert_prefix',
-                        'sql_like_character','sql_scalar_escape','fixupsql',
+                        'utf8_scalar_bytes','sql_like_character','sql_scalar_escape','fixupsql',
                         'drvsetstmtnoscan','drvsetdbcnoscan'))
     with tempfile.TemporaryDirectory() as tmp:
         c=Path(tmp)/'harness.c'; exe=Path(tmp)/'harness'

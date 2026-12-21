@@ -84,6 +84,12 @@ static int same(const Char *a, const char *b) {
 static void translate(DBC *d, const char *input, const char *expected) {
     Char in[512], saved[512], out[512];
     SQLINTEGER n=-1;
+    assert(utf8_scalar_bytes((const unsigned char *)"\0",1)==1);
+    assert(utf8_scalar_bytes((const unsigned char *)"\xf0\x9f\x98\x80",4)==4);
+    assert(!utf8_scalar_bytes((const unsigned char *)"\xf0\x9f\x98",3));
+    assert(!utf8_scalar_bytes((const unsigned char *)"\xf4\x90\x80\x80",4));
+    assert(!utf8_scalar_bytes((const unsigned char *)"\xed\xa0\x80",3));
+    assert(!utf8_scalar_bytes((const unsigned char *)"\xe0\x80\x80",3));
     memset(in,0,sizeof in);
     ascii(in,input); memcpy(saved,in,sizeof in);
     memset(out,0xa5,sizeof out);
@@ -223,8 +229,8 @@ def main():
     ap.add_argument('--sanitize', action='store_true')
     args = ap.parse_args()
     src = SOURCE.read_text()
-    # Extract only the connection macro, excluding statement declarations.
-    locks = src[src.index("#define HDBC_API_LOCK"):].split("\n\n", 1)[0] + "\n"
+    locks = ''.join(src[src.index('#define ' + name):].split('\n\n', 1)[0] + '\n'
+                    for name in ('CLEAR_DBC_DIAG', 'HDBC_API_LOCK'))
     guid = """
 #define SQL_C_GUID (-11)
 typedef uint32_t SQLUINTEGER;
@@ -234,7 +240,7 @@ typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } SQLG
     routines = '\n'.join(function(src,n) for n in
                          ('freep','setstatd','checkddl','sql_token_end','sql_skip_trivia',
                           'scan_sql_batch','temporal_prefix','position_prefix','convert_prefix',
-                          'sql_like_character','sql_scalar_escape','fixupsql','replilike'))
+                          'utf8_scalar_bytes','sql_like_character','sql_scalar_escape','fixupsql','replilike'))
     wide = '\n'.join(function(src,n) for n in
                      ('uc_unit','uc_strlen','uc_from_utf_buf','uc_from_utf','uc_to_utf_sized','uc_to_utf','uc_to_utf_c','valid_wide_units','wide_text_length'))
     a = src.index('/**\n * Translate SQL without preparing or executing it.')
