@@ -2536,7 +2536,7 @@ def cursor_state(api, dbc, dll, step, write_dbc):
         for typ, width, good, bad in (
                 (91, 6, (2000, 2, 29), [(10000, 1, 1), (-1, 1, 1), (1900, 2, 29), (2025, 4, 31), (2026, 0, 1), (2026, 1, 0)]),
                 (92, 6, (23, 59, 59), [(24, 0, 0), (1, 60, 0), (1, 0, 60)]),
-                (93, 16, (2024, 2, 29, 23, 59, 59, 999999999),
+                (93, 16, (2024, 2, 29, 23, 59, 59, 999000000),
                  [(2023, 2, 29), (2024, 1, 1, 24), (2024, 1, 1, 1, 2, 3, 1000000000)])):
             for deferred in (False, True):
                 length.value = -2 if deferred else width
@@ -2553,8 +2553,9 @@ def cursor_state(api, dbc, dll, step, write_dbc):
                     if parts == good:
                         api.ok(rc, 3, st, 'Valid calendar value')
                     else:
-                        require(rc == -1 and any(d[0] == '22008' for d in api.diagnostics(3, st)),
-                                f'Expected 22008 for {parts}, got {rc}')
+                        state = '22007' if typ == 93 else '22008'
+                        require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
+                                f'Expected {state} for {parts}, got {rc}')
                         location(st, 1, 1)
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT v FROM dates77 ORDER BY rowid')
@@ -2585,13 +2586,13 @@ def cursor_state(api, dbc, dll, step, write_dbc):
     with api.handle(3, dbc) as st:
         api.exec(st, 'CREATE TEMP TABLE stamp114(id INTEGER PRIMARY KEY, a TIMESTAMP(0), '
                      'b TIMESTAMP(3), c TIMESTAMP(6), d TIMESTAMP(9))')
-    stamp = Stamp77(2024, 2, 29, 12, 34, 56, 1234567)
+    stamps = [Stamp77(2024, 2, 29, 12, 34, 56, n) for n in (0, 1000000, 1234000, 1234567)]
     scales = (0, 3, 6, 9)
     lengths = [L(16) for _ in scales]
     with api.handle(3, dbc) as st:
         api.ok(put(st, 6, 3, 0), 3, st, 'Timestamp static cursor')
         for i in range(4):
-            api.ok(api.bind(st, i + 1, 93, C.byref(stamp), 16, C.byref(lengths[i])),
+            api.ok(api.bind(st, i + 1, 93, C.byref(stamps[i]), 16, C.byref(lengths[i])),
                    3, st, 'Bind timestamp column')
         api.exec(st, 'SELECT a,b,c,d FROM stamp114')
         api.ok(bulk_op(st, 4), 3, st, 'Add timestamps')
@@ -2602,12 +2603,12 @@ def cursor_state(api, dbc, dll, step, write_dbc):
             for i, scale in enumerate(scales):
                 lengths[i].value = -2 if deferred else 16
                 api.ok(api.param(st, i + 1, 1, 93, 93, 20 + scale if scale else 19, scale,
-                                 C.byref(stamp), 16, C.byref(lengths[i])),
+                                 C.byref(stamps[i]), 16, C.byref(lengths[i])),
                        3, st, 'Bind timestamp parameter')
             rc = execute72(st)
             if deferred:
                 require(rc == 99, 'Expected timestamp data request')
-                for _ in scales:
+                for stamp in stamps:
                     require(request74(st, C.byref(token)) == 99, 'Missing timestamp token')
                     api.ok(send74(st, C.byref(stamp), 16), 3, st, 'Send timestamp')
                 rc = request74(st, C.byref(token))
@@ -2616,6 +2617,7 @@ def cursor_state(api, dbc, dll, step, write_dbc):
         api.ok(put(st, 6, 3, 0), 3, st, 'Timestamp update cursor')
         api.exec(st, 'SELECT id,c FROM stamp114 WHERE id=3')
         api.ok(api.fetch(st), 3, st, 'Fetch timestamp row')
+        stamp = stamps[2]
         stamp.second = 57
         size = L(16)
         api.ok(api.bind(st, 2, 93, C.byref(stamp), 16, C.byref(size)), 3, st, 'Bind timestamp update')
@@ -2649,10 +2651,16 @@ def cursor_state(api, dbc, dll, step, write_dbc):
             if bound:
                 for idx, (value, size) in enumerate(zip(values, sizes), 1):
                     api.ok(api.bind(st, idx, 93, C.byref(value), 16, C.byref(size)), 3, st, 'Bind timestamp')
-            api.ok(api.fetch(st), 3, st, 'Fetch timestamp fractions')
+            rc = api.fetch(st)
+            api.ok(rc, 3, st, 'Fetch timestamp fractions', (int(bound),))
+            if bound:
+                require(api.diagnostics(3, st)[0][0] == '01S07', 'Missing bound precision warning')
             for idx, (value, size, fraction) in enumerate(zip(values, sizes, expected), 1):
                 if not bound:
-                    api.ok(api.get(st, idx, 93, C.byref(value), 16, C.byref(size)), 3, st, 'Get timestamp')
+                    rc = api.get(st, idx, 93, C.byref(value), 16, C.byref(size))
+                    api.ok(rc, 3, st, 'Get timestamp', (int(idx in (3, 4)),))
+                    if rc:
+                        require(api.diagnostics(3, st)[0][0] == '01S07', 'Missing precision warning')
                 require(size.value == 16 and bytes(value) == bytes(Stamp77(2024, 2, 29, 12, 34, 56, fraction)),
                         f'Timestamp read {bound}/{idx}: {value.fraction}, expected {fraction}')
     print('PASS timestamp fractions via SQLGetData and SQLBindCol, StepAPI', step)

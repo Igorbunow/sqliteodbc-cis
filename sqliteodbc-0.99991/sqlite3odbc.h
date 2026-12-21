@@ -148,6 +148,7 @@ typedef struct dbc {
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */
+    int truncate_timestamp;  /**< Allow loss of excess fractional digits on TIMESTAMP writes */
     SQLUINTEGER query_timeout;  /**< Initial timeout in seconds for new statements */
     SQLUINTEGER bookmarks, concurrency; /**< Defaults for new cursors */
     int insensitive;            /**< Snapshot default for new statements */

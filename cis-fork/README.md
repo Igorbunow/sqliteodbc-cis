@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Development version 0.3.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
+**Development version 0.3.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
@@ -22,6 +22,15 @@ rollback. Starting with 0.3.0-alpha.1, `NoTXN=1` requires ODBC autocommit.
 A request to turn it off fails. If manual commit was set in advance, the
 driver rejects the connection. Clear the checkbox and reconnect to use
 manual commit. Explicit SQLite BEGIN, COMMIT and ROLLBACK remain available.
+
+Starting with 0.3.0-alpha.2, a timestamp structure with more significant
+fractional digits than the target TIMESTAMP accepts fails with 22008.
+For example, use TIMESTAMP(9) for `.123456789`. If an older client relies
+on keeping only `.123` in TIMESTAMP(3), enable **Compatibility → Truncate
+timestamps** on its DSN or pass `TruncateTimestamp=1`. An explicit
+`TruncateTimestamp=0` selects strict writes on that connection. The switch
+does not relax DATE, TIME or character width checks. When a timestamp read
+drops significant fields, the driver returns the converted value with 01S07.
 
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)

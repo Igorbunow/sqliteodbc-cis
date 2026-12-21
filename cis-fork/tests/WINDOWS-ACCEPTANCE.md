@@ -14,7 +14,49 @@ checked persisted rows. Both managers passed the idle-handle controls.
 The same run recorded 66 differences among 84 conversion checks and 18
 successful transfers without a declared long data length despite a Y
 capability flag. These are [separate follow-ups](../ODBC_API.md#parameter-and-result-conversion).
-The 0.3.0-alpha.1 Windows upgrade and strict transaction tests are pending.
+
+## 0.3.0-alpha.1 transactions
+
+Windows x64 build 22622 passed the local `c1b497d` upgrade from the GitHub
+0.2.0 release in run `20261221T215919.036435Z`. The installed DLL matched
+`69190f9041687375047cbc2be8e865ebab708d5897320619e0159214cb3470b8`.
+The simulation passed 88 wizard cases. Both real wizards exited with zero,
+component mask 7 and all 16 temporary DSN settings survived, and the test
+DSN was removed. The two converter builds, BIGINT tests and CIS replay passed.
+
+In run `20261221T215936.529317Z`, independent readers saw no pending
+inserts, no rows after 24 rollbacks and one row after each of 24 commits.
+All 12 pre-connect conflicts returned HYC00. Twelve post-connect attempts
+also returned HYC00 and left autocommit enabled. Direct W and manager
+A/W passed SQLConnect with the saved setting off and on. Direct tests
+covered pool reset, legacy options, reconnect and a failed commit alongside
+an independent successful commit. The lifetime run passed 432 transaction
+cases, 36 RETURNING cases, 24 catalog replacements and 12 retries. Both
+the inventory and legacy handles suites passed.
+
+## 0.3.0-alpha.2 timestamp acceptance
+
+Windows acceptance is pending. Use the candidate's pinned upgrade command
+with `--previous` and `--timestamps` to check both packages and preserve
+the temporary DSN. This suite adds timestamp conversions and temporal
+metadata to the alpha.1 transaction, lifetime and legacy handle checks.
+Expect `PASS CIS upgrade checks and timestamp conversions`. The DSN
+checks use SQLConfigDataSource without opening a dialog.
+
+For an optional visual check after installation, run from the candidate's
+test folder in Windows PowerShell x64.
+
+```powershell
+py -3-64 -X utf8 .\test_timestamp_conversions.py --gui
+```
+
+1. Wait for the temporary User DSN dialog. In **Compatibility**, confirm
+   **Truncate timestamps** is clear. Check the tooltip, enable the option
+   and click **OK**. Leave all other options unchanged.
+2. On the second opening, verify the check mark, clear it and click **OK**.
+   The test verifies both stored values and removes the temporary DSN.
+3. Check `logs/<UTC run>/timestamps.log` for
+   `PASS TIMESTAMP CONVERSIONS 12 configurations`.
 
 ## GitHub release v0.2.0
 

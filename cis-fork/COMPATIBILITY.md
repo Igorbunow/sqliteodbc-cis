@@ -136,6 +136,7 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | ForceDSNDatabase, AdvisoryAccessMode, IgnoreConnectionReadOnly | Off unless configured. The OrCAD CIS preset enables all three. Read the [write policy](#windows-dsn-connection-policies) before use. | Registered DSN only |
 | BigIntAsText | Off. [BIGINT as text](#bigint-presentation) affects declared BIGINT columns throughout the connection. | Legacy clients |
 | DecimalTypes, ExactBinaryDecimal | Off. The former controls [declared decimal metadata](#declared-decimal-types). The latter uses the exact binary input for fractional decimal conversion. | Numeric |
+| TruncateTimestamp | Off. Allow truncation of fractional seconds when writing [timestamp structures](#structured-timestamp-conversions) to TIMESTAMP. | Compatibility |
 | ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
 | CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
@@ -1324,9 +1325,44 @@ for TIMESTAMP or DATETIME. A two-argument declaration keeps its second
 argument as the precision. SQL_TIME_STRUCT has whole seconds only.
 Use SQL_C_CHAR or SQL_C_WCHAR to retrieve the stored fractional time text.
 
+## Structured timestamp conversions
+
+Starting in 0.3.0-alpha.2, the driver converts SQL_C_TIMESTAMP and
+SQL_C_TYPE_TIMESTAMP according to the SQL target. The same checks apply to
+immediate and deferred parameters, parameter sets, SQLSetPos and
+SQLBulkOperations. The parameter uses the IPD precision. Bound row writes
+use the result column declaration.
+
+| Target | Result |
+| --- | --- |
+| DATE | A midnight timestamp yields YYYY-MM-DD. Any nonzero clock field, including a fractional second, returns 22008. |
+| TIME | The date is ignored. A nonzero fractional second returns 22008. Otherwise the result is hh:mm:ss. |
+| TIMESTAMP(p) | Scales 0 to 9 keep exactly p fractional digits. Discarding nonzero digits returns 22008 by default. Extra trailing zeros fit. |
+| Narrow and wide character types | The complete date and time includes seconds and only significant fractional digits. A positive width that cannot hold the value returns 22001. |
+
+Temporal targets reject invalid timestamp fields with 22007. Character
+targets report 22008 for an invalid structure. SQL NULL bypasses conversion.
+JDConv uses the same temporal checks before converting to floating-point
+Julian days, which cannot preserve nanoseconds in general. With JDConv
+enabled, floating-point targets also accept a Julian day. Character targets
+remain text. Unsupported target types return 07006. This change does not
+validate textual input as a timestamp.
+
+For 0.2.0 applications that depend on cutting fractional seconds, enable
+**Compatibility → Truncate timestamps** or use `TruncateTimestamp=1`.
+The default is off. The option affects TIMESTAMP writes only. It never
+rounds up. Explicit 0 or 1 overrides the DSN. A completed connection
+string omits an inherited setting so a later DSN edit takes effect.
+
+Reading a declared TIMESTAMP as a C date with a nonzero time, as a C time
+with a nonzero fraction, or as a timestamp at reduced declared precision
+returns the projected fields and SQL_SUCCESS_WITH_INFO (01S07) on loss.
+SQLBindCol sets SQL_ROW_SUCCESS_WITH_INFO. Reading as text preserves the
+stored string. Existing rows are unchanged.
+
 ## Alpha.114 Timestamp writes
 
-For timestamp structures written as SQLite text to timestamp targets, parameter
+Before 0.3.0-alpha.2, for timestamp structures written as SQLite text to timestamp targets, parameter
 bindings use DecimalDigits and positioned or bulk writes use column precision.
 Precision 0 omits the decimal point. Precisions 1 through 9 preserve leading
 zeros and truncate excess fractional digits. Julian day mode and writes to

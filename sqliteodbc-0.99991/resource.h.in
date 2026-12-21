@@ -51,6 +51,7 @@
 #define IDC_BIGINT_TEXT                  462
 #define IDC_DECIMAL_TYPES                463
 #define IDC_CURSOR_VALUES                464
+#define IDC_TRUNCATE_TS                  465
 #define IDC_EXACT_DECIMAL                459
 #define IDC_EXT_NOTE                     442
 #define IDC_TRACETEXT                    443

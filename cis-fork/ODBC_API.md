@@ -94,10 +94,19 @@ in both transfer directions.
 | Timestamp into VARCHAR(16) | Longer string with zeroed seconds | 22001 |
 | TIMESTAMP(9) read as C date or time | Correct projected fields with SQL_SUCCESS | SQL_SUCCESS_WITH_INFO and 01S07 when information is lost |
 
-Review drvbindparam, the parameter conversion switch and format_timestamp
-together. Keep raw text retrieval and exact transfers intact. Test both
-immediate and deferred parameters, arrays, bound output, SQLGetData and
-positioned writes before changing the documented precision policy.
+**0.3.0-alpha.2** addresses the structured timestamp rows in this baseline.
+The [conversion policy](COMPATIBILITY.md#structured-timestamp-conversions)
+defaults to strict writes. TruncateTimestamp=1 permits only fractional
+precision loss on TIMESTAMP writes. The Linux probe now matches all 42
+previously divergent timestamp cases. The remaining 24 differences involve
+unsupported parameter types, excess character input and malformed text dates.
+The [focused test](tests/test_timestamp_conversions.py) exercises the
+direct driver and manager, both StepAPI modes and both precision policies.
+It checks immediate and deferred input, partially completed parameter
+arrays, SQLSetPos, SQLBulkOperations, projected fields, row status and
+independently observed SQLite values. Windows also checks saved DSN
+settings, connection overrides and replay of a completed string.
+
 References: [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17),
 [character inputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17),
 [timestamp inputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-timestamp?view=sql-server-ver17)

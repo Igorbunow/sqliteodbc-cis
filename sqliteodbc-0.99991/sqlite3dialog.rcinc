@@ -34,7 +34,8 @@ BEGIN
     COMBOBOX IDC_PRESET,105,22,158,85,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 #endif
     GROUPBOX "Text and metadata",IDC_TEXT_GROUP,6,36,260,43
-    AUTOCHECKBOX "Windows code-page translation (OEMCP)",IDC_OEMCP,12,44,248,11
+    AUTOCHECKBOX "Windows code-page translation (OEMCP)",IDC_OEMCP,12,44,160,11
+    AUTOCHECKBOX "Truncate timestamps",IDC_TRUNCATE_TS,175,44,87,11
 #ifdef CONFIGURE_DSN
     AUTOCHECKBOX "Force Windows translation (ForceOEMCP)",IDC_FORCEOEMCP,12,55,160,11
 #endif
