@@ -49,10 +49,10 @@ def profile(reg, name, database, trace):
             require(reg.QueryValueEx(key, field) == (str(value), reg.REG_SZ), f'DSN option {field}')
 
 
-def controls(api, dbc, token):
+def controls(api, dbc, token, *, readonly=True):
     info = C.create_string_buffer(8)
     api.ok(api.info['W'](dbc, 25, info, len(info), None), 2, dbc, 'SQL_DATA_SOURCE_READ_ONLY')
-    require(info.raw[:2] == b'Y\0', 'Expected a read-only main database')
+    require(info.raw[:2] == (b'Y\0' if readonly else b'N\0'), 'Unexpected main database access')
     for table in ('Resistors', 'Capacitors'):
         with api.handle(3, dbc) as st:
             api.ok(api.tables['W'](st, None, 0, None, 0, textbuf(table, 'W'), -3,
@@ -74,19 +74,21 @@ def controls(api, dbc, token):
     api.value(dbc, "SELECT CodeText FROM Capacitors WHERE PartValue='100n'", str(NUMBER).encode())
 
 
-def odbc(name, token):
+def odbc(name, token, *, readonly=True):
     api = ODBC()
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC 3')
         with api.connection(env, name, 'SQLConnectW', None, 0, 0) as (dbc, _):
-            controls(api, dbc, token)
+            controls(api, dbc, token, readonly=readonly)
 
 
-def ado(folder, name, token, note):
+def ado(folder, name, token, note, *, edit=False):
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     args = [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
             '-File', str(ROOT / 'Test-AltiumAdo.ps1'), '-Dsn', name, '-Session', folder.name,
             '-Token', token, '-Description', DESCRIPTION]
+    if edit:
+        args.append('-Edit')
     with (folder / 'powershell.log').open('xb') as output:
         result = subprocess.run(args, stdout=output, stderr=subprocess.STDOUT, timeout=90)
     note('ADO exit', result.returncode)
@@ -94,7 +96,7 @@ def ado(folder, name, token, note):
     return result.returncode == 0 and log.is_file() and 'PASS MSDASQL' in log.read_text(encoding='utf-8-sig')
 
 
-def check_trace(path, database, note):
+def check_trace(path, database, note, *, readonly=True):
     if not path.is_file():
         note('Missing trace', path.name)
         return False
@@ -106,8 +108,14 @@ def check_trace(path, database, note):
                                    re.sub(r'["\[\]\x60]', '', sql.lower()))))
     note('Trace', path.name, 'opens', len(opened), 'access', sorted(set(access)), 'tables', tables)
     require(all(Path(p) == database for p in opened), 'Unexpected database in trace')
-    require(all(pair == ('0', '1') for pair in access) and 'actual_ro=0' not in data,
-            'Unexpected access mode in trace')
+    if readonly:
+        require(all(pair == ('0', '1') for pair in access) and 'actual_ro=0' not in data,
+                'Unexpected access mode in trace')
+    else:
+        # A client can open a separate read-only connection for metadata.
+        if ('0', '0') not in access:
+            note('No writable connection in', path.name)
+            return False
     return bool(opened) and len(access) == len(opened) and tables == ['capacitors', 'resistors']
 
 
@@ -194,7 +202,7 @@ def run(folder, note):
         note('PASS database unchanged and integrity OK')
 
 
-if __name__ == '__main__':
+def logged(check, label):
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     (folder / 'screenshots').mkdir(parents=True)
     with (folder / 'session.log').open('x', encoding='utf-8', buffering=1) as log:
@@ -205,9 +213,13 @@ if __name__ == '__main__':
         report('Log', folder / 'session.log')
         report('Снимки', folder / 'screenshots')
         try:
-            run(folder, report)
+            check(folder, report)
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
-            report('FAIL ALTIUM', folder)
+            report('FAIL', label, folder)
             sys.exit(1)
-        report('PASS ALTIUM DBLIB and MSDASQL')
+        report('PASS', label)
+
+
+if __name__ == '__main__':
+    logged(run, 'ALTIUM DBLIB and MSDASQL')

@@ -31410,12 +31410,13 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
 
 static const struct {
     const char *name;
-    int oem, force, ansi, cis;
+    int oem, force, ansi, cis, dblib;
 } presets[] = {
-    { "Custom", 0, 0, 0, 0 },
-    { "Standard Unicode", 0, 0, 0, 0 },
-    { "Legacy ANSI", 1, 0, 1, 0 },
-    { "OrCAD CIS", 1, 1, 1, 1 }
+    { "Custom", 0, 0, 0, 0, 0 },
+    { "Standard Unicode", 0, 0, 0, 0, 0 },
+    { "Legacy ANSI", 1, 0, 1, 0, 0 },
+    { "OrCAD CIS", 1, 1, 1, 1, 0 },
+    { "Altium Designer (DbLib)", 0, 0, 0, 0, 1 }
 };
 
 static void
@@ -31471,7 +31472,9 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
              presets[i].cis ? "On" : "Off",
              presets[i].cis ? "Decimal SQL types: Off\nAny app using this DSN can write despite ReadOnly=1 in its connection string. "
                               "Open read-only and Unicode search still prevent writes."
-                            : "ReadOnly=1 prevents writes to the main database.");
+             : presets[i].dblib ? "Do not create database: On\nAlways report BIGINT: Off\n"
+                                  "BIGINT as text: Off\nOpen read-only and Unicode search stay unchanged."
+             : "ReadOnly=1 prevents writes to the main database.");
     if (MessageBoxA(dlg, msg, "Preview preset",
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
         SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
@@ -31484,6 +31487,11 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
     CheckDlgButton(dlg, IDC_ADVISORY_RO, presets[i].cis);
     CheckDlgButton(dlg, IDC_IGNORE_CONNECTION_RO, presets[i].cis);
     if (presets[i].cis) CheckDlgButton(dlg, IDC_DECIMAL_TYPES, BST_UNCHECKED);
+    if (presets[i].dblib) {
+        CheckDlgButton(dlg, IDC_NOCREAT, BST_CHECKED);
+        CheckDlgButton(dlg, IDC_BIGINT, BST_UNCHECKED);
+        CheckDlgButton(dlg, IDC_BIGINT_TEXT, BST_UNCHECKED);
+    }
     UpdateConnectionReadOnlyControl(dlg);
     CheckDlgButton(dlg, IDC_NOWCHAR, presets[i].ansi);
     SendDlgItemMessageA(dlg, IDC_CATALOGMODE, CB_SETCURSEL, 1, 0);
@@ -31546,7 +31554,7 @@ static const struct {
     { IDC_TONAME, PAGE_GENERAL, "Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration." },
     { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, "Set the lock timeout to 100000 milliseconds (100 seconds)." },
     { IDC_PRESET_LABEL, PAGE_COMPAT, NULL },
-    { IDC_PRESET, PAGE_COMPAT, "Preview text, catalog and connection settings. Custom keeps all current values. Reopening a DSN always shows Custom." },
+    { IDC_PRESET, PAGE_COMPAT, "Preview settings before applying. Altium DbLib uses native BIGINT and requires an existing file. Custom keeps current values. Saved DSNs reopen as Custom." },
     { IDC_TEXT_GROUP, PAGE_COMPAT, NULL },
     { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
     { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
@@ -31832,6 +31840,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		return TRUE;
 	    }
 	    break;
+        case IDC_NOCREAT:
+        case IDC_BIGINT:
+        case IDC_BIGINT_TEXT:
         case IDC_PRESET:
         case IDC_DECIMAL_TYPES:
         case IDC_OEMCP:
@@ -31846,6 +31857,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
                 if (HIWORD(wparam) == CBN_SELENDOK) ChoosePreset(hdlg, setupdlg);
             } else if ((LOWORD(wparam) == IDC_CATALOGMODE && HIWORD(wparam) == CBN_SELCHANGE) ||
                        (LOWORD(wparam) != IDC_CATALOGMODE && HIWORD(wparam) == BN_CLICKED)) {
+                if (!presets[setupdlg->preset].dblib &&
+                    (LOWORD(wparam) == IDC_NOCREAT || LOWORD(wparam) == IDC_BIGINT ||
+                     LOWORD(wparam) == IDC_BIGINT_TEXT)) return TRUE;
                 if (LOWORD(wparam) == IDC_OEMCP) setupdlg->attr[KEY_OEMCP].supplied = TRUE;
                 if (LOWORD(wparam) == IDC_DSN_DATABASE || LOWORD(wparam) == IDC_ADVISORY_RO)
                     UpdateConnectionReadOnlyControl(hdlg);

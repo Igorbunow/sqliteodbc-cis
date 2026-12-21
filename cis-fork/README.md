@@ -4,9 +4,11 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.375 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-alpha.376 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
+
+Alpha.376 adds the [Altium Designer (DbLib) preset](#altium-designer-dblib-on-windows-x64).
 
 Alpha.375 [distinguishes row counts from open cursors](ODBC_API.md#cursor-close-on-alpha375).
 After a row count SQLCloseCursor returns 24000 and keeps pending commands.
@@ -186,6 +188,24 @@ disconnect immediately after a canceled explicit commit also rolls back
 pending work for direct callers. Resume SQL or explicitly end the transaction
 to retain application control where the manager allows it.
 
+## Altium Designer DbLib on Windows x64
+
+1. Create a separate User DSN with the x64 CIS driver. On General select
+   an existing SQLite database and enable **Open read-only** for browsing.
+2. Under **Compatibility → Configuration preset** choose **Altium Designer
+   (DbLib)**. Review the preview and choose **Yes**. This uses Unicode,
+   Standard catalog and native BIGINT, clears the three Capture overrides
+   and enables **Do not create database**. Leave Unicode search off for
+   normal DbLib use. The preset preserves both read-only controls.
+3. Save with **OK**. The saved values reopen as **Custom**. In the DbLib
+   editor select **Use Connection String** and enter
+   `Provider=MSDASQL;DSN=YourAltiumDSN;` with the new DSN name. Connect,
+   enable each table and match its unique key in both Single key fields.
+4. Verify the data in **Table Browser**. Altium 22.9.1 displayed Cyrillic
+   and the native BIGINT 9007199254740993 exactly with these settings on
+   alpha.375. See the [acceptance record](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
+   for the separate tests of the new preset and editing on disposable data.
+
 ## Capture CIS 25.1 on Windows x64
 
 Use a dedicated DSN. For editing, leave **Open read-only** and
@@ -229,7 +249,7 @@ use the [tested configuration](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-mat
    the affected BIGINT fields to VARCHAR(20) in a new DBC file. Keep ordinary
    INTEGER columns unchanged.
 2. In the dedicated DSN select **Compatibility → BIGINT as text**. Leave
-   **Always report BIGINT** off and save with **OK**. The preset preserves
+   **Always report BIGINT** off and save with **OK**. The OrCAD CIS preset preserves
    this separate checkbox. It defaults to off and affects all declared
    BIGINT columns on this DSN. Client-side sorting can change.
 3. Reopen Capture, select the converted DBC in **Options → CIS Configuration**

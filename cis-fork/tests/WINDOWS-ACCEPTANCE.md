@@ -11,7 +11,7 @@ CIS 25.1. No release candidate has been installed in this series yet.
 |---|---|---|
 | Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
 | Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The RC preview passed with selection 7. | Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
-| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) pending on 22.9.1. | Recheck both tables, saved library, Cyrillic and exact digits. |
+| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed read-only on 22.9.1. Preset and edits pending. | Recheck both tables, saved library, Cyrillic, exact digits and saved edits. |
 | Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
 | Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
 | Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
@@ -82,7 +82,44 @@ py -3-64 -X utf8 .\test_altium_dblib.py cis-88c22a8
 
 This check covers library connectivity and browsing only. The example
 symbol and footprint names are placeholders. Do not install the file as
-a global library, place parts or change the database. A live result is pending.
+a global library, place parts or change the database.
+
+**Read-only result on alpha.375** (run 20261221T155847.358676Z,
+scripts 8eb8d94). Windows ODBC and MSDASQL.1 returned both tables.
+ADO reported type 20 and exact digits. Four screenshots confirmed
+22.9.1, the field mappings, Cyrillic, and 9007199254740993 in both
+Integer64 and CodeText after reopening. Both tables used PartNumber.
+The ADO connection and four Altium connections opened the same file
+read-only. The file digest was unchanged, integrity_check returned ok,
+both tables retained two rows and the temporary DSN was removed.
+
+### Altium preset and edits on alpha.376
+
+Run [test_altium_edit.py](test_altium_edit.py) with the above dependencies
+in the installed package's test directory. The acceptance directory for
+the same package contains Template.DbLib, the synthetic 22.9.1 file above
+with the DSN replaced by CIS_TEST_0000000000000000. Preserve CRLF and the
+original layout. The test pins its digest and writes a new Edit.DbLib.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_edit.py
+~~~
+
+1. In the first disposable DSN dialog decline the Altium Designer (DbLib)
+   preview, then accept it. Verify Open read-only and Do not create
+   database, and save. On reopen verify Custom, clear only Open read-only
+   and save. The script checks both saved profiles and ODBC access modes.
+2. ADO updates the random resistor in a transaction, reads back the
+   change and rolls it back. The script compares all rows before the UI.
+3. At READY ALTIUM EDIT open only the generated Edit.DbLib. In Table
+   Browser change Description on the 47k resistor to AD-47k and on the
+   100n capacitor to AD-100n Ёж. Leave each row, report Y for accepted,
+   N for unavailable or E for error. Reopen the file and verify both
+   descriptions and the two 16-digit fields. Close Altium before Enter.
+4. Review screenshots, the separate provider and editor traces, SQLite
+   values, storage classes, schema and integrity. Expect exactly those
+   two changes. An ADO update alone cannot confirm Table Browser editing.
+   Windows verification is pending.
 
 ## Connection and encoding suite
 

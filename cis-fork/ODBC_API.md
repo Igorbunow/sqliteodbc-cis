@@ -1272,9 +1272,11 @@ The [Windows upgrade preview](tests/WINDOWS-ACCEPTANCE.md#upgrade-preview)
 passed on alpha.375. It exercised the decision to offer the same optional
 components on an RC upgrade without replacing the installed driver.
 
-1. Check [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
-   on this Windows x64 baseline. Review any differences between ODBC,
-   ADO and the DbLib editor before building the candidate.
+1. [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
+   passed read-only browsing on alpha.375. On alpha.376 check the new
+   preset, ADO transaction rollback and two live Table Browser updates
+   independently. Resolve reproducible driver issues before the first
+   local Windows x64 candidate.
 2. Repeat the acceptance suites on that exact installer and DLL, including
    the real upgrade, removal, reinstall and recovery checks. Recheck live
    Capture and the manager limitations before a release decision.

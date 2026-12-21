@@ -1,9 +1,10 @@
-# Called by test_altium_dblib.py. Read only the disposable catalog through MSDASQL.
+# Only the disposable edit test requests a transaction on the synthetic row.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^CIS_TEST_[0-9a-f]{16}$')][string]$Dsn,
     [Parameter(Mandatory=$true)][ValidatePattern('^\d{8}T\d{6}\.\d{6}Z$')][string]$Session,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9A-F]{6}$')][string]$Token,
-    [Parameter(Mandatory=$true)][string]$Description
+    [Parameter(Mandatory=$true)][string]$Description,
+    [switch]$Edit
 )
 $ErrorActionPreference = 'Stop'
 $Log = Join-Path $PSScriptRoot "logs\$Session\ado.log"
@@ -12,6 +13,7 @@ $Writer.AutoFlush = $true
 $Connection = $null
 $Rows = $null
 $Status = 1
+$Active = $false
 try {
     if (![Environment]::Is64BitProcess) { throw 'Expected 64-bit PowerShell.' }
     $Connection = New-Object -ComObject ADODB.Connection
@@ -61,6 +63,26 @@ try {
         if (!$Found -or $Count -ne 2) { $Issues += "$Table rows" }
     }
     if ($Issues.Count) { throw ($Issues -join ', ') }
+    if ($Edit) {
+        $Where = "WHERE [PartNumber]='R-$Token' AND [PartValue]='47k'"
+        $Query = "SELECT [Description] FROM [Resistors] $Where"
+        [void]$Connection.BeginTrans()
+        $Active = $true
+        [void]$Connection.Execute("UPDATE [Resistors] SET [Description]='ADO-$Token' $Where")
+        $Rows = $Connection.Execute($Query)
+        if ($Rows.EOF -or [string]$Rows.Fields.Item('Description').Value -cne "ADO-$Token") {
+            throw 'ADO update did not change the test row.'
+        }
+        $Rows.Close()
+        $Connection.RollbackTrans()
+        $Active = $false
+        $Rows = $Connection.Execute($Query)
+        if ($Rows.EOF -or [string]$Rows.Fields.Item('Description').Value -cne $Description) {
+            throw 'ADO rollback did not restore the test row.'
+        }
+        $Rows.Close()
+        $Writer.WriteLine('PASS ADO update, readback and rollback')
+    }
     $Writer.WriteLine('PASS MSDASQL')
     $Status = 0
 } catch {
@@ -73,6 +95,7 @@ try {
 } finally {
     try {
         if ($null -ne $Rows -and $Rows.State -eq 1) { $Rows.Close() }
+        if ($Active) { $Connection.RollbackTrans() }
         if ($null -ne $Connection -and $Connection.State -eq 1) { $Connection.Close() }
     } finally {
         $Writer.Dispose()

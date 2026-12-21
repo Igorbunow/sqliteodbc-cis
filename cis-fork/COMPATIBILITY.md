@@ -88,6 +88,13 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
   Custom without resetting values. All supported DSN options stay editable
   subject to real engine constraints. Preserve paths, trace, transaction and
   other unrelated options. No stored preset key or application detection.
+- Alpha.376 adds [Altium Designer (DbLib)](README.md#altium-designer-dblib-on-windows-x64).
+  It sets OEMCP/ForceOEMCP/NoWCHAR to 0/0/0, CatalogMode to Standard,
+  ForceDSNDatabase/AdvisoryAccessMode/IgnoreConnectionReadOnly to 0/0/0,
+  BigInt and BigIntAsText to 0 and NoCreat to 1. Changes to those last
+  three fields also return this preset to Custom. ReadOnly, UnicodeSearch
+  and DecimalTypes stay as configured. A writable DSN remains writable
+  subject to the application request, file permissions and SQLite policy.
 - Advanced offers JournalMode (Leave unchanged, DELETE, TRUNCATE, PERSIST,
   MEMORY, WAL, OFF). Confirm new requests before saving the DSN. Only a
   writable connection applies the request. SQLite reports the actual mode.
@@ -1936,8 +1943,9 @@ use an explicit application C type and handle conversion diagnostics.
 
 **BIGINT as text** (`BigIntAsText=1`, alpha.354) is an independent
 Compatibility option for clients that use a 32-bit buffer for SQL_BIGINT.
-By default it is off, including on new OrCAD CIS profiles. Selecting a
-preset preserves the checkbox. The connection string can explicitly
+By default it is off, including on new OrCAD CIS profiles. The Altium
+Designer preset clears the checkbox. Other presets preserve it.
+The connection string can explicitly
 override the saved value with 0 or 1. A silent connection that inherits
 the setting omits it from the completed string so a later replay reads
 the current DSN setting.
