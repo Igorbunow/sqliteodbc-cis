@@ -2553,9 +2553,8 @@ def cursor_state(api, dbc, dll, step, write_dbc):
                     if parts == good:
                         api.ok(rc, 3, st, 'Valid calendar value')
                     else:
-                        state = '22007' if typ == 93 else '22008'
-                        require(rc == -1 and any(d[0] == state for d in api.diagnostics(3, st)),
-                                f'Expected {state} for {parts}, got {rc}')
+                        require(rc == -1 and any(d[0] == '22007' for d in api.diagnostics(3, st)),
+                                f'Expected 22007 for {parts}, got {rc}')
                         location(st, 1, 1)
     with api.handle(3, dbc) as st:
         api.exec(st, 'SELECT v FROM dates77 ORDER BY rowid')

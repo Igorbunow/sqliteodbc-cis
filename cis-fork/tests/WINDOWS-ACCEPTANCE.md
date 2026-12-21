@@ -96,7 +96,22 @@ checks confirmed SQLite integrity in all six files. Row IDs, storage
 classes and every text and binary value matched the Linux run byte for
 byte, including 112,000-byte text and 70,000-byte binary values.
 
-The upgrade from alpha.3 and installed Windows tests are pending.
+The installed upgrade from alpha.3 passed in `20261221T225714.853121Z`
+with the same DLL and all 41 transferred files verified. Both wizards
+exited with zero. Simulation, component mask 7, all 16 temporary DSN
+settings, read-only protection, cleanup, CIS BIGINT and replay passed.
+
+Run `20261221T225730.045036Z` passed 1,728 transfers across direct W
+and manager A/W with ODBC 3.0 and 3.8. Default and explicit zero
+reported N with 96 rows each. Strict mode reported Y with 78 rows each.
+The saved policy, replay, override and cleanup passed. Independent
+read-only checks confirmed integrity and matched stored values against
+Linux in all 37 files (18 length, seven parameter and 12 timestamp).
+The contract checks passed 84 conversions, 3,216 text inputs, 48 CP1251
+cases and 72 transaction checks. All 18 unknown-length controls reported N.
+Temporal metadata, cursor lifetime and legacy handles passed as well.
+The automatic run does not check the visual appearance of tooltips.
+
 The installed suite `--lengths` includes
 the alpha.3 checks. A standalone rerun on the matching installation
 needs the candidate test directory and its verified package.
@@ -116,6 +131,24 @@ On the second opening, confirm the check mark, clear it and click **OK**.
 The separate `--portable DLL_SHA256` form loads only the pinned packaged
 DLL. Expect 576 direct transfers. It skips installation, manager calls
 and DSN configuration. Do not count this as full Windows acceptance.
+
+## 0.3.0-alpha.5 structured date and time inputs
+
+The installed Windows upgrade from alpha.4 is pending. Use the candidate's
+UPGRADE.md for the pinned command. The `--lengths` suite includes the
+expanded timestamp test. To rerun just that test from the matching
+candidate directory after installation, use
+
+```powershell
+py -3-64 -X utf8 .\test_timestamp_conversions.py
+```
+
+In `logs/<UTC run>/timestamps.log` expect both the DATE and TIME inputs
+line and `PASS TIMESTAMP CONVERSIONS 12 configurations`. Each database
+must retain five rows in each of calendar and julian. The corrected
+array retry skips the completed row and preserves NULL. The cursor retry
+stores exactly eight characters after a rejected date. The current date
+is evaluated on the Windows computer.
 
 ## GitHub release v0.2.0
 

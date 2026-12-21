@@ -152,6 +152,23 @@ Add `--baseline` when checking the previous alpha.3 library.
 python3 test_deferred_lengths.py --library /absolute/path/to/sqlite3odbc.so
 ```
 
+### Structured date and time inputs
+
+On 0.3.0-alpha.4, a C date bound to TIMESTAMP returned only ten
+characters in SELECT ?. The [0.3.0-alpha.5 rules](COMPATIBILITY.md#structured-calendar-inputs)
+follow the ODBC tables for [C dates](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-date?view=sql-server-ver17)
+and [C times](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-time?view=sql-server-ver17).
+The [timestamp suite](tests/test_timestamp_conversions.py) checks both
+structures with immediate and deferred binding, ten timestamp scales,
+all six character targets, Julian conversion, array error recovery,
+SQLBulkOperations and SQLSetPos. Separate readers check the stored rows.
+Linux runs in Pacific/Kiritimati and Pacific/Pago_Pago verified distinct
+local dates with the same driver. Run from the tests directory.
+
+```sh
+python3 test_timestamp_conversions.py --library /absolute/path/to/sqlite3odbc.so
+```
+
 ### Repeat the audit
 
 Run from the directory containing the script and its test dependencies.
@@ -1442,6 +1459,18 @@ The same three ANSI field length differences occurred under ODBC 2,
 detachment through the Windows manager remains necessary on this host.
 
 ## Remaining work
+
+### 0.3.0 conversion and client checks
+
+1. Audit character input to TIME and TIMESTAMP. Compare narrow and wide
+   parameters, split input, cursor writes, precision loss, invalid dates,
+   time zone suffixes and values accepted by existing SQLite clients.
+2. Repeat parameter and transaction checks with pyodbc, System.Data.Odbc
+   and ADO on Windows. Record the types and widths requested by each
+   client and compare persisted values through an independent reader.
+3. Run the combined regression, Capture 25.1 derivation and database
+   switching, Altium browsing, installer upgrade and recovery before
+   selecting a release candidate.
 
 The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
 passed with a disposable DSN on alpha.353. Keep it in the

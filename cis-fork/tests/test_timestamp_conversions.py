@@ -1,8 +1,8 @@
-"""Check structured timestamp conversions directly and through the ODBC manager."""
+"""Check structured temporal conversions directly and through the ODBC manager."""
 import argparse
 from contextlib import closing
 import ctypes as C
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
@@ -27,23 +27,123 @@ def bind_one(api, db, raw, target, width, scale, expected, deferred=False, ctype
     """Compare either an exact SQLite value or a precise execution error."""
     with api.handle(3, db) as st:
         api.ok(api.prepare(st, api.inbuf('SELECT ?'), -3), 'Prepare')
-        value = C.create_string_buffer(raw or bytes(16), 16)
-        length = L(-1 if raw is None else -2 if deferred else 16)
-        api.ok(api.bindparam(st, 1, 1, ctype, target, width, scale, value, 16, C.byref(length)), 'Bind')
+        size = 16 if ctype in (11, 93) else 6
+        value = C.create_string_buffer(raw or bytes(size), size)
+        length = L(-1 if raw is None else -2 if deferred else size)
+        api.ok(api.bindparam(st, 1, 1, ctype, target, width, scale, value, size, C.byref(length)), 'Bind')
+        start = date.today()
         rc = api.execute(st)
         if deferred and raw is not None:
             token = P()
             api.ok(rc, 'Execute deferred', (99,))
             api.ok(api.paramdata(st, C.byref(token)), 'Request timestamp', (99,))
             require(token.value == C.addressof(value), 'Timestamp token changed')
-            api.ok(api.putdata(st, value, 16), 'Send timestamp')
+            api.ok(api.putdata(st, value, size), 'Send temporal value')
             rc = api.paramdata(st, C.byref(token))
         if expected in ('22007', '22008', '22001', '07006'):
             api.expect_state(st, rc, expected)
         else:
             api.ok(rc, f'Execute for {expected}')
             api.ok(api.fetch(st), 'Fetch timestamp')
-            api.read(st, 1, 1, None if expected is None else (expected.encode() + b'\0', len(expected)))
+            if callable(expected):
+                out, n = C.create_string_buffer(48), L()
+                api.ok(api.getdata(st, 1, 1, out, 48, C.byref(n)), 'Read local date')
+                choices = {expected(day).encode() for day in (start, date.today())}
+                require(out.value in choices and n.value == len(out.value), f'{out.value!r} outside {choices}')
+            else:
+                api.read(st, 1, 1, None if expected is None else (expected.encode() + b'\0', len(expected)))
+
+
+def calendar_inputs(api, db, julian):
+    day = struct.pack('=hHH', 2000, 1, 1)
+    noon = struct.pack('=HHH', 12, 0, 0)
+    for source, legacy, raw, bad, text, number in (
+            (91, 9, day, struct.pack('=hHH', 1900, 2, 29), '2000-01-01', '2451544.5'),
+            (92, 10, noon, struct.pack('=HHH', 24, 0, 0), '12:00:00', '2451545.0')):
+        width = len(text)
+
+        def timestamp(scale):
+            suffix = '.' + '0' * scale if scale else ''
+            if source == 91:
+                return number if julian else text + ' 00:00:00' + suffix
+            if julian:
+                return lambda today: f'{today.toordinal() + 1721425}.0'
+            return lambda today: f'{today} 12:00:00{suffix}'
+
+        for deferred in (False, True):
+            def check(target, size, expected, data=raw, scale=0):
+                bind_one(api, db, data, target, size, scale, expected, deferred, source)
+
+            for scale in range(10):
+                check(93, 20 + scale if scale else 19, timestamp(scale), scale=scale)
+            check(source, width, number if julian else text)
+            check(source, width, '22007', bad)
+            check(93, 19, '22007', bad)
+            check(93, 19, None, None)
+            if source == 91:
+                check(92, 8, '07006')
+            else:
+                check(91, 10, '07006')
+            check(4, 10, '07006')
+            check(8, 15, number if julian else '07006')
+            for target in (1, 12, -1, -8, -9, -10):
+                check(target, width, text)
+                check(target, width - 1, '22001')
+                check(target, width, '22008', bad)
+        if api.direct:
+            bind_one(api, db, raw, legacy, width, 0, number if julian else text, ctype=legacy)
+            bind_one(api, db, raw, 11, 19, 0, timestamp(0), ctype=legacy)
+
+
+def calendar_writes(api, db, julian):
+    table = 'julian' if julian else 'calendar'
+    api.sql(db, f'CREATE TABLE {table}(id INTEGER PRIMARY KEY, ts TIMESTAMP(6), txt VARCHAR(8))')
+    api.sql(db, f'INSERT INTO {table}(id) VALUES(1)')
+    day = struct.pack('=hHH', 2000, 1, 1)
+    noon = struct.pack('=HHH', 12, 0, 0)
+    with api.handle(3, db) as st:
+        sql = f'INSERT INTO {table}(ts) VALUES(?)'
+        api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare calendar array')
+        raw = C.create_string_buffer(day + struct.pack('=hHH', 1900, 2, 29) + day)
+        sizes, states, done, ops = (L * 3)(6, 6, -1), (U * 3)(), UL(), (U * 3)()
+        for attr, arg in ((22, P(3)), (19, ops), (20, states), (21, C.byref(done))):
+            api.ok(api.setattr(st, attr, arg, 0), f'Set {attr}')
+        api.ok(api.bindparam(st, 1, 1, 91, 93, 26, 6, raw, 6, sizes), 'Bind calendar array')
+        api.expect_state(st, api.execute(st), '22007')
+        require(done.value == 2 and states[:] == [0, 5, 7], f'Invalid date statuses {done.value} {states[:]}')
+        ops[0] = 1
+        raw[6:12] = day
+        api.ok(api.execute(st), 'Retry corrected date and NULL')
+        require(done.value == 3 and states[:] == [7, 0, 0], f'Retry statuses {done.value} {states[:]}')
+    for add in (True, False):
+        with api.handle(3, db) as st:
+            api.ok(api.setattr(st, 6, P(3), 0), 'Static calendar cursor')
+            api.ok(api.exec(st, api.inbuf(f'SELECT id,ts,txt FROM {table} WHERE id=1'), -3), 'Cursor')
+            if not add:
+                api.ok(api.fetch(st), 'Position')
+            buf, size = C.create_string_buffer(day if add else noon, 6), L(6)
+            api.ok(api.bind(st, 2, 91 if add else 92, buf, 6, C.byref(size)), 'Timestamp target')
+            for ctype, raw in ((91, day), (92, noon)):
+                txt = C.create_string_buffer(raw, 6)
+                api.ok(api.bind(st, 3, ctype, txt, 6, C.byref(size)), 'Short text target')
+                rc = api.bulk(st, 4) if add else api.pos(st, 1, 2, 0)
+                if ctype == 91:
+                    api.expect_state(st, rc, '22001')
+                else:
+                    api.ok(rc, 'Retry with exact width')
+
+
+def check_calendar(observer, start):
+    for table in ('calendar', 'julian'):
+        rows = observer.execute(f'SELECT id,ts,txt FROM {table} ORDER BY id').fetchall()
+        choices = []
+        for today in (start, date.today()):
+            noon, day = f'{today} 12:00:00.000000', '2000-01-01 00:00:00.000000'
+            if table == 'julian':
+                noon, day = today.toordinal() + 1721425, 2451544.5
+            choices.append([(1, noon, '12:00:00'), (2, day, None), (3, day, None),
+                            (4, None, None), (5, day, '12:00:00')])
+        require(rows in choices, f'{table} stored {rows}')
 
 
 def inputs(api, db, truncate):
@@ -208,7 +308,10 @@ def run(folder, report):
                 report('Testing', path.name)
                 cs = f'DRIVER={{{driver}}};Database={path};StepAPI={step};'
                 option = f'{OPTION}=1;' if truncate else ''
+                start = date.today()
                 with api.opened(cs + option, 380) as db:
+                    calendar_inputs(api, db, False)
+                    calendar_writes(api, db, False)
                     echoed = [v for v in api.completed.split(';') if v.startswith(OPTION + '=')]
                     require(echoed == ([option[:-1]] if option else []), f'Completed options {echoed}')
                     inputs(api, db, truncate)
@@ -216,6 +319,8 @@ def run(folder, report):
                     cursor_writes(api, db, truncate)
                     outputs(api, db)
                 with api.opened(cs + 'JDConv=1;' + option, 3) as db:
+                    calendar_inputs(api, db, True)
+                    calendar_writes(api, db, True)
                     bind_one(api, db, stamp(0), 12, 19, 0, BASE)
                     bind_one(api, db, stamp(0, (0, 0, 0), (2000, 1, 1)), 91, 10, 0, '2451544.5')
                     bind_one(api, db, stamp(0, (12, 0, 0)), 92, 8, 0, '2451545.0')
@@ -223,6 +328,7 @@ def run(folder, report):
                     if not truncate:
                         bind_one(api, db, stamp(1), 93, 19, 0, '22008')
                 with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as observer:
+                    check_calendar(observer, start)
                     batch = observer.execute('SELECT ts FROM batch ORDER BY rowid').fetchall()
                     items = observer.execute('SELECT ts,d,t,short FROM items ORDER BY id').fetchall()
                     suffixes = ['123', '234', '345'] if truncate else ['123']
@@ -232,6 +338,7 @@ def run(folder, report):
                 count += 1
                 report('PASS', path.name)
     require(count == 12, 'Incomplete timestamp matrix')
+    report('PASS DATE and TIME inputs, scale 0..9, Julian storage, array and cursor retry', count, 'configurations')
     if WINDOWS:
         dsn(dm, path, dll, args.gui, report)
     report('PASS TIMESTAMP CONVERSIONS', count, 'configurations')

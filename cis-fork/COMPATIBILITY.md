@@ -137,6 +137,7 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | BigIntAsText | Off. [BIGINT as text](#bigint-presentation) affects declared BIGINT columns throughout the connection. | Legacy clients |
 | DecimalTypes, ExactBinaryDecimal | Off. The former controls [declared decimal metadata](#declared-decimal-types). The latter uses the exact binary input for fractional decimal conversion. | Numeric |
 | TruncateTimestamp | Off. Allow truncation of fractional seconds when writing [timestamp structures](#structured-timestamp-conversions) to TIMESTAMP. | Compatibility |
+| StrictDataLength | Off. Enforce declared byte counts for [deferred input](#deferred-input-length-policy). | Compatibility |
 | ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
 | CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
@@ -1034,8 +1035,10 @@ After a rejected value restart execution to request a new token.
 ## Alpha.77 Structured date and time inputs
 
 DATE_STRUCT, TIME_STRUCT and TIMESTAMP_STRUCT inputs are validated
-before text or Julian conversion. Invalid fields return 22008 with
-the input location. Accepted years are 0000 through 9999 with Gregorian
+before text or Julian conversion. Alpha.77 reported invalid fields as
+22008 with the input location. For the current target-specific states see
+[structured calendar inputs](#structured-calendar-inputs).
+Accepted years are 0000 through 9999 with Gregorian
 leap years. Time fields range from 00:00:00 through 23:59:59 and
 timestamp fractions from 0 through 999999999 nanoseconds. Existing
 text output precision is unchanged. SQL NULL skips field checks.
@@ -1385,6 +1388,30 @@ Out-of-range precision uses zero fractional digits for TIME and three
 for TIMESTAMP or DATETIME. A two-argument declaration keeps its second
 argument as the precision. SQL_TIME_STRUCT has whole seconds only.
 Use SQL_C_CHAR or SQL_C_WCHAR to retrieve the stored fractional time text.
+
+## Structured calendar inputs
+
+From 0.3.0-alpha.5, SQL_C_DATE and SQL_C_TYPE_DATE supply a calendar
+date. SQL_C_TIME and SQL_C_TYPE_TIME supply whole seconds. The SQL
+target controls the conversion for parameters and cursor writes.
+
+| SQL target | C date | C time |
+| --- | --- | --- |
+| DATE | YYYY-MM-DD | 07006 |
+| TIME | 07006 | hh:mm:ss |
+| TIMESTAMP(p) | The same day at midnight | The local date when converted and the supplied time |
+| Narrow or wide text | YYYY-MM-DD | hh:mm:ss |
+
+TIMESTAMP(p) fills all p fractional digits with zeros. A prepared time
+can therefore acquire a different date when executed after midnight.
+Bind a complete timestamp if the application needs a specific date.
+Invalid fields return 22007 for temporal targets and 22008 for text.
+A positive text width below 10 for dates or 8 for times returns 22001.
+SQL NULL bypasses conversion. With JDConv enabled, temporal and floating
+targets use Julian days. Standalone times use 2000-01-01 as their epoch.
+Character targets still receive formatted text. Other targets return 07006.
+These rules concern C structures. Text parameters follow the separate
+[character input policy](#character-parameter-input).
 
 ## Structured timestamp conversions
 

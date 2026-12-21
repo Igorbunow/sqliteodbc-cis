@@ -6170,22 +6170,45 @@ odbc_stamp_diff(sqlite3_context *ctx, int argc, sqlite3_value **v)
     }
 }
 
-/* Local wall clock for ODBC escapes only. Native SQLite keeps UTC.
- * Never mark these functions deterministic or cache a prepared value. */
+/* The ODBC clock escapes and TIME to TIMESTAMP use local civil time.
+ * Native SQLite keeps UTC. Read the clock at execution, never at prepare. */
+static int
+local_timestamp(TIMESTAMP_STRUCT *v)
+{
+#ifdef _WIN32
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    v->year = t.wYear;
+    v->month = t.wMonth;
+    v->day = t.wDay;
+    v->hour = t.wHour;
+    v->minute = t.wMinute;
+    v->second = t.wSecond;
+    v->fraction = t.wMilliseconds * 1000000;
+#else
+    struct timeval tv;
+    struct tm t;
+    if (gettimeofday(&tv, NULL) || !localtime_r(&tv.tv_sec, &t)) return 0;
+    v->year = t.tm_year + 1900;
+    v->month = t.tm_mon + 1;
+    v->day = t.tm_mday;
+    v->hour = t.tm_hour;
+    v->minute = t.tm_min;
+    v->second = t.tm_sec;
+    v->fraction = tv.tv_usec * 1000;
+#endif
+    return 1;
+}
+
 enum clock_kind { CLOCK_DATE_PART, CLOCK_TIME_PART, CLOCK_STAMP_PART };
 
 static void
 odbc_local_clock(sqlite3_context *ctx, int argc, sqlite3_value **args)
 {
     enum clock_kind kind = *(enum clock_kind *)sqlite3_user_data(ctx);
-    int year, month, day, hour, minute, second, nanos, precision = 0;
+    TIMESTAMP_STRUCT v;
+    int precision = 0;
     char text[48];
-#ifdef _WIN32
-    SYSTEMTIME t;
-#else
-    struct timeval tv;
-    struct tm t;
-#endif
 
     if (argc) {
         double n;
@@ -6198,30 +6221,12 @@ odbc_local_clock(sqlite3_context *ctx, int argc, sqlite3_value **args)
         }
         precision = (int)n;
     }
-#ifdef _WIN32
-    GetLocalTime(&t);
-    year = t.wYear;
-    month = t.wMonth;
-    day = t.wDay;
-    hour = t.wHour;
-    minute = t.wMinute;
-    second = t.wSecond;
-    nanos = t.wMilliseconds * 1000000;
-#else
-    if (gettimeofday(&tv, NULL) || !localtime_r(&tv.tv_sec, &t)) {
+    if (!local_timestamp(&v)) {
         sqlite3_result_error(ctx, "local clock unavailable", -1);
         return;
     }
-    year = t.tm_year + 1900;
-    month = t.tm_mon + 1;
-    day = t.tm_mday;
-    hour = t.tm_hour;
-    minute = t.tm_min;
-    second = t.tm_sec;
-    nanos = (int)tv.tv_usec * 1000;
-#endif
-    snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d.%09d",
-             year, month, day, hour, minute, second, nanos);
+    snprintf(text, sizeof(text), "%04d-%02d-%02d %02d:%02d:%02d.%09u",
+             v.year, v.month, v.day, v.hour, v.minute, v.second, (unsigned)v.fraction);
     text[precision ? 20 + precision : 19] = 0;
     if (kind == CLOCK_DATE_PART) text[10] = 0;
     sqlite3_result_text(ctx, text + (kind == CLOCK_TIME_PART ? 11 : 0),
@@ -9116,32 +9121,6 @@ range:
 }
 #endif
 
-static int
-valid_temporal_input(STMT *s, int type, SQLPOINTER value)
-{
-    switch (type) {
-#ifdef SQL_C_TYPE_DATE
-    case SQL_C_TYPE_DATE:
-#endif
-    case SQL_C_DATE: {
-        const DATE_STRUCT *v = value;
-        if (valid_calendar_day(v->year, v->month, v->day)) return 1;
-        break;
-    }
-#ifdef SQL_C_TYPE_TIME
-    case SQL_C_TYPE_TIME:
-#endif
-    case SQL_C_TIME: {
-        const TIME_STRUCT *v = value;
-        if (v->hour < 24 && v->minute < 60 && v->second < 60) return 1;
-        break;
-    }
-    default:
-        return 1;
-    }
-    setstat(s, -1, "date or time field out of range", "22008");
-    return 0;
-}
 
 /* Return the representable nanoseconds without rounding into the next second. */
 static SQLUINTEGER
@@ -9157,21 +9136,51 @@ timestamp_at_scale(SQLUINTEGER fraction, int scale)
 /* Both parameter and cursor writes convert to the SQL target before binding.
  * Return the SQLite storage class, or zero with a statement diagnostic. */
 static int
-timestamp_value(STMT *s, const TIMESTAMP_STRUCT *input, int type, int scale,
-                SQLULEN width, char *text, double *julian)
+temporal_value(STMT *s, int ctype, const void *input, int type, int scale,
+               SQLULEN width, char *text, double *julian)
 {
-    TIMESTAMP_STRUCT v = *input;
+    TIMESTAMP_STRUCT v = {0};
+    int source = catalog_datetime(ctype);
     int target = catalog_datetime(type);
     int chars = desc_character(type);
 
-    /* TIME ignores the date. Match the epoch used for a TIME_STRUCT. */
-    if (target == SQL_CODE_TIME) {
-        v.year = 2000;
-        v.month = v.day = 1;
+    if ((source == SQL_CODE_DATE && target == SQL_CODE_TIME) ||
+        (source == SQL_CODE_TIME && target == SQL_CODE_DATE)) {
+        setstat(s, -1, "unsupported date/time conversion", "07006");
+        return 0;
+    }
+    if (source == SQL_CODE_DATE) {
+        const DATE_STRUCT *date = input;
+        v.year = date->year;
+        v.month = date->month;
+        v.day = date->day;
+    } else if (source == SQL_CODE_TIME) {
+        const TIME_STRUCT *clock = input;
+        if (target == SQL_CODE_TIMESTAMP) {
+            if (!local_timestamp(&v)) {
+                setstat(s, -1, "local clock unavailable", "HY000");
+                return 0;
+            }
+            v.fraction = 0;
+        } else {
+            /* Preserve the Julian epoch for standalone times. */
+            v.year = 2000;
+            v.month = v.day = 1;
+        }
+        v.hour = clock->hour;
+        v.minute = clock->minute;
+        v.second = clock->second;
+    } else {
+        v = *(const TIMESTAMP_STRUCT *)input;
+        /* TIME ignores the date, even if those fields are not valid. */
+        if (target == SQL_CODE_TIME) {
+            v.year = 2000;
+            v.month = v.day = 1;
+        }
     }
     if (!valid_calendar_day(v.year, v.month, v.day) || v.hour >= 24 ||
         v.minute >= 60 || v.second >= 60 || v.fraction >= 1000000000U) {
-        setstat(s, -1, "invalid timestamp", chars ? "22008" : "22007");
+        setstat(s, -1, "invalid date or time", chars ? "22008" : "22007");
         return 0;
     }
     if (target == SQL_CODE_DATE) {
@@ -9185,16 +9194,16 @@ timestamp_value(STMT *s, const TIMESTAMP_STRUCT *input, int type, int scale,
         if (kept != v.fraction && !((DBC *)s->dbc)->truncate_timestamp) goto loss;
         v.fraction = kept;
     } else if (chars) {
-        /* Use the shortest exact fractional suffix. Never erase seconds
-         * or significant digits to fit a character buffer. */
+        /* Preserve the source fields. Use the shortest exact fractional suffix. */
+        target = source;
         scale = 0;
         while (scale < 9 && timestamp_at_scale(v.fraction, scale) != v.fraction) ++scale;
-        if (width && width < (SQLULEN)datetime_width(SQL_CODE_TIMESTAMP, scale)) {
-            setstat(s, -1, "timestamp exceeds character width", "22001");
+        if (width && width < (SQLULEN)datetime_width(target, scale)) {
+            setstat(s, -1, "date or time exceeds character width", "22001");
             return 0;
         }
     } else if (!*s->jdconv || (type != SQL_DOUBLE && type != SQL_FLOAT && type != SQL_REAL)) {
-        setstat(s, -1, "unsupported timestamp conversion", "07006");
+        setstat(s, -1, "unsupported temporal conversion", "07006");
         return 0;
     }
     if (*s->jdconv && !chars) {
@@ -9466,7 +9475,6 @@ setupparam(STMT *s, char *sql, int pnum)
             return SQL_ERROR;
         }
     }
-    if (!valid_temporal_input(s, type, input)) return SQL_ERROR;
     switch (type) {
     case SQL_C_NUMERIC:
         if (numeric_input(s, &aligned.numeric, numeric_precision, numeric_scale,
@@ -9726,60 +9734,16 @@ setupparam(STMT *s, char *sql, int pnum)
     case SQL_C_TYPE_DATE:
 #endif
     case SQL_C_DATE:
-	if (*s->jdconv) {
-	    int a, b, x1, x2, y, m, d;
-
-	    p->s3type = SQLITE_FLOAT;
-	    p->s3size = sizeof (double);
-	    y = ((DATE_STRUCT *) input)->year;
-	    m = ((DATE_STRUCT *) input)->month;
-	    d = ((DATE_STRUCT *) input)->day;
-	    if (m <= 2) {
-		y--;
-		m += 12;
-	    }
-	    a = y / 100;
-	    b = 2 - a + (a / 4);
-	    x1 = 36525 * (y + 4716) / 100;
-	    x2 = 306001 * (m + 1) / 10000;
-	    p->s3dval = x1 + x2 + d + b - 1524.5;
-	    break;
-	}
-	sprintf(p->strbuf, "%04d-%02d-%02d",
-		((DATE_STRUCT *) input)->year,
-		((DATE_STRUCT *) input)->month,
-		((DATE_STRUCT *) input)->day);
-	p->s3type = SQLITE_TEXT;
-	p->s3size = -1;
-	p->s3val = p->strbuf;
-	break;
 #ifdef SQL_C_TYPE_TIME
     case SQL_C_TYPE_TIME:
 #endif
     case SQL_C_TIME:
-	if (*s->jdconv) {
-	    p->s3type = SQLITE_FLOAT;
-	    p->s3size = sizeof (double);
-	    p->s3dval = 2451544.5 +
-	       (((TIME_STRUCT *) input)->hour * 3600000.0 +
-		((TIME_STRUCT *) input)->minute * 60000.0 +
-		((TIME_STRUCT *) input)->second * 1000.0) / 86400000.0;
-	    break;
-	}
-	sprintf(p->strbuf, "%02d:%02d:%02d",
-		((TIME_STRUCT *) input)->hour,
-		((TIME_STRUCT *) input)->minute,
-		((TIME_STRUCT *) input)->second);
-	p->s3type = SQLITE_TEXT;
-	p->s3size = -1;
-	p->s3val = p->strbuf;
-	break;
 #ifdef SQL_C_TYPE_TIMESTAMP
     case SQL_C_TYPE_TIMESTAMP:
 #endif
     case SQL_C_TIMESTAMP:
-        p->s3type = timestamp_value(s, input, p->stype, p->scale, p->coldef,
-                                    p->strbuf, &p->s3dval);
+        p->s3type = temporal_value(s, type, input, p->stype, p->scale, p->coldef,
+                                   p->strbuf, &p->s3dval);
         if (!p->s3type) return SQL_ERROR;
         p->s3size = p->s3type == SQLITE_FLOAT ? (int)sizeof(double) : -1;
         p->s3val = p->s3type == SQLITE_TEXT ? p->strbuf : NULL;
@@ -19094,7 +19058,6 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
         rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
         goto bound;
     }
-    if (!valid_temporal_input(s, type, dp)) return SQL_ERROR;
     /* The array stride is SQLLEN, but SQLite receives a single int-sized value. */
     if (width > INT_MAX) width = INT_MAX;
     if ((type == SQL_C_BINARY || type == SQL_C_CHAR) &&
@@ -19266,74 +19229,17 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
     case SQL_C_TYPE_DATE:
 #endif
     case SQL_C_DATE:
-	if (*s->jdconv) {
-	    int a, b, x1, x2, y, m, dd;
-	    double v;
-
-	    y = ((DATE_STRUCT *) dp)->year;
-	    m = ((DATE_STRUCT *) dp)->month;
-	    dd = ((DATE_STRUCT *) dp)->day;
-	    if (m <= 2) {
-		y--;
-		m += 12;
-	    }
-	    a = y / 100;
-	    b = 2 - a + (a / 4);
-	    x1 = 36525 * (y + 4716) / 100;
-	    x2 = 306001 * (m + 1) / 10000;
-	    v = x1 + x2 + dd + b - 1524.5;
-	    rc = sqlite3_bind_double(stmt, si, v);
-	    if (d->trace) {
-		fprintf(d->trace, "-- parameter %d: %g\n", si, v);
-		fflush(d->trace);
-	    }
-	} else {
-	    sprintf(strbuf, "%04d-%02d-%02d",
-		    ((DATE_STRUCT *) dp)->year,
-		    ((DATE_STRUCT *) dp)->month,
-		    ((DATE_STRUCT *) dp)->day);
-	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
-	    if (d->trace) {
-		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);
-		fflush(d->trace);
-	    }
-	}
-	break;
 #ifdef SQL_C_TYPE_TIME
     case SQL_C_TYPE_TIME:
 #endif
     case SQL_C_TIME:
-	if (*s->jdconv) {
-	    double v;
-
-	    v = 2451544.5 +
-	       (((TIME_STRUCT *) dp)->hour * 3600000.0 +
-		((TIME_STRUCT *) dp)->minute * 60000.0 +
-		((TIME_STRUCT *) dp)->second * 1000.0) / 86400000.0;
-	    rc = sqlite3_bind_double(stmt, si, v);
-	    if (d->trace) {
-		fprintf(d->trace, "-- parameter %d: %g\n", si, v);
-		fflush(d->trace);
-	    }
-	} else {
-	    sprintf(strbuf, "%02d:%02d:%02d",
-		    ((TIME_STRUCT *) dp)->hour,
-		    ((TIME_STRUCT *) dp)->minute,
-		    ((TIME_STRUCT *) dp)->second);
-	    rc = sqlite3_bind_text(stmt, si, strbuf, -1, SQLITE_TRANSIENT);
-	    if (d->trace) {
-		fprintf(d->trace, "-- parameter %d: '%s'\n", si, strbuf);
-		fflush(d->trace);
-	    }
-	}
-	break;
 #ifdef SQL_C_TYPE_TIMESTAMP
     case SQL_C_TYPE_TIMESTAMP:
 #endif
     case SQL_C_TIMESTAMP: {
         double day;
-        int storage = timestamp_value(s, dp, c->type, c->prec,
-                                      c->size > 0 ? (SQLULEN)c->size : 0, strbuf, &day);
+        int storage = temporal_value(s, type, dp, c->type, c->prec,
+                                     c->size > 0 ? (SQLULEN)c->size : 0, strbuf, &day);
         if (!storage) return SQL_ERROR;
         if (storage == SQLITE_FLOAT) {
             rc = sqlite3_bind_double(stmt, si, day);

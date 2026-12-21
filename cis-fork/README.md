@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Development version 0.3.0-alpha.3** targets Windows x64 with SQLite 3.55.0. The installer
+**Development version 0.3.0-alpha.5** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
@@ -47,6 +47,12 @@ was supplied. If a client depends on errors for incomplete or excess data,
 enable **Compatibility → Strict data lengths** on its DSN or specify
 `StrictDataLength=1` before connecting. This restores the previous checks
 on declared byte counts. Parameter width and encoding checks still apply.
+
+Starting with 0.3.0-alpha.5, binding a C date to TIMESTAMP supplies
+midnight. A C time supplies the clock on the computer's local date at
+execution. To choose the day explicitly, bind a complete C timestamp.
+When binding dates or times to text, allow at least 10 or 8 characters
+respectively, including when Julian date conversion is enabled.
 
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)
