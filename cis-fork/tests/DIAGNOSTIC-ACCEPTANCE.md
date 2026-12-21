@@ -320,4 +320,23 @@ Linux direct checks passed 18 message cases on the Unicode and ANSI
 builds and 28 ARD cases on the Unicode build. Linux uses an invalid
 QueryTimeout because the CatalogMode check is Windows-only. The
 native C diagnostics harness passed ANSI and Unicode with ASan and
-UBSan. Extended Windows results on this build are pending.
+UBSan.
+
+### Windows x64 results on alpha.375
+
+Run `contracts-20261221T130916.769615Z` on Windows build 22622 used the
+installed DLL from `88c22a8`, tests from `0ba1c60` and manager
+03.81.22621.0000. All 27 retries returned the expected message, state,
+native code and complete length. ODBC 3.8 reproduced the same three
+ANSI field length differences as 2 and 3. The nine XFAIL observations
+match the three rows above across three versions. This remains a
+functional pass with a documented conformance exception.
+
+All 36 sharing cases and eight early exits passed. Both statements
+returned to row array size one in every sharing case. All 60 subsequent
+bound values were 30 or 31 as expected. Six preload cases restored the
+original descriptor handle pairs. Each early exit restored the original
+handles and accepted new bindings. The direct library exercised implicit
+restoration. All 16 manager cases used explicit detachment, so the
+[implicit release limitation](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+remains open.

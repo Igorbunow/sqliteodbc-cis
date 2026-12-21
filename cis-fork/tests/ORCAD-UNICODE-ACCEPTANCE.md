@@ -524,3 +524,49 @@ enabled. Changing the reported SQL type cannot make that C buffer exact.
 Both expected 22003 refusals came from SQL_C_LONG. After rollback the
 database matched the original file byte for byte. An independent
 integrity check found the five original rows and no temporary links.
+
+### Capture display and existing-row check on alpha.375
+
+Use [test_capture_precision.py](test_capture_precision.py) with the same
+installed x64 DLL and DBC CLI. Supply the verified synthetic
+`orcad_cis_types.db` and `CIS_TYPES.DBC` in the matching acceptance
+directory. Include the live Capture test and its dependencies. Use a
+disposable schematic. Record the original CIS configuration path first.
+
+~~~powershell
+py -3-64 -X utf8 .\test_capture_precision.py cis-88c22a8
+~~~
+
+The script creates a private file and temporary User DSN. A parameterized
+ODBC UPDATE changes Description on an existing 47k resistor. The test
+checks row count and reads the key and integer before rollback. A second
+transaction commits the same change. After each disconnect an independent
+SQLite read checks integrity, all tables and the integer storage class.
+These controls finish before enabling the Capture trace.
+
+1. At READY MAIN select Edit.DBC in Capture. Confirm the 47k PartNumber
+   from EdgeTypes / Resistor and enter the displayed Integer64 values for
+   47k and Maximum. Use ? for an unreadable value. The underlying integers
+   are 9007199254740993 and 9223372036854775807.
+2. Choose E only if a command edits the original database row. Choose D
+   for an existing-part derivation with a new temporary number. The
+   [CIS 17.2 guide](https://www.scribd.com/document/484488900/OrCAD-CIS-17-2-User-Guide-cisug)
+   describes Derive New Database Part in the Explorer Edit menu. Command
+   availability in 25.1 requires confirmation. If neither action is
+   available, use N, capture the menu and leave the database unchanged.
+3. For E or D record the prefilled Integer64. Change only Description
+   to CIS-EDIT-375 and save once. Do not retype or correct the integer.
+   Restore the original DBC and exit Capture before the cleanup prompt
+   is acknowledged. A derived part requires its own TMPPRTS link, an
+   INSERT and unchanged originals. An edit requires UPDATE and exactly
+   one changed description. Neither a copy nor browsing counts as an edit.
+4. For imprecise or hidden digits, READY TEXT requests one comparison
+   with Text.DBC and a separate read-only User DSN with BigIntAsText on.
+   Report the two list values and restore the original configuration.
+   Both DSNs use the field-specific DBC mapping. The comparison checks
+   actual browser output, independently of the exact ODBC text control.
+
+The session log, Capture-only driver traces, DBC files and databases stay
+under the timestamped logs directory. COLLECTED requires review of the
+observed values and action. FAIL indicates an error or a data mismatch.
+Windows verification is pending.

@@ -30,15 +30,21 @@ def fixtures(source):
     return {name: fixture_file(source / name, digest) for name, digest in SOURCES.items()}
 
 
-def prepare(folder, source, cli, note):
-    files = fixtures(source)
+def mapped_dbc(folder, source, cli, note):
+    original = fixture_file(source / 'CIS_TYPES.DBC', DBC_HASH)
     mapped = folder / 'Mapped.DBC'
     result = subprocess.run([str(cli), str(source / 'CIS_TYPES.DBC'), '--field', 'EdgeTypes',
                              'Integer64', '--output', str(mapped)], capture_output=True)
     note('Converter exit', result.returncode, result.stdout, result.stderr)
     result.check_returncode()
-    template = files['CIS_TYPES.DBC'], fixture_file(mapped, MAPPED_HASH)
+    template = original, fixture_file(mapped, MAPPED_HASH)
     note('PASS native DBC mapping of EdgeTypes.Integer64')
+    return template
+
+
+def prepare(folder, source, cli, note):
+    files = fixtures(source)
+    template = mapped_dbc(folder, source, cli, note)
     for tag in 'AB':
         path = folder / (tag + '.db')
         with path.open('xb') as out:
@@ -80,16 +86,17 @@ def verify_write(path, before, note):
     note('PASS B integer 2147483648, Cyrillic, TMPPRTS and original rows')
 
 
-def trace_check(trace, path, tag, note):
+def trace_check(trace, path, tag, note, *, read_only=False):
     """Only Capture uses this trace. Harness probes run with tracing off."""
     data = trace.read_bytes().decode('utf8', errors='replace')
     opens = re.findall(r"^-- sqlite3_open: '(.+)'", data, re.M)
     access = re.findall(r'^-- access app_ro=\d unicode_search=(\d) actual_ro=(\d)', data, re.M)
-    expected = '1' if tag == 'U' else '0'
+    unicode_search = '1' if tag == 'U' else '0'
+    expected = '1' if read_only or tag == 'U' else '0'
     post = re.findall(r'^-- access post_connect_ro=\d actual_ro=(\d)', data, re.M)
     note('Trace', tag, 'opens', len(opens), 'access', sorted(set(access)), 'post-connect', len(post))
     require(opens and all(Path(p) == path for p in opens), f'Wrong or missing file in {trace.name}')
-    require(len(access) == len(opens) and set(access) == {(expected, expected)}
+    require(len(access) == len(opens) and set(access) == {(unicode_search, expected)}
             and all(value == expected for value in post),
             f'Unexpected access mode in {trace.name}')
     if tag == 'U':
@@ -136,15 +143,19 @@ def command(prompt, note):
 
 
 @contextmanager
-def capture(reg, name, path, dbc, tag, note):
-    settings = READ if tag == 'U' else WRITE
+def capture(reg, name, path, dbc, tag, note, *, settings=None):
+    if settings is None:
+        settings = READ if tag == 'U' else WRITE
     trace = path.with_name('capture-' + tag + '.log')
     require(not trace.exists(), 'Trace already exists')
     profile(reg, name, path, settings, Tracefile=trace)
     note('READY', tag, 'DSN', name)
     note('Теперь откройте Capture CIS 25.1, тестовую схему и Options → CIS Configuration.')
     note('Выберите существующий файл', dbc)
-    note('При ошибке введите номер ORCIS без букв или ! вместо ответа.')
+    if tag in ('MAIN', 'TEXT'):
+        note('При ошибке сделайте скриншот и введите ! вместо ответа. Не вводите код ошибки как значение.')
+    else:
+        note('При ошибке введите номер ORCIS без букв или ! вместо ответа.')
     try:
         yield
         reply = command('Верните прежний DBC, полностью закройте Capture и только затем нажмите Enter.'
@@ -157,7 +168,7 @@ def capture(reg, name, path, dbc, tag, note):
         raise
     finally:
         profile(reg, name, path, settings, Tracefile='')
-    trace_check(trace, path, tag, note)
+    trace_check(trace, path, tag, note, read_only=bool(settings['ReadOnly']))
 
 
 def marker(tag, note):
@@ -254,11 +265,7 @@ def unicode_search(reg, folder, dll, template, note):
         note('PASS Capture Contains 6/6, database unchanged')
 
 
-def run(folder, note):
-    import winreg
-
-    require(len(sys.argv) == 2, 'Usage: test_capture_live.py cis-<driver revision>')
-    package = sys.argv[1]
+def station_tools(package, note):
     dll = verified_driver(package)
     manifest = ROOT.parents[1] / 'packs' / package / 'SHA256SUMS'
     cli = dll.with_name('cis-dbc.exe')
@@ -266,6 +273,14 @@ def run(folder, note):
             'Installed CLI does not match package')
     note('Package', package, 'DLL SHA256', sha256(dll.read_bytes()).hexdigest())
     require(C.WinDLL('kernel32').GetACP() == 1251, 'This test needs the existing ANSI code page 1251')
+    return dll, cli
+
+
+def run(folder, note):
+    import winreg
+
+    require(len(sys.argv) == 2, 'Usage: test_capture_live.py cis-<driver revision>')
+    dll, cli = station_tools(sys.argv[1], note)
     try:
         template, unicode_template = prepare(folder, FIXTURES, cli, note)
         switch(winreg, folder, dll, template, note)
@@ -275,7 +290,7 @@ def run(folder, note):
         note('Source fixture hashes unchanged')
 
 
-if __name__ == '__main__':
+def session(check, label, success):
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     (folder / 'screenshots').mkdir()
@@ -286,9 +301,13 @@ if __name__ == '__main__':
 
         report('Log', folder / 'session.log')
         try:
-            run(folder, report)
+            check(folder, report)
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
-            report('FAIL CAPTURE LIVE', folder)
+            report('FAIL', label, folder)
             sys.exit(1)
-        report('PASS CAPTURE LIVE switch, BIGINT, Unicode and cleanup')
+        report(success)
+
+
+if __name__ == '__main__':
+    session(run, 'CAPTURE LIVE', 'PASS CAPTURE LIVE switch, BIGINT, Unicode and cleanup')

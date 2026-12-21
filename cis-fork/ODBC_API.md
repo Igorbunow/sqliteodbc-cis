@@ -1244,22 +1244,26 @@ passed on Windows x64 with scripts from 0402a1f. The database matched
 the original after rollback. The double buffer rounded INT64_MAX to
 2^63 under both BIGINT presentation settings.
 
+The [diagnostic and shared ARD audit](tests/DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375)
+passed 27 retries and 44 descriptor cases on the installed driver.
+The same three ANSI field length differences occurred under ODBC 2,
+3 and 3.8, giving nine observations in the expanded matrix. Explicit
+detachment through the Windows manager remains necessary on this host.
+
 ## Remaining work
 
 The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Run the [diagnostic retry and descriptor checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha375-manager-diagnostics-and-shared-ards)
-   on Windows x64. Keep ANSI length differences separate from functional
-   results. Use explicit detachment through the Windows manager.
-2. Check display of large identifiers and editing of existing parts in
-   Capture separately from new part creation. Preserve exact values
-   in unchanged fields and verify the resulting database.
-3. Consolidate package, upgrade, rollback and client regression results
+1. Run the [existing-row and display check](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-display-and-existing-row-check-on-alpha375).
+   Distinguish a prepared ODBC UPDATE, an in-place UI edit and a derived
+   temporary part. Check every stored field and record the displayed
+   values independently.
+2. Consolidate package, upgrade, rollback and client regression results
    for the Windows x64 candidate. Document the supported platforms and
    the remaining manual checks before proposing a release candidate.
-4. Compare another Windows manager and older Capture when available.
+3. Compare another Windows manager and older Capture when available.
 
 ## Historical alpha.219 audit of alpha.218
 
