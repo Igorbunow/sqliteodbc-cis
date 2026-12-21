@@ -139,7 +139,8 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | ParameterMetadata | Auto. Legacy reports unbound parameters as long text. | Parameter metadata |
 | MultiStatements | Off. SQLMoreResults advances to the next command and may perform writes. Use only with trusted SQL. | Execution |
 | CheckCursorValues | Off. Sets the default for [optimistic cursor writes](#concurrent-positioned-updates). Applications may override it. | Concurrency |
-| StepAPI, NoTXN | Advanced. Enable stepping on eligible queries or disable driver-managed transactions. | Execution |
+| StepAPI | Advanced. Enable stepping on eligible queries. | Execution |
+| NoTXN | Advanced → Disable transactions. Leave off for manual commits and rollback. In 0.3.0-alpha.1 enabling it requires ODBC autocommit and reports SQL_TC_NONE. Explicit SQL transaction commands remain available. | Connection and execution |
 | SyncPragma, JournalMode | Advanced. The default synchronization is NORMAL. An empty journal choice sends no request. WAL may persist. | Storage |
 | AttachAs, LoadExt | Advanced. Empty by default. Aliases attach the same file. Load extensions only from trusted sources. | Connection |
 | Tracefile | Diagnostics. A nonempty path enables tracing on reconnect. Logs may include SQL and values. | Registered DSN |

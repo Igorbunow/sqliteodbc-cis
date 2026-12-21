@@ -1,5 +1,21 @@
 # Windows x64 release acceptance
 
+## 0.3.0 transaction baseline
+
+On Windows x64 build 22622, probe `ec404fe` run `20261221T213824.968132Z`
+matched the installed GitHub 0.2.0 DLL digest below. The observational
+probe completed all 72 transaction checks through direct W and manager
+A/W under ODBC 3.0 and 3.8. Forty controls passed. Eight direct calls
+reported failure on an idle connection although the active transaction
+completed. With NoTXN enabled, 12 inserts survived successful rollback
+calls and another 12 were visible before commit. Separate SQLite readers
+checked persisted rows. Both managers passed the idle-handle controls.
+
+The same run recorded 66 differences among 84 conversion checks and 18
+successful transfers without a declared long data length despite a Y
+capability flag. These are [separate follow-ups](../ODBC_API.md#parameter-and-result-conversion).
+The 0.3.0-alpha.1 Windows upgrade and strict transaction tests are pending.
+
 ## GitHub release v0.2.0
 
 On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)

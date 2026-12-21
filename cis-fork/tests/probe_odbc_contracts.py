@@ -1,6 +1,6 @@
-"""Collect ODBC transaction and conversion evidence, not a release pass/fail gate."""
+"""Collect ODBC evidence, or enforce transaction behavior with --transactions."""
 import argparse
-from contextlib import closing, nullcontext, redirect_stdout, redirect_stderr
+from contextlib import ExitStack, closing, nullcontext, redirect_stdout, redirect_stderr
 import ctypes as C
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -11,7 +11,7 @@ import sys
 import traceback
 
 from test_decimal_types import DecimalAPI
-from test_windows_default_ctype import DRIVER, I, L, P, S, U, require
+from test_windows_default_ctype import DRIVER, I, L, P, S, U, UL, require
 
 ROOT = Path(__file__).resolve().parent
 WINDOWS = sys.platform == 'win32'
@@ -34,6 +34,8 @@ class ContractAPI(DecimalAPI):
         self.info = fn('SQLGetInfo' + mode, P, U, P, S, P)
         self.end = fn('SQLEndTran', S, P, S)
         self.transact = fn('SQLTransact', P, P, U)
+        if direct:
+            self.option = fn('SQLSetConnectOptionW', P, U, UL)
 
     def state(self, kind, handle):
         buf = C.create_string_buffer(6 * self.unit)
@@ -44,8 +46,19 @@ class ContractAPI(DecimalAPI):
         rc = self.setdb(dbc, AUTOCOMMIT, P(0), 0)
         return rc, self.state(DBC, dbc) if rc else '-'
 
+    def statement(self, dbc, text):
+        with self.handle(STMT, dbc) as st:
+            self.ok(self.exec(st, self.inbuf(text), -3), text)
 
-def probe(api, path, driver, version, no_txn, scope, action, before=False):
+    def capabilities(self, dbc, disabled):
+        for code, typ, normal in ((TXN_CAPABLE, U, 2), (26, I, 8), (72, I, 8)):
+            value, length = typ(-1), S()
+            self.ok(self.info(dbc, code, C.byref(value), C.sizeof(value), C.byref(length)), f'Info {code}')
+            require(value.value == (0 if disabled else normal) and length.value == C.sizeof(value),
+                    f'Wrong transaction info {code}: {value.value}, size {length.value}')
+
+
+def probe(api, path, driver, version, no_txn, scope, action, before=False, strict=False):
     # The observer never uses the driver's transaction or its cached row count.
     with closing(sqlite3.connect(path)) as db:
         db.execute('CREATE TABLE sample(id INTEGER PRIMARY KEY)')
@@ -61,10 +74,15 @@ def probe(api, path, driver, version, no_txn, scope, action, before=False):
         with api.handle(DBC, env) as dbc:
             if before:
                 change = api.manual_commit(dbc)
+                if strict:
+                    require(change[0] == 0, f'Cannot request manual commit before connecting: {change}')
             rc = api.connect(dbc, None, api.inbuf(cs), -3, None, 0, None, 0)
             connect = rc, api.state(DBC, dbc) if rc else '-'
             if before and no_txn and rc == -1:
                 print('Connection refused with preconfigured manual commit', connect)
+                if strict:
+                    require(connect[1] in (('HYC00',) if api.direct else ('HYC00', 'IM006')),
+                            f'Unexpected connect failure {connect}')
                 return 'connect-refused'
             api.ok(rc, 'Connect', (0, 1))
             try:
@@ -74,6 +92,16 @@ def probe(api, path, driver, version, no_txn, scope, action, before=False):
                     change = api.manual_commit(dbc)
                 api.ok(api.getdb(dbc, AUTOCOMMIT, C.byref(auto), 4, None), 'Read autocommit')
                 print('connect', connect, 'capability', cap.value, 'set-off', change, 'autocommit', auto.value)
+                if strict:
+                    api.capabilities(dbc, no_txn)
+                    if no_txn:
+                        if before:
+                            # Some managers replay cached attributes after the driver connects.
+                            require(not api.direct and connect in ((1, 'IM006'), (1, '01S02')),
+                                    f'No warning for manual commit conflict {connect}')
+                        else:
+                            require(change == (-1, 'HYC00'), f'Unexpected manual mode result {change}')
+                        require(auto.value == 1, 'NoTXN must remain in autocommit')
                 if change[0] < 0 or auto.value != 0:
                     require(no_txn and auto.value == 1, 'Unexpected manual commit refusal')
                     return 'refused'
@@ -104,6 +132,120 @@ def probe(api, path, driver, version, no_txn, scope, action, before=False):
                 return 'ok'
             finally:
                 api.ok(api.disconnect(dbc), 'Disconnect', (0, 1))
+
+
+def direct_policy(api, folder, driver, version):
+    """Retry a rejected open, reset a file session and reuse its DBC across policies."""
+    path = folder / f'policy-{version}.db'
+    settings = f'DRIVER={{{driver}}};Database={path};'
+    state = 'S1C00' if version == 2 else 'HYC00'
+    with api.handle(ENV) as env:
+        api.ok(api.setenv(env, 200, P(version), 0), 'Version')
+        with api.handle(DBC, env) as dbc:
+            def connect(disabled):
+                cs = api.inbuf(settings + f'NoTXN={disabled};')
+                return api.connect(dbc, None, cs, -3, None, 0, None, 0)
+
+            api.ok(api.option(dbc, AUTOCOMMIT, 0), 'Pre-connect legacy option')
+            rc = connect(1)
+            if rc in (0, 1):
+                api.ok(api.disconnect(dbc), 'Close unexpectedly accepted connection')
+            require(rc == -1 and api.state(DBC, dbc) == state, 'Expected conflicting open')
+            require(not path.exists(), 'Rejected open created a database')
+            api.ok(api.option(dbc, AUTOCOMMIT, 1), 'Restore auto')
+            api.ok(connect(1), 'Retry NoTXN')
+            try:
+                api.statement(dbc, 'CREATE TABLE sample(id INTEGER PRIMARY KEY)')
+                for i in (1, 2):
+                    api.capabilities(dbc, True)
+                    require(api.option(dbc, AUTOCOMMIT, 0) == -1 and api.state(DBC, dbc) == state,
+                            'Legacy option accepted manual commit')
+                    require(api.setdb(dbc, 108, P(8), 0) == -1 and api.state(DBC, dbc) == state,
+                            'Isolation option accepted with NoTXN')
+                    isolation = I(-1)
+                    api.ok(api.getdb(dbc, 108, C.byref(isolation), 4, None), 'Read isolation')
+                    require(isolation.value == 0, 'Unexpected isolation level')
+                    api.statement(dbc, f'INSERT INTO sample VALUES({i})')
+                    api.statement(dbc, 'BEGIN')
+                    api.statement(dbc, 'INSERT INTO sample VALUES(99)')
+                    api.statement(dbc, 'ROLLBACK')
+                    if i == 1:
+                        api.ok(api.setdb(dbc, 116, P(1), 0), 'Direct pool reset')
+            finally:
+                api.ok(api.disconnect(dbc), 'Disconnect')
+            api.ok(api.manual_commit(dbc)[0], 'Manual mode on reused DBC')
+            api.ok(connect(0), 'Reconnect with transactions')
+            try:
+                api.capabilities(dbc, False)
+                api.statement(dbc, 'INSERT INTO sample VALUES(3)')
+                api.ok(api.end(DBC, dbc, ROLLBACK), 'Rollback after reconnect')
+            finally:
+                api.ok(api.disconnect(dbc), 'Disconnect')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        require(db.execute('SELECT id FROM sample ORDER BY id').fetchall() == [(1,), (2,)],
+                'Explicit SQL or reconnect rollback failed')
+    print('PASS legacy options, explicit SQL, reconnect and reset', version)
+
+
+def windows_dsn(api, path, dll):
+    """Use SQLConnect to test the saved checkbox independently of connection strings."""
+    import winreg as reg
+    from test_windows_odbc import ODBC_INI, user_dsn
+
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('CREATE TABLE sample(id INTEGER PRIMARY KEY)')
+    with user_dsn(reg, path, dll, 0, 0, 0) as name:
+        print('Temporary User DSN', name)
+        for disabled in (1, 0):
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0, reg.KEY_SET_VALUE) as key:
+                reg.SetValueEx(key, 'NoTXN', 0, reg.REG_SZ, str(disabled))
+            with api.opened(name, login=True) as dbc:
+                api.capabilities(dbc, disabled)
+                change = api.manual_commit(dbc)
+                if disabled:
+                    require(change == (-1, 'HYC00'), f'DSN accepted manual commit: {change}')
+                else:
+                    api.ok(change[0], 'Manual commit with NoTXN cleared')
+                api.statement(dbc, f'INSERT INTO sample VALUES({disabled})')
+                if not disabled:
+                    api.ok(api.end(DBC, dbc, ROLLBACK), 'Rollback with NoTXN cleared')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        require(db.execute('SELECT id FROM sample').fetchall() == [(1,)], 'Wrong DSN result')
+    print('PASS saved NoTXN on and off, SQLConnect, temporary DSN cleanup')
+
+
+def environment_error(api, folder, driver, version):
+    """A deferred constraint fails on the first DBC. The second must still commit."""
+    paths = [folder / f'env-{version}-{i}.db' for i in range(3)]
+    with api.handle(ENV) as env, ExitStack() as stack:
+        api.ok(api.setenv(env, 200, P(version), 0), 'Version')
+        handles = []
+        for path in paths:
+            dbc = stack.enter_context(api.handle(DBC, env))
+            handles.append(dbc)
+            cs = api.inbuf(f'DRIVER={{{driver}}};Database={path};FKSupport=1;')
+            api.ok(api.connect(dbc, None, cs, -3, None, 0, None, 0), 'Environment DBC')
+            if path == paths[-1]:
+                api.ok(api.disconnect(dbc), 'Leave allocated after disconnect')
+                continue
+            stack.callback(api.disconnect, dbc)
+            stack.callback(api.end, DBC, dbc, ROLLBACK)
+            api.statement(dbc, 'CREATE TABLE parent(id INTEGER PRIMARY KEY)')
+            api.statement(dbc, 'CREATE TABLE child(v REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)')
+            api.ok(api.manual_commit(dbc)[0], 'Manual mode')
+        bad, good, idle = handles
+        api.statement(bad, 'INSERT INTO child VALUES(7)')
+        api.statement(good, 'INSERT INTO parent VALUES(7)')
+        require(api.end(ENV, env, COMMIT) == -1, 'Deferred constraint failure lost')
+        require(api.state(ENV, env) == 'HY000' and api.state(DBC, bad) == 'HY000', 'Missing diagnostics')
+        require(api.state(DBC, idle) == 'no-record(100)', 'Unexpected disconnected DBC error')
+        api.ok(api.end(ENV, env, ROLLBACK), 'Environment recovery')
+        require(api.state(ENV, env) == 'no-record(100)', 'Stale environment error')
+        for path, query, expected in ((paths[0], 'SELECT * FROM child', []),
+                                      (paths[1], 'SELECT * FROM parent', [(7,)])):
+            with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+                require(db.execute(query).fetchall() == expected, 'Wrong persisted rows')
+    print('PASS environment failure, independent peer commit and recovery', version)
 
 
 def parameters(api, dbc, label):
@@ -198,15 +340,18 @@ def deferred(api, dbc, label):
 
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--transactions', action='store_true', help='Strict transaction checks only')
     if WINDOWS:
         from test_windows_trace import verified_driver
-        parser.add_argument('--package', required=True)
-        dll = verified_driver(parser.parse_args().package)
+        parser.add_argument('--package', default=ROOT.name)
+        args = parser.parse_args()
+        dll = verified_driver(args.package)
         direct, dm = C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')
         print('Windows build', sys.getwindowsversion().build)
     else:
         parser.add_argument('--library', type=Path, required=True)
-        dll = parser.parse_args().library.resolve(strict=True)
+        args = parser.parse_args()
+        dll = args.library.resolve(strict=True)
         direct, dm = C.CDLL(str(dll)), C.CDLL('libodbc.so.2')
     print('Driver SHA256', sha256(dll.read_bytes()).hexdigest())
     driver = DRIVER if WINDOWS else dll
@@ -215,12 +360,20 @@ def run(folder):
     total = 0
     for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
         api = ContractAPI(lib, mode, lib is direct)
+        if args.transactions and WINDOWS:
+            windows_dsn(api, folder / f'dsn-{route}.db', dll)
+        if args.transactions and api.direct:
+            for version in (2, 3, 380):
+                direct_policy(api, folder, driver, version)
+                if version != 2:
+                    environment_error(api, folder, driver, version)
         for version in (3, 380):
             label = f'{route}-{version}'
             print('Start', label)
-            with api.opened(f'DRIVER={{{driver}}};Database=:memory:;', version) as dbc:
-                differences += parameters(api, dbc, label)
-                deferred(api, dbc, label)
+            if not args.transactions:
+                with api.opened(f'DRIVER={{{driver}}};Database=:memory:;', version) as dbc:
+                    differences += parameters(api, dbc, label)
+                    deferred(api, dbc, label)
             for no_txn, scope, before in ((0, 'dbc', False), (0, 'env', False),
                                           (0, 'env-idle', False), (0, 'legacy-idle', False),
                                           (1, 'dbc', False), (1, 'dbc', True)):
@@ -230,10 +383,14 @@ def run(folder):
                           'before connect' if before else 'after connect',
                           'rollback' if action else 'commit')
                     result = probe(api, folder / f'case-{total}.db', driver,
-                                   version, no_txn, scope, action, before)
+                                   version, no_txn, scope, action, before, args.transactions)
                     print('Observed', result)
                     results[result] = results.get(result, 0) + 1
     require(total == 72, 'Incomplete probe')
+    if args.transactions:
+        require(results.get('ok') == 48 and results.get('refused', 0) +
+                results.get('connect-refused', 0) == 24, f'Unexpected outcomes {results}')
+        return f'PASS transaction policy 72 checks {results}'
     return (f'COLLECTED {total} transaction checks {results}, '
             f'{differences} conversion differences in 84 cases')
 

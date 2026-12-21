@@ -116,12 +116,24 @@ function Get-CisComponentMask($Product) {
     return $Mask
 }
 
-function Get-CisUpgradePlan($State, [string]$Target) {
+function Get-CisUpgradePlan($State, [string]$Target, $PreviousPackage) {
     $Product = $State.Product
     $Old = Get-CisVersionOrder $Product.DisplayVersion
     $New = Get-CisVersionOrder $Target
-    if ($Old.Base -ne $New.Base -or $Old.Order -ge $New.Order) {
+    # Crossing a release boundary requires the exact stable recovery kit.
+    # A supplied pin is binding even for an upgrade within the same series.
+    if ($Old.Base -gt $New.Base -or
+        ($Old.Base -eq $New.Base -and $Old.Order -ge $New.Order) -or
+        ($Old.Base -lt $New.Base -and (!$PreviousPackage -or $Old.Order -ne [version]'2.0.0'))) {
         throw 'Not a newer version in the same release series. Automatic removal refused.'
+    }
+    if ($PreviousPackage) {
+        if ($PreviousPackage.Version -ne $Product.DisplayVersion) {
+            throw 'Installed version differs from the pinned recovery package.'
+        }
+        Assert-CisHash $State.Driver.Driver $PreviousPackage.Files['sqlite3odbc-cis.dll']
+        Assert-CisHash $PreviousPackage.Installer $PreviousPackage.InstallerHash
+        Write-Host "PASS recovery installer and installed DLL for $($Product.DisplayVersion)"
     }
     # Only launch the exact installed program. Never evaluate a registry command.
     $Exe = Join-Path $Product.InstallLocation 'uninstall.exe'
@@ -133,14 +145,16 @@ function Get-CisUpgradePlan($State, [string]$Target) {
     # Since alpha.355 an absent flag means that component was deselected.
     $Components = -1
     # The sort key is stage (alpha 0, RC 1, release 2), sequence and patch.
-    if ($Old.Order -ge [version]'0.355.0' -and $New.Order -ge [version]'0.356.0') {
+    $Series = [version]'0.2.0'
+    if (($Old.Base -gt $Series -or ($Old.Base -eq $Series -and $Old.Order -ge [version]'0.355.0')) -and
+        ($New.Base -gt $Series -or ($New.Base -eq $Series -and $New.Order -ge [version]'0.356.0'))) {
         $Components = Get-CisComponentMask $Product
     }
     [pscustomobject]@{ Uninstaller = $Exe; Components = $Components }
 }
 
-function Remove-PreviousCis($State, [string]$Target) {
-    $Plan = Get-CisUpgradePlan $State $Target
+function Remove-PreviousCis($State, [string]$Target, $PreviousPackage) {
+    $Plan = Get-CisUpgradePlan $State $Target $PreviousPackage
     $Exe = $Plan.Uninstaller
     $Components = $Plan.Components
     if ($Components -ge 0) {
@@ -165,7 +179,7 @@ function Remove-PreviousCis($State, [string]$Target) {
 # Return the verified driver and component registration. Verification never
 # launches a wizard. A matching build preserves the selected components.
 function Install-CisPackage {
-    param([Parameter(Mandatory=$true)]$Package, [switch]$VerifyOnly)
+    param([Parameter(Mandatory=$true)]$Package, [switch]$VerifyOnly, $PreviousPackage)
     if (![Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell.' }
     $State = Get-CisRegistration
     if ($null -eq $State -or $State.Product.DisplayVersion -ne $Package.Version) {
@@ -175,8 +189,10 @@ function Install-CisPackage {
         Assert-CisHash $Package.Installer $Package.InstallerHash
         $Components = -1
         if ($null -ne $State) {
-            $Components = Remove-PreviousCis $State $Package.Version
+            $Components = Remove-PreviousCis $State $Package.Version $PreviousPackage
             Assert-CisHash $Package.Installer $Package.InstallerHash
+        } elseif ($PreviousPackage) {
+            throw 'Expected the pinned previous installation. No changes made.'
         } else {
             Write-Host 'No CIS x64 installation found.'
         }

@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.2.0** targets Windows x64 with SQLite 3.55.0. The installer
+**Development version 0.3.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
@@ -14,6 +14,14 @@ For a 64-bit application on Windows, install the x64 driver and follow
 installer and close clients before changing versions. In a standalone
 setup, remove the previous CIS fork with its own uninstaller first.
 Leave unrelated drivers and application databases in place.
+
+Leave **Advanced → Disable transactions** unchecked (`NoTXN=0`, the default)
+for applications that manage commits and rollbacks. On 0.2.0, enabling this
+option could commit a change even when the application later saw a successful
+rollback. Starting with 0.3.0-alpha.1, `NoTXN=1` requires ODBC autocommit.
+A request to turn it off fails. If manual commit was set in advance, the
+driver rejects the connection. Clear the checkbox and reconnect to use
+manual commit. Explicit SQLite BEGIN, COMMIT and ROLLBACK remain available.
 
 - [Capture CIS 25.1](#capture-cis-251-on-windows-x64) needs a dedicated
   DSN for its write overrides. Review [BIGINT mapping](#bigint-options-for-capture)
@@ -452,6 +460,16 @@ after a complete removal, restore the previous package as a fresh install
 and reselect those components. Check the installed DLL and reconnect the
 test DSN. A partial registration requires inspection before retrying.
 The standalone NSIS installer still refuses an existing registration.
+
+The acceptance runner also supports an explicitly pinned upgrade from a
+stable release to a later series. Put `--previous cis-REV:OLD_SHA256`
+before the suite and the new manifest hash, for example
+`install_cis_acceptance.py --previous cis-REV:OLD_SHA256 --transactions NEW_SHA256`.
+REV identifies the recovery package directory under `packs`. Both hashes
+cover the corresponding SHA256SUMS files. The runner simulates upgrade
+decisions, checks both packages and compares the installed version and DLL
+with the recovery kit before removal. Keep that kit for manual recovery.
+The same command verifies an already installed target without another removal.
 `Install-CIS.ps1 -VerifyOnly` skips both wizards. For DBC acceptance,
 `Test-DBC.ps1 -Install` uses the same upgrade checks after the portable
 tests. Without the switch that test never changes the installation.

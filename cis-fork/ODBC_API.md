@@ -8,9 +8,10 @@ and [remaining work](#remaining-work) for current findings and limits.
 
 The driver sources at `6d4fced` match `v0.2.0`. The Windows release DLL
 exported all 80 SQL symbols in [the inventory](tests/test_odbc_inventory.py).
-The additional results below are Linux x64 observations using a native
-wide driver, full column metadata and the bundled SQLite 3.55.0. Windows
-manager behavior requires a separate run.
+The Linux x64 tests used a native wide driver, full column metadata and
+the bundled SQLite 3.55.0. The [Windows x64 audit](tests/WINDOWS-ACCEPTANCE.md#030-transaction-baseline)
+reproduced the transaction, conversion and deferred-length results on the
+installed GitHub release.
 
 ### Interface coverage
 
@@ -38,7 +39,7 @@ An independent SQLite connection already saw the insert before completion.
 All 12 rollback calls returned success with the row still present. The
 12 commit cases also showed early visibility. The probe sets manual mode
 both before and after connecting. In sqlite3odbc.c, starttran skips BEGIN
-when trans_disable is set, while drvgetinfo and drvsetconnectattr still
+when trans_disable is set, while the 0.2.0 drvgetinfo and drvsetconnectattr
 offer manual transactions. With no active transaction, endtran returns
 success. A successful call alone cannot prove that a rollback occurred.
 
@@ -50,16 +51,28 @@ affected. The corresponding unixODBC calls succeeded. Of the 72 cases,
 the other 40 passed their controls. See the
 [environment and manual commit rules](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlendtran-function?view=sql-server-ver17).
 
-Proposed alpha.1 scope:
+**0.3.0-alpha.1** keeps the normal transaction path by default. With
+NoTXN enabled, [SQLGetInfo](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17)
+reports SQL_TC_NONE and zero isolation values. The driver rejects manual
+commit and isolation changes with HYC00 (S1C00 for ODBC 2). A conflicting
+pre-connect setting fails the open before SQLite can create the file. A
+manager that applies cached settings after opening can report a diagnostic
+at connection time. Check the return code and actual autocommit setting
+before writing. Pool reset preserves the policy. Disconnect releases it.
+Explicit SQL transaction commands remain under application control.
 
-1. Ignore unopened connections during environment completion. Check
-   multiple active connections, a disconnected handle and a genuine
-   failure on one connection. Keep real errors visible.
-2. Keep NoTXN opt-in and preserve default transaction semantics. Report
-   effective capabilities consistently. Avoid silently accepting manual
-   mode when automatic BEGIN is disabled. Cover pre-connect settings,
-   legacy options, reconnect, reset and explicit SQLite transaction SQL.
-   Decide the compatibility policy before changing existing clients.
+Environment completion skips allocated and disconnected handles. It tries
+each active connection even after a failure and reports the error on the
+environment and the failing connection. Independent commits can succeed.
+There is no distributed rollback across connections.
+
+Add `--transactions` to the probe commands below for the new driver,
+using its own package directory on Windows. The Linux x64 run passed
+48 commit and rollback checks plus 24 rejected conflicts. It also verified
+legacy options, retry without file creation, explicit SQL, reset, reconnect
+and a deferred foreign key failure alongside an independent commit. Windows
+adds SQLConnect using temporary User DSNs. A strict run must end in
+`PASS transaction policy 72 checks`. Omit the switch to collect the full audit.
 
 ### Parameter and result conversion
 

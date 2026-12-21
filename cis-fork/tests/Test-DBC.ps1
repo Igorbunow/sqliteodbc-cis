@@ -4,7 +4,8 @@ param(
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')][string]$Candidate,
     [switch]$PortableOnly,
     [ValidateRange(-1,7)][int]$ExpectedComponents = -1,
-    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$DocumentsHash
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$DocumentsHash,
+    [ValidatePattern('^cis-[0-9a-f]{7,40}:[0-9a-f]{64}$')][string]$Previous
 )
 $ErrorActionPreference = 'Stop'
 if (!$Candidate) { $Candidate = Split-Path $PSScriptRoot -Leaf }
@@ -29,6 +30,12 @@ try {
     Write-Host "Package $Candidate. Install=$($Install.IsPresent) PortableOnly=$($PortableOnly.IsPresent)"
     Import-Module (Join-Path $PSScriptRoot 'CisPackage.psm1') -Force
     $Target = Read-CisPackage -Directory $Pack -ManifestHash $ManifestHash
+    $PreviousPackage = $null
+    if ($Previous) {
+        if (!$Install) { throw 'Previous requires Install.' }
+        $Name, $Pin = $Previous -split ':'
+        $PreviousPackage = Read-CisPackage -Directory (Join-Path $Root "packs\$Name") -ManifestHash $Pin
+    }
     $Expected = $Target.Files
     foreach ($Required in 'win32/cis-dbc.exe','cis-dbc.exe','cis-dbc-gui.exe','DBC.md','EXPAT-LICENSE.txt','sqlite3.exe') {
         if (!$Expected.ContainsKey($Required)) { throw "Missing manifest entry for $Required" }
@@ -39,7 +46,7 @@ try {
     if ($PortableOnly) {
         Write-Host 'PASS portable DBC x86 and x64'
     } else {
-        $State = Install-CisPackage -Package $Target -VerifyOnly:(-not $Install)
+        $State = Install-CisPackage -Package $Target -VerifyOnly:(-not $Install) -PreviousPackage $PreviousPackage
         $Docs = if ($DocumentsHash) {
             $Suite = Split-Path $PSScriptRoot -Leaf
             Join-Path $Root "acceptance\$Suite\DOCS.sha256"

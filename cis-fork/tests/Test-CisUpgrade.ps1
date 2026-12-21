@@ -123,7 +123,21 @@ try {
             $Failure = ''
             try {
                 $Package = Read-CisPackage -Directory $Root -ManifestHash $Hash
-                $Result = Install-CisPackage -Package $Package -VerifyOnly:$VerifyOnly
+                $Recovery = $null
+                if ($Case -like 'pinned-*') {
+                    $Recovery = [pscustomobject]@{
+                        Version = $Build
+                        Files = @{ 'sqlite3odbc-cis.dll' = $DllHash }
+                        Installer = $Installer
+                        InstallerHash = $SetupHash
+                    }
+                    switch ($Case) {
+                        'pinned-version' { $Recovery.Version = '0.2.1' }
+                        'pinned-dll' { $Recovery.Files['sqlite3odbc-cis.dll'] = '0' * 64 }
+                        'pinned-setup' { $Recovery.InstallerHash = '0' * 64 }
+                    }
+                }
+                $Result = Install-CisPackage -Package $Package -VerifyOnly:$VerifyOnly -PreviousPackage $Recovery
                 if ($Result.Product.DisplayVersion -ne $Version) { throw 'Wrong result version' }
             } catch {
                 $Failure = $_.Exception.Message
@@ -135,6 +149,7 @@ try {
             Write-Host "PASS case $Case [$Order]"
         }
         Test-Case fresh '' 'Installer'
+        Test-Case pinned-absent '' '' 'pinned previous'
         Test-Case upgrade $Older 'Uninstaller,Installer'
         foreach ($Selection in 0..7) {
             Test-Case "components-$Selection" '0.2.0-alpha.355.test.cis.40507e9' 'Uninstaller,Installer' -Mask $Selection
@@ -279,6 +294,16 @@ try {
         Test-Transition final-alpha $Final $Alpha '' 'Not a newer'
         Test-Transition final-series $Rc '0.2.1' '' 'Not a newer'
         Test-Transition final-next $Final '0.2.1' '' 'Not a newer'
+        $Next = '0.3.0-alpha.1'
+        Test-Transition unpinned $Final $Next '' 'Not a newer'
+        Test-Transition pinned-preview $Rc $Next '' 'Not a newer'
+        Test-Transition pinned-back '0.3.0' $Final '' 'Not a newer'
+        Test-Transition pinned-version $Final $Next '' 'pinned recovery'
+        Test-Transition pinned-dll $Final $Next '' 'SHA-256 mismatch'
+        Test-Transition pinned-setup $Final $Next '' 'SHA-256 mismatch'
+        Test-Transition pinned-release $Final $Next 'Uninstaller,Installer' -Mask 5
+        Test-Transition next-alpha $Next '0.3.0-alpha.2' 'Uninstaller,Installer' -Mask 2
+        Test-Transition next-same $Next $Next ''
         Test-Transition final-label $Rc '0.2.0.test.cis.fixture' '' 'Cannot order'
         Test-Transition final-patch $Rc '0.2.0.1' '' 'Cannot order'
         Test-Transition final-invalid $Rc '0.2.00' '' 'Cannot order'

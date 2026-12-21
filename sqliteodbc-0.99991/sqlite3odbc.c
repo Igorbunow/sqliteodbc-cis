@@ -6577,6 +6577,14 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     const char *vfs_name = NULL;
 #endif
 
+    /* The application may have selected manual commit before the DSN
+     * was known. Reject the conflict before SQLite can create a file. */
+    if (!d->autocommit && getbool(ntflag)) {
+        d->pwd = NULL;
+        d->pwdLen = 0;
+        setstatd(d, -1, "NoTXN disables manual commit", *d->ov3 ? "HYC00" : "S1C00");
+        return SQL_ERROR;
+    }
     d->poolable = 0;
     d->pool_sync = pool_sync_mode(spflag);
     d->pool_journal = journalModes[0];
@@ -16721,9 +16729,7 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
     DBC *dbc = NULL;
     int fail = 0;
     SQLRETURN ret;
-#if defined(_WIN32) || defined(_WIN64)
     ENV *env;
-#endif
 
     switch (type) {
     case SQL_HANDLE_DBC:
@@ -16745,29 +16751,36 @@ drvendtran(SQLSMALLINT type, SQLHANDLE handle, SQLSMALLINT comptype)
 	if (handle == SQL_NULL_HENV) {
 	    return SQL_INVALID_HANDLE;
 	}
-#if defined(_WIN32) || defined(_WIN64)
 	env = (ENV *) handle;
 	if (env->magic != ENV_MAGIC) {
 	    return SQL_INVALID_HANDLE;
 	}
+#if defined(_WIN32) || defined(_WIN64)
 	EnterCriticalSection(&env->cs);
 #endif
-	dbc = ((ENV *) handle)->dbcs;
-	while (dbc) {
+        env->attr_state = env->attr_message = "";
+        env->diag_consumed = 0;
+        for (dbc = env->dbcs; dbc; dbc = dbc->next) {
             HDBC_LOCK(dbc);
+            /* An allocated or disconnected DBC has no work to complete.
+             * Preserve its diagnostics. A pending job still owns its DBC. */
+            if (!dbc->job && !dbc->sqlite) {
+                HDBC_UNLOCK(dbc);
+                continue;
+            }
             if (dbc->job) ret = async_conflict(&dbc->async_rejected);
             else {
                 dbc->async_rejected = 0;
-                dbc->logmsg[0] = dbc->sqlstate[0] = 0;
-                dbc->naterr = dbc->diag_consumed = 0;
+                CLEAR_DBC_DIAG(dbc);
                 ret = endtran(dbc, comptype, 0);
             }
-	    HDBC_UNLOCK((SQLHDBC) dbc);
-	    if (ret != SQL_SUCCESS) {
-		fail++;
-	    }
-	    dbc = dbc->next;
-	}
+            HDBC_UNLOCK(dbc);
+            if (ret != SQL_SUCCESS) fail = 1;
+        }
+        if (fail) {
+            env->attr_state = env->ov3 ? "HY000" : "S1000";
+            env->attr_message = "transaction completion failed, check connection diagnostics";
+        }
 #if defined(_WIN32) || defined(_WIN64)
 	LeaveCriticalSection(&env->cs);
 #endif
@@ -20622,17 +20635,14 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	break;
 #endif
     case SQL_DEFAULT_TXN_ISOLATION:
-	*((SQLUINTEGER *) val) = SQL_TXN_SERIALIZABLE;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
+    case SQL_TXN_ISOLATION_OPTION:
+        *((SQLUINTEGER *)val) = d->trans_disable ? 0 : SQL_TXN_SERIALIZABLE;
+        *valLen = sizeof(SQLUINTEGER);
+        break;
 #ifdef SQL_DESCRIBE_PARAMETER
     case SQL_DESCRIBE_PARAMETER:
         return info_text(d, dest, valMax, valLen, wide, "Y");
 #endif
-    case SQL_TXN_ISOLATION_OPTION:
-	*((SQLUINTEGER *) val) = SQL_TXN_SERIALIZABLE;
-	*valLen = sizeof (SQLUINTEGER);
-	break;
     case SQL_IDENTIFIER_CASE:
     case SQL_QUOTED_IDENTIFIER_CASE:
         /* SQLite preserves spelling and folds ASCII letters in both forms. */
@@ -20699,7 +20709,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_TABLE_TERM:
         return info_text(d, dest, valMax, valLen, wide, "TABLE");
     case SQL_TXN_CAPABLE:
-	*((SQLSMALLINT *) val) = SQL_TC_ALL;
+        *((SQLSMALLINT *)val) = d->trans_disable ? SQL_TC_NONE : SQL_TC_ALL;
 	*valLen = sizeof (SQLSMALLINT);
 	break;
     case SQL_CONVERT_FUNCTIONS:
@@ -21753,7 +21763,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_TXN_ISOLATION:
-	*((SQLINTEGER *) val) = SQL_TXN_SERIALIZABLE;
+        *((SQLINTEGER *)val) = d->trans_disable ? 0 : SQL_TXN_SERIALIZABLE;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_QUIET_MODE:
@@ -22145,6 +22155,10 @@ invalid_default:
             setstatd(d, -1, "invalid autocommit mode", *d->ov3 ? "HY024" : "S1009");
             return SQL_ERROR;
         }
+        if (val == (SQLPOINTER)SQL_AUTOCOMMIT_OFF && d->sqlite && d->trans_disable) {
+            setstatd(d, -1, "NoTXN disables manual commit", *d->ov3 ? "HYC00" : "S1C00");
+            return SQL_ERROR;
+        }
         /* A failed implicit COMMIT must leave manual recovery available. */
         if (val == (SQLPOINTER) SQL_AUTOCOMMIT_ON && d->intrans) {
             SQLRETURN rc = endtran(d, SQL_COMMIT, 1);
@@ -22168,6 +22182,7 @@ invalid_default:
                  *d->ov3 ? "HY092" : "S1092", (int) attr);
         return SQL_ERROR;
     case SQL_ATTR_TXN_ISOLATION:
+        if (d->sqlite && d->trans_disable) goto unsupported_setting;
         if (d->sqlite && !sqlite3_get_autocommit(d->sqlite)) {
             setstatd(d, -1, "transaction is active", *d->ov3 ? "HY011" : "S1011");
             return SQL_ERROR;
@@ -23006,6 +23021,7 @@ drvdisconnect(SQLHDBC dbc)
     }
     desc_clear(d);
     SetTraceFile(d, NULL);
+    d->trans_disable = 0;
     freep(&d->dbname);
     freep(&d->dsn);
     return SQL_SUCCESS;
@@ -31581,7 +31597,7 @@ static const struct {
     { IDC_EXACT_DECIMAL, PAGE_ADVANCED, "Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits." },
     { IDC_PARAM_METADATA, PAGE_COMPAT, "Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority." },
     { IDC_STEPAPI, PAGE_ADVANCED, "Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ." },
-    { IDC_NOTXN, PAGE_ADVANCED, "Disable driver-managed transactions. Applications relying on rollback may be affected." },
+    { IDC_NOTXN, PAGE_ADVANCED, "Autocommit only. Reject ODBC manual commit requests. Leave off for applications that need rollback." },
     { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL },
     { IDC_LOADEXT, PAGE_ADVANCED, "Comma-separated SQLite extension modules to load when connecting. Leave empty for normal use." },
     { IDC_ATTASTEXT, PAGE_ADVANCED, NULL },

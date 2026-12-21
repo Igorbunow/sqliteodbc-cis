@@ -13,8 +13,9 @@ for installation and the [ODBC coverage report](cis-fork/ODBC_API.md#remaining-w
 for the remaining Windows manager and client limitations.
 
 **Applications that need rollback should leave NoTXN disabled (default).**
-The [0.3.0 baseline audit](cis-fork/ODBC_API.md#transactions-first) found
-that manual mode can appear active while inserts commit immediately with NoTXN enabled.
+On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
+after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
+the driver rejects requests for manual commit when NoTXN is enabled.
 
 On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 passed a database switch, creation of a temporary part with a BIGINT and

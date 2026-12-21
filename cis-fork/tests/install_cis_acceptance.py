@@ -33,14 +33,11 @@ def registration(reg):
         return None
 
 
-def install(pin, folder):
-    # The PowerShell runner validates the entire package before starting either
-    # wizard. Its Python checks run in separate processes and release the DLL.
+def powershell(script, output, *args):
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    command = [str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / script), *args]
     # Parameter binding can fail before PowerShell starts its own transcript.
-    command = [str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-               str(ROOT / 'Test-DBC.ps1'), '-Candidate', ROOT.name, '-ManifestHash', pin, '-Install']
-    with (folder / 'powershell.log').open('xb') as log:
+    with output.open('xb') as log:
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             for line in child.stdout:
                 log.write(line)
@@ -48,6 +45,15 @@ def install(pin, folder):
                 print(line.decode('oem', errors='replace').rstrip(), flush=True)
         if child.returncode:
             raise RuntimeError(f'PowerShell exited with {child.returncode}. See {log.name}')
+
+
+def install(pin, folder, recovery):
+    # The PowerShell runner validates the entire package before starting either
+    # wizard. Its Python checks run in separate processes and release the DLL.
+    args = ['-Candidate', ROOT.name, '-ManifestHash', pin, '-Install']
+    if recovery:
+        args.extend(['-Previous', recovery])
+    powershell('Test-DBC.ps1', folder / 'powershell.log', *args)
 
 
 def verify_connection(name):
@@ -89,14 +95,15 @@ def installed_suite(reg, folder, source, scripts, report):
     return tests, dll, digest
 
 
-def run(reg, folder, pin, note):
+def run(reg, folder, pin, note, recovery=None):
     require(re.fullmatch('[0-9a-fA-F]{64}', pin), 'Expected SHA-256 of SHA256SUMS')
     manifest = ROOT.parents[1] / 'packs' / ROOT.name / 'SHA256SUMS'
     require(sha256(manifest.read_bytes()).hexdigest() == pin.lower(), 'Wrong manifest')
     old = registration(reg)
     if old is None:
+        require(not recovery, 'Expected the pinned previous installation')
         note('No previous registration. Checking installation only.')
-        install(pin, folder)
+        install(pin, folder, recovery)
     else:
         # Never load the old DLL into this process. A live ODBC handle could
         # prevent the uninstaller from removing it.
@@ -110,7 +117,7 @@ def run(reg, folder, pin, note):
                 for field in ('ReadOnly', 'BigIntAsText', 'ForceDSNDatabase', 'AdvisoryAccessMode'):
                     reg.SetValueEx(key, field, 0, reg.REG_SZ, '1')
             before = snapshot(reg, name)
-            install(pin, folder)
+            install(pin, folder, recovery)
             current = registration(reg)
             require(current is not None, 'Missing driver after installation')
             digest = sha256(current.read_bytes()).hexdigest()
@@ -157,11 +164,17 @@ if __name__ == '__main__':
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
                 '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
                 '--rc': ('test_altium_plain.py', 'RC automated regression'),
+                '--transactions': ('probe_odbc_contracts.py', 'transaction policy'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
             # accepting older commands with the suite after the pin.
             args = sys.argv[1:]
+            recovery = None
+            if args[:1] == ['--previous']:
+                require(len(args) == 4 and re.fullmatch(r'cis-[0-9a-f]{7,40}:[0-9a-f]{64}', args[1]),
+                        'Expected --previous cis-REV:PREVIOUS_SHA256 SUITE MANIFEST_SHA256')
+                recovery, args = args[1], args[2:]
             installed = args == ['--installed']
             if installed:
                 selected = '--rc'
@@ -169,7 +182,8 @@ if __name__ == '__main__':
                 if len(args) == 2 and args[0] in suites:
                     args.reverse()
                 require(len(args) == 1 or (len(args) == 2 and args[1] in suites),
-                        f'Usage: install_cis_acceptance.py --installed | [{options}] MANIFEST_SHA256')
+                        f'Usage: install_cis_acceptance.py --installed | [--previous cis-REV:SHA256] '
+                        f'[{options}] MANIFEST_SHA256')
                 selected = args[1] if len(args) == 2 else None
             if selected:
                 report('Selected suite', selected)
@@ -194,6 +208,7 @@ if __name__ == '__main__':
                     '--cursor-replacement': replacement,
                     '--catalog-state': catalog_state,
                     '--cursor-close': cursor_close,
+                    '--transactions': [selected, '--cursor-lifetime', '--legacy-handles'],
                     '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
                                             '--legacy-handles', '--process-recovery', selected],
                 }.get(selected, [selected])
@@ -216,19 +231,24 @@ if __name__ == '__main__':
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
                 if '--legacy-handles' in checks:
                     required.append('test_odbc_inventory.py')
+                if selected == '--transactions':
+                    required.extend(['test_cursor_limits.py', 'test_cursor_values.py', 'test_decimal_types.py'])
+                if recovery:
+                    required.append('Test-CisUpgrade.ps1')
                 if '--guid' in checks:
                     required.append('test_join_metadata.py')
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected == '--rc':
+                elif selected in ('--rc', '--transactions'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
-                                     'test_cis_replay.py', 'test_altium_dblib.py',
-                                     'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
+                                     'test_cis_replay.py'])
+                    if selected == '--rc':
+                        required.extend(['test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
                     fixture_file(ROOT.parents[1] / 'CIS_TYPES.DBC', DBC_HASH)
                     fixture_file(ROOT.parents[1] / 'orcad_cis_types.db', DB_HASH)
-                    report('PASS RC fixture hashes')
+                    report('PASS CIS fixture hashes')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
@@ -237,7 +257,10 @@ if __name__ == '__main__':
                 report('Installed runtime only, no installer or package verification')
                 tests, dll, digest = installed_suite(winreg, folder, source, required, report)
             else:
-                run(winreg, folder, args[0], report)
+                if recovery:
+                    powershell('Test-CisUpgrade.ps1', folder / 'simulation.log')
+                    report('PASS upgrade simulation')
+                run(winreg, folder, args[0], report, recovery)
             if selected:
                 for key in checks:
                     suite, description = suites[key]
@@ -249,6 +272,8 @@ if __name__ == '__main__':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':
                         command.append('--auto-dsn')
+                    elif key == '--transactions':
+                        command.append('--transactions')
                     elif key == '--diagnostics-ard':
                         command.extend(['--package', tests.name, '--allow-dm-ansi-field-length'])
                     elif key == '--rc':
