@@ -86,7 +86,18 @@ cases, 24 catalog replacements, 12 retries and legacy handle tests passed.
 
 ## 0.3.0-alpha.4 deferred lengths
 
-Windows acceptance is pending. The installed suite `--lengths` includes
+Windows x64 build 22622 passed the portable `8619b13` run
+`20261221T225105.037626Z` using DLL
+`86a8e2b8d39245b2a324ca9d929ec94b31913723d5f5cd870cb701f06232b578`.
+All 576 direct transfers passed under ODBC 3.0 and 3.8. The four default
+and explicit zero cases reported N and retained 96 rows each. The two
+strict cases reported Y and retained 78 rows each. Independent read-only
+checks confirmed SQLite integrity in all six files. Row IDs, storage
+classes and every text and binary value matched the Linux run byte for
+byte, including 112,000-byte text and 70,000-byte binary values.
+
+The upgrade from alpha.3 and installed Windows tests are pending.
+The installed suite `--lengths` includes
 the alpha.3 checks. A standalone rerun on the matching installation
 needs the candidate test directory and its verified package.
 

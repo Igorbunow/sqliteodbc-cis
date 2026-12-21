@@ -19,6 +19,16 @@ The Debian transfer directory `/media/test/note/` is `C:\333\` on the
 Windows x64 acceptance station. Prepare and verify files on Debian. The
 operator runs installation and acceptance commands on Windows.
 
+The operator grants standing authorization to prepare the usual Windows
+x64 CIS upgrade with UAC and automated acceptance whenever needed. Do
+this without asking for confirmation again for each build. Provide one
+command that verifies the previous and candidate packages, runs the
+standard uninstall and install wizards when needed, and starts the
+automated tests. Keep the recovery installer available. Check temporary
+DSN preservation and cleanup, and leave working DSNs and databases alone.
+The operator launches the command and handles Windows UAC prompts and
+wizard choices. This permission covers preparation of this workflow only.
+
 On 2026-12-18 the operator confirmed standing authorization to transfer
 verified local Windows builds, installers, manifests, acceptance scripts
 and instructions to the directories below on this share. Until revoked,
