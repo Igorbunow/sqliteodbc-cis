@@ -82,11 +82,13 @@ def odbc(name, token, *, readonly=True):
             controls(api, dbc, token, readonly=readonly)
 
 
-def ado(folder, name, token, note, *, edit=False):
+def ado(folder, name, token, note, *, edit=False, resistor=DESCRIPTION, capacitor=None):
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     args = [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
             '-File', str(ROOT / 'Test-AltiumAdo.ps1'), '-Dsn', name, '-Session', folder.name,
-            '-Token', token, '-Description', DESCRIPTION]
+            '-Token', token, '-Description', resistor]
+    if capacitor is not None:
+        args.extend(['-CapacitorDescription', capacitor])
     if edit:
         args.append('-Edit')
     with (folder / 'powershell.log').open('xb') as output:

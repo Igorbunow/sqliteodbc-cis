@@ -110,6 +110,7 @@ if __name__ == '__main__':
             require(sys.platform == 'win32' and sys.maxsize > 2**32, 'Use Windows x64 Python')
             suites = {
                 '--joins': ('test_join_metadata.py', 'join metadata'),
+                '--guid': ('test_guid_convert.py', 'type catalog and GUID'),
                 '--default-reuse': ('test_default_reuse.py', 'prepared metadata and default bindings'),
                 '--decimal-types': ('test_decimal_types.py', 'decimal types'),
                 '--numeric-metadata': ('test_numeric_metadata.py', 'numeric metadata'),
@@ -125,6 +126,10 @@ if __name__ == '__main__':
                 '--cursor-replacement': ('test_cursor_replacement.py', 'cursor replacement'),
                 '--catalog-state': ('test_catalog_state.py', 'catalog state'),
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
+                '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
+                '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
+                '--rc': ('test_altium_plain.py', 'RC automated regression'),
             }
             options = ' | '.join(suites)
             # Put the suite before the long pin in new instructions. Keep
@@ -143,6 +148,7 @@ if __name__ == '__main__':
                 lifetime = limits + ['--cursor-retrieval', '--cursor-lifetime']
                 replacement = lifetime + ['--cursor-replacement']
                 catalog_state = replacement + ['--catalog-state']
+                cursor_close = catalog_state + ['--cursor-close']
                 checks = {
                     '--numeric-metadata': catalogs[1:],
                     '--temporal-metadata': catalogs,
@@ -156,7 +162,9 @@ if __name__ == '__main__':
                     '--cursor-lifetime': lifetime,
                     '--cursor-replacement': replacement,
                     '--catalog-state': catalog_state,
-                    '--cursor-close': catalog_state + [selected],
+                    '--cursor-close': cursor_close,
+                    '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
+                                            '--legacy-handles', '--process-recovery', selected],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -173,6 +181,20 @@ if __name__ == '__main__':
                     required.extend(['Test-ManagedOdbc.ps1', 'test_pyodbc.py'])
                     checked_wheel(source.parent / 'wheels', f'cp{sys.version_info.major}{sys.version_info.minor}')
                     report('PASS pyodbc wheel digest')
+                if '--diagnostics-ard' in checks:
+                    required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
+                if '--legacy-handles' in checks:
+                    required.append('test_odbc_inventory.py')
+                if '--guid' in checks:
+                    required.append('test_join_metadata.py')
+                if selected == '--rc':
+                    from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
+                    required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
+                                     'test_cis_replay.py', 'test_altium_dblib.py',
+                                     'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
+                    fixture_file(ROOT.parents[1] / 'CIS_TYPES.DBC', DBC_HASH)
+                    fixture_file(ROOT.parents[1] / 'orcad_cis_types.db', DB_HASH)
+                    report('PASS RC fixture hashes')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
             import winreg
@@ -188,7 +210,17 @@ if __name__ == '__main__':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':
                         command.append('--auto-dsn')
-                    subprocess.run(command, check=True)
+                    elif key == '--diagnostics-ard':
+                        command.extend(['--package', ROOT.name, '--allow-dm-ansi-field-length'])
+                    elif key == '--rc':
+                        command.extend([ROOT.name, '--providers-only'])
+                    if key == '--legacy-handles':
+                        # Keep thousands of detailed checks out of the operator console.
+                        with (folder / 'handles-console.log').open('xb') as stream:
+                            subprocess.run(command, check=True, stdout=stream, stderr=subprocess.STDOUT)
+                        report('PASS legacy handles')
+                    else:
+                        subprocess.run(command, check=True)
                 report('PASS CIS upgrade checks and', suites[selected][1])
             else:
                 report('Installation and replay only. No additional test suite selected.')

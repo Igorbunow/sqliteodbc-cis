@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-The experimental Windows x64 driver is in alpha testing. See the
+The first local 0.2.0 release candidate is under test on Windows x64. See the
 [driver guide](cis-fork/README.md) for the current build, installation
 and compatibility settings. The [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
 tracks release preparation and known limitations.
@@ -19,6 +19,11 @@ To preserve large BIGINT identifiers
 in the parts list and **Derive New Database Part**, use the
 [tested combination](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
 of a VARCHAR(20) field in the DBC and **BIGINT as text** on the dedicated DSN.
+
+The [Altium Designer DbLib preset](cis-fork/README.md#altium-designer-dblib-on-windows-x64)
+uses native BIGINT. With Altium Designer 22.9.1 and MSDASQL the tested
+Table Browser allowed browsing but offered no component editing commands.
+Use a separate database client for changes.
 
 ## Why this fork exists
 

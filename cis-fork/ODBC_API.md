@@ -1,7 +1,7 @@
 # ODBC compatibility matrix
 
 The [Windows x64 release checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-collects the alpha.375 results and the tests still needed on a candidate.
+collects the alpha.375 and alpha.376 results and the remaining RC checks.
 See [remaining work](#remaining-work) for scope and limitations.
 
 ## Alpha.349 Windows baseline
@@ -1275,12 +1275,14 @@ components on an RC upgrade without replacing the installed driver.
 1. [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
    passed read-only browsing on alpha.375. The alpha.376 preset and
    ADO rollback passed. Table Browser had no edit command with this
-   source despite writable connections. Check [plain table names and
-   externally committed changes](tests/WINDOWS-ACCEPTANCE.md#dblib-table-names-and-external-edits)
-   before the first local Windows x64 candidate.
-2. Repeat the acceptance suites on that exact installer and DLL, including
-   the real upgrade, removal, reinstall and recovery checks. Recheck live
-   Capture and the manager limitations before a release decision.
+   source despite writable connections. [Plain table names](tests/WINDOWS-ACCEPTANCE.md#dblib-table-names-and-external-edits)
+   did not restore editing. Keep the limitation scoped to this setup.
+   External ODBC updates committed successfully. The final visual check
+   was inconclusive. Do not change catalog semantics for this observation.
+2. Run [RC1 automation](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation)
+   on the exact local Windows x64 installer and DLL. Then check live Capture,
+   the manager limitations, real removal, recovery and clean reinstall.
+   Review the evidence on the same binaries before a release decision.
 3. Schedule other Windows versions and Capture 17.x for later releases.
    They are outside the acceptance scope of 0.2.0.
 

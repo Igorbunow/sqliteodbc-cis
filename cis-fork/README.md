@@ -4,7 +4,7 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-Status: **0.2.0-alpha.376 development with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
+Status: **0.2.0-rc.1 for local Windows x64 acceptance with SQLite 3.55.0.** Alpha.10 passed 33 Windows diagnostic functional groups and both chunked-read tests, with six separately accepted Windows Driver Manager ANSI field-length XFAILs. Alpha.11 SQLNativeSql passed 25 Windows acceptance groups with zero failures. Alpha.12 NOSCAN passed 29 Windows acceptance groups with zero failures. Alpha.13 fixes SQL_C_DEFAULT representation, binding and transfer lengths. Targeted Windows acceptance passed 67 default C-type and 12 explicit-type CIS catalog groups with zero failures. Alpha.14 groups the DSN options and exposes the optional Description. Targeted Windows acceptance for the alpha.14 DSN dialogs passed. Targeted Windows acceptance for alpha.15 Tracefile and the diagnostics UI passed.
 
 Alpha.16.1 passed targeted Windows testing. Alpha.17 adds Open read-only on General (ReadOnly=1). Targeted Windows tests passed. Alpha.18 adds editable DSN presets and journal mode selection.
 
@@ -203,8 +203,16 @@ to retain application control where the manager allows it.
    enable each table and match its unique key in both Single key fields.
 4. Verify the data in **Table Browser**. Altium 22.9.1 displayed Cyrillic
    and the native BIGINT 9007199254740993 exactly with these settings on
-   alpha.375. See the [acceptance record](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
-   for the separate tests of the new preset and editing on disposable data.
+   alpha.375. The Altium preset passed its DSN checks on alpha.376.
+
+**Editing limitation on 22.9.1 with MSDASQL.** The tested Table Browser
+did not offer Edit Component, Add New Component or Delete Component.
+Enabling writes on the DSN and disabling table name quoting did not make
+these commands appear. Update Values synchronizes a placed component
+from the database. Use a separate writable client to edit a test copy
+and verify the result before relying on it. The [external ODBC test](tests/WINDOWS-ACCEPTANCE.md#dblib-table-names-and-external-edits)
+confirmed both changes in SQLite. Visual confirmation of those changes
+after reopening DbLib is still pending.
 
 ## Capture CIS 25.1 on Windows x64
 

@@ -1,9 +1,10 @@
-# Only the disposable edit test requests a transaction on the synthetic row.
+# Read the disposable catalog through MSDASQL and optionally test rollback.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^CIS_TEST_[0-9a-f]{16}$')][string]$Dsn,
     [Parameter(Mandatory=$true)][ValidatePattern('^\d{8}T\d{6}\.\d{6}Z$')][string]$Session,
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9A-F]{6}$')][string]$Token,
     [Parameter(Mandatory=$true)][string]$Description,
+    [string]$CapacitorDescription,
     [switch]$Edit
 )
 $ErrorActionPreference = 'Stop'
@@ -55,6 +56,9 @@ try {
                 $Writer.WriteLine("Integer64 type $($Number.Type) digits $Digits CodeText $Code")
                 if ($Value -cne '100n' -or $Code -cne '9007199254740993' -or $Digits -cne $Code) {
                     $Issues += 'Capacitor fields'
+                }
+                if ($CapacitorDescription -and ($Text -cne $CapacitorDescription -or $Number.Type -ne 20)) {
+                    $Issues += 'Committed capacitor description or native BIGINT type'
                 }
             }
             $Rows.MoveNext()

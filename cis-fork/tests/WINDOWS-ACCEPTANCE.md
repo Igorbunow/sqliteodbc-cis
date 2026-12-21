@@ -2,8 +2,9 @@
 
 ## Windows x64 candidate checklist
 
-The acceptance baseline is `0.2.0-alpha.375.test.cis.88c22a8`, built locally
-with bundled SQLite 3.55.0. The tested station runs Windows x64 build
+The latest installed baseline is `0.2.0-alpha.376.test.cis.5a2dca9`.
+Earlier full-suite results refer to alpha.375. Both builds use bundled
+SQLite 3.55.0. The tested station runs Windows x64 build
 22622, ODBC manager 03.81.22621.0000, ANSI code page 1251 and Capture
 CIS 25.1. No release candidate has been installed in this series yet.
 
@@ -11,7 +12,7 @@ CIS 25.1. No release candidate has been installed in this series yet.
 |---|---|---|
 | Package and components | [DLL, documents and optional files](ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up) matched. Selection 7 includes the shell and both DBC tools. | Pin the new package and document manifests, verify driver registration, hashes, SQLite runtime and both converter architectures. |
 | Upgrade | [Alpha.374 to alpha.375](../ODBC_API.md#cursor-close-on-alpha375) preserved 16 settings, read-only access and both connections on a temporary User DSN. The RC preview passed with selection 7. | Run the real upgrade with a disposable DSN. Verify component choices and contents before and after, reconnect and check the database. |
-| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed reading on 22.9.1. [Preset and ADO rollback](#altium-preset-and-edits-on-alpha376) passed. Table Browser editing unavailable in the tested setup. | Recheck both tables, saved library, Cyrillic, exact digits and external changes. Record editor availability separately. |
+| Altium Designer | [DbLib and MSDASQL](#altium-designer-and-msdasql) passed reading on 22.9.1. [Preset and ADO rollback](#altium-preset-and-edits-on-alpha376) passed. Table Browser editing unavailable with both quoting modes. | Verify external commits and exact data via a fresh ADO connection. Keep the UI limitation documented separately. |
 | Recovery | Transaction rollback was verified separately from installer recovery. | Keep the previous pinned package. On an isolated test installation verify cancellation, restoring the previous package after complete removal and a clean candidate reinstall. Check DSNs and unrelated data. |
 | Clients | [Cursor close and catalog checks](../ODBC_API.md#cursor-close-on-alpha375) covered 49 databases, 504 client groups and 210 ordered writes. | Repeat the full client run, including direct DLL, Driver Manager, pyodbc and System.Data.Odbc. Compare stored values and diagnostics. |
 | Diagnostics | [27 retries and 44 descriptor cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375) passed with nine known ANSI length observations in the expanded suite. | Retain exact exception signatures. Detach a shared ARD explicitly before free on this manager. Keep implicit release listed as unverified on this path. |
@@ -22,6 +23,40 @@ DBC tools only. Linux and unixODBC checks are additional regressions.
 Testing other Windows versions and Capture 17.x is deferred to later
 releases. No compatibility claim is made for them. A 17.2 DBC
 file test does not establish application compatibility.
+
+### Local RC1 automation
+
+The first candidate is a local Windows x64 test build. No release tag
+or publication is part of this check. Stage the matching scripts,
+bundled package, synthetic fixtures and pinned pyodbc wheels on the
+acceptance station. Close applications using the driver. Keep the
+previous verified installer and its manifest for recovery.
+
+~~~powershell
+py -3-64 -X utf8 .\install_cis_acceptance.py --rc MANIFEST_SHA256
+~~~
+
+Use the SHA-256 of the candidate package's SHA256SUMS in the command.
+The runner verifies test inputs before invoking the upgrade. Check the
+previous and initial component selections in the log. Confirm both
+normal wizards. Verify the four document digests, both DBC architectures,
+DSN preservation, access protection and the CIS replay. A matching
+installed package skips both wizards.
+
+The run includes the complete cursor-close sequence, the 504 client
+groups, .NET, pyodbc, diagnostic retries, shared ARD restoration, JOIN
+metadata, type and GUID checks, legacy handles and isolated writer
+recovery. The last step uses [test_altium_plain.py](test_altium_plain.py)
+with the package name and `--providers-only`. An ODBC writer commits two
+descriptions. A fresh MSDASQL connection reads both changes, checks
+the native BIGINT type and exact digits, updates one row and rolls back.
+The independent SQLite comparison includes control rows, schema, storage
+classes and integrity. No Altium UI is involved.
+
+Require **PASS CIS upgrade checks and RC automated regression** and review
+the individual logs. The only accepted ANSI length differences are the
+[documented manager cases](DIAGNOSTIC-ACCEPTANCE.md#windows-x64-results-on-alpha375).
+Real installer recovery and live Capture remain separate checks.
 
 ### Upgrade preview
 
@@ -167,7 +202,23 @@ py -3-64 -X utf8 .\test_altium_plain.py cis-5a2dca9
    16-digit values. Close Altium. Check each stage's trace, the actual
    SELECT syntax and stored rows. EXTERNAL EDIT ONLY confirms external
    changes and readback. Only ALTIUM EDIT VERIFIED confirms writes
-   through the editor. Windows verification of this variant is pending.
+   through the editor.
+
+**Alpha.376 result** (run 20261221T172417.676404Z, scripts 8fe63e7).
+Both Altium traces show unquoted SELECTs on both tables, writable opens
+and no data modifications. The menu screenshot and the first N confirm
+the same missing commands. This rules out disabling table name quoting
+as a remedy on this setup. The external ODBC transaction committed both
+updates. The stored descriptions were AD-47k and AD-100n Ёж. Both
+reference rows, NULLs and the integer and text 9007199254740993 were
+preserved. SQLite integrity_check returned ok. The DSN was removed.
+
+The test ended with FAIL on the second N. The operator did not see the
+numeric fields. The screenshot shows Resistors with five columns.
+Integer64 and CodeText exist only on Capacitors, as confirmed by the
+database and the reopen trace. The earlier alpha.375 display check
+stands. The alpha.376 post-commit display remains unconfirmed. Do not
+record the complete diagnostic as a pass or infer a precision defect.
 
 ## Connection and encoding suite
 

@@ -4,7 +4,7 @@ import re
 import sys
 import uuid
 
-from test_altium_dblib import (ODBC, P, answer, check_trace, controls, fixture,
+from test_altium_dblib import (ODBC, P, ado, answer, check_trace, controls, fixture,
                                logged, odbc, profile, require, user_dsn, verified_driver)
 from test_altium_edit import CHANGES, expected_changes, library, snapshot
 
@@ -53,7 +53,8 @@ def observe(path, token, note, *, reopen=False):
     note('Resistors 47k → R-' + token, 'Capacitors 100n → C-' + token)
     try:
         if reopen:
-            return answer('Проверьте AD-47k и AD-100n Ёж. Оба числа 9007199254740993? '
+            return answer('Resistors → 47k → AD-47k. Capacitors → 100n → AD-100n Ёж. '
+                          'Только у 100n проверьте Integer64 и CodeText = 9007199254740993. '
                           'Всё совпало Y / нет N / ошибка E', note, '[YNE]')
         note('Откройте обе таблицы. На строке 47k проверьте меню и сделайте снимок.')
         return answer('Edit Component отсутствует N / серый D / поле заблокировано R / '
@@ -63,10 +64,31 @@ def observe(path, token, note, *, reopen=False):
         input('Enter > ')
 
 
+def provider_check(folder, name, db, token, expected, note):
+    """Commit through ODBC, then independently read and roll back through ADO."""
+    import winreg
+
+    writer, reader = folder / 'driver-external.log', folder / 'driver-ado.log'
+    profile(winreg, name, db, writer, readonly=False)
+    update(name, token)
+    require(snapshot(db) == expected, 'ODBC commit mismatch')
+    require(check_trace(writer, db, note, readonly=False), 'External ODBC trace')
+    note('PASS ODBC commit and independent SQLite verification')
+    profile(winreg, name, db, reader, readonly=False)
+    ok = ado(folder, name, token, note, edit=True,
+             resistor=CHANGES[0][2], capacitor=CHANGES[1][2])
+    require(snapshot(db) == expected, 'Database changed during ADO rollback')
+    require(ok, 'Review ado.log and powershell.log')
+    require(check_trace(reader, db, note, readonly=False), 'ADO trace')
+    note('PASS MSDASQL committed descriptions, native BIGINT, text and rollback')
+
+
 def run(folder, note):
     import winreg
 
-    require(len(sys.argv) == 2, 'Usage: test_altium_plain.py cis-<revision>')
+    providers = sys.argv[2:] == ['--providers-only']
+    require(len(sys.argv) == 2 or providers,
+            'Usage: test_altium_plain.py cis-<revision> [--providers-only]')
     dll = verified_driver(sys.argv[1])
     note('Package', sys.argv[1], 'DLL SHA256', sha256(dll.read_bytes()).hexdigest())
     db = folder / 'Parts.db'
@@ -74,6 +96,12 @@ def run(folder, note):
     fixture(db, token)
     before = snapshot(db)
     expected = expected_changes(before)
+    if providers:
+        with user_dsn(winreg, db, dll, 0, 0, 0) as name:
+            note('Temporary User DSN', name)
+            provider_check(folder, name, db, token, expected, note)
+        note('PASS temporary DSN removed', name)
+        return
     with user_dsn(winreg, db, dll, 0, 0, 0) as name:
         note('Temporary User DSN', name)
         path = library(folder, name, quote_tables=False)
@@ -113,4 +141,5 @@ def run(folder, note):
 
 
 if __name__ == '__main__':
-    logged(run, 'ALTIUM PLAIN TABLE DIAGNOSTIC')
+    logged(run, 'ODBC AND MSDASQL' if '--providers-only' in sys.argv
+           else 'ALTIUM PLAIN TABLE DIAGNOSTIC')
