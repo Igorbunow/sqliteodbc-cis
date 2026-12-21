@@ -12,6 +12,10 @@ apply to the recorded binaries. See the [driver guide](cis-fork/README.md)
 for installation and the [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
 for the remaining Windows manager and client limitations.
 
+**Applications that need rollback should leave NoTXN disabled (default).**
+The [0.3.0 baseline audit](cis-fork/ODBC_API.md#transactions-first) found
+that manual mode can appear active while inserts commit immediately with NoTXN enabled.
+
 On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the

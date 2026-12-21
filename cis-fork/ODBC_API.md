@@ -1,8 +1,121 @@
 # ODBC compatibility matrix
 
-The [Windows x64 release checklist](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-records the RC1 upgrade, runtime, Capture and installer recovery results.
-See [remaining work](#remaining-work) for scope and limitations.
+The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
+covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
+and [remaining work](#remaining-work) for current findings and limits.
+
+## 0.3.0 baseline audit
+
+The driver sources at `6d4fced` match `v0.2.0`. The Windows release DLL
+exported all 80 SQL symbols in [the inventory](tests/test_odbc_inventory.py).
+The additional results below are Linux x64 observations using a native
+wide driver, full column metadata and the bundled SQLite 3.55.0. Windows
+manager behavior requires a separate run.
+
+### Interface coverage
+
+- The direct inventory confirmed 75 of 78 function IDs and 178 of 179
+  information types. SQLDataSources and SQLDrivers retain compatibility
+  entry points. The manager handles enumeration and SQLAllocHandleStd.
+  SQL_XOPEN_CLI_YEAR came from unixODBC. Adding these to the driver
+  would duplicate manager responsibilities.
+- SQLProcedures and SQLProcedureColumns return empty, shaped catalogs.
+  SQL_PROCEDURES reports N. SQLite has no stored procedures here.
+  Output-only parameters and streamed output remain unsupported. The
+  legacy input/output binding path consumes input only.
+- The 15 baseline runs covered inventory, ODBC 3.8, direct diagnostic
+  retries and ARD restoration, temporal/numeric/decimal metadata, GUID
+  conversions, joins, catalog state, cursor values, close, limits,
+  retrieval, replacement and lifetime. All passed. These are selected
+  regressions and do not establish full ODBC compliance.
+
+### Transactions first
+
+**Keep NoTXN disabled when an application needs rollback.** The default
+passed the connection-level controls. With NoTXN enabled, SQLGetInfo
+reported SQL_TC_ALL and the driver accepted and reported autocommit OFF.
+An independent SQLite connection already saw the insert before completion.
+All 12 rollback calls returned success with the row still present. The
+12 commit cases also showed early visibility. The probe sets manual mode
+both before and after connecting. In sqlite3odbc.c, starttran skips BEGIN
+when trans_disable is set, while drvgetinfo and drvsetconnectattr still
+offer manual transactions. With no active transaction, endtran returns
+success. A successful call alone cannot prove that a rollback occurred.
+
+Another eight direct cases completed the requested operation but returned
+SQL_ERROR. With one live connection and a second allocated, unopened
+connection, drvendtran also passed the latter to endtran. HY000 appeared
+on the idle handle. Both environment SQLEndTran and SQLTransact were
+affected. The corresponding unixODBC calls succeeded. Of the 72 cases,
+the other 40 passed their controls. See the
+[environment and manual commit rules](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlendtran-function?view=sql-server-ver17).
+
+Proposed alpha.1 scope:
+
+1. Ignore unopened connections during environment completion. Check
+   multiple active connections, a disconnected handle and a genuine
+   failure on one connection. Keep real errors visible.
+2. Keep NoTXN opt-in and preserve default transaction semantics. Report
+   effective capabilities consistently. Avoid silently accepting manual
+   mode when automatic BEGIN is disabled. Cover pre-connect settings,
+   legacy options, reconnect, reset and explicit SQLite transaction SQL.
+   Decide the compatibility policy before changing existing clients.
+
+### Parameter and result conversion
+
+The [contract probe](tests/probe_odbc_contracts.py) compares direct W
+and manager A/W for ODBC 3.0 and 3.8. Each of the six combinations
+reproduced the same 11 differences in 14 conversion checks (66 of 84
+observations). Inputs use SELECT ? to exclude SQLite table affinity.
+The three controls cover exact-width text and a nine-digit timestamp
+in both transfer directions.
+
+| Case | Observed | Target for review |
+| --- | --- | --- |
+| SQLBindParameter with unsupported SQL type 42 | Accepted and executed as text | HY004 at bind |
+| Three ASCII characters into VARCHAR(2) or WVARCHAR(2) | All three accepted | 22001 |
+| Invalid character date | Passed through unchanged | 22018 |
+| Timestamp with time and fraction into DATE or TIME | Both returned a full timestamp with seconds changed from 56 to 00 | 22008 on loss |
+| Midnight timestamp into DATE | Full timestamp string | Date only |
+| Nine fractional digits into TIMESTAMP(3) | Silently truncated to three | Review 22008 against existing alpha.114 behavior |
+| Timestamp into VARCHAR(16) | Longer string with zeroed seconds | 22001 |
+| TIMESTAMP(9) read as C date or time | Correct projected fields with SQL_SUCCESS | SQL_SUCCESS_WITH_INFO and 01S07 when information is lost |
+
+Review drvbindparam, the parameter conversion switch and format_timestamp
+together. Keep raw text retrieval and exact transfers intact. Test both
+immediate and deferred parameters, arrays, bound output, SQLGetData and
+positioned writes before changing the documented precision policy.
+References: [SQLBindParameter](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlbindparameter-function?view=sql-server-ver17),
+[character inputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-character?view=sql-server-ver17),
+[timestamp inputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/c-to-sql-timestamp?view=sql-server-ver17)
+and [timestamp outputs](https://learn.microsoft.com/en-us/sql/odbc/reference/appendixes/sql-to-c-timestamp?view=sql-server-ver17).
+
+SQL_NEED_LONG_DATA_LEN reported Y while 18 SQL_DATA_AT_EXEC transfers
+of long text, wide text and binary values in two pieces succeeded without
+a declared transfer length. Check positioned and bulk paths before
+changing this [capability flag](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetinfo-function?view=sql-server-ver17).
+
+### Repeat the audit
+
+Run from the directory containing the script and its test dependencies.
+Use an isolated test directory with an ASCII path. On Windows x64, keep
+the installed 0.2.0 release and its verified package manifest in
+`C:\333\packs\cis-4d5f00d`. No DSN or administrator access is needed.
+
+```powershell
+py -3-64 -X utf8 .\probe_odbc_contracts.py --package cis-4d5f00d
+```
+
+On Linux, supply the absolute path to the locally built wide library.
+
+```sh
+python3 probe_odbc_contracts.py --library /absolute/path/to/sqlite3odbc.so
+```
+
+Each run creates private databases and `logs/<UTC run>/contracts.log`
+beside the script. COLLECTED means the probe finished. Inspect DIFF,
+completion states and persisted rows separately. FAIL indicates a failed
+control or an incomplete run.
 
 ## Alpha.349 Windows baseline
 
@@ -1283,7 +1396,7 @@ switching builds. Test each new DLL and installer before distribution.
    passed automation and live Capture checks. The [manager exceptions](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics)
    remain open.
 
-### Proposed 0.3.0 verification plan
+### Further platform verification
 
 1. Compare direct DLL and Windows Driver Manager diagnostics with ODBC
    2.x, 3.0 and 3.8. Check ANSI and Unicode lengths for empty, truncated
