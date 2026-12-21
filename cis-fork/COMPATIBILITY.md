@@ -1764,6 +1764,22 @@ This covers direct changes to parameter array size, stride, offsets,
 operation and status arrays and the processed count pointer. The APD can
 be edited again after cancellation.
 
+### Diagnostic length units
+
+For a message, [SQLGetDiagRec](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagrec-function?view=sql-server-ver17)
+reports characters. Allow one additional character for the terminator.
+[SQLGetDiagField](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)
+reports bytes for SQL_DIAG_MESSAGE_TEXT, including on the W path.
+Allow the width of one terminator in addition to that count.
+
+On the tested Windows manager, a length-only or truncated ANSI field
+request for an ASCII message can report the wide byte count, twice
+the complete ANSI byte count. Prefer SQLGetDiagRec for message text.
+When retrying a field read, check that the capacity fits SQLSMALLINT,
+then use the actual length after a successful full read. Do not divide
+the probe result by two. Other managers may already return the correct
+size. See the [measured lengths](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha375-manager-diagnostics-and-shared-ards).
+
 ### Alpha.160 known issue — Windows shared ARD lifetime
 
 For a shared application row descriptor, track each successful attachment.
@@ -1782,10 +1798,17 @@ failure to the manager call path, while the underlying cause remains
 unconfirmed. Keep standard driver release semantics. Other Windows
 versions and drivers have not been tested locally.
 
+On alpha.375 the direct driver calls desc_apply before releasing the
+descriptor. It prepares each statement's original bindings before
+installing them. The [focused regression](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha375-manager-diagnostics-and-shared-ards)
+checks the restored handles, sizes and data, including explicit cleanup
+after an early exit. A successful explicit detach does not establish a
+fix for implicit release through the Windows manager.
+
 #### Standards and independent evidence
 
 Microsoft permits [sharing an explicit application descriptor](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlallochandle-function?view=sql-server-ver17)
-on one connection. [Freeing Descriptors](https://learn.microsoft.com/en-us/sql/odbc/reference/develop-app/freeing-descriptors?view=sql-server-ver17)
+on one connection. [SQLFreeHandle](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlfreehandle-function?view=sql-server-ver17)
 requires automatic restoration on every associated statement.
 [SQLSetStmtAttr](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlsetstmtattr-function?view=sql-server-ver17)
 also permits returning each statement to its original ARD explicitly.

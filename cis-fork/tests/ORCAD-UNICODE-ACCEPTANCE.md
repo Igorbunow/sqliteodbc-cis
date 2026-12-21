@@ -507,5 +507,20 @@ Expect both portable converter suites, registration and document hashes,
 the installed component selection, seven precision comparisons, exact
 BIGINT transfers and rollback. The test uses a disposable database copy
 without creating a DSN. Keep the PowerShell transcript, both converter
-logs and the timestamped BIGINT directory under `logs`. Windows verification
-of these additional checks is pending.
+logs and the timestamped BIGINT directory under `logs`.
+
+Windows x64 run `20261221T013827.882854Z` passed using tests from
+`0402a1f` and the installed alpha.375 from `88c22a8`. No wizard ran.
+ODBC 03.80, usage count 1, the uninstall path, driver digest, all four
+document digests and component selection 7 matched. Each portable
+converter passed six tests. The installed converter reproduced the
+verified DBC mapping byte for byte.
+
+All 14 parameter transfers and seven precision comparisons passed.
+The INTEGER and text targets preserved both signs of 2^53 + 1.
+The double target rounded them to ±2^53 and rounded INT64_MAX to 2^63.
+The latter also occurred when requesting a double with BigIntAsText
+enabled. Changing the reported SQL type cannot make that C buffer exact.
+Both expected 22003 refusals came from SQL_C_LONG. After rollback the
+database matched the original file byte for byte. An independent
+integrity check found the five original rows and no temporary links.

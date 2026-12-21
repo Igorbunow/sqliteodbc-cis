@@ -1239,6 +1239,10 @@ passed on the same DLL. The saved DSN switch, temporary part creation,
 signed BIGINT storage and six read-only Unicode searches were verified.
 Capture used SQL_C_DOUBLE in the filtered list and SQL_C_CHAR for the
 same field when creating a part. Keep those paths separate in regression tests.
+The [installed component and precision checks](tests/ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up)
+passed on Windows x64 with scripts from 0402a1f. The database matched
+the original after rollback. The double buffer rounded INT64_MAX to
+2^63 under both BIGINT presentation settings.
 
 ## Remaining work
 
@@ -1246,18 +1250,16 @@ The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connectio
 passed with a disposable DSN on alpha.353. Keep it in the
 [upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
 
-1. Verify [installed files and BIGINT precision](tests/ORCAD-UNICODE-ACCEPTANCE.md#installed-files-and-precision-follow-up)
-   on alpha.375 without reinstalling. Compare the signed 64-bit and text
-   targets with the floating-point target seen in Capture.
-2. Review the [Windows shared ARD lifetime limitation](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
-   and six ANSI diagnostic length exceptions against the current matrix.
-   Keep the explicit detach guidance visible for affected applications.
+1. Run the [diagnostic retry and descriptor checks](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha375-manager-diagnostics-and-shared-ards)
+   on Windows x64. Keep ANSI length differences separate from functional
+   results. Use explicit detachment through the Windows manager.
+2. Check display of large identifiers and editing of existing parts in
+   Capture separately from new part creation. Preserve exact values
+   in unchanged fields and verify the resulting database.
 3. Consolidate package, upgrade, rollback and client regression results
    for the Windows x64 candidate. Document the supported platforms and
    the remaining manual checks before proposing a release candidate.
 4. Compare another Windows manager and older Capture when available.
-   Verify existing-part editing and display of large identifiers in
-   Capture separately from the successful creation test.
 
 ## Historical alpha.219 audit of alpha.218
 

@@ -1,0 +1,214 @@
+"""Compare message retrieval and shared ARD restoration on disposable connections."""
+import argparse
+from contextlib import redirect_stderr, redirect_stdout
+import ctypes as C
+from datetime import datetime, timezone
+from pathlib import Path
+import sys
+import traceback
+
+import test_windows_arrays as arrays
+from test_windows_diagnostics import API, SQL_DIAG_MESSAGE_TEXT, SQL_SUCCESS, run_group
+from test_windows_odbc import DRIVER, I, L, ODBC, P, S, U, require, textbuf
+from test_windows_trace import ROOT, verified_driver
+
+VERSIONS = (2, 3, 380)
+MESSAGES = {
+    'CatalogMode': (2, 'Invalid CatalogMode: use Auto, Standard or Main'),
+    'QueryTimeout': (2, 'Invalid QueryTimeout (seconds)'),
+    'missing_ascii': (3, 'no such table: missing_ascii (1)'),
+    'truncat': (3, 'data right truncated'),
+}
+
+
+class LengthAudit(API):
+    """Keep the original strict checks and verify clients can retry the read."""
+
+    def check_message_field_lengths(self, typ, h, msg, length, null_field, short_field):
+        super().check_message_field_lengths(typ, h, msg, length, null_field, short_field)
+        self.probe = null_field
+
+    def check_record(self, typ, h, fragment):
+        full = super().check_record(typ, h, fragment)
+        if fragment not in MESSAGES:  # Extra direct-only repeated connection check.
+            return full
+        _, state, native, msg, n = full
+        require((typ, msg) == MESSAGES[fragment], f'Unexpected scenario {typ} {msg!r}')
+        field = SQL_DIAG_MESSAGE_TEXT
+        expected = n * self.unit
+        # The same ASCII message is used in every encoding and ODBC version.
+        # The first call probes byte length. Retry even if the manager
+        # overestimates it. A complete field must always report exact bytes.
+        repeated = self.field(typ, h, field, cap=0, null=True)
+        require(repeated == self.probe, f'Length query changed: {self.probe!r} -> {repeated!r}')
+        probed = repeated[2]
+        for size in sorted({expected + self.unit, probed + self.unit}):
+            actual = self.field(typ, h, field, cap=size)
+            require(actual == (SQL_SUCCESS, msg, expected), f'Field retry {size}: {actual!r}')
+        require(self.rec(typ, h, cap=n + 1) == full, 'Exact-size SQLGetDiagRec retry')
+        if self.wide_peer:
+            require(self.wide_peer.rec(typ, h) == full, 'Same-handle A/W records disagree')
+            wide = self.wide_peer.field(typ, h, field, cap=2 * (n + 1))
+            require(wide == (SQL_SUCCESS, msg, 2 * n), f'W field retry {wide!r}')
+        print('RETRY', self.label, fragment, 'state', state, 'native', native,
+              'record chars', n, 'probe bytes', probed, 'full bytes', expected)
+        self.checked.append(fragment)
+        return full
+
+
+def diagnostics(lib, route, version, reports):
+    direct, mode = route.startswith('direct'), route[-1]
+    peer = API(lib, 'W', False) if route == 'manager-A' else None
+    api = LengthAudit(lib, mode, direct, wide_peer=peer, ansi_field_reports=reports)
+    if sys.platform != 'win32':
+        # CatalogMode validation is Windows-only.
+        api.invalid_option = 'QueryTimeout'
+    api.checked = []
+    completed = []
+
+    def run(label, check):
+        check()
+        completed.append(label)
+
+    run_group(api, version, ':memory:', run, missing_table='missing_ascii')
+    require(api.checked == [api.invalid_option, 'missing_ascii', 'truncat']
+            and len(completed) == 4, 'Incomplete diagnostics')
+    print('PASS diagnostic retries', route, version, len(api.checked))
+
+
+def interrupted(api, dbc, lib, count):
+    """Exercise the client cleanup path after one or both associations."""
+    assign = lib.SQLSetStmtAttrW
+    assign.restype, assign.argtypes = S, [P, I, P, I]
+    attr = lib.SQLGetStmtAttrW
+    attr.restype, attr.argtypes = S, [P, I, P, I, P]
+
+    def current(st):
+        desc = P()
+        api.ok(attr(st, 10010, C.byref(desc), C.sizeof(desc), None), 3, st, 'Read ARD')
+        require(desc.value, 'Missing ARD')
+        return desc.value
+
+    class StopWork(Exception):
+        pass
+
+    with api.handle(3, dbc) as first, api.handle(3, dbc) as second:
+        statements = (first, second)
+        before = [current(st) for st in statements]
+        require(before[0] != before[1], 'Distinct automatic ARDs required')
+        try:
+            with arrays.row_descriptor(api, dbc, assign, True, None) as (shared, attached):
+                for st in statements[:count]:
+                    api.ok(assign(st, 10010, shared, 0), 3, st, 'Attach shared ARD')
+                    attached.append(st)
+                    require(current(st) == shared.value, 'ARD association')
+                raise StopWork
+        except StopWork:
+            pass
+        require(before == [current(st) for st in statements], 'Early-exit ARD identity')
+        values = [(I(), L()) for _ in statements]
+        for i, st in enumerate(statements):
+            value, length = values[i]
+            api.exec(st, f'SELECT {40 + i}')
+            api.ok(api.bind(st, 1, 4, C.byref(value), 4, C.byref(length)), 3, st, 'Bind after exit')
+            api.ok(api.fetch(st), 3, st, 'Fetch after exit')
+            require((value.value, length.value) == (40 + i, 4), 'Statement reuse after exit')
+    print('PASS early exit after', count, 'attachments')
+
+
+def descriptors(lib, managed, version):
+    api = ODBC(lib) if managed else arrays.direct_driver(lib)
+    connect = api.driverconnect['W'] if managed else api.open
+    text = ('DRIVER={' + DRIVER + '};' if managed else '') + 'Database=:memory:;'
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(version), 0), 1, env, 'Version')
+        with api.handle(2, env) as dbc:
+            api.ok(connect(dbc, None, textbuf(text, 'W'), -3, None, 0, None, 0), 2, dbc, 'Connect')
+            try:
+                if managed:
+                    out, n = C.create_string_buffer(128), S()
+                    info = lib.SQLGetInfoW
+                    info.restype, info.argtypes = S, [P, U, P, S, C.POINTER(S)]
+                    api.ok(info(dbc, 171, out, len(out), C.byref(n)), 2, dbc, 'SQL_DM_VER')
+                    print('SQL_DM_VER', out.raw[:n.value].decode('utf-16-le'))
+                # Never free a still-shared descriptor through the Windows manager.
+                for detach in ((True,) if managed else (True, False)):
+                    route = ('manager' if managed else 'direct') + (' explicit' if detach else ' implicit')
+                    for variant in arrays.ARD_PROBES:
+                        label = 'normal' if variant == 'implicit' else variant
+                        arrays.shared_rows(api, dbc, lib, detach, f'{route} {version} {label}',
+                                           probe=variant)
+                for count in (1, 2):
+                    interrupted(api, dbc, lib, count)
+            finally:
+                api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect')
+
+
+def audit():
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--package', help='Installed Windows package directory name')
+    source.add_argument('--library', type=Path, help='Direct Linux Unicode driver')
+    parser.add_argument('--ansi-library', type=Path, help='Additional direct Linux ANSI driver')
+    parser.add_argument('--allow-dm-ansi-field-length', action='store_true')
+    args = parser.parse_args()
+    require(C.sizeof(P) == 8, 'Use 64-bit Python')
+    windows = sys.platform == 'win32'
+    if windows:
+        require(args.package and not args.ansi_library, 'Use --package on Windows')
+        print('Windows build', sys.getwindowsversion().build)
+        dll = C.WinDLL(str(verified_driver(args.package)))
+        dm = C.WinDLL('odbc32.dll')
+        routes = [('direct-W', dll), ('manager-A', dm), ('manager-W', dm)]
+    else:
+        require(args.library and not args.allow_dm_ansi_field_length, 'Use --library on Linux')
+        dll = C.CDLL(str(args.library.resolve()))
+        routes = [('direct-W', dll)]
+        if args.ansi_library:
+            routes.append(('direct-A', C.CDLL(str(args.ansi_library.resolve()))))
+    failures, reports = [], []
+
+    def check(label, func, *params):
+        print('START', label, flush=True)
+        try:
+            func(*params)
+        except Exception:
+            failures.append(label)
+            traceback.print_exc()
+        else:
+            print('PASS', label, flush=True)
+
+    for version in VERSIONS:
+        for route, lib in routes:
+            check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports)
+        if version != 2:
+            check(f'ARD direct {version}', descriptors, dll, False, version)
+            if windows:
+                check(f'ARD manager {version}', descriptors, dm, True, version)
+    print('ANSI FIELD-LENGTH XFAIL', len(reports))
+    require(not failures, f'Failed groups: {failures}')
+    if reports:
+        require(args.allow_dm_ansi_field_length, 'ANSI field length deviations in strict mode')
+        print('Known ANSI differences remain. This is not a clean conformance pass.')
+    return f'PASS diagnostic retries and ARD restoration. ANSI field length XFAIL {len(reports)}'
+
+
+def main():
+    logs = ROOT / 'logs'
+    logs.mkdir(exist_ok=True)
+    path = logs / datetime.now(timezone.utc).strftime('contracts-%Y%m%dT%H%M%S.%fZ.log')
+    print('Log', path, flush=True)
+    with path.open('x', encoding='utf-8', buffering=1) as log:
+        with redirect_stdout(log), redirect_stderr(log):
+            try:
+                result = audit()
+            except BaseException:
+                traceback.print_exc()
+                result = 'FAIL diagnostic retries and ARD restoration'
+            print(result)
+    print(result)
+    return int(result.startswith('FAIL'))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

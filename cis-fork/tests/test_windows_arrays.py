@@ -992,6 +992,13 @@ def shared_rows(api, dbc, dm, detach, route=None, indices=None, probe=None):
                 require(current[0] == current[1] and current[0] not in before, 'Expected shared ARD')
             print('Freeing shared ARD', route, flush=True)
         print('Freed shared ARD', route, flush=True)
+        if probe == 'preload':
+            for i, st in enumerate(statements):
+                restored = P()
+                api.ok(attr(st, 10010, C.byref(restored), C.sizeof(restored), None),
+                       3, st, 'Read restored automatic ARD')
+                require(restored.value == automatic[i].value, f'Wrong automatic ARD for statement {i}')
+            print('Original ARD identities restored', flush=True)
         if compare:
             require(read('restored', 1) == before, 'Wrong automatic ARDs after free')
             print('PASS DLL restored both original ARDs on DM statements', flush=True)
@@ -4951,7 +4958,7 @@ def wide_sql_checks(api, dbc, dll, step):
     print('PASS wide SQL diagnostics, no partial writes and reuse, StepAPI', step)
 
 
-def direct_rows(path):
+def direct_driver(dll):
     from test_windows_odbc import ODBC
 
     class Driver(ODBC):
@@ -4972,8 +4979,12 @@ def direct_rows(path):
             self.param = function('SQLBindParameter', P, U, S, S, S, UL, S, P, L, C.POINTER(L))
             self.get = function('SQLGetData', P, U, S, P, L, C.POINTER(L))
 
+    return Driver(dll)
+
+
+def direct_rows(path):
     dll = C.WinDLL(str(path)) if sys.platform == 'win32' else C.CDLL(str(path))
-    api = Driver(dll)
+    api = direct_driver(dll)
     if sys.platform == "win32":
         import tempfile
         with tempfile.TemporaryDirectory() as folder, api.handle(1) as env135:

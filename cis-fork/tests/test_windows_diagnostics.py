@@ -25,6 +25,8 @@ def require(ok, msg):
 
 
 class API:
+    invalid_option = 'CatalogMode'
+
     def __init__(self, lib, mode, direct, *, wide_peer=None, ansi_field_reports=None):
         self.mode, self.direct = mode, direct
         self.unit = 2 if mode == 'W' else 1
@@ -40,23 +42,28 @@ class API:
         self.alloc = fn('SQLAllocHandle', S, P, C.POINTER(P))
         self.free = fn('SQLFreeHandle', S, P)
         self.setenv = fn('SQLSetEnvAttr', P, I, P, I)
-        self.connect = fn('SQLDriverConnect'+mode, P, P, P, S, P, S, C.POINTER(S), U)
+        # The native ANSI driver exports unsuffixed symbols.
+        suffix = '' if direct and mode == 'A' else mode
+        self.connect = fn('SQLDriverConnect'+suffix, P, P, P, S, P, S, C.POINTER(S), U)
         self.disconnect = fn('SQLDisconnect', P)
-        self.exec = fn('SQLExecDirect'+mode, P, P, I)
+        self.exec = fn('SQLExecDirect'+suffix, P, P, I)
         self.fetch = fn('SQLFetch', P)
         self.getdata = fn('SQLGetData', P, U, S, P, L, C.POINTER(L))
         self.numcols = fn('SQLNumResultCols', P, C.POINTER(S))
         self.getfunctions = fn('SQLGetFunctions', P, U, C.POINTER(U))
-        self.info = fn('SQLGetInfo'+mode, P, U, P, S, C.POINTER(S))
-        self.diagrec = fn('SQLGetDiagRec'+mode, S, P, S, P, C.POINTER(I), P, S, C.POINTER(S))
-        self.diagfield = fn('SQLGetDiagField'+mode, S, P, S, S, P, S, C.POINTER(S))
-        self.error = fn('SQLError'+mode, P, P, P, P, C.POINTER(I), P, S, C.POINTER(S))
+        self.info = fn('SQLGetInfo'+suffix, P, U, P, S, C.POINTER(S))
+        self.diagrec = fn('SQLGetDiagRec'+suffix, S, P, S, P, C.POINTER(I), P, S, C.POINTER(S))
+        self.diagfield = fn('SQLGetDiagField'+suffix, S, P, S, S, P, S, C.POINTER(S))
+        self.error = fn('SQLError'+suffix, P, P, P, P, C.POINTER(I), P, S, C.POINTER(S))
 
     def ok(self, rc, label, allowed=(SQL_SUCCESS,)):
         require(rc in allowed, f'{label}: rc={rc}')
 
     def text(self, s):
-        return C.create_unicode_buffer(s) if self.mode == 'W' else C.create_string_buffer(s.encode('ascii'))
+        if self.mode == 'W':
+            raw = (s + '\0').encode('utf-16-le')
+            return C.create_string_buffer(raw, len(raw))
+        return C.create_string_buffer(s.encode('ascii'))
 
     def decode(self, b):
         if self.unit == 1:
@@ -78,12 +85,13 @@ class API:
 
     def connection(self, h, path, mode='Standard', user_dsn=None):
         cs = (f'DSN={user_dsn};' if user_dsn else f'DRIVER={{{DRIVER}}};Database={path};')
-        cs += f'NoCreat=1;CatalogMode={mode};'
+        option = self.invalid_option if mode == 'Invalid' else 'CatalogMode'
+        cs += f'NoCreat=1;{option}={mode};'
         if not user_dsn:
             cs += 'OEMCP=0;'
         out = self.text(' '*4096)
         n = S()
-        return self.connect(h, None, self.text(cs), -3, out, len(out), C.byref(n), 0)
+        return self.connect(h, None, self.text(cs), -3, out, C.sizeof(out)//self.unit, C.byref(n), 0)
 
     def number(self, typ, h):
         n = I(-999)
@@ -229,7 +237,7 @@ class API:
         return full
 
 
-def run_group(api, version, path, run, user_dsn=None):
+def run_group(api, version, path, run, user_dsn=None, *, missing_table=None):
     label = ('DLL direct' if api.direct else 'Driver Manager')+f' ODBC{version} {api.mode}'
     api.label = label
     with api.handle(1) as env:
@@ -237,8 +245,8 @@ def run_group(api, version, path, run, user_dsn=None):
         with api.handle(2, env) as dbc:
             def connection_error():
                 if not user_dsn:
-                    require(api.connection(dbc, path, 'Invalid') == SQL_ERROR, 'invalid mode accepted')
-                    api.check_record(2, dbc, 'CatalogMode')
+                    require(api.connection(dbc, path, 'Invalid') == SQL_ERROR, 'invalid option accepted')
+                    api.check_record(2, dbc, api.invalid_option)
                 api.ok(api.connection(dbc, path, user_dsn=user_dsn), 'connect')
                 require(api.number(2, dbc) == 0, 'stale connection diagnostic')
             try:
@@ -250,7 +258,7 @@ def run_group(api, version, path, run, user_dsn=None):
             try:
                 run(label+' connection error/recovery' if not user_dsn else label+' named DSN',
                     lambda: None)
-                name = 'missing_Ёж' if api.mode == 'W' else 'missing_ascii'
+                name = missing_table or ('missing_Ёж' if api.mode == 'W' else 'missing_ascii')
                 with api.handle(3, dbc) as st, api.handle(3, dbc) as other:
                     def repeated():
                         require(api.number(3, st) == 0, 'new statement has diagnostics')

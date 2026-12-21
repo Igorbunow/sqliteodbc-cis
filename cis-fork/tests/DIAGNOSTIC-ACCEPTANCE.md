@@ -265,3 +265,59 @@ runtime tests, not a new actual OrCAD-process acceptance. The DLL was
 not changed by 0027--0029; the repository test/docs patches record the
 measured behavior. A future release still requires its own exact-artifact
 acceptance.
+
+## Alpha.375 manager diagnostics and shared ARDs
+
+The Windows x64 client regression on the installed `88c22a8` DLL
+(`20261221T003844.200659Z`) passed 33 diagnostic groups. ODBC 2 and
+3 each reproduced three ANSI field length differences. The six cases
+come from three messages tested twice. All the lengths below exclude
+the terminating NUL.
+
+| Diagnostic | Full ANSI bytes | ANSI NULL/0 and short bytes | Full W bytes |
+|---|---:|---:|---:|
+| Invalid CatalogMode on the connection | 47 | 94 | 94 |
+| Missing table on the statement | 32 | 64 | 64 |
+| Data truncation on the statement | 20 | 40 | 40 |
+
+The driver DLL exports SQLGetDiagFieldW. Returning half the byte count
+from this entry point would break wide callers. The ANSI discrepancy
+was observed through the Windows manager. The complete ANSI field and
+SQLGetDiagRec returned the expected lengths. For client guidance see
+[diagnostic length units](../COMPATIBILITY.md#diagnostic-length-units).
+
+[test_diagnostics_ard.py](test_diagnostics_ard.py) checks the same ASCII
+messages on the direct W path and manager A and W paths in ODBC 2, 3
+and 3.8. It checks repeated length probes, a buffer with exactly enough
+room for the actual message and terminator, a retry with the probed
+size, and SQLGetDiagRec with the correct character count. It also
+compares A and W records on the same handle. The 27 message cases retain
+the existing terminator, guard, SQLSTATE, native code and clearing checks.
+
+With the existing alpha.375 package and a fresh script directory run
+
+~~~powershell
+py -3-64 -X utf8 .\test_diagnostics_ard.py --package cis-88c22a8 --allow-dm-ansi-field-length
+~~~
+
+The compatibility switch allows only the verified ANSI 2x signature
+and reports the count separately. The extra ODBC 3.8 route can add
+three observations to the original six. Omit the switch for strict
+testing. A changed record, incorrect retry, damaged buffer or ARD
+failure fails either mode. Results go to `logs/contracts-<UTC>.log`.
+No DSNs, installation changes or application databases are required.
+
+The [shared ARD checks](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+run in ODBC 3 and 3.8. For each version the direct driver runs six
+cases with explicit detachment, six with implicit restoration and
+two early exits. The Windows manager runs only the six explicitly
+detached cases and both early exits. The preload and early-exit cases
+compare the original automatic descriptor handles after cleanup.
+Statements are reused with their original bindings or new bindings
+after an early exit.
+
+Linux direct checks passed 18 message cases on the Unicode and ANSI
+builds and 28 ARD cases on the Unicode build. Linux uses an invalid
+QueryTimeout because the CatalogMode check is Windows-only. The
+native C diagnostics harness passed ANSI and Unicode with ASan and
+UBSan. Extended Windows results on this build are pending.
