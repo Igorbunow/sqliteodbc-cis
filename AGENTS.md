@@ -4,7 +4,7 @@
 
 On 2026-12-15 the operator granted continuing authorization for signed
 commits within the agreed project work, normal pushes to
-`Igorbunow/sqliteodbc-cis` on `experimental/unicode-search`, and test
+`Igorbunow/sqliteodbc-cis` on `experimental/unicode-search` and `development/0.3.0`, and test
 builds. Until further operator instruction, build locally only with
 `bash cis-fork/packaging/build-win64.sh` and bundled SQLite. Do not
 dispatch GitHub Actions. Preflight the configured signer, keep signing
