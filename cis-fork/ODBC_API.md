@@ -1513,9 +1513,11 @@ detachment through the Windows manager remains necessary on this host.
    passed on Windows after correcting the trace setup. All three
    clients preserved the supplied precision with explicit bindings.
    The default .NET DateTime probe reproduced 22008 at scale zero.
-3. Run the combined regression, Capture 25.1 derivation and database
-   switching, Altium browsing, installer upgrade and recovery before
-   selecting a release candidate.
+3. The [alpha.7 runtime matrix](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-installed-runtime-regression),
+   Capture 25.1 switching and derivation, Altium 22.9.1 browsing, upgrade
+   and [installer recovery](tests/WINDOWS-ACCEPTANCE.md#installer-recovery-on-alpha7)
+   passed. Repeat acceptance on the actual 0.3.0-rc.1 package before
+   promotion. Keep the documented manager exceptions in scope.
 
 The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
 passed with a disposable DSN on alpha.353. Keep it in the

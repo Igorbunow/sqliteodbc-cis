@@ -323,7 +323,19 @@ was available. ADO reported type 20 for Integer64. Independent SQLite
 readback confirmed integer and text storage, two NULLs on the reference
 row and two rows per table. Integrity, file identity and DSN cleanup passed.
 
-### Installer recovery procedure for alpha.7
+### Installer recovery on alpha.7
+
+Windows x64 run `20261222T085449.842819Z` from `be01045` passed. Both
+package manifests and payloads verified at each stage. Removal and
+Welcome cancellation (exit 1) left no CIS registration or installed
+files. The driver-only alpha.6 restore (mask 0) and full alpha.7
+reinstall (mask 7) exited 0. The final registered DLL matched the
+original alpha.7 SHA-256
+`7d222f922e5bcc7680c1a16d7bff7cfb4d2c5356c8730654b05e3cf3b044cd54`.
+SQLConnectW and SQLDriverConnectA enforced read-only access on all
+three installed states. The temporary DSN survived all six checks and
+was removed. Independent SQLite readback confirmed integrity and the
+single UPGRADE / 10k row.
 
 Use the [RC1 recovery file set](#capture-and-recovery-on-rc1) with the
 alpha.7 and alpha.6 packages from `58f05b1` and `5834242`. On an approved
