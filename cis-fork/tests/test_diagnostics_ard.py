@@ -193,7 +193,78 @@ def interrupted(api, dbc, lib, count):
     print('PASS early exit after', count, 'attachments')
 
 
-def descriptors(lib, managed, version):
+def descriptor_recovery(api, dbc, lib, peer_role, action):
+    """Restore both automatic descriptors after a real SQL error or cancellation."""
+    ard, apd = 10010, 10011
+
+    def function(name, *args):
+        f = getattr(lib, name)
+        f.restype, f.argtypes = S, args
+        return f
+
+    assign = function('SQLSetStmtAttrW', P, I, P, I)
+    attr = function('SQLGetStmtAttrW', P, I, P, I, P)
+    request = function('SQLParamData', P, P)
+    cancel = function('SQLCancel', P)
+
+    def current(st, role):
+        desc = P()
+        api.ok(attr(st, role, C.byref(desc), C.sizeof(desc), None), 3, st, 'Read descriptor')
+        require(desc.value, f'Missing descriptor {role}')
+        return desc.value
+
+    def bind_input(st, value, length):
+        api.ok(api.param(st, 1, 1, 4, 4, 10, 0, C.byref(value), 4, C.byref(length)),
+               3, st, 'Bind integer parameter')
+
+    label = f'APD/{"ARD" if peer_role == ard else "APD"} {action}'
+    print('START recovery', label, flush=True)
+    with api.handle(3, dbc) as owner, api.handle(3, dbc) as peer:
+        targets = ((owner, apd), (peer, peer_role))
+        before = [current(st, role) for st, role in targets]
+        require(before[0] != before[1], 'Automatic descriptors must be distinct')
+        shared, attached = P(), []
+        api.ok(api.alloc(4, dbc, C.byref(shared)), 2, dbc, 'Allocate descriptor')
+        try:
+            for st, role in targets:
+                api.ok(assign(st, role, shared, 0), 3, st, 'Attach shared descriptor')
+                attached.append((st, role))
+                require(current(st, role) == shared.value, 'Shared descriptor identity')
+            if action == 'error':
+                rc = api.direct['W'](owner, textbuf('SELECT * FROM missing_recovery', 'W'), -3)
+                records = api.diagnostics(3, owner)
+                require(rc == SQL_ERROR and records and 'missing_recovery' in records[0][2],
+                        f'Unexpected SQL error {rc} {records}')
+                print('Expected SQL error', records[0], flush=True)
+            else:
+                value, size, token = I(159), L(-2), P()
+                bind_input(owner, value, size)
+                rc = api.direct['W'](owner, textbuf('SELECT ?', 'W'), -3)
+                api.ok(rc, 3, owner, 'Start deferred input', allowed=(99,))
+                try:
+                    rc = request(owner, C.byref(token))
+                    api.ok(rc, 3, owner, 'Request deferred input', allowed=(99,))
+                    require(token.value == C.addressof(value), 'Wrong deferred input token')
+                finally:
+                    api.ok(cancel(owner), 3, owner, 'Cancel deferred input')
+        finally:
+            # Never release a descriptor through the manager if detach fails.
+            for st, role in reversed(attached):
+                api.ok(assign(st, role, None, 0), 3, st, 'Restore automatic descriptor')
+            api.ok(api.free(4, shared), 4, shared, 'Free detached descriptor')
+        require(before == [current(st, role) for st, role in targets], 'Descriptor identity changed')
+        buffers = [(I(n), L(4), I(), L()) for n in (41, 42)]
+        for (st, _), (value, size, out, length) in zip(targets, buffers):
+            bind_input(st, value, size)
+            api.ok(api.bind(st, 1, 4, C.byref(out), 4, C.byref(length)), 3, st, 'Bind result')
+            api.exec(st, 'SELECT ?')
+            api.ok(api.fetch(st), 3, st, 'Fetch after recovery')
+        require([(out.value, n.value) for _, _, out, n in buffers] == [(41, 4), (42, 4)],
+                'Wrong data after descriptor recovery')
+    print('PASS recovery', label, 'identities restored, values 41 42', flush=True)
+
+
+def descriptors(lib, managed, version, recovery=False):
     api = ODBC(lib) if managed else arrays.direct_driver(lib)
     connect = api.driverconnect['W'] if managed else api.open
     text = ('DRIVER={' + DRIVER + '};' if managed else '') + 'Database=:memory:;'
@@ -208,6 +279,11 @@ def descriptors(lib, managed, version):
                     info.restype, info.argtypes = S, [P, U, P, S, C.POINTER(S)]
                     api.ok(info(dbc, 171, out, len(out), C.byref(n)), 2, dbc, 'SQL_DM_VER')
                     print('SQL_DM_VER', out.raw[:n.value].decode('utf-16-le'))
+                if recovery:
+                    for role in (10011, 10010):
+                        for action in ('error', 'cancel'):
+                            descriptor_recovery(api, dbc, lib, role, action)
+                    return
                 # Never free a still-shared descriptor through the Windows manager.
                 for detach in ((True,) if managed else (True, False)):
                     route = ('manager' if managed else 'direct') + (' explicit' if detach else ' implicit')
@@ -234,7 +310,12 @@ def parse_args():
                         help='Sweep Windows manager A/W diagnostics only, skipping DLL and ARD tests')
     parser.add_argument('--matched-errors', action='store_true',
                         help='Compare manager connection and statement errors of equal length')
+    parser.add_argument('--descriptor-recovery-only', action='store_true',
+                        help='Check explicit ARD/APD restoration after SQL errors and cancellation')
     args = parser.parse_args()
+    if args.descriptor_recovery_only and (args.matched_errors or args.manager_boundaries_only
+                                          or args.field_boundaries or args.allow_dm_ansi_field_length):
+        parser.error('Descriptor recovery runs separately from diagnostic sweeps')
     if args.matched_errors:
         args.manager_boundaries_only = True
     if args.manager_boundaries_only and sys.platform != 'win32':
@@ -271,6 +352,14 @@ def audit(args):
         else:
             print('PASS', label, flush=True)
 
+    if args.descriptor_recovery_only:
+        for version in (3, 380):
+            check(f'recovery direct {version}', descriptors, dll, False, version, True)
+            if windows:
+                check(f'recovery manager {version}', descriptors, dm, True, version, True)
+        require(not failures, f'Failed groups: {failures}')
+        return 'PASS explicit ARD/APD recovery after SQL error and cancellation'
+
     for version in VERSIONS:
         for route, lib in routes:
             check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports,
@@ -300,8 +389,12 @@ def main():
                 result = audit(args)
             except BaseException:
                 traceback.print_exc()
-                result = ('FAIL manager boundaries' if args.manager_boundaries_only
-                          else 'FAIL diagnostic retries and ARD restoration')
+                if args.descriptor_recovery_only:
+                    result = 'FAIL explicit ARD/APD recovery'
+                elif args.manager_boundaries_only:
+                    result = 'FAIL manager boundaries'
+                else:
+                    result = 'FAIL diagnostic retries and ARD restoration'
             print(result)
     print(result)
     return int(result.startswith('FAIL'))

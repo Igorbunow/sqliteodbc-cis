@@ -376,3 +376,19 @@ All 18 full retries passed. The nine ANSI length deviations were separate.
 This run cannot distinguish message length from handle type. Use
 `--matched-errors` to compare CatalogMode and QueryTimeout with missing-table
 messages of 47 and 30 characters respectively on the same manager.
+
+Run `20261222T122920.072213Z` with `7421e5f` on the same build and DLL
+matched two pairs of ASCII messages across manager A/W and ODBC 2, 3 and
+3.8. All 24 sweeps completed (972 capacities). For both failed connections
+(QueryTimeout and CatalogMode), SQLGetDiagField returned SQL_SUCCESS with
+the last character missing at exactly N character slots for N characters
+of text, including no spare slot for the terminator (12/12). All 12
+missing-table statement controls of the same lengths reported truncation
+correctly. SQLGetDiagRec and all 24 full retries passed. The 12 ANSI
+length observations are separate from the status errors.
+
+Length alone does not explain the difference. These observations concern
+failed connections versus statement errors on this manager. They do not
+establish the behavior of all DBC diagnostics or other Windows versions.
+Use SQLGetDiagRec or reserve space for the terminator when retrying a
+field read. Keep the false-success cases as failures in the sweep.
