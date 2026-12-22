@@ -47,12 +47,28 @@ BLOB in each of the 28 committed or mixed cases.
 
 ### Combined regression on the installed alpha.2
 
-Pending on Windows. Use `--combined` with the same package and digest
-for the installed and target versions. The launcher checks the DLL
-and components without replacing a matching installation. Expect 26
-stages including the SQLite error cases after the nine client binding
-configurations. The provider checks run automatically. Live application
-acceptance and a release decision are separate steps.
+Run `20261222T192633.297896Z` passed all 26 stages of `--combined`
+on the same laptop. The combined manifest SHA-256 was
+`e0906187564af47e999af3a9eddd3780ebc06e1444d083edcb4fa832b79fe2b0`.
+The package and installed DLL matched the focused run above. The
+launcher verified the existing installation without running either
+wizard. All 16 temporary DSN settings survived and cleanup passed.
+
+- All 504 groups in 13 client suites passed with the documented ANSI
+  exceptions. Cursor limits, writes, cancellation, metadata, legacy
+  handles, MSDASQL and nine client binding configurations passed.
+- Transaction policy matched 48 successes, 12 refusals and 12 connection
+  refusals. The SQLite suite matched 126 diagnostic records and 76
+  controls. The diagnostic retry and SQLite logs matched alpha.1 after
+  normalizing the DLL hash, including nine and 42 known manager ANSI
+  length discrepancies respectively.
+- Independent Debian checks on copies of all 389 SQLite files passed
+  integrity and foreign key checks. Readback confirmed the count and
+  replay fixtures and the transaction outcomes in 42 process recovery
+  databases, including 28 byte-for-byte comparisons of committed BLOBs.
+
+This run covers the automated providers. Capture CIS and Altium DbLib
+still require live checks on the release draft.
 
 ## 0.3.0 transaction baseline
 

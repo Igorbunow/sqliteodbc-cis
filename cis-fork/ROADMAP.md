@@ -59,9 +59,11 @@ writes and no stale diagnostics. Track manager deviations separately.
 
 **Verified on the current laptop.** The [alpha.2 focused checks](tests/WINDOWS-ACCEPTANCE.md#040-alpha2-affected-counts)
 passed. Keep the 0.4 scope at SQLite diagnostics and affected counts.
-Run the [combined regression](tests/WINDOWS-ACCEPTANCE.md#combined-regression-on-the-installed-alpha2)
-on the same installed DLL, then review results and remaining risks before
-deciding on an RC. Engine changes stay in 0.5.
+The [combined regression](tests/WINDOWS-ACCEPTANCE.md#combined-regression-on-the-installed-alpha2)
+passed on the same installed DLL. The known manager ANSI diagnostic
+length differences were unchanged. Verify the upgrade from alpha.2 to
+0.4.0-rc.1 and run the combined suite on that candidate. Reserve live
+Capture CIS and Altium checks for the draft. Engine changes stay in 0.5.
 
 **Count contract.** Use the existing unknown value -1 when a direct
 count is indeterminate or a nonnegative sum exceeds signed SQLLEN.
