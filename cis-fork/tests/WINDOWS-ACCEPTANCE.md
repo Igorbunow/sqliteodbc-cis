@@ -398,8 +398,18 @@ SQLConnectW and SQLDriverConnectW, three pooling modes and three sources.
 Independent review of all 72 event sequences confirmed that the second
 client could work with clean TEMP and attachment state, query_only off,
 foreign_keys on and last_insert_rowid() zero. The memory marker was
-absent. QueryTimeout was 23 on both checkouts. The probe did not vary
-that timeout. Repeat on another manager before generalizing these results.
+absent. QueryTimeout was 23 on both checkouts.
+
+The follow-up used scripts from `ebb318d` with the same installed DLL.
+Run `20261222T121246.426666Z` reopened all 36 connections. Run
+`20261222T121254.232698Z` with the temporary alias reproduced the
+12 controls, eight clean reuses and 16 clean reopens after HYC00.
+Both logs agreed on alias cleanup. In all 72 cases, the first client
+set ConnectionTimeout to 11 and MetadataID to 1. It read back a
+17-second statement override, then 23 seconds on a new statement.
+The second checkout observed 0, 0 and 23 respectively. This verifies
+statement scope and connection attribute isolation on this station.
+Repeat on another manager before generalizing these results.
 
 ## 0.3.0 RC1 Windows x64
 

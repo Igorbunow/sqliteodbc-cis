@@ -8,7 +8,7 @@ import sys
 import traceback
 
 import test_windows_arrays as arrays
-from test_windows_diagnostics import API, SQL_DIAG_MESSAGE_TEXT, SQL_SUCCESS, run_group
+from test_windows_diagnostics import API, SQL_DIAG_MESSAGE_TEXT, SQL_INFO, SQL_SUCCESS, run_group
 from test_windows_odbc import DRIVER, I, L, ODBC, P, S, U, require, textbuf
 from test_windows_trace import ROOT, verified_driver
 
@@ -27,6 +27,33 @@ class LengthAudit(API):
     def check_message_field_lengths(self, typ, h, msg, length, null_field, short_field):
         super().check_message_field_lengths(typ, h, msg, length, null_field, short_field)
         self.probe = null_field
+        self.short_bytes = short_field[2]
+
+    def boundaries(self, typ, h, fragment, full):
+        """Compare field byte counts with record character counts through exact fit."""
+        _, state, native, msg, length = full
+        expected = length * self.unit
+        previous = None
+        for capacity in range(1, length + 3):
+            size = capacity * self.unit
+            field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=size)
+            record = self.rec(typ, h, cap=capacity)
+            if (field[0], field[2]) != previous:
+                print('BOUNDARY', self.label, fragment, 'capacity bytes', size,
+                      'rc', field[0], 'reported bytes', field[2], 'expected', expected)
+                previous = field[0], field[2]
+            rc = SQL_INFO if capacity <= length else SQL_SUCCESS
+            prefix = msg[:capacity - 1]
+            detail = f'{self.label} {fragment} capacity={capacity}'
+            require(record == (rc, state, native, prefix, length), f'{detail} record {record!r}')
+            require(field[:2] == (rc, prefix), f'{detail} field {field!r}')
+            # The base audit already validated the short A result against W on this handle.
+            if field[2] != expected:
+                require(rc == SQL_INFO and self.wide_peer and field[2] == self.short_bytes,
+                        f'{detail} unexpected field length {field[2]}')
+                wide = self.wide_peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=2 * capacity)
+                require(wide == (rc, prefix, 2 * length), f'{detail} W field {wide!r}')
+        print('PASS field boundaries', self.label, fragment, length + 2, 'capacities')
 
     def check_record(self, typ, h, fragment):
         full = super().check_record(typ, h, fragment)
@@ -39,6 +66,8 @@ class LengthAudit(API):
         # The same ASCII message is used in every encoding and ODBC version.
         # The first call probes byte length. Retry even if the manager
         # overestimates it. A complete field must always report exact bytes.
+        if self.sweep:
+            self.boundaries(typ, h, fragment, full)
         repeated = self.field(typ, h, field, cap=0, null=True)
         require(repeated == self.probe, f'Length query changed: {self.probe!r} -> {repeated!r}')
         probed = repeated[2]
@@ -56,13 +85,14 @@ class LengthAudit(API):
         return full
 
 
-def diagnostics(lib, route, version, reports):
+def diagnostics(lib, route, version, reports, sweep=False):
     direct, mode = route.startswith('direct'), route[-1]
     peer = API(lib, 'W', False) if route == 'manager-A' else None
     api = LengthAudit(lib, mode, direct, wide_peer=peer, ansi_field_reports=reports)
     if sys.platform != 'win32':
         # CatalogMode validation is Windows-only.
         api.invalid_option = 'QueryTimeout'
+    api.sweep = sweep
     api.checked = []
     completed = []
 
@@ -151,6 +181,8 @@ def audit():
     source.add_argument('--library', type=Path, help='Direct Linux Unicode driver')
     parser.add_argument('--ansi-library', type=Path, help='Additional direct Linux ANSI driver')
     parser.add_argument('--allow-dm-ansi-field-length', action='store_true')
+    parser.add_argument('--field-boundaries', action='store_true',
+                        help='Compare diagnostic fields and records at every whole-character capacity')
     args = parser.parse_args()
     require(C.sizeof(P) == 8, 'Use 64-bit Python')
     windows = sys.platform == 'win32'
@@ -180,7 +212,8 @@ def audit():
 
     for version in VERSIONS:
         for route, lib in routes:
-            check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports)
+            check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports,
+                  args.field_boundaries)
         if version != 2:
             check(f'ARD direct {version}', descriptors, dll, False, version)
             if windows:
