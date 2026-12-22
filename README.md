@@ -4,20 +4,16 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**[Download 0.3.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.3.0/sqliteodbc-cis-win64-0.3.0.exe)**
-· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.3.0)
+**[Download 0.4.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.4.0/sqliteodbc-cis-win64-0.4.0.exe)**
+· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.4.0)
 
-The [0.4.0 candidate](cis-fork/tests/WINDOWS-ACCEPTANCE.md#040-rc1-upgrade-and-combined-regression)
-passed automated Windows checks. It adds SQLite error details, syntax
-locations and 64-bit affected row counts. Draft acceptance is pending.
-
-Version 0.3.0 bundles SQLite 3.55.0 and adds transaction safeguards,
-parameter and timestamp validation, and support for long data of unknown
-length. Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
+Version 0.4.0 bundles SQLite 3.55.0 and adds SQLite error details,
+syntax locations and 64-bit affected row counts.
+Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
 before installation. The installer uses a self-signed test certificate.
 Windows may report an unknown publisher.
 
-The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
 passed the upgrade from RC1, the combined regression, Capture CIS 25.1
 and Altium Designer 22.9.1 DbLib browsing. See the
 [ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work)
@@ -28,7 +24,7 @@ On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.3.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+On 0.4.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -192,12 +188,12 @@ the repository default branch.
   assume byte-identical binaries. Windows runtime tests are not executed by
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
   and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
-  The 0.3.0 release uses a self-signed test certificate with an RFC 3161
+  The 0.4.0 release uses a self-signed test certificate with an RFC 3161
   timestamp. Windows may report an unknown publisher.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
 and a prepared test kit. For a pinned upgrade, pass
 `--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
 `install_cis_acceptance.py`. Both digests identify complete station

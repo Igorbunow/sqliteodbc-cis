@@ -62,8 +62,9 @@ passed. Keep the 0.4 scope at SQLite diagnostics and affected counts.
 The [combined regression](tests/WINDOWS-ACCEPTANCE.md#combined-regression-on-the-installed-alpha2)
 passed on the same installed DLL. The known manager ANSI diagnostic
 length differences were unchanged. The [RC1 upgrade and combined suite](tests/WINDOWS-ACCEPTANCE.md#040-rc1-upgrade-and-combined-regression)
-passed. Verify the draft upgrade from RC1, the combined suite and live
-Capture CIS and Altium workflows before publication. Engine changes stay in 0.5.
+passed. The [published 0.4.0 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
+passed the upgrade from RC1, the combined suite and live Capture CIS
+and Altium checks. Next, align the DLL and CLI features for 0.5.
 
 **Count contract.** Use the existing unknown value -1 when a direct
 count is indeterminate or a nonnegative sum exceeds signed SQLLEN.

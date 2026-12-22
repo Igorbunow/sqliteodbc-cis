@@ -89,8 +89,8 @@ show the requested scale and buffer sizes. Use synthetic data for tracing.
   adjust individual options. **Open read-only** protects the main database.
   TEMP remains available and attached files follow SQLite access rules.
 
-The [Windows x64 acceptance record](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
-covers the published 0.3.0 installer with SQLite 3.55.0. The **Diagnostics**
+The [Windows x64 acceptance record](tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
+covers the published 0.4.0 installer with SQLite 3.55.0. The **Diagnostics**
 tab shows the installed build and SQLite runtime. Detailed test records
 and source links refer to the repository. They are outside the installer.
 
@@ -645,7 +645,7 @@ the repository default branch.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
 and a prepared test kit. For a pinned upgrade, pass
 `--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
 `install_cis_acceptance.py`. Both digests identify complete station

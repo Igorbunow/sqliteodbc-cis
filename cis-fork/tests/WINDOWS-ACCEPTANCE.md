@@ -1,5 +1,40 @@
 # Windows x64 release acceptance
 
+## GitHub release v0.4.0
+
+The [Windows x64 build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51154215617)
+used signed tag `v0.4.0` at `ad702efafd74e36361df362860059cbb9ff2b12d`
+and bundled SQLite 3.55.0. The installer SHA-256 was
+`f5a9b680bb5d1057ee997490e0f8db82ec0dcec4cf18c99dca6e1f234442aa8f`.
+The installed DLL in the automated and live runs matched
+`2cd7421f3457b5bb89be65a71ef2e0d7dd0aa5d6e48ac359528c172f53b1496b`.
+
+- Upgrade `20261222T195739.880024Z` from RC1 passed on Windows x64
+  build 22622, ACP 1251. Both wizards exited 0. All components were
+  installed and all 16 temporary DSN settings survived. Cleanup passed.
+  All 26 stages passed, including 504 client groups, 42 process recovery
+  cases and nine binding configurations. Diagnostic logs matched RC1
+  after substituting the DLL digest. The nine retry and 42 SQLite
+  manager ANSI length exceptions were unchanged.
+- Capture CIS 25.1 derivation `20261222T201814.864388Z` preserved
+  9007199254740993 with BigIntAsText and the mapped DBC. Direct ODBC
+  update, rollback and commit passed. Editing an existing row through
+  Capture remains unverified. Run `20261222T202653.492256Z` switched
+  from A to B and inserted 2147483648 and Cyrillic text in B only.
+  Both inserts had matching TMPPRTS entries. All six Unicode searches passed.
+- Altium Designer 22.9.1 run `20261222T203417.724131Z` passed read-only
+  DbLib and MSDASQL checks. The saved library retained both PartNumber
+  mappings. Four screenshots showed the connection, mapping, Cyrillic
+  labels and the exact value 9007199254740993 in Integer64 and CodeText.
+
+Independent integrity and foreign key checks passed on 394 copied
+databases. Readback confirmed the Capture integers and links, the Altium
+integer and text values and 28 committed recovery BLOBs. The separate
+portable x86 DBC check used RC1 tools. All x64 tools came from the draft.
+
+All 11 [public assets](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.4.0)
+matched the tested draft byte for byte after publication.
+
 ## 0.4.0-rc.1 upgrade and combined regression
 
 On Windows x64 build 22622 with ACP 1251, run `20261222T194053.896955Z`
@@ -19,7 +54,7 @@ length differences. All 126 SQLite cases and 76 direct controls matched.
 Independent checks on 389 copied databases passed integrity and foreign
 key checks. Readback confirmed cursor writes, batch and array results,
 replay data and 42 recovery outcomes including 28 committed BLOBs.
-Live Capture CIS and Altium acceptance remains pending on the draft.
+See the [release run](#github-release-v040) for live application checks.
 
 ## 0.4.0-alpha.2 affected counts
 
@@ -89,7 +124,7 @@ wizard. All 16 temporary DSN settings survived and cleanup passed.
   databases, including 28 byte-for-byte comparisons of committed BLOBs.
 
 This run covers the automated providers. Capture CIS and Altium DbLib
-still require live checks on the release draft.
+were checked separately on the [release draft](#github-release-v040).
 
 ## 0.3.0 transaction baseline
 
