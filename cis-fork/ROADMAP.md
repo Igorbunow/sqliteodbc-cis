@@ -2,7 +2,7 @@
 
 **Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
 The supported release target is Windows x64 with bundled SQLite. The
-development branch is `development/0.4.0`. The milestones below do not
+development branch is `development/0.5.0`. The milestones below do not
 change the shipped version or set release dates.
 
 | Order | Deliverable | Why now |
@@ -118,6 +118,11 @@ the proposed driver fixes.
 ## 0.5 Engine features and search
 
 ### 3. Align the packaged engines
+
+Start with the [0.4.0 comparison](tests/WINDOWS-ACCEPTANCE.md#040-engine-baseline)
+on the installed Windows pair. Keep the raw SQLite `soundex()` behavior
+separate from the ODBC `{fn SOUNDEX(...)}` translation. Run the same
+probe without `--baseline` after aligning the build.
 
 Define the common feature flags once for the two SQLite compilations.
 Keep the shell initialization and DLL integration flags separate.

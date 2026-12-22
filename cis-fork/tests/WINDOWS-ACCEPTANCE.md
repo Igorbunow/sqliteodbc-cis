@@ -1,5 +1,38 @@
 # Windows x64 release acceptance
 
+## 0.4.0 engine baseline
+
+The [released build](#github-release-v040) uses SQLite 3.55.0.
+The Windows DLL (1,786,152 bytes) and CLI (1,616,168 bytes) contain
+the same source ID and strings for column metadata, math functions,
+THREADSAFE=1 and CIS Unicode. The installer is 2,068,904 bytes.
+Only the DLL contains the SOUNDEX compile option. The
+[MinGW makefile](../../sqliteodbc-0.99991/Makefile.mingw64-cross)
+sets it for the amalgamation. The [packaging script](../packaging/build-win64.sh)
+compiles the CLI separately without it.
+
+On Debian x64, the [comparison](test_engine_features.py) exercised native
+builds of these sources with the corresponding feature flags. Direct
+ODBC and unixODBC both reported 41 options for the driver and 40 for
+the CLI. SOUNDEX was the only difference. Adding just SQLITE_SOUNDEX=1
+to a local CLI control aligned the options and built-in functions.
+The two modes each rejected the opposite configuration.
+
+- SQLite returned A226 for Ashcraft and ?000 for NULL. The ODBC escape
+  returned A261 and SQL NULL through the driver's cis_sx translation.
+- Shell modules completion, fsdir and generate_series and collations
+  decimal and uint were CLI-only. Both clients loaded all four JSON
+  table functions. The probe records client-specific functions and
+  excludes lazy pragma_* entries from module comparison.
+- Both clients used one indexed CIS Unicode table with JSONB payloads.
+  The CLI created it, ODBC read it and added a row, then the CLI reopened
+  and checked both rows and integrity. FTS5 and R-Tree were unavailable.
+
+Windows runtime comparison is pending. Use `--baseline` with the
+0.4.0 package and pinned manifest. The probe checks the installed DLL
+and adjacent CLI, uses a DSN-less connection and saves engine.log,
+cli.json, odbc.json and engine.db in a fresh UTC log directory.
+
 ## GitHub release v0.4.0
 
 The [Windows x64 build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51154215617)
