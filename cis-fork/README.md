@@ -6,8 +6,30 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.6.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.6.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+
+Both engines now support `rtree` and `rtree_i32`. For example, to find
+rectangles touching a query box, bind its right, left, top and bottom
+coordinates in this order (with Y increasing upwards).
+
+```sql
+SELECT id FROM Boxes
+WHERE xmin <= ? AND xmax >= ? AND ymin <= ? AND ymax >= ?;
+```
+
+Use ordinary connections, including `ReadOnly=1` for browsing. Leave
+**Unicode search (read-only)** off for spatial databases. That preview
+blocks R-Tree initialization, which can also affect column discovery
+and integrity checks. Existing explicit CIS Unicode functions remain
+available on ordinary connections.
+
+SQLite stores `rtree` bounds as single-precision values rounded outwards.
+Use `rtree_i32` for exact signed 32-bit coordinates. Both accept signed
+64-bit IDs. Bind large IDs as SQL_C_SBIGINT or enable `BigInt=1` for
+connection-wide integer promotion. Older clients without these modules
+may expose internal tables. Never edit those tables directly. Installing
+the driver does not create spatial indexes.
 
 The driver and CLI include DBSTAT and the SQLite percentile functions.
 For a space report, run this query on a library you can read.

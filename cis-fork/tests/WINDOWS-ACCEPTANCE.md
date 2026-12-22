@@ -1,5 +1,35 @@
 # Windows x64 release acceptance
 
+## 0.6.0-alpha.1 statistics
+
+Windows x64 build 22622 passed `--statistics` on local build
+`d20ebf4b3323b11de7f11fad9214bcb4a07a9184` with bundled SQLite 3.55.0.
+All 34 files matched. Package manifest SHA-256 was
+`cf480844579dfedca498daebd2f09016818343c1f30a8726672bc8ae981f564a`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2274007 | `060e7e189ee3a33df9e0e5ccd24205c9213bd4af32e14651544d9dbcd9ad043a` |
+| DLL | 1990656 | `4123985b75f4841b1464428e5ddcd3b1a1bce40a202529684e24faf6e0630983` |
+| CLI | 1818624 | `ed469eb5bafcf941708d92dc1729f105fb07757cf91234b7d971aabee4c4b66f` |
+
+- Upgrade `20261222T233325.745409Z` from 0.5.0 passed. Both wizards
+  exited 0, component selection was 7 and UsageCount was 1. The 16 DSN
+  settings survived. Both read-only routes, replay and cleanup passed.
+- Engine run `20261222T233340.937314Z` matched all 44 options. Compared
+  with 0.5.0, both engines added DBSTAT and the four percentile window
+  functions. There were 229 driver and 240 CLI function registrations.
+- Run `statistics-20261222T233341.372498Z` passed the CLI and all six
+  ODBC configurations. Median metadata was SQL_DOUBLE when buffered
+  and SQL_WVARCHAR when streamed. Bound fractions, NULLs, the rolling
+  median, error diagnostics and subsequent reuse passed.
+
+Independent Debian reads verified integrity and foreign keys in all six
+databases, plus the replay edits. The engine and statistics fixtures
+matched the native files byte for byte. The statistics file used five
+4096-byte b-tree pages and 13 free pages. The numeric inputs gave
+quartiles 1.75, 6 and 10.25.
+
 ## GitHub release v0.5.0
 
 [Build 51185684258](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51185684258)

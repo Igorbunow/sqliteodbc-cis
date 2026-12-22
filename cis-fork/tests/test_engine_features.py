@@ -136,6 +136,7 @@ def exercise(name, query, folder, baseline):
             f'{name} FTS5 availability')
     if baseline:
         query('CREATE VIRTUAL TABLE temp.probe USING fts5(body)', 'no such module: fts5')
+        query('CREATE VIRTUAL TABLE temp.probe USING rtree(id,x,y)', 'no such module: rtree')
     else:
         require(query("SELECT count(*) FROM library WHERE library MATCH 'resistor'") == ['1'],
                 f'{name} FTS5 search')
@@ -144,9 +145,14 @@ def exercise(name, query, folder, baseline):
         stats = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('1|')}
         require({('median', '1', 'w'), ('percentile', '2', 'w'), ('percentile_cont', '2', 'w'),
                  ('percentile_disc', '2', 'w')} <= stats, f'{name} missing window aggregates')
+        require('ENABLE_RTREE' in options and {'rtree', 'rtree_i32'} <= set(result['module']),
+                f'{name} missing spatial indexes')
+        helpers = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('0|')}
+        require({('rtreecheck', '-1', 's'), ('rtreedepth', '1', 's'), ('rtreenode', '2', 's')} <= helpers,
+                f'{name} missing R-Tree functions')
+        require(not options.intersection({'ENABLE_GEOPOLY', 'ENABLE_STAT4'}), f'{name} unexpected options')
     require('ENABLE_DBPAGE_VTAB' not in options and 'sqlite_dbpage' not in result['module'],
             f'{name} unexpected raw page access')
-    query('CREATE VIRTUAL TABLE temp.probe USING rtree(id,x,y)', 'no such module: rtree')
     require((NATIVE_SOUNDEX in result['function']) == soundex, f'{name} soundex signature')
     if soundex:
         codes = query(SOUNDEX)
@@ -154,7 +160,7 @@ def exercise(name, query, folder, baseline):
         require(codes == ['R163|A226|?000'], f'{name} native soundex')
     else:
         query(SOUNDEX, 'no such function: soundex')
-    print('PASS', name, 'math, JSONB and Unicode. R-Tree absent. FTS5', not baseline, 'native SOUNDEX', soundex)
+    print('PASS', name, 'math, JSONB and Unicode. R-Tree and FTS5', not baseline, 'native SOUNDEX', soundex)
     return result
 
 

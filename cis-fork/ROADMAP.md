@@ -196,10 +196,15 @@ UnicodeSearch restrictions. Do not create objects in user databases.
 Use DBSTAT for read-only space reports and Percentile for measurement
 distributions. The [statistics checks](ODBC_API.md#dbstat-and-percentiles-in-060-alpha1)
 cover page totals, free space, overflow, aggregate and window results,
-NULLs, binding reuse, invalid input and unchanged files. Verify upgrade
-from the published 0.5.0 on Windows x64 before enabling R-Tree.
+NULLs, binding reuse, invalid input and unchanged files. The
+[Windows upgrade from 0.5.0](tests/WINDOWS-ACCEPTANCE.md#060-alpha1-statistics)
+passed on the current laptop with both engine inventories verified.
 
 ### 6. Spatial queries in alpha.2
+
+The [spatial suite](ODBC_API.md#spatial-indexes-in-060-alpha2) passed
+on Debian. Verify the installed alpha.2 on Windows x64 with `--rtree`
+before the combined regression.
 
 - Enable rtree and rtree_i32 in both engines. Check overlap, containment,
   boundary rounding, signed coordinates, auxiliary columns and 64-bit

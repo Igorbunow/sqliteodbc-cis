@@ -167,6 +167,7 @@ if __name__ == '__main__':
                 '--virtual-catalog': ('test_virtual_catalog.py', 'virtual catalogs'),
                 '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--statistics': ('test_engine_statistics.py', 'SQLite statistics'),
+                '--rtree': ('test_rtree.py', 'R-Tree'),
                 '--row-counts': (None, 'affected row counts'),
                 '--sqlite-errors': ('test_sqlite_errors.py', 'SQLite error diagnostics'),
                 '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
@@ -238,13 +239,14 @@ if __name__ == '__main__':
                     '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
                     '--rc': rc_checks,
                     '--statistics': ['--engines', selected],
+                    '--rtree': ['--engines', '--statistics', '--virtual-catalog', selected],
                     '--virtual-catalog': ['--engines', selected],
                     '--fts5': ['--engines', '--virtual-catalog', selected],
                     '--fts5-lifecycle': ['--engines', '--virtual-catalog', '--fts5', selected],
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
                                                '--sqlite-errors', '--engines', '--virtual-catalog',
-                                               '--fts5', '--fts5-lifecycle', '--statistics'],
+                                               '--fts5', '--fts5-lifecycle', '--statistics', '--rtree'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -283,7 +285,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--engines', '--statistics', '--virtual-catalog',
+                elif selected in ('--combined', '--engines', '--statistics', '--rtree', '--virtual-catalog',
                                   '--fts5', '--fts5-lifecycle',
                                   '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
@@ -319,8 +321,10 @@ if __name__ == '__main__':
                         command.extend(['--package', tests.name])
                         if selected != '--virtual-catalog':
                             command.append('--auto-dsn')
-                    elif key in ('--engines', '--fts5-lifecycle', '--statistics'):
+                    elif key in ('--engines', '--fts5-lifecycle', '--statistics', '--rtree'):
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])
+                        if key == '--rtree' and selected == '--rtree' and recovery:
+                            command.extend(['--previous', recovery])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':

@@ -4,6 +4,40 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Spatial indexes in 0.6.0-alpha.2
+
+The shared build adds `SQLITE_ENABLE_RTREE`. The driver and CLI expose
+`rtree`, `rtree_i32`, `rtreecheck`, `rtreedepth` and `rtreenode`.
+[Spatial acceptance](tests/test_rtree.py) runs as stage 32 of
+`--combined`. The focused `--rtree` suite first runs engine parity,
+statistics and virtual catalogs. With a pinned previous package it
+also runs the previous CLI read-only against a copy.
+
+- The CLI creates two indexes alongside FTS5 and an ordinary Parts_node
+  table. SQLTables, SQLColumns and SQLTablePrivileges patterns must hide
+  the node, parent and rowid tables of each index. Escaped exact names
+  require ExactShadowTables. Auxiliary fields remain visible.
+- The bound overlap query includes edge contacts. A stored float box
+  with requested X bounds 0.1 and 0.3 extends slightly beyond both.
+  Strict containment in the original bounds can exclude that box.
+  Choose integer grid units where exact containment matters.
+- SQLite declares the ID as INT in both modules. At 9007199254740993
+  the normal 32-bit SQL_C_DEFAULT read returns 22003. SQL_C_SBIGINT
+  and the default read with BigInt=1 return the exact ID. BigIntAsText
+  only affects declared BIGINT columns.
+- Direct W and manager W/A with StepAPI off and on exercise independent
+  reads, uncommitted inserts, rollback, commit and CLI reopen. Check
+  both indexes with rtreecheck and the whole file with integrity_check.
+  An older CLI without R-Tree must still read Parts_node and reject
+  both spatial queries on the unchanged copy.
+- In the experimental UnicodeSearch preview, SQLite prepares internal
+  writes when connecting to R-Tree. The authorizer rejects them with
+  SQLITE_AUTH (23). SQLTables can list the indexes while SQLColumns
+  for an index or the full catalog fails. The test also checks denial
+  of spatial reads, integrity_check and DELETE, then reads ordinary
+  columns, data and FTS5. Use a normal read-only connection to inspect
+  spatial databases. No authorizer permissions were added.
+
 ## DBSTAT and percentiles in 0.6.0-alpha.1
 
 The [shared build flags](packaging/sqlite-features.rsp) enable
