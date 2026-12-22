@@ -163,9 +163,20 @@ synthetic database from both binaries. Record hashes and package size.
    passed on Debian with 18 rollbacks and 18 commits, peer visibility,
    CLI reopen and integrity checks. The native CLI built with the alpha.1
    flags read ordinary rows on a copy and rejected both FTS5 lookups.
-   Run this probe with the installed Windows alpha.3 and the pinned alpha.1
-   CLI, then run the original 29-stage combined suite on the same package.
-   Subsequent combined runs include index maintenance as stage 30.
+   The [Windows alpha.3 probe](tests/WINDOWS-ACCEPTANCE.md#050-alpha3-combined-regression)
+   confirmed the same results with the pinned alpha.1 CLI. The combined
+   run then exposed stale schema handling during a concurrent rename.
+   [Windows alpha.4](tests/WINDOWS-ACCEPTANCE.md#050-alpha4-combined-regression)
+   passed all 42 recovery cases and all 30 combined stages, including
+   index maintenance.
+
+**RC1 scope.** Keep the alpha.4 driver code and repeat the upgrade and
+combined checks on the local Windows x64 candidate. Before publication,
+use the actual draft to check Capture CIS and Altium DbLib with a
+disposable library containing ordinary, FTS5 and shadow tables. Verify
+that ordinary tables remain selectable, user virtual tables are
+discoverable and shadow tables stay out of pattern lists. Record each
+application's own filtering separately from ODBC catalog results.
 
 **Done when** the fixture returns the expected hits and ranking, the
 catalog tests pass and real library pickers show the intended objects.

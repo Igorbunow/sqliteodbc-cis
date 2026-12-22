@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.5.0-alpha.4** targets Windows x64 with SQLite 3.55.0. The installer
+**Release candidate 0.5.0-rc.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The packaged CLI now includes SQLite `soundex()`, as the driver already
@@ -14,14 +14,14 @@ did. Native SQL returns `A226` for `soundex('Ashcraft')` and `?000` for
 `soundex(NULL)`. The ODBC escape `{fn SOUNDEX('Ashcraft')}` still returns
 `A261` and propagates SQL NULL for a NULL argument.
 
-Alpha.4 refreshes shadow table classification after another connection
+The driver refreshes shadow table classification after another connection
 changes the schema. A stale schema could cause SQLPrimaryKeys to fail
 with HY000 during a concurrent rename.
 
-Both test binaries include FTS5. Use a disposable database for evaluation.
+Both packaged binaries include FTS5. Use a disposable database for evaluation.
 The driver does not create search indexes or rewrite existing searches.
 Clients built without FTS5 cannot use the virtual tables.
-Alpha.3 restores catalog reads and enables FTS5 queries in the read-only
+The driver restores catalog reads and enables FTS5 queries in the read-only
 UnicodeSearch preview. Bind a search expression as text in
 `SELECT rowid FROM Words WHERE Words MATCH ? ORDER BY rank`.
 The expression follows the FTS5 query syntax. The index tokenizer

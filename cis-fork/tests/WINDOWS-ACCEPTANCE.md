@@ -1,5 +1,46 @@
 # Windows x64 release acceptance
 
+## 0.5.0-alpha.4 combined regression
+
+Windows x64 build 22622, ACP 1251, passed all 30 stages of `--combined`
+on local build `e660e226d700bed1a7498daa998854894b2d9ef1` with bundled
+SQLite 3.55.0. All 80 transferred files matched. Package manifest SHA-256
+was `0f4ea6709142c5a1fc8f438b6c39714cbd739db89f627a16261890e542c7dafc`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2260052 | `2350ce44a9bda6934b7104282407a3ce4e2a6857545db6263c4f05d90a2fc0d9` |
+| DLL | 1977856 | `396f77d4b5e2136df7f273c59f5d8c2836954b55b139bca0f6dbb5cc09b3fa4d` |
+| CLI | 1806336 | `605f9216e95eb0e3301b5913eb250bb650a48008d3f5005740274baae0f7f8a7` |
+
+- Upgrade `20261222T220121.044606Z` from alpha.3 passed. Both wizards
+  exited 0. UsageCount was 1 and the component mask was 7. All 16 DSN
+  settings survived. Read-only access, DBC, BIGINT, replay and temporary
+  DSN cleanup passed.
+- Recovery `20261222T220348.948839Z` passed all 42 cases, including
+  `reopen-DELETE-A-pending`. The suite reported 61,985 unique checks in
+  60 groups, zero FK DEFERRABILITY mismatches in 17,010 checks and 659
+  cancellation checks. SQLPrimaryKeys after peer DDL also passed on
+  direct W and manager W/A in `virtual-20261222T220711.166183Z`.
+- The 504 client groups, nine binding configurations and ODBC/MSDASQL
+  passed their functional checks. The known manager ANSI field-length
+  differences remain (six client cases, nine diagnostic retries and
+  42 SQLite cases). The two diagnostic logs matched the 0.4 alpha.1
+  controls after normalizing the DLL hash.
+- Both engine inventories matched 0.5 alpha.3. All 24 catalog cases,
+  162 bound searches and both read-only preview routes passed.
+  Run `lifecycle-20261222T220712.292923Z` passed 18 rollbacks and
+  18 commits, including peer visibility, reopen and index integrity.
+- Independent Debian checks on 402 copies verified integrity and
+  foreign keys. The engine fixture required the CIS CLI for its custom
+  collation. Readback confirmed replay and cursor data, 42 recovered
+  schemas and row sets, all 28 committed 4 MiB BLOBs and the original
+  eight parts in both indexes after each lifecycle run.
+
+RC1 keeps the alpha.4 driver code. Verify the installed RC1 package with
+the same suite. Live Capture CIS and Altium picker checks remain open
+for the release draft.
+
 ## 0.5.0-alpha.3 combined regression
 
 The separate lifecycle probe at `e527a09` passed all 18 rollbacks and
@@ -14,7 +55,7 @@ committed primary key. SQLPrimaryKeys returned HY000 (cannot classify
 key table). The same failure reproduced on Debian. Alpha.4 uses
 sqlite3_prepare_v2 for the shadow lookup to support automatic reprepare
 after a peer schema change. The new two-connection regression also runs
-in the virtual catalog suite. Windows verification is pending.
+in the virtual catalog suite. Windows verification passed on alpha.4.
 
 ## 0.5.0-alpha.3 FTS5 search
 
