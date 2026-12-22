@@ -171,12 +171,11 @@ synthetic database from both binaries. Record hashes and package size.
    index maintenance.
 
 [RC1](tests/WINDOWS-ACCEPTANCE.md#050-rc1-combined-regression) retained
-the alpha.4 driver code and passed the upgrade and all 30 stages. Before publication,
-use the actual draft to check Capture CIS and Altium DbLib with a
-disposable library containing ordinary, FTS5 and shadow tables. Verify
-that ordinary tables remain selectable, user virtual tables are
-discoverable and shadow tables stay out of pattern lists. Record each
-application's own filtering separately from ODBC catalog results.
+the alpha.4 driver code and passed the upgrade and all 30 stages.
+The [published 0.5.0 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v050)
+passed the same suite and live Capture CIS and Altium DbLib checks.
+Both pickers showed the ordinary tables and the FTS5 virtual table
+while hiding all five shadow tables.
 
 **Done when** the fixture returns the expected hits and ranking, the
 catalog tests pass and real library pickers show the intended objects.
