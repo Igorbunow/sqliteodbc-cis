@@ -163,6 +163,7 @@ if __name__ == '__main__':
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
                 '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
+                '--combined': (None, 'combined runtime regression'),
                 '--rc': ('test_altium_plain.py', 'RC automated regression'),
                 '--transactions': ('probe_odbc_contracts.py', 'transaction policy'),
                 '--timestamps': ('test_timestamp_conversions.py', 'timestamp conversions'),
@@ -201,6 +202,8 @@ if __name__ == '__main__':
                 cursor_close = catalog_state + ['--cursor-close']
                 inputs = ['--lengths', '--parameters', '--timestamps', '--temporal-metadata',
                           '--cursor-lifetime', '--legacy-handles']
+                rc_checks = cursor_close + ['--diagnostics-ard', '--joins', '--guid',
+                                             '--legacy-handles', '--process-recovery', '--rc']
                 checks = {
                     '--numeric-metadata': catalogs[1:],
                     '--temporal-metadata': catalogs,
@@ -223,8 +226,9 @@ if __name__ == '__main__':
                     '--lengths': inputs,
                     '--time-text': [selected] + inputs,
                     '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
-                    '--rc': cursor_close + ['--diagnostics-ard', '--joins', '--guid',
-                                            '--legacy-handles', '--process-recovery', selected],
+                    '--rc': rc_checks,
+                    '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
+                                               '--timestamps', '--transactions', '--clients'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -257,12 +261,12 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--rc', '--transactions', '--timestamps', '--parameters',
+                elif selected in ('--combined', '--rc', '--transactions', '--timestamps', '--parameters',
                                   '--lengths', '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
                                      'test_cis_replay.py'])
-                    if selected == '--rc':
+                    if '--rc' in checks:
                         required.extend(['test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
                     fixture_file(ROOT.parents[1] / 'CIS_TYPES.DBC', DBC_HASH)
                     fixture_file(ROOT.parents[1] / 'orcad_cis_types.db', DB_HASH)

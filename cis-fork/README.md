@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Development version 0.3.0-alpha.7** targets Windows x64 with SQLite 3.55.0. The installer
+**Release candidate 0.3.0-rc.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 For a 64-bit application on Windows, install the x64 driver and follow
