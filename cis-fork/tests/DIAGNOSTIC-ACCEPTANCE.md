@@ -455,3 +455,19 @@ buffer held `UNI` and the corresponding W buffer held `UN` followed by
 a terminator. Both reported SQL_SUCCESS_WITH_INFO. Full retries and
 independent database checks passed in all 18 configurations. Keep this
 failure separate from the Windows ANSI length observations.
+
+### Installed 0.3.0 on Windows x64
+
+Run `20261222T181953.857473Z` used the scripts from `279dd16` on build
+22622, ACP 1251, manager 03.81.22621.0000. The registered DLL matched
+the v0.3.0 package from `2346503` before and after the run, SHA-256
+`43e196fffe3420c0c92c43bc98d1f60a3ef5ea704da2dc7c251e26c2143b4337`.
+
+All 126 records matched the old messages. The six constraints returned
+23000 and native 19. Syntax returned native 1 without an offset.
+The 42 manager A short and NULL field lengths matched the known W byte
+length signature on the same handle. These remain explicit XFAILs.
+Every full retry and rollback passed. A second reader on Debian verified
+integrity, foreign keys, an empty parent table and only the two committed
+rows with ids 1 and 3 in all 18 returned files. This statement test
+does not resolve the separate failed-connection truncation issue.
