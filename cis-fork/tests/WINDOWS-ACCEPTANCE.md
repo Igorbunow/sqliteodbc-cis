@@ -378,6 +378,29 @@ with available WALs. SQLite confirmed the committed rows, NULL controls
 and exact integer and text storage. The supplemental portable x86 DBC
 tools came from local RC1. The installed x64 tools came from the draft.
 
+### Windows connection pooling on 0.3.0
+
+On 2026-12-22, `Run-Pooling.ps1 -Refusals` used the published DLL
+and scripts from `2346503` on the same Windows x64 station. Both logs
+matched the release DLL digest above. Each run covered ODBC 3 and 3.8,
+SQLConnectW and SQLDriverConnectW, three pooling modes and three sources.
+
+- `20261222T115818.765808Z` recorded 36 fresh opens with CPTimeout
+  absent on the installed driver. The initial NO REUSE triggered the
+  temporary registration check.
+- `20261222T115827.595067Z` used a temporary alias with CPTimeout=60.
+  All 12 controls reopened. Eight file cases reused a driver connection
+  after a successful reset between checkouts. In all 16 memory and
+  AttachAs cases, HYC00 marked the connection unavailable. The manager
+  observed SQL_CD_TRUE, closed it and opened a fresh connection before
+  the next checkout. Both PowerShell logs confirmed alias removal.
+
+Independent review of all 72 event sequences confirmed that the second
+client could work with clean TEMP and attachment state, query_only off,
+foreign_keys on and last_insert_rowid() zero. The memory marker was
+absent. QueryTimeout was 23 on both checkouts. The probe did not vary
+that timeout. Repeat on another manager before generalizing these results.
+
 ## 0.3.0 RC1 Windows x64
 
 Run `20261222T090417.325497Z` upgraded alpha.7 to local RC1 from
