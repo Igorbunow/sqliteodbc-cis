@@ -79,8 +79,8 @@ show the requested scale and buffer sizes. Use synthetic data for tracing.
   adjust individual options. **Open read-only** protects the main database.
   TEMP remains available and attached files follow SQLite access rules.
 
-The [Windows x64 tests](tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-for 0.2.0 RC1 ran with SQLite 3.55.0 on build 22622. The **Diagnostics**
+The [Windows x64 acceptance record](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+covers the published 0.3.0 installer with SQLite 3.55.0. The **Diagnostics**
 tab shows the installed build and SQLite runtime. Detailed test records
 and source links refer to the repository. They are outside the installer.
 
@@ -533,7 +533,7 @@ and needs no target binary. Each script writes a new log under
 `tests/<candidate>/logs/`.
 
 For a full station test, run [install_cis_acceptance.py](tests/install_cis_acceptance.py)
-with `--rc` and the manifest hash. The hash alone selects only installation and replay.
+with `--combined` and the manifest hash. The hash alone selects only installation and replay.
 It calls the DBC installer test with installation enabled, verifies a
 disposable User DSN across the upgrade and runs the Capture replay probe.
 It requires the x86 and x64 DBC tools, test helpers and synthetic fixtures
@@ -630,18 +630,22 @@ the repository default branch.
   assume byte-identical binaries. Windows runtime tests are not executed by
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
   and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
-  The 0.2.0 release uses a self-signed test certificate with an RFC 3161
+  The 0.3.0 release uses a self-signed test certificate with an RFC 3161
   timestamp. Windows may report an unknown publisher.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md) for
-the current [installed-driver suite](tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
-and [package verification and upgrade](tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation).
-The first uses `--installed` with a trusted installed driver. The second
-uses `--rc` with the SHA-256 of the package manifest, including when
-the target is a final version. Both require the prepared test files.
-Live Capture and installer recovery are separate tests.
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+and a prepared test kit. For a pinned upgrade, pass
+`--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
+`install_cis_acceptance.py`. Both digests identify complete station
+package manifests. The [combined run](tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
+extends the older `--rc` matrix with temporal text, deferred lengths,
+parameter inputs, timestamp conversions, transactions and client bindings.
+
+Use [`--installed`](tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
+for the older matrix on a trusted installed DLL. Live Capture, Altium
+browsing and installer recovery require separate runs.
 
 ### Historical encoding and type probes
 

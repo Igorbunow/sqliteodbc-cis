@@ -4,26 +4,26 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**0.3.0 for Windows x64** adds transaction safeguards, parameter and
-timestamp validation, and support for long data of unknown length.
-Review [compatibility options](cis-fork/README.md#start-here) before
-upgrading. The [RC1 automation](cis-fork/tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
-covered the upgrade from alpha.7 and the combined regression suite.
+**[Download 0.3.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.3.0/sqliteodbc-cis-win64-0.3.0.exe)**
+· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.3.0)
 
-**[0.2.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0).** The [released package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020) passed automated and live Capture checks.
-The [0.2.0 RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
-passed on build 22622 with bundled SQLite 3.55.0. They covered the upgrade,
-runtime tests, Capture CIS, installer cancellation and recovery. Results
-apply to the recorded binaries. See the [driver guide](cis-fork/README.md)
-for installation and the [ODBC coverage report](cis-fork/ODBC_API.md#remaining-work)
-for the remaining Windows manager and client limitations.
+Version 0.3.0 bundles SQLite 3.55.0 and adds transaction safeguards,
+parameter and timestamp validation, and support for long data of unknown
+length. Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
+before installation. The installer uses a self-signed test certificate.
+Windows may report an unknown publisher.
+
+The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+passed the upgrade from RC1, the combined regression, Capture CIS 25.1
+and Altium Designer 22.9.1 DbLib browsing. See the
+[ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work).
 
 **Applications that need rollback should leave NoTXN disabled (default).**
 On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.2.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
+On 0.3.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -187,18 +187,22 @@ the repository default branch.
   assume byte-identical binaries. Windows runtime tests are not executed by
   this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
   and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
-  The 0.2.0 release uses a self-signed test certificate with an RFC 3161
+  The 0.3.0 release uses a self-signed test certificate with an RFC 3161
   timestamp. Windows may report an unknown publisher.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md) for
-the current [installed-driver suite](cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
-and [package verification and upgrade](cis-fork/tests/WINDOWS-ACCEPTANCE.md#local-rc1-automation).
-The first uses `--installed` with a trusted installed driver. The second
-uses `--rc` with the SHA-256 of the package manifest, including when
-the target is a final version. Both require the prepared test files.
-Live Capture and installer recovery are separate tests.
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+and a prepared test kit. For a pinned upgrade, pass
+`--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
+`install_cis_acceptance.py`. Both digests identify complete station
+package manifests. The [combined run](cis-fork/tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
+extends the older `--rc` matrix with temporal text, deferred lengths,
+parameter inputs, timestamp conversions, transactions and client bindings.
+
+Use [`--installed`](cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
+for the older matrix on a trusted installed DLL. Live Capture, Altium
+browsing and installer recovery require separate runs.
 
 ### Historical encoding and type probes
 

@@ -1505,63 +1505,49 @@ detachment through the Windows manager remains necessary on this host.
 
 ## Remaining work
 
-### 0.3.0 conversion and client checks
+### Windows x64 baseline for 0.3.0
 
-1. [Alpha.6 temporal text](tests/WINDOWS-ACCEPTANCE.md#030-alpha6-time-and-timestamp-text)
-   passed on Windows, including persisted policy and overrides.
-2. [Alpha.7 client bindings](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings)
-   passed on Windows after correcting the trace setup. All three
-   clients preserved the supplied precision with explicit bindings.
-   The default .NET DateTime probe reproduced 22008 at scale zero.
-3. The [alpha.7 runtime matrix](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-installed-runtime-regression),
-   Capture 25.1 switching and derivation, Altium 22.9.1 browsing, upgrade
-   and [installer recovery](tests/WINDOWS-ACCEPTANCE.md#installer-recovery-on-alpha7)
-   passed. [RC1 automation](tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
-   passed. The [published 0.3.0 assets](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
-   passed automation and live Capture and Altium checks. Keep the documented manager exceptions in scope.
+The [release acceptance record](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+covers the published DLL and installer. The following observations apply
+to that DLL with Windows Driver Manager 03.81.22621.0000.
 
-The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
-passed with a disposable DSN on alpha.353. Keep it in the
-[upgrade regression](tests/ORCAD-UNICODE-ACCEPTANCE.md#scripted-upgrade-to-alpha356).
+| Area | Verified behavior | Remaining check |
+| --- | --- | --- |
+| API inventory | [Inventory](tests/test_odbc_inventory.py) matched 80 SQL exports. The DLL reported 75 of 78 function IDs. The manager added SQLDataSources, SQLDrivers and SQLAllocHandleStd. All 179 compared information results matched. | Track the manager-owned CLI year separately (HYC00 here). Check execution as well as reported support when adding functions. |
+| Diagnostics | All 27 retries passed. For three ASCII messages, SQLGetDiagFieldA reported 94, 64 and 40 bytes instead of 47, 32 and 20 on empty and short buffers across ODBC 2, 3 and 3.8. The six client observations overlap the nine expanded observations. | Repeat on a second manager. Keep the [exception policy](tests/test_diagnostics_acceptance_policy.py) restricted to the recorded signature. |
+| Shared application row descriptors | [Descriptor tests](tests/test_diagnostics_ard.py) passed 24 direct and 12 manager cases plus eight early exits. Manager cases used explicit detachment. | Follow the [detach procedure](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime) on this manager. Test implicit release only in isolated processes. |
+| Connection reuse | [Direct reset tests](tests/test_legacy_handles.py) passed for DELETE and WAL, including failed replacement and retry. | The release matrix did not exercise a second borrower through a real pool. Verify manager reuse separately before recommending pooling. |
 
-The alpha.375 and RC1 [display and derivation checks](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
-passed with the field mapping and BigIntAsText enabled. The prepared
-ODBC UPDATE, rollback and commit passed separately. The Capture menu
-offered a derived copy. In-place editing of an existing row from Capture
-remains unverified.
+### Proposed priority for the next development cycle
 
-The [Windows upgrade and recovery](tests/WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
-checks passed on RC1. Keep a verified copy of the previous package when
-switching builds. Test each new DLL and installer before distribution.
+1. Exercise [manager pooling](tests/test_manager_pool.py) with disposable
+   data on a second Windows build. Compare against pooling disabled.
+   Require a successful second checkout with clean TEMP, attachments,
+   PRAGMAs, last insert ID and timeout. Count reuse only when a successful
+   reset occurs between the two client markers on one physical connection.
+   Record fresh opens separately. A refused reset must lead to a clean
+   reopen for the tested memory and AttachAs cases. A blocked borrower
+   or inherited state fails the check. With `--refusals`, require 12
+   unpooled controls, eight clean file reuses and 16 clean reopens after
+   refused resets. See [failed resets](#failed-pool-resets--alpha345).
+2. Repeat the diagnostic and descriptor probes on that manager. Record
+   the DLL hash, manager version, application ODBC version, process exit
+   status, restored descriptor identities, data and cleanup. Require a
+   reproducible difference before changing driver behavior.
+3. Keep application claims scoped to [Capture derivation](tests/ORCAD-UNICODE-ACCEPTANCE.md#derive-with-matching-text-metadata)
+   and [Altium browsing](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql).
+   Capture editing of existing rows and Altium UI writes remain unverified.
+   The [client binding tests](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings)
+   cover explicit timestamp precision. The .NET default scale probe
+   returned 22008 for fractional seconds at scale zero.
 
-1. [Altium Designer 22.9.1 and MSDASQL](tests/WINDOWS-ACCEPTANCE.md#altium-designer-and-msdasql)
-   passed read-only browsing on alpha.375. The alpha.376 preset and
-   ADO rollback passed. Table Browser had no edit command with this
-   source despite writable connections. [Plain table names](tests/WINDOWS-ACCEPTANCE.md#dblib-table-names-and-external-edits)
-   did not restore editing. Keep the limitation scoped to this setup.
-   External ODBC updates committed successfully. The final visual check
-   was inconclusive. Do not change catalog semantics for this observation.
-2. The [published 0.2.0 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
-   passed automation and live Capture checks. The [manager exceptions](tests/DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics)
-   remain open.
+### Deferred platforms
 
-### Further platform verification
-
-1. Compare direct DLL and Windows Driver Manager diagnostics with ODBC
-   2.x, 3.0 and 3.8. Check ANSI and Unicode lengths for empty, truncated
-   and full buffers. Keep exceptions scoped to reproduced manager cases.
-2. Repeat shared ARD teardown in isolated client processes. Compare
-   explicit detach with implicit release and record the manager version,
-   exit status and ability to reconnect. Preserve the explicit detach
-   guidance until implicit release passes on the affected manager.
-3. On another Windows build, repeat both probes and the pool reset tests
-   before recommending pooling. Verify that a new borrower cannot see
-   the previous session's TEMP tables or attached databases.
-4. Keep Capture 17.x and XP as separate compatibility investigations.
-   Check the driver, SQLite runtime, installer and DBC tools independently.
-   Require live connect, read, write and rollback on each claimed platform.
-   Recheck Capture switching and exact BIGINT derivation with a disposable
-   DBC before extending the 25.1 results to an older Capture version.
+Keep Capture 17.x and XP as separate compatibility investigations.
+Check the driver, SQLite runtime, installer and DBC tools independently.
+Require live connect, read, write and rollback on each claimed platform.
+Recheck Capture switching and exact BIGINT derivation with a disposable
+DBC before extending the 25.1 results to an older Capture version.
 
 ## Historical alpha.219 audit of alpha.218
 
