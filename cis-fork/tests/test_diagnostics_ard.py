@@ -33,6 +33,7 @@ class LengthAudit(API):
         """Compare field byte counts with record character counts through exact fit."""
         _, state, native, msg, length = full
         expected = length * self.unit
+        before = len(self.status_errors)
         previous = None
         for capacity in range(1, length + 3):
             size = capacity * self.unit
@@ -46,14 +47,22 @@ class LengthAudit(API):
             prefix = msg[:capacity - 1]
             detail = f'{self.label} {fragment} capacity={capacity}'
             require(record == (rc, state, native, prefix, length), f'{detail} record {record!r}')
-            require(field[:2] == (rc, prefix), f'{detail} field {field!r}')
+            require(field[1] == prefix, f'{detail} field {field!r}')
+            # Keep collecting retries after a false success, but fail the group.
+            if rc == SQL_INFO and field[0] == SQL_SUCCESS:
+                error = f'{detail} expected SQL_SUCCESS_WITH_INFO, got SQL_SUCCESS {field!r}'
+                print('TRUNCATION STATUS ERROR', error)
+                self.status_errors.append(error)
+            else:
+                require(field[0] == rc, f'{detail} field {field!r}')
             # The base audit already validated the short A result against W on this handle.
             if field[2] != expected:
                 require(rc == SQL_INFO and self.wide_peer and field[2] == self.short_bytes,
                         f'{detail} unexpected field length {field[2]}')
                 wide = self.wide_peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=2 * capacity)
-                require(wide == (rc, prefix, 2 * length), f'{detail} W field {wide!r}')
-        print('PASS field boundaries', self.label, fragment, length + 2, 'capacities')
+                require(wide == (field[0], prefix, 2 * length), f'{detail} W field {wide!r}')
+        outcome = 'PASS' if len(self.status_errors) == before else 'FAIL'
+        print(outcome, 'field boundaries', self.label, fragment, length + 2, 'capacities')
 
     def check_record(self, typ, h, fragment):
         full = super().check_record(typ, h, fragment)
@@ -93,6 +102,7 @@ def diagnostics(lib, route, version, reports, sweep=False):
         # CatalogMode validation is Windows-only.
         api.invalid_option = 'QueryTimeout'
     api.sweep = sweep
+    api.status_errors = []
     api.checked = []
     completed = []
 
@@ -104,6 +114,7 @@ def diagnostics(lib, route, version, reports, sweep=False):
     require(api.checked == [api.invalid_option, 'missing_ascii', 'truncat']
             and len(completed) == 4, 'Incomplete diagnostics')
     print('PASS diagnostic retries', route, version, len(api.checked))
+    require(not api.status_errors, f'Truncation status errors: {api.status_errors}')
 
 
 def interrupted(api, dbc, lib, count):
@@ -174,7 +185,7 @@ def descriptors(lib, managed, version):
                 api.ok(api.disconnect(dbc), 2, dbc, 'Disconnect')
 
 
-def audit():
+def parse_args():
     parser = argparse.ArgumentParser()
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--package', help='Installed Windows package directory name')
@@ -183,7 +194,15 @@ def audit():
     parser.add_argument('--allow-dm-ansi-field-length', action='store_true')
     parser.add_argument('--field-boundaries', action='store_true',
                         help='Compare diagnostic fields and records at every whole-character capacity')
+    parser.add_argument('--manager-boundaries-only', action='store_true',
+                        help='Sweep Windows manager A/W diagnostics only, skipping DLL and ARD tests')
     args = parser.parse_args()
+    if args.manager_boundaries_only and sys.platform != 'win32':
+        parser.error('--manager-boundaries-only requires Windows')
+    return args
+
+
+def audit(args):
     require(C.sizeof(P) == 8, 'Use 64-bit Python')
     windows = sys.platform == 'win32'
     if windows:
@@ -191,7 +210,9 @@ def audit():
         print('Windows build', sys.getwindowsversion().build)
         dll = C.WinDLL(str(verified_driver(args.package)))
         dm = C.WinDLL('odbc32.dll')
-        routes = [('direct-W', dll), ('manager-A', dm), ('manager-W', dm)]
+        routes = [('manager-A', dm), ('manager-W', dm)]
+        if not args.manager_boundaries_only:
+            routes.insert(0, ('direct-W', dll))
     else:
         require(args.library and not args.allow_dm_ansi_field_length, 'Use --library on Linux')
         dll = C.CDLL(str(args.library.resolve()))
@@ -213,8 +234,8 @@ def audit():
     for version in VERSIONS:
         for route, lib in routes:
             check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports,
-                  args.field_boundaries)
-        if version != 2:
+                  args.field_boundaries or args.manager_boundaries_only)
+        if version != 2 and not args.manager_boundaries_only:
             check(f'ARD direct {version}', descriptors, dll, False, version)
             if windows:
                 check(f'ARD manager {version}', descriptors, dm, True, version)
@@ -223,10 +244,12 @@ def audit():
     if reports:
         require(args.allow_dm_ansi_field_length, 'ANSI field length deviations in strict mode')
         print('Known ANSI differences remain. This is not a clean conformance pass.')
-    return f'PASS diagnostic retries and ARD restoration. ANSI field length XFAIL {len(reports)}'
+    scope = 'manager boundaries' if args.manager_boundaries_only else 'diagnostic retries and ARD restoration'
+    return f'PASS {scope}. ANSI field length XFAIL {len(reports)}'
 
 
 def main():
+    args = parse_args()
     logs = ROOT / 'logs'
     logs.mkdir(exist_ok=True)
     path = logs / datetime.now(timezone.utc).strftime('contracts-%Y%m%dT%H%M%S.%fZ.log')
@@ -234,10 +257,11 @@ def main():
     with path.open('x', encoding='utf-8', buffering=1) as log:
         with redirect_stdout(log), redirect_stderr(log):
             try:
-                result = audit()
+                result = audit(args)
             except BaseException:
                 traceback.print_exc()
-                result = 'FAIL diagnostic retries and ARD restoration'
+                result = ('FAIL manager boundaries' if args.manager_boundaries_only
+                          else 'FAIL diagnostic retries and ARD restoration')
             print(result)
     print(result)
     return int(result.startswith('FAIL'))

@@ -351,3 +351,19 @@ The 504-group client suite uses only the first two application versions
 and reports six of the same observations. Do not add these counts.
 The [shared ARD restriction](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
 still applies. This result covers explicit detachment on this manager.
+
+## Windows manager diagnostic boundaries on 0.3.0
+
+Run `20261222T122137.251346Z` used scripts from `af75df8` on build
+22622 with installed DLL SHA-256
+`43e196fffe3420c0c92c43bc98d1f60a3ef5ea704da2dc7c251e26c2143b4337`.
+All nine direct W sweeps and all four ARD groups passed. All six manager
+groups (A/W, ODBC 2, 3 and 3.8) failed on the first message. With space
+for 47 characters including the terminator, SQLGetDiagField returned
+SQL_SUCCESS with only 46 of 47 CatalogMode characters and reported 94
+bytes in both modes. SQLGetDiagRec indicated truncation correctly.
+The two statement messages were not reached through the manager.
+
+Use `--manager-boundaries-only` to collect subsequent capacities and
+messages. False success on truncation still fails the group, independently
+of the known ANSI length exception. Check the full retries separately.
