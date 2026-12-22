@@ -1,5 +1,27 @@
 # Windows x64 release acceptance
 
+## GitHub draft v0.5.0
+
+[Build 51185684258](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51185684258)
+used commit `b3d9120993bd809c9961ff9d77b4ec3d7bb461a5` and bundled SQLite
+3.55.0. Installed DLL SHA-256 was
+`c5a3a8ca5aa7e7bfa24c3f7334bdd30dc76a0914ebcb34302e6103c4b6d32ee9`.
+The draft has not yet passed live FTS5 table picker review.
+
+- Upgrade from RC1 at `20261222T222850.187169Z` passed all 30 stages,
+  with component mask 7 and all 16 temporary DSN settings preserved.
+  The two diagnostic logs matched RC1 after DLL hash normalization.
+  All 402 databases passed independent integrity and FK checks. Only
+  Parts.db differed from RC1, with fresh component identifiers.
+- Capture at `20261222T224034.604499Z` switched from A to B, preserved A,
+  inserted TMP-1 with integer 2147483648 and passed six Unicode searches.
+- Derive at `20261222T225112.062472Z` committed TMPPRTS and EdgeTypes
+  together. BigIntAsText preserved 9007199254740993 in the list, dialog
+  and new row. Existing-row updates were tested through ODBC only.
+- Altium at `20261222T225343.609458Z` read both DbLib tables and displayed
+  9007199254740993 in both fields. MSDASQL passed. The database was
+  unchanged. All four live test DSNs were removed.
+
 ## 0.5.0-rc.1 combined regression
 
 Windows x64 build 22622 passed all 30 stages in run
