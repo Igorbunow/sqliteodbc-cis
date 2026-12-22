@@ -163,6 +163,7 @@ if __name__ == '__main__':
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
                 '--fts5': ('test_fts5_search.py', 'FTS5 search'),
+                '--fts5-lifecycle': ('test_fts5_lifecycle.py', 'FTS5 lifecycle'),
                 '--virtual-catalog': ('test_virtual_catalog.py', 'virtual catalogs'),
                 '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--row-counts': (None, 'affected row counts'),
@@ -237,9 +238,11 @@ if __name__ == '__main__':
                     '--rc': rc_checks,
                     '--virtual-catalog': ['--engines', selected],
                     '--fts5': ['--engines', '--virtual-catalog', selected],
+                    '--fts5-lifecycle': ['--engines', '--virtual-catalog', '--fts5', selected],
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
-                                               '--sqlite-errors', '--engines', '--virtual-catalog', '--fts5'],
+                                               '--sqlite-errors', '--engines', '--virtual-catalog',
+                                               '--fts5', '--fts5-lifecycle'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -276,7 +279,8 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--engines', '--virtual-catalog', '--fts5', '--rc', '--sqlite-errors', '--row-counts',
+                elif selected in ('--combined', '--engines', '--virtual-catalog', '--fts5', '--fts5-lifecycle',
+                                  '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
@@ -310,7 +314,7 @@ if __name__ == '__main__':
                         command.extend(['--package', tests.name])
                         if selected != '--virtual-catalog':
                             command.append('--auto-dsn')
-                    elif key == '--engines':
+                    elif key in ('--engines', '--fts5-lifecycle'):
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')

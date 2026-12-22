@@ -156,11 +156,16 @@ synthetic database from both binaries. Record hashes and package size.
    for SQLDescribeParam, rank, phrases, prefixes, column filters, NEAR,
    trigram, Cyrillic, Ё/ё, mixed alphabets and part numbers. Compare
    unicode61 with explicit CIS Unicode functions. The preview now permits
-   the catalog and FTS5 reads required by these checks. Run `--fts5`
-   on Windows to verify both connection routes and read-only restrictions.
-4. Verify indexed inserts, updates, deletes, transaction rollback,
-   reopen and integrity. Check how an older client without FTS5 handles
-   a copy. Document database portability and removal of test fixtures.
+   the catalog and FTS5 reads required by these checks.
+   [Windows alpha.3 passed](tests/WINDOWS-ACCEPTANCE.md#050-alpha3-fts5-search)
+   both connection routes, read-only restrictions and 162 bound queries.
+4. The [index maintenance and portability suite](ODBC_API.md#fts5-index-maintenance-and-portability)
+   passed on Debian with 18 rollbacks and 18 commits, peer visibility,
+   CLI reopen and integrity checks. The native CLI built with the alpha.1
+   flags read ordinary rows on a copy and rejected both FTS5 lookups.
+   Run this probe with the installed Windows alpha.3 and the pinned alpha.1
+   CLI, then run the original 29-stage combined suite on the same package.
+   Subsequent combined runs include index maintenance as stage 30.
 
 **Done when** the fixture returns the expected hits and ranking, the
 catalog tests pass and real library pickers show the intended objects.

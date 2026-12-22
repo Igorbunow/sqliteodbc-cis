@@ -69,8 +69,9 @@ def installed(args):
     return dll, cli, installers[0]
 
 
-def shell(cli, db, sql, error=None):
-    proc = subprocess.run([str(cli), '-batch', '-bail', '-init', 'empty.rc',
+def shell(cli, db, sql, error=None, *, readonly=False):
+    mode = ['-readonly'] if readonly else []
+    proc = subprocess.run([str(cli), *mode, '-batch', '-bail', '-init', 'empty.rc',
                            '-noheader', '-list', db.name], cwd=db.parent,
                           input=(sql+';\n').encode('ascii'), capture_output=True, timeout=30)
     message = proc.stderr.decode('utf-8', errors='replace')

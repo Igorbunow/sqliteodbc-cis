@@ -4,6 +4,37 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## FTS5 index maintenance and portability
+
+The [lifecycle test](tests/test_fts5_lifecycle.py) uses the eight-part
+search fixture. It writes the ordinary table and the two independent
+FTS5 tables in one ODBC transaction. Applications must maintain their
+own search indexes. Installing the driver does not index a library.
+
+For each of insert, update and delete, the writer sees the pending
+change and a second connection sees the last commit. The test rolls
+back with SQLEndTran, repeats the change and commits. After each
+boundary the CLI reopens the file and checks the ordinary row and
+both MATCH results. It runs the FTS5 integrity command for each index
+and checks the database and foreign keys after each pair of transactions.
+Direct W and manager W/A with StepAPI off and on cover 18 rollbacks
+and 18 commits. The focused Windows suite is `--fts5-lifecycle`.
+
+**Opening a copy with an older client.** The optional comparison uses a
+pinned CLI without FTS5 in read-only mode. It must read the independent
+Parts table, report `no such module: fts5` for Words and Fragments and
+leave the copy unchanged. This does not establish general compatibility.
+A view or trigger referring to FTS5 may also require the module. Use
+an FTS5-enabled client to maintain these databases. For clients without
+the module, export the ordinary application data into a separate plain
+database and verify it independently. Never edit shadow tables directly.
+
+The suite creates its own `logs/lifecycle-<UTC>` directory. Retain it
+through review. After review and with all clients closed, the operator
+may remove the disposable databases from that run together with any
+journal, WAL and SHM files. Keep the log. No working DSNs, libraries or
+shared reference fixtures require cleanup.
+
 ## FTS5 search in 0.5.0-alpha.3
 
 The [search suite](tests/test_fts5_search.py) creates an eight-part

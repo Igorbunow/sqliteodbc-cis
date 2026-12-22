@@ -1,5 +1,37 @@
 # Windows x64 release acceptance
 
+## 0.5.0-alpha.3 FTS5 search
+
+Windows x64 build 22622 passed `--fts5` on local build
+`747c94efab12b95748a55b8962cb7b51ef3353dc` with bundled SQLite 3.55.0.
+All 36 transferred files matched. The package manifest SHA-256 was
+`dfa2929f9aefa1a4e5ee95f5f3f84efc73025c88239a9c5289dfeeeddcf7b6cc`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2259989 | `795c6944a6b7dab0f18ce91a31da73d62fbd753b85e807a63b9b41606aafec09` |
+| DLL | 1977856 | `c72dfb8bcb2564327191a0da6cc8d2952bf40e8ae649967901432bcbf43c4582` |
+| CLI | 1806336 | `cc83ecc2ac9828c314dee556b7f2cdbba193a4dbe07c1fade3f9ed4654b201f7` |
+
+- Upgrade `20261222T214127.899461Z` from alpha.2 passed. Both wizards
+  exited 0. UsageCount was 1 and the component mask was 7. All 16 DSN
+  settings survived. Read-only SQLConnectW and SQLDriverConnectA, DBC,
+  BIGINT, replay and temporary DSN cleanup passed.
+- Run `20261222T214143.251856Z` reproduced both alpha.2 inventories
+  exactly, including 42 options and 225 driver and 236 CLI function
+  registrations. Index integrity and CLI to ODBC to CLI reads passed.
+- Run `virtual-20261222T214143.667947Z` passed all 24 catalog cases,
+  ConfigDSN on and off, replay, explicit overrides and cleanup.
+- Run `fts5-20261222T214144.400297Z` passed 162 bound queries across
+  direct W and manager W/A with both StepAPI settings. The read-only
+  UnicodeSearch DSN passed SQLConnectW and SQLDriverConnectW, including
+  catalog discovery, MATCH, integrity and six denied operations per route.
+  The preview DSN was removed. The search file remained unchanged.
+- Independent Debian readback checked integrity and foreign keys on all
+  seven files, replay edits and indexed results. The eight-part search
+  database matched the native fixture byte for byte with SHA-256
+  `2f6a11da5c7d8aa57df2dd36842cbcf11aebc7fedc4cde2436b13f741cf957c6`.
+
 ## 0.5.0-alpha.2 virtual catalogs
 
 Windows x64 build 22622 passed `--virtual-catalog` on local build
