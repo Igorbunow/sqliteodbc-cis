@@ -1,5 +1,40 @@
 # Windows x64 release acceptance
 
+## 0.6.0-alpha.2 spatial queries
+
+Windows x64 build 22622 passed `--rtree` on local build
+`5b6e3f3203965eff3627813d200b25951d1e5a9c` with bundled SQLite 3.55.0.
+All 37 files matched. Package manifest SHA-256 was
+`62179a815d71945a040c30d347a0124c900fb1e1e598f41253c7d1ea8ea6d34c`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2310734 | `816080e283216160ace592050f1df56c59ea1a2ecf4f51449204224644b55313` |
+| DLL | 2025984 | `8fa3eb6d7b85b3dd8a79be3a35ae63da94d0e046d2d1951225ae59c205547bcf` |
+| CLI | 1853440 | `7a21e2e619fa2491668a02fba59a2de233eeb06439c8e917c2bdbd7ea633f555` |
+
+- Upgrade `20261222T234456.470025Z` from alpha.1 passed. Both wizards
+  exited 0, component selection was 7 and UsageCount was 1. All 16 DSN
+  settings survived. Both read-only routes, replay and cleanup passed.
+- Engine run `20261222T234517.656977Z` matched all 45 options. Relative
+  to alpha.1 both engines added only ENABLE_RTREE, the rtree and
+  rtree_i32 modules and three functions (rtreecheck, rtreedepth and
+  rtreenode). DBSTAT and percentiles passed all six ODBC configurations.
+- Virtual catalogs passed peer DDL on all three routes, both catalog
+  modes and the ExactShadowTables opt-in on a temporary user DSN.
+- Run `rtree-20261222T234519.403954Z` passed bound searches, boundary
+  rounding, signed coordinates, exact 64-bit IDs, peer reads, rollback,
+  commit and CLI reopen on all six configurations. The alpha.1 CLI read
+  ordinary data and rejected spatial queries on an unchanged copy.
+  UnicodeSearch blocked spatial access, full column discovery and
+  integrity_check as expected. Ordinary and FTS5 reads still worked.
+
+Independent Debian checks with the CIS CLI verified integrity and
+foreign keys in all 18 databases. System SQLite also verified 17 of
+them. The remaining engine.db needs the CIS_NOCASE_U16_0 collation.
+All eight spatial files, the engine and statistics fixtures and the
+three peer DDL files matched their Debian counterparts byte for byte.
+
 ## 0.6.0-alpha.1 statistics
 
 Windows x64 build 22622 passed `--statistics` on local build

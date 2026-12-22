@@ -203,8 +203,9 @@ passed on the current laptop with both engine inventories verified.
 ### 6. Spatial queries in alpha.2
 
 The [spatial suite](ODBC_API.md#spatial-indexes-in-060-alpha2) passed
-on Debian. Verify the installed alpha.2 on Windows x64 with `--rtree`
-before the combined regression.
+on Debian and on [Windows x64](tests/WINDOWS-ACCEPTANCE.md#060-alpha2-spatial-queries)
+after upgrading from alpha.1. Run `--combined` on the same installed
+alpha.2 before the RC decision.
 
 - Enable rtree and rtree_i32 in both engines. Check overlap, containment,
   boundary rounding, signed coordinates, auxiliary columns and 64-bit
