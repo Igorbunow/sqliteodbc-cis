@@ -288,6 +288,28 @@ representations of 9007199254740993. The provider DSN was removed.
 This matrix complements the earlier alpha.7 input, temporal and client
 binding runs on the same DLL. Live application checks are separate.
 
+### Live Capture CIS 25.1 on 0.3.0-alpha.7
+
+Both runs used scripts from `e83ad72` and the installed DLL from
+`58f05b1`. The DLL digest matched the alpha.7 package and the installed
+DBC converter passed its manifest check.
+
+- `20261222T075308.509314Z` switched the same DSN from A to B. A retained
+  its five original EdgeTypes rows. B retained its five rows and added
+  TMP-1 with integer 2147483648 and Ёж. All six read-only Contains
+  searches matched, including the distinct ёж and еж result sets.
+- `20261222T081413.864957Z` passed the ODBC UPDATE rollback and commit
+  controls. With BigIntAsText enabled and the converted DBC, the operator
+  reported exact list values 9007199254740993 and 9223372036854775807
+  and exact prefilled digits for the former. The derived TMP-1 stored
+  9007199254740993 as an SQLite integer. No screenshots were supplied.
+  Existing-row UPDATE through the Capture UI remains unverified.
+
+Both write traces show BEGIN, TMPPRTS and EdgeTypes inserts, then COMMIT.
+Independent read-only checks confirmed one matching TMPPRTS link per
+insert and integrity of all four databases. Both sessions reported
+unchanged source fixtures and removal of all three temporary User DSNs.
+
 ## GitHub release v0.2.0
 
 On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)
