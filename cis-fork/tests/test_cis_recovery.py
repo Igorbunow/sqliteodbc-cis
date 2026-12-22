@@ -14,18 +14,20 @@ from test_windows_odbc import ODBC_INI, require, user_dsn
 ROOT = Path(__file__).resolve().parent
 STEPS = (
     ('Check', ''),
-    ('RemoveRC', 'Удалите RC1 через Uninstall и Close.'),
-    ('Cancel', 'На первой странице установки RC1 нажмите Cancel и подтвердите отмену.'),
-    ('Restore', 'Установите alpha.376 только с драйвером. Снимите три дополнительных флажка.'),
-    ('RemoveAlpha', 'Удалите alpha.376 через Uninstall и Close.'),
-    ('Reinstall', 'Установите RC1 со всеми тремя дополнительными компонентами.'),
+    ('RemoveRC', 'Удалите {target} через Uninstall и Close.'),
+    ('Cancel', 'На первой странице установки {target} нажмите Cancel и подтвердите отмену.'),
+    ('Restore', 'Установите {previous} только с драйвером. Снимите три дополнительных флажка.'),
+    ('RemoveAlpha', 'Удалите {previous} через Uninstall и Close.'),
+    ('Reinstall', 'Установите {target} со всеми тремя дополнительными компонентами.'),
 )
 
 
-def wizard(step, folder, note):
+def wizard(step, folder, note, alpha7):
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     cmd = [str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
            str(ROOT / 'Test-CisRecovery.ps1'), '-Step', step]
+    if alpha7:
+        cmd.append('-Alpha7')
     with (folder / (step + '.log')).open('xb') as output:
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             for line in child.stdout:
@@ -35,9 +37,11 @@ def wizard(step, folder, note):
     note('PASS', step)
 
 
-def run(reg, folder, note):
+def run(reg, folder, note, alpha7):
+    target, previous = ('alpha.7', 'alpha.6') if alpha7 else ('RC1', 'alpha.376')
+    note('Recovery', target, 'via', previous)
     dll = registration(reg)
-    require(dll and dll.is_file(), 'Expected installed RC1')
+    require(dll and dll.is_file(), f'Expected installed {target}')
     db = folder / 'Control.db'
     fixture(db, 'UPGRADE')
     original = sha256(db.read_bytes()).digest()
@@ -47,10 +51,10 @@ def run(reg, folder, note):
             reg.SetValueEx(key, 'ReadOnly', 0, reg.REG_SZ, '1')
         before = snapshot(reg, name)
         for step, instruction in STEPS:
-            note('Stage', step, instruction)
+            note('Stage', step, instruction.format(target=target, previous=previous))
             if instruction:
                 require(input('Enter = открыть мастер, ! = остановиться: ') == '', 'Stopped by operator')
-            wizard(step, folder, note)
+            wizard(step, folder, note, alpha7)
             require(snapshot(reg, name) == before, 'Test DSN changed')
             if step in ('Check', 'Restore', 'Reinstall'):
                 # Do not hold a driver DLL across the next uninstall.
@@ -61,6 +65,7 @@ def run(reg, folder, note):
             require(sha256(db.read_bytes()).digest() == original, 'Control database changed')
             note('PASS DSN and database unchanged', step)
     note('PASS temporary DSN cleanup')
+    note(f'PASS CIS {target} recovery')
 
 
 if __name__ == '__main__':
@@ -79,9 +84,8 @@ if __name__ == '__main__':
                 verify_connection(sys.argv[2])
                 report('PASS connection', sys.argv[2])
             else:
-                require(len(sys.argv) == 1, 'Unexpected arguments')
-                run(winreg, folder, report)
-                report('PASS CIS RC1 recovery')
+                require(sys.argv[1:] in ([], ['--alpha7']), 'Unexpected arguments')
+                run(winreg, folder, report, alpha7=sys.argv[1:] == ['--alpha7'])
         except (Exception, KeyboardInterrupt):
             traceback.print_exc(file=log)
             report('FAIL recovery. See', folder / 'session.log')

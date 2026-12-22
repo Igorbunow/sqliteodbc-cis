@@ -310,6 +310,30 @@ Independent read-only checks confirmed one matching TMPPRTS link per
 insert and integrity of all four databases. Both sessions reported
 unchanged source fixtures and removal of all three temporary User DSNs.
 
+### Altium Designer 22.9.1 on 0.3.0-alpha.7
+
+Run `20261222T083403.079030Z` with scripts from `4e8c061` verified the
+installed DLL from `58f05b1`. Altium opened the synthetic database four
+times and MSDASQL once, all read-only. Both read both tables. The saved
+Demo.DbLib retained the temporary DSN and both PartNumber mappings.
+Three screenshots show the connection, field mappings and Cyrillic
+resistor description. After reopening, the operator reported exact
+9007199254740993 in both capacitor fields. No capacitor row screenshot
+was available. ADO reported type 20 for Integer64. Independent SQLite
+readback confirmed integer and text storage, two NULLs on the reference
+row and two rows per table. Integrity, file identity and DSN cleanup passed.
+
+### Installer recovery procedure for alpha.7
+
+Use the [RC1 recovery file set](#capture-and-recovery-on-rc1) with the
+alpha.7 and alpha.6 packages from `58f05b1` and `5834242`. On an approved
+isolated Windows x64 station with full alpha.7 installed, close all
+clients and run `py -3-64 -X utf8 .\test_cis_recovery.py --alpha7`.
+Each prompt starts one wizard. Remove alpha.7, cancel alpha.7 on Welcome,
+install only the alpha.6 driver, remove it and restore full alpha.7.
+The driver is unavailable machine-wide between installations. Expect
+`PASS CIS alpha.7 recovery` after cleanup.
+
 ## GitHub release v0.2.0
 
 On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)

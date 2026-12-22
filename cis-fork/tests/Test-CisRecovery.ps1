@@ -1,5 +1,8 @@
 # One interactive transition at a time. Never elevate the test runner itself.
-param([Parameter(Mandatory=$true)][ValidateSet('Check','RemoveRC','Cancel','Restore','RemoveAlpha','Reinstall')][string]$Step)
+param(
+    [Parameter(Mandatory=$true)][ValidateSet('Check','RemoveRC','Cancel','Restore','RemoveAlpha','Reinstall')][string]$Step,
+    [switch]$Alpha7
+)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Logs = Join-Path $PSScriptRoot 'logs'
@@ -10,8 +13,13 @@ try {
     if (![Environment]::Is64BitProcess) { throw 'Use Windows x64 PowerShell.' }
     Import-Module (Join-Path $PSScriptRoot 'CisPackage.psm1') -Force
     $Dir = Join-Path $env:ProgramFiles 'SQLiteODBC-CIS'
-    $RC = Read-CisPackage (Join-Path $Root 'packs\cis-81abfa4') 'b1e305e7c23eec05562a242633838295ad390b550823ee11d7ca26a2b2579948'
-    $Old = Read-CisPackage (Join-Path $Root 'packs\cis-5a2dca9') '0c89f9e18d59089520645be27f294cb0787e1dcb2184325d8fdee6babd9cde94'
+    if ($Alpha7) {
+        $RC = Read-CisPackage (Join-Path $Root 'packs\cis-58f05b1') '16942acab8b802530e922678482655fdc346f9ba22c5a1b6fb7d8cc7d79d6e04'
+        $Old = Read-CisPackage (Join-Path $Root 'packs\cis-5834242') '5031af0d29015754af7d68d162c8cde20ae6c1a2a6cf5794ba8df1270654681b'
+    } else {
+        $RC = Read-CisPackage (Join-Path $Root 'packs\cis-81abfa4') 'b1e305e7c23eec05562a242633838295ad390b550823ee11d7ca26a2b2579948'
+        $Old = Read-CisPackage (Join-Path $Root 'packs\cis-5a2dca9') '0c89f9e18d59089520645be27f294cb0787e1dcb2184325d8fdee6babd9cde94'
+    }
 
     function Confirm-Installed($Package, $Mask) {
         $State = Install-CisPackage -Package $Package -VerifyOnly
