@@ -346,6 +346,38 @@ install only the alpha.6 driver, remove it and restore full alpha.7.
 The driver is unavailable machine-wide between installations. Expect
 `PASS CIS alpha.7 recovery` after cleanup.
 
+## GitHub release v0.3.0
+
+The [Windows x64 release](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.3.0)
+from signed tag `v0.3.0` (commit `2346503`, Actions run `51019481668`)
+passed acceptance on 2026-12-22. All 11 public assets matched the tested
+draft byte for byte. The installer SHA-256 was
+`ac21b30941f732a520af83396be7824726fa6cc025e43a47190ff0fc4a9914cb`.
+The installed DLL SHA-256 in all runs was
+`43e196fffe3420c0c92c43bc98d1f60a3ef5ea704da2dc7c251e26c2143b4337`.
+
+- Upgrade `20261222T092010.460416Z` from local RC1 passed both wizards
+  (exit 0), full component selection 7, 16 temporary DSN settings,
+  read-only access checks and cleanup. All 25 combined stages passed,
+  including 504 client groups in 13 suites, 42 process recovery cases,
+  nine client binding configurations and ODBC/MSDASQL rollback checks.
+  The six known ANSI length exceptions were a subset of the expanded nine.
+- Capture CIS 25.1 derivation `20261222T092714.004320Z` preserved
+  9007199254740993 as an integer with BigIntAsText and the converted DBC.
+  Run `20261222T112241.922798Z` preserved A, inserted 2147483648 into B
+  and passed all six Unicode searches. Both insert transactions committed
+  the matching TMPPRTS link. Existing-row UI edits remain unverified.
+- Altium Designer `20261222T113259.330063Z` and MSDASQL read both tables
+  read-only. The saved library retained both PartNumber mappings.
+  Three screenshots showed the connection, mappings and Cyrillic text.
+  Operator input and ADO confirmed 9007199254740993 in both capacitor
+  fields. No screenshot of the capacitor row was supplied.
+
+Independent integrity checks passed on copies of all 376 database files
+with available WALs. SQLite confirmed the committed rows, NULL controls
+and exact integer and text storage. The supplemental portable x86 DBC
+tools came from local RC1. The installed x64 tools came from the draft.
+
 ## 0.3.0 RC1 Windows x64
 
 Run `20261222T090417.325497Z` upgraded alpha.7 to local RC1 from
