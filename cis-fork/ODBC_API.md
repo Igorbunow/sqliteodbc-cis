@@ -1509,9 +1509,10 @@ detachment through the Windows manager remains necessary on this host.
 
 1. [Alpha.6 temporal text](tests/WINDOWS-ACCEPTANCE.md#030-alpha6-time-and-timestamp-text)
    passed on Windows, including persisted policy and overrides.
-2. Run [alpha.7 client bindings](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings)
-   on Windows. Compare provider requests, transaction results and
-   stored values. Investigate any differences before the next step.
+2. [Alpha.7 client bindings](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-client-bindings)
+   passed on Windows after correcting the trace setup. All three
+   clients preserved the supplied precision with explicit bindings.
+   The default .NET DateTime probe reproduced 22008 at scale zero.
 3. Run the combined regression, Capture 25.1 derivation and database
    switching, Altium browsing, installer upgrade and recovery before
    selecting a release candidate.

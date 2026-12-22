@@ -208,11 +208,34 @@ py -3-64 -X utf8 .\test_temporal_text.py --gui
 
 ## 0.3.0-alpha.7 client bindings
 
-The upgrade to `58f05b1` and existing provider checks passed on Windows.
-The initial binding probe stopped before the client cases because it
-requested a trace through the connection string. Windows deliberately
-ignores this override. From the corrected test directory repeat only
-the last step on the installed DLL.
+Windows x64 passed in two stages on the same installed alpha.7 DLL.
+
+- Upgrade `20261221T234904.997495Z` from alpha.6 to `58f05b1` passed
+  simulation, both wizards (exit 0), selection 7, preservation of 16
+  temporary DSN settings, read-only checks, cleanup and CIS replay.
+  The alpha.6 suites and both existing provider checks passed. Ordered
+  query results from 55 databases matched Linux. The launcher then
+  reported FAIL because the first direct probe requested a trace via
+  the connection string. Windows deliberately ignores this override.
+- Retry `20261222T064446.698801Z` used scripts from `a1a630c` and
+  registered temporary User DSNs. The installed DLL retained SHA-256
+  `7d222f922e5bcc7680c1a16d7bff7cfb4d2c5356c8730654b05e3cf3b044cd54`.
+  The direct probe and all nine client cases passed. Separate read-only
+  SQLite checks confirmed integrity and the exact committed row in
+  all six write cases. No rolled-back row persisted. All three NoTXN
+  databases were empty. pyodbc and .NET reported HYC00. ADO refused
+  BeginTrans at the provider level. All three could still read.
+
+| Windows client | Timestamp size / scale at bind | Stored fractional seconds |
+| --- | --- | --- |
+| pyodbc 5.5.0 | 29 / 9 | .123000000 |
+| System.Data 4.0.0.0 | 23 / 3 | .123 |
+| ADO 10.0 via MSDASQL.1 | 19 / 0 | Whole seconds supplied |
+
+The separate default .NET DateTime probe requested 23 / 0 and returned
+22008 with .123 in both StepAPI modes. Explicit scale 3 preserved the value.
+To reproduce the retry only, use the corrected test directory with the
+alpha.7 manifest still present.
 
 ```powershell
 py -3-64 -X utf8 .\test_client_bindings.py --package cis-58f05b1
