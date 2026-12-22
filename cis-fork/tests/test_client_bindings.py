@@ -138,6 +138,7 @@ def observe(path, provider, no_txn, note):
 
 def run_client(provider, step, no_txn, folder, args, dll, modules, note):
     stem = f'{provider}-{step}-{no_txn}'
+    recovery = provider in ('retry', 'fresh')
     note('Start', stem)
     path = folder / (stem + '.db')
     trace = folder / (stem + '.trace')
@@ -175,18 +176,33 @@ def run_client(provider, step, no_txn, folder, args, dll, modules, note):
         finally:
             if trace.exists() and not no_txn:
                 records = bindings(trace, note)
-                require({r[1] for r in records if r[-1] == 0} >= set(range(1, 7)), 'Missing parameters')
+                if recovery:
+                    scales = [r[6] for r in records if r[1] == 1 and r[3:5] == (93, 93) and r[-1] == 0]
+                    note(stem, 'timestamp bind scales', scales)
+                    require(scales and scales[0] == 0 and 3 in scales and scales[-1] == 3,
+                            f'Expected timestamp rebind from 0 to 3, got {scales}')
+                else:
+                    require({r[1] for r in records if r[-1] == 0} >= set(range(1, 7)), 'Missing parameters')
                 if provider == 'dotnet':
                     require(any(r[1] == 6 and r[6] == 3 and r[-1] == 0 for r in records),
                             'Missing explicit DateTime scale 3')
     require(no_txn or trace.is_file(), 'No driver trace')
     require(f'PASS {provider} bindings'.encode() in output.read_bytes(), 'Missing client completion')
-    observe(path, provider, no_txn, note)
+    if recovery:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+            require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'SQLite integrity')
+            rows = db.execute('SELECT id, ts FROM records ORDER BY id').fetchall()
+        note(stem, 'SQLite', rows)
+        require(rows == [(1, '2024-02-29 12:34:56.123')], f'Unexpected committed data {rows}')
+    else:
+        observe(path, provider, no_txn, note)
     note('PASS', stem)
 
 
 def run(folder, note):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--scale-recovery', action='store_true',
+                        help='Only compare prepared .NET timestamp retry and fresh command')
     if WINDOWS:
         from test_windows_trace import verified_driver
         parser.set_defaults(pwsh=str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'))
@@ -200,8 +216,19 @@ def run(folder, note):
         dll = args.library.resolve(strict=True)
     require(str(folder).isascii() and not set(';{}').intersection(str(folder)), 'Use an ASCII path')
     note('Driver SHA256', sha256(dll.read_bytes()).hexdigest())
-    direct(dll, folder, note)
     failed = []
+    if args.scale_recovery:
+        for step in (0, 1):
+            for provider in ('retry', 'fresh'):
+                try:
+                    run_client(provider, step, 0, folder, args, dll, None, note)
+                except Exception:
+                    failed.append((provider, step))
+                    note(traceback.format_exc())
+        require(not failed, f'Failed scale recovery cases {failed}')
+        note('PASS DOTNET SCALE RECOVERY 4 configurations')
+        return
+    direct(dll, folder, note)
     providers = ('pyodbc', 'dotnet', 'ado') if WINDOWS else ('pyodbc', 'dotnet')
     with tempfile.TemporaryDirectory() as tmp:
         modules = Path(tmp).resolve()
