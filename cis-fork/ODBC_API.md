@@ -1516,8 +1516,9 @@ detachment through the Windows manager remains necessary on this host.
 3. The [alpha.7 runtime matrix](tests/WINDOWS-ACCEPTANCE.md#030-alpha7-installed-runtime-regression),
    Capture 25.1 switching and derivation, Altium 22.9.1 browsing, upgrade
    and [installer recovery](tests/WINDOWS-ACCEPTANCE.md#installer-recovery-on-alpha7)
-   passed. Repeat acceptance on the actual 0.3.0-rc.1 package before
-   promotion. Keep the documented manager exceptions in scope.
+   passed. [RC1 automation](tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
+   passed. Verify the exact 0.3.0 draft assets with automated and live
+   application checks before publication. Keep the documented manager exceptions in scope.
 
 The [Capture CIS replay](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-connection-replay-on-alpha353)
 passed with a disposable DSN on alpha.353. Keep it in the

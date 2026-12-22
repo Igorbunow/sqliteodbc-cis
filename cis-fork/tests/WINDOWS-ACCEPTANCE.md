@@ -346,6 +346,20 @@ install only the alpha.6 driver, remove it and restore full alpha.7.
 The driver is unavailable machine-wide between installations. Expect
 `PASS CIS alpha.7 recovery` after cleanup.
 
+## 0.3.0 RC1 Windows x64
+
+Run `20261222T090417.325497Z` upgraded alpha.7 to local RC1 from
+`53c0856`. The registered DLL matched SHA-256
+`6a5764939502fcce725b9bd19bdceb67a66ae9bb3649109877d3c23442219339`.
+All 16 temporary DSN settings survived. Both read-only connection paths,
+cleanup and independent SQLite readback of UPGRADE / 10k passed.
+
+All 25 stages of `--combined` passed, including 504 groups in 13 suites,
+42 recovery scenarios, 16,992 temporal text checks, nine client binding
+configurations and ODBC/MSDASQL readback. The expanded manager diagnostic
+suite recorded the nine known ANSI field-length exceptions. Live Capture
+and Altium checks on 0.3.0 are scheduled for the GitHub draft binaries.
+
 ## GitHub release v0.2.0
 
 On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)

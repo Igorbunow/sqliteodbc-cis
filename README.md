@@ -4,8 +4,14 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
+**0.3.0 for Windows x64** adds transaction safeguards, parameter and
+timestamp validation, and support for long data of unknown length.
+Review [compatibility options](cis-fork/README.md#start-here) before
+upgrading. The [RC1 automation](cis-fork/tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
+covered the upgrade from alpha.7 and the combined regression suite.
+
 **[0.2.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0).** The [released package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v020) passed automated and live Capture checks.
-The [RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
+The [0.2.0 RC1 checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#windows-x64-candidate-checklist)
 passed on build 22622 with bundled SQLite 3.55.0. They covered the upgrade,
 runtime tests, Capture CIS, installer cancellation and recovery. Results
 apply to the recorded binaries. See the [driver guide](cis-fork/README.md)
