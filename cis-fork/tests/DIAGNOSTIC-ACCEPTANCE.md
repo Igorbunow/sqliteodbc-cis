@@ -367,3 +367,12 @@ The two statement messages were not reached through the manager.
 Use `--manager-boundaries-only` to collect subsequent capacities and
 messages. False success on truncation still fails the group, independently
 of the known ANSI length exception. Check the full retries separately.
+
+Run `20261222T122639.745293Z` with `d282936` on the same build and DLL
+completed 18 manager sweeps (630 capacities). The only six false successes
+were the same CatalogMode cases at 47 characters including the terminator.
+Both statement messages (32 and 20 characters) reported truncation correctly.
+All 18 full retries passed. The nine ANSI length deviations were separate.
+This run cannot distinguish message length from handle type. Use
+`--matched-errors` to compare CatalogMode and QueryTimeout with missing-table
+messages of 47 and 30 characters respectively on the same manager.

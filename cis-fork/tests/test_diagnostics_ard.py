@@ -8,7 +8,7 @@ import sys
 import traceback
 
 import test_windows_arrays as arrays
-from test_windows_diagnostics import API, SQL_DIAG_MESSAGE_TEXT, SQL_INFO, SQL_SUCCESS, run_group
+from test_windows_diagnostics import API, SQL_DIAG_MESSAGE_TEXT, SQL_ERROR, SQL_INFO, SQL_SUCCESS, run_group
 from test_windows_odbc import DRIVER, I, L, ODBC, P, S, U, require, textbuf
 from test_windows_trace import ROOT, verified_driver
 
@@ -19,6 +19,17 @@ MESSAGES = {
     'missing_ascii': (3, 'no such table: missing_ascii (1)'),
     'truncat': (3, 'data right truncated'),
 }
+
+
+def matched_table(option):
+    """Match the ASCII length of the connection error with a statement error."""
+    width = len(MESSAGES[option][1]) - len('no such table:  (1)')
+    return 'missing'.ljust(width, '_')
+
+
+for option in ('CatalogMode', 'QueryTimeout'):
+    name = matched_table(option)
+    MESSAGES[name] = (3, f'no such table: {name} (1)')
 
 
 class LengthAudit(API):
@@ -94,7 +105,30 @@ class LengthAudit(API):
         return full
 
 
-def diagnostics(lib, route, version, reports, sweep=False):
+def matched_errors(api, version):
+    api.label = f'Driver Manager ODBC{version} {api.mode}'
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(version), 0), 'set ODBC version')
+        for option in ('QueryTimeout', 'CatalogMode'):
+            api.invalid_option = option
+            with api.handle(2, env) as dbc:
+                require(api.connection(dbc, ':memory:', 'Invalid') == SQL_ERROR,
+                        f'{option} accepted invalid value')
+                api.check_record(2, dbc, option)
+                api.ok(api.connection(dbc, ':memory:'), 'connect')
+                try:
+                    with api.handle(3, dbc) as st:
+                        name = matched_table(option)
+                        api.fail_sql(st, name)
+                        api.check_record(3, st, name)
+                finally:
+                    api.ok(api.disconnect(dbc), 'disconnect')
+    require(len(api.checked) == 4, 'Incomplete matched comparisons')
+    print('PASS matched retries', api.label, len(api.checked))
+    require(not api.status_errors, f'Truncation status errors: {api.status_errors}')
+
+
+def diagnostics(lib, route, version, reports, sweep=False, matched=False):
     direct, mode = route.startswith('direct'), route[-1]
     peer = API(lib, 'W', False) if route == 'manager-A' else None
     api = LengthAudit(lib, mode, direct, wide_peer=peer, ansi_field_reports=reports)
@@ -104,6 +138,8 @@ def diagnostics(lib, route, version, reports, sweep=False):
     api.sweep = sweep
     api.status_errors = []
     api.checked = []
+    if matched:
+        return matched_errors(api, version)
     completed = []
 
     def run(label, check):
@@ -196,7 +232,11 @@ def parse_args():
                         help='Compare diagnostic fields and records at every whole-character capacity')
     parser.add_argument('--manager-boundaries-only', action='store_true',
                         help='Sweep Windows manager A/W diagnostics only, skipping DLL and ARD tests')
+    parser.add_argument('--matched-errors', action='store_true',
+                        help='Compare manager connection and statement errors of equal length')
     args = parser.parse_args()
+    if args.matched_errors:
+        args.manager_boundaries_only = True
     if args.manager_boundaries_only and sys.platform != 'win32':
         parser.error('--manager-boundaries-only requires Windows')
     return args
@@ -234,7 +274,7 @@ def audit(args):
     for version in VERSIONS:
         for route, lib in routes:
             check(f'diagnostics {route} {version}', diagnostics, lib, route, version, reports,
-                  args.field_boundaries or args.manager_boundaries_only)
+                  args.field_boundaries or args.manager_boundaries_only, args.matched_errors)
         if version != 2 and not args.manager_boundaries_only:
             check(f'ARD direct {version}', descriptors, dll, False, version)
             if windows:
