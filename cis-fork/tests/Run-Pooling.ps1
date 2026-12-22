@@ -1,7 +1,8 @@
 # Run from a normal x64 Windows PowerShell. Only the temporary alias needs UAC.
 param(
     [switch]$Refusals,
-    [ValidatePattern('^attr-[a-f0-9]{7,40}$')][string]$Package
+    [ValidatePattern('^(?:attr|cis)-[a-f0-9]{7,40}$')][string]$Package,
+    [switch]$Attributes
 )
 $ErrorActionPreference = 'Stop'
 $Logs = Join-Path $PSScriptRoot 'logs'
@@ -60,7 +61,7 @@ try {
     $Pin = Join-Path $PSScriptRoot 'pool-package.txt'
     if (Test-Path -LiteralPath $Pin -PathType Leaf) {
         $Target = ([IO.File]::ReadAllText($Pin)).Trim()
-        if ($Target -cnotmatch '\Aattr-[a-f0-9]{7,40}\z') { throw 'Invalid pool-package.txt.' }
+        if ($Target -cnotmatch '\A(?:attr|cis)-[a-f0-9]{7,40}\z') { throw 'Invalid pool-package.txt.' }
         if ($Package -and $Package -cne $Target) { throw 'Package differs from pool-package.txt.' }
         $Package = $Target
     }
@@ -74,6 +75,7 @@ try {
         throw 'Missing pool-package.txt. Restore the test package or specify -Package.'
     }
     $ProbeArgs = @('--refusals')
+    if ($Attributes) { $ProbeArgs += '--attributes' }
     if ($Package) { $ProbeArgs += @('--package', $Package) }
     if (!$Refusals) {
         Write-Host 'Running ATTRIBUTES. Wait for completion.'

@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory=$true,ParameterSetName='Register')]
     [ValidateRange(1,2147483647)][int]$WatchPid,
     [Parameter(ParameterSetName='Register')]
-    [ValidatePattern('^attr-[a-f0-9]{7,40}$')][string]$Package,
+    [ValidatePattern('^(?:attr|cis)-[a-f0-9]{7,40}$')][string]$Package,
     [Parameter(Mandatory=$true,ParameterSetName='Cleanup')][switch]$Cleanup
 )
 $ErrorActionPreference = 'Stop'

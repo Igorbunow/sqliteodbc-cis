@@ -19,22 +19,29 @@ import tempfile
 import traceback
 
 from test_windows_odbc import DRIVER, ODBC_INI, ODBC_INST, require, user_dsn
-from test_odbc38_compat import P, S, U, I, L, ENV, DBC, STMT, DRIVER_VERSION, wide
+from test_odbc38_compat import (P, S, U, I, L, ENV, DBC, STMT, CONNECTION_TIMEOUT,
+                                 DRIVER_VERSION, wide)
 
 ROOT = Path(__file__).resolve().parent
 ALIAS = 'CIS_Pool_'
 WIN = sys.platform == 'win32'
 TRACE = 'pool.trace'
+QUERY_TIMEOUT = 0
+METADATA_ID = 10014
 CLEAN = (0, 0, 0, 1, 0, 23)
 DIRTY = (1, 1, 1, 0, 7, 23)
 FIRST_END = 'SELECT 42 AS pool_first_end'
 SECOND_START = 'SELECT 42 AS pool_second_start'
 
 
-def worker(dsn, version, mode, route, source):
+def worker(dsn, version, mode, route, source, attributes=False):
     dm = C.WinDLL('odbc32.dll') if WIN else C.CDLL('libodbc.so.2')
     clean = CLEAN + ((0,) if source == 'memory' else ())
     dirty = DIRTY + ((1,) if source == 'memory' else ())
+
+    if attributes:
+        clean += (0, 0)
+        dirty += (11, 1)
 
     def fn(name, *args):
         f = getattr(dm, name)
@@ -82,10 +89,24 @@ def worker(dsn, version, mode, route, source):
                 require(length.value == 4, 'Invalid integer length')
                 return out.value
 
+    def change_attributes(db):
+        set_connect = fn('SQLSetConnectAttrW', P, I, P, I)
+        for code, value in ((CONNECTION_TIMEOUT, 11), (METADATA_ID, 1)):
+            check(set_connect(db, code, P(value), 0), DBC, db, f'set connection attribute {code}')
+        # A statement override must leave the DSN default intact for the next statement.
+        set_stmt = fn('SQLSetStmtAttrW', P, I, P, I)
+        with handle(STMT, db) as st:
+            check(set_stmt(st, QUERY_TIMEOUT, P(17), 0), STMT, st, 'set statement timeout')
+            seconds = C.c_size_t()
+            check(stmt_attr(st, QUERY_TIMEOUT, C.byref(seconds), C.sizeof(seconds), None),
+                  STMT, st, 'read statement override')
+            print('statement timeout override', seconds.value)
+            require(seconds.value == 17, 'Statement timeout override failed')
+
     def snapshot(db):
         with handle(STMT, db) as st:
             seconds = C.c_size_t()
-            check(stmt_attr(st, 0, C.byref(seconds), C.sizeof(seconds), None), STMT, st, 'timeout')
+            check(stmt_attr(st, QUERY_TIMEOUT, C.byref(seconds), C.sizeof(seconds), None), STMT, st, 'timeout')
         if source == 'memory':
             require(sql(db, "SELECT count(*) FROM pragma_database_list WHERE name='main' AND file=''",
                         True) == 1, 'Expected an in-memory main database')
@@ -98,7 +119,16 @@ def worker(dsn, version, mode, route, source):
                   sql(db, "SELECT count(*) FROM pragma_database_list WHERE name='aux'", True),
                   sql(db, 'PRAGMA query_only', True), sql(db, 'PRAGMA foreign_keys', True),
                   sql(db, 'SELECT last_insert_rowid()', True), seconds.value)
-        return values + (marker,) if source == 'memory' else values
+        if source == 'memory':
+            values += (marker,)
+        if attributes:
+            get_connect = fn('SQLGetConnectAttrW', P, I, P, I, P)
+            for code in (CONNECTION_TIMEOUT, METADATA_ID):
+                value = C.c_size_t()
+                check(get_connect(db, code, C.byref(value), C.sizeof(value), None),
+                      DBC, db, f'read connection attribute {code}')
+                values += (value.value,)
+        return values
 
     # The DM stores this at process scope. Never set the driver's reset
     # attribute here. We need to see what the manager actually requests.
@@ -133,8 +163,11 @@ def worker(dsn, version, mode, route, source):
                                         'INSERT INTO scratch VALUES(7)', "ATTACH ':memory:' AS aux",
                                         'PRAGMA foreign_keys=OFF', 'PRAGMA query_only=ON'):
                             sql(db, command)
-                        require(snapshot(db) == dirty, 'Could not establish first session state')
-                        print('before return', dirty)
+                        if attributes:
+                            change_attributes(db)
+                        observed = snapshot(db)
+                        print('before return', observed)
+                        require(observed == dirty, 'Could not establish first session state')
                         require(sql(db, FIRST_END, True) == 42, 'First checkout marker')
                     else:
                         print('same native handle', native[0] == native[1] if len(native) == 2 else 'unknown')
@@ -224,13 +257,15 @@ def classify(lines, clean, mode, source):
     return 'REUSED CLEAN'
 
 
-def measure(dll, driver, version, mode, route, source):
+def measure(dll, driver, version, mode, route, source, attributes=False):
     print('Probe', version, 'pool', mode, route, source)
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         with fixture(folder, dll, driver, mode, source) as (dsn, env):
             cmd = [sys.executable, '-X', 'utf8', '-u', str(ROOT / 'test_manager_pool.py'),
                    '--worker', dsn, str(version), str(mode), route, source]
+            if attributes:
+                cmd.append('--attributes')
             proc = subprocess.run(cmd, env=env, cwd=folder, timeout=30, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, encoding='utf-8', errors='replace')
             print(proc.stdout, end='')
@@ -265,17 +300,19 @@ def run(args):
         digest = sha256(dll.read_bytes()).hexdigest()
         print('DLL SHA256', digest)
         if args.package:
-            require(re.fullmatch('attr-[a-f0-9]{7,40}', args.package), 'Invalid package directory')
+            require(re.fullmatch('(?:attr|cis)-[a-f0-9]{7,40}', args.package), 'Invalid package directory')
         manifest = ROOT.parents[1] / 'packs' / (args.package or ROOT.name) / 'SHA256SUMS'
         require(digest + '  sqlite3odbc-cis.dll' in manifest.read_text().splitlines(), 'Wrong DLL')
     else:
         dll = Path(args.library).resolve(strict=True)
     print('State order: TEMP ATTACH query_only foreign_keys last_insert_rowid QueryTimeout [memory table]')
+    if args.attributes:
+        print('Additional fields: ConnectionTimeout MetadataID')
     results = []
     sources = ('file', 'memory', 'attach') if args.refusals else ('file',)
     for source, version, mode, route in product(sources, (3, 380), (0, 1, 2), ('driver', 'connect')):
         try:
-            result = measure(dll, driver, version, mode, route, source)
+            result = measure(dll, driver, version, mode, route, source, args.attributes)
         except Exception:
             traceback.print_exc(file=sys.stdout)
             result = 'ERROR'
@@ -297,7 +334,9 @@ def run(args):
 
 def main():
     if sys.argv[1:2] == ['--worker']:
-        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6])
+        require(len(sys.argv) >= 7 and sys.argv[7:] in ([], ['--attributes']), 'Unexpected worker arguments')
+        worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6],
+               attributes=sys.argv[7:] == ['--attributes'])
         return 0
     folder = ROOT / 'logs'
     folder.mkdir(exist_ok=True)
@@ -309,6 +348,8 @@ def main():
             parser.add_argument('--alias')
             parser.add_argument('--library')
             parser.add_argument('--package', help='Installed package directory under packs')
+            parser.add_argument('--attributes', action='store_true',
+                                help='Change connection attributes and override one statement timeout')
             parser.add_argument('--refusals', action='store_true', help='Include memory and AttachAs')
             try:
                 code = run(parser.parse_args())
