@@ -1,9 +1,9 @@
 # SQLite ODBC CIS roadmap
 
-**Proposal based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
+**Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
 The supported release target is Windows x64 with bundled SQLite. The
-development branch is `development/0.4.0`. The milestones below describe
-a proposed scope. They do not change the shipped version or set dates.
+development branch is `development/0.4.0`. The milestones below do not
+change the shipped version or set release dates.
 
 | Order | Deliverable | Why now |
 | --- | --- | --- |
@@ -23,11 +23,11 @@ that can introduce persistent database objects.
 
 ### 1. Preserve the SQLite failure
 
-**First action.** Turn the [seven local cases](AUDIT-0.3.0.md#direct-error-comparison)
-into a repeatable regression. Record the baseline on the installed 0.3.0
-DLL on the current laptop. Use the existing direct W and manager A/W
-test infrastructure, ODBC 2, 3 and 3.8 and both StepAPI settings.
-No installer change is needed for this baseline.
+**Next check.** Record the [seven error cases](tests/DIAGNOSTIC-ACCEPTANCE.md#sqlite-error-baseline-for-040)
+on the installed 0.3.0 DLL on the current laptop. The direct Linux
+baseline passed. The new message checks exposed all 42 missing details.
+The separate unixODBC ANSI truncation failure remains open. No installer
+change is needed for the Windows baseline.
 
 1. Capture the extended code, message and available offset immediately
    on the failing connection, before cleanup or another SQLite call can

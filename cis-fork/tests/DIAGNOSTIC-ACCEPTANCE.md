@@ -416,3 +416,42 @@ recovered their original descriptor identities and returned distinct integers
 This covers cancellation before SQLPutData and reuse after rebinding.
 [Implicit shared release](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
 remains outside this test.
+
+## SQLite error baseline for 0.4.0
+
+[test_sqlite_errors.py](test_sqlite_errors.py) reproduces the
+[seven 0.3.0 observations](../AUDIT-0.3.0.md#direct-error-comparison).
+Use `--baseline` with the unchanged 0.3.0 driver. Without that flag the
+test requires a new message suffix. The six constraint cases expect
+` [SQLite extended code N]` with N equal to 1555, 2067, 1299, 275, 787
+and 3091 respectively. The syntax case expects ` [SQL byte offset 13]`
+for the FROM token in `SELECT 'Ё', FROM t`. Both modes check the original
+message, SQLSTATE, native code and record count. The direct checks also
+require unassociated row and column numbers to remain -1.
+
+Each configuration uses a fresh file under `logs/<UTC>` with FKSupport
+enabled. The test checks the returned StepAPI setting and the UTF-8 bytes
+of Ё seen by SQLite. After each failure it checks record and field
+retrieval, retries a valid insert on the same statement, checks that
+the diagnostic is gone, reads the row and rolls back. An independent
+reader verifies both committed rows, foreign keys and integrity after
+disconnect. A buffer failure still fails the group after data checks.
+
+On Windows x64 use `--package` with the installed package directory name.
+Direct W and manager A/W each run 42 cases across application modes 2,
+3 and 380 with StepAPI off and on. The optional
+`--allow-dm-ansi-field-length` uses the existing same-handle W comparison
+for the known ANSI short and NULL field lengths. The count is reported
+separately. Missing terminators or incorrect truncation status still fail.
+
+On Debian amd64 use `--library` with the absolute path to a Unicode test
+library. Add `--unixodbc` to include the local manager. The 0.3.0 source
+baseline with bundled SQLite 3.55.0 passed 42 direct cases. All 42 failed
+the new message expectations as intended. The additional baseline run
+passed the 42 direct and 42 manager W cases. All 42 manager A checks
+failed on a missing terminator in a three-byte SQLGetDiagFieldA message
+buffer with unixODBC 03.52.0002.0003. For a duplicate key the short
+buffer held `UNI` and the corresponding W buffer held `UN` followed by
+a terminator. Both reported SQL_SUCCESS_WITH_INFO. Full retries and
+independent database checks passed in all 18 configurations. Keep this
+failure separate from the Windows ANSI length observations.
