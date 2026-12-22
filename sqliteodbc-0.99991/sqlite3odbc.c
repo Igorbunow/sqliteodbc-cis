@@ -10872,7 +10872,9 @@ shadow_table(DBC *d, const char *schema, const char *table)
     if (d->version < verinfo(3,37,0)) return 0;
     sql = shadow_query(schema, table);
     if (!sql) return -1;
-    rc = sqlite3_prepare(d->sqlite, sql, -1, &q, NULL);
+    /* A peer may have committed DDL since this connection last read
+     * the schema. Let sqlite3_step reprepare the classification query. */
+    rc = sqlite3_prepare_v2(d->sqlite, sql, -1, &q, NULL);
     sqlite3_free(sql);
     if (rc != SQLITE_OK || !q) return -1;
     while ((rc = sqlite3_step(q)) == SQLITE_ROW) {

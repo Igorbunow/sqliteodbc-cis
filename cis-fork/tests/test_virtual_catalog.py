@@ -106,6 +106,19 @@ def exercise(api, lib, db, enabled, qualified):
         check_schema(api, lib, db, 'temp', enabled)
 
 
+def peer_schema(api, lib, settings):
+    with api.opened(settings) as writer, api.opened(settings) as reader:
+        api.sql(reader, 'CREATE TABLE baseline(x)')
+        api.sql(writer, 'CREATE TABLE sample(id INTEGER PRIMARY KEY)')
+        api.sql(writer, 'BEGIN')
+        try:
+            api.sql(writer, 'ALTER TABLE sample RENAME TO changed')
+            keys = catalog(api, lib, reader, 'PrimaryKeys', 6, (None, None, 'sample'))
+            require([row[3] for row in keys] == ['id'], f'Committed key missing: {keys}')
+        finally:
+            api.sql(writer, 'ROLLBACK')
+
+
 def dsn_checks(dm, dll, folder, automatic, note):
     import winreg as reg
     from test_windows_odbc import ODBC_INI, user_dsn
@@ -165,6 +178,9 @@ def run(folder, note):
     note('Driver SHA256', sha256(dll.read_bytes()).hexdigest())
     for lib, mode, route in ((direct, 'W', 'directW'), (dm, 'W', 'managerW'), (dm, 'A', 'managerA')):
         api = CursorAPI(lib, mode, lib is direct)
+        path = folder / (route + '.db')
+        peer_schema(api, lib, f'Driver={{{DRIVER if WIN else dll}}};Database={path};')
+        note('PASS primary key after peer DDL', route)
         for catalog_mode in ('Standard', 'Main'):
             for setting in (None, '1', '0', 'invalid'):
                 note('Testing', route, catalog_mode, setting)

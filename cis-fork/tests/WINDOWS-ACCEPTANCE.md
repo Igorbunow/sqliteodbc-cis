@@ -1,5 +1,21 @@
 # Windows x64 release acceptance
 
+## 0.5.0-alpha.3 combined regression
+
+The separate lifecycle probe at `e527a09` passed all 18 rollbacks and
+18 commits on the installed alpha.3. The pinned alpha.1 CLI read the
+ordinary rows and reported the missing module for both FTS5 tables.
+The copy remained unchanged.
+
+Combined run `20261222T215224.635769Z` completed 17 stages. Process
+recovery run `20261222T215444.244679Z` failed in the first DELETE
+journal case. During an uncommitted rename, the observer requested the
+committed primary key. SQLPrimaryKeys returned HY000 (cannot classify
+key table). The same failure reproduced on Debian. Alpha.4 uses
+sqlite3_prepare_v2 for the shadow lookup to support automatic reprepare
+after a peer schema change. The new two-connection regression also runs
+in the virtual catalog suite. Windows verification is pending.
+
 ## 0.5.0-alpha.3 FTS5 search
 
 Windows x64 build 22622 passed `--fts5` on local build
