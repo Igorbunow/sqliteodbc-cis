@@ -269,6 +269,25 @@ py -3-64 -X utf8 .\test_client_bindings.py
    `.trace`, `.log` and `.db` files. The controller attempts the
    remaining client cases before reporting the failed configurations.
 
+## 0.3.0-alpha.7 installed runtime regression
+
+Run `20261222T073630.043157Z` used `--installed` from `f9a7de7`.
+The registered path and DLL digest matched the alpha.7 installation
+from `58f05b1` through completion. The launcher passed all 19 stages,
+including 504 functional groups in 13 suites, 42 process recovery
+cases, 27 diagnostic retries and 44 shared descriptor cases. The six
+client ANSI length exceptions were a subset of the nine known
+[manager observations](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
+
+Independent integrity checks passed on copies of all 136 database files
+with their available WALs. Replay left A unchanged and added TMP-1 to B.
+ODBC and MSDASQL passed commit and rollback checks. SQLite readback
+confirmed both updated descriptions and the separate integer and text
+representations of 9007199254740993. The provider DSN was removed.
+
+This matrix complements the earlier alpha.7 input, temporal and client
+binding runs on the same DLL. Live application checks are separate.
+
 ## GitHub release v0.2.0
 
 On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)
