@@ -6,8 +6,14 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.3.0** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.4.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+
+This build adds SQLite extended result codes and available syntax
+locations to diagnostic messages. NativeError keeps its original value.
+Offsets count UTF-8 bytes from zero within the failing command. The
+message identifies translated SQL and the command number in a batch.
+The stable release remains 0.3.0.
 
 For a 64-bit application on Windows, install the x64 driver and follow
 [Windows configuration](#windows-configuration). Keep the previous

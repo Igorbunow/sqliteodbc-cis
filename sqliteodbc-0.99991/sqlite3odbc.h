@@ -364,6 +364,8 @@ typedef struct stmt {
     BINDPARM *batch_values;     /**< Converted inputs owned by the current run */
     int batch_total, batch_offset;
     int batch_sets, batch_index; /**< Frozen array size and current parameter set */
+    int batch_ordinal;           /**< One-based SQL command in a batch, zero for single SQL */
+    int sql_translated;          /**< SQLite received rewritten SQL for this command */
     int batch_pending_count;     /**< First command marker count plus one during transfer */
     SQLCHAR *query;		/**< Current query, raw string */
     int *ov3;			/**< Environment version, zero for ODBC 2 */

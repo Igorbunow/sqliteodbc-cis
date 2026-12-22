@@ -2003,9 +2003,74 @@ bind_snapshot_row(STMT *s, sqlite3_stmt *stmt, int used, int row, SQLINTEGER *co
     return SQLITE_OK;
 }
 
+/* Snapshot only a failed SQLite call. Reset, finalize and later calls on
+ * the same connection can replace both the message and the error code. */
+typedef struct {
+    int code, offset;
+    char message[sizeof(((STMT *)0)->logmsg)];
+} SQLiteFailure;
+
+static void
+capture_failure(SQLiteFailure *error, sqlite3 *db, int rc, int prepare)
+{
+    const char *msg;
+    int code;
+
+    error->code = 0;
+    if (!db || rc == SQLITE_OK || rc == SQLITE_ROW || rc == SQLITE_DONE) return;
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
+    code = sqlite3_extended_errcode(db);
+#else
+    code = sqlite3_errcode(db);
+#endif
+    if ((code & 255) != (rc & 255)) return;
+    error->code = code;
+    error->offset = -1;
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3038000
+    if (prepare) error->offset = sqlite3_error_offset(db);
+#else
+    (void)prepare;
+#endif
+    msg = sqlite3_errmsg(db);
+    snprintf(error->message, sizeof(error->message), "%s", msg ? msg : "unknown error");
+    error->message[sizeof(error->message) - 1] = '\0';
+}
+
+static int
+matches_failure(const SQLiteFailure *error, int rc)
+{
+    return error && error->code && (error->code & 255) == (rc & 255);
+}
+
+/* Do not change NativeError, record order or ODBC row/column positions.
+ * Keep the old text intact if a complete suffix would exceed the buffer. */
+static void
+append_failure(SQLCHAR *message, size_t capacity, int rc,
+               const SQLiteFailure *error, const STMT *s)
+{
+    char batch[40] = "", detail[40] = "", location[56] = "";
+    char suffix[sizeof(batch) + sizeof(detail) + sizeof(location)];
+    size_t used, length;
+
+    if (!matches_failure(error, rc)) return;
+    if (error->code != rc)
+        snprintf(detail, sizeof(detail), " [SQLite extended code %d]", error->code);
+    if (s && error->offset >= 0)
+        snprintf(location, sizeof(location), " [%sSQL byte offset %d]",
+                 s->sql_translated ? "translated " : "", error->offset);
+    if (!detail[0] && !location[0]) return;
+    if (s && s->batch_ordinal)
+        snprintf(batch, sizeof(batch), " [statement %d]", s->batch_ordinal);
+    snprintf(suffix, sizeof(suffix), "%s%s%s", batch, detail, location);
+    used = strlen((char *)message);
+    length = strlen(suffix);
+    if (used + length < capacity) memcpy(message + used, suffix, length + 1);
+}
+
 static int
 drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
-	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source, int append)
+	    int *ncolp, char **errp, int nparam, BINDPARM *p, STMT *source, int append,
+            SQLiteFailure *error)
 {
     DBC *d = (DBC *) s->dbc;
     int rc = SQLITE_OK, keep = sql == NULL;
@@ -2017,6 +2082,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
     if (!resp) {
 	return SQLITE_ERROR;
     }
+    if (error) error->code = 0;
     previous = append ? *resp : NULL;
     *resp = NULL;
     if (nrowp) {
@@ -2064,6 +2130,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 			   (rc == SQLITE_SCHEMA && (++nretry) < 2))) {
 	int ncol;
 
+        if (error) error->code = 0; /* Discard a previous SQLITE_SCHEMA retry. */
 	tres.stmt = NULL;
 #if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
 	dbtraceapi(d, "sqlite3_prepare_v2", sql);
@@ -2073,6 +2140,7 @@ drvgettable(STMT *s, const char *sql, char ***resp, int *nrowp,
 	rc = sqlite3_prepare(d->sqlite, sql, -1, &tres.stmt, &sqlleft);
 #endif
 	if (rc != SQLITE_OK) {
+            if (error) capture_failure(error, d->sqlite, rc, !source);
 	    if (tres.stmt) {
 		dbtraceapi(d, "sqlite3_finalize", 0);
 		sqlite3_finalize(tres.stmt);
@@ -2133,6 +2201,7 @@ retrieve:
 		}
 	    }
 	    if (rc != SQLITE_ROW) {
+                if (error && rc != SQLITE_DONE) capture_failure(error, d->sqlite, rc, 0);
 		if (keep) {
 		    dbtraceapi(d, "sqlite3_reset", 0);
 		    rc = sqlite3_reset(tres.stmt);
@@ -2171,6 +2240,8 @@ tbldone:
     }
     if (haveerr) {
 	/* message already in *errp if any */
+    } else if (errp && matches_failure(error, rc)) {
+        *errp = sqlite3_mprintf("%s", error->message);
     } else if (rc != SQLITE_OK && rc == sqlite3_errcode(d->sqlite) && errp) {
 	*errp = sqlite3_mprintf("%s", sqlite3_errmsg(d->sqlite));
     } else if (errp) {
@@ -6586,6 +6657,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 {
     char *endp = NULL;
     int rc, tmp, busyto = 100000;
+    SQLiteFailure failure;
     SQLRETURN result;
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
     int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
@@ -6712,6 +6784,8 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 #endif
     rc = sqlite3_open(name, &d->sqlite);
 #endif /* !HAVE_SQLITE3VFS */
+    failure.code = 0;
+    if (rc != SQLITE_OK) capture_failure(&failure, d->sqlite, rc, 0);
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
     if (rc == SQLITE_OK) {
         int actual = sqlite3_db_readonly(d->sqlite, "main");
@@ -6725,6 +6799,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 #endif
     if (rc != SQLITE_OK) {
 	setstatd(d, rc, "connect failed", (*d->ov3) ? "HY000" : "S1000");
+        append_failure(d->logmsg, sizeof(d->logmsg), rc, &failure, NULL);
 	if (d->sqlite) {
 	    sqlite3_close(d->sqlite);
 	    d->sqlite = NULL;
@@ -6924,7 +6999,12 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
     }
     return SQL_SUCCESS;
 failed:
-    setstatd(d, rc, "cannot initialize SQLite session", *d->ov3 ? "HY000" : "S1000");
+    {
+        SQLiteFailure error;
+        capture_failure(&error, d->sqlite, rc, 0);
+        setstatd(d, rc, "cannot initialize SQLite session", *d->ov3 ? "HY000" : "S1000");
+        append_failure(d->logmsg, sizeof(d->logmsg), rc, &error, NULL);
+    }
     return SQL_ERROR;
 }
 
@@ -7212,6 +7292,7 @@ s3stmt_step(STMT *s)
     char **rowd = NULL;
     int *cellbytes = NULL;
     unsigned char *celltypes = NULL;
+    SQLiteFailure error;
     const char *errp = NULL;
     int i, ncols, rc;
 
@@ -7340,15 +7421,17 @@ s3stmt_step(STMT *s)
 	}
     }
 killstmt:
+    capture_failure(&error, d->sqlite, rc, 0);
     dbtraceapi(d, "sqlite3_reset", 0);
     rc = sqlite3_reset(s->s3stmt);
     s->s3stmt_noreset = 1;
-    errp = sqlite3_errmsg(d->sqlite);
+    errp = matches_failure(&error, rc) ? error.message : sqlite3_errmsg(d->sqlite);
     if (d->cur_s3stmt == s) {
 	d->cur_s3stmt = NULL;
     }
     setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
 	    errp ? errp : "unknown error", rc);
+    append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
     return SQL_ERROR;
 }
 
@@ -7423,6 +7506,7 @@ s3stmt_start(STMT *s)
 {
     DBC *d = (DBC *) s->dbc;
     const char *endp;
+    SQLiteFailure error;
     sqlite3_stmt *s3stmt = NULL;
     int rc, nretry = 0;
 
@@ -7443,6 +7527,7 @@ s3stmt_start(STMT *s)
 				 &s3stmt, &endp);
 #endif
 	    if (rc != SQLITE_OK) {
+                capture_failure(&error, d->sqlite, rc, 1);
 		if (s3stmt) {
 		    sqlite3_finalize(s3stmt);
 		    s3stmt = NULL;
@@ -7456,7 +7541,8 @@ s3stmt_start(STMT *s)
 		sqlite3_finalize(s3stmt);
 	    }
 	    setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), rc);
+		    matches_failure(&error, rc) ? error.message : sqlite3_errmsg(d->sqlite), rc);
+            append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
 	    return SQL_ERROR;
 	}
 	if (sqlite3_bind_parameter_count(s3stmt) != s->nparams) {
@@ -16865,6 +16951,7 @@ starttran(STMT *s)
 static SQLRETURN
 endtran(DBC *d, SQLSMALLINT comptype, int force)
 {
+    SQLiteFailure error;
     int ret;
     char *sql, *errp = NULL;
 
@@ -16885,7 +16972,13 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     doit:
         d->commit_interrupted = 0;
         begin_connection_wait(d, d->connection_timeout);
-        ret = busy_stopped(d) ? SQLITE_BUSY : sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
+        error.code = 0;
+        if (busy_stopped(d)) {
+            ret = SQLITE_BUSY;
+        } else {
+            ret = sqlite3_exec(d->sqlite, sql, NULL, NULL, &errp);
+            if (ret != SQLITE_OK) capture_failure(&error, d->sqlite, ret, 0);
+        }
         if (end_connection_wait(d) && ret == SQLITE_BUSY) {
             sqlite3_free(errp);
             sync_transaction_state(d);
@@ -16898,6 +16991,7 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
 	if (ret != SQLITE_OK) {
 	    setstatd(d, ret, "%s", (*d->ov3) ? "HY000" : "S1000",
 		     errp ? errp : "transaction failed");
+            append_failure(d->logmsg, sizeof(d->logmsg), ret, &error, NULL);
 	    if (errp) {
 		sqlite3_free(errp);
 		errp = NULL;
@@ -19744,8 +19838,11 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, int row,
         rc = sqlite3_step(stmt);
     }
     if (rc != SQLITE_DONE) {
+        SQLiteFailure error;
+        capture_failure(&error, d->sqlite, rc, 0);
         setstat(s, rc, "%s (%d)", execution_state(rc, "HY000"),
-                sqlite3_errmsg(d->sqlite), rc);
+                matches_failure(&error, rc) ? error.message : sqlite3_errmsg(d->sqlite), rc);
+        append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
         return SQL_ERROR;
     }
     if (!sqlite3_changes(d->sqlite)) {
@@ -27486,7 +27583,7 @@ dynamic_stage(STMT *s, STMT *tmp)
     tmp->cellbytes = NULL;
     tmp->celltypes = NULL;
     rc = drvgettable(tmp, NULL, &tmp->rows, &tmp->nrows, &cols, NULL,
-                     s->dynamic_count, s->dynamic_params, NULL, 0);
+                     s->dynamic_count, s->dynamic_params, NULL, 0, NULL);
     sqlite3_finalize(q);
     q = NULL;
     if (rc != SQLITE_OK) {
@@ -29058,6 +29155,10 @@ noconn:
     if (*s->ilike) {
 	replilike((char *) s->query);
     }
+    {
+        size_t bytes = queryLen == SQL_NTS ? strlen((char *)query) : (size_t)queryLen;
+        s->sql_translated = strlen((char *)s->query) != bytes || memcmp(s->query, query, bytes);
+    }
     errp = NULL;
     if (s->isselect == 0 && prepare_has_clause((char *)s->query, 0))
         s->isselect = 1;
@@ -29084,6 +29185,7 @@ noconn:
     if (s->isselect == 1) {
 	int ret, ncols, nretry = 0;
 	const char *rest;
+	SQLiteFailure error;
 	sqlite3_stmt *s3stmt = NULL;
 
 #if defined(HAVE_SQLITE3PREPAREV2) && (HAVE_SQLITE3PREPAREV2)
@@ -29101,6 +29203,7 @@ noconn:
 				  &s3stmt, &rest);
 #endif
 	    if (ret != SQLITE_OK) {
+                capture_failure(&error, d->sqlite, ret, 1);
 		if (s3stmt) {
 		    sqlite3_finalize(s3stmt);
 		    s3stmt = NULL;
@@ -29114,7 +29217,8 @@ noconn:
 		sqlite3_finalize(s3stmt);
 	    }
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
-		    sqlite3_errmsg(d->sqlite), ret);
+		    matches_failure(&error, ret) ? error.message : sqlite3_errmsg(d->sqlite), ret);
+            append_failure(s->logmsg, sizeof(s->logmsg), ret, &error, s);
             clear_preparation(s);
 	    return SQL_ERROR;
 	}
@@ -29645,6 +29749,7 @@ drvexecute(SQLHSTMT stmt, int initial)
     STMT *s;
     DBC *d;
     char *errp = NULL;
+    SQLiteFailure error;
     int rc, i, ncols = 0, nrows = 0, before;
     STMT *source = NULL;
     int deleting = 0, conflict = 0;
@@ -29746,7 +29851,7 @@ converted:
 #endif
     before = s->isselect == 0 ? sqlite3_total_changes(d->sqlite) : 0;
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
-		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append);
+		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append, &error);
     if (source && positioned && rc == SQLITE_OK) {
         if (!sqlite3_changes(d->sqlite)) conflict = source->concurrency == SQL_CONCUR_VALUES;
         else if (deleting) snapshot_delete(source, source->rowp);
@@ -29758,6 +29863,7 @@ converted:
     if (rc != SQLITE_OK) {
 	setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
 		errp ? errp : "unknown error", rc);
+        append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
 	if (errp) {
 	    sqlite3_free(errp);
 	    errp = NULL;
@@ -29904,7 +30010,9 @@ static SQLRETURN
 batch_step(STMT *s, char *storage, char *sql, int total)
 {
     char *next = sql + strlen(sql) + 1;
-    SQLRETURN rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS, 1);
+    SQLRETURN rc;
+    s->batch_ordinal = total >= 0 ? 1 : s->batch_ordinal + 1;
+    rc = drvprepare(s, (SQLCHAR *)sql, SQL_NTS, 1);
     if (total >= 0) s->batch_total = total;
     s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
     if (rc == SQL_SUCCESS && (s->batch_offset + s->nparams > s->batch_total ||
@@ -29976,6 +30084,7 @@ advance_batch(STMT *s)
         s->batch_index = next_batch_set(s);
         if (s->batch_index < s->batch_sets) {
             next = storage;
+            s->batch_ordinal = 0;
             s->batch_offset = 0;
         } else if (s->parm_proc) *s->parm_proc = s->batch_sets;
     } else {
@@ -30018,6 +30127,7 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
     if (multiple) {
         /* Later commands can depend on schema changes made by earlier commands. */
         if (direct) return batch_step(s, storage, storage, markers);
+        s->batch_ordinal = 1;
         rc = drvprepare(s, (SQLCHAR *)storage, SQL_NTS, 0);
         if (SQL_SUCCEEDED(rc)) {
             s->prepared_batch = storage;
@@ -30032,6 +30142,7 @@ submit_sql(STMT *s, SQLCHAR *query, SQLINTEGER length, int direct)
     }
     xfree(storage);
 single:
+    s->batch_ordinal = 0;
     rc = drvprepare(s, query, length, direct);
 #ifdef FULL_METADATA
     if (!direct && SQL_SUCCEEDED(rc)) infer_parameters(s);

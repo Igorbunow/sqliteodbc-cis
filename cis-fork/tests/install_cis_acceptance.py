@@ -162,6 +162,7 @@ if __name__ == '__main__':
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--sqlite-errors': ('test_sqlite_errors.py', 'SQLite error diagnostics'),
                 '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
                 '--combined': (None, 'combined runtime regression'),
                 '--rc': ('test_altium_plain.py', 'RC automated regression'),
@@ -218,6 +219,7 @@ if __name__ == '__main__':
                     '--cursor-replacement': replacement,
                     '--catalog-state': catalog_state,
                     '--cursor-close': cursor_close,
+                    '--sqlite-errors': [selected, '--diagnostics-ard', '--legacy-handles'],
                     '--transactions': [selected, '--cursor-lifetime', '--legacy-handles'],
                     '--timestamps': [selected, '--temporal-metadata', '--transactions',
                                      '--cursor-lifetime', '--legacy-handles'],
@@ -228,7 +230,8 @@ if __name__ == '__main__':
                     '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
                     '--rc': rc_checks,
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
-                                               '--timestamps', '--transactions', '--clients'],
+                                               '--timestamps', '--transactions', '--clients',
+                                               '--sqlite-errors'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected != '--joins':
@@ -261,7 +264,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--rc', '--transactions', '--timestamps', '--parameters',
+                elif selected in ('--combined', '--rc', '--sqlite-errors', '--transactions', '--timestamps', '--parameters',
                                   '--lengths', '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
                     required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
@@ -296,7 +299,7 @@ if __name__ == '__main__':
                         command.append('--auto-dsn')
                     elif key in ('--transactions', '--parameters'):
                         command.append(key)
-                    elif key == '--diagnostics-ard':
+                    elif key in ('--diagnostics-ard', '--sqlite-errors'):
                         command.extend(['--package', tests.name, '--allow-dm-ansi-field-length'])
                     elif key == '--rc':
                         command.extend([tests.name, '--providers-only'])

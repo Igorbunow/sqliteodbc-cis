@@ -471,3 +471,27 @@ Every full retry and rollback passed. A second reader on Debian verified
 integrity, foreign keys, an empty parent table and only the two committed
 rows with ids 1 and 3 in all 18 returned files. This statement test
 does not resolve the separate failed-connection truncation issue.
+
+### 0.4.0-alpha.1 diagnostic checks
+
+On Debian amd64 the bundled 3.55.0 Unicode test library passed the
+42 direct cases with the new suffixes. The six direct configurations
+also cover deferred SQL compilation, an ODBC escape, the third statement
+of a batch, a driver marker error, failed deferred FK commit and rollback,
+a stale WAL snapshot (native 5, extended 517), a read-only reopen, array
+row 2, data at execution, positioned writes and integer overflow at
+execute or fetch. The four ODBC 3 and 3.8 configurations additionally
+check updates by variable bookmark. ODBC 2 substitutes fixed bookmarks.
+
+With `--unixodbc` the 42 W manager cases passed. All 126 full messages
+matched and all 18 independent file checks passed. The 42 A terminator
+checks still failed as on 0.3.0. The diagnostic policy suite, sanitized
+native diagnostic harness, descriptor retries, cursor values, legacy
+handles, parameter contracts and six client binding configurations passed.
+
+Windows x64 acceptance is pending. Use the upgrade launcher's
+`--sqlite-errors` selection with the pinned previous and candidate
+manifests. It includes the installed driver checks, CIS replay,
+diagnostic retries with explicit descriptor detach and legacy handles.
+The combined suite also runs the new cases. Keep IOERR variants and
+BUSY variants beyond the tested snapshot case unverified.

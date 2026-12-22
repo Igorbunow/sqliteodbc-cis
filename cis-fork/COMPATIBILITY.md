@@ -22,6 +22,29 @@ integration/acceptance target, not the definition of the driver's semantics.
   validate database bytes/values independently where appropriate. Do not imply
   that a driver can correct a predicate a client already changed before ODBC.
 
+## SQLite errors in 0.4.0-alpha.1
+
+The bundled driver preserves SQLSTATE, NativeError, the order of records
+and ODBC row and column attribution. The first message can now end with
+`[SQLite extended code 2067]` for a UNIQUE constraint while NativeError
+remains 19. Use the numeric fields for existing error handling. Avoid
+matching the entire English message.
+
+On a prepare failure, `[SQL byte offset 13]` counts bytes in the UTF-8
+command submitted to SQLite, starting at zero. The marker points at
+FROM in `SELECT 'Ё', FROM t`. A batch uses a one-based statement number
+and an offset local to that command. For a rewritten command the label
+is `translated SQL byte offset`. No offset is inferred for execution
+failures or internally generated positioned SQL. The added fields
+contain no SQL text or parameter data.
+
+Details are conditional on SQLite reporting a matching primary code.
+If the full suffix cannot fit the driver's saved message, the original
+text takes priority. The legacy dynamic loader uses the primary code.
+Linked builds guard extended codes and offsets by SQLite header version.
+See the [test matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#sqlite-error-baseline-for-040)
+for limits of manager coverage.
+
 ## Concurrent positioned updates
 
 Starting with alpha.367, request `SQL_ATTR_CONCURRENCY=SQL_CONCUR_VALUES`

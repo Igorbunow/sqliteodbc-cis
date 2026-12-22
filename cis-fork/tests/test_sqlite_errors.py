@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import traceback
 
-from test_windows_diagnostics import (API, DRIVER, I, L, P, S, SQL_DIAG_MESSAGE_TEXT,
+from test_windows_diagnostics import (API, DRIVER, I, L, P, S, U, SQL_DIAG_MESSAGE_TEXT,
                                       SQL_ERROR, SQL_NO_DATA, SQL_SUCCESS, require)
 from test_windows_trace import ROOT, verified_driver
 
@@ -52,6 +52,7 @@ def check_database(path):
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
         rows = db.execute('SELECT * FROM t ORDER BY id').fetchall()
         require(rows == [(1, 'a', 1, None), (3, 'c', 3, None)], f'Persisted rows {rows}')
+        require(db.execute('SELECT * FROM parent').fetchall() == [], 'Unexpected parent rows')
         require(db.execute('PRAGMA foreign_key_check').fetchall() == [], 'Broken foreign key')
         require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity check failed')
         print('READBACK', path.name, rows, 'integrity ok')
@@ -116,8 +117,152 @@ def exercise(api, dbc, version, baseline):
     return differences
 
 
-def group(api, driver, version, step, path, baseline):
+def direct_controls(api, lib, dbc, path, version, step):
+    """Check diagnostic origin and transactions without manager state transitions."""
+    def fn(name, *args):
+        f = getattr(lib, name)
+        f.argtypes, f.restype = args, S
+        return f
+
+    more = fn('SQLMoreResults', P)
+    prepare = fn('SQLPrepareW', P, P, I)
+    execute = fn('SQLExecute', P)
+    attr = fn('SQLSetConnectAttrW', P, I, P, I)
+    end = fn('SQLEndTran', S, P, S)
+    generic = 'S1000' if version == 2 else 'HY000'
+
+    def sql(st, text):
+        return api.exec(st, api.text(text), -3)
+
+    def failed(handle, rc, native, suffix, state=generic, kind=3):
+        require(rc == SQL_ERROR, f'Expected {suffix!r}, got rc={rc}')
+        actual = api.rec(kind, handle)
+        print('CONTROL', actual)
+        require(actual[:3] == (SQL_SUCCESS, state, native)
+                and actual[3].endswith(suffix), f'Expected {suffix!r}, got {actual!r}')
+
+    with api.handle(3, dbc) as st:
+        # SQLPrepare sees SQLite syntax errors in queries. INSERT is compiled at execution.
+        syntax = ' [SQL byte offset 13]'
+        failed(st, prepare(st, api.text(SYNTAX), -3), 1, syntax)
+        failed(st, prepare(st, api.text('SELECT :arg'), -3), 1, 'parameter marker count incorrect')
+        dml = "INSERT INTO t VALUES('Ё', FROM t)"
+        api.ok(prepare(st, api.text(dml), -3), 'prepare deferred SQL')
+        failed(st, execute(st), 1, f" [SQL byte offset {dml.encode().index(b'FROM')}]")
+        escaped = 'SELECT {fn abs(1)}, FROM t'
+        translated = 'SELECT  abs(1), FROM t'
+        failed(st, sql(st, escaped), 1, f" [translated SQL byte offset {translated.index('FROM')}]")
+        batch = 'UPDATE t SET x=x; UPDATE t SET x=x; ' + SYNTAX
+        api.ok(sql(st, batch), 'batch first result')
+        api.ok(more(st), 'batch second result')
+        failed(st, more(st), 1, ' [statement 3]' + syntax)
+        failed(st, sql(st, SYNTAX), 1, syntax)
+        require('[statement' not in api.rec(3, st)[3], 'Stale batch ordinal')
+        # The deferred FK is checked by SQLite at commit, on the connection handle.
+        api.ok(sql(st, 'CREATE TABLE child(k INT REFERENCES parent DEFERRABLE INITIALLY DEFERRED)'),
+               'create deferred FK')
+        api.ok(attr(dbc, 102, P(0), 0), 'autocommit off')
+        try:
+            api.ok(sql(st, 'INSERT INTO child VALUES(7)'), 'deferred foreign key')
+            failed(dbc, end(2, dbc, 0), 19, ' [SQLite extended code 787]', kind=2)
+        finally:
+            api.ok(end(2, dbc, 1), 'rollback after failed commit')
+            api.ok(attr(dbc, 102, P(1), 0), 'autocommit on')
+        scalar(api, dbc, 'SELECT count(*) FROM child', 0)
+
+        # Hold an old WAL snapshot and commit from an independent SQLite connection.
+        api.ok(sql(st, 'BEGIN'), 'begin snapshot')
+        try:
+            scalar(api, dbc, 'SELECT count(*) FROM t', 2)
+            with closing(sqlite3.connect(path, timeout=1)) as other:
+                other.execute('INSERT INTO parent VALUES(9)')
+                other.commit()
+            failed(st, sql(st, 'INSERT INTO parent VALUES(10)'), 5, ' [SQLite extended code 517]')
+        finally:
+            api.ok(sql(st, 'ROLLBACK'), 'release snapshot')
+        scalar(api, dbc, 'SELECT count(*) FROM parent WHERE id=9', 1)
+        api.ok(sql(st, 'DELETE FROM parent'), 'remove peer row')
+    print('PASS prepare, translated SQL, batch, failed commit and WAL snapshot')
+
+    stmt_attr = fn('SQLSetStmtAttrW', P, I, P, I)
+    bind = fn('SQLBindParameter', P, U, S, S, S, C.c_size_t, S, P, L, P)
+    param = fn('SQLParamData', P, P)
+    put = fn('SQLPutData', P, P, L)
+    primary = ' [SQLite extended code 1555]'
+    with api.handle(3, dbc) as st:
+        values, sizes = (I * 2)(4, 4), (L * 2)(4, 4)
+        api.ok(sql(st, 'BEGIN'), 'begin array')
+        try:
+            api.ok(stmt_attr(st, 22, P(2), 0), 'array size')
+            api.ok(bind(st, 1, 1, 4, 4, 10, 0, values, 4, sizes), 'bind array')
+            failed(st, sql(st, 'INSERT INTO parent VALUES(?)'), 19, primary, '23000')
+            for ident, value, expected in ((-1248, L(), 2), (-1247, I(), -2)):
+                api.ok(api.diagfield(3, st, 1, ident, C.byref(value), 0, None), 'array location')
+                require(value.value == expected, f'Array location {ident}={value.value}')
+            scalar(api, dbc, 'SELECT count(*) FROM parent WHERE id=4', 1)
+        finally:
+            with api.handle(3, dbc) as rollback:
+                api.ok(api.exec(rollback, api.text('ROLLBACK'), -3), 'rollback array')
+
+    with api.handle(3, dbc) as st:
+        token, data, length = P(), I(1), L(-2)
+        api.ok(prepare(st, api.text("INSERT INTO t VALUES(?,'d',2,NULL)"), -3), 'prepare DAE')
+        api.ok(bind(st, 1, 1, 4, 4, 10, 0, P(71), 4, C.byref(length)), 'bind DAE')
+        require(execute(st) == 99 and param(st, C.byref(token)) == 99 and token.value == 71,
+                'Expected deferred parameter')
+        api.ok(put(st, C.byref(data), 4), 'send duplicate key')
+        failed(st, param(st, C.byref(token)), 19, primary, '23000')
+
+    column = fn('SQLBindCol', P, U, S, P, L, P)
+    position = fn('SQLSetPos', P, C.c_size_t, U, U)
+    bulk = fn('SQLBulkOperations', P, S)
+    # ODBC 2 substitutes fixed bookmarks. Updates by bookmark require variable ones.
+    for bookmark in ((False,) if version == 2 else (False, True)):
+        with api.handle(3, dbc) as st:
+            api.ok(stmt_attr(st, 6, P(3), 0), 'static cursor')
+            api.ok(stmt_attr(st, 7, P(4), 0), 'SQL_CONCUR_VALUES')
+            if bookmark:
+                key, size = C.c_int64(), L()
+                api.ok(stmt_attr(st, 12, P(2), 0), 'variable bookmarks')
+                api.ok(column(st, 0, -2, C.byref(key), 8, C.byref(size)), 'bind bookmark')
+            x, length = I(), L()
+            api.ok(column(st, 1, 4, C.byref(x), 4, C.byref(length)), 'bind x')
+            api.ok(sql(st, 'SELECT x,id FROM t ORDER BY id'), 'open cursor')
+            api.ok(api.fetch(st), 'fetch first')
+            require(x.value == 1, 'Expected original x')
+            x.value = 0
+            failed(st, bulk(st, 5) if bookmark else position(st, 1, 2, 0),
+                   19, ' [SQLite extended code 275]', '23000')
+    print('PASS array attribution, deferred input, positioned update, bulk', version != 2)
+    with api.handle(3, dbc) as st:
+        rc = sql(st, 'SELECT abs(-9223372036854775808)')
+        print('Overflow execute result', rc)
+        if step:
+            api.ok(rc, 'open streaming cursor')
+            rc = api.fetch(st)
+        failed(st, rc, 1, 'integer overflow (1)')
+
+
+def readonly(api, env, cs):
+    with api.handle(2, env) as dbc:
+        api.ok(api.connect(dbc, None, api.text(cs + 'ReadOnly=1;'), -3, None, 0, None, 0),
+               'read-only connection')
+        try:
+            with api.handle(3, dbc) as st:
+                require(api.exec(st, api.text('DELETE FROM t'), -3) == SQL_ERROR, 'Read-only write')
+                record = api.rec(3, st)
+                print('READ ONLY', record)
+                require(record[:3] == (SQL_SUCCESS, '25006', 8) and record[3] == 'attempt to write a readonly database (8)',
+                        f'Unexpected read-only result {record!r}')
+        finally:
+            api.ok(api.disconnect(dbc), 'disconnect read-only')
+
+
+def group(api, lib, driver, version, step, path, baseline):
     cs = f'DRIVER={{{driver}}};Database={path};OEMCP=0;StepAPI={step};FKSupport=1;'
+    controls = api.direct and not baseline
+    if controls:
+        cs += 'MultiStatements=1;JournalMode=WAL;Timeout=500;'
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(version), 0), 'ODBC version')
         with api.handle(2, env) as dbc:
@@ -130,8 +275,12 @@ def group(api, driver, version, step, path, baseline):
                     api.ok(api.info(dbc, 171, buf, len(buf), C.byref(n)), 'SQL_DM_VER')
                     print('SQL_DM_VER', api.decode(buf.raw))
                 differences = exercise(api, dbc, version, baseline)
+                if controls:
+                    direct_controls(api, lib, dbc, path, version, step)
             finally:
                 api.ok(api.disconnect(dbc), 'disconnect')
+        if controls:
+            readonly(api, env, cs)
     check_database(path)
     require(not differences, f'Diagnostic mismatches: {differences}')
 
@@ -161,7 +310,7 @@ def run(args, folder):
                 label = f'{route}-{version}-step{step}'
                 print('START', label, flush=True)
                 try:
-                    group(api, driver, version, step, folder / (label + '.db'), args.baseline)
+                    group(api, lib, driver, version, step, folder / (label + '.db'), args.baseline)
                 except Exception:
                     traceback.print_exc()
                     failures.append(label)

@@ -23,11 +23,11 @@ that can introduce persistent database objects.
 
 ### 1. Preserve the SQLite failure
 
-**Next check.** Record the [seven error cases](tests/DIAGNOSTIC-ACCEPTANCE.md#sqlite-error-baseline-for-040)
-on the installed 0.3.0 DLL on the current laptop. The direct Linux
-baseline passed. The new message checks exposed all 42 missing details.
-The separate unixODBC ANSI truncation failure remains open. No installer
-change is needed for the Windows baseline.
+**Next check.** The [installed 0.3.0 baseline](tests/DIAGNOSTIC-ACCEPTANCE.md#installed-030-on-windows-x64)
+passed on the current laptop. Run the same 126 cases and the extra
+direct controls on 0.4.0-alpha.1. Verify upgrade and data recovery
+after errors, then review any deviations before starting the count
+changes. Keep the separate unixODBC ANSI truncation failure open.
 
 1. Capture the extended code, message and available offset immediately
    on the failing connection, before cleanup or another SQLite call can
@@ -36,7 +36,7 @@ change is needed for the Windows baseline.
    arrays, positioned and bulk writes, connection setup and commit.
 2. Preserve the first record's NativeError by default. The [deferred
    array test](tests/test_windows_arrays.py#L149) requires exactly 19.
-   Propose adding the extended number to the message when its primary
+   Add the extended number to the message when its primary
    byte matches the failure. Agree separately on an opt-in if clients
    need the numeric field itself. Preserve SQLSTATE, row and parameter
    attribution, record order, timeout and cancellation translation.
