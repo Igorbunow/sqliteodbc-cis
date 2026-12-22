@@ -1,5 +1,28 @@
 # Windows x64 release acceptance
 
+## 0.5.0-rc.1 combined regression
+
+Windows x64 build 22622 passed all 30 stages in run
+`20261222T221439.550778Z` on local build
+`a650761c4bf120088596aebc73bdc790a3d06843` with bundled SQLite 3.55.0.
+All 80 files matched. Package manifest SHA-256 was
+`68ac5eac319da4a6bd940a86ed198da0af72a3819a2bf0031925eec484465afd`.
+Installed DLL SHA-256 was
+`a0d0b621d5e573d97b9b72fdcb18aa60d437cd8d22f07bfda16e1bad09975a27`.
+
+Both upgrade wizards exited 0. Component mask 7, UsageCount 1, all
+16 DSN settings, read-only checks, replay and cleanup passed. The 504
+client groups passed functional checks. Diagnostic retry and SQLite
+error logs matched alpha.4 after normalizing the DLL hash. All 42
+recovery cases passed with zero FK timing mismatches in 17,010 checks.
+Peer DDL passed on all three routes. FTS5 passed 162 bound searches,
+18 rollbacks and 18 commits.
+
+Independent readback verified integrity and foreign keys in 402 copies,
+including all 28 committed 4 MiB payloads. Of these files 401 matched
+alpha.4 byte for byte. Only the generated component identifiers differed
+in the Parts.db SQL dump. Live application checks remain for the draft.
+
 ## 0.5.0-alpha.4 combined regression
 
 Windows x64 build 22622, ACP 1251, passed all 30 stages of `--combined`

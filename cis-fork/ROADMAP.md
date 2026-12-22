@@ -170,8 +170,8 @@ synthetic database from both binaries. Record hashes and package size.
    passed all 42 recovery cases and all 30 combined stages, including
    index maintenance.
 
-**RC1 scope.** Keep the alpha.4 driver code and repeat the upgrade and
-combined checks on the local Windows x64 candidate. Before publication,
+[RC1](tests/WINDOWS-ACCEPTANCE.md#050-rc1-combined-regression) retained
+the alpha.4 driver code and passed the upgrade and all 30 stages. Before publication,
 use the actual draft to check Capture CIS and Altium DbLib with a
 disposable library containing ordinary, FTS5 and shadow tables. Verify
 that ordinary tables remain selectable, user virtual tables are

@@ -7,6 +7,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 **[Download 0.4.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.4.0/sqliteodbc-cis-win64-0.4.0.exe)**
 · [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.4.0)
 
+The [0.5.0 candidate](cis-fork/tests/WINDOWS-ACCEPTANCE.md#050-rc1-combined-regression)
+passed automated Windows checks. It adds FTS5, shadow table filtering
+and CLI soundex. Draft acceptance is pending.
+
 Version 0.4.0 bundles SQLite 3.55.0 and adds SQLite error details,
 syntax locations and 64-bit affected row counts.
 Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
