@@ -489,9 +489,25 @@ checks still failed as on 0.3.0. The diagnostic policy suite, sanitized
 native diagnostic harness, descriptor retries, cursor values, legacy
 handles, parameter contracts and six client binding configurations passed.
 
-Windows x64 acceptance is pending. Use the upgrade launcher's
-`--sqlite-errors` selection with the pinned previous and candidate
-manifests. It includes the installed driver checks, CIS replay,
-diagnostic retries with explicit descriptor detach and legacy handles.
-The combined suite also runs the new cases. Keep IOERR variants and
-BUSY variants beyond the tested snapshot case unverified.
+Windows x64 build 22622, ACP 1251, manager 03.81.22621.0000 passed
+the `--sqlite-errors` upgrade from 0.3.0 in run
+`20261222T184255.250821Z`. The installed DLL from `d5e7887` matched
+SHA-256 `ec54b4057816b2fe80665fea994763c916e4fb541b9631aa4761890300075d29`.
+Both wizards exited 0. All components were installed, the 16 temporary
+DSN settings survived and the temporary registration was removed.
+
+The diagnostic run `20261222T184311.711708Z` matched all 126 expected
+records, 76 extra direct controls and six read-only reopens. The six
+constraint codes were distinct with native 19. FROM followed Ё at
+byte 13 in the syntax case. All 42 known manager A length differences
+matched the corresponding W lengths. The separate diagnostic retry and
+ARD checks retained nine such differences. Legacy handles and 80 SQL
+exports passed. The manager ARD tests detached explicitly.
+
+An independent read verified integrity and foreign keys in all 22 files.
+The 18 error databases contained only ids 1 and 3 with the original
+values, no parent rows and no deferred child rows. The upgrade fixture
+and replay A were unchanged. Only B contained the edit and TMP-1.
+The BIGINT database matched the original byte for byte. The combined
+suite includes the new cases. Other IOERR and BUSY variants and the
+previous failed-connection truncation issue remain outside this run.

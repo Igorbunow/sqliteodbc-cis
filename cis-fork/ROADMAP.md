@@ -23,11 +23,9 @@ that can introduce persistent database objects.
 
 ### 1. Preserve the SQLite failure
 
-**Next check.** The [installed 0.3.0 baseline](tests/DIAGNOSTIC-ACCEPTANCE.md#installed-030-on-windows-x64)
-passed on the current laptop. Run the same 126 cases and the extra
-direct controls on 0.4.0-alpha.1. Verify upgrade and data recovery
-after errors, then review any deviations before starting the count
-changes. Keep the separate unixODBC ANSI truncation failure open.
+**Verified on the current laptop.** The [0.4.0-alpha.1 checks](tests/DIAGNOSTIC-ACCEPTANCE.md#040-alpha1-diagnostic-checks)
+passed on the installed Windows x64 driver. Keep the known manager
+differences separate and proceed to affected counts.
 
 1. Capture the extended code, message and available offset immediately
    on the failing connection, before cleanup or another SQLite call can
@@ -58,6 +56,11 @@ record. Verify retry on the same handle, rollback, final rows, no duplicate
 writes and no stale diagnostics. Track manager deviations separately.
 
 ### 2. Carry affected counts without narrowing
+
+**Count contract.** Use the existing unknown value -1 when a direct
+count is indeterminate or a nonnegative sum exceeds signed SQLLEN.
+Unknown stays unknown through later sets of that result. Never retry
+a successful write to recover a count. A new result starts a new count.
 
 1. Start from the [counter review](AUDIT-0.3.0.md#counter-review).
    Separate the count of affected rows from buffered row allocation,
