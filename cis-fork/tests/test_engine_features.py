@@ -107,7 +107,7 @@ def odbc(api, dbc, sql, error=None):
             rows.append(buf.value.decode('ascii'))
 
 
-def exercise(name, query, folder, soundex):
+def exercise(name, query, folder, soundex, fts5):
     result = {}
     for row in query(INVENTORY.strip()):
         key, value = row.split('|', 1)
@@ -130,8 +130,16 @@ def exercise(name, query, folder, soundex):
     for sql, expected in CHECKS:
         rows = query(sql)
         require(rows == [expected], f'{name} {sql}: {rows}')
-    for module in ('fts5', 'rtree'):
-        query(f'CREATE VIRTUAL TABLE temp.probe USING {module}(id,x,y)', 'no such module: '+module)
+    require(('ENABLE_FTS5' in options) == fts5 and ('fts5' in result['module']) == fts5,
+            f'{name} FTS5 availability')
+    if fts5:
+        # The CLI opens a fresh session on every call, so use a persistent
+        # table for the cross-client test and a separate TEMP negative control.
+        require(query("SELECT count(*) FROM library WHERE library MATCH 'resistor'") == ['1'],
+                f'{name} FTS5 search')
+    else:
+        query('CREATE VIRTUAL TABLE temp.probe USING fts5(body)', 'no such module: fts5')
+    query('CREATE VIRTUAL TABLE temp.probe USING rtree(id,x,y)', 'no such module: rtree')
     require((NATIVE_SOUNDEX in result['function']) == soundex, f'{name} soundex signature')
     if soundex:
         codes = query(SOUNDEX)
@@ -139,7 +147,7 @@ def exercise(name, query, folder, soundex):
         require(codes == ['R163|A226|?000'], f'{name} native soundex')
     else:
         query(SOUNDEX, 'no such function: soundex')
-    print('PASS', name, 'math, JSONB and Unicode. FTS5 and R-Tree absent. Native SOUNDEX', soundex)
+    print('PASS', name, 'math, JSONB and Unicode. R-Tree absent. FTS5', fts5, 'native SOUNDEX', soundex)
     return result
 
 
@@ -205,14 +213,23 @@ def run(args, folder):
     (folder / 'empty.rc').touch(exist_ok=False)
     shell(cli, db, 'CREATE TABLE parts(id INTEGER PRIMARY KEY, label TEXT COLLATE CIS_NOCASE_U16_0 UNIQUE,'
           " payload BLOB); INSERT INTO parts VALUES(1,char(1025,1046),jsonb('[9007199254740993]'))")
-    command = exercise('cli', partial(shell, cli, db), folder, not args.baseline)
+    if not args.baseline:
+        shell(cli, db, "CREATE VIRTUAL TABLE library USING fts5(body); INSERT INTO library VALUES('resistor')")
+    command = exercise('cli', partial(shell, cli, db), folder, not args.baseline, not args.baseline)
     with connection(dll, db) as query:
-        driver = exercise('odbc', query, folder, True)
+        driver = exercise('odbc', query, folder, True, not args.baseline)
         escaped = query("SELECT {fn SOUNDEX('Ashcraft')}||'|'||({fn SOUNDEX(NULL)} IS NULL)")
         print('ODBC escape Ashcraft, NULL result is NULL', escaped)
         require(escaped == ['A261|1'], 'ODBC escape semantics changed')
         compare(driver, command, args.baseline)
+        if not args.baseline:
+            query("INSERT INTO library VALUES('capacitor')")
         query("INSERT INTO parts VALUES(2,char(1040,1073),jsonb('[42]'))")
+    if not args.baseline:
+        hits = shell(cli, db, "INSERT INTO library(library) VALUES('integrity-check');"
+                     "SELECT body FROM library WHERE library MATCH 'capacitor'")
+        require(hits == ['capacitor'], f'CLI search after ODBC write {hits}')
+        print('PASS FTS5 CLI to ODBC to CLI and index integrity')
     rows = shell(cli, db, "SELECT hex(label)||'|'||json(payload) FROM parts ORDER BY id; PRAGMA integrity_check")
     require(rows == ['D081D096|[9007199254740993]', 'D090D0B1|[42]', 'ok'], f'CLI reopen {rows}')
     print('PASS CLI to ODBC to CLI', rows, 'database SHA256', digest(db))

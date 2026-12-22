@@ -6,13 +6,26 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.5.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.5.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The packaged CLI now includes SQLite `soundex()`, as the driver already
 did. Native SQL returns `A226` for `soundex('Ashcraft')` and `?000` for
 `soundex(NULL)`. The ODBC escape `{fn SOUNDEX('Ashcraft')}` still returns
-`A261` and propagates SQL NULL for a NULL argument. FTS5 remains disabled.
+`A261` and propagates SQL NULL for a NULL argument.
+
+Both test binaries include FTS5. Use a disposable database for evaluation.
+The driver does not create search indexes or rewrite existing searches.
+Clients built without FTS5 cannot use the virtual tables.
+
+ODBC lists user virtual tables as TABLE and hides tables that SQLite
+classifies as shadow. For administrative inspection, enable **Advanced →
+Allow shadow metadata by exact name** in the DSN editor or connection
+prompt, or pass `ExactShadowTables=1`. The default is off. Use
+`ExactShadowTables=0` to override a saved setting for one connection.
+In a table pattern use `Search\_data` for the literal name `Search_data`.
+Wildcards never list shadow tables. Direct SQL access is unchanged.
+The option does not enable cursor writes to shadow tables.
 
 On Windows x64, this build reports signed 64-bit affected row counts
 through SQLRowCount and SQL_DIAG_ROW_COUNT. The count is -1 if unknown

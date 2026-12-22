@@ -148,6 +148,7 @@ typedef struct dbc {
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */
+    int exact_shadow; /**< Allow exact-name metadata for SQLite shadow tables */
     int truncate_timestamp;  /**< Allow loss of excess fractional digits on TIMESTAMP writes */
     int strict_data_length;  /**< Check declared byte counts on deferred text and binary inputs */
     int legacy_time_text;    /**< Pass text through unchanged for TIME and TIMESTAMP targets */

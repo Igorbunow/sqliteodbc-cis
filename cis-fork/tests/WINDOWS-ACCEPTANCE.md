@@ -1,5 +1,29 @@
 # Windows x64 release acceptance
 
+## 0.5.0-alpha.1 engine parity
+
+Windows x64 build 22622 passed the upgrade from 0.4.0 in run
+`20261222T210945.344498Z`. Local build `51a88e23e4ee66204f2e33f0dde8439925f433db`
+used bundled SQLite 3.55.0. Both wizards exited 0. The component mask
+was 7 and UsageCount was 1. All 16 temporary DSN settings survived.
+Read-only SQLConnectW and SQLDriverConnectA, temporary DSN cleanup,
+BIGINT, DBC and replay passed. All 30 transferred files matched.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2035277 | `84e539652af685c8a51799b011b6edddbff385a2ff383387d9462ccf9f5f8917` |
+| DLL | 1778176 | `de7b6a1fa6d6e725c3af8fcd4790e22151c7e154e7a322970b1b576c82ba6c08` |
+| CLI | 1608704 | `126f5a93d4d2a98e6e7ef5414e40029b76db52a9e0d6080bd554b52db3e12ea1` |
+
+Engine run `20261222T211003.685061Z` matched all 41 options, built-ins
+and CIS Unicode functions. Against the [baseline](#040-engine-baseline)
+the DLL inventory remained unchanged at 217 functions. The CLI gained
+only native soundex and reached 228. Both engines returned A226 and
+?000 for Ashcraft and NULL. The ODBC escape returned A261 and SQL NULL.
+FTS5 and R-Tree were absent. Independent Debian readback checked all
+five database files for integrity and foreign keys. The engine fixture
+matched the baseline byte for byte, including JSONB integers and labels.
+
 ## 0.4.0 engine baseline
 
 The [released build](#github-release-v040) uses SQLite 3.55.0.

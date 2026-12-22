@@ -9,7 +9,7 @@ change the shipped version or set release dates.
 | --- | --- | --- |
 | 1 · 0.4 | Distinguishable SQLite errors and useful syntax locations | The driver returned native code 19 for six distinct constraint failures. |
 | 2 · 0.4 | Reliable affected counts through the ODBC interface | Internal 32-bit arithmetic limited the x64 path. |
-| 3 · 0.5 | Consistent SQLite features in the DLL and CLI | A shared source version still leaves a SOUNDEX mismatch. |
+| 3 · 0.5 | Consistent SQLite features in the DLL and CLI | The 0.4.0 CLI lacked native SOUNDEX. |
 | 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
 | 5 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
 
@@ -123,8 +123,8 @@ The [0.4.0 Windows comparison](tests/WINDOWS-ACCEPTANCE.md#040-engine-baseline)
 confirmed that only the DLL included SQLite soundex. In 0.5.0-alpha.1
 the DLL, packaged CLI and native CLI test use a [shared feature file](packaging/sqlite-features.rsp).
 Shell initialization and DLL integration flags stay separate. The
-SQLite source pin remains 3.55.0. Verify the upgrade with `--engines`
-and require parity on the installed pair before starting the FTS5 work.
+SQLite source pin remains 3.55.0. The [alpha.1 upgrade](tests/WINDOWS-ACCEPTANCE.md#050-alpha1-engine-parity)
+passed `--engines` on the installed Windows pair. All 41 options matched.
 Keep the ODBC `{fn SOUNDEX(...)}` translation independent of SQLite.
 
 **Done when** the packaged DLL through ODBC and the packaged CLI both
@@ -139,9 +139,10 @@ synthetic database from both binaries. Record hashes and package size.
 
 1. Start with a disposable component library and a plain-table control.
    Define discovery behavior before enabling the module in a release.
-   Proposed default for broad listings is to show user virtual tables
-   as tables and omit classified shadow objects. Decide exact-name
-   access and any explicit opt-in for tooling before rollout.
+   Alpha.2 lists user virtual tables as TABLE and omits shadow objects.
+   [ExactShadowTables](ODBC_API.md#virtual-tables-and-exact-shadow-metadata-in-050-alpha2)
+   allows exact-name inspection for tools. The DSN and connection
+   checkbox defaults to off. Patterns remain filtered in either mode.
 2. Use table_list where available. Preserve the older SQLite fallback.
    Avoid suffix guessing. A real user table named Parts_data must survive.
    Check SQLTables, SQLColumns, keys, statistics, privileges and cursor
@@ -149,7 +150,10 @@ synthetic database from both binaries. Record hashes and package size.
    CatalogMode, metadata identifiers, patterns and generated columns.
    Preserve hidden-column handling. Never infer a writable key from a
    shadow object or a partial unique index.
-3. Enable FTS5 for both binaries in the test build. Exercise bound MATCH,
+   Alpha.2 enables FTS5 in both test binaries for these checks. Run
+   `--virtual-catalog` on Windows to check engine parity, metadata and
+   both states of the DSN checkbox before advancing.
+3. Exercise bound MATCH,
    SQLDescribeParam, rank, phrases, prefixes, column filters, proximity
    and trigram searches. Check Cyrillic, Ё/ё, mixed alphabets and part
    numbers. Compare unicode61 with explicit CIS Unicode functions and

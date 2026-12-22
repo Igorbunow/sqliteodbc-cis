@@ -10849,12 +10849,121 @@ database_readonly(DBC *d, const char *catalog, int *readonly)
     return rc == SQLITE_ROW || rc == SQLITE_DONE ? SQLITE_OK : rc;
 }
 
+/* Use the schema-qualified PRAGMA directly. A user table can itself be
+ * named pragma_table_list. SQLite before 3.37 has no classification. */
+static char *
+shadow_query(const char *schema, const char *table)
+{
+    if (!schema) return sqlite3_mprintf("PRAGMA table_list(%Q)", table);
+    if (!table) return sqlite3_mprintf("PRAGMA \"%w\".table_list", schema);
+    return sqlite3_mprintf("PRAGMA \"%w\".table_list(%Q)", schema, table);
+}
+
+/* Return -1 on lookup failure so cursor operations cannot assume a
+ * writable target. Unqualified names resolve TEMP before main, then
+ * attached databases in attachment order. */
+static int
+shadow_table(DBC *d, const char *schema, const char *table)
+{
+    sqlite3_stmt *q = NULL;
+    char *sql;
+    int rc, found = 0, shadow = 0;
+
+    if (d->version < verinfo(3,37,0)) return 0;
+    sql = shadow_query(schema, table);
+    if (!sql) return -1;
+    rc = sqlite3_prepare(d->sqlite, sql, -1, &q, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || !q) return -1;
+    while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+        const char *db = (const char *)sqlite3_column_text(q, 0);
+        const char *kind = (const char *)sqlite3_column_text(q, 2);
+        if (!db || !kind) {
+            sqlite3_finalize(q);
+            return -1;
+        }
+        if (!found || !strcmp(db, "temp") || !strcmp(db, "main")) {
+            shadow = !strcmp(kind, "shadow");
+            found = 1;
+            if (schema || !strcmp(db, "temp")) break;
+        }
+    }
+    sqlite3_finalize(q);
+    return (rc == SQLITE_DONE || rc == SQLITE_ROW) ? shadow : -1;
+}
+
+static int
+shadow_name_compare(const void *a, const void *b)
+{
+    const char *left = *(const char *const *)a;
+    const char *right = *(const char *const *)b;
+    return strcasecmp(left, right);
+}
+
+/* Keep every allocation reachable by the original result destructor. */
+static void
+swap_catalog_rows(char **a, char **b, int width)
+{
+    int i;
+    for (i = 0; i < width; ++i) {
+        char *tmp = a[i];
+        a[i] = b[i];
+        b[i] = tmp;
+    }
+}
+
+/* Classify a schema once per listing. The option applies to the table
+ * argument only. Privilege rows can retain SELECT on an exact match. */
+static SQLRETURN
+filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
+               int column, int exact, int privileges)
+{
+    DBC *d = (DBC *)s->dbc;
+    char **info = NULL, **names = NULL, *sql;
+    int rc, n, cols, i, kept = 0, shadows = 0;
+    int allow = exact && d->exact_shadow;
+
+    if (!*count || d->version < verinfo(3,37,0) || (allow && !privileges))
+        return SQL_SUCCESS;
+    sql = shadow_query(schema ? schema : "main", exact ? rows[width + column] : NULL);
+    if (!sql) return nomem(s);
+    rc = sqlite3_get_table(d->sqlite, sql, &info, &n, &cols, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || (n && cols < 3)) {
+        sqlite3_free_table(info);
+        setstat(s, rc, "cannot classify tables", "HY000");
+        return SQL_ERROR;
+    }
+    for (i = 1; i <= n; ++i) {
+        if (strcmp(info[i * cols + 2], "shadow")) continue;
+        if (!names) {
+            names = xmalloc(n * sizeof(*names));
+            if (!names) { sqlite3_free_table(info); return nomem(s); }
+        }
+        names[shadows++] = info[i * cols + 1];
+    }
+    if (shadows) {
+        qsort(names, shadows, sizeof(*names), shadow_name_compare);
+        for (i = 1; i <= *count; ++i) {
+            char **row = rows + i * width;
+            if (row[column] && bsearch(row + column, names, shadows, sizeof(*names), shadow_name_compare)
+                && (!allow || strcmp(row[width - 2], "SELECT"))) continue;
+            if (++kept != i) swap_catalog_rows(rows + kept * width, row, width);
+        }
+        *count = kept;
+        xfree(names);
+    }
+    sqlite3_free_table(info);
+    return SQL_SUCCESS;
+}
+
 static int
 desc_updatable(STMT *s, const COL *c)
 {
     int readonly;
     if (s->concurrency == SQL_CONCUR_READ_ONLY || !c->table || !*c->table || generated_column(s, c))
         return SQL_ATTR_READONLY;
+    if (shadow_table((DBC *)s->dbc, c->db, c->table)) return SQL_ATTR_READONLY;
     if (database_readonly((DBC *) s->dbc, c->db, &readonly) == SQLITE_OK && readonly)
         return SQL_ATTR_READONLY;
     return SQL_ATTR_READWRITE_UNKNOWN;
@@ -14601,7 +14710,7 @@ view_write(sqlite3 *db, const char *schema, const char *view, const char *op,
 static SQLRETURN
 filter_view_privileges(STMT *s, sqlite3 *db)
 {
-    int i, kept = 0, j;
+    int i, kept = 0;
     int grantor = s->ncols - 4;
 
     for (i = 1; i <= s->nrows; ++i) {
@@ -14619,15 +14728,7 @@ filter_view_privileges(STMT *s, sqlite3 *db)
             }
             if (rc != SQLITE_OK) continue;
         }
-        /* Keep all allocations reachable by sqlite3_free_table. */
-        if (++kept != i) {
-            char **dst = s->rows + kept * s->ncols;
-            for (j = 0; j < s->ncols; ++j) {
-                char *tmp = dst[j];
-                dst[j] = row[j];
-                row[j] = tmp;
-            }
-        }
+        if (++kept != i) swap_catalog_rows(s->rows + kept * s->ncols, row, s->ncols);
     }
     s->nrows = kept;
     return SQL_SUCCESS;
@@ -14681,7 +14782,7 @@ drvprivileges(SQLHSTMT stmt,
     SQLRETURN ret;
     STMT *s;
     DBC *d;
-    int ncols, rc, npatt, readonly;
+    int ncols, rc, npatt, readonly, exact;
     char *errp = NULL, *sql, *tname, *catalog;
     const char *qualifier;
 
@@ -14718,6 +14819,7 @@ drvprivileges(SQLHSTMT stmt,
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx && !qualifier) qualifier = "main";
 #endif
+    exact = !npatt;
     rc = database_readonly(d, catalog, &readonly);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "cannot read query_only (%d)", *s->ov3 ? "HY000" : "S1000", rc);
@@ -14785,6 +14887,11 @@ drvprivileges(SQLHSTMT stmt,
 	    s->nrows = 0;
 	} else {
             s->rowfree = sqlite3_free_table;
+            if (s->nrows) {
+                ret = filter_shadows(s, s->rows[s->ncols], s->rows, &s->nrows,
+                                     s->ncols, 2, exact, 1);
+                if (ret != SQL_SUCCESS) return ret;
+            }
             ret = filter_view_privileges(s, d->sqlite);
             if (ret != SQL_SUCCESS) return ret;
 	}
@@ -15250,6 +15357,18 @@ key_pragma(DBC *d, const char *pragma, const char *object, const char *catalog)
 }
 
 static SQLRETURN
+key_visibility(STMT *s, const char *schema, const char *table)
+{
+    DBC *d = (DBC *)s->dbc;
+    int shadow = d->exact_shadow ? 0 : shadow_table(d, schema, table);
+    if (shadow < 0) {
+        setstat(s, -1, "cannot classify key table", "HY000");
+        return SQL_ERROR;
+    }
+    return shadow ? SQL_NO_DATA : SQL_SUCCESS;
+}
+
+static SQLRETURN
 primary_key_rows(STMT *s, char *tname, const char *catalog)
 {
     DBC *d = (DBC *) s->dbc;
@@ -15259,15 +15378,12 @@ primary_key_rows(STMT *s, char *tname, const char *catalog)
     PTRDIFF_T size;
     char **rowp = NULL, *errp = NULL, *sql;
     if (!s->metadata_id) unescpat(tname);
-    sql = key_pragma(d, "table_info", tname, catalog);
-    if (!sql) {
-	return nomem(s);
-    }
     sret = starttran(s);
-    if (sret != SQL_SUCCESS) {
-	sqlite3_free(sql);
-	return sret;
-    }
+    if (sret != SQL_SUCCESS) return sret;
+    sret = key_visibility(s, catalog, tname);
+    if (sret != SQL_SUCCESS) return sret == SQL_NO_DATA ? SQL_SUCCESS : sret;
+    sql = key_pragma(d, "table_info", tname, catalog);
+    if (!sql) return nomem(s);
     dbtraceapi(d, "sqlite3_get_table", sql);
     ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
     sqlite3_free(sql);
@@ -16705,6 +16821,10 @@ foreign_key_rows(STMT *s, char *pname, char *fname,
         if (!prefix) result = nomem(s);
         else {
             result = schema_foreign_rows(s, pname, fname, schema, prefix, qualified ? schema : NULL);
+            if (result == SQL_SUCCESS)
+                result = filter_shadows(s, schema, s->rows, &s->nrows, s->ncols, 2, *pname != 0, 0);
+            if (result == SQL_SUCCESS)
+                result = filter_shadows(s, schema, s->rows, &s->nrows, s->ncols, 6, *fname != 0, 0);
             if (result == SQL_SUCCESS && *fname && *pname)
                 result = catalog_spelling(s, 1, schema);
             sqlite3_free(prefix);
@@ -19597,6 +19717,7 @@ rowset_target(STMT *s, int need_key)
             }
         }
     }
+    if (shadow_table(d, c->db, c->table)) return 0;
     if (!need_key) {
         return 1;
     }
@@ -22884,6 +23005,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char bigtext[32] = "";
     char decimals[32] = "";
     char checkvalues[32] = "";
+    char exact_shadow[32] = "";
     char trunc_ts[32] = "";
     char strict_len[32] = "";
     char legacy_time[32] = "";
@@ -22957,6 +23079,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
+    getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
@@ -23017,6 +23140,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "BigIntAsText", "0", bigtext, sizeof(bigtext), ODBC_INI);
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
     SQLGetPrivateProfileString(buf, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     SQLGetPrivateProfileString(buf, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     SQLGetPrivateProfileString(buf, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
@@ -23099,6 +23223,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->bigint_as_text = multi_enabled(bigtext);
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
+    d->exact_shadow = multi_enabled(exact_shadow);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
@@ -23334,7 +23459,9 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     char decimals[32] = "";
     int decimals_supplied;
     char checkvalues[32] = "";
+    char exact_shadow[32] = "";
     int checkvalues_supplied;
+    int exact_shadow_supplied;
     char trunc_ts[32] = "";
     int trunc_ts_supplied;
     char strict_len[32] = "";
@@ -23433,6 +23560,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     bigtext_supplied = getdsnattr(buf, "BigIntAsText", bigtext, sizeof(bigtext));
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
+    exact_shadow_supplied = getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     strict_len_supplied = getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     legacy_time_supplied = getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
@@ -23447,6 +23575,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     if (dsn[0] && !checkvalues_supplied)
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
+    if (dsn[0] && !exact_shadow_supplied)
+        SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
     if (dsn[0] && !trunc_ts_supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     if (dsn[0] && !strict_len_supplied)
@@ -23462,6 +23592,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->bigint_as_text = multi_enabled(bigtext);
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
+    d->exact_shadow = multi_enabled(exact_shadow);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
@@ -23628,6 +23759,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"BigIntAsText", bigtext_supplied ? (d->bigint_as_text ? "1" : "0") : NULL},
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
+            {"ExactShadowTables", exact_shadow_supplied ? (d->exact_shadow ? "1" : "0") : NULL},
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
             {"StrictDataLength", strict_len_supplied ? (d->strict_data_length ? "1" : "0") : NULL},
             {"LegacyTimeText", legacy_time_supplied ? (d->legacy_time_text ? "1" : "0") : NULL},
@@ -25575,7 +25707,7 @@ drvtables(SQLHSTMT stmt,
     SQLRETURN ret;
     STMT *s;
     DBC *d;
-    int ncols, asize, rc, npatt;
+    int ncols, asize, rc, npatt = -1;
     char *errp = NULL, *sql, *tname;
     char *catalog;
     const char *qualifier;
@@ -25660,6 +25792,11 @@ query:
 	    s->nrows = 0;
 	} else {
 	    s->rowfree = sqlite3_free_table;
+            if (npatt >= 0 && s->nrows) {
+                ret = filter_shadows(s, s->rows[s->ncols], s->rows, &s->nrows,
+                                     s->ncols, 2, !npatt, 0);
+                if (ret != SQL_SUCCESS) return ret;
+            }
 	}
     } else {
 	s->nrows = 0;
@@ -26029,6 +26166,11 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
     if (errp) {
 	sqlite3_free(errp);
 	errp = NULL;
+    }
+    sret = filter_shadows(s, catalog, trows, &tnrows, tncols, 0, !npatt, 0);
+    if (sret != SQL_SUCCESS) {
+        sqlite3_free_table(trows);
+        return sret;
     }
     /* pass 1: compute number of rows of result set */
     if (tncols * tnrows <= 0) {
@@ -27178,7 +27320,9 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
                 } else if (nr == 1 && nc == 1) schema = names[1];
             }
         }
+        if (sret == SQL_SUCCESS) sret = key_visibility(s, schema, tname);
         if (sret == SQL_SUCCESS) sret = statistics_rows(s, tname, itype, catalog, schema);
+        if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
         if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, schema);
         sqlite3_free_table(names);
     } else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
@@ -30856,7 +31000,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_TRUNCATE_TS        35
 #define KEY_STRICT_LENGTH      36
 #define KEY_LEGACY_TIME_TEXT   37
-#define NUMOFKEYS              38
+#define KEY_EXACT_SHADOW       38
+#define NUMOFKEYS              39
 
 typedef struct {
     BOOL supplied;
@@ -30892,6 +31037,7 @@ static struct {
     { "BigIntAsText", KEY_BIGINT_TEXT },
     { "DecimalTypes", KEY_DECIMAL_TYPES },
     { "CheckCursorValues", KEY_CURSOR_VALUES },
+    { "ExactShadowTables", KEY_EXACT_SHADOW },
     { "TruncateTimestamp", KEY_TRUNCATE_TS },
     { "StrictDataLength", KEY_STRICT_LENGTH },
     { "LegacyTimeText", KEY_LEGACY_TIME_TEXT },
@@ -31170,6 +31316,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_CURSOR_VALUES].supplied) &&
         !WriteVerifiedOption(parent, dsn, "CheckCursorValues",
                              multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_EXACT_SHADOW].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "ExactShadowTables",
+                             multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_TRUNCATE_TS].supplied) &&
         !WriteVerifiedOption(parent, dsn, "TruncateTimestamp",
                              multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0")) return FALSE;
@@ -31348,6 +31497,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_CURSOR_VALUES].supplied)
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", setupdlg->attr[KEY_CURSOR_VALUES].attr,
                                    sizeof(setupdlg->attr[KEY_CURSOR_VALUES].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_EXACT_SHADOW].supplied)
+        SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", setupdlg->attr[KEY_EXACT_SHADOW].attr,
+                                   sizeof(setupdlg->attr[KEY_EXACT_SHADOW].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_TRUNCATE_TS].supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", setupdlg->attr[KEY_TRUNCATE_TS].attr,
                                    sizeof(setupdlg->attr[KEY_TRUNCATE_TS].attr), ODBC_INI);
@@ -31916,6 +32068,7 @@ static const struct {
     { IDC_JDCONV, PAGE_ADVANCED, "Use Julian day numbers for date and time conversion." },
     { IDC_MULTI_SQL, PAGE_ADVANCED, "Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL." },
     { IDC_CURSOR_VALUES, PAGE_ADVANCED, "Default to SQL_CONCUR_VALUES. Cursor updates and deletes compare all selected columns. On conflict (01001), refresh before retrying. Explicit application settings take priority." },
+    { IDC_EXACT_SHADOW, PAGE_ADVANCED, "Allow ODBC metadata for SQLite shadow tables by exact name only. Escape _ and % in patterns. Does not change SQL access or allow cursor writes." },
     { IDC_TRUNCATE_TS, PAGE_COMPAT, "Allow excess fractional seconds to be truncated on TIMESTAMP writes from text or a timestamp structure. Off returns 22008 on precision loss." },
     { IDC_STRICT_LENGTH, PAGE_COMPAT, "Check declared byte counts for text and binary SQLPutData transfers. Off accepts the actual size. On reports Y for SQL_NEED_LONG_DATA_LEN and rejects excess or missing bytes." },
     { IDC_LEGACY_TIME_TEXT, PAGE_COMPAT, "Pass text to TIME and TIMESTAMP unchanged, including invalid dates, offsets and excess digits. Off checks these inputs and converts offsets to UTC." },
@@ -32099,6 +32252,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
+        CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
@@ -32269,6 +32423,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
@@ -32433,6 +32588,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_BIGINT_TEXT, multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr));
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
+        CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
@@ -32532,6 +32688,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_BIGINT_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_BIGINT_TEXT) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
@@ -32744,6 +32901,8 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr) ? "1" : "0") : NULL},
             {"CheckCursorValues", prompt || setupdlg->attr[KEY_CURSOR_VALUES].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0") : NULL},
+            {"ExactShadowTables", prompt || setupdlg->attr[KEY_EXACT_SHADOW].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0") : NULL},
             {"TruncateTimestamp", prompt || setupdlg->attr[KEY_TRUNCATE_TS].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0") : NULL},
             {"StrictDataLength", prompt || setupdlg->attr[KEY_STRICT_LENGTH].supplied ?
@@ -32806,6 +32965,7 @@ retry:
     d->bigint_as_text = multi_enabled(setupdlg->attr[KEY_BIGINT_TEXT].attr);
     d->decimal_types = multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr);
     d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
+    d->exact_shadow = multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr);
     d->truncate_timestamp = multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr);
     d->strict_data_length = multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr);
     d->legacy_time_text = multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr);

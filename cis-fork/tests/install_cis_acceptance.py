@@ -162,6 +162,7 @@ if __name__ == '__main__':
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--virtual-catalog': ('test_virtual_catalog.py', 'virtual catalogs'),
                 '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--row-counts': (None, 'affected row counts'),
                 '--sqlite-errors': ('test_sqlite_errors.py', 'SQLite error diagnostics'),
@@ -233,9 +234,10 @@ if __name__ == '__main__':
                     '--time-text': [selected] + inputs,
                     '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
                     '--rc': rc_checks,
+                    '--virtual-catalog': ['--engines', selected],
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
-                                               '--sqlite-errors', '--engines'],
+                                               '--sqlite-errors', '--engines', '--virtual-catalog'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -259,6 +261,8 @@ if __name__ == '__main__':
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
                 elif '--engines' in checks:
                     required.append('test_windows_diagnostics.py')
+                if '--virtual-catalog' in checks:
+                    required.extend(['test_catalog_state.py', 'test_cursor_values.py', 'test_decimal_types.py'])
                 if '--legacy-handles' in checks:
                     required.append('test_odbc_inventory.py')
                 if '--transactions' in checks or '--parameters' in checks:
@@ -270,7 +274,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--engines', '--rc', '--sqlite-errors', '--row-counts',
+                elif selected in ('--combined', '--engines', '--virtual-catalog', '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
@@ -300,6 +304,10 @@ if __name__ == '__main__':
                     command = [sys.executable, '-X', 'utf8', str(tests / suite)]
                     if key == '--catalog-clients':
                         command.extend(['--package', tests.name])
+                    elif key == '--virtual-catalog':
+                        command.extend(['--package', tests.name])
+                        if selected == '--combined':
+                            command.append('--auto-dsn')
                     elif key == '--engines':
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])
                     elif key == '--computed-integers':

@@ -4,6 +4,39 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Virtual tables and exact shadow metadata in 0.5.0-alpha.2
+
+SQLite 3.37 and newer classify objects with the schema-specific
+`PRAGMA table_list`. Older engines keep their legacy catalog behavior.
+The driver uses the SQLite classification, never a name suffix. SQLTables
+reports a user FTS5 object as TABLE. SQLColumns includes visible and
+generated columns and excludes hidden columns such as rank.
+
+| Table argument | Default or `ExactShadowTables=0` | `ExactShadowTables=1` |
+| --- | --- | --- |
+| Pattern such as `Search%` or `Search_data` | Omit shadow tables | Omit shadow tables |
+| Literal pattern `Search\_data` or identifier `Search_data` with SQL_ATTR_METADATA_ID | Empty for a shadow table | Return matching metadata |
+| Non-pattern table argument in a key, statistics or column privilege call | Empty for a shadow table | Inspect the named table |
+
+SQLTables, SQLColumns and SQLTablePrivileges distinguish an escaped
+literal from an unescaped wildcard. SQLColumnPrivileges always takes a
+literal table name and may still use a column pattern. SQLForeignKeys
+requires the shadow endpoint itself to be named. A request for the other
+endpoint alone cannot enumerate shadow tables.
+
+Shadow privileges are limited to SELECT. SQLSpecialColumns offers no
+best row identifier for a shadow object. Column descriptors report
+read-only and the driver rejects cursor mutations in both modes.
+The option governs ODBC discovery only. Direct SQL remains available
+and modifying internal tables can damage an index.
+
+In the Windows DSN editor and connection prompt, use **Advanced →
+Allow shadow metadata by exact name**. Only 1, yes and true enable the
+option, ignoring case. Explicit connection values take precedence over
+the saved DSN. A completed connection string omits an inherited value
+so replay reads the current DSN. An explicit value is returned as 1 or 0.
+See the [catalog checks](tests/test_virtual_catalog.py).
+
 ## 0.3.0 baseline audit
 
 The driver sources at `6d4fced` match `v0.2.0`. The Windows release DLL
