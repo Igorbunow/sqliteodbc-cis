@@ -7,6 +7,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 **[Download 0.3.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.3.0/sqliteodbc-cis-win64-0.3.0.exe)**
 · [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.3.0)
 
+The [0.4.0 candidate](cis-fork/tests/WINDOWS-ACCEPTANCE.md#040-rc1-upgrade-and-combined-regression)
+passed automated Windows checks. It adds SQLite error details, syntax
+locations and 64-bit affected row counts. Draft acceptance is pending.
+
 Version 0.3.0 bundles SQLite 3.55.0 and adds transaction safeguards,
 parameter and timestamp validation, and support for long data of unknown
 length. Review the [upgrade and compatibility options](cis-fork/README.md#start-here)

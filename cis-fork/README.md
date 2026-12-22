@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Release candidate 0.4.0-rc.1** targets Windows x64 with SQLite 3.55.0. The installer
+**Version 0.4.0** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 On Windows x64, this build reports signed 64-bit affected row counts
@@ -14,11 +14,10 @@ through SQLRowCount and SQL_DIAG_ROW_COUNT. The count is -1 if unknown
 or outside the range of SQLLEN. Limiting the rows displayed by RETURNING
 does not limit the number of changes counted.
 
-Alpha.1 added SQLite extended result codes and available syntax
+Version 0.4.0 adds SQLite extended result codes and available syntax
 locations to diagnostic messages. NativeError keeps its original value.
 Offsets count UTF-8 bytes from zero within the failing command. The
 message identifies translated SQL and the command number in a batch.
-The stable release remains 0.3.0.
 
 For a 64-bit application on Windows, install the x64 driver and follow
 [Windows configuration](#windows-configuration). Keep the previous

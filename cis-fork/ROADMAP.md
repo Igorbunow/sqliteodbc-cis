@@ -8,7 +8,7 @@ change the shipped version or set release dates.
 | Order | Deliverable | Why now |
 | --- | --- | --- |
 | 1 · 0.4 | Distinguishable SQLite errors and useful syntax locations | The driver returned native code 19 for six distinct constraint failures. |
-| 2 · 0.4 | Reliable affected counts through the ODBC interface | Internal 32-bit arithmetic still limits the x64 path. |
+| 2 · 0.4 | Reliable affected counts through the ODBC interface | Internal 32-bit arithmetic limited the x64 path. |
 | 3 · 0.5 | Consistent SQLite features in the DLL and CLI | A shared source version still leaves a SOUNDEX mismatch. |
 | 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
 | 5 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
@@ -61,9 +61,9 @@ writes and no stale diagnostics. Track manager deviations separately.
 passed. Keep the 0.4 scope at SQLite diagnostics and affected counts.
 The [combined regression](tests/WINDOWS-ACCEPTANCE.md#combined-regression-on-the-installed-alpha2)
 passed on the same installed DLL. The known manager ANSI diagnostic
-length differences were unchanged. Verify the upgrade from alpha.2 to
-0.4.0-rc.1 and run the combined suite on that candidate. Reserve live
-Capture CIS and Altium checks for the draft. Engine changes stay in 0.5.
+length differences were unchanged. The [RC1 upgrade and combined suite](tests/WINDOWS-ACCEPTANCE.md#040-rc1-upgrade-and-combined-regression)
+passed. Verify the draft upgrade from RC1, the combined suite and live
+Capture CIS and Altium workflows before publication. Engine changes stay in 0.5.
 
 **Count contract.** Use the existing unknown value -1 when a direct
 count is indeterminate or a nonnegative sum exceeds signed SQLLEN.

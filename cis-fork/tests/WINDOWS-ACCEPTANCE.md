@@ -1,5 +1,26 @@
 # Windows x64 release acceptance
 
+## 0.4.0-rc.1 upgrade and combined regression
+
+On Windows x64 build 22622 with ACP 1251, run `20261222T194053.896955Z`
+upgraded alpha.2 to local RC1 from `341f594648acbee0611c6d427c2f6bd0e4095554`
+with bundled SQLite 3.55.0. Package manifest SHA-256 was
+`bdf829d48dcf76e5265539ae46c881bb05d5b600cab388023b48e6c27b73ca8b`.
+The installed DLL matched
+`98a849fa16ae4dc6b03f927f708727ef95afeff0b52f1ed15799084ad79843f6`.
+
+Both wizards exited 0. Full component selection, UsageCount 1, all 16
+temporary DSN settings, read-only checks, BIGINT, replay and cleanup
+passed. All 26 stages completed, including 504 client groups, nine
+binding configurations and ODBC/MSDASQL. Diagnostic logs matched alpha.2
+after substituting the DLL digest, including the nine and 42 known ANSI
+length differences. All 126 SQLite cases and 76 direct controls matched.
+
+Independent checks on 389 copied databases passed integrity and foreign
+key checks. Readback confirmed cursor writes, batch and array results,
+replay data and 42 recovery outcomes including 28 committed BLOBs.
+Live Capture CIS and Altium acceptance remains pending on the draft.
+
 ## 0.4.0-alpha.2 affected counts
 
 Windows x64 build 22622, ACP 1251 and manager 03.81.22621.0000 passed
