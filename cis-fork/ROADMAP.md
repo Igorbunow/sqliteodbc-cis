@@ -1,0 +1,184 @@
+# SQLite ODBC CIS roadmap
+
+**Proposal based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
+The supported release target is Windows x64 with bundled SQLite. The
+development branch is `development/0.4.0`. The milestones below describe
+a proposed scope. They do not change the shipped version or set dates.
+
+| Order | Deliverable | Why now |
+| --- | --- | --- |
+| 1 · 0.4 | Distinguishable SQLite errors and useful syntax locations | The driver returned native code 19 for six distinct constraint failures. |
+| 2 · 0.4 | Reliable affected counts through the ODBC interface | Internal 32-bit arithmetic still limits the x64 path. |
+| 3 · 0.5 | Consistent SQLite features in the DLL and CLI | A shared source version still leaves a SOUNDEX mismatch. |
+| 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
+| 5 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
+
+Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
+clients, existing DSNs, transaction semantics and side-by-side installation.
+No client detection or automatic edits to user databases. The primary
+trade-off is to ship error and count fixes independently of new modules
+that can introduce persistent database objects.
+
+## 0.4 Diagnostics and row counts
+
+### 1. Preserve the SQLite failure
+
+**First action.** Turn the [seven local cases](AUDIT-0.3.0.md#direct-error-comparison)
+into a repeatable regression. Record the baseline on the installed 0.3.0
+DLL on the current laptop. Use the existing direct W and manager A/W
+test infrastructure, ODBC 2, 3 and 3.8 and both StepAPI settings.
+No installer change is needed for this baseline.
+
+1. Capture the extended code, message and available offset immediately
+   on the failing connection, before cleanup or another SQLite call can
+   change them. Keep primary result comparisons for control flow.
+   Cover prepare, execution, streaming fetch, deferred input, parameter
+   arrays, positioned and bulk writes, connection setup and commit.
+2. Preserve the first record's NativeError by default. The [deferred
+   array test](tests/test_windows_arrays.py#L149) requires exactly 19.
+   Propose adding the extended number to the message when its primary
+   byte matches the failure. Agree separately on an opt-in if clients
+   need the numeric field itself. Preserve SQLSTATE, row and parameter
+   attribution, record order, timeout and cancellation translation.
+   Never attach stale SQLite detail to a driver-generated error.
+3. Report a zero-based UTF-8 byte offset only when SQLite supplies one.
+   Identify the statement and whether the offset refers to translated
+   SQL. Never present a byte index as a UTF-16 character position or
+   overload SQL_DIAG_COLUMN_NUMBER. Keep SQL text and bound values out
+   of any new diagnostic fields.
+4. Check primary key, unique, foreign key, not-null, check and STRICT
+   failures, malformed SQL after multibyte text, batches and ODBC
+   escapes. Add a real read-only case and reproducible contention.
+   Keep unavailable IOERR and BUSY variants explicitly unverified.
+
+**Done when** the six constraints have distinct extended codes, FROM
+has offset 13 and constraints have no stale offset. Full and truncated
+SQLGetDiagRec and SQLGetDiagField reads must agree on the underlying
+record. Verify retry on the same handle, rollback, final rows, no duplicate
+writes and no stale diagnostics. Track manager deviations separately.
+
+### 2. Carry affected counts without narrowing
+
+1. Start from the [counter review](AUDIT-0.3.0.md#counter-review).
+   Separate the count of affected rows from buffered row allocation,
+   cursor size and row indexes. Use sqlite3_changes64 and
+   sqlite3_total_changes64 where available. Keep a deliberate fallback
+   for builds with older or dynamically loaded APIs.
+2. Check every accumulation and conversion through parameter arrays,
+   deferred resume, batches, RETURNING, SQLSetPos, SQLBulkOperations,
+   SQLRowCount, SQL_DIAG_ROW_COUNT and SQL_DIAG_CURSOR_ROW_COUNT.
+   Keep direct changes separate from trigger effects. Preserve unknown
+   counts such as -1 for an indeterminate view write.
+3. Use deterministic boundary tests around INT_MAX, UINT32_MAX and
+   each target SQLLEN maximum, including cumulative additions crossing
+   those limits. Specify the out-of-range result before implementation.
+   Test narrow destinations on the host and reserve actual x86 claims
+   for an x86 build and run.
+
+**Done when** x64 returns exact representable totals and no path wraps
+or converts an unknown count to a positive value. Check the diagnostic
+header immediately, the cached result after fetch, partial success,
+cancellation, rollback and retry. Pair synthetic boundary checks with
+small real DML and independent reads. Preserve the
+[alpha.369 controls](ODBC_API.md#affected-rows-on-alpha369).
+
+### Existing Windows issues
+
+Continue on the current laptop. Keep the following checks separate from
+the proposed driver fixes.
+
+- The [matched sweep](tests/DIAGNOSTIC-ACCEPTANCE.md#windows-manager-diagnostic-boundaries-on-030)
+  still fails on 12 of 12 failed-connection messages at one capacity.
+  All 12 statement controls and 24 full retries passed. Keep this
+  failure distinct from the known ANSI length differences. Do not
+  broaden the exception list.
+- Keep [explicit descriptor detach](tests/DIAGNOSTIC-ACCEPTANCE.md#explicit-descriptor-recovery-on-030).
+  Implicit shared ARD release can fault on reuse. Retest it only in an
+  isolated process. Keep pooling disabled by default.
+- When a second Windows build is available, repeat those comparisons,
+  pool reset and cancellation with matched inputs and record manager
+  and DLL versions. Require evidence in the driver path before changing
+  behavior. Follow the [second-station plan](ODBC_API.md#follow-up-on-a-second-station-and-application-coverage).
+- Retain the manager-owned inventory results, clean pool reuse and
+  [.NET timestamp retry](tests/WINDOWS-ACCEPTANCE.md#net-timestamp-retry-on-030)
+  as controls. No new exports or relaxed timestamp checks follow from them.
+
+## 0.5 Engine features and search
+
+### 3. Align the packaged engines
+
+Define the common feature flags once for the two SQLite compilations.
+Keep the shell initialization and DLL integration flags separate.
+Preserve DLL SOUNDEX and add the same capability to the CLI. Keep the
+current source pin fixed while comparing feature changes.
+
+**Done when** the packaged DLL through ODBC and the packaged CLI both
+report the expected version, compile options, modules and functions.
+Compare the shared subset of `PRAGMA compile_options`,
+`pragma_module_list` and `pragma_function_list`. Document shell-only and
+driver-only entries. Execute positive and negative SQL controls, including
+SOUNDEX, math, JSONB, Unicode and each selected module. Test the same
+synthetic database from both binaries. Record hashes and package size.
+
+### 4. Introduce FTS5 with catalog rules
+
+1. Start with a disposable component library and a plain-table control.
+   Define discovery behavior before enabling the module in a release.
+   Proposed default for broad listings is to show user virtual tables
+   as tables and omit classified shadow objects. Decide exact-name
+   access and any explicit opt-in for tooling before rollout.
+2. Use table_list where available. Preserve the older SQLite fallback.
+   Avoid suffix guessing. A real user table named Parts_data must survive.
+   Check SQLTables, SQLColumns, keys, statistics, privileges and cursor
+   editability for main, TEMP and attached schemas, name collisions,
+   CatalogMode, metadata identifiers, patterns and generated columns.
+   Preserve hidden-column handling. Never infer a writable key from a
+   shadow object or a partial unique index.
+3. Enable FTS5 for both binaries in the test build. Exercise bound MATCH,
+   SQLDescribeParam, rank, phrases, prefixes, column filters, proximity
+   and trigram searches. Check Cyrillic, Ё/ё, mixed alphabets and part
+   numbers. Compare unicode61 with explicit CIS Unicode functions and
+   test the restrictions of the read-only UnicodeSearch preview.
+4. Verify indexed inserts, updates, deletes, transaction rollback,
+   reopen and integrity. Check how an older client without FTS5 handles
+   a copy. Document database portability and removal of test fixtures.
+
+**Done when** the fixture returns the expected hits and ranking, the
+catalog tests pass and real library pickers show the intended objects.
+Keep ordinary LIKE and existing application SQL unchanged. FTS5 benefits
+queries using a suitable index and search expression. Users own creation
+and maintenance of their search schema.
+
+## Later work
+
+Choose subsequent increments independently. Each requires a use case
+and an observable acceptance check. The [audit](AUDIT-0.3.0.md) records
+the current capabilities and original priorities.
+
+| Candidate | Entry condition and completion check |
+| --- | --- |
+| R-Tree, DBSTAT, Percentile | Reuse the feature comparison. Check bounding box queries and shadow metadata, read-only page totals, or median and percentile types, NULLs and errors respectively. Release independently if useful. |
+| FTS3 and FTS4 | A legacy fixture needs them. Open, search, update and reopen copies through both engines. |
+| STAT4 | Compare ANALYZE, query plans and timings on representative skewed libraries before changing planner defaults. |
+| Performance counters | A reproducible slow operation justifies collection. Use opt-in aggregate counters without SQL, paths or parameter values. Measure overhead and preserve reprepare detection. |
+| Engine options | Add only requested controls from the [eight proposals](AUDIT-0.3.0.md#data-transfer-engine-controls-and-diagnostics). Check units, bounds, default preservation, persistence, connection overrides, readback and reset before reuse. |
+| Incremental BLOB I/O | Demonstrate a memory limit first. Measure peak memory and verify byte equality for eligible rowid reads. Treat fixed-size writes separately, with atomic rollback, cancellation and a safe buffered fallback for unsuitable queries and WITHOUT ROWID. |
+| NFC/NFD and linguistic ordering | Require real comparison examples, separately versioned behavior and a cross-client index compatibility plan. |
+| Named parameters and optional APIs | Keep positional binding. Revisit only with a client contract. The [optional interfaces](AUDIT-0.3.0.md#optional-interfaces-and-exclusions) and CARRAY need ownership and lifetime rules. Leave DBPAGE disabled. |
+| Ports | Windows x86 follows count and ABI checks. Linux amd64 distribution and ARM64 need their own manager and installer tests. Require connect, read, write and rollback per target. Keep XP, Capture 17.x and other architectures separate. |
+
+## Release checks
+
+1. Freeze the agreed scope. Record the exact commit, bundled source,
+   build version and package digests. Run focused regressions first,
+   then the [combined Windows suite](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+   on one candidate. Verify upgrade, DSN preservation, cleanup, recovery,
+   independent file contents and rollback. Keep failures and exceptions visible.
+2. Reuse valid results for unchanged bytes. For a changed release DLL,
+   verify Capture CIS switching, derivation, BIGINT and Unicode search
+   and Altium DbLib browsing on the actual draft. Check external writes
+   and rollback separately. Limit claims to the tested workflows.
+3. Update compatibility notes and test records. Review remaining risks
+   before an RC or release decision. Master integration, release builds,
+   tags and publication remain separate decisions. Publish only the
+   verified draft assets without rebuilding.

@@ -16,7 +16,8 @@ Windows may report an unknown publisher.
 The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
 passed the upgrade from RC1, the combined regression, Capture CIS 25.1
 and Altium Designer 22.9.1 DbLib browsing. See the
-[ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work).
+[ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work)
+and the [development roadmap](cis-fork/ROADMAP.md).
 
 **Applications that need rollback should leave NoTXN disabled (default).**
 On 0.2.0 with NoTXN enabled, the driver can report a successful rollback

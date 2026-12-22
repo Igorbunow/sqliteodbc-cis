@@ -1505,6 +1505,10 @@ detachment through the Windows manager remains necessary on this host.
 
 ## Remaining work
 
+The [development roadmap](ROADMAP.md) proposes the next driver and
+SQLite changes. The [0.3.0 audit](AUDIT-0.3.0.md) compares the shipped
+features with the proposals from 0.2.0-alpha.303.
+
 ### Windows x64 baseline for 0.3.0
 
 The [release acceptance record](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
