@@ -433,11 +433,11 @@ typedef struct stmt {
     sqlite_int64 forward_key;    /**< First variable bookmark of a forward batch */
     int forward_key_valid;       /**< The first row supplied a bookmark */
     int insensitive;           /**< Force a materialized cursor snapshot */
-    SQLLEN changed_rows;        /**< Changes from positioned or bulk DML */
+    SQLLEN changed_rows;        /**< Cached affected rows for all writes, -1 if unknown */
     SQLUSMALLINT *row_oper;     /**< SQL_ATTR_ROW_OPERATION_PTR */
     SQLULEN paramset_size;	/**< SQL_ATTR_PARAMSET_SIZE */
     SQLULEN paramset_count;	/**< Internal for paramset */
-    SQLUINTEGER paramset_nrows;	/**< Row count for paramset handling */
+    int paramset_nrows;         /**< Buffered result rows across parameter sets */
     int paramset_capacity;       /**< Allocated pointer slots in cumulative SELECT results */
     SQLULEN max_rows;		/**< SQL_ATTR_MAX_ROWS */
     SQLULEN max_length;         /**< SQL_ATTR_MAX_LENGTH, zero means unlimited */

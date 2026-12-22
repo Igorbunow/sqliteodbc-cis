@@ -186,6 +186,115 @@ def transitions(api, db, more, note):
             header(api, st, 0)
 
 
+def partial_counts(api, db, cancel, unit):
+    """Inspect the header before SQLRowCount clears it, then retry after rollback."""
+    cancel.argtypes, cancel.restype = [P], S
+    for returning in (False, True):
+        for abort in (False, True):
+            with api.handle(3, db) as st:
+                sql = 'INSERT INTO hits VALUES(?)' + (' RETURNING id' if returning else '')
+                ids, sizes = (I * 3)(1, 2, 3), (L * 3)(4, 4, -2)
+                option(api, st, 22, 3)
+                api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare retry')
+                api.ok(api.bindparam(st, 1, 1, 4, 4, 10, 0, ids, 4, sizes), 'Bind retry')
+                for retry in (False, True):
+                    api.sql(db, 'BEGIN')
+                    try:
+                        if retry:
+                            sizes[2] = 4
+                            api.ok(api.execute(st), 'Retry same array')
+                        else:
+                            token = P()
+                            require(api.execute(st) == 99 and api.paramdata(st, C.byref(token)) == 99,
+                                    'Expected third set')
+                            api.ok(api.putdata(st, C.byref(I(1)), 4), 'Supply duplicate')
+                            if abort:
+                                api.ok(cancel(st), 'Cancel after put')
+                            else:
+                                require(api.paramdata(st, C.byref(token)) == -1, 'Expected duplicate')
+                                api.expect_state(st, -1, '23000')
+                        rows = 3 if retry else 2
+                        header(api, st, rows if retry and returning else 0)
+                        api.affected(st, reported_total(unit, rows))
+                        if retry and returning:
+                            api.ok(api.close(st, 0), 'Close retry cursor')
+                        api.sql(db, 'SELECT count(*) FROM hits', rows)
+                        api.sql(db, 'SELECT count(*) FROM audit', rows * 2)
+                    finally:
+                        api.sql(db, 'ROLLBACK')
+                    api.sql(db, 'SELECT count(*) FROM hits', 0)
+
+
+def reported_total(unit, rows):
+    total = unit * rows
+    return total if total < 1 << (8 * C.sizeof(L) - 1) else -1
+
+
+def write_counts(api, db, more, cancel, note, unit=1):
+    """The native boundary harness scales only the reported direct changes."""
+    def check(st, count, rows=0):
+        header(api, st, rows)
+        api.affected(st, count)
+
+    note('Testing', 'direct changes, triggers, arrays, RETURNING and batch counts', unit)
+    api.sql(db, 'CREATE TABLE hits(id INTEGER PRIMARY KEY)')
+    api.sql(db, 'CREATE TABLE audit(id INTEGER)')
+    api.sql(db, 'CREATE TEMP TRIGGER record AFTER INSERT ON hits BEGIN '
+            'INSERT INTO audit VALUES(new.id),(new.id); END')
+    api.sql(db, 'CREATE TEMP VIEW edits AS SELECT * FROM hits')
+    api.sql(db, 'CREATE TEMP TRIGGER forward INSTEAD OF INSERT ON edits BEGIN '
+            'INSERT INTO hits VALUES(new.id); END')
+    if api.direct:
+        partial_counts(api, db, cancel, unit)
+        note('PASS partial counts, cancel, rollback and retry', unit)
+    for returning in (False, True):
+        for deferred in (False, True):
+            api.sql(db, 'BEGIN')
+            try:
+                with api.handle(3, db) as st:
+                    sql = 'INSERT INTO hits VALUES(?)' + (' RETURNING id' if returning else '')
+                    values, sizes = (I * 3)(1, 2, 3), (L * 3)(4, -2 if deferred else 4, 4)
+                    option(api, st, 22, 3)
+                    if returning:
+                        option(api, st, 1, 2)
+                    api.ok(api.prepare(st, api.inbuf(sql), -3), 'Prepare array')
+                    api.ok(api.bindparam(st, 1, 1, 4, 4, 10, 0, values, 4, sizes), 'Bind ids')
+                    rc = api.execute(st)
+                    if deferred:
+                        token = P()
+                        require(rc == 99 and api.paramdata(st, C.byref(token)) == 99,
+                                'Expected data for set 2')
+                        api.ok(api.putdata(st, C.byref(I(2)), 4), 'Supply second id')
+                        rc = api.paramdata(st, C.byref(token))
+                    api.ok(rc, 'Execute array')
+                    check(st, reported_total(unit, 3), 2 if returning else 0)
+                    if returning:
+                        for key in (1, 2):
+                            api.ok(api.fetch(st), 'Fetch RETURNING')
+                            api.read(st, 1, 4, (bytes(I(key)), 4))
+                        require(api.fetch(st) == 100, 'Unexpected third row past MAX_ROWS')
+                        api.affected(st, reported_total(unit, 3), header=0)
+                api.sql(db, 'SELECT count(*) FROM hits', 3)
+                api.sql(db, 'SELECT count(*) FROM audit', 6)
+            finally:
+                api.sql(db, 'ROLLBACK')
+            api.sql(db, 'SELECT count(*) FROM hits', 0)
+
+    with api.handle(3, db) as st:
+        batch = ('INSERT INTO edits VALUES(1); INSERT INTO hits VALUES(2); '
+                 'UPDATE hits SET id=id WHERE id=8')
+        api.ok(api.exec(st, api.inbuf(batch), -3), 'View write')
+        check(st, -1)
+        api.ok(more(st), 'New count after unknown')
+        check(st, unit)
+        api.ok(more(st), 'No matching rows')
+        check(st, 0)
+        require(more(st) == 100, 'Extra batch result')
+    api.sql(db, 'SELECT count(*) FROM hits', 2)
+    api.sql(db, 'SELECT count(*) FROM audit', 4)
+    note('PASS array and batch counts', unit)
+
+
 def run(folder, note):
     parser = argparse.ArgumentParser(description=__doc__)
     if WIN:
@@ -218,11 +327,17 @@ def run(folder, note):
                 boundaries(api, db, peer, step, note)
             with api.opened(settings + 'MultiStatements=1;') as db:
                 transitions(api, db, more, note)
+                write_counts(api, db, more, lib.SQLCancel, note)
             with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as verify:
+                require(verify.execute('SELECT id FROM hits ORDER BY id').fetchall() == [(1,), (2,)],
+                        'Unexpected committed direct writes')
+                require(verify.execute('SELECT id FROM audit ORDER BY id').fetchall() ==
+                        [(1,), (1,), (2,), (2,)], 'Unexpected trigger writes')
                 require(verify.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
                 require(verify.execute('SELECT v FROM parts ORDER BY id').fetchall() ==
                         [(10,), (21,), (30,), (40,), (50,)], 'Unexpected committed data')
             note('PASS cursor limits', label)
+    note('PASS WRITE COUNTS 24 arrays 6 batches 8 direct failures and retries')
     note('PASS CURSOR LIMITS 432 scans 24 catalogs 6 peer commits')
 
 

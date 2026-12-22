@@ -1221,6 +1221,51 @@ concurrency requests.
 
 Windows acceptance passed with [alpha.369](#affected-rows-on-alpha369).
 
+## Affected rows on 0.4.0-alpha.2
+
+The bundled x64 driver reads direct changes with sqlite3_changes64.
+It uses sqlite3_total_changes64 only to detect indirect writes when
+SQLite reports zero direct changes. An INSTEAD OF trigger that modifies
+a base table can therefore give -1. An ordinary direct insert still
+counts as one even if a trigger writes additional rows. Builds linked
+to SQLite before 3.37 and the legacy dynamic loader use the int APIs.
+Individual values outside that older API's range remain unverified.
+
+The affected count is cached as signed SQLLEN independently of the
+buffered result size. The maximum exact x64 count is 9223372036854775807.
+An unknown value or an addition beyond the destination's signed range
+gives -1 for the rest of that result. This does not change the outcome of
+a write. Only a known zero can take the existing SQL_NO_DATA path.
+SQLMoreResults starts a fresh count for the next command.
+
+Read SQL_DIAG_ROW_COUNT before making another ordinary statement call.
+SQLRowCount keeps the cached value across fetches. Completed parameter
+sets contribute once, including when later input is deferred, fails or
+is canceled. A retry starts over. SQL_DIAG_CURSOR_ROW_COUNT follows
+the result set, including MAX_ROWS for RETURNING. Buffered row indexes
+and allocation limits are unchanged. Positioned and bulk calls still
+count successful slots within their existing rowset limit.
+
+On Debian amd64, run
+`python3 -B cis-fork/tests/test_native_row_counts.py --sanitize`.
+The test compiles a private driver with system SQLite. It varies the
+counts reported for small real writes. With the original alpha.1 code,
+the x64 diagnostic header returned -2147483648 for 2147483648.
+Alpha.2 returned the exact boundary counts, including UINT32_MAX + 1
+and the maximum SQLLEN. Both widths passed 54 additions each under
+UBSan. The 32-bit destination is a host simulation. This test does not
+perform billions of writes or run an x86 driver.
+
+The bundled 3.55.0 library passed
+[test_cursor_limits.py](tests/test_cursor_limits.py) through direct W
+and unixODBC W/A with StepAPI off and on. Checks covered 24 arrays,
+six batches across unknown, positive and zero counts, and eight direct
+failure or cancel cases with rollback and retry. All six files retained
+two direct inserts and four trigger inserts. The fallback branch passed
+the same cases with the 64-bit APIs disabled at compile time. The
+[existing controls](#affected-rows-on-alpha369) passed for 36 cursor
+writes and 24 ordinary statements. Windows acceptance is pending.
+
 ## Affected rows on alpha.369
 
 On alpha.368, two-row updates and deletes through SQLSetPos and

@@ -8007,6 +8007,40 @@ restore_parameter_bindings(STMT *s)
     }
 }
 
+/* Preserve SQLite's direct change count. Total changes are only a signal
+ * for INSTEAD OF triggers, never the number of rows to report to ODBC.
+ * The optional loader and older linked engines expose only the int APIs. */
+static sqlite3_int64
+direct_changes(sqlite3 *db)
+{
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3037000
+    return sqlite3_changes64(db);
+#else
+    return sqlite3_changes(db);
+#endif
+}
+
+static sqlite3_int64
+total_changes(sqlite3 *db)
+{
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3037000
+    return sqlite3_total_changes64(db);
+#else
+    return sqlite3_total_changes(db);
+#endif
+}
+
+/* A completed write must not be retried because its count is unknown.
+ * Check before narrowing or adding, including on a 32-bit SQLLEN ABI. */
+static SQLLEN
+add_changes(SQLLEN completed, sqlite3_int64 direct)
+{
+    const sqlite3_int64 limit = (sqlite3_int64)(((SQLULEN)-1) >> 1);
+
+    if (completed < 0 || direct < 0 || direct > limit - completed) return -1;
+    return completed + (SQLLEN)direct;
+}
+
 /* Cancellation and failure discard buffered rows, not completed writes. */
 static void
 discard_parameter_result(STMT *s)
@@ -8055,12 +8089,12 @@ finish_parameter_sets(STMT *s, SQLRETURN ret)
     restore_parameter_bindings(s);
     /* A failed execution has no cursor. Zero rows would instead describe
      * a valid empty result and prevent a retry with corrected inputs. */
-    if (ret == SQL_ERROR && s->isselect == 1)
-        discard_parameter_result(s);
-    else
-        s->nrows = s->paramset_nrows;
+    if (s->isselect == 1) {
+        if (ret == SQL_ERROR) discard_parameter_result(s);
+        else s->nrows = s->paramset_nrows;
+    }
     if (ret == SQL_ERROR && s->nparams && s->paramset_size > 1)
-        s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
+        s->diag_row_count = s->changed_rows;
     if (s->parm_proc) {
         *s->parm_proc = s->paramset_count;
     }
@@ -14442,6 +14476,7 @@ noconn:
     s->nrows = 0;
     s->rowp = s->rowprs = -1;
     s->isselect = -1;
+    s->changed_rows = 0;
     /* A catalog always uses ordinal bookmarks, even after a keyed SELECT. */
     s->has_rowid = -1;
     if (nret) {
@@ -18142,10 +18177,11 @@ drvgetdiagfield(SQLSMALLINT htype, SQLHANDLE handle, SQLSMALLINT recno,
         goto done;
     case SQL_DIAG_ROW_COUNT:
         if (s && info) {
-            /* SQLCancel marks pending RETURNING input without taking the
-             * statement lock. Completed sets survive deferred cleanup. */
-            *((SQLLEN *) info) = s->returning_rows && s->paramset_count &&
-                op_load(s) == OP_ABORTED ? s->changed_rows : s->diag_row_count;
+            /* SQLCancel can mark pending input before the next locked
+             * operation discards the buffers. Keep completed writes. */
+            *((SQLLEN *) info) = !s->batch_pending_count && s->paramset_count &&
+                (!s->isselect || s->returning_rows) && op_load(s) == OP_ABORTED
+                ? s->changed_rows : s->diag_row_count;
             ret = SQL_SUCCESS;
         }
         goto done;
@@ -19845,7 +19881,7 @@ change_row(STMT *s, sqlite3_stmt *stmt, int op, int slot, int row,
         append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
         return SQL_ERROR;
     }
-    if (!sqlite3_changes(d->sqlite)) {
+    if (!direct_changes(d->sqlite)) {
         if (op != SQL_ADD && s->concurrency == SQL_CONCUR_VALUES) return SQL_NO_DATA;
         setstat(s, -1, "row no longer available", "HY109");
         return SQL_ERROR;
@@ -24408,7 +24444,7 @@ freeresult(STMT *s, int clrcols)
         s->fallback_type = 0;
     }
     s->row_count0 = 0;
-    s->changed_rows = 0;
+    s->changed_rows = s->isselect ? 0 : -1;
     s->row_count_result = 0;
     s->stream_total = 0;
     freep(&s->cellbytes);
@@ -28087,7 +28123,7 @@ SQLRowCount(SQLHSTMT stmt, SQLLEN *nrows)
     }
     s = (STMT *) stmt;
     if (nrows) {
-	*nrows = s->isselect ? s->changed_rows : s->nrows;
+	*nrows = s->changed_rows;
     }
     HSTMT_UNLOCK(stmt);
     return SQL_SUCCESS;
@@ -29106,6 +29142,7 @@ clear_preparation(STMT *s)
     s->nparams = 0;
     s->prepared_ipd_count = s->auto_ipd ? s->batch_total : 0;
     s->isselect = 0;
+    s->changed_rows = -1;
     s->returning_rows = 0;
 }
 
@@ -29258,6 +29295,7 @@ noconn:
     mkbindcols(s, s->ncols);
     s->paramset_count = 0;
     s->prepared_ipd_count = s->auto_ipd ? max(0, s->nparams) : 0;
+    s->changed_rows = s->isselect ? 0 : -1;
     s->explicitly_prepared = !executing;
     return SQL_SUCCESS;
 }
@@ -29750,10 +29788,12 @@ drvexecute(SQLHSTMT stmt, int initial)
     DBC *d;
     char *errp = NULL;
     SQLiteFailure error;
-    int rc, i, ncols = 0, nrows = 0, before;
+    int rc, i, ncols = 0;
+    sqlite3_int64 before, direct;
+    SQLLEN completed;
     STMT *source = NULL;
     int deleting = 0, conflict = 0;
-    int append;
+    int append, count_changes;
     char *positioned = NULL;
     SQLRETURN ret;
 
@@ -29774,6 +29814,7 @@ noconn:
 	return SQL_ERROR;
     }
     s->row_count_result = 0;
+    if (initial) s->changed_rows = 0;
     if (s->batch_values) {
         s->paramset_count = s->paramset_nrows = 0;
         ret = starttran(s);
@@ -29794,13 +29835,11 @@ unbound:
     }
     if (initial) {
         s->paramset_count = s->paramset_nrows = 0;
-        if (s->returning_rows) s->changed_rows = 0;
         if (s->parm_proc) {
             *s->parm_proc = 0;
         }
     } else {
         /* SQLParamData resumes the current set with its populated buffers. */
-        nrows = s->paramset_nrows;
         goto execute_set;
     }
 next_set:
@@ -29829,7 +29868,13 @@ execute_set:
     if (ret != SQL_SUCCESS) goto cleanup;
 converted:
     append = s->isselect == 1 && s->nparams && s->paramset_nrows && s->rows;
-    if (!append) freeresult(s, 0);
+    /* Releasing a result also clears its cached count. A parameter array
+     * is one execution even when every set uses a fresh row buffer. */
+    completed = s->changed_rows;
+    if (!append) {
+        freeresult(s, 0);
+        s->changed_rows = completed;
+    }
     if (stream_candidate(s, d)) {
 	s->nrows = -1;
 	ret = s3stmt_start(s);
@@ -29843,17 +29888,18 @@ converted:
         if (ret == SQL_NO_DATA) {
             /* The dynamic membership check already found the row missing. */
             conflict = 1;
-            s->nrows = nrows;
             goto done2;
         }
         if (ret != SQL_SUCCESS) goto cleanup;
     }
 #endif
-    before = s->isselect == 0 ? sqlite3_total_changes(d->sqlite) : 0;
+    count_changes = !s->isselect || s->returning_rows;
+    before = count_changes ? total_changes(d->sqlite) : 0;
     rc = drvgettable(s, s->s3stmt ? NULL : positioned ? positioned : (char *) s->query, &s->rows,
 		     &s->nrows, &ncols, &errp, s->nparams, s->batch_values ? s->batch_values + s->batch_index * s->batch_total + s->batch_offset : s->bindparms, source, append, &error);
+    direct = rc == SQLITE_OK && count_changes ? direct_changes(d->sqlite) : 0;
     if (source && positioned && rc == SQLITE_OK) {
-        if (!sqlite3_changes(d->sqlite)) conflict = source->concurrency == SQL_CONCUR_VALUES;
+        if (!direct) conflict = source->concurrency == SQL_CONCUR_VALUES;
         else if (deleting) snapshot_delete(source, source->rowp);
     }
     sqlite3_free(positioned);
@@ -29876,23 +29922,18 @@ converted:
 	errp = NULL;
     }
     s->rowfree = freerows;
-    if (s->isselect <= 0 || s->isselect > 1) {
+    if (count_changes) {
+        if (!direct && before != total_changes(d->sqlite)) direct = -1;
+        completed = add_changes(completed, direct);
+    }
+    if (s->isselect != 1) {
 	/*
 	 * DDL results are immediately released.
 	 * INSERT/UPDATE/DELETE depends on number of columns in
 	 * result set, if zero, result is immediately released.
 	 */
 	if (s->isselect != 0 || ncols == 0) {
-            int direct = sqlite3_changes(d->sqlite);
             freeresult(s, -1);
-            /* INSTEAD OF triggers can write several rows per view row.
-             * Detect activity without counting those rows as direct hits.
-             * An unknown count stays unknown across parameter sets. */
-            if (!s->isselect && !direct && before != sqlite3_total_changes(d->sqlite))
-                nrows = -1;
-            else if (nrows >= 0)
-                nrows += direct;
-	    s->nrows = nrows;
 	} else {
 	    s->ncols = ncols;
 	}
@@ -29907,8 +29948,8 @@ converted:
 	ret = SQL_ERROR;
 	goto cleanup;
     }
-    if (s->returning_rows) s->changed_rows += sqlite3_changes(d->sqlite);
 done:
+    s->changed_rows = completed;
     mkbindcols(s, s->ncols);
 done2:
     ret = SQL_SUCCESS;
@@ -29942,7 +29983,7 @@ done2:
         s->parm_status[s->paramset_count] = conflict ? SQL_PARAM_SUCCESS_WITH_INFO : SQL_PARAM_SUCCESS;
     }
     ++s->paramset_count;
-    s->paramset_nrows = s->nrows;
+    if (s->isselect == 1) s->paramset_nrows = s->nrows;
     if (!conflict && !s->batch_values && s->nparams && s->paramset_count < s->paramset_size) {
         goto next_set;
     }
@@ -29955,12 +29996,12 @@ cleanup:
      * to SQL_NO_DATA if the number of rows affected was 0.
      */
     if (*s->ov3 && s->isselect == 0 &&
-	ret == SQL_SUCCESS && nrows == 0) {
+	ret == SQL_SUCCESS && s->changed_rows == 0) {
 	ret = SQL_NO_DATA;
     }
     if (SQL_SUCCEEDED(ret) || ret == SQL_NO_DATA) {
         s->row_count_result = !cursor_open(s);
-        s->diag_row_count = s->isselect ? s->changed_rows : s->nrows;
+        s->diag_row_count = s->changed_rows;
     }
     return ret;
 }

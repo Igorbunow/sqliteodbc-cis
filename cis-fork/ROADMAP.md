@@ -57,6 +57,12 @@ writes and no stale diagnostics. Track manager deviations separately.
 
 ### 2. Carry affected counts without narrowing
 
+**Next check.** Verify the [alpha.2 counts](ODBC_API.md#affected-rows-on-040-alpha2)
+on the same laptop with the `--row-counts` upgrade selection. Check
+the installed DLL, the two completed writes on failure, the separate
+cursor header and the persisted direct and trigger rows. Review the
+results before freezing the 0.4 scope for combined acceptance.
+
 **Count contract.** Use the existing unknown value -1 when a direct
 count is indeterminate or a nonnegative sum exceeds signed SQLLEN.
 Unknown stays unknown through later sets of that result. Never retry
