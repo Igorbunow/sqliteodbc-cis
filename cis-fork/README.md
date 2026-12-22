@@ -6,8 +6,13 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.4.0** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.5.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+
+The packaged CLI now includes SQLite `soundex()`, as the driver already
+did. Native SQL returns `A226` for `soundex('Ashcraft')` and `?000` for
+`soundex(NULL)`. The ODBC escape `{fn SOUNDEX('Ashcraft')}` still returns
+`A261` and propagates SQL NULL for a NULL argument. FTS5 remains disabled.
 
 On Windows x64, this build reports signed 64-bit affected row counts
 through SQLRowCount and SQL_DIAG_ROW_COUNT. The count is -1 if unknown

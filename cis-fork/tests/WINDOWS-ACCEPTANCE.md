@@ -6,10 +6,8 @@ The [released build](#github-release-v040) uses SQLite 3.55.0.
 The Windows DLL (1,786,152 bytes) and CLI (1,616,168 bytes) contain
 the same source ID and strings for column metadata, math functions,
 THREADSAFE=1 and CIS Unicode. The installer is 2,068,904 bytes.
-Only the DLL contains the SOUNDEX compile option. The
-[MinGW makefile](../../sqliteodbc-0.99991/Makefile.mingw64-cross)
-sets it for the amalgamation. The [packaging script](../packaging/build-win64.sh)
-compiles the CLI separately without it.
+In 0.4.0 only the DLL enables SOUNDEX. The CLI was compiled separately
+without that flag.
 
 On Debian x64, the [comparison](test_engine_features.py) exercised native
 builds of these sources with the corresponding feature flags. Direct
@@ -28,10 +26,16 @@ The two modes each rejected the opposite configuration.
   The CLI created it, ODBC read it and added a row, then the CLI reopened
   and checked both rows and integrity. FTS5 and R-Tree were unavailable.
 
-Windows runtime comparison is pending. Use `--baseline` with the
-0.4.0 package and pinned manifest. The probe checks the installed DLL
-and adjacent CLI, uses a DSN-less connection and saves engine.log,
-cli.json, odbc.json and engine.db in a fresh UTC log directory.
+Windows x64 build 22622 passed `--baseline` in run
+`20261222T210103.169212Z` with probe `0b7c209`. The installed DLL
+matched the release below. The installed CLI SHA-256 was
+`02cdcaa21f508bdfdb0d97e19159688385fbe28b121c6f33a397e21f2c712f39`.
+The Windows reports reproduced the 41 vs 40 compile options, the single
+SQLite function difference and the distinct ODBC escape results. Of the
+217 driver and 227 CLI function registrations, 167 were common. The
+remaining client helpers accounted for 49 driver and 60 CLI entries
+besides SQLite soundex. Independent readback on Debian confirmed both
+JSONB integers (9007199254740993 and 42), the Unicode labels and integrity.
 
 ## GitHub release v0.4.0
 

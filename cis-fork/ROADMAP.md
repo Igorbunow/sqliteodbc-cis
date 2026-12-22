@@ -119,15 +119,13 @@ the proposed driver fixes.
 
 ### 3. Align the packaged engines
 
-Start with the [0.4.0 comparison](tests/WINDOWS-ACCEPTANCE.md#040-engine-baseline)
-on the installed Windows pair. Keep the raw SQLite `soundex()` behavior
-separate from the ODBC `{fn SOUNDEX(...)}` translation. Run the same
-probe without `--baseline` after aligning the build.
-
-Define the common feature flags once for the two SQLite compilations.
-Keep the shell initialization and DLL integration flags separate.
-Preserve DLL SOUNDEX and add the same capability to the CLI. Keep the
-current source pin fixed while comparing feature changes.
+The [0.4.0 Windows comparison](tests/WINDOWS-ACCEPTANCE.md#040-engine-baseline)
+confirmed that only the DLL included SQLite soundex. In 0.5.0-alpha.1
+the DLL, packaged CLI and native CLI test use a [shared feature file](packaging/sqlite-features.rsp).
+Shell initialization and DLL integration flags stay separate. The
+SQLite source pin remains 3.55.0. Verify the upgrade with `--engines`
+and require parity on the installed pair before starting the FTS5 work.
+Keep the ODBC `{fn SOUNDEX(...)}` translation independent of SQLite.
 
 **Done when** the packaged DLL through ODBC and the packaged CLI both
 report the expected version, compile options, modules and functions.

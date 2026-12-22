@@ -162,6 +162,7 @@ if __name__ == '__main__':
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--row-counts': (None, 'affected row counts'),
                 '--sqlite-errors': ('test_sqlite_errors.py', 'SQLite error diagnostics'),
                 '--diagnostics-ard': ('test_diagnostics_ard.py', 'diagnostics and shared ARD'),
@@ -234,10 +235,10 @@ if __name__ == '__main__':
                     '--rc': rc_checks,
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
-                                               '--sqlite-errors'],
+                                               '--sqlite-errors', '--engines'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
-                if selected != '--joins':
+                if selected not in ('--joins', '--engines'):
                     required.append('test_windows_default_ctype.py')
                 if '--numeric-metadata' in checks or '--cursor-limits' in checks:
                     required.append('test_decimal_types.py')
@@ -256,6 +257,8 @@ if __name__ == '__main__':
                     required.append('Test-ClientBindings.ps1')
                 if '--diagnostics-ard' in checks:
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
+                elif '--engines' in checks:
+                    required.append('test_windows_diagnostics.py')
                 if '--legacy-handles' in checks:
                     required.append('test_odbc_inventory.py')
                 if '--transactions' in checks or '--parameters' in checks:
@@ -267,7 +270,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--rc', '--sqlite-errors', '--row-counts',
+                elif selected in ('--combined', '--engines', '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
@@ -297,6 +300,8 @@ if __name__ == '__main__':
                     command = [sys.executable, '-X', 'utf8', str(tests / suite)]
                     if key == '--catalog-clients':
                         command.extend(['--package', tests.name])
+                    elif key == '--engines':
+                        command.extend(['--package', tests.name, '--manifest', args[0].lower()])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')
                     elif key == '--cursor-policy':

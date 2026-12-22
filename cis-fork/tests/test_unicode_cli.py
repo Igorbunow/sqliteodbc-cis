@@ -33,7 +33,7 @@ def build_native(work, profile):
     require('SQLITE_SHELL_INIT_PROC();' in (source / 'shell.c').read_text(encoding='utf-8'),
             'SQLite shell initialization hook not found')
     cli = work / 'sqlite3-native'
-    subprocess.run(['cc', '-O0', '-DSQLITE_THREADSAFE=1', '-DSQLITE_ENABLE_COLUMN_METADATA=1',
+    subprocess.run(['cc', '-O0', '@'+str(packaging/'sqlite-features.rsp'),
                     '-DHAVE_READLINE=0', '-DSQLITE_SHELL_INIT_PROC=cis_cli_init',
                     '-I'+str(source), str(source/'shell.c'), str(source/'sqlite3.c'),
                     str(unicode/'cis_cli_init.c'), str(unicode/'cis_unicode.c'),
@@ -109,6 +109,10 @@ def main():
         if args.expected_cli_sha256:
             require(actual.lower() == args.expected_cli_sha256.lower(), 'Unexpected CLI binary')
         run_cli(cli, work, 'SELECT sqlite_version();\n', [version])
+        if args.build_native:
+            run_cli(cli, work, "SELECT soundex('Ashcraft'),sqrt(81)=9,"
+                    "sqlite_compileoption_used('ENABLE_COLUMN_METADATA'),"
+                    "sqlite_compileoption_used('THREADSAFE=1');\n", ['A226|1|1|1'])
         print('PASS: SQLite runtime version', flush=True)
         run_cli(cli, work, f'SELECT char(1025,1046)=char(1105,1078) COLLATE {COLL};\n'
                 "SELECT cis_like_u16_0('%'||char(1105,1078)||'%',char(1025,1046));\n"
