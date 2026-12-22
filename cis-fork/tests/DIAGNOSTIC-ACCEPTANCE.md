@@ -392,3 +392,27 @@ failed connections versus statement errors on this manager. They do not
 establish the behavior of all DBC diagnostics or other Windows versions.
 Use SQLGetDiagRec or reserve space for the terminator when retrying a
 field read. Keep the false-success cases as failures in the sweep.
+
+## Explicit descriptor recovery on 0.3.0
+
+Run `20261222T123552.009161Z` used [the recovery test](test_diagnostics_ard.py)
+from `28f25eb` with `--package cis-2346503 --descriptor-recovery-only`.
+Windows build 22622, manager 03.81.22621.0000, installed DLL SHA-256
+`43e196fffe3420c0c92c43bc98d1f60a3ef5ea704da2dc7c251e26c2143b4337`.
+The five scripts matched the commit. The log matched all 53 expected lines.
+
+| Path | ODBC 3.0 | ODBC 3.8 |
+| --- | --- | --- |
+| Direct W | 4/4 | 4/4 |
+| Manager W | 4/4 | 4/4 |
+
+Each group exercised a shared APD with a peer APD or ARD. Eight missing-table
+errors returned HY000 and native code 1. Eight deferred integer inputs reached
+SQL_NEED_DATA, returned the expected token and were canceled with SQLCancel.
+In all 16 cases both statements explicitly detached before descriptor release,
+recovered their original descriptor identities and returned distinct integers
+41 and 42 with four-byte lengths after rebinding. Cleanup completed.
+
+This covers cancellation before SQLPutData and reuse after rebinding.
+[Implicit shared release](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+remains outside this test.
