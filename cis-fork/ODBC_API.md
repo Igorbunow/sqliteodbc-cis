@@ -4,6 +4,39 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## DBSTAT and percentiles in 0.6.0-alpha.1
+
+The [shared build flags](packaging/sqlite-features.rsp) enable
+`SQLITE_ENABLE_DBSTAT_VTAB` and `SQLITE_ENABLE_PERCENTILE` in the driver
+and CLI. DBPAGE remains disabled. These changes add no DSN settings
+or ODBC exports. Use ordinary SQLite SQL. The two-argument functions
+take the value first and a constant fraction or percentage second.
+
+The [statistics suite](tests/test_engine_statistics.py) runs after
+[engine parity](tests/test_engine_features.py) with `--statistics` and
+as stage 31 of `--combined`. It creates a disposable database via the
+CLI, then reads it through the CLI, the driver directly (W) and the
+Driver Manager (W/A), with StepAPI off and on. Check the final file
+hash against the one taken before read-only access.
+
+- With `aggregate=1`, DBSTAT returns one row per b-tree. Here `pageno`
+  counts pages and `pgsize` totals their bytes. Compare both fields
+  with the per-page report. The fixture uses 4096-byte pages, no
+  auto-vacuum, a small index, an overflow payload and a dropped table.
+  Only in this controlled layout do we require the sum of occupied
+  pages to equal page_count minus freelist_count.
+- For 1, 2, 10, 11 and NULL the median is 6. The 25th percentile
+  is 1.75 by interpolation and 1 by the discrete rule. Empty and
+  all-NULL inputs give NULL. The suite also checks a rolling median
+  and reuses a bound SQL_DOUBLE fraction after invalid statements.
+- Buffered results describe this median as SQL_DOUBLE. StepAPI can
+  describe it as text before fetching. SQL_C_DOUBLE retrieves the same
+  numbers in both paths. Invalid inputs yield HY000 with native code 1
+  on execution or, for these streamed queries, on the first fetch.
+  The SQLite aggregate uses binary64. In the bundled engine
+  `CAST(median(9007199254740993) AS INTEGER)` gives 9007199254740992.
+  BigIntAsText does not change aggregate arithmetic.
+
 ## FTS5 index maintenance and portability
 
 The [lifecycle test](tests/test_fts5_lifecycle.py) uses the eight-part

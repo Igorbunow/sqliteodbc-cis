@@ -2,7 +2,7 @@
 
 **Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
 The supported release target is Windows x64 with bundled SQLite. The
-development branch is `development/0.5.0`. The milestones below do not
+development branch is `development/0.6.0`. The milestones below do not
 change the shipped version or set release dates.
 
 | Order | Deliverable | Why now |
@@ -11,7 +11,9 @@ change the shipped version or set release dates.
 | 2 · 0.4 | Reliable affected counts through the ODBC interface | Internal 32-bit arithmetic limited the x64 path. |
 | 3 · 0.5 | Consistent SQLite features in the DLL and CLI | The 0.4.0 CLI lacked native SOUNDEX. |
 | 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
-| 5 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
+| 5 · 0.6 | DBSTAT and percentile functions | Measure library space and summarize numeric samples. |
+| 6 · 0.6 | R-Tree for ordinary connections | Query rectangular extents and classify existing spatial indexes consistently. |
+| 7 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -183,6 +185,43 @@ Keep ordinary LIKE and existing application SQL unchanged. FTS5 benefits
 queries using a suitable index and search expression. Users own creation
 and maintenance of their search schema.
 
+## 0.6 Statistics and spatial indexes
+
+Keep bundled SQLite 3.55.0 and one shared DLL and CLI feature set.
+Preserve current ODBC type mappings, ordinary SQL, DSN defaults and
+UnicodeSearch restrictions. Do not create objects in user databases.
+
+### 5. Statistics in alpha.1
+
+Use DBSTAT for read-only space reports and Percentile for measurement
+distributions. The [statistics checks](ODBC_API.md#dbstat-and-percentiles-in-060-alpha1)
+cover page totals, free space, overflow, aggregate and window results,
+NULLs, binding reuse, invalid input and unchanged files. Verify upgrade
+from the published 0.5.0 on Windows x64 before enabling R-Tree.
+
+### 6. Spatial queries in alpha.2
+
+- Enable rtree and rtree_i32 in both engines. Check overlap, containment,
+  boundary rounding, signed coordinates, auxiliary columns and 64-bit
+  IDs. Use explicit SQL_C_SBIGINT for large IDs or BigInt=1. SQLite
+  declares the ID as INT, so a 32-bit default read can return 22003.
+- Test ordinary read/write and read-only connections. Check transactions,
+  peer visibility, CLI reopen and rtreecheck. Verify that user tables
+  with names such as Parts_node survive pattern discovery. Filter the
+  three shadow tables per index and retain ExactShadowTables opt-in.
+  Check FTS5 alongside R-Tree and test a copy with an older client.
+- In a Debian trial the 0.5.0 configuration listed R-Tree shadow objects
+  as ordinary tables. It could read unrelated data but lacked the module
+  to query the index. Avoid maintaining spatial files with such clients.
+- Exclude R-Tree from the experimental UnicodeSearch preview. SQLite
+  prepares internal writes when opening an R-Tree, even for SELECT.
+  The preview denied them in the trial. Check this limitation and its
+  effect on metadata and integrity checks before release. Keep the
+  authorizer intact. Leave Geopoly, DBPAGE and STAT4 disabled.
+
+Run combined acceptance on a single candidate. Check real application
+pickers on the release draft with representative user and shadow tables.
+
 ## Later work
 
 Choose subsequent increments independently. Each requires a use case
@@ -191,7 +230,6 @@ the current capabilities and original priorities.
 
 | Candidate | Entry condition and completion check |
 | --- | --- |
-| R-Tree, DBSTAT, Percentile | Reuse the feature comparison. Check bounding box queries and shadow metadata, read-only page totals, or median and percentile types, NULLs and errors respectively. Release independently if useful. |
 | FTS3 and FTS4 | A legacy fixture needs them. Open, search, update and reopen copies through both engines. |
 | STAT4 | Compare ANALYZE, query plans and timings on representative skewed libraries before changing planner defaults. |
 | Performance counters | A reproducible slow operation justifies collection. Use opt-in aggregate counters without SQL, paths or parameter values. Measure overhead and preserve reprepare detection. |

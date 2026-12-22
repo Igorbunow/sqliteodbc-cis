@@ -6,8 +6,29 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.5.0** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.6.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+
+The driver and CLI include DBSTAT and the SQLite percentile functions.
+For a space report, run this query on a library you can read.
+
+```sql
+SELECT name, pageno AS pages, pgsize AS bytes
+FROM dbstat WHERE aggregate = 1 ORDER BY bytes DESC;
+```
+
+The report covers table and index b-trees, including overflow pages.
+Free pages are excluded. No report table or index is created. A stored
+object named `dbstat` can take precedence over the built-in module.
+
+For a numeric measurement column, use `SELECT median(v),
+percentile_cont(v, 0.95) FROM Samples`. The equivalent percentage is
+`percentile(v, 95)`. For the lower observed value use
+`percentile_disc(v, 0.95)`. NULL inputs are skipped. These functions
+use floating point and allocate memory for the values in each group.
+Keep identifiers and exact 64-bit integers out of percentile calculations.
+Older SQLite builds may lack these functions and DBSTAT. Check every
+client before referencing them in shared views or application queries.
 
 The packaged CLI now includes SQLite `soundex()`, as the driver already
 did. Native SQL returns `A226` for `soundex('Ashcraft')` and `?000` for

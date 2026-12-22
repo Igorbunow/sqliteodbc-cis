@@ -108,7 +108,8 @@ def odbc(api, dbc, sql, error=None):
             rows.append(buf.value.decode('ascii'))
 
 
-def exercise(name, query, folder, soundex, fts5):
+def exercise(name, query, folder, baseline):
+    soundex = name == 'odbc' or not baseline
     result = {}
     for row in query(INVENTORY.strip()):
         key, value = row.split('|', 1)
@@ -131,15 +132,20 @@ def exercise(name, query, folder, soundex, fts5):
     for sql, expected in CHECKS:
         rows = query(sql)
         require(rows == [expected], f'{name} {sql}: {rows}')
-    require(('ENABLE_FTS5' in options) == fts5 and ('fts5' in result['module']) == fts5,
+    require(('ENABLE_FTS5' in options) == ('fts5' in result['module']) == (not baseline),
             f'{name} FTS5 availability')
-    if fts5:
-        # The CLI opens a fresh session on every call, so use a persistent
-        # table for the cross-client test and a separate TEMP negative control.
+    if baseline:
+        query('CREATE VIRTUAL TABLE temp.probe USING fts5(body)', 'no such module: fts5')
+    else:
         require(query("SELECT count(*) FROM library WHERE library MATCH 'resistor'") == ['1'],
                 f'{name} FTS5 search')
-    else:
-        query('CREATE VIRTUAL TABLE temp.probe USING fts5(body)', 'no such module: fts5')
+        require({'ENABLE_DBSTAT_VTAB', 'ENABLE_PERCENTILE'} <= options
+                and 'dbstat' in result['module'], f'{name} missing statistics features')
+        stats = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('1|')}
+        require({('median', '1', 'w'), ('percentile', '2', 'w'), ('percentile_cont', '2', 'w'),
+                 ('percentile_disc', '2', 'w')} <= stats, f'{name} missing window aggregates')
+    require('ENABLE_DBPAGE_VTAB' not in options and 'sqlite_dbpage' not in result['module'],
+            f'{name} unexpected raw page access')
     query('CREATE VIRTUAL TABLE temp.probe USING rtree(id,x,y)', 'no such module: rtree')
     require((NATIVE_SOUNDEX in result['function']) == soundex, f'{name} soundex signature')
     if soundex:
@@ -148,7 +154,7 @@ def exercise(name, query, folder, soundex, fts5):
         require(codes == ['R163|A226|?000'], f'{name} native soundex')
     else:
         query(SOUNDEX, 'no such function: soundex')
-    print('PASS', name, 'math, JSONB and Unicode. R-Tree absent. FTS5', fts5, 'native SOUNDEX', soundex)
+    print('PASS', name, 'math, JSONB and Unicode. R-Tree absent. FTS5', not baseline, 'native SOUNDEX', soundex)
     return result
 
 
@@ -216,9 +222,9 @@ def run(args, folder):
           " payload BLOB); INSERT INTO parts VALUES(1,char(1025,1046),jsonb('[9007199254740993]'))")
     if not args.baseline:
         shell(cli, db, "CREATE VIRTUAL TABLE library USING fts5(body); INSERT INTO library VALUES('resistor')")
-    command = exercise('cli', partial(shell, cli, db), folder, not args.baseline, not args.baseline)
+    command = exercise('cli', partial(shell, cli, db), folder, args.baseline)
     with connection(dll, db) as query:
-        driver = exercise('odbc', query, folder, True, not args.baseline)
+        driver = exercise('odbc', query, folder, args.baseline)
         escaped = query("SELECT {fn SOUNDEX('Ashcraft')}||'|'||({fn SOUNDEX(NULL)} IS NULL)")
         print('ODBC escape Ashcraft, NULL result is NULL', escaped)
         require(escaped == ['A261|1'], 'ODBC escape semantics changed')
