@@ -4,6 +4,33 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## FTS5 search in 0.5.0-alpha.3
+
+The [search suite](tests/test_fts5_search.py) creates an eight-part
+fixture through the driver. It runs 27 bound queries in each of six
+configurations (direct W, manager W/A, StepAPI off/on). The ANSI path
+uses UTF-8 with OEMCP=0 and NoWCHAR=1. Wide input uses SQL_C_WCHAR.
+
+- SQLDescribeParam reports the unbound text fallback for `MATCH ?` and
+  the table-valued form `Words(?)`. SQL_WLONGVARCHAR or SQL_LONGVARCHAR
+  has size 65536. Explicit SQL_WVARCHAR or SQL_VARCHAR bindings report
+  the supplied size of 128, also after result closure and reuse.
+- In this fixture unicode61 matches ЁЖ and ёж together and distinguishes
+  Еж. The part numbers AB-123 and АB-123 start with Latin A and Cyrillic
+  А respectively. Phrase quoting preserves the sequence of tokens.
+  The default unicode61 tokenizer matches cafe and café together.
+- Trigram finds 32f inside STM32F103 and STM32F407. A two-character
+  MATCH has no hits. The default trigram tokenizer and the explicit CIS
+  LIKE function keep the accent distinction in the cafe test.
+- The test checks rank against bm25, prefixes, column filters and NEAR
+  distances. UnicodeSearch changes LIKE independently of MATCH.
+
+In alpha.2 the preview rejected the table_list read used by catalog
+discovery and the data_version read used by FTS5 (SQLite code 23).
+Alpha.3 permits those reads. The new suite checks SQLConnectW and
+SQLDriverConnectW on a disposable Windows User DSN, rejects writes and
+mutable PRAGMAs, and compares the file digest after disconnect.
+
 ## Virtual tables and exact shadow metadata in 0.5.0-alpha.2
 
 SQLite 3.37 and newer classify objects with the schema-specific

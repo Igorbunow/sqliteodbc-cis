@@ -422,15 +422,18 @@ cis_preview_authorizer(void *unused, int action, const char *a,
                   sqlite3_stricmp(b, "blob_export") == 0)) return SQLITE_DENY;
         return SQLITE_OK;
     case SQLITE_PRAGMA:
-        /* Catalog queries issued by the ODBC driver. No writable PRAGMAs. */
+        /* ODBC uses table_list for shadow metadata. FTS5 checks the
+         * index cache with an argument-free data_version read. */
         if (a && (sqlite3_stricmp(a, "table_info") == 0 ||
                   sqlite3_stricmp(a, "table_xinfo") == 0 ||
+                  sqlite3_stricmp(a, "table_list") == 0 ||
                   sqlite3_stricmp(a, "index_list") == 0 ||
                   sqlite3_stricmp(a, "index_info") == 0 ||
                   sqlite3_stricmp(a, "index_xinfo") == 0 ||
                   sqlite3_stricmp(a, "foreign_key_list") == 0 ||
                   sqlite3_stricmp(a, "integrity_check") == 0 ||
                   sqlite3_stricmp(a, "quick_check") == 0 ||
+                  (!b && sqlite3_stricmp(a, "data_version") == 0) ||
                   (!b && sqlite3_stricmp(a, "database_list") == 0))) return SQLITE_OK;
         return SQLITE_DENY;
     default:

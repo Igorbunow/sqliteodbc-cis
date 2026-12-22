@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.5.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.5.0-alpha.3** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The packaged CLI now includes SQLite `soundex()`, as the driver already
@@ -17,6 +17,11 @@ did. Native SQL returns `A226` for `soundex('Ashcraft')` and `?000` for
 Both test binaries include FTS5. Use a disposable database for evaluation.
 The driver does not create search indexes or rewrite existing searches.
 Clients built without FTS5 cannot use the virtual tables.
+Alpha.3 restores catalog reads and enables FTS5 queries in the read-only
+UnicodeSearch preview. Bind a search expression as text in
+`SELECT rowid FROM Words WHERE Words MATCH ? ORDER BY rank`.
+The expression follows the FTS5 query syntax. The index tokenizer
+determines matching even when the preview changes LIKE.
 
 ODBC lists user virtual tables as TABLE and hides tables that SQLite
 classifies as shadow. For administrative inspection, enable **Advanced →

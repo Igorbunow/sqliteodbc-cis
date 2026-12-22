@@ -70,7 +70,13 @@ The Windows static build adds `UnicodeSearch` (0 by default) to DSN configuratio
 
 This is a **read-only research mode for isolated database copies**, not production-ready Unicode search. The driver opens the database with `SQLITE_OPEN_READONLY`, rejects LoadExt/AttachAs/JournalMode, and installs an authorizer allowing reads, transactions, functions (excluding extension loading and blob import/export), and a short list of read-oriented catalog PRAGMAs. All other SQL authorization requests are denied, including creation of temporary tables, DDL, ATTACH and mutable PRAGMAs. Do not rely on this as a general security sandbox. At connection time a conservative scan of main.sqlite_master.sql (ASCII case-insensitive substrings) rejects any occurrence of `like`, `lower` or `upper`; this intentionally includes false positives. It is not a complete SQL parser or a schema migration mechanism. Do not allow other clients to change the schema during preview. Existing databases with dependent schema objects must not be opened in this mode. The driver reports read-only access while preview is active; normal upstream access-mode behavior is unchanged. Test Connection is still a simple database readability check, not a check of this mode.
 
-Native tests (including five new preview groups):
+Starting in 0.5.0-alpha.3, the preview allows the read-only
+`table_list` catalog query (including a table name) and the argument-free
+`data_version` read FTS5 uses to check its index cache. The preview
+keeps its schema checks and write restrictions. Existing FTS5 indexes
+can be queried with MATCH. Preview aliases do not change tokenization.
+
+Native tests including preview checks
 
 ```sh
 python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v

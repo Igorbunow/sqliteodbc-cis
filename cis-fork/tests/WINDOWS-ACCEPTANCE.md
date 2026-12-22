@@ -1,5 +1,39 @@
 # Windows x64 release acceptance
 
+## 0.5.0-alpha.2 virtual catalogs
+
+Windows x64 build 22622 passed `--virtual-catalog` on local build
+`8f4e2e70110440edd6af42a57657b5fd9b1051a4` with bundled SQLite 3.55.0.
+All 35 transferred files matched. The package manifest SHA-256 was
+`f6587d8a193bd8797a8ce12d21c47e264d422c1f981dcb3ed9d11281194ba2dc`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2259808 | `f7808927f79f3f71be332505ebf695c215889d536aa6428d9f871b1a9854a446` |
+| DLL | 1977856 | `86673e8c7bc42084a2978a3ecc87692b82c13ac3caa08ac17ed0a5d61d5be622` |
+| CLI | 1806336 | `484174edda4c8bf2752c29e0106a4944926dafeec724e4506fdd8ff829940113` |
+
+- Upgrade `20261222T212825.256400Z` from alpha.1 passed. Both wizards
+  exited 0. UsageCount was 1 and the component mask was 7. The 16 test
+  DSN settings survived. Read-only SQLConnectW and SQLDriverConnectA,
+  temporary DSN cleanup, DBC, BIGINT and replay passed.
+- Run `20261222T212840.623417Z` matched all 42 SQLite options. Compared
+  with alpha.1 both engines added ENABLE_FTS5, fts5 and fts5vocab, and
+  the same eight function registrations. The CLI created the FTS index,
+  ODBC searched and inserted, then the CLI verified hits and integrity.
+- Run `virtual-20261222T212841.214254Z` passed 24 configurations over
+  direct W and manager W/A, Standard and Main catalogs, absent, enabled,
+  disabled and invalid ExactShadowTables values. The operator enabled and
+  cleared the checkbox. Both stored states, SQLConnect, replay, explicit
+  overrides and temporary DSN cleanup passed.
+- Independent Debian checks verified integrity and foreign keys for all
+  six files, the expected replay edits and both indexed hits. The engine
+  database matched the native fixture byte for byte.
+
+These runs did not combine UnicodeSearch with FTS5. The subsequent
+native preview checks reproduced two denied reads. The alpha.3 suite
+adds specific Windows coverage for that combination.
+
 ## 0.5.0-alpha.1 engine parity
 
 Windows x64 build 22622 passed the upgrade from 0.4.0 in run

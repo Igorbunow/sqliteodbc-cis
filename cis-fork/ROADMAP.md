@@ -150,14 +150,14 @@ synthetic database from both binaries. Record hashes and package size.
    CatalogMode, metadata identifiers, patterns and generated columns.
    Preserve hidden-column handling. Never infer a writable key from a
    shadow object or a partial unique index.
-   Alpha.2 enables FTS5 in both test binaries for these checks. Run
-   `--virtual-catalog` on Windows to check engine parity, metadata and
-   both states of the DSN checkbox before advancing.
-3. Exercise bound MATCH,
-   SQLDescribeParam, rank, phrases, prefixes, column filters, proximity
-   and trigram searches. Check Cyrillic, Ё/ё, mixed alphabets and part
-   numbers. Compare unicode61 with explicit CIS Unicode functions and
-   test the restrictions of the read-only UnicodeSearch preview.
+   [Alpha.2 passed on Windows](tests/WINDOWS-ACCEPTANCE.md#050-alpha2-virtual-catalogs)
+   with FTS5 in both test binaries, including both DSN checkbox states.
+3. Alpha.3 adds [bound MATCH checks](ODBC_API.md#fts5-search-in-050-alpha3)
+   for SQLDescribeParam, rank, phrases, prefixes, column filters, NEAR,
+   trigram, Cyrillic, Ё/ё, mixed alphabets and part numbers. Compare
+   unicode61 with explicit CIS Unicode functions. The preview now permits
+   the catalog and FTS5 reads required by these checks. Run `--fts5`
+   on Windows to verify both connection routes and read-only restrictions.
 4. Verify indexed inserts, updates, deletes, transaction rollback,
    reopen and integrity. Check how an older client without FTS5 handles
    a copy. Document database portability and removal of test fixtures.

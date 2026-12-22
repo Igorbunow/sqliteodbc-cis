@@ -162,6 +162,7 @@ if __name__ == '__main__':
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--fts5': ('test_fts5_search.py', 'FTS5 search'),
                 '--virtual-catalog': ('test_virtual_catalog.py', 'virtual catalogs'),
                 '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--row-counts': (None, 'affected row counts'),
@@ -235,9 +236,10 @@ if __name__ == '__main__':
                     '--clients': ['--time-text'] + inputs + ['--computed-integers', selected],
                     '--rc': rc_checks,
                     '--virtual-catalog': ['--engines', selected],
+                    '--fts5': ['--engines', '--virtual-catalog', selected],
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
-                                               '--sqlite-errors', '--engines', '--virtual-catalog'],
+                                               '--sqlite-errors', '--engines', '--virtual-catalog', '--fts5'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -274,7 +276,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--engines', '--virtual-catalog', '--rc', '--sqlite-errors', '--row-counts',
+                elif selected in ('--combined', '--engines', '--virtual-catalog', '--fts5', '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
@@ -302,11 +304,11 @@ if __name__ == '__main__':
                     suite, description = suites[key]
                     report('Starting', description)
                     command = [sys.executable, '-X', 'utf8', str(tests / suite)]
-                    if key == '--catalog-clients':
+                    if key in ('--catalog-clients', '--fts5'):
                         command.extend(['--package', tests.name])
                     elif key == '--virtual-catalog':
                         command.extend(['--package', tests.name])
-                        if selected == '--combined':
+                        if selected != '--virtual-catalog':
                             command.append('--auto-dsn')
                     elif key == '--engines':
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])

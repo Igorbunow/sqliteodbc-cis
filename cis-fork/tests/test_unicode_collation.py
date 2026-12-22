@@ -308,6 +308,38 @@ class UnicodePreviewTest(unittest.TestCase):
         normal.execute("INSERT INTO t VALUES('normal')")
         normal.commit()
 
+    def test_preview_catalog_and_index_reads(self):
+        if sqlite3.sqlite_version_info < (3, 37):
+            self.skipTest('SQLite table_list requires SQLite 3.37')
+        db = self.open_preview()
+        names = {row[1] for row in db.execute('PRAGMA main.table_list')}
+        self.assertIn('t', names)
+        self.assertEqual(db.execute("PRAGMA main.table_list('t')").fetchone()[2], 'table')
+        self.assertIsInstance(db.execute('PRAGMA main.data_version').fetchone()[0], int)
+        for sql in ('PRAGMA main.data_version=1', 'PRAGMA query_only=0', 'PRAGMA user_version=1'):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.DatabaseError):
+                db.execute(sql)
+
+    def test_preview_fts5(self):
+        db = sqlite3.connect(self.path)
+        try:
+            if not db.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0]:
+                self.skipTest('System Python SQLite lacks FTS5')
+            db.executescript("CREATE VIRTUAL TABLE library USING fts5(body);"
+                             "INSERT INTO library VALUES('Резистор Ёж');")
+        finally:
+            db.close()
+        before = self.path.read_bytes()
+        preview = self.open_preview()
+        self.assertEqual(preview.execute("SELECT rowid FROM library WHERE library MATCH ?",
+                                         ('ёж',)).fetchall(), [(1,)])
+        self.assertEqual(preview.execute('PRAGMA integrity_check').fetchall(), [('ok',)])
+        for sql in ("INSERT INTO library VALUES('x')", "DELETE FROM library",
+                    "INSERT INTO library(library) VALUES('rebuild')"):
+            with self.subTest(sql=sql), self.assertRaises(sqlite3.DatabaseError):
+                preview.execute(sql)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_reject_writable_open(self):
         with self.assertRaisesRegex(sqlite3.OperationalError, 'Unicode preview refused'):
             self.open_preview(False)
