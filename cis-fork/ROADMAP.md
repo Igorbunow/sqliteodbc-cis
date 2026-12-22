@@ -57,11 +57,11 @@ writes and no stale diagnostics. Track manager deviations separately.
 
 ### 2. Carry affected counts without narrowing
 
-**Next check.** Verify the [alpha.2 counts](ODBC_API.md#affected-rows-on-040-alpha2)
-on the same laptop with the `--row-counts` upgrade selection. Check
-the installed DLL, the two completed writes on failure, the separate
-cursor header and the persisted direct and trigger rows. Review the
-results before freezing the 0.4 scope for combined acceptance.
+**Verified on the current laptop.** The [alpha.2 focused checks](tests/WINDOWS-ACCEPTANCE.md#040-alpha2-affected-counts)
+passed. Keep the 0.4 scope at SQLite diagnostics and affected counts.
+Run the [combined regression](tests/WINDOWS-ACCEPTANCE.md#combined-regression-on-the-installed-alpha2)
+on the same installed DLL, then review results and remaining risks before
+deciding on an RC. Engine changes stay in 0.5.
 
 **Count contract.** Use the existing unknown value -1 when a direct
 count is indeterminate or a nonnegative sum exceeds signed SQLLEN.

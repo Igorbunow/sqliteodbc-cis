@@ -1,5 +1,59 @@
 # Windows x64 release acceptance
 
+## 0.4.0-alpha.2 affected counts
+
+Windows x64 build 22622, ACP 1251 and manager 03.81.22621.0000 passed
+the focused `--row-counts` run `20261222T190747.516504Z` from alpha.1.
+The local package used commit `0267d69acb55342ac1153ad2ae5bdf79f415b966`
+and bundled SQLite 3.55.0. The package manifest SHA-256 was
+`fc9fd8f4640491cf0adb41bd19536c6427c661bf48093e38af576566e2277b60`.
+The installed DLL matched
+`0030bd9b0b2c3537accb7aeb1c2379ef8cb3dc3a9b9034eb3b608542e3d1f2f6`.
+
+Both wizards exited 0. All components were selected, UsageCount was 1
+and the 16 temporary DSN settings survived the upgrade. Read-only access,
+BIGINT, CIS replay and cleanup passed. A second temporary DSN saved both
+CheckCursorValues settings and was removed.
+
+- `limits-20261222T190809.010484Z` passed 24 arrays and six batches on
+  direct W and manager W/A with StepAPI off and on. Eight direct failure
+  and cancellation cases retained two completed writes, rolled back and
+  succeeded on retry. RETURNING exposed two rows for three changes
+  with MAX_ROWS set to two. Each batch reported -1, 1 and 0 in order.
+  All 432 scans, 24 catalogs and six peer commits passed.
+- `values-20261222T190810.770909Z` passed 36 cursor writes, 24 ordinary
+  writes and 108 conflict cases under DELETE and WAL. The run also
+  verified 96 snapshots and 48 cursor substitutions.
+- `20261222T190814.651107Z` matched all 126 SQLite diagnostic records,
+  76 direct controls and six read-only checks. Both diagnostic logs
+  matched the corresponding alpha.1 logs after substituting the DLL
+  digest. Known manager ANSI length exceptions remained at 42 for
+  SQLite errors and nine for diagnostic retries. Legacy handles and
+  all 80 SQL exports passed.
+
+Independent readback on Debian checked integrity and foreign keys in
+all 34 files. The six limits files each retained two direct writes and
+four trigger writes. The six cursor files preserved their keys, NULLs
+and binary data. The 18 diagnostic files contained only the expected
+commits. The upgrade and replay A fixtures were unchanged, B alone
+retained its edit and TMP-1, and the BIGINT copy matched its source.
+
+The [host boundary tests](../ODBC_API.md#affected-rows-on-040-alpha2)
+supply the large counts. The Windows run used small real writes.
+On Debian the matching Unicode test library also passed all 42
+test_process_recovery.py cases, including 659 cancellation checks.
+Independent reads verified all 42 recovery files and the full 4 MiB
+BLOB in each of the 28 committed or mixed cases.
+
+### Combined regression on the installed alpha.2
+
+Pending on Windows. Use `--combined` with the same package and digest
+for the installed and target versions. The launcher checks the DLL
+and components without replacing a matching installation. Expect 26
+stages including the SQLite error cases after the nine client binding
+configurations. The provider checks run automatically. Live application
+acceptance and a release decision are separate steps.
+
 ## 0.3.0 transaction baseline
 
 On Windows x64 build 22622, probe `ec404fe` run `20261221T213824.968132Z`

@@ -1264,7 +1264,8 @@ failure or cancel cases with rollback and retry. All six files retained
 two direct inserts and four trigger inserts. The fallback branch passed
 the same cases with the 64-bit APIs disabled at compile time. The
 [existing controls](#affected-rows-on-alpha369) passed for 36 cursor
-writes and 24 ordinary statements. Windows acceptance is pending.
+writes and 24 ordinary statements. The [Windows x64 focused run](tests/WINDOWS-ACCEPTANCE.md#040-alpha2-affected-counts)
+also passed the small-write matrix and independent readback on alpha.2.
 
 ## Affected rows on alpha.369
 
