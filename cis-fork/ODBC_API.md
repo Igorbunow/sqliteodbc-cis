@@ -1518,30 +1518,19 @@ to that DLL with Windows Driver Manager 03.81.22621.0000.
 | Shared descriptors | [Descriptor tests](tests/test_diagnostics_ard.py) passed 24 direct and 12 manager cases plus eight early exits. [Explicit APD/APD and APD/ARD recovery](tests/DIAGNOSTIC-ACCEPTANCE.md#explicit-descriptor-recovery-on-030) passed all 16 error and cancellation cases. | Follow the [detach procedure](COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime) on this manager. Test implicit release only in isolated processes. |
 | Connection reuse | [Direct reset tests](tests/test_legacy_handles.py) passed for DELETE and WAL, including failed replacement and retry. | The [station follow-up](tests/WINDOWS-ACCEPTANCE.md#windows-connection-pooling-on-030) confirmed eight clean reuses and 16 clean reopens after refused resets. ConnectionTimeout and MetadataID returned to zero. The 17-second statement override left the 23-second default intact. Repeat on a second manager. |
 
-### Proposed 0.4.0 work on the current station
+### 0.4.0 investigation on the current station
 
 The three manager-owned function IDs above do not require new driver
 exports. The descriptor and pool results provide regression controls.
 Keep the matched diagnostic failure reproducible without relaxing its
 acceptance criteria.
 
-The next candidate is recovery from a timestamp precision error on a
-prepared System.Data.Odbc command. Release run `20261222T092615.988940Z`
-used [separate commands](tests/Test-ClientBindings.ps1) for the default
-DateTime probe and the explicit-scale write. With StepAPI off and on, the
-provider requested size 23 and scale 0 for .123 and received 22008.
-Scale 3 stored .123 in both SQLite fixtures. This matches the current
-[strict conversion policy](COMPATIBILITY.md#structured-timestamp-conversions).
-
-1. With truncation disabled, try an insert at scale 0 on disposable data.
-   Verify 22008 and no inserted row. Retry with scale 3 on the same
-   prepared command. Compare with a fresh command at scale 3.
-2. Check actual bind calls, commit and rollback, and read the stored
-   value independently with SQLite in both StepAPI modes. Require one
-   committed row with exactly .123 and no duplicate after retry.
-3. If results diverge, replay the observed bind sequence through the
-   manager and directly against the DLL before proposing a driver change.
-   Preserve explicit scale zero and the existing precision policy.
+The release probe used separate commands for the default DateTime probe
+and the explicit-scale write. The [prepared command follow-up](tests/WINDOWS-ACCEPTANCE.md#net-timestamp-retry-on-030)
+confirmed that the same System.Data.Odbc command can recover from 22008
+by changing the parameter scale from 0 to 3. Both StepAPI modes matched
+the fresh-command controls. No driver change is indicated for this case.
+Keep the [strict conversion policy](COMPATIBILITY.md#structured-timestamp-conversions).
 
 ### Follow-up on a second station and application coverage
 

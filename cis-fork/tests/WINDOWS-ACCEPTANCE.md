@@ -411,6 +411,29 @@ The second checkout observed 0, 0 and 23 respectively. This verifies
 statement scope and connection attribute isolation on this station.
 Repeat on another manager before generalizing these results.
 
+## .NET timestamp retry on 0.3.0
+
+Run `20261222T171110.157168Z` used [scripts](test_client_bindings.py)
+from `451e909`, System.Data 4.0.0.0 and the installed x64 release
+`2346503` (DLL SHA-256
+`43e196fffe3420c0c92c43bc98d1f60a3ef5ea704da2dc7c251e26c2143b4337`).
+All four cases passed with `--package cis-2346503 --scale-recovery`.
+
+| Command after 22008 | StepAPI off | StepAPI on |
+| --- | --- | --- |
+| Same prepared OdbcCommand and parameter | Pass | Pass |
+| Newly prepared OdbcCommand | Pass | Pass |
+
+The [client](Test-ClientBindings.ps1) observed 22008 on the first insert
+of .123 at scale 0 and verified an empty table inside the transaction.
+Each trace showed two successful timestamp binds at size 23, first scale 0
+then scale 3. Only the retry reached SQLite in the first transaction.
+The client committed it and rolled back a second insert with .456.
+Independent SQLite reads of all four files confirmed integrity, fixture
+ID 730007 and exactly one row with ID 1 and text
+`2024-02-29 12:34:56.123`. The same-command result concerns the managed
+object. The trace does not establish native statement handle identity.
+
 ## 0.3.0 RC1 Windows x64
 
 Run `20261222T090417.325497Z` upgraded alpha.7 to local RC1 from
