@@ -461,18 +461,40 @@ Ordinary and DSN-less connections keep the default comparisons.
 The tests check UTF-8 paths, bound patterns, catalog metadata, rejected
 options and schemas, reset and reuse, and unchanged database hashes.
 
-The [regression command](README.md#linux-amd64-test-build) runs 15 suites.
-Fourteen passed locally, including eight pyodbc 5.5.0 configurations,
-parameter arrays, transaction checks, metrics, BLOB recovery and the
-engine features from 0.7. The temporary profile tests also cover FTS3/4/5,
-normalization, engine limits and the existing R-Tree restriction in preview.
+**Local package verification, 2026-12-24.** Built from clean commit
+`0198314ac1129626030dfa84f8f9b7166705aa0b` with bundled SQLite 3.55.0.
+The extracted archive matched the build directory. The package verifier
+checked 86 ODBC exports and parity across 48 SQLite compile options.
 
-**Open diagnostic issue.** The strict [diagnostic suite](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2)
-passed 84 direct and manager W cases. All 42 manager A cases still failed
-the short field check on unixODBC 2.3.12. The full regression returns a
-failure. Keep this visible and compare with another unixODBC version
-before deciding the supported manager versions and ANSI limitations.
+| Linux amd64 artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-linux-amd64-0.8.0-alpha.2.tar.gz | `dd9a11acb40ad22df4681b7ae5352d07765c283cb2cd7c94a07d8dae86431d15` |
+| sqlite3odbc-cis-0.8.0-alpha.2.so | `4fa8a6c483414aa9d7b4921c40bd6044e1a042062bcdd3f0cab7078466987a94` |
+
+The [regression command](README.md#linux-amd64-test-build) ran on
+Debian 13 with unixODBC 2.3.12 and again with private 2.3.11 libraries.
+For each run, 14 of 15 suites passed, including eight pyodbc 5.5.0
+configurations, parameter arrays, transaction checks, metrics and BLOB
+recovery. Temporary profiles covered FTS3/4/5, normalization, engine
+limits and the existing R-Tree restriction in preview. A separate CLI
+check of all 68 retained database files per run returned integrity ok,
+no foreign key violations and unchanged file hashes.
+
+**Open diagnostic issue.** On both managers the strict [diagnostic
+suite](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2) passed 84
+direct and manager W cases. All 42 manager A cases failed the short
+field check. The full regression returns a failure. Keep this visible
+when deciding supported manager versions and ANSI limitations.
 No exception has been accepted.
+
+**Deployment experiment.** Fresh pyodbc processes used three private
+DSNs through a single temporary driver link. The sequence was alpha.1,
+alpha.2, rollback to alpha.1 and reactivation of alpha.2. Each process
+loaded the selected library. The same UnicodeSearch profile opened
+writable on alpha.1 and read-only on alpha.2. The ordinary and ReadOnly
+profiles retained their behavior. The database and both profile files
+kept their hashes. The client failed to connect before the link existed
+and after its removal. No system driver or profile was changed.
 
 **Next, alpha.3.** Exercise clean setup, replacement, rollback and
 removal with isolated profiles. Verify data and DSN preservation and

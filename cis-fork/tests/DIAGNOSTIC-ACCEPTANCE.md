@@ -548,3 +548,18 @@ keeps the original exports and the standard W length contract.
 Prefer SQLGetDiagRec for ANSI messages on this manager. The NULL/0
 field length and the missing terminator are distinct from the Windows
 ANSI field-length observations. No Windows exception applies here.
+
+### Second manager on the same host
+
+The [verified alpha.2 archive](../ROADMAP.md#1-linux-amd64) also ran
+with the Debian amd64 libodbc2 and libodbcinst2 packages at version
+2.3.11-2+deb12u1. Both were extracted privately. The Python process
+loaded both libraries from that directory via LD_LIBRARY_PATH.
+This tests the older manager on Debian 13 and says nothing about
+running the package on an older glibc.
+
+Both managers returned the same SQL_DM_VER. Comparing the logs by
+package version confirmed identical full records, 42 missing short
+field terminators, 42 ANSI length-only results in wide bytes, and
+18 matching database readbacks per run. Each full regression retained
+the diagnostic failure and completed the other 14 suites.
