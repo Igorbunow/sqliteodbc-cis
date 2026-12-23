@@ -116,13 +116,14 @@ def win32(folder):
                     '-c', UNICODE / 'cis_unicode.c', '-o', 'cis_unicode.o'], cwd=folder, check=True)
     # Use the current CIS make rules with the i686 compiler and resource tools.
     subprocess.run(['make', '-f', 'Makefile.mingw64-cross', 'MINGW=' + prefix,
-                    'SQLITE3_A10N_O=sqlite3a10n.o cis_unicode.o',
+                    'CC=' + prefix + 'gcc -static-libgcc', 'SQLITE3_A10N_O=sqlite3a10n.o cis_unicode.o',
                     'SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp',
                     'ADD_CFLAGS=-DWITHOUT_SHELL=1 -DCIS_UNICODE=1', 'sqlite3odbc.dll'],
                    cwd=folder, check=True)
     pe = subprocess.check_output([prefix + 'objdump', '-p', 'sqlite3odbc.dll'], cwd=folder,
                                  env={**os.environ, 'LC_ALL': 'C'}, text=True)
     require('file format pei-i386' in pe, 'Expected Windows x86 DLL')
+    require('libgcc_s' not in pe.lower(), 'Unexpected dynamic GCC dependency')
     check_exports(pe)
     print('PASS Windows x86 DLL, ConfigDSN and', len(EXPORTS), 'ODBC exports (no execution)')
 
@@ -135,6 +136,7 @@ def check_exports(pe):
     names = {row.split()[-1] for row in table.splitlines() if row.lstrip().startswith('[')}
     missing = (set(EXPORTS) | {'ConfigDSN'}) - names
     require(not missing, f'Missing exports {sorted(missing)}')
+    return names
 
 
 def main():

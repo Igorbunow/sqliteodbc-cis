@@ -6,6 +6,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
+**0.8.0-alpha.4** adds a [Windows x86 test package](#windows-x86-test-build)
+with the driver and CLI for direct tests without registration. Keep
+this package separate from the installed x64 driver.
+
 **0.8.0-alpha.3** adds [private installation and rollback](packaging/LINUX.md#private-installation-and-rollback)
 to the [Linux amd64 test build](#linux-amd64-test-build) for Debian 13
 and unixODBC. Keep databases and user DSNs outside the installation.
@@ -742,6 +746,48 @@ Use the build commit in both test commands if the checkout has moved.
 On Debian 13 with unixODBC 2.3.11 and 2.3.12 the strict ANSI diagnostic test still
 fails on truncated SQLGetDiagFieldA messages. See the [observed results
 and reproduction](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2).
+
+### Windows x86 test build
+
+On Debian 13 use the i686 MinGW GCC and binutils, icoutils, Bash,
+GNU make and Python 3. Build in a fresh directory from a clean checkout.
+The script uses the bundled SQLite source and the same engine object
+for the DLL and CLI. It checks the PE machine, imports, ODBC exports,
+dialogs, version and source ID before copying the package.
+
+~~~bash
+out=dist/cis-win32-$(cat cis-fork/VERSION)
+bash cis-fork/packaging/build-win32.sh "$out"
+python3 -B cis-fork/tests/test_win32_package.py "$out" --commit "$(git rev-parse HEAD)"
+~~~
+
+To compare **all** named exports and both dialog resources, append
+`--x64 /path/to/v0.7.0` with the accepted x64 DLL and CLI. The verifier
+checks both reference hashes. Keep the [test package](packaging/WIN32.md)
+separate from the installed x64 driver.
+
+The direct test uses a separate x86 client. Build it outside the package.
+
+~~~bash
+i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -s -o dist/win32-direct.exe cis-fork/tests/win32_direct.c
+sha256sum "$out/SHA256SUMS" dist/win32-direct.exe
+~~~
+
+Run `test_win32_engine.py` with the package path, the manifest digest,
+the probe path and the probe digest. On Debian set WINEARCH=win32 and
+a private WINEPREFIX, then run from the build checkout.
+
+~~~bash
+python3 -B cis-fork/tests/test_win32_engine.py --package "$out" \
+  --manifest "$(sha256sum "$out/SHA256SUMS" | cut -d' ' -f1)" \
+  --probe dist/win32-direct.exe --probe-sha256 "$(sha256sum dist/win32-direct.exe | cut -d' ' -f1)" \
+  --wine /usr/lib/wine/wine
+~~~
+
+On Windows omit `--wine`. Python starts separate x86 programs and can
+itself be 64-bit. The test logs engine inventories under the scripts'
+logs directory. It uses a temporary database and loads the driver
+directly. Windows Driver Manager and installer acceptance remain separate.
 
 ### Windows x64 cross-build
 

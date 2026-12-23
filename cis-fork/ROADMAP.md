@@ -541,10 +541,16 @@ system-wide Linux installation and any release decision separate.
 
 ### 2. Windows x86
 
-1. Build a 32-bit driver and matching CLI with the same source pins.
-   Verify PE architecture, resources, dependencies, undecorated entry
-   points and parity with the accepted x64 engine. Existing 32-bit
-   DBC converters do not exercise the driver.
+**0.8.0-alpha.4 direct package.** The [offline build](README.md#windows-x86-test-build)
+pairs the Win32 DLL and CLI without an installer. The [PE check](tests/test_win32_package.py)
+covers architecture, resources, system imports and undecorated entry
+points. The [direct engine test](tests/test_win32_engine.py) uses the
+[32-bit client](tests/win32_direct.c) and the accepted x64 engine
+inventories. The existing 32-bit DBC converters do not exercise this DLL.
+
+1. Verify the extracted alpha.4 package against the accepted Windows
+   x64 v0.7.0 binaries. Run direct tests in an isolated Wine environment
+   and on the Windows laptop. Record those results separately.
 2. Use a 32-bit process and Driver Manager on the current x64 laptop
    for direct and managed A/W checks. Cover SQLLEN overflow and unknown
    counts, bindings, descriptors, cancellation, transactions, catalogs,
