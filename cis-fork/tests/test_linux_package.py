@@ -1,0 +1,101 @@
+"""Check a trusted Linux amd64 test build after relocation, with private unixODBC profiles."""
+import argparse
+import ctypes as C
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+from test_cursor_values import CursorAPI, require
+from test_engine_features import VERSION, digest, run as compare_engines
+from test_engine_options import scalar
+from test_odbc_inventory import EXPORTS
+from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
+
+PACKAGE = (ROOT / 'cis-fork/VERSION').read_text().strip()
+LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
+UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
+FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
+         'odbc.ini.example', 'build-info.txt'}
+UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
+                'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
+
+
+def manifest(folder, commit):
+    files = list(folder.iterdir())
+    require({p.name for p in files} == FILES | {'SHA256SUMS'} and
+            all(p.is_file() and not p.is_symlink() for p in files), 'Unexpected package layout')
+    expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
+    require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
+    lines = (folder / 'build-info.txt').read_text().splitlines()
+    for item in ('target=linux-amd64', 'mode=local', f'package={PACKAGE}', 'sqlite_source=bundled',
+                 f'sqlite_version={VERSION}', f'driver_ver={UPSTREAM}'):
+        require(item in lines, f'Missing {item}')
+    if commit:
+        require('tree=clean' in lines and f'commit={commit}' in lines, 'Wrong source revision or dirty tree')
+    print('PASS package and checksums', digest(folder / 'SHA256SUMS'))
+
+
+def elf(path, driver):
+    with path.open('rb') as stream:
+        header = stream.read(20)
+    require(header[:6] == b'\x7fELF\x02\x01' and header[18:] == b'\x3e\x00', f'Expected amd64 ELF: {path}')
+    dynamic = subprocess.check_output(['readelf', '-d', path], text=True, env={**os.environ, 'LC_ALL': 'C'})
+    require('(RPATH)' not in dynamic and '(RUNPATH)' not in dynamic, 'Unexpected library search path')
+    needed = set(re.findall(r'\(NEEDED\).*\[(.*?)\]', dynamic))
+    expected = {'libc.so.6', 'libm.so.6'}
+    if driver:
+        expected.add('libodbcinst.so.2')
+        require(header[16:18] == b'\x03\x00' and f'[{LIBRARY}]' in dynamic, 'Wrong shared object name')
+        symbols = subprocess.check_output(['nm', '-D', '--defined-only', path], text=True)
+        names = {row.split()[-1] for row in symbols.splitlines()}
+        delta = names ^ (set(EXPORTS) | UNIX_EXPORTS)
+        require(not delta, f'Unexpected export differences {sorted(delta)}')
+        print('PASS ODBC exports', len(names))
+    require(needed == expected, f'{path.name} dependencies {needed}')
+    print('PASS ELF', path.name, sorted(needed))
+
+
+def example(folder, package):
+    # Use the actual template, connecting to the database created by the engine test.
+    text = (package / 'odbc.ini.example').read_text()
+    text = text.replace('/absolute/path/example.db', str(folder / 'engine.db'))
+    (folder / '.odbc.ini').write_text(text.replace('/absolute/path/', str(package) + '/'))
+    api = CursorAPI(C.CDLL('libodbc.so.2'), 'W', False)
+    with api.opened('DSN=CISExample;') as dbc:
+        require(info_text(api, dbc, 25) == 'Y', 'Example should open read-only')
+        require(scalar(api, dbc, "SELECT count(*) FROM library WHERE library MATCH 'capacitor'") == '1',
+                'Example did not see the CLI database')
+        with api.handle(3, dbc) as stmt:
+            api.expect_state(stmt, api.exec(stmt, api.inbuf('DELETE FROM parts'), -3), '25006')
+    print('PASS read-only example DSN and FTS5')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('--commit', help='Require this exact clean source revision')
+    args = parser.parse_args()
+    manifest(args.package, args.commit)
+    with tempfile.TemporaryDirectory(prefix='cis-package-') as tmp:
+        folder = Path(tmp).resolve()
+        package = shutil.copytree(args.package, folder / 'moved package')
+        library, cli = package / LIBRARY, package / 'sqlite3'
+        elf(library, True)
+        elf(cli, False)
+        with patch.dict(os.environ, dict(HOME=tmp, ODBCSYSINI=tmp, ODBCINI=str(folder / '.odbc.ini'),
+                                         ODBCINSTINI='odbcinst.ini')):
+            compare_engines(argparse.Namespace(library=library, cli=cli, baseline=False), folder)
+            check_connect(library, sys.stdout)
+            example(folder, package)
+            profiles(folder, library, UPSTREAM)
+        manifest(package, args.commit)
+    print('PASS relocated Linux amd64 package')
+
+
+if __name__ == '__main__':
+    main()

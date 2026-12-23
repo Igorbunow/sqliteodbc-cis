@@ -3067,9 +3067,10 @@ busy_handler(void *udata, int count)
     sqlite3_int64 t1;
     int ret = 0;
 #if !defined(_WIN32) && !defined(_WIN64)
-    struct timeval tv;
 #ifdef HAVE_NANOSLEEP
     struct timespec ts;
+#elif !defined(HAVE_USLEEP)
+    struct timeval tv;
 #endif
 #endif
 
@@ -24612,6 +24613,7 @@ drvfreestmt(SQLHSTMT stmt, SQLUSMALLINT opt)
     HSTMT_TRANSFER_LOCK(stmt);
     s = (STMT *) stmt;
     dbc = s->dbc;
+    (void)dbc; /* HDBC_UNLOCK is empty on Unix. SQL_DROP can free s. */
     if (opt != SQL_DROP && !s->transfer && op_load(s) == OP_NEED_DATA) {
         setstat(s, -1, "parameter transfer in progress", *s->ov3 ? "HY010" : "S1010");
         HSTMT_UNLOCK(stmt);

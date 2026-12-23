@@ -15,7 +15,7 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, P, S, require
 from test_engine_options import info, scalar
 from test_odbc_inventory import EXPORTS
-from test_portable_driver import DEFINES, DRIVER, ROOT
+from test_portable_driver import DRIVER, ROOT
 from test_unix_driverconnect import check as check_connect
 
 PACKAGING = ROOT / 'cis-fork/packaging'
@@ -93,9 +93,7 @@ def linux_amd64(folder):
     library = folder / 'sqlite3odbc-cis.so'
     version = (DRIVER / 'VERSION').read_text().strip()
     subprocess.run(['gcc', '-std=gnu11', '-fPIC', '-shared', '-Wl,-Bsymbolic,--no-undefined',
-                    '-Isqlite3', *['-D' + key for key in DEFINES], '-DHAVE_UNIXODBC',
-                    '-DHAVE_LOCALECONV', '-DHAVE_USLEEP', '-DSETSTMTOPTION_LAST_ARG_TYPE=SQLULEN',
-                    '-DSQLROWCOUNT=SQLULEN', '-DCOLATTRIBUTE_LAST_ARG_TYPE=SQLLEN *',
+                    '-Isqlite3', '@' + str(PACKAGING / 'linux-odbc.rsp'),
                     f'-DDRIVER_VER_INFO="{version}"', '@sqlite-features.rsp', DRIVER / 'sqlite3odbc.c',
                     UNICODE / 'cis_unicode.c', 'sqlite3/sqlite3.c', '-o', library,
                     '-lodbcinst', '-ldl', '-lm', '-pthread'], cwd=folder, check=True)

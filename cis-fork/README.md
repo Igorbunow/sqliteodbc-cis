@@ -6,7 +6,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.7.0** targets Windows x64 with SQLite 3.55.0. The installer
+**0.8.0-alpha.1** adds a [local Linux amd64 test build](#linux-amd64-test-build)
+for Debian 13 and unixODBC. It requires no system installation.
+
+**Stable 0.7.0** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -676,6 +679,31 @@ Get-ItemPropertyValue -Path $key -Name ForceOEMCP
 For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated PowerShell. `ForceOEMCP` is not recognized by upstream. To restore upstream precedence in the fork, set `ForceOEMCP` to `0` (or remove that value). Do not set the Windows console code page or change SQLite storage. Existing DBC files may retain stale connection attributes: create a fresh DBC when testing.
 
 ## Build on Debian 13
+
+### Linux amd64 test build
+
+Use a Git checkout, Bash, GCC, GNU binutils, Python 3, dpkg and
+unixodbc-dev. From the repository root, choose a new output directory.
+
+~~~bash
+out=dist/cis-linux-amd64-$(cat cis-fork/VERSION)
+bash cis-fork/packaging/build-linux-amd64.sh "$out"
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)"
+~~~
+
+The build verifies the bundled SQLite files and Unicode tables offline.
+The versioned shared object and the CLI link the same engine and Unicode
+objects. The driver exposes only ODBC symbols. The package contains
+SHA256SUMS, build-info.txt, a read-only profile example, licenses and
+[usage notes](packaging/LINUX.md). Existing output directories are refused.
+The optional --commit check expects clean build inputs from that revision.
+Omit it when trying uncommitted changes. The package test relocates a
+copy and uses temporary private profiles and databases. It checks ELF
+dependencies, direct wide calls, unixODBC A/W and CLI interoperability.
+No files are installed. The Windows UnicodeSearch preview is unavailable
+on Linux. Select ReadOnly=1 explicitly for read-only access.
+
+### Windows x64 cross-build
 
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:
 

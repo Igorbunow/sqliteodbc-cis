@@ -431,23 +431,40 @@ See [commands and results](AUDIT-0.7.0.md#platform-evidence).
 
 ### 1. Linux amd64
 
-1. Produce a local, relocatable test directory with a versioned driver,
-   matching CLI, licenses, example private profile, checksums and build
-   metadata. Use Debian 13 and unixODBC as the first supported combination.
-   Verify the actual engine, build options and dependencies. Avoid
-   exporting bundled SQLite into other clients. Keep the system SQLite,
-   user profiles and other installed drivers untouched.
-2. Compare direct wide calls and unixODBC A/W with named and DSN-less
+**0.8.0-alpha.1 local package.** The [offline build](README.md#linux-amd64-test-build)
+and [relocation test](tests/test_linux_package.py) passed on Debian 13
+amd64 with unixODBC 2.3.12. A clean output directory contains the versioned
+shared object, CLI, licenses, private DSN example, usage notes, checksums
+and build metadata. No installation or system DSN changes were made.
+
+- Both binaries used the same SQLite 3.55.0 and Unicode objects.
+  All 48 compile options, SQLite built-ins and versioned Unicode
+  functions matched. The test exercised direct wide calls and checked
+  FTS5, JSONB, BIGINT and integrity after exchanging data with the CLI.
+- The driver exposed 86 ODBC symbols. Its only dynamic dependencies
+  were libodbcinst.so.2, libc.so.6 and libm.so.6. The CLI used libc
+  and libm. Neither needed the system SQLite library.
+- Four DSN-less connections, eight private profile connections and
+  the relocated example DSN passed. The example read the CLI database
+  through unixODBC and rejected DELETE with 25006. Separate checks
+  verified committed rows, rolled-back BIGINT changes and integrity.
+- The build refused an existing destination. The verifier rejected
+  altered CLI bytes, an invalid engine version record and a modified
+  source tree when an exact clean commit was requested.
+
+**Next steps**
+
+1. Compare direct wide calls and unixODBC A/W with named and DSN-less
    connections. Test StepAPI on and off, UTF-8 paths, DSN precedence,
    read-only writes, diagnostics, parameter arrays, transactions,
    catalogs and connection reuse. Include the release capabilities
    from 0.7, especially exact BIGINT, Unicode, metrics and BLOB recovery.
-3. Define the Linux option contract before distributing a package.
+2. Define the Linux option contract before distributing a package.
    The experimental Windows UnicodeSearch profile currently has no effect
    here. Prefer a clear connection error for an unsupported preview request
    unless the full preview can be ported and verified. Keep explicit
    Unicode functions available on ordinary connections.
-4. Exercise clean setup, replacement, rollback and removal with isolated
+3. Exercise clean setup, replacement, rollback and removal with isolated
    profiles. Verify data and DSN preservation and a real client through
    the manager from the staged package. Record dependencies and deployment
    instructions before choosing a system installer.
