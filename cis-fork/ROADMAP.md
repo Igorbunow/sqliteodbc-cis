@@ -297,18 +297,24 @@ to a SQLite Engine tab, DSNs and connection strings. Empty fields leave
 SQLite defaults in effect. The [ODBC checks](ODBC_API.md#sqlite-engine-settings-in-070-alpha4)
 passed on Debian, including validation, effective values, encoded row
 limits, selective overrides, replay, read-only, reconnect and pool reset.
-JournalMode and SyncPragma retain their existing behavior. The Windows
-upgrade from alpha.3 and four `--settings` stages are pending. The full
-`--combined` run now includes 35 stages.
+JournalMode and SyncPragma retain their existing behavior. The
+[Windows upgrade from alpha.3](tests/WINDOWS-ACCEPTANCE.md#070-alpha4-sqlite-engine-settings)
+passed all four `--settings` stages. Independent checks covered 17
+databases and 74 records in 12 CSV files.
 
 ### Alpha.5 Unicode normalization
 
-Expose versioned NFC and NFD functions in both engines. Preserve existing
-collations, indexes, SQL operators, LIKE, folding, FTS tokenization and
-stored data. Pin Unicode data and test canonical ordering, composition
-exclusions, Hangul, Latin, Cyrillic, combining sequences, NULL, embedded
-NUL, malformed input and idempotence. Compare canonical equivalents after
-explicit normalization. Keep linguistic sorting separate.
+The driver and CLI now share [explicit NFC and NFD](ODBC_API.md#unicode-normalization-in-070-alpha5)
+with pinned Unicode 16.0 data. Existing comparisons, indexes, LIKE, case
+conversion, FTS tokenization and stored values retain their behavior.
+The CLI and six Debian ODBC configurations passed 19,965 conformance
+vectors each. Native and emulated Linux probes also passed on both
+pointer sizes. Windows x86 coverage remains compile-only for the driver.
+
+Next, upgrade Windows x64 from alpha.4 and run the five `--normalization`
+stages. The `--combined` suite now has 36 stages. Track the existing
+case conversion boundary at MaxValueLength separately. Linguistic
+sorting remains outside this release.
 
 ### Alpha.6 and alpha.7 incremental BLOB I/O
 

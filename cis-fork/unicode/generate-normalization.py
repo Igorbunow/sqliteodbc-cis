@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Build the canonical normalization tables from the pinned Unicode 16.0 UCD."""
+import hashlib
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+UCD = HERE / 'ucd-16.0.0'
+OUTPUT = HERE / 'normalization_table.h'
+HASHES = {
+    'UnicodeData.txt': 'ff58e5823bd095166564a006e47d111130813dcf8bf234ef79fa51a870edb48f',
+    'CompositionExclusions.txt': '89e83cf9cc8bef6c1f8bf77e42cf6f0341dfa42e66261f4dbe9b492e7a23c8ee',
+}
+
+
+def lines(name):
+    data = (UCD / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != HASHES[name]:
+        raise ValueError(f'Unexpected SHA256 for {name}')
+    for line in data.decode('utf-8').splitlines():
+        line = line.partition('#')[0].strip()
+        if line:
+            yield line
+
+
+def generate():
+    classes, mappings, pairs = {}, {}, {}
+    excluded = {int(s, 16) for s in lines('CompositionExclusions.txt')}
+    for line in lines('UnicodeData.txt'):
+        fields = line.split(';')
+        cp, ccc, decomposition = int(fields[0], 16), int(fields[3]), fields[5]
+        if ccc:
+            classes[cp] = ccc
+        if decomposition and not decomposition.startswith('<'):
+            mappings[cp] = tuple(int(x, 16) for x in decomposition.split())
+
+    def expand(cp):
+        if cp not in mappings:
+            return (cp,)
+        return tuple(x for part in mappings[cp] for x in expand(part))
+
+    # Only original canonical pairs of starters with a second scalar can
+    # compose. The UCD also excludes singletons and non-starter mappings.
+    for cp, parts in mappings.items():
+        if len(parts) == 2 and cp not in excluded and cp not in classes and parts[0] not in classes:
+            if parts in pairs:
+                raise ValueError(f'Duplicate composition for {parts}')
+            pairs[parts] = cp
+
+    out = ['/* Generated from pinned Unicode 16.0.0 data. Do not edit.',
+           ' * Copyright (c) 2024 Unicode, Inc. See UNICODE-LICENSE.txt. */',
+           'static const struct cis_combining cis_classes[] = {']
+    for cp, ccc in sorted(classes.items()):
+        out.append(f'    {{0x{cp:x}, {ccc}}},')
+    out.extend(['};', 'static const struct cis_decomposition cis_decompositions[] = {'])
+    for cp in sorted(mappings):
+        seq = expand(cp)
+        if len(seq) > 4 or 0 in seq:
+            raise ValueError(f'Unrepresentable mapping for U+{cp:04X}')
+        codes = ', '.join(f'0x{x:x}' for x in seq)
+        out.append(f'    {{0x{cp:x}, {{{codes}}}}},')
+    out.extend(['};', 'static const struct cis_composition cis_compositions[] = {'])
+    for (a, b), cp in sorted(pairs.items()):
+        out.append(f'    {{0x{a:x}, 0x{b:x}, 0x{cp:x}}},')
+    out.append('};')
+    return ('\n'.join(out) + '\n').encode('ascii')
+
+
+if __name__ == '__main__':
+    data = generate()
+    if sys.argv[1:] == ['--check']:
+        if OUTPUT.read_bytes() != data:
+            raise SystemExit('Regenerate normalization_table.h')
+        print('PASS Unicode 16.0 normalization tables')
+    elif sys.argv[1:]:
+        raise SystemExit('Usage: generate-normalization.py [--check]')
+    else:
+        OUTPUT.write_bytes(data)

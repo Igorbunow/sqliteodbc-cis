@@ -4,6 +4,32 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Unicode normalization in 0.7.0-alpha.5
+
+The driver and bundled CLI register `cis_nfc_u16_0(text)` and
+`cis_nfd_u16_0(text)` for explicit [Unicode 16 normalization](unicode/README.md#canonical-normalization).
+Both take one SQL value, preserve NULL and embedded NUL, and use SQLite's
+UTF-8 text conversion for other values. Malformed UTF-8 raises an error.
+Use them in direct queries. SQLite 3.55.0 rejects execution through a
+persistent view under SQLITE_DIRECTONLY. A TEMP view can still call them.
+No DSN switch is required. Existing comparison and search behavior stays
+in effect, including in the read-only UnicodeSearch preview.
+
+MaxValueLength bounds the result in UTF-8 bytes, excluding the terminating
+zero. At 128 bytes, NFD returned 127 and 128 bytes, rejected 129 with
+SQLITE_TOOBIG and allowed a subsequent query. The older case functions
+use SQLite's string builder. A 128-byte `cis_lower_u16_0` result at the
+same limit can fail because that builder counts the terminator.
+
+On Debian, [test_normalization.py](tests/test_normalization.py) checked
+all 19,965 Unicode vectors in the CLI and through direct W and unixODBC
+W/A with StepAPI off and on. Checks included bound values, malformed
+input, retry, two distinct UNIQUE keys that normalize to one value,
+unchanged file bytes and database integrity. The wide routes bound
+UTF-16. The ANSI route bound UTF-8 as binary to avoid code page loss.
+The Windows `--normalization` run also checks SQLConnect and
+SQLDriverConnectW with a temporary preview DSN and verifies write denial.
+
 ## SQLite Engine settings in 0.7.0-alpha.4
 
 The [option reference](README.md#sqlite-engine-settings-in-070-alpha4)

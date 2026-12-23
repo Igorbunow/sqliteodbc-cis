@@ -1,4 +1,5 @@
 """Native SQLite integration tests for the versioned Unicode collation."""
+import hashlib
 import itertools
 from pathlib import Path
 import random
@@ -21,6 +22,7 @@ class UnicodeCollationTest(unittest.TestCase):
         cls.lib = Path(cls.tmp.name) / 'cis_unicode.so'
         subprocess.run([sys.executable, str(SRC/'generate-casefold.py'), '--check'], check=True)
         subprocess.run([sys.executable, str(SRC/'generate-case-mapping.py'), '--check'], check=True)
+        subprocess.run([sys.executable, str(SRC/'generate-normalization.py'), '--check'], check=True)
         subprocess.run(['cc', '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-shared', '-fPIC', '-DCIS_UNICODE_EXTENSION',
                         '-I'+str(ROOT/'third_party/sqlite'), str(SRC/'cis_unicode.c'),
@@ -190,6 +192,66 @@ class UnicodeCollationTest(unittest.TestCase):
             self.assertEqual(self.case_convert('casefold', source), target)
         self.assertEqual(self.case_convert('casefold', 'Straße Σς İ'), 'strasse σσ i\u0307')
         self.assertEqual(self.case_convert('casefold', '𐐀\0Ё'), '𐐨\0ё')
+
+    def test_canonical_normalization_conformance(self):
+        data = (SRC/'ucd-16.0.0'/'NormalizationTest.txt').read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         'd811971453e7075e1ad56fb1b301eece5aa80757b81f6156e74a1bfb3ae5ceb1')
+        sql = 'SELECT cis_nfc_u16_0(?1),cis_nfd_u16_0(?1)'
+        part, listed, count = '', set(), 0
+        for number, raw in enumerate(data.decode('utf-8').splitlines(), 1):
+            line = raw.partition('#')[0].strip()
+            if not line:
+                continue
+            if line.startswith('@'):
+                part = line
+                continue
+            cols = [''.join(chr(int(cp, 16)) for cp in col.split()) for col in line.split(';')[:5]]
+            if part == '@Part1':
+                listed.add(ord(cols[0]))
+            for index, value in enumerate(cols):
+                expected = tuple(cols[1:3] if index < 3 else cols[3:5])
+                self.assertEqual(self.db.execute(sql, (value,)).fetchone(), expected, (number, index))
+            count += 1
+        self.assertEqual((count, len(listed)), (19965, 17085))
+        for cp in range(0x110000):
+            if 0xd800 <= cp <= 0xdfff or cp in listed:
+                continue
+            value = chr(cp)
+            self.assertEqual(self.db.execute(sql, (value,)).fetchone(), (value, value), cp)
+
+    def test_normalization_boundaries(self):
+        def normalize(mode, value):
+            return self.db.execute(f'SELECT cis_{mode}_u16_0(?)', (value,)).fetchone()[0]
+
+        for mode in ('nfc', 'nfd'):
+            self.assertIsNone(normalize(mode, None))
+            self.assertEqual(normalize(mode, ''), '')
+            self.assertEqual(normalize(mode, 123), '123')
+            self.assertEqual(normalize(mode, 'ﬃ'), 'ﬃ')
+            self.assertEqual(normalize(mode, 'е\u0308\0é'), 'ё\0é' if mode == 'nfc' else 'е\u0308\0e\u0301')
+            marks = '\u0315\u0301\u0300\u0327' * 5000
+            ordered = '\u0327' * 5000 + '\u0301\u0300' * 5000 + '\u0315' * 5000
+            self.assertEqual(normalize(mode, marks), ordered)
+            self.assertEqual(normalize(mode, ordered), ordered)
+            for raw in (b'\xff', b'\xc0\x80', b'\xed\xa0\x80', b'\xe2', b'\xf4\x90\x80\x80'):
+                with self.assertRaisesRegex(sqlite3.OperationalError, 'invalid UTF-8'):
+                    normalize(mode, raw)
+            self.db.execute(f"CREATE VIEW v_{mode} AS SELECT cis_{mode}_u16_0('a')")
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'unsafe use'):
+                self.db.execute(f'SELECT * FROM v_{mode}').fetchone()
+        old = self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 128)
+        try:
+            for n in (127, 128):
+                text = 'é' * 42 + 'a' * (n - 126)
+                self.assertEqual(len(normalize('nfd', text).encode()), n)
+                self.assertEqual(normalize('nfc', 'a' * n), 'a' * n)
+            with self.assertRaises(sqlite3.DataError):
+                normalize('nfd', 'é' * 43)
+            with self.assertRaises(sqlite3.DataError):
+                normalize('nfc', '\u0958' * 22)
+        finally:
+            self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old)
 
     def test_case_conversion_all_mappings(self):
         # Read the original UCD records independently of the table generator.

@@ -1,7 +1,44 @@
-# Experimental Unicode comparison, LIKE and case conversion (16.0.0)
+# Experimental Unicode comparison, LIKE, case conversion and normalization (16.0.0)
 
 `CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins by default. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. Registration is enabled by the fork's static Windows build; the original upstream build is not changed by default.
 
+
+## Canonical normalization
+
+`cis_nfd_u16_0(text)` decomposes and canonically orders text.
+`cis_nfc_u16_0(text)` also recomposes eligible pairs. Both follow
+[Unicode Standard Annex #15 for Unicode 16.0](https://www.unicode.org/reports/tr15/tr15-56.html).
+For example, `SELECT hex(cis_nfc_u16_0(char(1077,776)))` yields `D191`.
+Apply the same form to both operands for canonical equality. These
+functions preserve compatibility distinctions, case and accents.
+See the [ODBC contract](../ODBC_API.md#unicode-normalization-in-070-alpha5)
+for error, size and direct-query rules.
+
+The generator checks UnicodeData.txt and CompositionExclusions.txt before
+emitting 934 nonzero combining classes, 2,081 recursive decompositions
+and 961 composition pairs. It omits singletons, excluded pairs and
+non-starter decompositions from composition. The runtime handles Hangul
+algorithmically, uses a stable counting sort for disordered combining
+runs and checks blocking during composition. Tables are independent of
+the host Python Unicode version.
+
+The two new inputs CompositionExclusions.txt and NormalizationTest.txt
+come from the [Unicode 16.0.0 UCD archive](https://www.unicode.org/Public/zipped/16.0.0/UCD.zip)
+with SHA-256 `c86dd81f2b14a43b0cc064aa5f89aa7241386801e35c59c7984e579832634eb2`.
+The four case mapping inputs and CaseFolding.txt also matched that
+archive byte for byte. See `UNICODE-LICENSE.txt`.
+
+Run these checks from the repository root.
+
+```sh
+python3 cis-fork/unicode/generate-normalization.py --check
+python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
+```
+
+The native extension test checks 199,650 results from 19,965 pinned
+vectors, NFC and NFD identity for the remaining 1,094,979 scalar values,
+and long disordered combining runs. The packaged engines use the same
+vectors in [test_normalization.py](../tests/test_normalization.py).
 
 ## Explicit pattern matching
 
@@ -28,7 +65,7 @@ SELECT cis_casefold_u16_0('ΟΣ');       -- οσ
 
 All three functions are deterministic and direct-only, return NULL for NULL, convert other SQL values to text, preserve embedded NUL and reject malformed UTF-8 with an SQL error. Output is assembled with SQLite's length-limited string builder, including expansions. Lower/upper implement default full Unicode case mappings (UnicodeData plus unconditional SpecialCasing); lowercase also implements Final_Sigma on the original input, using the Cased and Case_Ignorable properties. Turkish, Azeri and Lithuanian locale tailoring is intentionally excluded. Case folding uses the existing C/F mappings; it is not synonymous with lowercasing. No normalization or accent removal is performed. Standard LOWER/UPPER, LIKE and collations are unchanged by default. Do not use these direct-only functions in generated columns, schema expressions or expression indexes.
 
-The mapping generator validates SHA256 of the four byte-exact files in `ucd-16.0.0/` and derives case properties from the general categories, Other_Uppercase/Other_Lowercase and Word_Break rules. The local source is TeX Live's Unicode 16.0 data (not independently downloaded or verified against the official UCD archive). Upstream reference: https://www.unicode.org/Public/16.0.0/ucd/ and https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/ . See `UNICODE-LICENSE.txt`. Original copyright notices are retained. `python3 cis-fork/unicode/generate-case-mapping.py --check` verifies the generated header; no network access or host Unicode version is required for generation.
+The mapping generator validates SHA256 of the four byte-exact files in `ucd-16.0.0/` and derives case properties from the general categories, Other_Uppercase/Other_Lowercase and Word_Break rules. The original local source was TeX Live's Unicode 16.0 data. Upstream reference: https://www.unicode.org/Public/16.0.0/ucd/ and https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/ . See `UNICODE-LICENSE.txt`. Original copyright notices are retained. `python3 cis-fork/unicode/generate-case-mapping.py --check` verifies the generated header; no network access or host Unicode version is required for generation.
 
 The pinned `CaseFolding-16.0.0.txt` is copied from the locally available TeX Live Unicode data distribution. Upstream reference: https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt . SHA-256 of the vendored copy: `6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb`. The upstream file's copyright notice is retained; see `UNICODE-LICENSE.txt` (Unicode License V3). The generated header is derived from it, not from the host Python Unicode tables. `python3 cis-fork/unicode/generate-casefold.py --check` checks the tracked generated table.
 

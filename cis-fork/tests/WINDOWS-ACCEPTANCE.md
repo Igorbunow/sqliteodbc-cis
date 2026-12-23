@@ -1,5 +1,39 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.4 SQLite Engine settings
+
+Windows x64 build 22622 passed all four `--settings` stages on local
+build `b9b41c442cd77c11ea63a61be507370a70725e3a` with bundled SQLite 3.55.0.
+All 38 transferred files matched. Package manifest SHA-256 was
+`8d3e7c6145737e4b7516c300114f8df9af8b39722bf1e9eb21a968d03c3d0081`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2487825 | `e44e50c2a3ff80af04be5ee76da9f1d255e7161d411b2e425320e112b79d7fac` |
+| DLL | 2198528 | `fd885d1e7cb8aec2d190009b1b15319c36ec4ce666b00f47aa3c2b19b5647729` |
+| CLI | 2013696 | `97717480ce44706a346bd678b5c68c5afbf0f0be16694d502370f03c26ace709` |
+
+- Upgrade `20261223T160625.684357Z` from alpha.3 passed. Both wizards
+  exited 0. The component mask was 7 and UsageCount was 1. All 16 DSN
+  settings survived. Read-only access, replay and cleanup passed.
+- Engine run `20261223T160639.989978Z` matched all 48 options. The two
+  inventories matched their alpha.3 counterparts. Statistics run
+  `20261223T160640.450013Z` passed DBSTAT, percentiles and STAT4 in all
+  six ODBC configurations.
+- Metrics run `20261223T160643.104153Z` produced 74 records in 12 CSV
+  files. Independent checks found 63 completions, six expected duplicate
+  key errors, three early closes and two interruptions. Reprepare counts
+  and VM steps matched across routes.
+- Settings run `20261223T160645.228172Z` rejected 20 invalid inputs before
+  file creation. Direct W and manager W/A with StepAPI off and on passed
+  defaults, 64-bit sizes, limits, read-only access, replay and reset.
+  ConfigDSN validation, SQLConnect, overrides, UnicodeSearch and temporary
+  DSN cleanup passed. The run did not exercise manual dialog editing.
+
+On Debian all 17 databases passed integrity and foreign key checks.
+The 16 common files matched alpha.3 byte for byte. The new `settings.db`
+matched the native result, including rows 1 and 2.
+
 ## 0.7.0-alpha.3 query metrics
 
 Windows x64 build 22622 passed the three `--metrics` stages on local

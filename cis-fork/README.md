@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.4** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.5** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -493,6 +493,27 @@ SELECT 'ЁЖ' = 'ёж' COLLATE CIS_NOCASE_U16_0;
 ```
 
 This is caseless code-point ordering, not linguistic sorting or Unicode normalization. For pattern matching use the explicit function `cis_like_u16_0(pattern, value[, escape])`, e.g. `SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ');` (returns 1). The ordinary `LIKE` operator is unchanged by default. `%` matches zero or more original Unicode scalars; `_` matches one. Literal runs use full folding, without splitting a source scalar at a wildcard boundary. See the Unicode README for limits and precise semantics. The explicit functions `cis_casefold_u16_0(text)`, `cis_lower_u16_0(text)` and `cis_upper_u16_0(text)` perform full locale-independent Unicode 16.0 case conversion. They preserve embedded NUL, return NULL for NULL and reject malformed UTF-8. Lowercase includes contextual Greek final sigma; no locale-specific tailoring or normalization. The standard built-ins remain unchanged by default. The bundled SQLite CLI now registers the same collation and explicit functions for every database connection, without loading an external extension. Do not persist custom indexes or schema declarations in a shared production database until all writing clients support the same versioned collation. Explicit query use on test copies is recommended. The Unicode data license is distributed as `UNICODE-LICENSE.txt`. See `cis-fork/unicode/README.md` in the source tree for provenance and test commands.
+
+### Explicit Unicode normalization in 0.7.0-alpha.5
+
+Use `cis_nfc_u16_0(text)` for canonical composition and
+`cis_nfd_u16_0(text)` for canonical decomposition. Both functions use
+Unicode 16.0.0 in the ODBC driver and bundled CLI. For example, this
+query compares precomposed ё with е followed by a combining diaeresis.
+
+```sql
+SELECT cis_nfc_u16_0(char(1105)) = cis_nfc_u16_0(char(1077, 776));
+```
+
+The result is 1. Normalize both sides explicitly where needed. The
+functions preserve case, accents and embedded NUL, propagate NULL and
+reject malformed UTF-8. They perform no compatibility folding. Output
+is subject to the SQLite value length limit.
+
+Existing data, indexes, collations, case conversion, LIKE, UnicodeSearch
+and full-text tokenization keep their previous behavior. No DSN change
+or migration is required. Use the functions in direct queries only.
+Applying a function to a column can prevent an ordinary index lookup.
 
 ### DSN Unicode search preview (alpha.5)
 

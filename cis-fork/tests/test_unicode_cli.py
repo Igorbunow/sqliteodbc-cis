@@ -119,6 +119,10 @@ def main():
                 "SELECT hex(cis_lower_u16_0(char(927,931))),hex(cis_upper_u16_0('Stra'||char(223)||'e')),hex(cis_casefold_u16_0(char(931,962)));\n"
                 'SELECT cis_lower_u16_0(NULL) IS NULL;\n',
                 ['1', '1', 'CEBFCF82|53545241535345|CF83CF83', '1'])
+        run_cli(cli, work, "SELECT hex(cis_nfc_u16_0(char(1077,776))),hex(cis_nfd_u16_0(char(233)));\n"
+                ".open :memory:\nSELECT hex(cis_nfc_u16_0(char(101,769)));\n",
+                ['D191|65CC81', 'C3A9'])
+        print('PASS: NFC and NFD, including CLI reopen', flush=True)
         print('PASS: Unicode collation, LIKE and all case functions', flush=True)
         run_cli(cli, work, 'SELECT char(1025)=char(1105) COLLATE NOCASE, char(1025) LIKE char(1105), hex(lower(char(1025))), hex(upper(char(1105)));\n',
                 ['0|0|D081|D191'])

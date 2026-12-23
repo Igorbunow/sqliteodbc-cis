@@ -4,6 +4,7 @@
  */
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #ifdef CIS_UNICODE_EXTENSION
 #include "sqlite3ext.h"
 SQLITE_EXTENSION_INIT1
@@ -291,10 +292,9 @@ cis_mapping(uint32_t c, const struct cis_fold_entry *table, size_t count)
 }
 
 /* c is a valid scalar. Length-aware appends preserve U+0000. */
-static void
-cis_append_scalar(sqlite3_str *str, uint32_t c)
+static int
+cis_encode_scalar(uint32_t c, unsigned char bytes[4])
 {
-    unsigned char bytes[4];
     int n;
     if (c < 0x80) { bytes[0] = (unsigned char)c; n = 1; }
     else if (c < 0x800) {
@@ -310,6 +310,14 @@ cis_append_scalar(sqlite3_str *str, uint32_t c)
         bytes[2] = (unsigned char)(0x80 | ((c >> 6) & 63));
         bytes[3] = (unsigned char)(0x80 | (c & 63)); n = 4;
     }
+    return n;
+}
+
+static void
+cis_append_scalar(sqlite3_str *str, uint32_t c)
+{
+    unsigned char bytes[4];
+    int n = cis_encode_scalar(c, bytes);
     sqlite3_str_append(str, (const char *)bytes, n);
 }
 
@@ -377,6 +385,238 @@ static void cis_lower(sqlite3_context *ctx, int argc, sqlite3_value **argv)
 static void cis_upper(sqlite3_context *ctx, int argc, sqlite3_value **argv)
 { (void)argc; cis_case_convert(ctx, argv[0], CIS_UPPER); }
 
+/* Unicode 16 canonical normalization. Keep these explicit functions
+ * independent of the allocation-free comparison and LIKE paths. */
+struct cis_combining { uint32_t code; unsigned char ccc; };
+struct cis_decomposition { uint32_t code, scalars[4]; };
+struct cis_composition { uint32_t a, b, result; };
+#include "normalization_table.h"
+
+enum {
+    CIS_LBASE = 0x1100, CIS_VBASE = 0x1161, CIS_TBASE = 0x11a7,
+    CIS_SBASE = 0xac00, CIS_LCOUNT = 19, CIS_VCOUNT = 21, CIS_TCOUNT = 28,
+    CIS_NCOUNT = CIS_VCOUNT * CIS_TCOUNT, CIS_SCOUNT = CIS_LCOUNT * CIS_NCOUNT,
+    CIS_NO_STARTER = 0x110000
+};
+
+static unsigned char
+cis_class(uint32_t c)
+{
+    size_t lo = 0, hi = CIS_COUNT(cis_classes);
+    if (c < cis_classes[0].code) return 0;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        if (c < cis_classes[mid].code) hi = mid;
+        else if (c > cis_classes[mid].code) lo = mid+1;
+        else return cis_classes[mid].ccc;
+    }
+    return 0;
+}
+
+static uint32_t
+cis_compose_pair(uint32_t a, uint32_t b)
+{
+    size_t lo = 0, hi = CIS_COUNT(cis_compositions);
+    if (a - CIS_LBASE < CIS_LCOUNT && b - CIS_VBASE < CIS_VCOUNT)
+        return CIS_SBASE + (a - CIS_LBASE) * CIS_NCOUNT + (b - CIS_VBASE) * CIS_TCOUNT;
+    if (a - CIS_SBASE < CIS_SCOUNT && (a - CIS_SBASE) % CIS_TCOUNT == 0 &&
+        b > CIS_TBASE && b - CIS_TBASE < CIS_TCOUNT)
+        return a + b - CIS_TBASE;
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        const struct cis_composition *p = &cis_compositions[mid];
+        if (a < p->a || (a == p->a && b < p->b)) hi = mid;
+        else if (a > p->a || b > p->b) lo = mid+1;
+        else return p->result;
+    }
+    return 0;
+}
+
+struct cis_normalizer {
+    unsigned char *text;
+    size_t length, allocated, limit;
+    struct cis_combining *marks;
+    size_t count, capacity;
+    uint32_t starter;
+    int compose, unordered;
+};
+
+/* SQL limits count UTF-8 payload bytes. Reserve the trailing NUL separately
+ * so a result exactly at SQLITE_LIMIT_LENGTH is still representable. */
+static int
+cis_normal_write(struct cis_normalizer *s, uint32_t c)
+{
+    unsigned char bytes[4];
+    size_t n = (size_t)cis_encode_scalar(c, bytes);
+    if (n > s->limit - s->length) return SQLITE_TOOBIG;
+    if (s->length + n > s->allocated) {
+        size_t capacity = s->allocated ? s->allocated * 2 : 64;
+        unsigned char *text;
+        if (capacity > s->limit) capacity = s->limit;
+        text = sqlite3_realloc64(s->text, capacity + 1);
+        if (!text) return SQLITE_NOMEM;
+        s->text = text;
+        s->allocated = capacity;
+    }
+    memcpy(s->text + s->length, bytes, n);
+    s->length += n;
+    return SQLITE_OK;
+}
+
+/* Stable counting sort only for out-of-order runs. A long run of combining
+ * marks must not cause quadratic work or change the order of equal classes. */
+static int
+cis_order_marks(struct cis_normalizer *s)
+{
+    size_t at[256] = {0}, i, offset = 0;
+    struct cis_combining *sorted = sqlite3_malloc64(s->count * sizeof(*sorted));
+    if (!sorted) return SQLITE_NOMEM;
+    for (i = 0; i < s->count; ++i) ++at[s->marks[i].ccc];
+    for (i = 0; i < CIS_COUNT(at); ++i) {
+        size_t count = at[i];
+        at[i] = offset;
+        offset += count;
+    }
+    for (i = 0; i < s->count; ++i) sorted[at[s->marks[i].ccc]++] = s->marks[i];
+    sqlite3_free(s->marks);
+    s->marks = sorted;
+    s->capacity = s->count;
+    s->unordered = 0;
+    return SQLITE_OK;
+}
+
+/* A subsequent starter can still join the previous one if all intervening
+ * marks composed. This includes Hangul and class-zero pairs in the UCD. */
+static int
+cis_end_segment(struct cis_normalizer *s, uint32_t next)
+{
+    size_t i;
+    if (s->unordered && cis_order_marks(s) != SQLITE_OK) return SQLITE_NOMEM;
+    if (s->compose && s->starter != CIS_NO_STARTER) {
+        unsigned int last = 0;
+        size_t kept = 0;
+        for (i = 0; i < s->count; ++i) {
+            struct cis_combining mark = s->marks[i];
+            uint32_t pair = last < mark.ccc ? cis_compose_pair(s->starter, mark.code) : 0;
+            if (pair) s->starter = pair;
+            else {
+                last = mark.ccc;
+                s->marks[kept++] = mark;
+            }
+        }
+        s->count = kept;
+        if (!kept && next != CIS_NO_STARTER) {
+            uint32_t pair = cis_compose_pair(s->starter, next);
+            if (pair) {
+                s->starter = pair;
+                return SQLITE_OK;
+            }
+        }
+    }
+    if (s->starter != CIS_NO_STARTER) {
+        int rc = cis_normal_write(s, s->starter);
+        if (rc != SQLITE_OK) return rc;
+    }
+    for (i = 0; i < s->count; ++i) {
+        int rc = cis_normal_write(s, s->marks[i].code);
+        if (rc != SQLITE_OK) return rc;
+    }
+    s->starter = next;
+    s->count = 0;
+    return SQLITE_OK;
+}
+
+static int
+cis_normal_scalar(struct cis_normalizer *s, uint32_t c)
+{
+    unsigned char ccc = cis_class(c);
+    if (!ccc) return cis_end_segment(s, c);
+    if (s->count == s->capacity) {
+        struct cis_combining *marks;
+        size_t capacity;
+        if (s->capacity > SIZE_MAX / sizeof(*marks) / 2) return SQLITE_TOOBIG;
+        capacity = s->capacity ? 2 * s->capacity : 16;
+        marks = sqlite3_realloc64(s->marks, capacity * sizeof(*marks));
+        if (!marks) return SQLITE_NOMEM;
+        s->marks = marks;
+        s->capacity = capacity;
+    }
+    if (s->count && ccc < s->marks[s->count-1].ccc) s->unordered = 1;
+    s->marks[s->count].code = c;
+    s->marks[s->count++].ccc = ccc;
+    return SQLITE_OK;
+}
+
+static int
+cis_decompose(struct cis_normalizer *s, uint32_t c)
+{
+    size_t lo = 0, hi = CIS_COUNT(cis_decompositions);
+    if (c - CIS_SBASE < CIS_SCOUNT) {
+        uint32_t syllable = c - CIS_SBASE;
+        int rc = cis_normal_scalar(s, CIS_LBASE + syllable / CIS_NCOUNT);
+        if (rc != SQLITE_OK) return rc;
+        rc = cis_normal_scalar(s, CIS_VBASE + (syllable % CIS_NCOUNT) / CIS_TCOUNT);
+        if (rc != SQLITE_OK || !(syllable % CIS_TCOUNT)) return rc;
+        return cis_normal_scalar(s, CIS_TBASE + syllable % CIS_TCOUNT);
+    }
+    if (c < cis_decompositions[0].code) return cis_normal_scalar(s, c);
+    while (lo < hi) {
+        size_t mid = lo + (hi-lo)/2;
+        const struct cis_decomposition *p = &cis_decompositions[mid];
+        if (c < p->code) hi = mid;
+        else if (c > p->code) lo = mid+1;
+        else {
+            size_t i;
+            for (i = 0; i < CIS_COUNT(p->scalars) && p->scalars[i]; ++i) {
+                int rc = cis_normal_scalar(s, p->scalars[i]);
+                if (rc != SQLITE_OK) return rc;
+            }
+            return SQLITE_OK;
+        }
+    }
+    return cis_normal_scalar(s, c);
+}
+
+static void
+cis_normalize(sqlite3_context *ctx, sqlite3_value *value, int compose)
+{
+    struct cis_fold_iter input = {NULL, 0, {0}, 0, 0};
+    struct cis_normalizer s = {0};
+    int rc = SQLITE_OK;
+    if (sqlite3_value_type(value) == SQLITE_NULL) {
+        sqlite3_result_null(ctx);
+        return;
+    }
+    input.p = sqlite3_value_text(value);
+    if (!input.p) { sqlite3_result_error_nomem(ctx); return; }
+    input.left = (size_t)sqlite3_value_bytes(value);
+    s.compose = compose;
+    s.starter = CIS_NO_STARTER;
+    s.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx), SQLITE_LIMIT_LENGTH, -1);
+    while (input.left && rc == SQLITE_OK) {
+        uint32_t c = cis_decode(&input);
+        rc = c > 0x10ffffu ? SQLITE_ERROR : cis_decompose(&s, c);
+    }
+    if (rc == SQLITE_OK) rc = cis_end_segment(&s, CIS_NO_STARTER);
+    sqlite3_free(s.marks);
+    if (rc != SQLITE_OK) {
+        sqlite3_free(s.text);
+        if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
+        else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
+        else sqlite3_result_error(ctx, "CIS normalization: invalid UTF-8", -1);
+    } else if (!s.text) {
+        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+    } else {
+        s.text[s.length] = 0;
+        sqlite3_result_text(ctx, (const char *)s.text, (int)s.length, sqlite3_free);
+    }
+}
+
+static void cis_nfc(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_normalize(ctx, argv[0], 1); }
+static void cis_nfd(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_normalize(ctx, argv[0], 0); }
+
 int
 cis_unicode_register(sqlite3 *db)
 {
@@ -398,8 +638,14 @@ cis_unicode_register(sqlite3 *db)
     rc = sqlite3_create_function(db, "cis_lower_u16_0", 1, flags,
                                  NULL, cis_lower, NULL, NULL);
     if (rc != SQLITE_OK) return rc;
-    return sqlite3_create_function(db, "cis_upper_u16_0", 1, flags,
-                                    NULL, cis_upper, NULL, NULL);
+    rc = sqlite3_create_function(db, "cis_upper_u16_0", 1, flags,
+                                 NULL, cis_upper, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_create_function(db, "cis_nfc_u16_0", 1, flags,
+                                 NULL, cis_nfc, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    return sqlite3_create_function(db, "cis_nfd_u16_0", 1, flags,
+                                    NULL, cis_nfd, NULL, NULL);
 }
 
 /* Experimental read-only aliases. Do not change built-in collations or allow

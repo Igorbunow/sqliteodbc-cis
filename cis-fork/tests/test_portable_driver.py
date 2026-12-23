@@ -71,7 +71,8 @@ int main(void) {
     OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_COMMIT));
     EXEC("UPDATE t SET n=2");
     OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_ROLLBACK));
-    EXEC("SELECT n FROM t WHERE id=1 AND cis_casefold_u16_0(char(1025))=char(1105) AND sqlite_compileoption_used('ENABLE_STAT4')");
+    EXEC("SELECT n FROM t WHERE id=1 AND cis_casefold_u16_0(char(1025))=char(1105) AND sqlite_compileoption_used('ENABLE_STAT4')"
+         u" AND cis_nfc_u16_0(char(1077,776))=char(1105) AND cis_nfd_u16_0(char(44033))=char(4352,4449,4520)");
     OK(SQLFetch(s));
     OK(SQLGetData(s,1,SQL_C_SBIGINT,&value,sizeof(value),&n));
     CHECK(n==8 && value==INT64_C(9007199254740993) && SQLFetch(s)==SQL_NO_DATA);
@@ -80,7 +81,7 @@ int main(void) {
     OK(SQLDisconnect(db));
     OK(SQLFreeHandle(SQL_HANDLE_DBC,db));
     OK(SQLFreeHandle(SQL_HANDLE_ENV,env));
-    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode, STAT4, engine limits, commit/rollback\n",(int)sizeof(SQLLEN));
+    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode NFC/NFD, STAT4, engine limits, commit/rollback\n",(int)sizeof(SQLLEN));
     return 0;
 }
 '''

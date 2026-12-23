@@ -150,6 +150,9 @@ def exercise(name, query, folder, baseline):
         query('CREATE VIRTUAL TABLE temp.probe USING fts5(body)', 'no such module: fts5')
         query('CREATE VIRTUAL TABLE temp.probe USING rtree(id,x,y)', 'no such module: rtree')
     else:
+        require({'cis_nfc_u16_0|1', 'cis_nfd_u16_0|1'} <= functions, f'{name} missing normalization')
+        require(query('SELECT hex(cis_nfc_u16_0(char(1077,776)))||hex(cis_nfd_u16_0(char(233)))')
+                == ['D19165CC81'], f'{name} canonical normalization')
         require(query("SELECT count(*) FROM library WHERE library MATCH 'resistor'") == ['1'],
                 f'{name} FTS5 search')
         require({'ENABLE_DBSTAT_VTAB', 'ENABLE_PERCENTILE'} <= options
