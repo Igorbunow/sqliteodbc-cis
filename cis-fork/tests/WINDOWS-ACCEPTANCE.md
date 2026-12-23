@@ -1,5 +1,28 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.1 combined regression
+
+Windows x64 run `20261223T140452.797768Z` passed all 33 stages on the
+installation below. All 86 files matched the handoff. The DLL stayed
+unchanged, all 16 DSN settings survived and temporary DSN cleanup passed.
+
+- All 504 groups in 13 client suites and 42 recovery cases passed.
+  There were no FK timing mismatches in 17,010 checks.
+- SQLStatistics expression, filter and composite-key checks passed in
+  ODBC 2 and 3 through the driver and manager. Row counts passed 36
+  cursor writes and 24 DML cases.
+- Known manager ANSI field-length exceptions were unchanged from 0.6.0
+  in client diagnostics (6), retry and ARD tests (9) and SQLite error
+  details (42). The latter two logs matched after hash normalization.
+  This is a functional pass with those exceptions.
+- Engine inventories matched the focused run. DBSTAT, percentiles,
+  R-Tree, FTS5 and legacy full-text tests passed. Seven legacy databases
+  matched the corresponding files from the focused run byte for byte.
+
+On Debian the bundled 3.55.0 CLI verified integrity and foreign keys for
+all 417 databases. Of 410 files shared with 0.6.0 RC1, 409 matched by
+SHA-256. The Parts.db dump differed only in two generated part numbers.
+
 ## 0.7.0-alpha.1 legacy full-text indexes
 
 Windows x64 build 22622 passed all five `--legacy-fts` stages on local

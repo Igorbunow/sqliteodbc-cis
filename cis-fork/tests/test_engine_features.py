@@ -166,7 +166,8 @@ def exercise(name, query, folder, baseline):
         helpers = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('0|')}
         require({('rtreecheck', '-1', 's'), ('rtreedepth', '1', 's'), ('rtreenode', '2', 's')} <= helpers,
                 f'{name} missing R-Tree functions')
-        require(not options.intersection({'ENABLE_GEOPOLY', 'ENABLE_STAT4'}), f'{name} unexpected options')
+        require('ENABLE_STAT4' in options, f'{name} missing STAT4')
+        require('ENABLE_GEOPOLY' not in options, f'{name} unexpected Geopoly')
     require('ENABLE_DBPAGE_VTAB' not in options and 'sqlite_dbpage' not in result['module'],
             f'{name} unexpected raw page access')
     require((NATIVE_SOUNDEX in result['function']) == soundex, f'{name} soundex signature')

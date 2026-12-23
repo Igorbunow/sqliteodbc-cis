@@ -4,6 +4,54 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## STAT4 in 0.7.0-alpha.2
+
+Both bundled engines enable `SQLITE_ENABLE_STAT4`. Existing samples
+can affect plans when opening a database. The driver performs no
+automatic ANALYZE or migration. Full ANALYZE writes samples of indexed
+values to sqlite_stat4. Handle them with the same care as the source
+data. Plans can change on rebinding, including on read-only connections.
+
+SQLite reports sqlite_stat1 and sqlite_stat4 as tables. The driver applies
+the [exact shadow metadata policy](#virtual-tables-and-exact-shadow-metadata-in-050-alpha2)
+to these two reserved names as well. Patterns omit both, even with
+`ExactShadowTables=1`. For an exact metadata query, enable the option
+and escape the underscore or use SQL_ATTR_METADATA_ID. Privilege rows
+expose SELECT only. SQLSpecialColumns supplies no best row identifier.
+Driver-generated cursor writes are blocked. Direct SQL is unchanged.
+
+The [statistics suite](tests/test_engine_statistics.py) runs with
+`--statistics` and `--combined`. The CLI builds 100,000 synthetic parts,
+90% with maker 0. For family 90, the common maker matches 900 rows and
+maker 1 matches one. Direct W and manager W/A, with both StepAPI modes,
+reuse bound parameters for common, rare, absent and common values.
+Check results and plans, read-only hashes, metadata, transaction rollback,
+commit, independent CLI visibility and file integrity. Plan assertions
+are specific to this controlled fixture and pinned SQLite version.
+
+### Planner comparison on Debian x64
+
+Before enabling the flag, compare the bundled SQLite 3.55.0 amalgamation
+built with GCC 14.2, `-O2 -DNDEBUG` and the alpha.1 shared flags, then
+the same flags plus STAT4. Use the suite's PARTS and LOOKUP statements
+in memory. Alternate makers 0 and 1 on a single prepared statement at
+family 90 before and after a full ANALYZE. Alternate build order across
+six fresh runs, discarding the first pair per phase. Query values below
+are medians of 30 executions per case including bind, step and reset.
+ANALYZE medians use six runs. These are engine measurements on synthetic
+data. Windows application timings remain unmeasured.
+
+| After ANALYZE | Alpha.1 flags | With STAT4 |
+| --- | --- | --- |
+| Common maker | parts_maker, 452,718 VM steps, 8.705 ms | parts_family, 7,718 VM steps, 0.664 ms |
+| Rare maker | parts_maker, 71 VM steps, 0.016 ms | parts_maker, 71 VM steps, 0.014 ms |
+| Reprepares per alternating execution | 0 | 1 |
+| Full ANALYZE | 11.952 ms | 21.927 ms, 48 samples |
+
+Before ANALYZE both builds used parts_maker and the same VM step counts.
+Row counts and price sums agreed in every run. The additional analysis
+and reprepare work can outweigh any benefit on other distributions.
+
 ## FTS3 and FTS4 in 0.7.0-alpha.1
 
 The shared SQLite 3.55.0 build enables `SQLITE_ENABLE_FTS4`, which

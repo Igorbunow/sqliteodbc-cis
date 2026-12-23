@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -21,6 +21,17 @@ the optional enhanced parenthesis syntax or custom tokenizers need
 separate compatibility checks. Use FTS5 for new search examples.
 Older builds without FTS3/4 may list internal tables and fail to enumerate
 columns in a mixed database. Avoid editing those internal tables.
+
+Both bundled engines support STAT4. On databases with a skewed
+distribution of indexed values, the planner can use samples from
+`sqlite_stat4` to choose different indexes for different bindings.
+The driver does not run `ANALYZE` on connect. A full `ANALYZE` writes
+statistics, can store samples of indexed values and takes additional
+time and space. Review the cost and plans on a copy before changing a
+production database. Existing statistics may already influence plans.
+The ODBC catalog hides both `sqlite_stat1` and `sqlite_stat4` from lists.
+For exact metadata requests use the same `ExactShadowTables=1` setting
+as for FTS and R-Tree internals. Direct SQL access is unchanged.
 
 Both engines support `rtree` and `rtree_i32`. For example, to find
 rectangles touching a query box, bind its right, left, top and bottom

@@ -256,8 +256,6 @@ if __name__ == '__main__':
                     required.append('test_windows_default_ctype.py')
                 if '--numeric-metadata' in checks or '--cursor-limits' in checks:
                     required.append('test_decimal_types.py')
-                if selected == '--statistics':
-                    required.extend(['test_cursor_values.py', 'test_decimal_types.py'])
                 if '--catalog-clients' in checks:
                     from test_client_regression import SUITES, TYPES_HASH
                     required.extend(f'test_windows_{item[1]}.py' for item in SUITES)
@@ -275,7 +273,9 @@ if __name__ == '__main__':
                     required.extend(['test_windows_arrays.py', 'test_windows_diagnostics.py'])
                 elif '--engines' in checks:
                     required.append('test_windows_diagnostics.py')
-                if '--virtual-catalog' in checks:
+                if '--statistics' in checks and '--virtual-catalog' not in checks:
+                    required.append('test_virtual_catalog.py')
+                if '--virtual-catalog' in checks or '--statistics' in checks:
                     required.extend(['test_catalog_state.py', 'test_cursor_values.py', 'test_decimal_types.py'])
                 if '--legacy-handles' in checks:
                     required.append('test_odbc_inventory.py')

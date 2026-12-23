@@ -1,6 +1,6 @@
 # SQLite ODBC CIS roadmap
 
-**Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
+**Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), updated 2026-12-23.**
 The supported release target is Windows x64 with bundled SQLite. The
 development branch is `development/0.7.0`. The milestones below do not
 change the shipped version or set release dates.
@@ -13,8 +13,10 @@ change the shipped version or set release dates.
 | 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
 | 5 · 0.6 | DBSTAT and percentile functions | Measure library space and summarize numeric samples. |
 | 6 · 0.6 | R-Tree for ordinary connections | Query rectangular extents and classify existing spatial indexes consistently. |
-| 7 · 0.7 | FTS3 and FTS4 compatibility | A mixed SQLite 3.46.1 fixture exposes eight internal tables and fails column discovery with the 0.6 build flags. |
-| 8 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
+| 7 · 0.7 | FTS3/4, STAT4 and planner metadata | Support existing indexes and test skewed workloads without changing user data on connect. |
+| 8 · 0.7 | Performance metrics and eight SQLite Engine controls | Diagnose expensive operations and expose explicit per-connection settings. |
+| 9 · 0.7 | NFC/NFD and opt-in incremental BLOB reads and writes | Support canonical equivalence and bounded transfers without changing client defaults. |
+| 10 · Later | Optional interfaces and ports | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -227,26 +229,110 @@ passed the upgrade from RC1, all 32 stages and live application checks.
   prepares internal writes when opening an R-Tree, even for SELECT.
   The preview denied them in the trial. Check this limitation and its
   effect on metadata and integrity checks before release. Keep the
-  authorizer intact. Leave Geopoly, DBPAGE and STAT4 disabled.
+  authorizer intact. Geopoly, DBPAGE and STAT4 stayed disabled in 0.6.
 
 Capture CIS and Altium DbLib listed the two ordinary tables and three
 virtual tables while hiding all 11 FTS5 and R-Tree shadow tables.
 
-## 0.7 Legacy full-text indexes
+## 0.7 Windows x64 audit follow-up
 
-Support existing FTS3 and FTS4 data in both bundled engines. Keep the
-SQLite version, DSN defaults, ODBC types, explicit shadow table opt-in
-and UnicodeSearch restrictions. Leave user schemas and search terms
-unchanged. Keep STAT4 and additional tokenizer switches out of this change.
+The operator expanded this release before RC on 2026-12-23. The baseline
+is `1b4acbf` with bundled SQLite 3.55.0. This inventory checks the P1 and
+P2 items in `AUDIT_0.2.0-alpha.303.md` (sections 2–6 and 8) against the current
+driver, shared flags, Unicode module and
+[Windows results](tests/WINDOWS-ACCEPTANCE.md#070-alpha1-combined-regression).
+Keep the [0.3.0 assessment](AUDIT-0.3.0.md) as historical evidence.
 
-1. **Verified on Windows x64.** The [alpha.1 upgrade and compatibility
-   checks](tests/WINDOWS-ACCEPTANCE.md#070-alpha1-legacy-full-text-indexes)
-   passed from 0.6.0. The [SQLite 3.46.1 fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
-   passed metadata, bound MATCH and transaction checks on all six
-   ODBC configurations. The original database stayed unchanged.
-2. Run the 33-stage combined regression on the installed candidate.
-   Review results before the RC decision. Test Capture CIS and Altium
-   table lists with both legacy modules on the actual release draft.
+| Audit item | Verified status at alpha.1 | Remaining work for 0.7 |
+| --- | --- | --- |
+| Extended SQLite errors | 0.4 captures the extended code in the message, keeping the primary NativeError for compatibility. | Keep the six constraint distinctions, retry checks and documented manager differences. |
+| Syntax position | 0.4 reports SQLite's UTF-8 byte offset when available. The multibyte FROM case still reports 13. | Preserve the translated SQL and missing-offset rules. |
+| Affected counts | 0.4 uses changes64, total_changes64 and checked SQLLEN accumulation on x64. Buffered row allocation and indices still have their own bounds. | Retain unknown counts, arrays, bulk, diagnostics and cancellation tests. |
+| Partial and expression indexes | alpha.351 added FILTER_CONDITION, expression text and direction. Direct and manager ODBC 2/3 still pass. | Keep partial keys out of generated updates. |
+| DLL and CLI | 0.5 introduced [shared flags](packaging/sqlite-features.rsp) and [runtime comparison](tests/test_engine_features.py). All 47 options match in alpha.1. | Check both inventories on every feature change. |
+| FTS5 | Shipped in 0.5. Search, virtual catalogs and transaction tests passed again. | Retain search and index lifecycle checks. |
+| Virtual and shadow metadata | 0.5 hides shadow objects from patterns, with explicit exact-name opt-in. ANALYZE exposes two ordinary SQLite statistics tables outside this policy. | Cover sqlite_stat1 and sqlite_stat4 in alpha.2. |
+| DBSTAT and percentiles | Shipped in 0.6. Page accounting, window aggregates, NULL and error cases still pass. | Retain the existing tests. |
+| R-Tree | Shipped in 0.6 for ordinary connections, including read-only access. The UnicodeSearch authorizer still restricts it. | Keep both spatial modules and the preview restriction. |
+| FTS3 and FTS4 | [Alpha.1](tests/WINDOWS-ACCEPTANCE.md#070-alpha1-legacy-full-text-indexes) passed all six ODBC configurations on a synthetic SQLite 3.46.1 database. | Retain this fixture. No additional historical datasets, migration or tokenizer changes. |
+| STAT4 | Disabled in alpha.1. DBSTAT reports space usage and cannot replace planner samples. | Alpha.2 below. |
+| Performance diagnostics | Optional TraceFile uses profile/trace callbacks and can contain SQL. Statement status is consumed for reprepare detection. | Add independent, opt-in metrics. |
+| SQLite Engine | Some settings are accessible through SQL. Current limit calls read values. None of the eight proposed keys has a DSN round trip. | Add all eight controls. |
+| NFC and NFD | Unicode 16 case folding, conversion and LIKE exist. Composed and decomposed forms of é and ё still compare unequal. | Add explicit normalization in both engines. |
+| Incremental BLOB I/O | SQLGetData and SQLPutData support chunks. Driver code still materializes values and has no sqlite3_blob_* path. | Implement reads and fixed-length writes separately. |
+
+### Alpha.1 completed
+
+Upgrade from 0.6.0 and all 33 regression stages passed on the installed
+Windows x64 build. Keep the [compatibility fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
+and the existing 3.46.1 checks. The release stays in development until
+the following increments pass. No ports are scheduled in 0.7.
+
+### Alpha.2 planner statistics
+
+Enable STAT4 in both engines. The [comparison and regression](ODBC_API.md#stat4-in-070-alpha2)
+cover skewed values, plans, repeated bindings and the cost of ANALYZE.
+Verify rollback and commit on disposable copies and visibility through
+the other engine. Never analyze user databases on connect or upgrade.
+Hide the two planner tables in listings and verify exact opt-in, direct
+reads and cursor protection. Windows upgrade from alpha.1 is pending.
+
+### Alpha.3 performance diagnostics
+
+Default off. Keep existing tracing independent. Collect elapsed time,
+rows returned and affected, full-scan steps, sorts, automatic indexes,
+VM steps, reprepares, statement memory and connection cache hits/misses.
+Document units, scope, partial results and unknown counts. No SQL text,
+parameters, database paths or customer data in the metrics. Preserve
+reprepare detection, including the alpha.2 alternating bindings. Check
+indexed versus scan/sort queries, early close, cancellation, errors,
+connection reuse, reset and overhead with collection off and on.
+
+### Alpha.4 SQLite Engine settings
+
+Add an advanced GUI section, DSN read/write and connection-string
+overrides for CacheSize, MmapSize, TempStore, MaxSQLLength,
+MaxValueLength, MaxVariableNumber, WalAutoCheckpoint and JournalSizeLimit.
+Specify units, legal ranges, zero and negative semantics per setting.
+Unset preserves the engine default. Reject invalid input before side
+effects. Verify deployed bounds and effective readback, including the
+row-size consequences of MaxValueLength. Test both connection APIs,
+saved DSN, override, replay, read-only and preview policy, reconnect and
+pool reset. Keep journal mode and durability choices unchanged.
+
+### Alpha.5 Unicode normalization
+
+Expose versioned NFC and NFD functions in both engines. Preserve existing
+collations, indexes, SQL operators, LIKE, folding, FTS tokenization and
+stored data. Pin Unicode data and test canonical ordering, composition
+exclusions, Hangul, Latin, Cyrillic, combining sequences, NULL, embedded
+NUL, malformed input and idempotence. Compare canonical equivalents after
+explicit normalization. Keep linguistic sorting separate.
+
+### Alpha.6 and alpha.7 incremental BLOB I/O
+
+Use an explicit setting, off by default, in the GUI, DSN and connection
+string. Measure baseline peak memory against the same data and client
+buffer sizes. Prove use of SQLite incremental handles and byte equality
+across chunk boundaries. Preserve the existing buffered path for disabled
+or ineligible statements, including ambiguous origins, expressions, joins,
+WITHOUT ROWID and unknown write lengths.
+
+1. Read only when the base table, column and rowid are unambiguous.
+   Check partial SQLGetData, length probes, truncation, NULL versus empty,
+   peer changes, cancellation, result close and handle cleanup.
+2. Write only with a known length and safe target. Verify restrictions
+   on indexed columns, constraints and triggers before starting. Preserve
+   transaction ownership and rollback. Exercise short and excess data,
+   aborted writes, busy errors, cancellation, peer visibility, autocommit
+   and explicit commit. Never retry a partially executed write using the
+   buffered path.
+
+Run focused Windows x64 acceptance for each increment. Before RC run
+the full expanded suite on one installed candidate, including the
+existing legacy fixture. Inspect Capture CIS and Altium table lists on
+the actual draft with FTS3/4 and analyzed tables, alongside the live
+Derive, search, BIGINT and DbLib checks. Follow the release checks below.
 
 ## Later work
 
@@ -256,11 +342,7 @@ the current capabilities and original priorities.
 
 | Candidate | Entry condition and completion check |
 | --- | --- |
-| STAT4 | Compare ANALYZE, query plans and timings on representative skewed libraries before changing planner defaults. |
-| Performance counters | A reproducible slow operation justifies collection. Use opt-in aggregate counters without SQL, paths or parameter values. Measure overhead and preserve reprepare detection. |
-| Engine options | Add only requested controls from the [eight proposals](AUDIT-0.3.0.md#data-transfer-engine-controls-and-diagnostics). Check units, bounds, default preservation, persistence, connection overrides, readback and reset before reuse. |
-| Incremental BLOB I/O | Demonstrate a memory limit first. Measure peak memory and verify byte equality for eligible rowid reads. Treat fixed-size writes separately, with atomic rollback, cancellation and a safe buffered fallback for unsuitable queries and WITHOUT ROWID. |
-| NFC/NFD and linguistic ordering | Require real comparison examples, separately versioned behavior and a cross-client index compatibility plan. |
+| Linguistic ordering | Agree on locale-specific ordering, versioning and a cross-client index migration strategy separately from NFC/NFD. |
 | Named parameters and optional APIs | Keep positional binding. Revisit only with a client contract. The [optional interfaces](AUDIT-0.3.0.md#optional-interfaces-and-exclusions) and CARRAY need ownership and lifetime rules. Leave DBPAGE disabled. |
 | Ports | Windows x86 follows count and ABI checks. Linux amd64 distribution and ARM64 need their own manager and installer tests. Require connect, read, write and rollback per target. Keep XP, Capture 17.x and other architectures separate. |
 

@@ -10859,6 +10859,15 @@ shadow_query(const char *schema, const char *table)
     return sqlite3_mprintf("PRAGMA \"%w\".table_list(%Q)", schema, table);
 }
 
+/* ANALYZE creates ordinary tables in table_list. Apply the shadow
+ * metadata and cursor policy only to these reserved planner names. */
+static int
+planner_table(const char *name)
+{
+    return name && (!strcasecmp(name, "sqlite_stat1") ||
+                    !strcasecmp(name, "sqlite_stat4"));
+}
+
 /* Return -1 on lookup failure so cursor operations cannot assume a
  * writable target. Unqualified names resolve TEMP before main, then
  * attached databases in attachment order. */
@@ -10885,7 +10894,7 @@ shadow_table(DBC *d, const char *schema, const char *table)
             return -1;
         }
         if (!found || !strcmp(db, "temp") || !strcmp(db, "main")) {
-            shadow = !strcmp(kind, "shadow");
+            shadow = !strcmp(kind, "shadow") || planner_table(table);
             found = 1;
             if (schema || !strcmp(db, "temp")) break;
         }
@@ -10937,7 +10946,8 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
         return SQL_ERROR;
     }
     for (i = 1; i <= n; ++i) {
-        if (strcmp(info[i * cols + 2], "shadow")) continue;
+        if (strcmp(info[i * cols + 2], "shadow") &&
+            !planner_table(info[i * cols + 1])) continue;
         if (!names) {
             names = xmalloc(n * sizeof(*names));
             if (!names) { sqlite3_free_table(info); return nomem(s); }
@@ -15844,6 +15854,7 @@ special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable, const
     if (d->version >= verinfo(3,37,0)) {
         sret = starttran(s);
         if (sret != SQL_SUCCESS) return sret;
+        if (planner_table(tname)) return SQL_SUCCESS;
         return best_row_columns(s, d, tname, asize, catalog);
     }
     if (catalog) {
