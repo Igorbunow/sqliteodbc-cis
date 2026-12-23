@@ -286,20 +286,20 @@ in the GUI, DSN and connection string. Collection defaults to off.
 Each connection writes a separate numeric CSV in the temporary folder
 or a folder selected by the user. TraceFile stays independent. Debian
 passed all six ODBC configurations, including STAT4 reprepare counts.
-The Windows upgrade from alpha.2 and the three `--metrics` stages
-(engine parity, statistics and query metrics) are pending.
+The [Windows upgrade from alpha.2](tests/WINDOWS-ACCEPTANCE.md#070-alpha3-query-metrics)
+passed all three stages. Independent checks covered 16 databases and
+74 records across 12 CSV files.
 
 ### Alpha.4 SQLite Engine settings
 
-Add an advanced GUI section, DSN read/write and connection-string
-overrides for CacheSize, MmapSize, TempStore, MaxSQLLength,
-MaxValueLength, MaxVariableNumber, WalAutoCheckpoint and JournalSizeLimit.
-Specify units, legal ranges, zero and negative semantics per setting.
-Unset preserves the engine default. Reject invalid input before side
-effects. Verify deployed bounds and effective readback, including the
-row-size consequences of MaxValueLength. Test both connection APIs,
-saved DSN, override, replay, read-only and preview policy, reconnect and
-pool reset. Keep journal mode and durability choices unchanged.
+Alpha.4 adds the [eight settings](README.md#sqlite-engine-settings-in-070-alpha4)
+to a SQLite Engine tab, DSNs and connection strings. Empty fields leave
+SQLite defaults in effect. The [ODBC checks](ODBC_API.md#sqlite-engine-settings-in-070-alpha4)
+passed on Debian, including validation, effective values, encoded row
+limits, selective overrides, replay, read-only, reconnect and pool reset.
+JournalMode and SyncPragma retain their existing behavior. The Windows
+upgrade from alpha.3 and four `--settings` stages are pending. The full
+`--combined` run now includes 35 stages.
 
 ### Alpha.5 Unicode normalization
 
@@ -349,7 +349,9 @@ python3 -B cis-fork/tests/test_portable_driver.py win32 native i386 arm aarch64 
 
 Alpha.3 passed on Debian with the bundled SQLite sources. The probe
 checks BIGINT 9007199254740993, Unicode folding, STAT4, row counts,
-commit, rollback and the resulting CSV. It links the driver directly
+commit, rollback and the resulting CSV. Alpha.4 also sets all eight
+engine fields and checks both SQLGetInfo limits and an 8 GiB journal
+limit across pointer sizes. The probe links the driver directly
 using unixODBC headers with the target long size.
 
 | Target | Evidence | Remaining coverage |

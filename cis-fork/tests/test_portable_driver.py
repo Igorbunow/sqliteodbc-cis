@@ -42,13 +42,27 @@ int main(void) {
     SQLHDBC db;
     SQLHSTMT s;
     SQLLEN n;
+    SQLUINTEGER limit;
     int64_t value;
     CHECK(sizeof(SQLLEN)==sizeof(void *) && sizeof(SQLINTEGER)==4 && sizeof(SQLWCHAR)==2);
     OK(SQLAllocHandle(SQL_HANDLE_ENV,SQL_NULL_HANDLE,&env));
     OK(SQLSetEnvAttr(env,SQL_ATTR_ODBC_VERSION,(SQLPOINTER)SQL_OV_ODBC3,0));
     OK(SQLAllocHandle(SQL_HANDLE_DBC,env,&db));
-    OK(SQLDriverConnectW(db,NULL,(SQLWCHAR *)u"Database=:memory:;StepAPI=1;QueryMetrics=1;",SQL_NTS,NULL,0,NULL,SQL_DRIVER_NOPROMPT));
+    OK(SQLDriverConnectW(db,NULL,(SQLWCHAR *)
+        u"Database=:memory:;StepAPI=1;QueryMetrics=1;CacheSize=-2048;MmapSize=0;"
+        u"TempStore=Memory;MaxSQLLength=4096;MaxValueLength=8192;MaxVariableNumber=4;"
+        u"WalAutoCheckpoint=12;JournalSizeLimit=8589934592;",
+        SQL_NTS,NULL,0,NULL,SQL_DRIVER_NOPROMPT));
+    OK(SQLGetInfoW(db,SQL_MAX_ROW_SIZE,&limit,sizeof(limit),NULL));
+    CHECK(limit==8192);
+    OK(SQLGetInfoW(db,SQL_MAX_STATEMENT_LEN,&limit,sizeof(limit),NULL));
+    CHECK(limit==4096);
     OK(SQLAllocHandle(SQL_HANDLE_STMT,db,&s));
+    EXEC("PRAGMA journal_size_limit");
+    OK(SQLFetch(s));
+    OK(SQLGetData(s,1,SQL_C_SBIGINT,&value,sizeof(value),&n));
+    CHECK(n==8 && value==INT64_C(8589934592) && SQLFetch(s)==SQL_NO_DATA);
+    OK(SQLFreeStmt(s,SQL_CLOSE));
     EXEC("CREATE TABLE t(id INTEGER PRIMARY KEY, n BIGINT)");
     OK(SQLSetConnectAttrW(db,SQL_ATTR_AUTOCOMMIT,(SQLPOINTER)SQL_AUTOCOMMIT_OFF,0));
     EXEC("INSERT INTO t VALUES(1,9007199254740993)");
@@ -66,7 +80,7 @@ int main(void) {
     OK(SQLDisconnect(db));
     OK(SQLFreeHandle(SQL_HANDLE_DBC,db));
     OK(SQLFreeHandle(SQL_HANDLE_ENV,env));
-    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode, STAT4, commit/rollback\n",(int)sizeof(SQLLEN));
+    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode, STAT4, engine limits, commit/rollback\n",(int)sizeof(SQLLEN));
     return 0;
 }
 '''
@@ -103,7 +117,7 @@ def check_target(target, folder):
     report, = folder.glob('cis-metrics-*.csv')
     with report.open(encoding='ascii', newline='') as stream:
         rows = list(csv.DictReader(stream))
-    if ([r['rows_affected'] for r in rows] != ['0', '1', '1', '0']
+    if ([r['rows_affected'] for r in rows] != ['0', '0', '1', '1', '0']
             or rows[-1]['rows_returned'] != '1' or any(r['status'] != 'done' for r in rows)):
         raise RuntimeError(f'Unexpected {target} counters {rows}')
     print('PASS CSV counts', target)

@@ -125,6 +125,16 @@ typedef int (*ProfileReader)(const char *, const char *, const char *,
                              char *, int, const char *);
 #endif
 
+enum {
+    ENGINE_CACHE, ENGINE_MMAP, ENGINE_TEMP, ENGINE_WAL, ENGINE_JOURNAL,
+    ENGINE_SQL, ENGINE_VALUE, ENGINE_VARIABLE, ENGINE_COUNT
+};
+
+typedef struct {
+    unsigned supplied;
+    char text[ENGINE_COUNT][32];
+} EngineOptions;
+
 typedef struct dbc {
     int magic;                  /**< Handle type tag, first in every handle */
     volatile long operation;   /**< Connection cancellation or statement ownership */
@@ -143,6 +153,7 @@ typedef struct dbc {
     sqlite3_int64 wait_deadline;    /**< One monotonic deadline across busy retries */
     int wait_timed_out;             /**< Busy callback acknowledged expiry */
     int poolable;              /**< Plain file with reproducible open options */
+    EngineOptions engine;      /**< Connection settings retained for pool reset */
     int pool_reset_failed;     /**< Old session unavailable after a failed handoff */
     const char *pool_sync;     /**< Canonical synchronous setting (static) */
     const char *pool_journal;  /**< Requested journal mode (static) */

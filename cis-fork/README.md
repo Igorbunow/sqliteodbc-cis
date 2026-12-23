@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.3** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.4** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -512,7 +512,7 @@ The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows C
 
 The `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
 
-The DSN editor has General, Compatibility, Advanced, Metrics and Diagnostics tabs.
+The DSN editor has General, Compatibility, Advanced, SQLite Engine, Metrics and Diagnostics tabs.
 Hover over a setting or focus it and press F1 for help. Use the arrow keys
 on the tab strip to change pages. Default sets the lock timeout to 100000 ms.
 The Diagnostics page shows the driver bitness and Windows ANSI and OEM code
@@ -520,6 +520,34 @@ pages of the configuration process. A client's thread code page may differ.
 Description uses the existing `Description` profile key. The
 interactive connection prompt applies connection options and leaves the
 registered DSN alone. See [alpha.14 acceptance](https://github.com/Igorbunow/sqliteodbc-cis/blob/experimental/unicode-search/cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha14-dsn-dialog).
+
+### SQLite Engine settings in 0.7.0-alpha.4
+
+The **SQLite Engine** tab in the Windows DSN editor and connection prompt
+controls a single SQLite connection. Leave fields blank for SQLite defaults.
+The same names work in a connection string. Explicit values override the
+DSN. An explicit empty value clears an inherited setting for that connection.
+Reconnect after editing a saved DSN.
+
+| Option | Accepted values and units |
+| --- | --- |
+| `CacheSize` | −2147483647 to 2147483647. Positive values set a target in main database pages. Negative values specify KiB. Zero sets a zero target. Actual memory usage can differ. |
+| `MmapSize` | Maximum mapped bytes for the main file. Zero disables mapping. The bundled x64 limit is 68719476736. A positive value requires a file that supports mapping. |
+| `TempStore` | Default, File or Memory, also 0, 1 or 2 respectively. Memory can increase memory use for large sorts. |
+| `MaxSQLLength` | 1 to 1000000000 bytes of SQLite SQL text after translation. |
+| `MaxValueLength` | 30 to 1000000000 bytes. Limits strings, BLOBs and the encoded row, including overhead. |
+| `MaxVariableNumber` | 0 to 32766. Highest SQLite parameter number. Zero prevents parameter binding. |
+| `WalAutoCheckpoint` | 0 to 2147483647 WAL pages. Zero disables automatic checkpoints and can let the WAL grow. This setting does not enable WAL. |
+| `JournalSizeLimit` | −1 for unlimited or 0 to 9223372036854775807 bytes. Controls journal retention after reset, including WAL reuse. Zero requests truncation. |
+
+Use at most 19 characters for a decimal integer, including any minus
+sign. Omit separators, suffixes and plus signs.
+For example, `CacheSize=-8192;TempStore=Memory;MaxVariableNumber=2000;`
+requests an 8 MiB cache target, memory for temporary storage and up to
+2000 parameters. Check memory use with several connections. Small limits
+can prevent metadata queries and other driver operations. These options
+leave JournalMode and SyncPragma unchanged. Read-only connections retain
+their access restrictions.
 
 ### Query metrics in 0.7.0-alpha.3
 

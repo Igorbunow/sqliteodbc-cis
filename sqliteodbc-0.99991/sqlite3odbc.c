@@ -1576,8 +1576,8 @@ drvrelgpps(DBC *d)
 }
 
 static int
-drvgpps(DBC *d, char *sect, char *ent, char *def, char *buf,
-	int bufsiz, char *fname)
+drvgpps(DBC *d, const char *sect, const char *ent, const char *def,
+        char *buf, int bufsiz, const char *fname)
 {
     if (d->gpps) {
 	return d->gpps(sect, ent, def, buf, bufsiz, fname);
@@ -6778,6 +6778,177 @@ dbtracerc(DBC *d, int rc, char *err)
     }
 }
 
+/* Per-connection SQLite settings. Bounds match the bundled engines.
+ * Store explicit empty overrides separately from omitted profile keys. */
+static const struct {
+    const char *name, *pragma;
+    sqlite3_int64 low, high;
+} engine_fields[ENGINE_COUNT] = {
+    {"CacheSize", "main.cache_size", -2147483647, 2147483647},
+    {"MmapSize", "main.mmap_size", 0, sizeof(void *) >= 8 ? 68719476736LL : 2147418112},
+    {"TempStore", "temp_store", 0, 2},
+    {"WalAutoCheckpoint", "wal_autocheckpoint", 0, 2147483647},
+    {"JournalSizeLimit", "main.journal_size_limit", -1, 9223372036854775807LL},
+    {"MaxSQLLength", NULL, 1, 1000000000},
+    {"MaxValueLength", NULL, 30, 1000000000},
+    {"MaxVariableNumber", NULL, 0, 32766}
+};
+
+static int
+engine_field(EngineOptions *options, const char *key, size_t n, const char *value)
+{
+    int i;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        const char *name = engine_fields[i].name;
+        if (strlen(name) != n || strncasecmp(name, key, n)) continue;
+        if ((options->supplied & (1u << i)) || strlen(value) >= sizeof(options->text[i]))
+            return 0;
+        options->supplied |= 1u << i;
+        strcpy(options->text[i], value);
+        break;
+    }
+    return 1;
+}
+
+#ifndef WITHOUT_DRIVERMGR
+static void
+engine_profile(DBC *d, EngineOptions *options, const char *dsn)
+{
+    int i;
+
+    (void)d; /* Used by the dynamically loaded profile reader. */
+    if (!dsn || !*dsn) return;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        char *text = options->text[i];
+        int size = sizeof(options->text[i]);
+        if (options->supplied & (1u << i)) continue;
+        if (SQLGetPrivateProfileString(dsn, engine_fields[i].name, "", text,
+                                       size, ODBC_INI) >= size - 1)
+            strcpy(text, "?"); /* Never apply a truncated value. */
+    }
+}
+#endif
+
+/* No locale conversion, implicit units or raw input in PRAGMA statements. */
+static int
+engine_value(int i, const char *p, sqlite3_int64 *result)
+{
+    int negative = *p == '-';
+    sqlite3_int64 n = 0, max = engine_fields[i].high;
+
+    if (strlen(p) > 19) return 0;
+    if (i == ENGINE_TEMP) {
+        static const char *names[] = { "Default", "File", "Memory" };
+        int mode;
+        for (mode = 0; mode < 3; ++mode) {
+            if (!strcasecmp(p, names[mode])) {
+                *result = mode;
+                return 1;
+            }
+        }
+    }
+    if (negative) {
+        if (engine_fields[i].low >= 0) return 0;
+        max = -engine_fields[i].low;
+        ++p;
+    }
+    if (!*p) return 0;
+    for (; *p; ++p) {
+        int digit = *p - '0';
+        if (digit < 0 || digit > 9 || n > max / 10 ||
+            (n == max / 10 && digit > max % 10)) return 0;
+        n = n * 10 + digit;
+    }
+    *result = negative ? -n : n;
+    return *result >= engine_fields[i].low;
+}
+
+/* Validate all fields before opening a database, a trace or a DSN for writing. */
+static int
+engine_invalid(DBC *d, const EngineOptions *options)
+{
+    int i;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        sqlite3_int64 ignored;
+        if (!options->text[i][0]) continue;
+        if (!engine_value(i, options->text[i], &ignored)) {
+            if (d) setstatd(d, -1, "invalid SQLite Engine setting: %s",
+                            *d->ov3 ? "HY024" : "S1009", engine_fields[i].name);
+            return i;
+        }
+#if defined(SQLITE_DYNLOAD) || SQLITE_VERSION_NUMBER < 3007017
+        if (d) setstatd(d, -1, "SQLite Engine settings unavailable",
+                        *d->ov3 ? "HYC00" : "S1C00");
+        return i;
+#endif
+    }
+    return -1;
+}
+
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007017
+static int
+engine_pragma(sqlite3 *db, int i, sqlite3_int64 expected)
+{
+    char sql[96];
+    sqlite3_stmt *q = NULL;
+    int rc, match = 0;
+
+    sqlite3_snprintf(sizeof(sql), sql, "PRAGMA %s=%lld", engine_fields[i].pragma, expected);
+    rc = sqlite3_exec(db, sql, NULL, NULL, NULL);
+    if (rc != SQLITE_OK) return rc;
+    sqlite3_snprintf(sizeof(sql), sql, "PRAGMA %s", engine_fields[i].pragma);
+    rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_step(q);
+        if (rc == SQLITE_ROW) {
+            match = sqlite3_column_type(q, 0) == SQLITE_INTEGER &&
+                    sqlite3_column_int64(q, 0) == expected;
+            rc = sqlite3_step(q);
+        } else if (rc == SQLITE_DONE && i == ENGINE_MMAP && !expected) {
+            /* In-memory databases have no file mapping to disable. */
+            const char *file = sqlite3_db_filename(db, "main");
+            match = !file || !*file;
+        }
+        if (rc == SQLITE_DONE) rc = match ? SQLITE_OK : SQLITE_ERROR;
+    }
+    sqlite3_finalize(q);
+    return rc;
+}
+
+/* Apply local pragmas before any requested journal mode change. Set the
+ * application limits only after all internal startup SQL has completed. */
+static int
+engine_apply(DBC *d, int limits)
+{
+    static const int ids[] = {
+        SQLITE_LIMIT_SQL_LENGTH, SQLITE_LIMIT_LENGTH, SQLITE_LIMIT_VARIABLE_NUMBER
+    };
+    int i;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        sqlite3_int64 value;
+        int rc = SQLITE_ERROR;
+        if (!d->engine.text[i][0] || limits != (engine_fields[i].pragma == NULL)) continue;
+        if (engine_value(i, d->engine.text[i], &value)) {
+            if (limits) {
+                int id = ids[i - ENGINE_SQL];
+                sqlite3_limit(d->sqlite, id, (int)value);
+                if (sqlite3_limit(d->sqlite, id, -1) == value) rc = SQLITE_OK;
+            } else {
+                rc = engine_pragma(d->sqlite, i, value);
+            }
+        }
+        if (rc != SQLITE_OK) {
+            setstatd(d, rc, "cannot apply SQLite Engine setting: %s",
+                     *d->ov3 ? "HY000" : "S1000", engine_fields[i].name);
+            return 0;
+        }
+    }
+    return 1;
+}
+#else
+#define engine_apply(d,limits) 1
+#endif
+
 static const char *const journalModes[] = {
     "", "DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"
 };
@@ -7055,6 +7226,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
     }
     rc = setsqliteopts(d->sqlite, d);
     if (rc != SQLITE_OK) goto failed;
+    if (!engine_apply(d, 0)) return SQL_ERROR;
     if (!spflag || spflag[0] == '\0') {
 	spflag = "NORMAL";
     }
@@ -7161,6 +7333,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
         }
     }
 #endif
+    if (!engine_apply(d, 1)) return SQL_ERROR;
     if (journalWarning) {
         if (resetting) {
             setstatd(d, -1, "cannot restore journal mode", *d->ov3 ? "HY000" : "S1000");
@@ -7960,8 +8133,9 @@ typedef struct {
  * as a complete connection string if the internal buffer fills up. */
 static int
 connection_string(char *buf, size_t cap, const ConnectionOption *options,
-                  int wide)
+                  int wide, const EngineOptions *engine)
 {
+    int i;
     size_t used = 0;
     for (; options->key; ++options) {
         const char *s = options->value;
@@ -8009,6 +8183,14 @@ connection_string(char *buf, size_t cap, const ConnectionOption *options,
 #if defined(_WIN32) || defined(_WIN64)
         if (converted) uc_free(converted);
 #endif
+    }
+    /* Validated numeric and enum values cannot contain delimiters. */
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        int n;
+        if (!(engine->supplied & (1u << i))) continue;
+        n = snprintf(buf + used, cap - used, ";%s=%s", engine_fields[i].name, engine->text[i]);
+        if (n < 0 || (size_t)n >= cap - used) return 0;
+        used += n;
     }
     buf[used] = 0;
     return 1;
@@ -23078,6 +23260,30 @@ SQLSetConnectOptionW(SQLHDBC dbc, SQLUSMALLINT opt, SQLULEN param)
 
 #if defined(WITHOUT_DRIVERMGR) || (!defined(_WIN32) && !defined(_WIN64))
 
+static int
+engine_parse(DBC *d, const char *p, const char *dsn)
+{
+    EngineOptions *options = &d->engine;
+    memset(options, 0, sizeof(*options));
+    while (*p) {
+        char decoded[SQL_MAX_MESSAGE_LENGTH];
+        const char *eq, *end;
+        p += strspn(p, " ;\t");
+        end = connection_field(p, &eq, decoded, sizeof(decoded));
+        if (!end || (eq && !engine_field(options, p, eq - p, decoded))) {
+            setstatd(d, -1, "invalid or duplicate connection attribute", "HY090");
+            return 0;
+        }
+        p = end + (*end != 0);
+    }
+#ifndef WITHOUT_DRIVERMGR
+    engine_profile(d, options, dsn);
+#else
+    (void)dsn;
+#endif
+    return engine_invalid(d, options) < 0;
+}
+
 /**
  * Handling of SQLConnect() connection attributes
  * for standalone operation without driver manager.
@@ -23454,6 +23660,13 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     if (!load_query_seconds(d, seconds)) {
         return SQL_ERROR;
     }
+#ifdef WITHOUT_DRIVERMGR
+    if (!engine_parse(d, buf, NULL)) return SQL_ERROR;
+#else
+    memset(&d->engine, 0, sizeof(d->engine));
+    engine_profile(d, &d->engine, buf);
+    if (engine_invalid(d, &d->engine) >= 0) return SQL_ERROR;
+#endif
     tracef[0] = '\0';
 #ifdef WITHOUT_DRIVERMGR
     getdsnattr(buf, "tracefile", tracef, sizeof (tracef));
@@ -23751,18 +23964,6 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     len = connInLen == SQL_NTS ? (int)strlen((char *)connIn) : connInLen;
     memcpy(buf, connIn, len);
     buf[len] = 0;
-    {
-        const char *p = buf, *eq, *end;
-        char decoded[SQL_MAX_MESSAGE_LENGTH];
-        while (*p) {
-            end = connection_field(p, &eq, decoded, sizeof(decoded));
-            if (!end) {
-                setstatd(d, -1, "invalid or oversized connection attribute", "HY090");
-                return SQL_ERROR;
-            }
-            p = end + (*end != 0);
-        }
-    }
     if (!buf[0]) {
 	setstatd(d, -1, "invalid connect attributes",
 		 (*d->ov3) ? "HY090" : "S1090");
@@ -23777,6 +23978,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 	dsn[sizeof (dsn) - 1] = '\0';
     }
 
+    if (!engine_parse(d, buf, dsn)) return SQL_ERROR;
     busy[0] = '\0';
     getdsnattr(buf, "timeout", busy, sizeof (busy));
     seconds[0] = 0;
@@ -24040,7 +24242,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {NULL, NULL}
         };
         snprintf(timeout, sizeof(timeout), "%u", (unsigned)d->query_timeout);
-        if (!connection_string(buf, sizeof(buf), options, 0)) {
+        if (!connection_string(buf, sizeof(buf), options, 0, &d->engine)) {
             setstatd(d, -1, "cannot format completed connection string", "HY090");
             return SQL_ERROR;
         }
@@ -31266,6 +31468,7 @@ typedef struct {
     SQLHWND parent;
     LPCSTR  driver;
     ATTR    attr[NUMOFKEYS];
+    EngineOptions engine;
     char    DSN[MAXDSNAME];
     BOOL    newDSN;
     BOOL    defDSN;
@@ -31358,6 +31561,7 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
 	elem = -1;
         /* Match the complete key in place, including long DSN options. */
         nkey = (size_t)(eq - key);
+        if (!engine_field(&setupdlg->engine, key, nkey, start)) return 0;
         for (i = 0; attrLookup[i].key; ++i) {
             if (strlen(attrLookup[i].key) == nkey &&
                 !strncasecmp(attrLookup[i].key, key, (int)nkey)) {
@@ -31446,8 +31650,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     int create_entry = setupdlg->newDSN || renamed;
     int save_catalog = parent || setupdlg->newDSN ||
                        setupdlg->attr[KEY_CATALOGMODE].supplied;
-    int catalog_index = 0;
+    int catalog_index = 0, i;
 
+    if (engine_invalid(NULL, &setupdlg->engine) >= 0) return FALSE;
     if (save_catalog) {
         if (setupdlg->newDSN && !setupdlg->attr[KEY_CATALOGMODE].supplied &&
             !setupdlg->attr[KEY_CATALOGMODE].attr[0]) {
@@ -31573,6 +31778,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_CURSOR_VALUES].supplied) &&
         !WriteVerifiedOption(parent, dsn, "CheckCursorValues",
                              multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0")) return FALSE;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        if ((parent || (setupdlg->engine.supplied & (1u << i))) &&
+            !WriteVerifiedOption(parent, dsn, engine_fields[i].name,
+                                 setupdlg->engine.text[i])) return FALSE;
+    }
     if ((parent || setupdlg->attr[KEY_METRICS_DIR].supplied) &&
         !write_profile_path(dsn, L"QueryMetricsDir", setupdlg->attr[KEY_METRICS_DIR].attr)) {
         if (parent) MessageBoxA(parent, "Cannot save the metrics folder.", "SQLite3 ODBC", MB_ICONERROR);
@@ -31762,6 +31972,7 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_CURSOR_VALUES].supplied)
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", setupdlg->attr[KEY_CURSOR_VALUES].attr,
                                    sizeof(setupdlg->attr[KEY_CURSOR_VALUES].attr), ODBC_INI);
+    engine_profile(NULL, &setupdlg->engine, dsn);
     if (!setupdlg->attr[KEY_METRICS].supplied)
         SQLGetPrivateProfileString(dsn, "QueryMetrics", "0", setupdlg->attr[KEY_METRICS].attr,
                                    sizeof(setupdlg->attr[KEY_METRICS].attr), ODBC_INI);
@@ -32289,7 +32500,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -32350,6 +32561,23 @@ static const struct {
     { IDC_ATTASTEXT, PAGE_ADVANCED, NULL },
     { IDC_ATTAS, PAGE_ADVANCED, "Comma-separated aliases for attaching the same database file." },
     { IDC_EXT_NOTE, PAGE_ADVANCED, NULL },
+    { IDC_ENGINE_CACHE_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_CACHE, PAGE_ENGINE, "Page cache target. Positive for pages, negative for KiB, zero for a zero target." },
+    { IDC_ENGINE_MMAP_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_MMAP, PAGE_ENGINE, "Maximum mapped bytes for the main database. Zero disables mapping." },
+    { IDC_ENGINE_TEMP_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_TEMP, PAGE_ENGINE, "Temporary storage. Also accepts 0 for Default, 1 for File or 2 for Memory." },
+    { IDC_ENGINE_WAL_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_WAL, PAGE_ENGINE, "WAL auto-checkpoint threshold in pages. Zero turns automatic checkpoints off. Does not enable WAL." },
+    { IDC_ENGINE_JOURNAL_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_JOURNAL, PAGE_ENGINE, "Retained journal size after reset. Use -1 for no limit or 0 to truncate." },
+    { IDC_ENGINE_SQL_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_SQL, PAGE_ENGINE, "SQL text limit from 1 to 1000000000 bytes. Small limits can prevent catalog queries." },
+    { IDC_ENGINE_VALUE_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_VALUE, PAGE_ENGINE, "Value and encoded row limit from 30 to 1000000000 bytes." },
+    { IDC_ENGINE_VARIABLE_LABEL, PAGE_ENGINE, NULL },
+    { IDC_ENGINE_VARIABLE, PAGE_ENGINE, "Largest SQLite parameter number, 0 to 32766. Zero disables bound parameters." },
+    { IDC_ENGINE_NOTE, PAGE_ENGINE, NULL },
     { IDC_METRICS, PAGE_METRICS, "Create a separate CSV for each connection. No SQL, parameter values or paths." },
     { IDC_METRICS_LABEL, PAGE_METRICS, NULL },
     { IDC_METRICS_DIR, PAGE_METRICS, "Existing absolute folder. Clear to use the temporary folder." },
@@ -32383,10 +32611,44 @@ ShowSettingsPage(HWND dialog)
     }
 }
 
+/* The eight edit controls are consecutive in EngineOptions order. */
+static void
+ShowEngineOptions(HWND dialog, const EngineOptions *options)
+{
+    int i;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        SetDlgItemTextA(dialog, IDC_ENGINE_CACHE + i, options->text[i]);
+    }
+}
+
+static BOOL
+ReadEngineOptions(HWND dialog, EngineOptions *options)
+{
+    int i;
+    for (i = 0; i < ENGINE_COUNT; ++i) {
+        HWND field = GetDlgItem(dialog, IDC_ENGINE_CACHE + i);
+        int size = sizeof(options->text[i]);
+        if (GetWindowTextLengthA(field) >= size) break;
+        GetWindowTextA(field, options->text[i], size);
+    }
+    if (i == ENGINE_COUNT) i = engine_invalid(NULL, options);
+    if (i >= 0) {
+        char message[128];
+        TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), PAGE_ENGINE);
+        ShowSettingsPage(dialog);
+        snprintf(message, sizeof(message), "Invalid %s. Press F1 for details.", engine_fields[i].name);
+        MessageBoxA(dialog, message, "SQLite Engine", MB_ICONERROR);
+        SetFocus(GetDlgItem(dialog, IDC_ENGINE_CACHE + i));
+        return FALSE;
+    }
+    options->supplied = (1u << ENGINE_COUNT) - 1;
+    return TRUE;
+}
+
 static void
 InitSettingsPages(HWND dialog, BOOL configure)
 {
-    static const char *titles[] = { "General", "Compatibility", "Advanced", "Metrics", "Diagnostics" };
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics" };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
     HWND tips;
     TCITEMA item = { 0 };
@@ -32507,6 +32769,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
         if (!show_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
             !show_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+        ShowEngineOptions(hdlg, &setupdlg->engine);
         CheckDlgButton(hdlg, IDC_METRICS, multi_enabled(setupdlg->attr[KEY_METRICS].attr));
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
@@ -32682,6 +32945,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    }
             if (!capture_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
                 !capture_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+            if (!ReadEngineOptions(hdlg, &setupdlg->engine)) return TRUE;
             strcpy(setupdlg->attr[KEY_METRICS].attr, IsDlgButtonChecked(hdlg, IDC_METRICS) == BST_CHECKED ? "1" : "0");
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
@@ -32850,6 +33114,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
         if (!show_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
             !show_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+        ShowEngineOptions(hdlg, &setupdlg->engine);
         CheckDlgButton(hdlg, IDC_METRICS, multi_enabled(setupdlg->attr[KEY_METRICS].attr));
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
@@ -32951,6 +33216,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			   sizeof (setupdlg->attr[KEY_DSN].attr));
             if (!capture_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
                 !capture_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+            if (!ReadEngineOptions(hdlg, &setupdlg->engine)) return TRUE;
             strcpy(setupdlg->attr[KEY_METRICS].attr, IsDlgButtonChecked(hdlg, IDC_METRICS) == BST_CHECKED ? "1" : "0");
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
@@ -33121,6 +33387,11 @@ retry:
         xfree(setupdlg);
         return SQL_ERROR;
     }
+    d->engine = setupdlg->engine;
+    if (engine_invalid(d, &d->engine) >= 0) {
+        xfree(setupdlg);
+        return SQL_ERROR;
+    }
     /* The registered DSN policy wins over a cached OEMCP connection value.
      * Do not accept ForceOEMCP from an incoming connection string here. */
     if (dsn[0]) {
@@ -33217,7 +33488,7 @@ retry:
             {NULL, NULL}
         };
         snprintf(timeout, sizeof(timeout), "%u", (unsigned)d->query_timeout);
-        if (!connection_string(buf, sizeof(buf), options, wide)) {
+        if (!connection_string(buf, sizeof(buf), options, wide, &d->engine)) {
             setstatd(d, -1, "cannot format completed connection string", "HY090");
             xfree(setupdlg);
             return SQL_ERROR;

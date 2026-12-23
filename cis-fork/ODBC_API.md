@@ -4,6 +4,50 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## SQLite Engine settings in 0.7.0-alpha.4
+
+The [option reference](README.md#sqlite-engine-settings-in-070-alpha4)
+lists names, ranges and units. Settings are per connection. They are
+independent of the packaged CLI. The supported x64 builds have a 64 GiB
+mapping ceiling. The corresponding ceiling for the 32-bit Linux probes
+is 2147418112 bytes. The driver uses 64-bit integers for mapping and
+journal sizes on both architectures.
+
+- SQLConnect uses the saved DSN. SQLDriverConnect uses the DSN for
+  omitted fields. An explicitly empty value requests the SQLite default.
+  A noninteractive completed string retains only explicitly supplied
+  engine fields. Replaying it reads inherited values from the DSN again.
+  A prompted connection uses the eight choices in the dialog.
+- Invalid ranges and syntax fail before opening the database or trace
+  with HY024 in ODBC 3. Duplicate engine keys and oversized attribute
+  buffers fail with HY090. ConfigDSN validates supplied engine fields
+  before updating the profile. Check the effective settings after a
+  successful connection. Unsupported or clamped values fail setup.
+- The driver applies and reads back `main.cache_size`, `main.mmap_size`,
+  `temp_store`, `wal_autocheckpoint` and `main.journal_size_limit`
+  during connection setup. It never issues a checkpoint or changes
+  journal mode on behalf of these settings. User SQL can change these
+  pragmas later on ordinary connections. The read-only UnicodeSearch
+  preview keeps its authorizer restrictions.
+- After startup SQL the driver sets SQLite limits for SQL length, value
+  length and variable number, then checks the effective values. The
+  corresponding SQLGetInfo fields for statement length and row size
+  reflect the new limits. Limits apply to subsequent driver SQL as
+  well as client SQL. An encoded row can exceed MaxValueLength even
+  when each column fits. A streaming execution can report the failure
+  on fetch. These settings do not bound total process memory.
+- SQL_ATTR_RESET_CONNECTION uses the original resolved settings on
+  the replacement SQLite connection. Disconnect and a new connect
+  resolve all eight fields afresh.
+
+The [settings test](tests/test_engine_options.py) passed on Debian amd64
+through direct W and unixODBC W/A with StepAPI off and on. It covers
+20 invalid inputs without file creation, boundary values, 64-bit
+readback, oversized SQL, values and rows, parameter limits, read-only
+access, reset and reconnect. A temporary unixODBC profile covered
+SQLConnect, overrides and replay after profile updates. The Windows
+suite additionally checks ConfigDSN and UnicodeSearch restrictions.
+
 ## Query metrics in 0.7.0-alpha.3
 
 Collection is off by default. Enable `QueryMetrics=1` in the DSN or

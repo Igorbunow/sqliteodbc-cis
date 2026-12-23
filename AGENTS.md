@@ -13,6 +13,12 @@ Record the source commit and local build version in build-info.txt.
 Release workflows, tags, publication, force pushes and operations
 outside this scope require separate authorization.
 
+On 2026-12-23 the operator reconfirmed standing authorization for the
+agreed project work, including GitHub access, signed commits and normal
+pushes to `development/0.7.0`, and the Windows handoff through `C:\333\`
+described below. No per-build confirmation is needed for these operations.
+Sandbox approval is separate from operator consent.
+
 ## Windows acceptance handoff
 
 The Debian transfer directory `/media/test/note/` is `C:\333\` on the

@@ -169,6 +169,7 @@ if __name__ == '__main__':
                 '--engines': ('test_engine_features.py', 'SQLite engine parity'),
                 '--statistics': ('test_engine_statistics.py', 'SQLite statistics'),
                 '--metrics': ('test_query_metrics.py', 'query metrics'),
+                '--settings': ('test_engine_options.py', 'SQLite Engine settings'),
                 '--rtree': ('test_rtree.py', 'R-Tree'),
                 '--row-counts': (None, 'affected row counts'),
                 '--sqlite-errors': ('test_sqlite_errors.py', 'SQLite error diagnostics'),
@@ -242,6 +243,7 @@ if __name__ == '__main__':
                     '--rc': rc_checks,
                     '--statistics': ['--engines', selected],
                     '--metrics': ['--engines', '--statistics', selected],
+                    '--settings': ['--engines', '--statistics', '--metrics', selected],
                     '--rtree': ['--engines', '--statistics', '--virtual-catalog', selected],
                     '--virtual-catalog': ['--engines', selected],
                     '--fts5': ['--engines', '--virtual-catalog', selected],
@@ -251,7 +253,7 @@ if __name__ == '__main__':
                                                '--timestamps', '--transactions', '--clients',
                                                '--sqlite-errors', '--engines', '--virtual-catalog',
                                                '--fts5', '--fts5-lifecycle', '--statistics', '--rtree',
-                                               '--legacy-fts', '--metrics'],
+                                               '--legacy-fts', '--metrics', '--settings'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -290,7 +292,7 @@ if __name__ == '__main__':
                 if installed:
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
-                elif selected in ('--combined', '--engines', '--metrics', '--statistics', '--rtree', '--virtual-catalog',
+                elif selected in ('--combined', '--engines', '--metrics', '--settings', '--statistics', '--rtree', '--virtual-catalog',
                                   '--fts5', '--fts5-lifecycle', '--legacy-fts',
                                   '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
@@ -331,7 +333,7 @@ if __name__ == '__main__':
                         if selected != '--virtual-catalog':
                             command.append('--auto-dsn')
                     elif key in ('--engines', '--fts5-lifecycle', '--statistics', '--rtree',
-                                 '--legacy-fts', '--metrics'):
+                                 '--legacy-fts', '--metrics', '--settings'):
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])
                         if key in ('--rtree', '--legacy-fts') and selected == key and recovery:
                             command.extend(['--previous', recovery])

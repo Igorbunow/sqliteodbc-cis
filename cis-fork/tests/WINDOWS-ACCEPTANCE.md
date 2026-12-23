@@ -1,5 +1,37 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.3 query metrics
+
+Windows x64 build 22622 passed the three `--metrics` stages on local
+build `c554e2800f9ab4669d44017670a95f77bd87021b` with bundled SQLite 3.55.0.
+All 37 transferred files matched. Package manifest SHA-256 was
+`215ee965dcd43c8e313bc54c39e65c709b8e4352597b77dac146b985cb31bac2`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2484691 | `51e67213b7bff7d8bcab9a641cc14acc2389d7fb9a5028322b75ad2dbe24de2f` |
+| DLL | 2191872 | `eed6a63c42add2ae7efbbcc195a844e1b8860894dc0069692ae7854be843d474` |
+| CLI | 2013696 | `be6a3faa4b2d9df9f57247397611c048967bb6e30c6f8408b2f9ba9e0614a304` |
+
+- Upgrade `20261223T150749.133131Z` from alpha.2 passed. Both wizards
+  exited 0, component selection was 7 and UsageCount was 1. All 16 DSN
+  settings survived. Both read-only routes, replay and cleanup passed.
+- Engine run `20261223T150809.474051Z` matched all 48 options. The two
+  inventories matched their alpha.2 counterparts. Statistics run
+  `20261223T150809.950206Z` passed DBSTAT, percentiles, STAT4 plans,
+  rollback and commit in six ODBC configurations.
+- Metrics run `20261223T150812.770479Z` passed direct W and manager W/A
+  with StepAPI off and on. Default off, temporary and custom folders,
+  Cyrillic paths, unavailable destination, reset, reuse, timeout, cancel,
+  retry and temporary DSN configuration, overrides and cleanup passed.
+
+On Debian all 16 databases passed integrity and foreign key checks and
+matched the corresponding alpha.2 data byte for byte. The 12 CSV files
+had 74 records with only the documented status and numeric columns.
+There were 63 completions, six intentional duplicate-key errors, three
+early closes and two interruptions. The four bound executions on each
+route reported one reprepare apiece and matching VM step counts.
+
 ## 0.7.0-alpha.2 planner statistics
 
 Windows x64 build 22622 passed both `--statistics` stages on local build
