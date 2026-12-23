@@ -536,8 +536,7 @@ alpha.2 package above. Each run exercised the following cases.
   CLI checks on all 68 retained databases per run passed integrity and
   foreign key checks with unchanged hashes.
 
-**Next, alpha.4.** Build and inspect the Windows x86 package. Keep
-system-wide Linux installation and any release decision separate.
+System-wide Linux installation and any release decision remain separate.
 
 ### 2. Windows x86
 
@@ -548,9 +547,38 @@ points. The [direct engine test](tests/test_win32_engine.py) uses the
 [32-bit client](tests/win32_direct.c) and the accepted x64 engine
 inventories. The existing 32-bit DBC converters do not exercise this DLL.
 
-1. Verify the extracted alpha.4 package against the accepted Windows
-   x64 v0.7.0 binaries. Run direct tests in an isolated Wine environment
-   and on the Windows laptop. Record those results separately.
+**Debian cross-build and Wine checks.** The unsigned local package
+from `6b4148ec2a8469ab80c03997c35f2d8322d3167b` uses i686 MinGW GCC 14
+and bundled SQLite 3.55.0. The following hashes identify the tested files.
+
+| Windows x86 artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-win32-0.8.0-alpha.4.zip | `656957dcfc6ebb78bba310b96177af9a3bbb26b45068bbb0d5aeb4da0e10c3e8` |
+| SHA256SUMS | `0af5f76e53b36ea5f6b2d9d0a3fa4cab0f60f1276fa9c339913cb848654e7451` |
+| sqlite3odbc-cis.dll | `b188f6460df1781b9464224d825fbeb745eaf74ea28e060d7b6c1000749b1b82` |
+| sqlite3.exe | `74f5aec0f314d270e70cc5015735e8553d6fa55974cbcaf498911a85d7409ab2` |
+| win32-direct.exe (separate test client) | `1ed7b6fe069446e52708034d093559e09286d356f8e6bebf272e013db46f7614` |
+
+- Both extracted PE32 binaries import only system libraries. The DLL's
+  384 export names and both dialog resources matched the accepted x64
+  v0.7.0 package. The version resources matched alpha.4.
+- In a private 32-bit Wine prefix, the CLI and both DLL runs (`StepAPI=0`
+  and `1`) matched their respective x64 v0.7.0 inventories. The CLI
+  reported 251 function entries, 20 modules and six collations. The DLL
+  reported 240, 17 and four. Only `MAX_MMAP_SIZE` differed among the
+  48 compile options (`0x7fff0000` on x86, `0x1000000000` on x64).
+  Wine logged startup errors for disabled desktop and device components.
+- Both direct runs passed four-byte `SQLLEN` guard checks, row counts
+  and exact `BIGINT` retrieval of `9007199254740993`. The x86 CLI read
+  back both writes. The Linux amd64 alpha.3 CLI independently read the
+  database in read-only mode and verified Unicode values, JSON, FTS5,
+  integrity and foreign keys. The database hash stayed unchanged.
+
+**Remaining Windows checks**
+
+1. Run the same verified package and direct client on the x64 Windows
+   laptop without installation. Review the native logs separately from
+   the Wine run.
 2. Use a 32-bit process and Driver Manager on the current x64 laptop
    for direct and managed A/W checks. Cover SQLLEN overflow and unknown
    counts, bindings, descriptors, cancellation, transactions, catalogs,
