@@ -5,8 +5,8 @@
 The local unsigned package was built on Debian with bundled SQLite
 3.55.0 at `99715ab8b7fff9e90aa8f678de0a622d4bdebb8a`. The DLL code
 and the stable release workflow did not change. The wizard was tested
-on an isolated virtual display under Wine 10.0. Native Windows acceptance
-and actual UAC prompts remain pending.
+on an isolated virtual display under Wine 10.0. See the separate
+[native Windows results](#native-windows-results-for-alpha5) below.
 
 | File | SHA-256 |
 | --- | --- |
@@ -56,8 +56,8 @@ python3 -B cis-fork/tests/test_wine_installer.py dist/cis-windows-0.8.0-alpha.5 
   Full removal and recovery with v0.7.0 restored the original x64 DLL.
   The temporary User DSN value survived the round trip.
 
-These checks use wide manager calls. The two ANSI catalog failures in
-Wine from alpha.4 still require native comparison.
+These checks use wide manager calls. The transition below compares
+both ANSI and wide catalog calls on Wine and Windows.
 
 ## Windows x64 transition to both alpha.5 drivers
 
@@ -110,7 +110,62 @@ checked the marker and all eight databases. The eight databases matched
 SHA-256 `923577442f94f8033502fee2cb7a61e3b7ccb9d369bf867c7ce5077d5e785a1d`.
 Both portable x86 direct cases still passed. Wine reported startup errors
 for disabled device components. The combined run remains **failed** on
-Wine. Native Windows results, UAC and System DSN checks remain open.
+Wine. The native check below covers the same calls on Windows.
+
+### Native Windows results for alpha.5
+
+Windows x64 build 22622 with Python 3.14.11 passed the transition in
+`20261223T230306.651911Z` using the [original transition script](https://github.com/Igorbunow/sqliteodbc-cis/blob/0bba7c8abfada2db12749a6ff011c77e161d98c9/cis-fork/tests/transition_windows.py)
+and manifest above. This run included the standalone removal and
+combined installation. Debian rechecked all 16 recovery files, 19
+candidate files and nine test files after the run.
+
+- The full x64 v0.7.0 installation was replaced with both alpha.5
+  drivers, all three tools per architecture, one uninstall entry
+  (mask 31) and two correct ODBC registrations. Both DLL hashes
+  matched the package before and after the client checks.
+- The same read-only User DSN connected before and after the move to
+  the x64 subdirectory. The two fresh DSNs also connected through
+  their respective managers. All three profiles retained their values
+  and were removed. The marker database stayed unchanged.
+- All eight combinations of x64/x86, wide/ANSI and StepAPI 0/1 passed.
+  The processes loaded the registered DLLs and reported eight-byte and
+  four-byte SQLLEN respectively. All 16 SQLTables and SQLColumns calls
+  succeeded. The Wine ANSI failure did not reproduce on this laptop.
+- Counts of -1, 0 and 1, commit and rollback, descriptor binding, BIGINT,
+  NFC/NFD and interrupted BLOB writes with retry passed. Debian checked
+  72 records in eight metrics files and compared each 131071-byte BLOB
+  byte for byte. The Linux alpha.3 CLI verified the marker and all eight
+  databases. The eight file hashes matched the Wine digest above.
+
+System DSNs, selective removal, recovery and native 32-bit Windows
+remain outside this run.
+
+### Selective x86 removal and restoration
+
+Use the [updated runner](transition_windows.py) with `--cycle-x86`
+and its own test manifest
+`4d7a6bc7383257065ea9a2d610431a48e80a3f197ceeb826ccec841b8da05369`.
+The verified x64 and x86 clients and both installer packages are unchanged.
+The two interactive wizards request elevation. The runner creates
+two temporary read-only User DSNs and uses five separate SQLConnectW
+processes. Keep the x64 driver and all tools selected for installation.
+Only **Remove 32-bit ODBC driver (x86)** should be checked for removal.
+
+| Checkpoint | Components | Installed files | Connections |
+| --- | ---: | ---: | --- |
+| Before removal | 31 | 15 | x64 and x86 |
+| After removing x86 | 23 | 11 | x64, with the x86 directory and registration absent |
+| After adding x86 | 31 | 15 | Same x64 and x86 DSNs |
+
+Wine 10.0 run `20261223T230950.990140Z` passed all three checkpoints,
+including shared file checksums, the single uninstall entry, unchanged
+User DSN values, read-only marker and cleanup. Cancelling removal left
+the full installation intact. Cancelling the second wizard left a
+verified x64-only installation. Rerunning the command in that state
+skipped removal and passed restoration only. Both cancellation tests
+returned failure and verified temporary DSN cleanup. Native Windows
+acceptance of this cycle is pending.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

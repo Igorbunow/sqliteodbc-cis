@@ -1,4 +1,4 @@
-"""Verify or transition the accepted Windows x64 0.7.0 installation to both alpha.5 drivers."""
+"""Verify the Windows alpha.5 installation, upgrade from x64 0.7.0 or remove and restore x86."""
 import argparse
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
@@ -38,6 +38,8 @@ TOOLS = {'SQLiteCLI': 'sqlite3.exe', 'DbcGUI': 'cis-dbc-gui.exe', 'DbcCLI': 'cis
 DOCS = {'license.terms', 'README.md', 'README-upstream.txt', 'UNICODE-LICENSE.txt',
         'EXPAT-LICENSE.txt', 'DBC.md'}
 ARCHES = ('x64', 'x86')
+X64_TOOLS = 16 | 7
+BOTH_TOOLS = X64_TOOLS | 8
 
 
 def require(condition, message):
@@ -106,9 +108,11 @@ def expect(key, view, fields):
         require(value(key, name, view) == (expected, kind), f'Unexpected {key} / {name} (view {view})')
 
 
-def state(root, package):
+def state(root, package, *, x64_only=False):
     """Accept one exact installation, or complete absence between the wizards."""
+    require(not x64_only or package == NEW, 'Only the combined package can retain just x64')
     product = {OLD: LEGACY, NEW: PRODUCT, None: None}[package]
+    installed = ARCHES if package == NEW and not x64_only else ('x64',)
     files = set()
     for arch, view in zip(ARCHES, (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY)):
         for key in (PRODUCT, LEGACY):
@@ -116,7 +120,7 @@ def state(root, package):
                     f'Unexpected {arch} uninstall state for {key}')
         key = odbc.ODBC_INST + '\\' + odbc.DRIVER
         listing = odbc.ODBC_INST + r'\ODBC Drivers'
-        if package is None or (arch == 'x86' and package == OLD):
+        if package is None or arch not in installed:
             require(not exists(key, view) and value(listing, odbc.DRIVER, view) is None,
                     f'Unexpected {arch} ODBC registration')
             continue
@@ -134,13 +138,14 @@ def state(root, package):
     fields = {'DisplayName': 'SQLite3 ODBC CIS fork' + (' (x64)' if package == OLD else ''),
               'DisplayVersion': version, 'InstallLocation': str(root),
               'UninstallString': f'"{root / "uninstall.exe"}"'}
-    fields.update(dict.fromkeys(TOOLS, 1) if package == OLD else {'Components': 31})
+    components = X64_TOOLS if x64_only else BOTH_TOOLS
+    fields.update(dict.fromkeys(TOOLS, 1) if package == OLD else {'Components': components})
     expect(product, reg.KEY_WOW64_64KEY, fields)
     check_path(root, True)
     files.update(map(Path, DOCS))
     expected = files | {Path('uninstall.exe')}
     if package == NEW:
-        for arch in ARCHES:
+        for arch in installed:
             check_path(root / arch, True)
             expected.add(Path(arch))
     require({p.relative_to(root) for p in root.rglob('*')} == expected, 'Unexpected installation contents')
@@ -152,6 +157,8 @@ def state(root, package):
     remover = digest(root / 'uninstall.exe')
     require(remover == REMOVERS[package], f'Unknown {version} uninstaller')
     print('PASS installed', version, 'tools=7, both registry views, uninstaller', remover)
+    if package == NEW:
+        print('PASS single product, Components', components, 'files', len(files) + 1)
 
 
 class ShellExecuteInfo(C.Structure):
@@ -205,29 +212,39 @@ def transition(root, pin):
     state(root, NEW)
 
 
+def profile_snapshot(name):
+    view = reg.KEY_WOW64_64KEY
+    hive = reg.HKEY_CURRENT_USER
+    listing = odbc.ODBC_INI + r'\ODBC Data Sources'
+    require(value(listing, name, view, hive) == (odbc.DRIVER, reg.REG_SZ), 'DSN list changed')
+    with reg.OpenKey(hive, odbc.ODBC_INI + '\\' + name, 0, reg.KEY_READ | view) as handle:
+        return sorted(reg.EnumValue(handle, i) for i in range(reg.QueryInfoKey(handle)[1]))
+
+
 @contextmanager
 def profile(path, dll):
     view = reg.KEY_WOW64_64KEY
     hive = reg.HKEY_CURRENT_USER
     listing = odbc.ODBC_INI + r'\ODBC Data Sources'
-    with odbc.user_dsn(reg, path, dll, 1, 1, 0) as name:
-        print('Temporary User DSN', name, flush=True)
-        key = odbc.ODBC_INI + '\\' + name
-        with reg.OpenKey(hive, key, 0, reg.KEY_SET_VALUE | view) as handle:
-            for field in ('ReadOnly', 'BigInt', 'ForceDSNDatabase'):
-                reg.SetValueEx(handle, field, 0, reg.REG_SZ, '1')
+    name = None
+    try:
+        with odbc.user_dsn(reg, path, dll, 1, 1, 0) as name:
+            key = odbc.ODBC_INI + '\\' + name
+            print('Temporary User DSN', name, flush=True)
+            with reg.OpenKey(hive, key, 0, reg.KEY_SET_VALUE | view) as handle:
+                for field in ('ReadOnly', 'BigInt', 'ForceDSNDatabase'):
+                    reg.SetValueEx(handle, field, 0, reg.REG_SZ, '1')
 
-        def snapshot():
-            require(value(listing, name, view, hive) == (odbc.DRIVER, reg.REG_SZ), 'DSN list changed')
-            with reg.OpenKey(hive, key, 0, reg.KEY_READ | view) as handle:
-                return sorted(reg.EnumValue(handle, i) for i in range(reg.QueryInfoKey(handle)[1]))
-
-        before = snapshot()
-        try:
-            yield name
-        finally:
-            require(snapshot() == before, 'Temporary DSN changed')
-    require(not exists(key, view, hive) and value(listing, name, view, hive) is None, 'DSN cleanup failed')
+            before = profile_snapshot(name)
+            try:
+                yield name
+            finally:
+                require(profile_snapshot(name) == before, 'Temporary DSN changed')
+    finally:
+        if name is not None:
+            require(not exists(key, view, hive) and value(listing, name, view, hive) is None,
+                    'DSN cleanup failed')
+            print('PASS temporary DSN removed', name)
     print('PASS temporary DSN unchanged and removed')
 
 
@@ -241,6 +258,80 @@ def connect(arch, name, work):
             f'Unexpected driver path or SQLLEN for {arch}')
     require(child.returncode == 0 and 'PASS temporary DSN via SQLConnectW' in output,
             f'{arch} named connection failed, exit code {child.returncode}')
+
+
+def create_marker(log):
+    marker = log / 'marker.db'
+    with closing(sqlite3.connect(marker)) as db:
+        db.executescript('CREATE TABLE marker(n BIGINT); INSERT INTO marker VALUES(9007199254740993);')
+    return marker
+
+
+def wait_x86_removal():
+    """NSIS can return while its copy in TEMP still owns the setup mutex."""
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenMutexW.argtypes = [W.DWORD, W.BOOL, W.LPCWSTR]
+    kernel.OpenMutexW.restype = W.HANDLE
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+    deadline = time.monotonic() + 240
+    seen = False
+    while time.monotonic() < deadline:
+        handle = kernel.OpenMutexW(0x100000, False, r'Global\SQLiteODBC-CIS-Setup')
+        if handle:
+            kernel.CloseHandle(handle)
+            seen = True
+        else:
+            error = C.get_last_error()
+            if error == 2:  # ERROR_FILE_NOT_FOUND, including before the child starts
+                if value(PRODUCT, 'Components', reg.KEY_WOW64_64KEY) != (BOTH_TOOLS, reg.REG_DWORD):
+                    return
+                require(not seen, 'Removal cancelled or rolled back. No x86 setup started.')
+            elif error == 5:  # An elevated wizard may deny access until it exits.
+                seen = True
+            else:
+                raise C.WinError(error)
+        time.sleep(0.5)
+    raise RuntimeError('Removal timed out or was cancelled. Check the open windows.')
+
+
+def cycle_x86(root, log, pin):
+    """Only request removal of bit 8. Never uninstall x64 or the shared product."""
+    packages()
+    resume = value(PRODUCT, 'Components', reg.KEY_WOW64_64KEY) == (X64_TOOLS, reg.REG_DWORD)
+    state(root, NEW, x64_only=resume)
+    marker = create_marker(log)
+    original = digest(marker)
+    with profile(marker, root / 'x64' / abi.DLL) as x64, profile(marker, root / 'x86' / abi.DLL) as x86:
+        before = [profile_snapshot(name) for name in (x64, x86)]
+
+        def checkpoint(x64_only):
+            verify(HERE, 'TEST-SHA256SUMS', pin)
+            packages()
+            state(root, NEW, x64_only=x64_only)
+            require(before == [profile_snapshot(name) for name in (x64, x86)], 'User DSN changed')
+            require(digest(marker) == original, 'Read-only fixture changed')
+            print('PASS both User DSNs and marker unchanged')
+
+        if resume:
+            print('Verified x64-only installation. Skipping removal and resuming x86 setup.')
+        else:
+            connect('x64', x64, log)
+            connect('x86', x86, log)
+            checkpoint(False)
+            print('Close CIS clients. Check ONLY Remove 32-bit ODBC driver (x86).')
+            wizard(root / 'uninstall.exe', '/CISREMOVE=8')
+            wait_x86_removal()
+
+        checkpoint(True)
+        connect('x64', x64, log)
+        print('PASS x64 connected while x86 registration and files were absent')
+        print('Keep both drivers and all three tools selected to restore x86.')
+        wizard(SETUP, '/CISARCH=x86 /CISCOMPONENTS=7')
+        checkpoint(False)
+        connect('x64', x64, log)
+        connect('x86', x86, log)
+        require(digest(marker) == original, 'Read-only fixture changed')
+    print('PASS x86 restoration only' if resume else 'PASS Windows x86 removal and restoration')
 
 
 def run(root, log, pin, files, apply):
@@ -258,9 +349,7 @@ def run(root, log, pin, files, apply):
             traceback.print_exc()
             failures.append(label)
 
-    marker = log / 'marker.db'
-    with closing(sqlite3.connect(marker)) as db:
-        db.executescript('CREATE TABLE marker(n BIGINT); INSERT INTO marker VALUES(9007199254740993);')
+    marker = create_marker(log)
     original = digest(marker)
     if old:
         with profile(marker, root / abi.DLL) as name:
@@ -308,6 +397,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--cycle-x86', action='store_true',
+                      help='Remove only x86 and add it back. A verified x64-only alpha.5 resumes setup.')
     parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
     args = parser.parse_args()
     log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
@@ -326,11 +417,18 @@ def main():
                 import winreg as reg
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
-                run(Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS', log, args.manifest, files, args.combined)
+                root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.cycle_x86:
+                    cycle_x86(root, log, args.manifest)
+                    return 0
+                run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
                 print('FAIL. Keep the log. Do not remove or overwrite a partial installation.')
-                print('Recovery package for an empty installation only:', RECOVERY)
+                if args.cycle_x86:
+                    print('If only x86 was removed, the same command can resume from verified x64 alpha.5.')
+                else:
+                    print('Recovery package for an empty installation only:', RECOVERY)
                 return 1
             print('PASS Windows combined x64+x86' if args.combined else 'PASS preflight only')
     return 0

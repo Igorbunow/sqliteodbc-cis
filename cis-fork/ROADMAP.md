@@ -594,8 +594,8 @@ six cases. The same result occurred in the preceding run.
   The test confirmed cleanup of all four private profiles.
 - Both ANSI cases failed `SQLTables` and `SQLColumns` with `SQL_ERROR`
   and no diagnostic record. Wine also failed with explicit type and
-  column filters. Keep both failures visible and compare with native
-  32-bit Windows ODBC before considering driver changes.
+  column filters. See the alpha.5 comparison below for the native
+  x86 Driver Manager result on Windows x64.
 - The host row-count harness passed 54 additions per width under UBSan.
   A separate i686 MinGW program compiled `add_changes` from the driver
   with Win32 ODBC headers. All 45 distinct boundary pairs passed in
@@ -612,7 +612,7 @@ is removed. This replaces the earlier plan for separate uninstall entries.
 The [Wine acceptance run](tests/WINDOWS-ACCEPTANCE.md#080-alpha5-combined-windows-installer-in-wine)
 passed both graphical selection pages, 15 installation state checks,
 both removal orders, seven refusal cases, rollback with a locked DLL
-and a v0.7.0 recovery rehearsal. Native Windows acceptance remains open.
+and a v0.7.0 recovery rehearsal.
 
 The [transition rehearsal](tests/WINDOWS-ACCEPTANCE.md#windows-x64-transition-to-both-alpha5-drivers)
 verified both packages, the previous tool selection and the original
@@ -620,15 +620,22 @@ read-only User DSN across both wizards. All four wide combinations
 passed under Wine. The same two ANSI catalog calls failed for both
 architectures with either value of StepAPI.
 
+**Verified on the current Windows x64 laptop.** The [alpha.5 transition](tests/WINDOWS-ACCEPTANCE.md#native-windows-results-for-alpha5)
+from standalone v0.7.0 passed. Both registered drivers and all three
+tools per architecture share one uninstall entry. The original test DSN
+and two new User DSNs passed. All eight manager cases passed, including
+ANSI and wide catalogs, transactions, BLOB cancellation and retry.
+The Wine ANSI errors did not reproduce on Windows build 22622.
+
 **Remaining Windows checks**
 
-1. Run the prepared transition from standalone v0.7.0 to both alpha.5
-   drivers on the laptop. Verify the single uninstall entry, two ODBC
-   views, User DSN preservation, native ANSI and wide catalogs,
-   transactions, cancellation, metrics and BLOB transfers.
-2. Test System DSN visibility and preservation separately. Check selective
-   removal, cancellation, recovery and full removal on Windows with the
-   verified standalone v0.7.0 package available. Measure x86 memory.
+1. [Remove only x86 and add it back](tests/WINDOWS-ACCEPTANCE.md#selective-x86-removal-and-restoration)
+   using the same alpha.5 installer.
+   Check x64 connectivity while x86 is absent, the shared files, single
+   uninstall entry and both temporary User DSNs throughout the cycle.
+2. Test System DSN visibility and preservation separately. Check wizard
+   cancellation, full removal and recovery on Windows with the verified
+   standalone v0.7.0 package available. Measure x86 memory.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
 3. Run x64 regression with the combined package, then review the
