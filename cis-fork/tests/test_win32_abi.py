@@ -1,13 +1,15 @@
-"""Exercise a verified x86 DLL directly and optionally through a private ODBC profile."""
+"""Exercise a portable x86 DLL or registered Windows drivers with native clients."""
 import argparse
 from contextlib import closing, redirect_stderr, redirect_stdout
 import csv
 from datetime import datetime, timezone
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
 import shutil
 import sqlite3
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -100,6 +102,89 @@ def case(args, log, work, route, step):
     metrics(report)
     require(result.returncode == 0 and f'PASS {route} StepAPI={step}' in output.splitlines(),
             f'{tag} exited {result.returncode} or missing completion marker')
+
+
+# Same payload size and chunk size as the existing x64 BLOB peak tests.
+LARGE = 16 * 1024 * 1024 + 3
+CHUNK = 65536
+
+
+def blob_readback(path):
+    """Use Python's SQLite to check the actual stored bytes outside the measured client."""
+    pattern = bytes(range(256)) * 257
+    checksum = sha256()
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'BLOB database integrity')
+        require(db.execute('SELECT id FROM files').fetchall() == [(1,)], 'Unexpected BLOB rows')
+        with db.blobopen('files', 'payload', 1, readonly=True) as blob:
+            require(len(blob) == LARGE, 'Stored BLOB size')
+            for pos in range(0, LARGE, CHUNK):
+                size = min(LARGE - pos, CHUNK)
+                start = pos // CHUNK % 256
+                data = blob.read(size)
+                require(data == pattern[start:start + size], f'Stored BLOB mismatch at {pos}')
+                checksum.update(data)
+    return checksum.hexdigest()
+
+
+def measure_blob(probe, dll, folder, arch, operation, enabled):
+    result = subprocess.run([str(probe), str(dll), operation, str(enabled)], cwd=folder,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    output = result.stdout.decode('utf-8', errors='replace').strip()
+    bits = 32 if arch == 'x86' else 64
+    match = re.fullmatch(rf'PASS {bits} {operation} {enabled} {LARGE} {CHUNK} ([0-9]+) ([0-9]+)', output)
+    require(result.returncode == 0 and match, f'{arch} {operation} exited {result.returncode}: {output}')
+    before, after = map(int, match.groups())
+    require(0 < before <= after, f'Invalid peak working set {before} -> {after}')
+    return before, after
+
+
+def blob_memory(root, log, files):
+    """Measure 24 fresh processes. Keep the last four databases and every peak sample."""
+    require(hasattr(sqlite3.Connection, 'blobopen'), 'Python 3.11+ with sqlite3.blobopen is required')
+    peaks = {}
+    with (log / 'peaks.csv').open('x', encoding='ascii', newline='', buffering=1) as stream:
+        report = csv.writer(stream)
+        report.writerow(('arch', 'trial', 'incremental', 'operation', 'before_bytes', 'peak_bytes',
+                         'growth_bytes', 'payload_sha256', 'database_sha256'))
+        for arch in ('x86', 'x64'):
+            relative = f'{arch}/blob-memory.exe'
+            probe = HERE / relative
+            require(digest(probe) == files[relative], f'Unexpected {arch} memory client')
+            dll = root / arch / DLL
+            print('Memory client', arch, files[relative], 'DLL', digest(dll))
+            for trial, order in enumerate(((0, 1), (1, 0), (0, 1)), start=1):
+                for enabled in order:
+                    with tempfile.TemporaryDirectory(dir=log) as tmp:
+                        folder = Path(tmp)
+                        dbfile = folder / 'peak.db'
+                        with closing(sqlite3.connect(dbfile)) as db:
+                            db.executescript('CREATE TABLE files(payload BLOB, id INTEGER PRIMARY KEY);'
+                                             'INSERT INTO files VALUES(NULL,1);')
+                        for operation in ('write', 'read'):
+                            before, after = measure_blob(probe, dll, folder, arch, operation, enabled)
+                            if operation == 'write':
+                                payload = blob_readback(dbfile)
+                                checksum = digest(dbfile)
+                            else:
+                                require(digest(dbfile) == checksum, 'Read changed the BLOB database')
+                            growth = after - before
+                            peaks.setdefault((arch, operation, enabled), []).append(growth)
+                            report.writerow((arch, trial, enabled, operation, before, after, growth,
+                                             payload, checksum))
+                            print(arch, trial, enabled, operation, 'peak growth bytes', growth, flush=True)
+                        if trial == 3:
+                            retained = log / f'{arch}-incremental-{enabled}.db'
+                            shutil.copyfile(dbfile, retained)
+                            require(digest(retained) == checksum, 'BLOB evidence copy changed')
+    failures = []
+    for arch in ('x86', 'x64'):
+        for operation in ('write', 'read'):
+            off, on = (median(peaks[arch, operation, enabled]) for enabled in (0, 1))
+            print(arch, operation, 'median peak growth bytes, off', off, 'on', on)
+            if on >= off:
+                failures.append((arch, operation))
+    require(not failures, f'No peak reduction for {failures}')
 
 
 def run(args, log):

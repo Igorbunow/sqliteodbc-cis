@@ -164,8 +164,73 @@ User DSN values, read-only marker and cleanup. Cancelling removal left
 the full installation intact. Cancelling the second wizard left a
 verified x64-only installation. Rerunning the command in that state
 skipped removal and passed restoration only. Both cancellation tests
-returned failure and verified temporary DSN cleanup. Native Windows
-acceptance of this cycle is pending.
+returned failure and verified temporary DSN cleanup.
+
+**Verified on Windows x64 build 22622.** Run `20261223T231351.470637Z`
+used Python 3.14.11 and the [selective removal runner](https://github.com/Igorbunow/sqliteodbc-cis/blob/8f62267a2eac8cc90ee6182b8451f8f909d340b0/cis-fork/tests/transition_windows.py).
+Both wizards completed. The product moved from 31 to 23 and back to
+31 with the exact file counts above and one uninstall entry throughout.
+The x64 client connected before, during and after the absence of x86.
+The x86 client connected before removal and after restoration. All five
+connections loaded the registered DLL for their architecture. Both
+temporary User DSNs retained all settings and were removed.
+
+Debian verified the packages, nine test files, all three checkpoints
+and the marker database with the Linux alpha.3 CLI. Its only row had
+the integer `9007199254740993`. The database matched the original
+transition marker byte for byte, SHA-256
+`b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19`.
+This run did not cover System DSNs, wizard cancellation or full removal.
+
+### Windows BLOB memory comparison
+
+The [native client](windows_blob_memory.c) measures peak working set
+growth in a fresh process for each operation. Build from the repository
+root with the destination directories already present. Keep the previous
+two ABI clients and seven Python files from the current test revision.
+The two new clients go beside the ABI clients. Generate the manifest
+in the test directory with
+`sha256sum *.py x64/*.exe x86/*.exe >TEST-SHA256SUMS`.
+
+~~~bash
+i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -municode -Wl,--no-insert-timestamp -s -o x86/blob-memory.exe cis-fork/tests/windows_blob_memory.c -lodbc32 -lpsapi
+x86_64-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -municode -Wl,--no-insert-timestamp -s -o x64/blob-memory.exe cis-fork/tests/windows_blob_memory.c -lodbc32 -lpsapi
+~~~
+
+Run `transition_windows.py --blob-memory` with the supplied manifest
+digest and 64-bit Python 3.11 or later. The full alpha.5 install is
+checked before and after the run. This mode uses DSN-less connections
+without starting a wizard. It requires no elevation.
+
+- Each architecture writes and reads 16 MiB plus three bytes in 64 KiB
+  chunks. Use StepAPI=1, CacheSize=-512, MmapSize=0 and StrictDataLength=1.
+  Each pair uses its own test database. Only the read opens it read-only.
+- Sample PeakWorkingSetSize after connection and statement setup, then
+  again after the complete transfer. The difference measures process
+  peak growth across the client, Driver Manager and driver. It cannot
+  isolate SQLite allocations.
+- The [runner](test_win32_abi.py) alternates the order of IncrementalBlob
+  off and on across three trials. The median growth must decrease for
+  both operations on both architectures. Verify every byte on read and
+  independently after write. Retain all 24 samples in `peaks.csv` and
+  the last four databases, about 64 MiB total.
+
+**Wine 10.0 on Debian.** Run `20261223T231808.079134Z` used the test
+manifest `6ffbe2ba68ce23d841e38308c36a86e53d2d6e1c9871e94442d77e1702dcbc6c`.
+All samples passed. The following medians are in KiB. Native Windows
+measurements remain pending.
+
+| Process | Write off | Write on | Read off | Read on |
+| --- | ---: | ---: | ---: | ---: |
+| x86 | 33132 | 572 | 65144 | 576 |
+| x64 | 33996 | 568 | 65276 | 576 |
+
+The Linux CLI and Python checked all four retained databases. The
+payload SHA-256 was
+`a59273648c2d3ada15a4c05874d0cc5117e2ae412eb02f0c4c16f97098fc32e6`.
+A change in the three-byte tail failed independent readback. Simulated
+client reports with wrong bitness, wrong mode, decreasing peak or zero
+baseline were rejected.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

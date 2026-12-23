@@ -627,15 +627,20 @@ and two new User DSNs passed. All eight manager cases passed, including
 ANSI and wide catalogs, transactions, BLOB cancellation and retry.
 The Wine ANSI errors did not reproduce on Windows build 22622.
 
+The [selective removal run](tests/WINDOWS-ACCEPTANCE.md#selective-x86-removal-and-restoration)
+passed on the same laptop. Removing x86 retained a working x64 driver,
+all x64 tools and one uninstall entry. Adding x86 restored the full
+package. Five connections succeeded and both User DSNs were preserved
+and cleaned up. Neither installer nor driver code changed.
+
 **Remaining Windows checks**
 
-1. [Remove only x86 and add it back](tests/WINDOWS-ACCEPTANCE.md#selective-x86-removal-and-restoration)
-   using the same alpha.5 installer.
-   Check x64 connectivity while x86 is absent, the shared files, single
-   uninstall entry and both temporary User DSNs throughout the cycle.
+1. [Measure x86 and x64 BLOB memory](tests/WINDOWS-ACCEPTANCE.md#windows-blob-memory-comparison)
+   through both installed drivers. The Wine rehearsal passed all 24
+   samples. Record native results separately.
 2. Test System DSN visibility and preservation separately. Check wizard
    cancellation, full removal and recovery on Windows with the verified
-   standalone v0.7.0 package available. Measure x86 memory.
+   standalone v0.7.0 package available.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
 3. Run x64 regression with the combined package, then review the

@@ -1,4 +1,4 @@
-"""Verify the Windows alpha.5 installation, upgrade from x64 0.7.0 or remove and restore x86."""
+"""Verify Windows alpha.5, measure BLOB memory, upgrade from 0.7.0 or remove and restore x86."""
 import argparse
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
@@ -399,6 +399,8 @@ def main():
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
     mode.add_argument('--cycle-x86', action='store_true',
                       help='Remove only x86 and add it back. A verified x64-only alpha.5 resumes setup.')
+    mode.add_argument('--blob-memory', action='store_true',
+                      help='Compare installed x86 and x64 BLOB peak memory without DSNs or elevation.')
     parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
     args = parser.parse_args()
     log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
@@ -418,12 +420,24 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.blob_memory:
+                    packages()
+                    state(root, NEW)
+                    abi.blob_memory(root, log, files)
+                    verify(HERE, 'TEST-SHA256SUMS', args.manifest)
+                    packages()
+                    state(root, NEW)
+                    print('PASS Windows BLOB memory x86+x64')
+                    return 0
                 if args.cycle_x86:
                     cycle_x86(root, log, args.manifest)
                     return 0
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.blob_memory:
+                    print('FAIL Windows BLOB memory. Keep the log and peaks.csv for review.')
+                    return 1
                 print('FAIL. Keep the log. Do not remove or overwrite a partial installation.')
                 if args.cycle_x86:
                     print('If only x86 was removed, the same command can resume from verified x64 alpha.5.')
