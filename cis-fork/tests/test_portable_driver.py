@@ -46,6 +46,14 @@ int __wrap_sqlite3_blob_read(sqlite3_blob *b, void *out, int size, int pos) {
     if (cancel_read && SQLCancel(cancel_read) != SQL_SUCCESS) abort();
     return __real_sqlite3_blob_read(b, out, size, pos);
 }
+static SQLHSTMT cancel_write;
+static int writes;
+int __real_sqlite3_blob_write(sqlite3_blob *, const void *, int, int);
+int __wrap_sqlite3_blob_write(sqlite3_blob *b, const void *in, int size, int pos) {
+    ++writes;
+    if (cancel_write && SQLCancel(cancel_write) != SQL_SUCCESS) abort();
+    return __real_sqlite3_blob_write(b, in, size, pos);
+}
 #define OK(call) do { SQLRETURN ret=(call); if (!SQL_SUCCEEDED(ret)) { fprintf(stderr,"%s returned %d at %d\n",#call,ret,__LINE__);return 1;} }while(0)
 #define CHECK(cond) do { if (!(cond)) {fprintf(stderr,"check failed %s\n",#cond);return 1;} }while(0)
 #define EXEC(text) OK(SQLExecDirectW(s,(SQLWCHAR *)u##text,SQL_NTS))
@@ -65,7 +73,7 @@ int main(void) {
     OK(SQLSetEnvAttr(env,SQL_ATTR_ODBC_VERSION,(SQLPOINTER)SQL_OV_ODBC3,0));
     OK(SQLAllocHandle(SQL_HANDLE_DBC,env,&db));
     OK(SQLDriverConnectW(db,NULL,(SQLWCHAR *)
-        u"Database=:memory:;StepAPI=1;IncrementalBlob=1;QueryMetrics=1;CacheSize=-2048;MmapSize=0;"
+        u"Database=:memory:;StepAPI=1;IncrementalBlob=1;StrictDataLength=1;QueryMetrics=1;CacheSize=-2048;MmapSize=0;"
         u"TempStore=Memory;MaxSQLLength=4096;MaxValueLength=8192;MaxVariableNumber=4;"
         u"WalAutoCheckpoint=12;JournalSizeLimit=8589934592;",
         SQL_NTS,NULL,0,NULL,SQL_DRIVER_NOPROMPT));
@@ -110,12 +118,36 @@ int main(void) {
     CHECK(n==4 && bytes[0]==0 && bytes[1]==255 && bytes[2]==1);
     OK(SQLGetData(s,1,SQL_C_BINARY,bytes,3,&n));
     CHECK(n==1 && bytes[0]==127 && reads==3 && SQLFetch(s)==SQL_NO_DATA);
+    OK(SQLFreeStmt(s,SQL_CLOSE));
+    SQLLEN size = SQL_LEN_DATA_AT_EXEC(4);
+    SQLPOINTER token;
+    OK(SQLPrepareW(s,(SQLWCHAR *)u"UPDATE files SET payload=? WHERE rowid=-9007199254740993",SQL_NTS));
+    OK(SQLBindParameter(s,1,SQL_PARAM_INPUT,SQL_C_BINARY,SQL_LONGVARBINARY,4,0,bytes,3,&size));
+    CHECK(SQLExecute(s)==SQL_NEED_DATA && SQLParamData(s,&token)==SQL_NEED_DATA && token==bytes);
+    cancel_write=s;
+    CHECK(SQLPutData(s,"xy",2)==SQL_ERROR && writes==1);
+    cancel_write=NULL;
+    OK(SQLGetDiagRecW(SQL_HANDLE_STMT,s,1,state,&native,message,128,&length));
+    CHECK(!memcmp(state,u"HY008",12) && native==SQLITE_INTERRUPT);
+    CHECK(SQLExecute(s)==SQL_NEED_DATA && SQLParamData(s,&token)==SQL_NEED_DATA);
+    OK(SQLPutData(s,"ab",2));
+    OK(SQLPutData(s,"cd",2));
+    OK(SQLParamData(s,&token));
+    OK(SQLRowCount(s,&n));
+    CHECK(n==1 && writes==3);
+    OK(SQLFreeStmt(s,SQL_RESET_PARAMS));
+    EXEC("SELECT payload FROM files WHERE rowid=-9007199254740993");
+    OK(SQLFetch(s));
+    CHECK(SQLGetData(s,1,SQL_C_BINARY,bytes,3,&n)==SQL_SUCCESS_WITH_INFO);
+    CHECK(n==4 && !memcmp(bytes,"abc",3) && reads==4);
+    OK(SQLGetData(s,1,SQL_C_BINARY,bytes,3,&n));
+    CHECK(n==1 && bytes[0]=='d' && reads==5 && SQLFetch(s)==SQL_NO_DATA);
     OK(SQLFreeHandle(SQL_HANDLE_STMT,s));
     OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_ROLLBACK));
     OK(SQLDisconnect(db));
     OK(SQLFreeHandle(SQL_HANDLE_DBC,db));
     OK(SQLFreeHandle(SQL_HANDLE_ENV,env));
-    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode NFC/NFD, STAT4, engine limits, commit/rollback, BLOB cancel/retry\n",(int)sizeof(SQLLEN));
+    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode NFC/NFD, STAT4, engine limits, commit/rollback, BLOB read/write cancel/retry\n",(int)sizeof(SQLLEN));
     return 0;
 }
 '''
@@ -146,14 +178,15 @@ def check_target(target, folder):
           '-DSQLROWCOUNT=SQLULEN', '-DCOLATTRIBUTE_LAST_ARG_TYPE=SQLLEN *',
           '@cis-fork/packaging/sqlite-features.rsp', folder / 'probe.c',
           DRIVER / 'sqlite3odbc.c', 'cis-fork/unicode/cis_unicode.c', 'third_party/sqlite/sqlite3.c',
-          '-Wl,--wrap=sqlite3_blob_read', '-o', folder / 'probe', '-ldl', '-lm', '-pthread')
+          '-Wl,--wrap=sqlite3_blob_read', '-Wl,--wrap=sqlite3_blob_write', '-o', folder / 'probe', '-ldl', '-lm', '-pthread')
     subprocess.run([*emulator, folder / 'probe'], cwd=folder, check=True, timeout=60,
                    env={**os.environ, 'TMPDIR': str(folder)})
     report, = folder.glob('cis-metrics-*.csv')
     with report.open(encoding='ascii', newline='') as stream:
         rows = list(csv.DictReader(stream))
-    if ([r['rows_affected'] for r in rows] != ['0', '0', '1', '1', '0', '0', '1', '0', '0']
-            or rows[-1]['rows_returned'] != '1' or any(r['status'] != 'done' for r in rows)):
+    if ([r['rows_affected'] for r in rows] != ['0', '0', '1', '1', '0', '0', '1', '0', '0', '-1', '1', '0']
+            or rows[-1]['rows_returned'] != '1' or
+            [r['status'] for r in rows] != ['done'] * 9 + ['interrupted', 'done', 'done']):
         raise RuntimeError(f'Unexpected {target} counters {rows}')
     print('PASS CSV counts', target)
 

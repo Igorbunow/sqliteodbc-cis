@@ -326,21 +326,29 @@ plus three byte read reduced the process peak from 93,108 to 34,464 KiB
 in one direct W run with matching hashes. The portable tests cover
 cancellation inside a read, cleanup and retry on both pointer sizes.
 
-Next, upgrade Windows x64 from alpha.5 and run all six `--blob-read`
-stages. Verify the DSN, driver traces, memory comparison and peer writes.
-The `--combined` suite now has 37 stages.
+[Windows x64 acceptance](tests/WINDOWS-ACCEPTANCE.md#070-alpha6-incremental-blob-reads)
+passed all six stages after upgrading from alpha.5. All 21 databases and
+41 transferred files passed verification. The read peak fell from
+91,684 to 26,688 KiB with matching bytes.
 
 ### Alpha.7 incremental BLOB writes
 
-Use the same explicit setting. Write only with a known length and safe
-target. Preserve buffering when disabled or ineligible, including unknown
-lengths and ambiguous targets. Verify indexed columns, constraints and
-triggers before starting. Prove SQLite handle use, byte equality and
-peak memory reduction with the same data and chunk sizes. Preserve
-transaction ownership and rollback. Exercise short and excess data,
-aborted writes, busy errors, cancellation, peer visibility, autocommit
-and explicit commit. Never retry a partially executed write using the
-buffered path.
+[Fixed-size writes](ODBC_API.md#incremental-blob-writes) use the same
+explicit setting plus StrictDataLength. Buffering remains available for
+length hints, unknown sizes, indexed or constrained targets, triggers
+and ambiguous SQL. Simple rowid INSERT and UPDATE operations stream to
+a writable SQLite handle under a savepoint. Never retry a stepped write.
+
+Six Debian configurations passed. The process peak for 16 MiB plus
+three bytes fell from 59,984 to 28,708 KiB with matching hashes.
+Peer visibility, busy at write and release, short and excess input,
+cancellation, statement drop, explicit commit and rollback passed.
+The portable probe now covers cancellation during both reads and writes.
+
+Next, upgrade Windows x64 from alpha.6 and verify the seven `--blob-write`
+stages. Check both memory comparisons, traces, transaction results and
+fixture integrity. Then run all 38 `--combined` stages on the installed
+build before deciding on RC.
 
 Run focused Windows x64 acceptance for each increment. Before RC run
 the full expanded suite on one installed candidate, including the

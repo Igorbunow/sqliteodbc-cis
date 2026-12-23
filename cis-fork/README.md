@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.6** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.7** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -542,9 +542,26 @@ Description uses the existing `Description` profile key. The
 interactive connection prompt applies connection options and leaves the
 registered DSN alone. See [alpha.14 acceptance](https://github.com/Igorbunow/sqliteodbc-cis/blob/experimental/unicode-search/cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha14-dsn-dialog).
 
+### Incremental BLOB writes in 0.7.0-alpha.7
+
+Enable **Incremental BLOB I/O** on SQLite Engine and **Strict data lengths**
+on Compatibility (`IncrementalBlob=1;StrictDataLength=1;`). Both default
+to off. Send one binary parameter with `SQL_LEN_DATA_AT_EXEC(bytes)`
+and `SQLPutData`. The driver can write directly to a declared BLOB in
+a simple rowid table, for example `UPDATE files SET payload=? WHERE id=1`
+or `INSERT INTO files(id,payload) VALUES(1,?)`. The key can also be a
+bound integer. Unknown lengths, ordinary length hints, indexes, triggers,
+CHECK constraints and more complex SQL keep the buffered path.
+
+The first chunk can take a write lock and report SQL errors. Finish
+promptly with `SQLParamData` before using this connection for other
+work. On cancellation close or reuse the statement promptly to release
+the lock. In manual commit mode the application still ends the transaction.
+See [write rules and limits](ODBC_API.md#incremental-blob-writes).
+
 ### Incremental BLOB reads in 0.7.0-alpha.6
 
-Enable **Incremental BLOB reads** on the SQLite Engine tab or set
+Enable **Incremental BLOB I/O** on the SQLite Engine tab or set
 `IncrementalBlob=1` in a DSN or connection string. The default is off.
 Use a forward-only cursor (for example, `StepAPI=1`) and fetch one row
 at a time. Select a single declared BLOB from an ordinary main table
@@ -566,7 +583,7 @@ After a read error, discard the partial value and reopen the cursor.
 Expressions, joins, views, WITHOUT ROWID tables, scrollable cursors,
 UnicodeSearch and other ineligible queries keep the buffered path.
 Non-binary conversion can still allocate the entire hexadecimal value.
-This increment leaves writes unchanged. No database migration is needed.
+Alpha.6 kept all writes buffered. No database migration is needed.
 
 ### SQLite Engine settings in 0.7.0-alpha.4
 

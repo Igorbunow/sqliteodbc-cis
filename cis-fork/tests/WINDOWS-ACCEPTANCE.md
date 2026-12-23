@@ -1,5 +1,47 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.6 incremental BLOB reads
+
+Windows x64 build 22622 passed all six `--blob-read` stages on local
+build `880358ecd1ca9bfc50a60dbe8ebca3553f065cbd` with bundled SQLite 3.55.0.
+All 41 transferred files matched. Package manifest SHA-256 was
+`dc914cc2a1bc4bbb5c7f19b2d388bf24e7f081c7570c8132b346ec21170ffbb6`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2532185 | `5a6ca139e58d4eba47569b60cdbfdb6aae6b292df402b9d2a62634bb9500e864` |
+| DLL | 2268672 | `43f102a5bc0242239ecb9d7bfe13ac0a2861e002befc056b51a92808dbc273fd` |
+| CLI | 2077696 | `94038fe0b122495c5d6ce270838076b7d81c14b0309ddf935b5be7d3ebab643e` |
+
+- Upgrade `20261223T164521.776046Z` from alpha.5 passed. Both wizards
+  exited 0. All four components were installed with selection mask 7
+  and UsageCount 1. All 16 DSN settings survived. BIGINT, replay and
+  temporary DSN cleanup passed.
+- Engine run `20261223T164537.262591Z` matched 48 options. Both
+  inventories matched alpha.5. Statistics, metrics, engine settings
+  and Unicode normalization passed at `164537.775920Z`, `164540.539378Z`,
+  `164542.625393Z` and `164543.074763Z`.
+- Read run `20261223T164545.533335Z` passed direct W and manager W/A
+  with StepAPI 0 and 1. Each trace recorded eight opens, seven initial
+  reads and eight closes including replay. ConfigDSN, SQLConnect and
+  overrides produced two streamed reads. Disabled and ineligible cases
+  showed no handle use. Peer locks, WAL snapshots, expiration and retry
+  passed.
+
+The isolated direct W processes read the same 16,777,219 bytes in
+65,536-byte chunks with StepAPI 1, ReadOnly 1, CacheSize -512 and
+MmapSize 0. Working set high-water marks went from 25,892 to 91,684 KiB
+buffered and from 25,800 to 26,688 KiB streamed. The latter peak was
+70.9% lower. Independent sqlite3.blobopen verification on Debian matched
+both SHA-256 results, `902dd9244b9e969c8ed0e4f89263aca908957b0414e8f520d6adf0fdab2cb50b`.
+
+All 21 databases passed integrity and foreign key checks. The 18 earlier
+fixtures matched alpha.5 byte for byte. The new files preserved the
+large integer key, NULL, empty BLOB and text storage, and the peer
+fixture ended with X'445566'. The 12 metrics files held 74 records
+with 63 completions, six expected duplicate errors, three partial results
+and two interruptions. Capture CIS and Altium remain draft checks.
+
 ## 0.7.0-alpha.5 Unicode normalization
 
 Windows x64 build 22622 passed all five `--normalization` stages on local

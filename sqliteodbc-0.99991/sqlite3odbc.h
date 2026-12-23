@@ -213,6 +213,7 @@ typedef struct dbc {
     int oemcp;			/**< True for Win32 OEM CP translation */
     int jdconv;			/**< True for julian day conversion */
     int ilike;			/**< True for ILIKE fixup */
+    struct stmt *blob_owner;    /**< Statement holding a write savepoint */
     struct stmt *cur_s3stmt;	/**< Current STMT executing sqlite statement */
     int s3stmt_needmeta;	/**< True to get meta data in s3stmt_step(). */
     FILE *trace;                /**< SQL trace or NULL */
@@ -490,6 +491,10 @@ typedef struct stmt {
     SQLLEN s3stmt_rownum;		/**< Current row number */
     SQLLEN stream_total;        /**< Final StepAPI count independent of the row buffer */
 #if SQLITE_VERSION_NUMBER >= 3037000 && !defined(SQLITE_OMIT_INCRBLOB)
+    sqlite3_blob *blob_writer;  /**< Open between SQLPutData and SQLParamData */
+    sqlite3_stmt *blob_dml;     /**< Owns the write metrics until release */
+    sqlite3_int64 blob_last;    /**< Restore last_insert_rowid on rollback */
+    int blob_auto, blob_count;
     sqlite3_blob *blob_reader;  /**< Read-only handle owned by this result */
     int blob_row;              /**< One streamed row, even after binary EOF */
     int blob_error;            /**< Sticky read failure until result close */

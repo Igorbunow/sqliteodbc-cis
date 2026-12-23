@@ -326,7 +326,8 @@ static struct dl_sqlite3_funcs {
 #endif
 
 #if defined(FULL_METADATA) && !defined(SQLITE_DYNLOAD) && !defined(SQLITE_OMIT_INCRBLOB) && SQLITE_VERSION_NUMBER >= 3037000
-#define CIS_BLOB_READER 1
+#define CIS_BLOB_IO 1
+#include <errno.h>
 #endif
 
 /* Column types for static string column descriptions (SQLTables etc.) */
@@ -740,10 +741,19 @@ async_conflict(int *rejected)
     ((DBC *) (hdbc))->diag_consumed = 0;                           \
 } while (0)
 
+static int blob_pending(DBC *d, STMT *s);
+#define CHECK_BLOB_OWNER(h) do {                                    \
+    if (blob_pending((DBC *)(h), NULL)) {                           \
+        setstatd((DBC *)(h), -1, "BLOB write in progress", "HY010"); \
+        HDBC_UNLOCK(h);                                             \
+        return SQL_ERROR;                                           \
+    }                                                               \
+} while (0)
 #define HDBC_API_LOCK(hdbc) do {                                    \
     HDBC_LOCK(hdbc);                                                \
     if ((hdbc) == SQL_NULL_HDBC) return SQL_INVALID_HANDLE;          \
     CHECK_ASYNC(hdbc, (DBC *)hdbc);                                 \
+    CHECK_BLOB_OWNER(hdbc);                                                                  \
     CLEAR_DBC_DIAG(hdbc);                                          \
 } while (0)
 
@@ -768,6 +778,7 @@ async_conflict(int *rejected)
         return status;                                              \
     }                                                               \
     target->async_rejected = 0;                                     \
+    CHECK_BLOB_OWNER(target);                                                                  \
     CLEAR_DBC_DIAG(target);                                         \
 } while (0)
 #else
@@ -782,6 +793,11 @@ static void release_cancelled_parameters(STMT *s);
 #define HSTMT_TRANSFER_LOCKED(hstmt) do {                                  \
     if ((hstmt) == SQL_NULL_HSTMT) return SQL_INVALID_HANDLE;        \
     CHECK_ASYNC(((STMT *)(hstmt))->dbc, (STMT *)hstmt);                     \
+    if (blob_pending(((STMT *)(hstmt))->dbc, (STMT *)(hstmt))) {     \
+        setstat((STMT *)(hstmt), -1, "BLOB write in progress", "HY010"); \
+        HSTMT_UNLOCK(hstmt);                                        \
+        return SQL_ERROR;                                           \
+    }                                                               \
     release_cancelled_parameters((STMT *)(hstmt));                   \
     ((STMT *) (hstmt))->logmsg[0] = 0;                              \
     ((STMT *) (hstmt))->sqlstate[0] = 0;                            \
@@ -7630,7 +7646,7 @@ stream_columns(STMT *s, int ncols)
     return SQL_SUCCESS;
 }
 
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
 static SQLRETURN try_blob_row(STMT *s);
 static void s3stmt_end(STMT *s);
 
@@ -7666,7 +7682,7 @@ s3stmt_step(STMT *s)
 	setstat(s, -1, "stale statement", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     if (s->blob_row) {
         s3stmt_end(s);
         freeresult(s, 0);
@@ -7872,7 +7888,7 @@ s3stmt_end_if(STMT *s)
 static void
 s3stmt_drop(STMT *s)
 {
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     close_blob_reader(s);
 #endif
     if (s->s3stmt) {
@@ -8395,10 +8411,19 @@ SQLBrowseConnectW(SQLHDBC dbc, SQLWCHAR *in, SQLSMALLINT size,
 }
 #endif
 
+#ifdef CIS_BLOB_IO
+static void abort_blob_writer(STMT *s);
+static SQLRETURN put_blob(STMT *s, BINDPARM *p, SQLPOINTER data, int len, int size);
+static SQLRETURN finish_blob_writer(STMT *s);
+#else
+#define abort_blob_writer(s) ((void)0)
+#endif
+
 static void
 restore_parameter_bindings(STMT *s)
 {
     int i;
+    abort_blob_writer(s);
     for (i = 0; i < s->nparams && i < s->nbindparms; i++) {
         BINDPARM *p = &s->bindparms[i];
 
@@ -8467,6 +8492,16 @@ release_cancelled_parameters(STMT *s)
         s->paramset_count = s->paramset_nrows = 0;
         op_swap(s, OP_IDLE);
     }
+}
+
+/* No other statement may observe the placeholder or join its savepoint.
+ * A cancellation between chunks is reclaimed under the connection lock. */
+static int
+blob_pending(DBC *d, STMT *s)
+{
+    if (!d || !d->blob_owner || d->blob_owner == s) return 0;
+    release_cancelled_parameters(d->blob_owner);
+    return d->blob_owner != NULL;
 }
 
 /* Execution and deferred transfer errors share status and binding cleanup. */
@@ -8601,6 +8636,13 @@ append_parameter_chunk(STMT *s, BINDPARM *p, SQLPOINTER data, SQLLEN len)
         setstat(s, -1, "parameter data exceeds declared length", "22001");
         return SQL_ERROR;
     }
+#ifdef CIS_BLOB_IO
+    if (!s->transfer && p->type == SQL_C_BINARY && binary_target(p) &&
+        declared >= 0 && declared <= INT_MAX && ((DBC *)s->dbc)->incremental_blob) {
+        SQLRETURN rc = put_blob(s, p, data, (int)len, (int)declared);
+        if (rc != SQL_NO_DATA) return rc;
+    }
+#endif
     if (required > p->len) {
         int capacity = required;
         void *buffer;
@@ -10830,6 +10872,12 @@ SQLParamData(SQLHSTMT stmt, SQLPOINTER *pind)
 	    goto done;
 	}
     }
+#ifdef CIS_BLOB_IO
+    if (((DBC *)s->dbc)->blob_owner == s) {
+        ret = finish_blob_writer(s);
+        goto done;
+    }
+#endif
     operation_begin(s);
     ret = operation_end(s, s->batch_pending_count ? resume_batch(s) : drvexecute(stmt, 0));
     /* A subsequent set can request data during this same SQLParamData.
@@ -17525,6 +17573,10 @@ endtran(DBC *d, SQLSMALLINT comptype, int force)
     int ret;
     char *sql, *errp = NULL;
 
+    if (blob_pending(d, NULL)) {
+        setstatd(d, -1, "BLOB write in progress", "HY010");
+        return SQL_ERROR;
+    }
     if (!d->sqlite) {
 	setstatd(d, -1, "not connected", (*d->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
@@ -24358,6 +24410,7 @@ freestmt(SQLHSTMT stmt)
             freep(&s->automatic[k].rec);
         }
     }
+    abort_blob_writer(s);
     s3stmt_drop(s);
     freeresult(s, 1);
     release_batch_inputs(s);
@@ -25073,7 +25126,7 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     close_blob_reader(s);
     s->blob_error = s->blob_row = 0;
 #endif
@@ -25456,7 +25509,7 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
 }
 
 
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
 /* SQLFetch already owns an operation when filling a bound column.
  * SQLGetData owns a separate cancellation window for each application call. */
 static SQLRETURN
@@ -25613,7 +25666,7 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
         len -= len % sizeof(SQLWCHAR);
     }
 #endif
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     if (s->blob_error) {
         setstat(s, s->blob_error, "BLOB read failed, close the cursor", *s->ov3 ? "HY000" : "S1000");
         return SQL_ERROR;
@@ -28575,7 +28628,7 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     }
     ret = SQL_SUCCESS;
     i = 0;
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     if (s->blob_row && s->rowp >= 0) close_blob_reader(s);
 #endif
     /* A capped stream still owns the last row for SQLGetData. */
@@ -30108,14 +30161,14 @@ pos_end(const char *p)
     return !*p || (*p == ';' && !*pos_space(p + 1));
 }
 
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
 /* All checks run inside the same main schema snapshot as blob_open.
  * table_list distinguishes ordinary tables from views and shadow storage.
  * A declared rowid/oid/_rowid_ column can hide the real key. A declared
  * INTEGER PRIMARY KEY with a separate PK index (e.g. DESC) is not an alias. */
 static int
 blob_source(sqlite3 *db, const char *table, const char *column,
-            const char *key, int qualified)
+            const char *key, int qualified, int writing)
 {
     sqlite3_stmt *q = NULL;
     char *sql;
@@ -30147,7 +30200,7 @@ blob_source(sqlite3 *db, const char *table, const char *column,
     while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
         const char *name = (const char *)sqlite3_column_text(q, 1);
         const char *decl = (const char *)sqlite3_column_text(q, 2);
-        if (!name || !decl) goto done;
+        if (!name || !decl || (writing && sqlite3_column_int(q, 6))) goto done;
         if (!sqlite3_stricmp(name, column))
             found = !sqlite3_column_int(q, 6) && !sqlite3_stricmp(decl, "BLOB");
         if (!sqlite3_stricmp(name, key)) {
@@ -30156,7 +30209,7 @@ blob_source(sqlite3 *db, const char *table, const char *column,
         }
     }
     if (rc != SQLITE_DONE || !found || (!implicit && !alias)) goto done;
-    if (alias) {
+    if (alias || writing) {
         sqlite3_finalize(q);
         sql = sqlite3_mprintf("PRAGMA main.index_list(%Q)", table);
         if (!sql) return 0;
@@ -30165,7 +30218,7 @@ blob_source(sqlite3 *db, const char *table, const char *column,
         if (rc != SQLITE_OK) goto done;
         while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
             const char *origin = (const char *)sqlite3_column_text(q, 3);
-            if (!origin || !strcmp(origin, "pk")) goto done;
+            if (writing || !origin || !strcmp(origin, "pk")) goto done;
         }
         if (rc != SQLITE_DONE) goto done;
     }
@@ -30227,7 +30280,7 @@ try_blob_row(STMT *s)
 
     rc = sqlite3_prepare_v2(d->sqlite, "SELECT 1 FROM main.sqlite_schema LIMIT 1", -1, &pin, NULL);
     if (rc != SQLITE_OK || (rc = sqlite3_step(pin)) != SQLITE_ROW) goto done;
-    if (!blob_source(d->sqlite, table, column, key, qualified)) {
+    if (!blob_source(d->sqlite, table, column, key, qualified, 0)) {
         rc = sqlite3_errcode(d->sqlite);
         goto done;
     }
@@ -30281,6 +30334,310 @@ done:
     sqlite3_finalize(q);
     sqlite3_finalize(pin);
     return result;
+}
+
+/* Only a single explicit integer rowid and a single deferred BLOB.
+ * SQLite still parses and executes the original DML, with a zeroblob
+ * binding in place of the value. No generated SQL contains identifiers. */
+typedef struct {
+    char table[256], column[256], key[256];
+    sqlite3_int64 rowid;
+    int qualified, param;
+} BLOB_TARGET;
+
+static int
+blob_target(STMT *s, BLOB_TARGET *t)
+{
+    const char *p = (const char *)s->query;
+    int insert = pos_word(&p, "insert");
+
+    if (insert ? !pos_word(&p, "into") : !pos_word(&p, "update")) return 0;
+    if (!pos_name(&p, t->table, sizeof(t->table))) return 0;
+    t->qualified = *p == '.';
+    if (t->qualified) {
+        ++p;
+        if (sqlite3_stricmp(t->table, "main") ||
+            !pos_name(&p, t->table, sizeof(t->table))) return 0;
+    }
+    if (!sqlite3_strnicmp(t->table, "sqlite_", 7)) return 0;
+    if (insert) {
+        if (*p++ != '(' || !pos_name(&p, t->key, sizeof(t->key)) ||
+            *p++ != ',' || !pos_name(&p, t->column, sizeof(t->column)) ||
+            *p++ != ')' || !pos_word(&p, "values") || *p++ != '(') return 0;
+    } else {
+        if (!pos_word(&p, "set") || !pos_name(&p, t->column, sizeof(t->column)) ||
+            *p++ != '=') return 0;
+        p = pos_space(p);
+        if (*p++ != '?' || !pos_word(&p, "where") ||
+            !pos_name(&p, t->key, sizeof(t->key)) || *p++ != '=') return 0;
+    }
+    p = pos_space(p);
+    t->param = insert ? s->nparams : 1;
+    if (s->pdcount != t->param - 1) return 0;
+    if (*p == '?') {
+        int i = insert ? 0 : 1;
+        BINDPARM *key = s->bindparms + i;
+        if (s->nparams != 2 || key->need ||
+            (key->type != SQL_C_LONG && key->type != SQL_C_SLONG &&
+             key->type != SQL_C_SBIGINT) ||
+            (key->lenp && *key->lenp < 0) ||
+            setupparam(s, (char *)s->query, i) != SQL_SUCCESS ||
+            key->s3type != SQLITE_INTEGER) return 0;
+        t->rowid = key->s3size > sizeof(int) ? key->s3lival : key->s3ival;
+        ++p;
+    } else {
+        char *end;
+        if (s->nparams != 1) return 0;
+        errno = 0;
+        t->rowid = strtoll(p, &end, 10);
+        if (end == p || errno == ERANGE) return 0;
+        p = end;
+    }
+    if (insert) {
+        p = pos_space(p);
+        if (*p++ != ',') return 0;
+        p = pos_space(p);
+        if (*p++ != '?') return 0;
+        p = pos_space(p);
+        if (*p++ != ')') return 0;
+    }
+    return pos_end(pos_space(p));
+}
+
+/* A trigger, constraint, generated value or index must never see the
+ * placeholder. Prefer a false positive (buffer) to guessing dependencies. */
+static int
+blob_writable(sqlite3 *db, BLOB_TARGET *t)
+{
+    sqlite3_stmt *q = NULL;
+    const char *mode;
+    int rc, found = 0;
+
+    if (!blob_source(db, t->table, t->column, t->key, t->qualified, 1)) return 0;
+    rc = sqlite3_prepare_v2(db, "PRAGMA main.journal_mode", -1, &q, NULL);
+    if (rc != SQLITE_OK || sqlite3_step(q) != SQLITE_ROW) goto done;
+    mode = (const char *)sqlite3_column_text(q, 0);
+    if (!mode || !sqlite3_stricmp(mode, "off")) goto done;
+    sqlite3_finalize(q);
+    rc = sqlite3_prepare_v2(db,
+        "SELECT tbl_name,type,sql FROM main.sqlite_schema WHERE type IN ('table','trigger')"
+        " UNION ALL SELECT tbl_name,type,sql FROM temp.sqlite_schema WHERE type='trigger'",
+        -1, &q, NULL);
+    if (rc != SQLITE_OK) goto done;
+    while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(q, 0);
+        const char *type, *ddl;
+        if (!name) goto done;
+        if (sqlite3_stricmp(name, t->table)) continue;
+        type = (const char *)sqlite3_column_text(q, 1);
+        ddl = (const char *)sqlite3_column_text(q, 2);
+        if (!type || strcmp(type, "table") || !ddl ||
+            !sqlite3_strlike("%check%", ddl, 0) ||
+            !sqlite3_strlike("%references%", ddl, 0) ||
+            !sqlite3_strlike("%conflict%", ddl, 0)) goto done;
+        found = 1;
+    }
+    sqlite3_finalize(q);
+    return found && rc == SQLITE_DONE;
+done:
+    sqlite3_finalize(q);
+    return 0;
+}
+
+static SQLRETURN
+blob_failure(STMT *s, int rc)
+{
+    DBC *d = s->dbc;
+    SQLiteFailure error;
+    capture_failure(&error, d->sqlite, rc, 0);
+    setstat(s, rc, "BLOB write: %s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
+            sqlite3_errmsg(d->sqlite), rc);
+    append_failure(s->logmsg, sizeof(s->logmsg), rc, &error, s);
+    return SQL_ERROR;
+}
+
+static int
+close_blob_writer(STMT *s)
+{
+    int rc = SQLITE_OK;
+    if (s->blob_writer) {
+        rc = sqlite3_blob_close(s->blob_writer);
+        s->blob_writer = NULL;
+        dbtraceapi((DBC *)s->dbc, "sqlite3_blob_close", NULL);
+    }
+    return rc;
+}
+
+static void
+end_blob_writer(STMT *s, int rc)
+{
+    DBC *d = s->dbc;
+    if (s->blob_dml) {
+        metrics_finish(s, s->blob_dml, rc);
+        sqlite3_finalize(s->blob_dml);
+        s->blob_dml = NULL;
+    }
+    d->blob_owner = NULL;
+    sync_transaction_state(d);
+}
+
+static void
+abort_blob_writer(STMT *s)
+{
+    DBC *d = s->dbc;
+    int rc = SQLITE_OK;
+    if (!d || d->blob_owner != s) return;
+    close_blob_writer(s);
+    if (!sqlite3_get_autocommit(d->sqlite)) {
+        if (s->blob_auto) {
+            rc = sqlite3_exec(d->sqlite, "ROLLBACK", NULL, NULL, NULL);
+        } else {
+            rc = sqlite3_exec(d->sqlite, "ROLLBACK TO cis_blob", NULL, NULL, NULL);
+            if (rc == SQLITE_OK)
+                rc = sqlite3_exec(d->sqlite, "RELEASE cis_blob", NULL, NULL, NULL);
+            else if (!sqlite3_get_autocommit(d->sqlite))
+                sqlite3_exec(d->sqlite, "ROLLBACK", NULL, NULL, NULL);
+        }
+    }
+    if (rc != SQLITE_OK) blob_failure(s, rc);
+    sqlite3_set_last_insert_rowid(d->sqlite, s->blob_last);
+    end_blob_writer(s, s->timed_out || s->cancel_seen || op_load(s) == OP_ABORTED ?
+                    SQLITE_INTERRUPT : SQLITE_ABORT);
+}
+
+/* SQL_NO_DATA permits buffering only before the first SQLite step of
+ * user DML. Never repeat a statement after a write, even on busy. */
+static SQLRETURN
+start_blob_writer(STMT *s, BLOB_TARGET *t, int size)
+{
+    DBC *d = s->dbc;
+    sqlite3 *db = d->sqlite;
+    sqlite3_stmt *q = NULL;
+    int rc;
+
+    s->blob_auto = sqlite3_get_autocommit(db);
+    s->blob_last = sqlite3_last_insert_rowid(db);
+    rc = sqlite3_exec(db, "SAVEPOINT cis_blob", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) return blob_failure(s, rc);
+    d->blob_owner = s;
+    if (!blob_writable(db, t) ||
+        sqlite3_prepare_v2(db, (char *)s->query, -1, &q, NULL) != SQLITE_OK ||
+        sqlite3_column_count(q) || sqlite3_bind_parameter_count(q) != s->nparams) {
+        sqlite3_finalize(q);
+        rc = sqlite3_exec(db, "RELEASE cis_blob", NULL, NULL, NULL);
+        if (rc != SQLITE_OK) return blob_failure(s, rc);
+        end_blob_writer(s, SQLITE_OK);
+        return SQL_NO_DATA;
+    }
+    s->blob_dml = q;
+    rc = sqlite3_bind_zeroblob(q, t->param, size);
+    if (rc == SQLITE_OK && s->nparams == 2)
+        rc = sqlite3_bind_int64(q, 3 - t->param, t->rowid);
+    if (rc != SQLITE_OK) return blob_failure(s, rc);
+    metrics_begin(s, q);
+    rc = sqlite3_step(q);
+    if (rc != SQLITE_DONE) return blob_failure(s, rc);
+    s->blob_count = (int)direct_changes(db);
+    rc = sqlite3_reset(q);
+    if (rc != SQLITE_OK) return blob_failure(s, rc);
+    if (!s->blob_count) return SQL_SUCCESS;
+    if (s->blob_count != 1) return blob_failure(s, SQLITE_ERROR);
+    rc = sqlite3_blob_open(db, "main", t->table, t->column, t->rowid, 1, &s->blob_writer);
+    if (rc != SQLITE_OK) return blob_failure(s, rc);
+    dbtraceapi(d, "sqlite3_blob_open", NULL);
+    if (sqlite3_blob_bytes(s->blob_writer) != size) return blob_failure(s, SQLITE_ERROR);
+    return SQL_SUCCESS;
+}
+
+/* Poll cancellation between bounded writes. Interrupting the placeholder
+ * DML itself can cause SQLite to roll back the caller's whole transaction. */
+static int
+begin_blob_call(STMT *s)
+{
+    DBC *d = s->dbc;
+    if (op_request(s, OP_NEED_DATA, OP_RUNNING) != OP_NEED_DATA) {
+        setstat(s, SQLITE_INTERRUPT, "operation canceled", *s->ov3 ? "HY008" : "S1008");
+        return 0;
+    }
+    s->timed_out = s->cancel_seen = 0;
+    s->deadline = s->query_timeout ? elapsed_clock_ms() +
+        (sqlite3_int64)s->query_timeout * 1000 : 0;
+    d->active_stmt = s;
+    op_swap(d, OP_STATEMENT);
+    return 1;
+}
+
+static SQLRETURN
+put_blob(STMT *s, BINDPARM *p, SQLPOINTER data, int len, int size)
+{
+    DBC *d = s->dbc;
+    STMT *other;
+    BLOB_TARGET t;
+    SQLRETURN ret = SQL_SUCCESS;
+    int rc;
+
+    if (!d->blob_owner) {
+        if (s->put_seen || s->isselect || d->main_ro || d->unicode_search ||
+            d->trans_disable || d->cur_s3stmt || s->batch_values || s->batch ||
+            s->prepared_batch || s->batch_ordinal || s->batch_pending_count ||
+            s->paramset_size != 1 || (!d->autocommit && !d->intrans) ||
+            size > sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1) ||
+            !blob_target(s, &t)) return SQL_NO_DATA;
+        for (other = d->stmt; other; other = other->next)
+            if (other->blob_reader) return SQL_NO_DATA;
+    }
+    if (!begin_blob_call(s)) return SQL_ERROR;
+    if (!d->blob_owner) ret = start_blob_writer(s, &t, size);
+    while (ret == SQL_SUCCESS && len && !operation_progress(s)) {
+        int n = min(len, 65536);
+        if (s->blob_writer) {
+            rc = sqlite3_blob_write(s->blob_writer, data, n, p->offs);
+            if (rc != SQLITE_OK) {
+                ret = blob_failure(s, rc);
+                break;
+            }
+            if (!p->offs) dbtraceapi(d, "sqlite3_blob_write", NULL);
+        }
+        p->offs += n;
+        data = (char *)data + n;
+        len -= n;
+    }
+    /* Publish the idle transfer state exactly once. A subsequent cancel
+     * must stay visible to the next locked call. */
+    if (ret == SQL_ERROR || operation_progress(s) ||
+        op_request(s, OP_RUNNING, OP_NEED_DATA) != OP_RUNNING) {
+        operation_progress(s);
+        abort_blob_writer(s);
+        return operation_end(s, SQL_ERROR);
+    }
+    d->active_stmt = NULL;
+    op_swap(d, OP_IDLE);
+    return ret;
+}
+
+static SQLRETURN
+finish_blob_writer(STMT *s)
+{
+    DBC *d = s->dbc;
+    SQLRETURN ret = SQL_ERROR;
+    int rc;
+
+    if (begin_blob_call(s)) {
+        rc = close_blob_writer(s);
+        if (rc == SQLITE_OK && !operation_progress(s))
+            rc = sqlite3_exec(d->sqlite, "RELEASE cis_blob", NULL, NULL, NULL);
+        if (rc != SQLITE_OK) blob_failure(s, rc);
+        else if (!s->timed_out && !s->cancel_seen) {
+            end_blob_writer(s, SQLITE_DONE);
+            s->changed_rows = s->diag_row_count = s->blob_count;
+            s->row_count_result = 1;
+            if (s->parm_status) s->parm_status[0] = SQL_PARAM_SUCCESS;
+            s->paramset_count = 1;
+            ret = *s->ov3 && !s->blob_count ? SQL_NO_DATA : SQL_SUCCESS;
+        }
+    }
+    finish_parameter_sets(s, ret);
+    return operation_end(s, ret);
 }
 #endif
 
@@ -30814,7 +31171,7 @@ converted:
 	    goto done2;
 	}
     }
-#ifdef CIS_BLOB_READER
+#ifdef CIS_BLOB_IO
     if (d->incremental_blob && !append) {
         ret = try_blob_row(s);
         if (ret == SQL_SUCCESS) goto done2;
@@ -32927,7 +33284,7 @@ static const struct {
     { IDC_ENGINE_VARIABLE_LABEL, PAGE_ENGINE, NULL },
     { IDC_ENGINE_VARIABLE, PAGE_ENGINE, "Largest SQLite parameter number, 0 to 32766. Zero disables bound parameters." },
     { IDC_ENGINE_NOTE, PAGE_ENGINE, NULL },
-    { IDC_INCREMENTAL_BLOB, PAGE_ENGINE, "Read one BLOB by rowid in a forward-only cursor. Close partial reads promptly to release the SQLite snapshot." },
+    { IDC_INCREMENTAL_BLOB, PAGE_ENGINE, "Read one BLOB by rowid in a forward-only cursor. Strict data lengths also allow fixed-size rowid writes. Finish promptly to release locks." },
     { IDC_METRICS, PAGE_METRICS, "Create a separate CSV for each connection. No SQL, parameter values or paths." },
     { IDC_METRICS_LABEL, PAGE_METRICS, NULL },
     { IDC_METRICS_DIR, PAGE_METRICS, "Existing absolute folder. Clear to use the temporary folder." },

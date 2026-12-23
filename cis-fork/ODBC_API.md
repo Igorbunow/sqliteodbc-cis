@@ -4,6 +4,88 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Incremental BLOB writes
+
+Starting with 0.7.0-alpha.7, set both [IncrementalBlob and
+StrictDataLength](README.md#incremental-blob-writes-in-070-alpha7)
+to 1 to opt in. Both default to 0. Strict length checking affects
+other deferred text and binary parameters on the same connection too.
+
+### Write eligibility
+
+- Bind one SQL_C_BINARY input to SQL_BINARY, SQL_VARBINARY or
+  SQL_LONGVARBINARY with `SQL_LEN_DATA_AT_EXEC(n)`. Send exactly n
+  bytes, including a zero-length SQLPutData for an empty BLOB.
+  SQL_NULL_DATA uses the existing NULL binding. A length hint in
+  non-strict mode and SQL_DATA_AT_EXEC both keep buffering.
+- Use one parameter set and either `INSERT INTO files(id,payload)
+  VALUES(?,?)` or `UPDATE files SET payload=? WHERE id=?`. The key
+  accepts a signed decimal integer literal or a bound integer, including
+  SQL_C_SBIGINT. Use a rowid name or an INTEGER PRIMARY KEY alias.
+  Ordinary and double-quoted identifiers and explicit `main.` work.
+- The driver checks the schema inside the write savepoint. It requires
+  a regular main rowid table, a declared BLOB and an unambiguous key.
+  Any index, generated column, table trigger (including TEMP triggers)
+  or occurrence of CHECK, REFERENCES or CONFLICT in the table definition
+  selects buffering. This deliberately includes some harmless matches.
+  Shadow tables, views, unqualified TEMP overrides, additional clauses,
+  result columns, parameter arrays, batches, NoTXN, journal mode OFF
+  and active streaming cursors also keep the normal path.
+
+### Write lifetime and errors
+
+The first non-NULL SQLPutData binds a zeroblob to the original statement
+and executes it once. A matching row gets a writable sqlite3_blob handle.
+Each sqlite3_blob_write copies up to 65,536 bytes. A missing UPDATE row
+consumes the input and returns SQL_NO_DATA under ODBC 3. The driver
+never retries a stepped write through the buffered path. Prepare for
+busy or constraint errors at SQLPutData as well as SQLParamData.
+
+Complete the transfer promptly. The write lock spans client calls.
+Another statement on this connection or an attempt to end the transaction
+can receive HY010. Final SQLParamData closes the handle and releases
+the savepoint. In autocommit that release commits the change. Inside an
+existing transaction the application retains control of commit and rollback.
+Other connections under normal isolation see the previous committed
+value until commit. SQLite's own change counters can include rolled-back
+work. ODBC reports the affected count of a completed statement.
+
+Short input (22026), excess bytes (22001), concatenated NULL (HY020),
+cancellation, statement drop or a failed release roll back the write.
+After SQLCancel between chunks, close, drop or reuse the statement
+promptly so the locked driver call can roll back. A cancel during a
+write is checked between SQLite calls. The driver avoids interrupting
+the placeholder DML inside the caller's transaction. SQLite itself can
+still abort an entire transaction on a fatal error. If rollback to the
+private savepoint fails the driver attempts a full rollback.
+
+Tracefile on synthetic data shows open, first nonempty write and close.
+QueryMetrics measures the DML through release or abort, including
+time the client spends supplying subsequent chunks.
+
+### Write verification on Debian
+
+[test_blob_write.py](tests/test_blob_write.py) passed direct W and
+unixODBC W/A with StepAPI off and on, including bound keys above 2^53,
+NULL, empty BLOBs and missing rows. Each trace had three opens, two
+initial writes and three closes. The fallback trace had none. A separate
+CLI verified visibility and competing locks at the first chunk and
+at commit. Direct tests covered rollback, cancellation, status arrays,
+last_insert_rowid, statement drop and preservation of earlier edits.
+
+Two isolated direct W Python processes sent the same 16,777,219 bytes
+in 65,536-byte chunks with CacheSize -512 and MmapSize 0. Both started
+at 28,708 KiB peak RSS. The buffered process reached 59,984 KiB and the
+streaming process stayed at 28,708 KiB. These process peaks include
+the interpreter. Both stored values matched the input SHA-256 using
+independent sqlite3.blobopen reads.
+
+The [portable test](tests/test_portable_driver.py) injected SQLCancel
+inside sqlite3_blob_write and verified HY008, retry, bytes and metrics
+on native Linux x64 and emulated i386, ARM, AArch64 and RISC-V 64.
+The native test passed with ASan, UBSan and leak detection. Windows
+x86 passed object compilation only.
+
 ## Incremental BLOB reads in 0.7.0-alpha.6
 
 The [connection setting](README.md#incremental-blob-reads-in-070-alpha6)
@@ -11,7 +93,7 @@ The [connection setting](README.md#incremental-blob-reads-in-070-alpha6)
 SQLDriverConnect share the setting. A connection string can override the
 DSN, including explicit 0. Replaying a completed string inherits omitted
 values again. The driver uses the existing ODBC API and read-only SQLite
-BLOB handles. SQLPutData still buffers input.
+BLOB handles. Alpha.6 kept SQLPutData buffered.
 
 ### Eligibility and lifetime
 
