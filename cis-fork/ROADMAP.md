@@ -633,14 +633,20 @@ all x64 tools and one uninstall entry. Adding x86 restored the full
 package. Five connections succeeded and both User DSNs were preserved
 and cleaned up. Neither installer nor driver code changed.
 
+The [Windows BLOB memory comparison](tests/WINDOWS-ACCEPTANCE.md#windows-blob-memory-comparison)
+passed all 24 measurements on build 22622. With 16 MiB plus three bytes,
+incremental I/O reduced median growth of the process peak working set
+by about 97% on writes and 99% on reads for both client architectures.
+The four retained databases were byte-identical.
+
 **Remaining Windows checks**
 
-1. [Measure x86 and x64 BLOB memory](tests/WINDOWS-ACCEPTANCE.md#windows-blob-memory-comparison)
-   through both installed drivers. The Wine rehearsal passed all 24
-   samples. Record native results separately.
-2. Test System DSN visibility and preservation separately. Check wizard
-   cancellation, full removal and recovery on Windows with the verified
-   standalone v0.7.0 package available.
+1. [Check temporary System DSNs](tests/WINDOWS-ACCEPTANCE.md#system-dsn-visibility-on-windows-x64)
+   through both native managers. Wine passed ordinary enumeration and
+   named connections but failed SQL_FETCH_FIRST_SYSTEM in both views.
+2. Check System DSN preservation across maintenance, wizard cancellation,
+   full removal and recovery separately with the verified standalone
+   v0.7.0 package available.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
 3. Run x64 regression with the combined package, then review the

@@ -217,8 +217,7 @@ without starting a wizard. It requires no elevation.
 
 **Wine 10.0 on Debian.** Run `20261223T231808.079134Z` used the test
 manifest `6ffbe2ba68ce23d841e38308c36a86e53d2d6e1c9871e94442d77e1702dcbc6c`.
-All samples passed. The following medians are in KiB. Native Windows
-measurements remain pending.
+All samples passed. The following medians are in KiB.
 
 | Process | Write off | Write on | Read off | Read on |
 | --- | ---: | ---: | ---: | ---: |
@@ -231,6 +230,76 @@ payload SHA-256 was
 A change in the three-byte tail failed independent readback. Simulated
 client reports with wrong bitness, wrong mode, decreasing peak or zero
 baseline were rejected.
+
+**Windows x64 build 22622.** Run `20261223T232211.886293Z` used
+64-bit Python 3.14.11, the same alpha.5 drivers and the [test suite
+at caa410c](https://github.com/Igorbunow/sqliteodbc-cis/tree/caa410cd58f13ba181bb3aefc4de581f005b52d7/cis-fork/tests).
+All 24 processes passed. Each cell below gives the median increase in
+peak working set in KiB, followed by the three-sample range.
+
+| Process | Write off | Write on | Read off | Read on |
+| --- | ---: | ---: | ---: | ---: |
+| x86 | 33620 (33588–33620) | 968 (960–972) | 65740 (65740–65740) | 812 (808–812) |
+| x64 | 34092 (34072–34112) | 980 (980–980) | 65728 (65728–65728) | 820 (816–820) |
+
+On this workload every incremental sample was below 1 MiB of growth.
+All four comparisons had disjoint ranges. Debian recalculated the
+growth and medians from the CSV and checked them against the log.
+The Linux CLI verified integrity, foreign keys, length and tail bytes.
+Independent Python reads matched the full BLOB digest above. All four
+retained databases were byte-identical with SHA-256
+`17ce7a3093891179d99726d2093264aa675203ea96a976a6c9f060912dfe67b1`.
+The package and test manifests matched before and after the test.
+The default remains IncrementalBlob=0.
+
+### System DSN visibility on Windows x64
+
+Run [transition_windows.py](transition_windows.py) with `--system-dsn`
+from ordinary 64-bit Python. Use the supplied test manifest digest.
+The [x64 registry helper](windows_dsn_registry.c) alone requests UAC.
+It creates two temporary machine profiles under ODBC.INI, one per
+registry view. The user profiles, installed files and driver registrations
+stay unchanged. Other users can see the temporary names during the test.
+No production DSN names or descriptions are logged.
+
+The [manager clients](windows_installed.c) run as children of Python.
+Each one checks the ordinary list before, during and after registration.
+While both profiles exist, each process also checks SQL_FETCH_FIRST_SYSTEM,
+expects its own profile exactly once and excludes the other architecture.
+SQLConnectW must load the expected DLL and read the correct value in
+read-only mode. The x64 marker is 9007199254740993 and the x86 marker
+is 9007199254740995. Registration of both views is checked before and
+after the clients. Final checks require both temporary entries to be
+absent and the databases and package to be unchanged.
+
+Build the three test binaries on Debian with the existing test suite.
+Keep the two architecture directories and generate the manifest in the
+test directory with
+`sha256sum *.py dsn-registry.exe x64/*.exe x86/*.exe >TEST-SHA256SUMS`.
+
+~~~bash
+x86_64-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -municode -Wl,--no-insert-timestamp -s -mwindows -o dsn-registry.exe cis-fork/tests/windows_dsn_registry.c -ladvapi32
+x86_64-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -municode -Wl,--no-insert-timestamp -s -o x64/installed.exe cis-fork/tests/windows_installed.c -lodbc32
+i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -municode -Wl,--no-insert-timestamp -s -o x86/installed.exe cis-fork/tests/windows_installed.c -lodbc32
+~~~
+
+**Wine 10.0 rehearsal.** Run `20261223T233055.894761Z` **failed** on
+SQLDataSourcesW with SQL_FETCH_FIRST_SYSTEM (32). Both managers returned
+SQL_ERROR without a diagnostic record. The ordinary lists, view isolation,
+two connections, marker values and cleanup passed. The same system-only
+call failed with no temporary entries. The rehearsal used Wine's default
+admin membership. The final runner rejects that starting state so the
+Windows clients must run with an ordinary token. UAC and native manager
+results are pending.
+
+The elevated helper owns only newly created names. It checks their data
+before cleanup and removes a newly created parent only if empty. It
+waits for the parent signal for up to 120 seconds. Killing the helper
+itself or losing power can still leave temporary registry entries.
+The isolated refusal checks preserved an existing x86 key and a separate
+list entry and cleaned up x64 after each x86 failure. With no signal
+from the parent, the unmodified helper timed out after 120 seconds.
+Both temporary keys and list entries were absent afterwards.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

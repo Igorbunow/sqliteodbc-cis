@@ -1,4 +1,4 @@
-"""Verify Windows alpha.5, measure BLOB memory, upgrade from 0.7.0 or remove and restore x86."""
+"""Verify Windows alpha.5 drivers, installed components, BLOB memory and DSN visibility."""
 import argparse
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
@@ -169,8 +169,8 @@ class ShellExecuteInfo(C.Structure):
                 ('dwHotKey', W.DWORD), ('hIcon', W.HANDLE), ('hProcess', W.HANDLE)]
 
 
-def wizard(path, arguments=None):
-    """Only NSIS runs elevated. Never execute an uninstall string from the registry."""
+def elevated(path, arguments, during=None):
+    """Start a verified executable and wait for it, including cleanup after a failed check."""
     shell = C.WinDLL('shell32', use_last_error=True)
     kernel = C.WinDLL('kernel32', use_last_error=True)
     shell.ShellExecuteExW.argtypes = [C.POINTER(ShellExecuteInfo)]
@@ -180,18 +180,26 @@ def wizard(path, arguments=None):
     info = ShellExecuteInfo(cbSize=C.sizeof(ShellExecuteInfo), fMask=0x40 | 0x100,
                             lpVerb='runas', lpFile=str(path), lpParameters=arguments,
                             lpDirectory=str(path.parent), nShow=1)
-    print('Complete the wizard for', path, arguments or '', flush=True)
     if not shell.ShellExecuteExW(C.byref(info)):
         raise C.WinError(C.get_last_error())
-    require(info.hProcess, 'No wizard process handle')
+    require(info.hProcess, 'No elevated process handle')
     code = W.DWORD()
     try:
-        if kernel.WaitForSingleObject(info.hProcess, 0xffffffff) or not kernel.GetExitCodeProcess(
-                info.hProcess, C.byref(code)):
-            raise C.WinError(C.get_last_error())
+        try:
+            if during:
+                during(info.hProcess)
+        finally:
+            if kernel.WaitForSingleObject(info.hProcess, 0xffffffff) or not kernel.GetExitCodeProcess(
+                    info.hProcess, C.byref(code)):
+                raise C.WinError(C.get_last_error())
+            require(code.value == 0, f'{path.name} exited with {code.value}')
     finally:
         kernel.CloseHandle(info.hProcess)
-    require(code.value == 0, f'Wizard exited with {code.value}')
+
+
+def wizard(path, arguments=None):
+    print('Complete the wizard for', path, arguments or '', flush=True)
+    elevated(path, arguments)
 
 
 def transition(root, pin):
@@ -334,6 +342,111 @@ def cycle_x86(root, log, pin):
     print('PASS x86 restoration only' if resume else 'PASS Windows x86 removal and restoration')
 
 
+def system_dsn(root, log, pin, files):
+    """Only the registry helper requests elevation. Both managers run in ordinary child processes."""
+    packages()
+    state(root, NEW)
+    token = os.urandom(8).hex()
+    names = {arch: f'CIS_SYS_{arch}_{token}' for arch in ARCHES}
+    markers = {'x64': 9007199254740993, 'x86': 9007199254740995}
+    hashes = {}
+    views = {'x64': reg.KEY_WOW64_64KEY, 'x86': reg.KEY_WOW64_32KEY}
+    listing = odbc.ODBC_INI + r'\ODBC Data Sources'
+    failures = []
+    require(not C.WinDLL('shell32').IsUserAnAdmin(), 'Start the System DSN test in an ordinary PowerShell window')
+    print('PASS parent process has no active admin membership')
+    for arch, name in names.items():
+        print('Temporary System DSN', arch, name, flush=True)
+        path = log / f'{arch}.db'
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute('CREATE TABLE marker(n BIGINT)')
+            db.execute('INSERT INTO marker VALUES(?)', (markers[arch],))
+        hashes[path] = digest(path)
+
+    def check_registry(active):
+        for arch, name in names.items():
+            key = odbc.ODBC_INI + '\\' + name
+            for view in views.values():
+                for hive in (reg.HKEY_LOCAL_MACHINE, reg.HKEY_CURRENT_USER):
+                    if active and hive == reg.HKEY_LOCAL_MACHINE and view == views[arch]:
+                        expect(listing, view, {name: odbc.DRIVER})
+                        expect(key, view, {'Driver': str(root / arch / abi.DLL), 'Database': str(log / f'{arch}.db'),
+                                           'ReadOnly': '1', 'NoCreat': '1', 'BigInt': '1', 'ForceDSNDatabase': '1'})
+                    else:
+                        require(not exists(key, view, hive) and value(listing, name, view, hive) is None,
+                                f'Unexpected profile or list entry for {name} (view {view})')
+        print('PASS both registry views, System DSNs', 'isolated' if active else 'absent', flush=True)
+
+    def clients(phase):
+        present = phase == 'during'
+        for arch, other in (('x64', 'x86'), ('x86', 'x64')):
+            relative = f'{arch}/installed.exe'
+            exe = HERE / relative
+            require(digest(exe) == files[relative], 'Changed test client')
+            print('Testing', phase, arch, flush=True)
+            result = subprocess.run([str(exe), str(root / arch / abi.DLL), 'present' if present else 'absent',
+                                     names[arch], names[other]], cwd=log, timeout=30,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            output = result.stdout.decode('utf-8', errors='replace').splitlines()
+            print(*output, sep='\n')
+            bits = 64 if arch == 'x64' else 32
+            expected = {f'PASS all visibility {bits}-bit own={int(present)} other=0'}
+            if present:
+                expected.update({f'PASS system visibility {bits}-bit own=1 other=0',
+                                 f'PASS read-only SQLConnectW marker {markers[arch]}',
+                                 f'PASS installed ODBC {bits}-bit'})
+            if result.returncode or not expected.issubset(output):
+                failures.append((phase, arch, result.returncode))
+
+    check_registry(False)
+    clients('before')
+    require(not failures, f'Preflight failed {failures}')
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateEventW.argtypes = [W.LPVOID, W.BOOL, W.BOOL, W.LPCWSTR]
+    kernel.CreateEventW.restype = W.HANDLE
+    kernel.SetEvent.argtypes = [W.HANDLE]
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+    kernel.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    helper = HERE / 'dsn-registry.exe'
+    require(digest(helper) == files[helper.name], 'Changed registry helper')
+    C.set_last_error(0)
+    done = kernel.CreateEventW(None, True, False, 'Local\\CIS_DSN_done_' + token)
+    if not done:
+        raise C.WinError(C.get_last_error())
+
+    def registered(process):
+        try:
+            # The x86 list value is the final write. An early process exit is a failure.
+            deadline = time.monotonic() + 20
+            while value(listing, names['x86'], views['x86']) is None:
+                require(kernel.WaitForSingleObject(process, 100) == 258,
+                        'Helper exited before registration completed')
+                require(time.monotonic() < deadline, 'System DSN registration timed out')
+            check_registry(True)
+            clients('during')
+            check_registry(True)
+        finally:
+            if not kernel.SetEvent(done):
+                raise C.WinError(C.get_last_error())
+
+    try:
+        require(C.get_last_error() != 183, 'Unexpected event collision')
+        print('Confirm UAC for temporary System DSNs only.', flush=True)
+        elevated(helper, f'{token} {log.name}', registered)
+    finally:
+        kernel.CloseHandle(done)
+        check_registry(False)
+    clients('after')
+    for path, original in hashes.items():
+        require(digest(path) == original, 'Read-only marker changed')
+        print('PASS unchanged', path.name, original)
+    verify(HERE, 'TEST-SHA256SUMS', pin)
+    packages()
+    state(root, NEW)
+    require(not failures, f'System DSN checks failed {failures}')
+    print('PASS Windows System DSNs x86+x64')
+
+
 def run(root, log, pin, files, apply):
     packages()
     old = exists(LEGACY, reg.KEY_WOW64_64KEY)
@@ -401,6 +514,8 @@ def main():
                       help='Remove only x86 and add it back. A verified x64-only alpha.5 resumes setup.')
     mode.add_argument('--blob-memory', action='store_true',
                       help='Compare installed x86 and x64 BLOB peak memory without DSNs or elevation.')
+    mode.add_argument('--system-dsn', action='store_true',
+                      help='Use UAC for two temporary machine profiles and test both managers.')
     parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
     args = parser.parse_args()
     log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
@@ -420,6 +535,9 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.system_dsn:
+                    system_dsn(root, log, args.manifest, files)
+                    return 0
                 if args.blob_memory:
                     packages()
                     state(root, NEW)
@@ -435,6 +553,9 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.system_dsn:
+                    print('FAIL System DSN check. Keep this log and check the two temporary names.')
+                    return 1
                 if args.blob_memory:
                     print('FAIL Windows BLOB memory. Keep the log and peaks.csv for review.')
                     return 1
