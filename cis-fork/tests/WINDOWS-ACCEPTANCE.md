@@ -1,5 +1,31 @@
 # Windows x64 release acceptance
 
+## 0.7.0 draft upgrade and application checks
+
+GitHub Actions run 51411394545, draft 495075504, commit
+`65e6a232d7533ceb53cbc8369a0142e6b31f3e62`. All 11 assets matched
+the workflow artifact. All 99 handoff files matched after testing.
+The installed DLL reported by all three application runs matched
+`b2d98ecf0da0826be966b6b492bbc68955ac0719b2e7b38dcb9ad3434ee7c610`.
+
+Upgrade from RC1 in `20261223T190152.960276Z` passed both wizards
+and all 38 combined stages. All 504 client groups, 42 recovery cases
+and 17,010 foreign key timing checks passed. The known ANSI diagnostic
+field-length exceptions remained unchanged. Peak KiB fell from 92,144
+to 27,196 for reads and from 60,120 to 27,016 for writes with matching
+payload hashes. Debian verified integrity and foreign keys for all 435
+automated and five application databases. 433 automated databases matched
+RC1 byte for byte. The exceptions were Parts.db and the read peak.db.
+
+- `20261223T193907.464664Z` passed Capture switch, BIGINT and six
+  Unicode Contains cases with unchanged fixtures.
+- `20261223T194649.704008Z` passed Capture Derive with BigIntAsText=1.
+  The operator reported exact list and form digits. No form screenshot
+  was returned. The trace and committed copy confirmed INSERT with
+  9007199254740993. Existing-row UI UPDATE was outside this check.
+- `20261223T195027.440486Z` passed Altium DbLib and MSDASQL with both
+  tables read, four screenshots and unchanged database.
+
 ## 0.7.0 RC1 combined regression
 
 Windows x64 build 22622 passed all 38 stages on bundled SQLite 3.55.0
