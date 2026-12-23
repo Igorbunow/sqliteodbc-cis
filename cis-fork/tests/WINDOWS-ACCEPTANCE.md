@@ -1,5 +1,28 @@
 # Windows x64 release acceptance
 
+## 0.6.0 draft acceptance
+
+[Build 51206934326](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51206934326)
+used commit `31e6be390fbb54bfa9a67fff9b06850a8aea9ca8` and bundled SQLite
+3.55.0. The installed DLL matched SHA-256
+`7dd68e36ba3d385cc83a5ac325493f5c82f2f695af2659e27ed3fbb82ac502cb`.
+
+- Upgrade from RC1 at `20261223T002454.407778Z` passed all 32 stages
+  and 504 client groups. The component mask was 7. All 16 DSN settings
+  survived. Both diagnostic logs matched RC1 after hash normalization.
+- Derive at `20261223T003414.379690Z` preserved 9007199254740993 in
+  the list, dialog and inserted row. Both inserts committed together.
+  Existing-row UI updates remain untested.
+- Capture at `20261223T003849.300971Z` preserved A, switched to B,
+  inserted 2147483648 and passed all six Unicode searches.
+- Altium at `20261223T004527.025380Z` read both tables and displayed
+  9007199254740993 in both fields. MSDASQL passed. All four live
+  test DSNs were removed.
+
+Independent integrity and foreign key checks passed on 415 databases.
+Of 410 automated results, 409 matched RC1 byte for byte. Only generated
+component IDs differed in the Parts.db dump.
+
 ## 0.6.0-rc.1 combined regression
 
 Windows x64 build 22622 passed all 32 stages in run

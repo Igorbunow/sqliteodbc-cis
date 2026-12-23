@@ -11,9 +11,9 @@ from test_windows_odbc import require, user_dsn
 from test_windows_trace import verified_driver
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE = 'cis-b3d9120'
-DLL = 'c5a3a8ca5aa7e7bfa24c3f7334bdd30dc76a0914ebcb34302e6103c4b6d32ee9'
-CLI = '0f1297953a109eea4d2aaea99a2f162d759b6ce7b73b1604bc01fdb8c0b29d1c'
+PACKAGE = 'cis-31e6be3'
+DLL = '7dd68e36ba3d385cc83a5ac325493f5c82f2f695af2659e27ed3fbb82ac502cb'
+CLI = 'e399ddaa8e3032f99d1635206af62f05a0c3c4282f6b303e6890e954bbab948c'
 
 
 def digest(path):
@@ -26,6 +26,10 @@ def fixture(cli, db):
     CREATE TABLE Parts(PartNumber TEXT PRIMARY KEY, Description TEXT);
     CREATE TABLE Parts_data(PartNumber TEXT PRIMARY KEY, Description TEXT);
     CREATE VIRTUAL TABLE Search USING fts5(PartNumber, Description);
+    CREATE VIRTUAL TABLE Boxes USING rtree(id,xmin,xmax,ymin,ymax);
+    CREATE VIRTUAL TABLE Board USING rtree_i32(id,xmin,xmax,ymin,ymax);
+    INSERT INTO Boxes VALUES(1,0,1,0,1);
+    INSERT INTO Board VALUES(1,-1,1,-1,1);
     INSERT INTO Parts VALUES('R1','resistor');
     INSERT INTO Parts_data VALUES('C1','capacitor');
     INSERT INTO Search SELECT * FROM Parts;
@@ -38,7 +42,10 @@ def fixture(cli, db):
                                     str(db), sql], text=True).splitlines()
     expected = ['Parts|table', 'Parts_data|table', 'Search|virtual']
     expected += ['Search_' + suffix + '|shadow' for suffix in ('config', 'content', 'data', 'docsize', 'idx')]
-    require(rows == expected + ['R1', 'ok'], 'Unexpected fixture ' + repr(rows))
+    for table in ('Board', 'Boxes'):
+        expected.append(table + '|virtual')
+        expected.extend(table + '_' + suffix + '|shadow' for suffix in ('node', 'parent', 'rowid'))
+    require(rows == sorted(expected, key=lambda row: row.split('|')[0]) + ['R1', 'ok'], 'Unexpected fixture ' + repr(rows))
 
 
 def collect(folder, note):
