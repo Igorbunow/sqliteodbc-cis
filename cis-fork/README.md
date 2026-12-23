@@ -789,6 +789,39 @@ itself be 64-bit. The test logs engine inventories under the scripts'
 logs directory. It uses a temporary database and loads the driver
 directly. Windows Driver Manager and installer acceptance remain separate.
 
+### Windows x86 ODBC checks
+
+Keep the same verified x86 package for this test. The [client](tests/win32_abi.c)
+loads that DLL directly by default. The [runner](tests/test_win32_abi.py)
+checks its full path and hashes, starts a new 32-bit process for each
+case, and saves the synthetic databases, metrics and log under
+`tests/logs/<UTC run>`. From the same build checkout and isolated Wine
+environment used above, run the following commands.
+
+~~~bash
+i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -s \
+  -o dist/win32-abi.exe cis-fork/tests/win32_abi.c -ladvapi32
+python3 -B cis-fork/tests/test_win32_abi.py --package "$out" \
+  --manifest "$(sha256sum "$out/SHA256SUMS" | cut -d' ' -f1)" \
+  --probe dist/win32-abi.exe --probe-sha256 "$(sha256sum dist/win32-abi.exe | cut -d' ' -f1)" \
+  --wine /usr/lib/wine/wine
+~~~
+
+On Windows omit `--wine` and use the independently supplied SHA-256
+values for both the probe and the package manifest. The direct test
+uses the DLL's wide entry points and makes no registry changes.
+
+The optional `--manager` flag adds wide and ANSI cases through 32-bit
+`odbc32.dll`. Each managed process creates a new volatile
+`HKCU\Software\CIS_Test_<pid>_<tick>` subtree with the path to the test
+DLL. It temporarily uses that subtree as its own view of HKLM. It restores
+the mapping, deletes the temporary subtree and verifies removal on return,
+including after an ODBC failure. An abnormal exit can leave the volatile
+subtree until restart. No system driver installation, DSN or elevation
+is involved. ANSI calls use the unsuffixed ODBC text functions.
+[Wine results](ROADMAP.md#2-windows-x86) and native Windows results
+are tracked separately.
+
 ### Windows x64 cross-build
 
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:

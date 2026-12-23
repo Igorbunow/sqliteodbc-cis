@@ -1,4 +1,23 @@
-# Windows x64 release acceptance
+# Windows driver acceptance
+
+## 0.8.0-alpha.4 Windows x86 direct
+
+Run `20261223T214645.642465Z` passed on Windows x64 build 22622 with
+the [verified portable x86 package and client](../ROADMAP.md#2-windows-x86)
+from `6b4148ec2a8469ab80c03997c35f2d8322d3167b`. All 19 handoff files
+matched the originals after the run. The manifest passed before and
+after execution. The log identified the expected DLL, CLI and x86 probe.
+
+- Both direct wide runs (`StepAPI=0` and `1`) passed four-byte `SQLLEN`
+  guards, exact 64-bit retrieval, row counts and CLI readback. Both DLL
+  inventories were identical. All three engine inventories matched their
+  v0.7.0 x64 counterparts except for the expected `MAX_MMAP_SIZE` limit.
+- Debian independently checked Unicode, JSON, `9007199254740993`, FTS5
+  results, integrity and foreign keys with the Linux alpha.3 CLI. The
+  32 KiB database matched Wine byte for byte and retained SHA-256
+  `4039d611d175facf531d35533d3bd9ca5a68e973cd0a6cb25651aa9e8edbc0f2`.
+- No installation, DSN or manager connection was part of this run.
+  Managed ANSI and wide calls and side-by-side setup remain separate.
 
 ## GitHub release v0.7.0
 

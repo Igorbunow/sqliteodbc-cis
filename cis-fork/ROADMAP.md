@@ -425,8 +425,9 @@ and package checks pass.
 passed on both SQLLEN sizes. The [library checks](tests/test_port_libraries.py)
 passed against the 0.7 sources with the verified bundled amalgamation.
 Linux amd64 passed 12 unixODBC connections. The x86 DLL linked and
-exposed ConfigDSN and all 80 expected ODBC names. Windows x86 execution
-is pending. These tests use disposable libraries and private profiles.
+exposed ConfigDSN and all 80 expected ODBC names. This baseline covered
+only compilation and exports on Windows x86. Tests use disposable
+libraries and private profiles.
 See [commands and results](AUDIT-0.7.0.md#platform-evidence).
 
 ### 1. Linux amd64
@@ -574,17 +575,39 @@ and bundled SQLite 3.55.0. The following hashes identify the tested files.
   database in read-only mode and verified Unicode values, JSON, FTS5,
   integrity and foreign keys. The database hash stayed unchanged.
 
+**Native Windows direct acceptance.** The [x86 client run](tests/WINDOWS-ACCEPTANCE.md#080-alpha4-windows-x86-direct)
+passed on Windows x64 build 22622. The resulting database matched Wine
+byte for byte. The DLL exports wide text entry points. ANSI applications
+reach them through the Driver Manager.
+
+**Extended x86 checks in Wine 10.0.** The [ABI client and runner](README.md#windows-x86-odbc-checks)
+used the unchanged DLL above. Direct run `20261223T215937.134203Z`
+passed. Run `20261223T215946.944029Z` with `--manager` failed two of
+six cases. The same result occurred in the preceding run.
+
+- Direct wide and managed wide passed with both values of `StepAPI`.
+  All six cases passed counts of -1, 0 and 1, commit and rollback, bound
+  BIGINT and application row descriptor checks, NFC/NFD, cancelled
+  data-at-execution writes, retry and 131071-byte BLOB readback.
+  All six databases were byte-identical and passed an independent Linux
+  CLI check. Each metrics CSV had nine records including the interruption.
+  The test confirmed cleanup of all four private profiles.
+- Both ANSI cases failed `SQLTables` and `SQLColumns` with `SQL_ERROR`
+  and no diagnostic record. Wine also failed with explicit type and
+  column filters. Keep both failures visible and compare with native
+  32-bit Windows ODBC before considering driver changes.
+- The host row-count harness passed 54 additions per width under UBSan.
+  A separate i686 MinGW program compiled `add_changes` from the driver
+  with Win32 ODBC headers. All 45 distinct boundary pairs passed in
+  Wine. Overflow values were synthetic. The packaged DLL exercised
+  unknown counts via an INSTEAD OF trigger.
+
 **Remaining Windows checks**
 
-1. Run the same verified package and direct client on the x64 Windows
-   laptop without installation. Review the native logs separately from
-   the Wine run.
-2. Use a 32-bit process and Driver Manager on the current x64 laptop
-   for direct and managed A/W checks. Cover SQLLEN overflow and unknown
-   counts, bindings, descriptors, cancellation, transactions, catalogs,
-   metrics, normalization and bounded BLOB transfers. Check memory
-   headroom separately from the x64 measurements.
-3. Isolate 32-bit driver registration, installation paths and uninstall
+1. Run the extended direct and managed cases on the Windows x64 laptop.
+   Review both ANSI catalog calls, bounded BLOB transfers, cancellation
+   and metrics. Measure memory headroom separately from x64.
+2. Isolate 32-bit driver registration, installation paths and uninstall
    records. Verify DSN visibility from both process sizes, clean setup,
    recovery and removal in either order on disposable data. Confirm the
    x64 registration, files, DSNs and client access remain intact. A
