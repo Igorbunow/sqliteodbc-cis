@@ -131,7 +131,7 @@ def check_preview(api, lib, db):
     api.sql(db, 'SELECT count(*) FROM Parts', len(PARTS))
 
 
-def windows_preview(dm, dll, path, note):
+def windows_preview(dm, dll, path, note, check=check_preview):
     import winreg as reg
     from test_windows_odbc import ODBC_INI, user_dsn
 
@@ -144,7 +144,7 @@ def windows_preview(dm, dll, path, note):
         for login in (True, False):
             # A connection string cannot disable this DSN policy.
             with api.opened(name if login else f'DSN={name};UnicodeSearch=0;', login=login) as db:
-                check_preview(api, dm, db)
+                check(api, dm, db)
             note('PASS preview catalogs, MATCH and denied writes', 'SQLConnectW' if login else 'SQLDriverConnectW')
     note('PASS temporary preview DSN cleanup')
 

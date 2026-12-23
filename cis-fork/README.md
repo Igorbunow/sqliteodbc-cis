@@ -6,10 +6,23 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Version 0.6.0** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
-Both engines now support `rtree` and `rtree_i32`. For example, to find
+The driver and CLI can open existing FTS3 and FTS4 tables alongside
+FTS5. No migration or DSN changes are required. Use the original
+table's MATCH syntax and tokenizer. For example, the default FTS3
+`simple` tokenizer folds ASCII case only. An FTS4 table created with
+`unicode61` also matches Cyrillic case variants. UnicodeSearch does
+not change how either index matches terms.
+
+This build uses the standard FTS3/4 query syntax. Applications requiring
+the optional enhanced parenthesis syntax or custom tokenizers need
+separate compatibility checks. Use FTS5 for new search examples.
+Older builds without FTS3/4 may list internal tables and fail to enumerate
+columns in a mixed database. Avoid editing those internal tables.
+
+Both engines support `rtree` and `rtree_i32`. For example, to find
 rectangles touching a query box, bind its right, left, top and bottom
 coordinates in this order (with Y increasing upwards).
 

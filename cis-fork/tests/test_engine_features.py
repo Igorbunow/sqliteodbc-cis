@@ -69,6 +69,18 @@ def installed(args):
     return dll, cli, installers[0]
 
 
+def previous_cli(pin):
+    require(re.fullmatch(r'cis-[0-9a-f]{7,40}:[0-9a-fA-F]{64}', pin), 'Invalid previous manifest pin')
+    package, expected = pin.split(':')
+    folder = ROOT.parents[1] / 'packs' / package
+    manifest = folder / 'SHA256SUMS'
+    cli = folder / 'sqlite3.exe'
+    data = manifest.read_bytes()
+    require(sha256(data).hexdigest() == expected.lower(), 'Previous manifest changed')
+    require(digest(cli) + '  sqlite3.exe' in data.decode('ascii').splitlines(), 'Previous CLI changed')
+    return cli
+
+
 def shell(cli, db, sql, error=None, *, readonly=False):
     mode = ['-readonly'] if readonly else []
     proc = subprocess.run([str(cli), *mode, '-batch', '-bail', '-init', 'empty.rc',
@@ -145,6 +157,10 @@ def exercise(name, query, folder, baseline):
         stats = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('1|')}
         require({('median', '1', 'w'), ('percentile', '2', 'w'), ('percentile_cont', '2', 'w'),
                  ('percentile_disc', '2', 'w')} <= stats, f'{name} missing window aggregates')
+        require({'ENABLE_FTS3', 'ENABLE_FTS4'} <= options
+                and {'fts3', 'fts4', 'fts4aux', 'fts3tokenize'} <= set(result['module']),
+                f'{name} missing FTS3/4 support')
+        require('ENABLE_FTS3_TOKENIZER' not in options, f'{name} unexpected tokenizer override')
         require('ENABLE_RTREE' in options and {'rtree', 'rtree_i32'} <= set(result['module']),
                 f'{name} missing spatial indexes')
         helpers = {tuple(f.split('|')[1:4]) for f in result['function'] if f.startswith('0|')}

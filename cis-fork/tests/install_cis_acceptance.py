@@ -162,6 +162,7 @@ if __name__ == '__main__':
                 '--cursor-close': ('test_cursor_close.py', 'cursor close'),
                 '--legacy-handles': ('test_legacy_handles.py', 'legacy handles'),
                 '--process-recovery': ('test_process_recovery.py', 'process recovery'),
+                '--legacy-fts': ('test_legacy_fts.py', 'FTS3 and FTS4 compatibility'),
                 '--fts5': ('test_fts5_search.py', 'FTS5 search'),
                 '--fts5-lifecycle': ('test_fts5_lifecycle.py', 'FTS5 lifecycle'),
                 '--virtual-catalog': ('test_virtual_catalog.py', 'virtual catalogs'),
@@ -243,10 +244,12 @@ if __name__ == '__main__':
                     '--virtual-catalog': ['--engines', selected],
                     '--fts5': ['--engines', '--virtual-catalog', selected],
                     '--fts5-lifecycle': ['--engines', '--virtual-catalog', '--fts5', selected],
+                    '--legacy-fts': ['--engines', '--virtual-catalog', '--fts5', '--fts5-lifecycle', selected],
                     '--combined': rc_checks + ['--time-text', '--lengths', '--parameters',
                                                '--timestamps', '--transactions', '--clients',
                                                '--sqlite-errors', '--engines', '--virtual-catalog',
-                                               '--fts5', '--fts5-lifecycle', '--statistics', '--rtree'],
+                                               '--fts5', '--fts5-lifecycle', '--statistics', '--rtree',
+                                               '--legacy-fts'],
                 }.get(selected, [selected])
                 required = [suites[key][0] for key in checks] + ['test_windows_trace.py']
                 if selected not in ('--joins', '--engines'):
@@ -286,7 +289,7 @@ if __name__ == '__main__':
                     required.extend(['test_windows_odbc.py', 'test_cis_bigint.py', 'test_cis_replay.py',
                                      'test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
                 elif selected in ('--combined', '--engines', '--statistics', '--rtree', '--virtual-catalog',
-                                  '--fts5', '--fts5-lifecycle',
+                                  '--fts5', '--fts5-lifecycle', '--legacy-fts',
                                   '--rc', '--sqlite-errors', '--row-counts',
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
@@ -300,6 +303,10 @@ if __name__ == '__main__':
                     report('PASS CIS fixture hashes')
                 for script in required:
                     require((ROOT / script).is_file(), f'Missing {script}')
+                if '--legacy-fts' in checks:
+                    from test_legacy_fts import checked_fixture
+                    checked_fixture(ROOT.parents[1] / 'acceptance' / ROOT.name / 'legacy.db')
+                    report('PASS FTS3/4 fixture hash')
             import winreg
             tests = ROOT
             if installed:
@@ -321,9 +328,9 @@ if __name__ == '__main__':
                         command.extend(['--package', tests.name])
                         if selected != '--virtual-catalog':
                             command.append('--auto-dsn')
-                    elif key in ('--engines', '--fts5-lifecycle', '--statistics', '--rtree'):
+                    elif key in ('--engines', '--fts5-lifecycle', '--statistics', '--rtree', '--legacy-fts'):
                         command.extend(['--package', tests.name, '--manifest', args[0].lower()])
-                        if key == '--rtree' and selected == '--rtree' and recovery:
+                        if key in ('--rtree', '--legacy-fts') and selected == key and recovery:
                             command.extend(['--previous', recovery])
                     elif key == '--computed-integers':
                         command.append('--with-pyodbc')

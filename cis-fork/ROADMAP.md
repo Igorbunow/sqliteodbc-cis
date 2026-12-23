@@ -2,7 +2,7 @@
 
 **Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), 2026-12-22.**
 The supported release target is Windows x64 with bundled SQLite. The
-development branch is `development/0.6.0`. The milestones below do not
+development branch is `development/0.7.0`. The milestones below do not
 change the shipped version or set release dates.
 
 | Order | Deliverable | Why now |
@@ -13,7 +13,8 @@ change the shipped version or set release dates.
 | 4 · 0.5 | FTS5 with predictable catalogs | Search is the highest-priority engine addition. Library pickers must remain usable. |
 | 5 · 0.6 | DBSTAT and percentile functions | Measure library space and summarize numeric samples. |
 | 6 · 0.6 | R-Tree for ordinary connections | Query rectangular extents and classify existing spatial indexes consistently. |
-| 7 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
+| 7 · 0.7 | FTS3 and FTS4 compatibility | A mixed SQLite 3.46.1 fixture exposes eight internal tables and fails column discovery with the 0.6 build flags. |
+| 8 · Later | Independent engine options, observability, large data and ports | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -231,6 +232,22 @@ passed the upgrade from RC1, all 32 stages and live application checks.
 Capture CIS and Altium DbLib listed the two ordinary tables and three
 virtual tables while hiding all 11 FTS5 and R-Tree shadow tables.
 
+## 0.7 Legacy full-text indexes
+
+Support existing FTS3 and FTS4 data in both bundled engines. Keep the
+SQLite version, DSN defaults, ODBC types, explicit shadow table opt-in
+and UnicodeSearch restrictions. Leave user schemas and search terms
+unchanged. Keep STAT4 and additional tokenizer switches out of this change.
+
+1. In alpha.1 run the [legacy fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
+   from SQLite 3.46.1. Verify metadata and bound MATCH in direct W and
+   manager W/A with both StepAPI modes. Exercise rollback, commit, peer
+   reads and edits in both directions on copies. Compare 0.6.0 CLI
+   behavior read-only. Upgrade from 0.6.0 on the current Windows laptop.
+2. Run the 33-stage combined regression on the installed candidate.
+   Review results before the RC decision. Test Capture CIS and Altium
+   table lists with both legacy modules on the actual release draft.
+
 ## Later work
 
 Choose subsequent increments independently. Each requires a use case
@@ -239,7 +256,6 @@ the current capabilities and original priorities.
 
 | Candidate | Entry condition and completion check |
 | --- | --- |
-| FTS3 and FTS4 | A legacy fixture needs them. Open, search, update and reopen copies through both engines. |
 | STAT4 | Compare ANALYZE, query plans and timings on representative skewed libraries before changing planner defaults. |
 | Performance counters | A reproducible slow operation justifies collection. Use opt-in aggregate counters without SQL, paths or parameter values. Measure overhead and preserve reprepare detection. |
 | Engine options | Add only requested controls from the [eight proposals](AUDIT-0.3.0.md#data-transfer-engine-controls-and-diagnostics). Check units, bounds, default preservation, persistence, connection overrides, readback and reset before reuse. |

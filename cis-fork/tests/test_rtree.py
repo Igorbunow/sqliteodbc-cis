@@ -3,12 +3,11 @@ import argparse
 import ctypes as C
 from datetime import datetime, timezone
 from pathlib import Path
-import re
 import shutil
 import sys
 import traceback
 
-from test_engine_features import digest, installed, shell
+from test_engine_features import digest, installed, previous_cli, shell
 from test_virtual_catalog import CursorAPI, DRIVER, P, ROOT, S, WIN, catalog, require
 from test_windows_default_ctype import DEFAULT, I, L, num
 
@@ -153,17 +152,6 @@ def windows_preview(manager, dll, path, note):
         with api.opened(name, login=True) as db:
             preview(api, manager, db)
     note('PASS preview restrictions, ordinary and FTS5 reads, temporary DSN cleanup')
-
-
-def previous_cli(pin):
-    require(re.fullmatch(r'cis-[0-9a-f]{7,40}:[0-9a-fA-F]{64}', pin), 'Invalid previous manifest pin')
-    package, expected = pin.split(':')
-    folder = ROOT.parents[1] / 'packs' / package
-    manifest = folder / 'SHA256SUMS'
-    cli = folder / 'sqlite3.exe'
-    require(digest(manifest) == expected.lower(), 'Previous manifest changed')
-    require(digest(cli) + '  sqlite3.exe' in manifest.read_text().splitlines(), 'Previous CLI changed')
-    return cli
 
 
 def previous_check(cli, seed, note):

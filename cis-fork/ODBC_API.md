@@ -4,6 +4,47 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## FTS3 and FTS4 in 0.7.0-alpha.1
+
+The shared SQLite 3.55.0 build enables `SQLITE_ENABLE_FTS4`, which
+also enables FTS3. The DLL and CLI must both report FTS3, FTS4 and FTS5
+and expose fts3, fts4, fts4aux and fts3tokenize. Keep the default
+restrictions on fts3_tokenizer. No enhanced query parser is requested.
+
+[Legacy acceptance](tests/test_legacy_fts.py) uses a 72 KiB synthetic
+database created by an independent SQLite 3.46.1. To regenerate the
+pinned fixture with Debian 13 system Python in a fresh directory, run
+from the repository root with an unused output path.
+
+```sh
+python3 -B cis-fork/tests/test_legacy_fts.py --make-fixture /tmp/legacy.db
+```
+
+Transfer the verified file as `acceptance/<candidate>/legacy.db`.
+The launcher checks its SHA-256 before either upgrade wizard. The focused
+`--legacy-fts` path runs engine parity, virtual catalogs, FTS5 search,
+FTS5 transactions and the legacy test. When given a previous package,
+it checks that CLI on a separate read-only copy. The legacy test also
+runs as stage 33 of `--combined`.
+
+- SQLTables, SQLColumns and SQLTablePrivileges patterns must return
+  Parts, Parts_content, Legacy3, Legacy4 and Current. Parts_content is
+  an ordinary table. The three FTS3 and five FTS4 shadow tables require
+  the existing exact-name opt-in. The five FTS5 shadow tables stay hidden
+  from patterns too.
+- Reuse bound expressions for ASCII case, prefixes, no hits and wide
+  Cyrillic terms. Check the original simple and unicode61 behavior.
+  A temporary Windows UnicodeSearch DSN must allow reads and deny writes.
+- Insert, update and delete in both legacy tables in the same transaction.
+  Check peer visibility before and after rollback and commit. Reopen in
+  the CLI, verify index integrity, edit the copies and read them back
+  through ODBC. Preserve the input bytes.
+- A Debian control built with the 0.6.0 flags returned 13 table names
+  and failed SQLColumns over the full catalog in all six configurations.
+  The new build returned five names and passed the legacy checks. This
+  covers the synthetic indexes above. External content, custom tokenizers
+  and application-specific legacy queries need separate fixtures.
+
 ## Spatial indexes in 0.6.0-alpha.2
 
 The shared build adds `SQLITE_ENABLE_RTREE`. The driver and CLI expose
