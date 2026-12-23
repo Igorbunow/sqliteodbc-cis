@@ -1,7 +1,7 @@
 # ODBC compatibility matrix
 
-The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
-covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
+The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+covers the published 0.7.0 DLL. See the [current audit](AUDIT-0.7.0.md)
 and [remaining work](#remaining-work) for current findings and limits.
 
 ## Incremental BLOB writes
@@ -2068,9 +2068,9 @@ detachment through the Windows manager remains necessary on this host.
 
 ## Remaining work
 
-The [development roadmap](ROADMAP.md) proposes the next driver and
-SQLite changes. The [0.3.0 audit](AUDIT-0.3.0.md) compares the shipped
-features with the proposals from 0.2.0-alpha.303.
+The [development roadmap](ROADMAP.md#08-platform-work) covers Linux
+amd64 and Windows x86. The [0.7.0 audit](AUDIT-0.7.0.md) revisits the
+original priorities. The following station results are historical controls.
 
 ### Windows x64 baseline for 0.3.0
 

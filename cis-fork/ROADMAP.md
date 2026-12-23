@@ -1,9 +1,10 @@
 # SQLite ODBC CIS roadmap
 
-**Agreed plan based on the [0.3.0 audit](AUDIT-0.3.0.md), updated 2026-12-23.**
-The supported release target is Windows x64 with bundled SQLite. The
-development branch is `development/0.7.0`. The milestones below do not
-change the shipped version or set release dates.
+**Updated 2026-12-23.** [0.7.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+is the current stable Windows x64 release. Work on `development/0.8.0`
+starts with [Linux amd64 and Windows x86](#08-platform-work).
+See the [current audit](AUDIT-0.7.0.md) and the [0.3.0 review](AUDIT-0.3.0.md).
+Earlier milestone descriptions below record their original scope and results.
 
 | Order | Deliverable | Why now |
 | --- | --- | --- |
@@ -16,7 +17,8 @@ change the shipped version or set release dates.
 | 7 · 0.7 | FTS3/4, STAT4 and planner metadata | Support existing indexes and test skewed workloads without changing user data on connect. |
 | 8 · 0.7 | Performance metrics and eight SQLite Engine controls | Diagnose expensive operations and expose explicit per-connection settings. |
 | 9 · 0.7 | NFC/NFD and opt-in incremental BLOB reads and writes | Support canonical equivalence and bounded transfers without changing client defaults. |
-| 10 · Later | Optional interfaces and ports | Select by workload and available test platforms. |
+| 10 · 0.8 | Linux amd64 and Windows x86 | Extend verified deployment beyond x64 while preserving existing Windows clients. |
+| 11 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -236,6 +238,9 @@ virtual tables while hiding all 11 FTS5 and R-Tree shadow tables.
 
 ## 0.7 Windows x64 audit follow-up
 
+For the final state see the [0.7.0 audit](AUDIT-0.7.0.md#original-priorities).
+The table below records the starting point at alpha.1.
+
 The operator expanded this release before RC on 2026-12-23. The baseline
 is `1b4acbf` with bundled SQLite 3.55.0. This inventory checks the P1 and
 P2 items in `AUDIT_0.2.0-alpha.303.md` (sections 2–6 and 8) against the current
@@ -373,8 +378,9 @@ The SQLite 3.46.1 fixture remains unchanged.
 
 ### Portability checks during 0.7
 
-Keep Windows x64 as the release target. Repeat the [driver checks](tests/test_portable_driver.py)
-when changing architecture-sensitive code in the remaining increments.
+Windows x64 was the 0.7 release target. Repeat the [driver checks](tests/test_portable_driver.py)
+when changing architecture-sensitive code. See the [library checks](#08-platform-work)
+for the subsequent x86 and amd64 work.
 Use SQLLEN for counts at the ODBC boundary and explicit widths for SQLite
 values. Check conversions and allocation bounds on both pointer sizes.
 Isolate filesystem, timing and UI dependencies.
@@ -404,23 +410,96 @@ with their target sysroots for ARM and RISC-V. QEMU user mode runs
 the four foreign Linux executables. Add further targets when a toolchain
 and repeatable checks are available.
 
+## 0.8 Platform work
+
+**Agreed scope, 2026-12-23.** Add Linux amd64 with unixODBC first,
+then a Windows x86 driver alongside Windows x64. Keep the x64 release
+supported. The [0.7.0 audit](AUDIT-0.7.0.md) identifies the remaining
+compatibility issues. The sequence below proposes acceptance criteria
+for each step. An architecture is supported only after its own runtime
+and package checks pass.
+
+### Baseline
+
+[Direct ABI and data transfer checks](tests/test_portable_driver.py)
+passed on both SQLLEN sizes. The [library checks](tests/test_port_libraries.py)
+passed against the 0.7 sources with the verified bundled amalgamation.
+Linux amd64 passed 12 unixODBC connections. The x86 DLL linked and
+exposed ConfigDSN and all 80 expected ODBC names. Windows x86 execution
+is pending. These tests use disposable libraries and private profiles.
+See [commands and results](AUDIT-0.7.0.md#platform-evidence).
+
+### 1. Linux amd64
+
+1. Produce a local, relocatable test directory with a versioned driver,
+   matching CLI, licenses, example private profile, checksums and build
+   metadata. Use Debian 13 and unixODBC as the first supported combination.
+   Verify the actual engine, build options and dependencies. Avoid
+   exporting bundled SQLite into other clients. Keep the system SQLite,
+   user profiles and other installed drivers untouched.
+2. Compare direct wide calls and unixODBC A/W with named and DSN-less
+   connections. Test StepAPI on and off, UTF-8 paths, DSN precedence,
+   read-only writes, diagnostics, parameter arrays, transactions,
+   catalogs and connection reuse. Include the release capabilities
+   from 0.7, especially exact BIGINT, Unicode, metrics and BLOB recovery.
+3. Define the Linux option contract before distributing a package.
+   The experimental Windows UnicodeSearch profile currently has no effect
+   here. Prefer a clear connection error for an unsupported preview request
+   unless the full preview can be ported and verified. Keep explicit
+   Unicode functions available on ordinary connections.
+4. Exercise clean setup, replacement, rollback and removal with isolated
+   profiles. Verify data and DSN preservation and a real client through
+   the manager from the staged package. Record dependencies and deployment
+   instructions before choosing a system installer.
+
+### 2. Windows x86
+
+1. Build a 32-bit driver and matching CLI with the same source pins.
+   Verify PE architecture, resources, dependencies, undecorated entry
+   points and parity with the accepted x64 engine. Existing 32-bit
+   DBC converters do not exercise the driver.
+2. Use a 32-bit process and Driver Manager on the current x64 laptop
+   for direct and managed A/W checks. Cover SQLLEN overflow and unknown
+   counts, bindings, descriptors, cancellation, transactions, catalogs,
+   metrics, normalization and bounded BLOB transfers. Check memory
+   headroom separately from the x64 measurements.
+3. Isolate 32-bit driver registration, installation paths and uninstall
+   records. Verify DSN visibility from both process sizes, clean setup,
+   recovery and removal in either order on disposable data. Confirm the
+   x64 registration, files, DSNs and client access remain intact. A
+   32-bit process on x64 does not establish native 32-bit OS or XP support.
+
+### 3. Release decision
+
+Keep Win64 regression and live Capture CIS and Altium acceptance on the
+actual x64 candidate. Record per-platform evidence, versions, provenance,
+upgrade results and limitations. Require distinct asset names and verified
+checksums. Review automation and signing separately before changing the
+release workflow. Retain i386, ARM hard float, AArch64 and RISC-V64
+direct checks as portability controls. Packaging and native acceptance
+on those Linux targets are separate future work.
+
 ## Later work
 
+Track the [case conversion boundary](AUDIT-0.7.0.md#case-conversion-at-an-explicit-length-limit)
+separately from the platform changes. Check exact-length and expanding
+mappings, embedded NUL and retry before changing behavior.
+
 Choose subsequent increments independently. Each requires a use case
-and an observable acceptance check. The [audit](AUDIT-0.3.0.md) records
+and an observable acceptance check. The [audit](AUDIT-0.7.0.md) records
 the current capabilities and original priorities.
 
 | Candidate | Entry condition and completion check |
 | --- | --- |
 | Linguistic ordering | Agree on locale-specific ordering, versioning and a cross-client index migration strategy separately from NFC/NFD. |
 | Named parameters and optional APIs | Keep positional binding. Revisit only with a client contract. The [optional interfaces](AUDIT-0.3.0.md#optional-interfaces-and-exclusions) and CARRAY need ownership and lifetime rules. Leave DBPAGE disabled. |
-| Ports | Select Windows x86 and Linux targets individually. For each, verify ABI, packaging, native driver manager, DSNs, connect, read, write, rollback and upgrade on the target. Keep XP and Capture 17.x separate. |
+| Ports | Select additional Linux and Windows targets individually. For each, verify ABI, packaging, native driver manager, DSNs, connect, read, write, rollback and upgrade on the target. Keep XP and Capture 17.x separate. |
 
 ## Release checks
 
 1. Freeze the agreed scope. Record the exact commit, bundled source,
    build version and package digests. Run focused regressions first,
-   then the [combined Windows suite](tests/WINDOWS-ACCEPTANCE.md#github-release-v030)
+   then the [combined Windows suite](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
    on one candidate. Verify upgrade, DSN preservation, cleanup, recovery,
    independent file contents and rollback. Keep failures and exceptions visible.
 2. Reuse valid results for unchanged bytes. For a changed release DLL,
