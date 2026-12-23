@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.7** targets Windows x64 with SQLite 3.55.0. The installer
+**Release candidate 0.7.0-rc.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside

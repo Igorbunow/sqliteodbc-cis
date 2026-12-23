@@ -1,5 +1,40 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.7 combined regression
+
+Two Windows x64 runs on the [installed alpha.7 package](#070-alpha7-incremental-blob-writes)
+completed `--combined`. Each `upgrade.log` identified the requested suite,
+listed all 38 stages in order and ended with `PASS CIS upgrade checks and
+combined runtime regression`. The earlier two `--blob-write` logs each
+cover seven stages. All 92 files in the extended handoff matched.
+
+| UTC run | Stages | Read peak, buffered / streamed (KiB) | Write peak, buffered / streamed (KiB) |
+| --- | ---: | ---: | ---: |
+| `20261223T175355.546310Z` | 38 | 92,084 / 27,168 | 60,044 / 26,668 |
+| `20261223T181644.681534Z` | 38 | 92,088 / 27,148 | 60,212 / 26,740 |
+
+Each run kept the same installed DLL and all 16 DSN settings. Temporary
+DSN cleanup and replay passed. Both runs passed 504 groups in 13 client
+suites, 42 process recovery cases and 17,010 foreign key timing checks
+with zero mismatches. Each exercise covered both engines, the existing
+SQLite 3.46.1 full-text fixture, metrics, settings, normalization and
+BLOBs. Independent reads verified each random fixture and both written
+copies of the 16,777,219-byte payload.
+
+The known Driver Manager ANSI field-length exceptions remained at six
+for client diagnostics, nine for diagnostic retries and ARD restoration,
+and 42 for SQLite error details. All three diagnostic logs matched
+alpha.1 after normalizing SHA-256 strings. The functional pass retains
+these conformance exceptions.
+
+On Debian the bundled SQLite 3.55.0 CLI verified integrity and foreign
+keys in all 435 databases per run. Cross-run SHA-256 comparison matched
+433 files. The only differences were the random read BLOB in `peak.db`
+and two generated part numbers in the `Parts.db` dump. Of 417 databases
+shared with the alpha.1 combined run, 416 matched exactly and `Parts.db`
+had the same two variable fields. Live Capture CIS and Altium acceptance
+remains scheduled for the release draft.
+
 ## 0.7.0-alpha.7 incremental BLOB writes
 
 Windows x64 build 22622 passed all seven `--blob-write` stages on local
@@ -66,9 +101,7 @@ matched both reported hashes. Both write payloads matched the input
 byte for byte. Peak working sets fell from 91,952 to 27,068 KiB on reads
 and from 59,992 to 26,916 KiB on writes.
 
-The next check is the 38-stage `--combined` run on this installation.
-Confirm `Selected suite --combined` in the new `upgrade.log` and
-`PASS CIS upgrade checks and combined runtime regression` at the end.
+Both [combined runs](#070-alpha7-combined-regression) followed on the same installation.
 
 ## 0.7.0-alpha.6 incremental BLOB reads
 

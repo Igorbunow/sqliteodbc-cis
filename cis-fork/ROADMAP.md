@@ -351,12 +351,22 @@ All 24 databases passed integrity and foreign key checks. For identical
 16,777,219-byte transfers, streaming reduced the measured Windows
 process peak by 70.5% on reads and 55.0% on writes.
 
-Next, run all 38 `--combined` stages on the installed alpha.7 build
-without reinstalling. Keep the SQLite 3.46.1 fixture unchanged. Verify
-the returned logs and databases before deciding on RC. Inspect Capture
-CIS and Altium table lists on the actual draft with FTS3/4 and analyzed
-tables, alongside the live Derive, search, BIGINT and DbLib checks.
-Follow the release checks below.
+### 0.7.0-rc.1
+
+[Both combined runs](tests/WINDOWS-ACCEPTANCE.md#070-alpha7-combined-regression)
+passed all 38 stages on the installed alpha.7 build. Each run included
+504 client groups and 42 recovery cases. All 435 databases per run passed
+integrity and foreign key checks. The existing manager ANSI diagnostic
+field-length exceptions were unchanged.
+
+RC1 retains the driver, engine, packaging scripts and tests from
+`18a3e04`. Upgrade Windows x64 from alpha.7 with bundled SQLite 3.55.0.
+Run `--combined` on the installed RC, verify all 38 stages and compare
+the databases and diagnostics with alpha.7 before the release decision.
+Keep the SQLite 3.46.1 fixture unchanged. Inspect Capture CIS and Altium
+table lists on the actual draft with FTS3/4 and analyzed tables, alongside
+the live Derive, search, BIGINT and DbLib checks. Follow the release checks
+below.
 
 ### Portability checks during 0.7
 
