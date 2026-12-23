@@ -164,6 +164,7 @@ typedef struct dbc {
     int bigint_as_text;      /**< Report declared BIGINT columns as VARCHAR(20) */
     int decimal_types;       /**< Report explicit DECIMAL and NUMERIC precision and scale */
     int check_cursor_values; /**< Default to optimistic concurrency for cursor writes */
+    int incremental_blob; /**< Opt in to incremental BLOB transfers */
     int exact_shadow; /**< Allow exact-name metadata for SQLite shadow tables */
     int truncate_timestamp;  /**< Allow loss of excess fractional digits on TIMESTAMP writes */
     int strict_data_length;  /**< Check declared byte counts on deferred text and binary inputs */
@@ -488,6 +489,11 @@ typedef struct stmt {
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */
     SQLLEN s3stmt_rownum;		/**< Current row number */
     SQLLEN stream_total;        /**< Final StepAPI count independent of the row buffer */
+#if SQLITE_VERSION_NUMBER >= 3037000 && !defined(SQLITE_OMIT_INCRBLOB)
+    sqlite3_blob *blob_reader;  /**< Read-only handle owned by this result */
+    int blob_row;              /**< One streamed row, even after binary EOF */
+    int blob_error;            /**< Sticky read failure until result close */
+#endif
     char *bincell;		/**< Cache for blob data */
     char *bincache;		/**< Cache for blob data */
     int binlen;			/**< Length of blob data */

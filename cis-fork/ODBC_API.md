@@ -4,6 +4,74 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Incremental BLOB reads in 0.7.0-alpha.6
+
+The [connection setting](README.md#incremental-blob-reads-in-070-alpha6)
+`IncrementalBlob` defaults to 0. The GUI, ConfigDSN, SQLConnect and
+SQLDriverConnect share the setting. A connection string can override the
+DSN, including explicit 0. Replaying a completed string inherits omitted
+values again. The driver uses the existing ODBC API and read-only SQLite
+BLOB handles. SQLPutData still buffers input.
+
+### Eligibility and lifetime
+
+- Use a single forward-only row without bookmarks or forced snapshot
+  sensitivity. A client can set SQL_ATTR_CURSOR_TYPE explicitly with
+  StepAPI off. The normal StepAPI path defers the lookup to first fetch.
+  Capped StepAPI streams keep the existing early lock release behavior.
+- Select one ordinary column declared BLOB in main. The grammar accepts
+  plain or double-quoted identifiers, optional `main.` qualification
+  and one equality on rowid, _rowid_, oid or an INTEGER PRIMARY KEY
+  alias. Use a decimal integer literal or one integer parameter set.
+- The driver checks SQLite column origin, table classification, hidden
+  columns and key metadata, including DESC primary keys and masked
+  rowid names. It pins the schema and checks the storage class in the
+  same snapshot as sqlite3_blob_open. A missing row, NULL, text storage,
+  computed column, TEMP override, join, batch or ambiguous origin keeps
+  the ordinary query path. The UnicodeSearch preview also uses that path.
+- Ownership stays with the statement. Binary SQLGetData releases the
+  reader on completion. Bound fetches retain it for SQLGetData.
+  Advancing, closing or dropping the cursor releases partial reads.
+  A rollback journal reader can delay other writers. A WAL reader can
+  keep an older snapshot while a peer commits. An update on the same
+  connection can expire a handle. Read failures are sticky for that row.
+  Close and execute again to obtain a fresh value.
+- SQL_C_BINARY copies up to 64 KiB per SQLite call and observes
+  SQL_ATTR_MAX_LENGTH. The indicator gives bytes remaining at the start
+  of each call. Truncation reports 01004. NULL and a zero-byte BLOB
+  remain distinct. Other conversions can materialize the X'...' string.
+  QueryMetrics records the lookup separately from subsequent client
+  reads. Tracefile can show open, initial read and close on test data.
+
+### Debian verification
+
+[test_blob_read.py](tests/test_blob_read.py) passed direct W and
+unixODBC W/A with StepAPI off and on. The suite checks bound keys above
+2^53, zero-size probes, binary chunks, truncation, replay, TEMP view
+shadowing and buffered fallbacks. A separate SQLite CLI process checked
+exclusive locks and committed a WAL change between reads.
+
+For the same random 16,777,219-byte value, 65,536-byte client buffer,
+direct W, StepAPI 1, CacheSize -512 and MmapSize 0, isolated Python
+processes reached these high-water marks in one Linux x64 run.
+
+| IncrementalBlob | Before fetch, KiB | Peak RSS, KiB |
+| --- | ---: | ---: |
+| 0 | 34,464 | 93,108 |
+| 1 | 34,464 | 34,464 |
+
+Both SHA-256 results matched Python sqlite3.blobopen. The peak includes
+the interpreter and may already reflect earlier allocations. A flat
+high-water mark does not imply zero allocation.
+
+The [portable probe](tests/test_portable_driver.py) wraps the actual
+sqlite3_blob_read call at link time to issue SQLCancel during transfer.
+Native Linux x64 and emulated i386, ARM, ARM64 and RISC-V verified HY008,
+no retries on the failed row, a negative 64-bit key and successful reuse.
+Windows x86 coverage is compilation only. With no active call, direct
+ODBC 3 SQLCancel leaves the stream readable. The local unixODBC manager
+instead reports HY010 on the next SQLGetData, also observed on alpha.5.
+
 ## Unicode normalization in 0.7.0-alpha.5
 
 The driver and bundled CLI register `cis_nfc_u16_0(text)` and

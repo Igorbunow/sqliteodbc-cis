@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.5** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.6** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -541,6 +541,32 @@ pages of the configuration process. A client's thread code page may differ.
 Description uses the existing `Description` profile key. The
 interactive connection prompt applies connection options and leaves the
 registered DSN alone. See [alpha.14 acceptance](https://github.com/Igorbunow/sqliteodbc-cis/blob/experimental/unicode-search/cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha14-dsn-dialog).
+
+### Incremental BLOB reads in 0.7.0-alpha.6
+
+Enable **Incremental BLOB reads** on the SQLite Engine tab or set
+`IncrementalBlob=1` in a DSN or connection string. The default is off.
+Use a forward-only cursor (for example, `StepAPI=1`) and fetch one row
+at a time. Select a single declared BLOB from an ordinary main table
+by rowid or its INTEGER PRIMARY KEY alias. Bind the key as an integer
+or use a decimal integer literal.
+
+```sql
+SELECT payload FROM files WHERE rowid = ?;
+```
+
+Use SQLGetData with SQL_C_BINARY until SQL_SUCCESS. A zero-size probe
+reports the remaining byte count without consuming data. On 01004 the
+indicator includes the bytes delivered in this call. A complete binary
+transfer releases the reader. Close a partial result promptly. A reader
+can delay writers in rollback journal mode or hold a WAL snapshot.
+Updating the row on the same connection can invalidate an open handle.
+After a read error, discard the partial value and reopen the cursor.
+
+Expressions, joins, views, WITHOUT ROWID tables, scrollable cursors,
+UnicodeSearch and other ineligible queries keep the buffered path.
+Non-binary conversion can still allocate the entire hexadecimal value.
+This increment leaves writes unchanged. No database migration is needed.
 
 ### SQLite Engine settings in 0.7.0-alpha.4
 

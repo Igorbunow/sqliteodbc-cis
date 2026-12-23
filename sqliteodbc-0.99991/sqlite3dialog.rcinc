@@ -93,7 +93,8 @@ BEGIN
     EDITTEXT IDC_ENGINE_VALUE,139,87,124,13,ES_AUTOHSCROLL
     LTEXT "Max parameter number",IDC_ENGINE_VARIABLE_LABEL,139,103,124,11
     EDITTEXT IDC_ENGINE_VARIABLE,139,114,124,13,ES_AUTOHSCROLL
-    LTEXT "Leave fields empty for SQLite defaults. Press F1 for details.",IDC_ENGINE_NOTE,9,132,254,11
+    LTEXT "Empty fields use SQLite defaults.",IDC_ENGINE_NOTE,9,132,124,11
+    AUTOCHECKBOX "Incremental BLOB reads",IDC_INCREMENTAL_BLOB,139,132,124,11
 
     AUTOCHECKBOX "Collect &query metrics in a separate CSV per connection",IDC_METRICS,9,26,254,13
     LTEXT "Output &folder (leave empty for the temporary folder)",IDC_METRICS_LABEL,9,48,254,11

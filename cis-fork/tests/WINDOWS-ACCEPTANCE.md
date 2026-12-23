@@ -1,5 +1,40 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.5 Unicode normalization
+
+Windows x64 build 22622 passed all five `--normalization` stages on local
+build `94549d2fe248588777201252b89efcbd1d69bf5a` with bundled SQLite 3.55.0.
+All 40 transferred files matched. Package manifest SHA-256 was
+`bd055c1007367648048f02c253a87fc0c559427a49294ce1bcaa9a6c229ebd47`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2528530 | `d25b2c3254ba7ade8248cbd2887068bd32175c16100921a01531077962ba2ded` |
+| DLL | 2262528 | `77680f7af38482ddb0bf7fafd013a58af873e97e322073b5db427bf49bbafb11` |
+| CLI | 2077696 | `499e38dbb8157fc58ca11e7c6c9f5941b857dd9cc58945d7f8375b43999e2e59` |
+
+- Upgrade `20261223T162351.274085Z` from alpha.4 verified the Unicode
+  fixture before installation. Both wizards exited 0. Component selection
+  was 7 and UsageCount was 1. All 16 DSN settings survived. Read-only
+  access, BIGINT, replay and temporary DSN cleanup passed.
+- Engine run `20261223T162407.607898Z` matched 48 options. Each inventory
+  added exactly cis_nfc_u16_0 and cis_nfd_u16_0. Statistics, query metrics
+  and engine settings passed at `162408.094594Z`, `162410.680076Z` and
+  `162412.783417Z` respectively.
+- Normalization run `20261223T162413.240051Z` passed 19,965 Unicode 16
+  vectors in the CLI and in each of six ODBC configurations. Bound values,
+  invalid input, persistent view restrictions, MaxValueLength and retry,
+  preview reads and write denial passed. The preview DSN was removed.
+
+On Debian all 18 databases passed integrity and foreign key checks.
+The 17 earlier databases matched alpha.4 byte for byte. The new
+`normalization.db` matched the native fixture with SHA-256
+`058840fb61f2245ee58f00ea5b614c29178a28f43505d72a14a0e5cc8576e752`.
+All ten comparisons per vector passed again. Two stored values remained
+distinct and produced one NFC value. The 12 CSV files held 74 records
+with 63 completions, six expected duplicate errors, three early closes
+and two interruptions. Reprepare counts and VM steps matched alpha.4.
+
 ## 0.7.0-alpha.4 SQLite Engine settings
 
 Windows x64 build 22622 passed all four `--settings` stages on local

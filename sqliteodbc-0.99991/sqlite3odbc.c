@@ -325,6 +325,10 @@ static struct dl_sqlite3_funcs {
 #endif
 #endif
 
+#if defined(FULL_METADATA) && !defined(SQLITE_DYNLOAD) && !defined(SQLITE_OMIT_INCRBLOB) && SQLITE_VERSION_NUMBER >= 3037000
+#define CIS_BLOB_READER 1
+#endif
+
 /* Column types for static string column descriptions (SQLTables etc.) */
 
 #if defined(WINTERFACE) && !defined(_WIN32) && !defined(_WIN64)
@@ -7626,6 +7630,21 @@ stream_columns(STMT *s, int ncols)
     return SQL_SUCCESS;
 }
 
+#ifdef CIS_BLOB_READER
+static SQLRETURN try_blob_row(STMT *s);
+static void s3stmt_end(STMT *s);
+
+static void
+close_blob_reader(STMT *s)
+{
+    if (s->blob_reader) {
+        sqlite3_blob_close(s->blob_reader);
+        s->blob_reader = NULL;
+        dbtraceapi(s->dbc, "sqlite3_blob_close", NULL);
+    }
+}
+#endif
+
 /**
  * Do one sqlite statement step gathering one result row
  * @param s statement pointer
@@ -7647,6 +7666,24 @@ s3stmt_step(STMT *s)
 	setstat(s, -1, "stale statement", (*s->ov3) ? "HY000" : "S1000");
 	return SQL_ERROR;
     }
+#ifdef CIS_BLOB_READER
+    if (s->blob_row) {
+        s3stmt_end(s);
+        freeresult(s, 0);
+        s->nrows = 0;
+        s->stream_total = 1;
+        return SQL_SUCCESS;
+    }
+    /* Keep the usual first-fetch snapshot and unknown count for StepAPI.
+     * A capped stream promises to release its reader at the cap. */
+    if (s->s3stmt_rownum < 0 && !s->cursor_limit && d->incremental_blob) {
+        SQLRETURN result = try_blob_row(s);
+        if (result != SQL_NO_DATA) {
+            if (result == SQL_SUCCESS) s->s3stmt_rownum = 0;
+            return result;
+        }
+    }
+#endif
     s->s3stmt_noreset = 0;
     if (s->s3stmt_rownum < 0) metrics_begin(s, s->s3stmt);
     rc = sqlite3_step(s->s3stmt);
@@ -7835,6 +7872,9 @@ s3stmt_end_if(STMT *s)
 static void
 s3stmt_drop(STMT *s)
 {
+#ifdef CIS_BLOB_READER
+    close_blob_reader(s);
+#endif
     if (s->s3stmt) {
 	DBC *d = (DBC *) s->dbc;
         metrics_finish(s, s->s3stmt, SQLITE_ROW);
@@ -23443,6 +23483,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char decimals[32] = "";
     char checkvalues[32] = "";
     char exact_shadow[32] = "";
+    char incremental_blob[32] = "";
     char metrics[32] = "", metrics_dir[sizeof(buf)] = "";
     char trunc_ts[32] = "";
     char strict_len[32] = "";
@@ -23518,6 +23559,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
+    getdsnattr(buf, "IncrementalBlob", incremental_blob, sizeof(incremental_blob));
     getdsnattr(buf, "QueryMetrics", metrics, sizeof(metrics));
     getdsnattr(buf, "QueryMetricsDir", metrics_dir, sizeof(metrics_dir));
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
@@ -23581,6 +23623,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "IncrementalBlob", "0", incremental_blob, sizeof(incremental_blob), ODBC_INI);
     SQLGetPrivateProfileString(buf, "QueryMetrics", "0", metrics, sizeof(metrics), ODBC_INI);
 #if defined(_WIN32) || defined(_WIN64)
     if (!read_profile_path(buf, L"QueryMetricsDir", metrics_dir, sizeof(metrics_dir))) {
@@ -23680,6 +23723,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->exact_shadow = multi_enabled(exact_shadow);
+    d->incremental_blob = multi_enabled(incremental_blob);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
@@ -23918,9 +23962,11 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int decimals_supplied;
     char checkvalues[32] = "";
     char exact_shadow[32] = "";
+    char incremental_blob[32] = "";
     char metrics[32] = "", metrics_dir[sizeof(buf)] = "";
     int checkvalues_supplied;
     int exact_shadow_supplied;
+    int incremental_blob_supplied;
     int metrics_supplied, metrics_dir_supplied;
     char trunc_ts[32] = "";
     int trunc_ts_supplied;
@@ -24010,6 +24056,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     exact_shadow_supplied = getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
+    incremental_blob_supplied = getdsnattr(buf, "IncrementalBlob", incremental_blob, sizeof(incremental_blob));
     metrics_supplied = getdsnattr(buf, "QueryMetrics", metrics, sizeof(metrics));
     metrics_dir_supplied = getdsnattr(buf, "QueryMetricsDir", metrics_dir, sizeof(metrics_dir));
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
@@ -24028,6 +24075,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     if (dsn[0] && !exact_shadow_supplied)
         SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
+    if (dsn[0] && !incremental_blob_supplied)
+        SQLGetPrivateProfileString(dsn, "IncrementalBlob", "0", incremental_blob, sizeof(incremental_blob), ODBC_INI);
     if (dsn[0] && !metrics_supplied)
         SQLGetPrivateProfileString(dsn, "QueryMetrics", "0", metrics, sizeof(metrics), ODBC_INI);
     if (dsn[0] && !metrics_dir_supplied)
@@ -24048,6 +24097,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->decimal_types = multi_enabled(decimals);
     d->check_cursor_values = multi_enabled(checkvalues);
     d->exact_shadow = multi_enabled(exact_shadow);
+    d->incremental_blob = multi_enabled(incremental_blob);
     d->truncate_timestamp = multi_enabled(trunc_ts);
     d->strict_data_length = multi_enabled(strict_len);
     d->legacy_time_text = multi_enabled(legacy_time);
@@ -24215,6 +24265,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
             {"ExactShadowTables", exact_shadow_supplied ? (d->exact_shadow ? "1" : "0") : NULL},
+            {"IncrementalBlob", incremental_blob_supplied ? (d->incremental_blob ? "1" : "0") : NULL},
             {"QueryMetrics", metrics_supplied ? (multi_enabled(metrics) ? "1" : "0") : NULL},
             {"QueryMetricsDir", metrics_dir_supplied ? metrics_dir : NULL},
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
@@ -25022,6 +25073,10 @@ freedyncols(STMT *s)
 static void
 freeresult(STMT *s, int clrcols)
 {
+#ifdef CIS_BLOB_READER
+    close_blob_reader(s);
+    s->blob_error = s->blob_row = 0;
+#endif
     release_row_transfer(s);
     while (s->dynamic_count > 0) {
         --s->dynamic_count;
@@ -25401,6 +25456,92 @@ numeric_result(STMT *s, const char *src, int bytes, int type, void *val, SQLLEN 
 }
 
 
+#ifdef CIS_BLOB_READER
+/* SQLFetch already owns an operation when filling a bound column.
+ * SQLGetData owns a separate cancellation window for each application call. */
+static SQLRETURN
+blob_copy(STMT *s, unsigned char *out, int offset, int bytes)
+{
+    DBC *d = s->dbc;
+    int own = d->active_stmt != s, rc = SQLITE_OK;
+    SQLRETURN result = SQL_SUCCESS;
+    if (!bytes) return SQL_SUCCESS;
+    if (own) operation_begin(s);
+    while (bytes > 0) {
+        int take = min(bytes, 65536);
+        if (operation_progress(s)) { rc = SQLITE_INTERRUPT; break; }
+        rc = sqlite3_blob_read(s->blob_reader, out, take, offset);
+        if (rc != SQLITE_OK) break;
+        if (!offset) dbtraceapi(d, "sqlite3_blob_read", NULL);
+        out += take;
+        offset += take;
+        bytes -= take;
+    }
+    if (rc == SQLITE_OK && operation_progress(s)) rc = SQLITE_INTERRUPT;
+    if (rc != SQLITE_OK) {
+        s->blob_error = rc;
+        close_blob_reader(s);
+        setstat(s, rc, "BLOB read: %s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
+                sqlite3_errstr(rc), rc);
+        result = SQL_ERROR;
+    }
+    return own ? operation_end(s, result) : result;
+}
+
+/* Keep the original X'...' representation for all other conversions.
+ * Expand into the same allocation, reading the bytes from its upper half. */
+static SQLRETURN
+blob_as_text(STMT *s, char **cell)
+{
+    int i, size = sqlite3_blob_bytes(s->blob_reader);
+    unsigned char *raw;
+    char *text;
+    if (size > (INT_MAX - 4) / 2) return nomem(s);
+    text = xmalloc(2 * size + 4);
+    if (!text) return nomem(s);
+    raw = (unsigned char *)text + size + 3;
+    if (blob_copy(s, raw, 0, size) != SQL_SUCCESS) {
+        xfree(text);
+        return SQL_ERROR;
+    }
+    text[0] = 'X';
+    text[1] = '\'';
+    for (i = 0; i < size; ++i) {
+        unsigned char b = raw[i];
+        text[2 + 2*i] = xdigits[b >> 4];
+        text[3 + 2*i] = xdigits[b & 15];
+    }
+    text[2 + 2*size] = '\'';
+    text[3 + 2*size] = 0;
+    freep(cell);
+    *cell = text;
+    close_blob_reader(s);
+    return SQL_SUCCESS;
+}
+
+static SQLRETURN
+blob_binary(STMT *s, SQLPOINTER val, int len, SQLLEN *length, int partial)
+{
+    int size = sqlite3_blob_bytes(s->blob_reader);
+    int offset = partial ? s->bindcols[0].offs : 0;
+    int remaining, take;
+    if (s->max_length && (SQLULEN)size > s->max_length) size = (int)s->max_length;
+    remaining = size > offset ? size - offset : 0;
+    *length = remaining;
+    if (!val) return SQL_SUCCESS;
+    take = min(len, remaining);
+    if (blob_copy(s, val, offset, take) != SQL_SUCCESS) return SQL_ERROR;
+    if (partial) s->bindcols[0].offs += take;
+    if (take < remaining && (partial || len)) {
+        setstat(s, -1, "data right truncated", "01004");
+        return SQL_SUCCESS_WITH_INFO;
+    }
+    /* A bound fetch may still be followed by an explicit SQLGetData. */
+    if (partial) close_blob_reader(s);
+    return SQL_SUCCESS;
+}
+#endif
+
 /**
  * Internal function to retrieve row data, used by SQLFetch() and
  * friends and SQLGetData().
@@ -25470,6 +25611,20 @@ getrowdata(STMT *s, SQLUSMALLINT col, SQLSMALLINT otype,
     /* Keep payload, terminator and continuation offset on whole units. */
     if (type == SQL_C_WCHAR && len > 0) {
         len -= len % sizeof(SQLWCHAR);
+    }
+#endif
+#ifdef CIS_BLOB_READER
+    if (s->blob_error) {
+        setstat(s, s->blob_error, "BLOB read failed, close the cursor", *s->ov3 ? "HY000" : "S1000");
+        return SQL_ERROR;
+    }
+    if (s->blob_reader) {
+        if (type == SQL_C_BINARY) {
+            sret = blob_binary(s, val, len, lenp, partial);
+            if (sret == SQL_ERROR) return sret;
+            goto done;
+        }
+        if (blob_as_text(s, s->rows + 1) != SQL_SUCCESS) return SQL_ERROR;
     }
 #endif
     data = s->rows + s->ncols + (s->rowp * s->ncols) + col;
@@ -28420,6 +28575,9 @@ drvfetchscroll(SQLHSTMT stmt, SQLSMALLINT orient, SQLLEN offset)
     }
     ret = SQL_SUCCESS;
     i = 0;
+#ifdef CIS_BLOB_READER
+    if (s->blob_row && s->rowp >= 0) close_blob_reader(s);
+#endif
     /* A capped stream still owns the last row for SQLGetData. */
     if (s->stream_total) return SQL_NO_DATA;
     if (((DBC *) (s->dbc))->cur_s3stmt == s && s->s3stmt) {
@@ -29950,6 +30108,182 @@ pos_end(const char *p)
     return !*p || (*p == ';' && !*pos_space(p + 1));
 }
 
+#ifdef CIS_BLOB_READER
+/* All checks run inside the same main schema snapshot as blob_open.
+ * table_list distinguishes ordinary tables from views and shadow storage.
+ * A declared rowid/oid/_rowid_ column can hide the real key. A declared
+ * INTEGER PRIMARY KEY with a separate PK index (e.g. DESC) is not an alias. */
+static int
+blob_source(sqlite3 *db, const char *table, const char *column,
+            const char *key, int qualified)
+{
+    sqlite3_stmt *q = NULL;
+    char *sql;
+    int rc, ok = 0, found = 0, alias = 0;
+    int implicit = !sqlite3_stricmp(key, "rowid") || !sqlite3_stricmp(key, "oid") ||
+                   !sqlite3_stricmp(key, "_rowid_");
+
+    if (!qualified) {
+        sql = shadow_query("temp", table);
+        if (!sql) return 0;
+        rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK || sqlite3_step(q) != SQLITE_DONE) goto done;
+        sqlite3_finalize(q);
+    }
+    sql = shadow_query("main", table);
+    if (!sql) return 0;
+    rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || sqlite3_step(q) != SQLITE_ROW ||
+        sqlite3_column_int(q, 4) || !sqlite3_column_text(q, 2) ||
+        strcmp((const char *)sqlite3_column_text(q, 2), "table")) goto done;
+    sqlite3_finalize(q);
+    sql = sqlite3_mprintf("PRAGMA main.table_xinfo(%Q)", table);
+    if (!sql) return 0;
+    rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) goto done;
+    while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+        const char *name = (const char *)sqlite3_column_text(q, 1);
+        const char *decl = (const char *)sqlite3_column_text(q, 2);
+        if (!name || !decl) goto done;
+        if (!sqlite3_stricmp(name, column))
+            found = !sqlite3_column_int(q, 6) && !sqlite3_stricmp(decl, "BLOB");
+        if (!sqlite3_stricmp(name, key)) {
+            implicit = 0;
+            alias = sqlite3_column_int(q, 5) == 1 && !sqlite3_stricmp(decl, "INTEGER");
+        }
+    }
+    if (rc != SQLITE_DONE || !found || (!implicit && !alias)) goto done;
+    if (alias) {
+        sqlite3_finalize(q);
+        sql = sqlite3_mprintf("PRAGMA main.index_list(%Q)", table);
+        if (!sql) return 0;
+        rc = sqlite3_prepare_v2(db, sql, -1, &q, NULL);
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK) goto done;
+        while ((rc = sqlite3_step(q)) == SQLITE_ROW) {
+            const char *origin = (const char *)sqlite3_column_text(q, 3);
+            if (!origin || !strcmp(origin, "pk")) goto done;
+        }
+        if (rc != SQLITE_DONE) goto done;
+    }
+    ok = 1;
+done:
+    sqlite3_finalize(q);
+    return ok;
+}
+
+/* SQL_NO_DATA here means "execute the original statement". Never step the
+ * original SELECT just to identify a BLOB: SQLite would materialize it.
+ * Keep SQLite's own rowid affinity and comparison for the lookup. */
+static SQLRETURN
+try_blob_row(STMT *s)
+{
+    DBC *d = s->dbc;
+    sqlite3_stmt *pin = NULL, *q = NULL;
+    sqlite3_blob *reader = NULL;
+    char column[256], table[256], key[256], *sql, **row;
+    const char *p = (const char *)s->query, *from, *name, *db, *origin, *decl;
+    int rc, qualified = 0;
+    SQLRETURN result = SQL_NO_DATA;
+
+    if (!d->incremental_blob || d->unicode_search || !s->s3stmt || !p ||
+        s->isselect != 1 || s->returning_rows || s->ncols != 1 ||
+        s->curtype != SQL_CURSOR_FORWARD_ONLY || s->insensitive ||
+        s->bkmrk != SQL_UB_OFF || s->rowset_size != 1 || s->paramset_size != 1 ||
+        s->batch_values || s->batch || s->prepared_batch || s->batch_ordinal ||
+        !s->bindcols || s->nbindcols < 1 ||
+        !pos_word(&p, "select") || !pos_name(&p, column, sizeof(column))) return result;
+    from = p;
+    if (!pos_word(&p, "from") || !pos_name(&p, table, sizeof(table))) return result;
+    if (*p == '.') {
+        ++p;
+        if (sqlite3_stricmp(table, "main") || !pos_name(&p, table, sizeof(table)))
+            return result;
+        qualified = 1;
+    }
+    if (!sqlite3_strnicmp(table, "sqlite_", 7) || !pos_word(&p, "where") ||
+        !pos_name(&p, key, sizeof(key)) || *p != '=') return result;
+    p = pos_space(p + 1);
+    if (*p == '?') {
+        if (s->nparams != 1 || s->bindparms[0].s3type != SQLITE_INTEGER) return result;
+        ++p;
+    } else {
+        if (s->nparams) return result;
+        if (*p == '-' || *p == '+') ++p;
+        if (*p < '0' || *p > '9') return result;
+        while (*p >= '0' && *p <= '9') ++p;
+    }
+    if (!pos_end(pos_space(p))) return result;
+    db = sqlite3_column_database_name(s->s3stmt, 0);
+    name = sqlite3_column_table_name(s->s3stmt, 0);
+    origin = sqlite3_column_origin_name(s->s3stmt, 0);
+    decl = sqlite3_column_decltype(s->s3stmt, 0);
+    if (!db || strcmp(db, "main") || !name || sqlite3_stricmp(name, table) ||
+        !origin || sqlite3_stricmp(origin, column) || !decl || sqlite3_stricmp(decl, "BLOB"))
+        return result;
+
+    rc = sqlite3_prepare_v2(d->sqlite, "SELECT 1 FROM main.sqlite_schema LIMIT 1", -1, &pin, NULL);
+    if (rc != SQLITE_OK || (rc = sqlite3_step(pin)) != SQLITE_ROW) goto done;
+    if (!blob_source(d->sqlite, table, column, key, qualified)) {
+        rc = sqlite3_errcode(d->sqlite);
+        goto done;
+    }
+    sql = sqlite3_mprintf("SELECT \"%w\",typeof(\"%w\") %s", key, column, from);
+    if (!sql) { rc = SQLITE_NOMEM; goto done; }
+    rc = sqlite3_prepare_v2(d->sqlite, sql, -1, &q, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK) goto done;
+    s3bind(d, q, s->nparams, s->bindparms);
+    metrics_begin(s, q);
+    rc = sqlite3_step(q);
+    if (rc != SQLITE_ROW || sqlite3_column_type(q, 0) != SQLITE_INTEGER ||
+        !sqlite3_column_text(q, 1) || strcmp((const char *)sqlite3_column_text(q, 1), "blob"))
+        goto done;
+    rc = sqlite3_blob_open(d->sqlite, "main", table, column, sqlite3_column_int64(q, 0), 0, &reader);
+    if (rc != SQLITE_OK || sqlite3_blob_bytes(reader) > sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1))
+        goto done;
+    if (operation_progress(s)) { rc = SQLITE_INTERRUPT; goto done; }
+
+    /* Keep the usual row ownership and a non-NULL cell for bind and
+     * indicator validation. Only non-binary conversion needs the hex text. */
+    row = xmalloc(3 * sizeof(*row));
+    if (!row) { rc = SQLITE_NOMEM; goto done; }
+    row[0] = (char *)(PTRDIFF_T)2;
+    name = sqlite3_column_name(s->s3stmt, 0);
+    row[1] = name ? xstrdup(name) : NULL;
+    row[2] = xstrdup("");
+    if (!row[1] || !row[2]) { freerows(row + 1); rc = SQLITE_NOMEM; goto done; }
+    s->rows = row + 1;
+    s->nrows = 1;
+    s->rowfree = freerows;
+    s->blob_reader = reader;
+    reader = NULL;
+    s->blob_row = 1;
+    dbtraceapi(d, "sqlite3_blob_open", NULL);
+    if (s->measurement.active) s->measurement.rows = 1;
+    metrics_finish(s, q, SQLITE_DONE);
+    result = SQL_SUCCESS;
+done:
+    if (reader) sqlite3_blob_close(reader);
+    if (result != SQL_SUCCESS && operation_progress(s)) rc = SQLITE_INTERRUPT;
+    if (rc != SQLITE_OK && rc != SQLITE_ROW && rc != SQLITE_DONE &&
+        rc != SQLITE_ERROR && rc != SQLITE_TOOBIG && rc != SQLITE_AUTH) {
+        if (q) metrics_finish(s, q, rc);
+        setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
+                sqlite3_errstr(rc), rc);
+        result = SQL_ERROR;
+    }
+    /* Fallback accounts for the original SELECT once, never for both. */
+    s->measurement.active = 0;
+    sqlite3_finalize(q);
+    sqlite3_finalize(pin);
+    return result;
+}
+#endif
+
 static int
 pos_value(const char **ptr)
 {
@@ -30480,6 +30814,13 @@ converted:
 	    goto done2;
 	}
     }
+#ifdef CIS_BLOB_READER
+    if (d->incremental_blob && !append) {
+        ret = try_blob_row(s);
+        if (ret == SQL_SUCCESS) goto done2;
+        if (ret == SQL_ERROR) goto cleanup;
+    }
+#endif
 #ifdef FULL_METADATA
     if (!s->s3stmt && !s->isselect) {
         ret = pos_sql(s, &positioned, &source, &deleting);
@@ -31457,7 +31798,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_EXACT_SHADOW       38
 #define KEY_METRICS            39
 #define KEY_METRICS_DIR        40
-#define NUMOFKEYS              41
+#define KEY_INCREMENTAL_BLOB   41
+#define NUMOFKEYS              42
 
 typedef struct {
     BOOL supplied;
@@ -31495,6 +31837,7 @@ static struct {
     { "DecimalTypes", KEY_DECIMAL_TYPES },
     { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "ExactShadowTables", KEY_EXACT_SHADOW },
+    { "IncrementalBlob", KEY_INCREMENTAL_BLOB },
     { "QueryMetrics", KEY_METRICS },
     { "QueryMetricsDir", KEY_METRICS_DIR },
     { "TruncateTimestamp", KEY_TRUNCATE_TS },
@@ -31794,6 +32137,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_EXACT_SHADOW].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ExactShadowTables",
                              multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_INCREMENTAL_BLOB].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "IncrementalBlob",
+                             multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_TRUNCATE_TS].supplied) &&
         !WriteVerifiedOption(parent, dsn, "TruncateTimestamp",
                              multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0")) return FALSE;
@@ -31982,6 +32328,9 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_EXACT_SHADOW].supplied)
         SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", setupdlg->attr[KEY_EXACT_SHADOW].attr,
                                    sizeof(setupdlg->attr[KEY_EXACT_SHADOW].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_INCREMENTAL_BLOB].supplied)
+        SQLGetPrivateProfileString(dsn, "IncrementalBlob", "0", setupdlg->attr[KEY_INCREMENTAL_BLOB].attr,
+                                   sizeof(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_TRUNCATE_TS].supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", setupdlg->attr[KEY_TRUNCATE_TS].attr,
                                    sizeof(setupdlg->attr[KEY_TRUNCATE_TS].attr), ODBC_INI);
@@ -32578,6 +32927,7 @@ static const struct {
     { IDC_ENGINE_VARIABLE_LABEL, PAGE_ENGINE, NULL },
     { IDC_ENGINE_VARIABLE, PAGE_ENGINE, "Largest SQLite parameter number, 0 to 32766. Zero disables bound parameters." },
     { IDC_ENGINE_NOTE, PAGE_ENGINE, NULL },
+    { IDC_INCREMENTAL_BLOB, PAGE_ENGINE, "Read one BLOB by rowid in a forward-only cursor. Close partial reads promptly to release the SQLite snapshot." },
     { IDC_METRICS, PAGE_METRICS, "Create a separate CSV for each connection. No SQL, parameter values or paths." },
     { IDC_METRICS_LABEL, PAGE_METRICS, NULL },
     { IDC_METRICS_DIR, PAGE_METRICS, "Existing absolute folder. Clear to use the temporary folder." },
@@ -32791,6 +33141,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
+        CheckDlgButton(hdlg, IDC_INCREMENTAL_BLOB, multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
@@ -32965,6 +33316,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr, IsDlgButtonChecked(hdlg, IDC_INCREMENTAL_BLOB) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
@@ -33133,6 +33485,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_DECIMAL_TYPES, multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr));
         CheckDlgButton(hdlg, IDC_CURSOR_VALUES, multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr));
         CheckDlgButton(hdlg, IDC_EXACT_SHADOW, multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr));
+        CheckDlgButton(hdlg, IDC_INCREMENTAL_BLOB, multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr));
         CheckDlgButton(hdlg, IDC_TRUNCATE_TS, multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr));
         CheckDlgButton(hdlg, IDC_STRICT_LENGTH, multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr));
         CheckDlgButton(hdlg, IDC_LEGACY_TIME_TEXT, multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr));
@@ -33236,6 +33589,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
             strcpy(setupdlg->attr[KEY_DECIMAL_TYPES].attr, IsDlgButtonChecked(hdlg, IDC_DECIMAL_TYPES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_CURSOR_VALUES].attr, IsDlgButtonChecked(hdlg, IDC_CURSOR_VALUES) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_EXACT_SHADOW].attr, IsDlgButtonChecked(hdlg, IDC_EXACT_SHADOW) == BST_CHECKED ? "1" : "0");
+            strcpy(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr, IsDlgButtonChecked(hdlg, IDC_INCREMENTAL_BLOB) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_TRUNCATE_TS].attr, IsDlgButtonChecked(hdlg, IDC_TRUNCATE_TS) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_STRICT_LENGTH].attr, IsDlgButtonChecked(hdlg, IDC_STRICT_LENGTH) == BST_CHECKED ? "1" : "0");
             strcpy(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr, IsDlgButtonChecked(hdlg, IDC_LEGACY_TIME_TEXT) == BST_CHECKED ? "1" : "0");
@@ -33459,6 +33813,8 @@ retry:
                 setupdlg->attr[KEY_METRICS_DIR].attr : NULL},
             {"ExactShadowTables", prompt || setupdlg->attr[KEY_EXACT_SHADOW].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0") : NULL},
+            {"IncrementalBlob", prompt || setupdlg->attr[KEY_INCREMENTAL_BLOB].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr) ? "1" : "0") : NULL},
             {"TruncateTimestamp", prompt || setupdlg->attr[KEY_TRUNCATE_TS].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr) ? "1" : "0") : NULL},
             {"StrictDataLength", prompt || setupdlg->attr[KEY_STRICT_LENGTH].supplied ?
@@ -33522,6 +33878,7 @@ retry:
     d->decimal_types = multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr);
     d->check_cursor_values = multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr);
     d->exact_shadow = multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr);
+    d->incremental_blob = multi_enabled(setupdlg->attr[KEY_INCREMENTAL_BLOB].attr);
     d->truncate_timestamp = multi_enabled(setupdlg->attr[KEY_TRUNCATE_TS].attr);
     d->strict_data_length = multi_enabled(setupdlg->attr[KEY_STRICT_LENGTH].attr);
     d->legacy_time_text = multi_enabled(setupdlg->attr[KEY_LEGACY_TIME_TEXT].attr);

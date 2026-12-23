@@ -311,29 +311,36 @@ The CLI and six Debian ODBC configurations passed 19,965 conformance
 vectors each. Native and emulated Linux probes also passed on both
 pointer sizes. Windows x86 coverage remains compile-only for the driver.
 
-Next, upgrade Windows x64 from alpha.4 and run the five `--normalization`
-stages. The `--combined` suite now has 36 stages. Track the existing
-case conversion boundary at MaxValueLength separately. Linguistic
-sorting remains outside this release.
+The [Windows x64 upgrade from alpha.4](tests/WINDOWS-ACCEPTANCE.md#070-alpha5-unicode-normalization)
+passed all five `--normalization` stages. Independent checks covered
+18 databases and 74 records. Track the existing case conversion boundary
+at MaxValueLength separately. Linguistic sorting remains outside this release.
 
-### Alpha.6 and alpha.7 incremental BLOB I/O
+### Alpha.6 incremental BLOB reads
 
-Use an explicit setting, off by default, in the GUI, DSN and connection
-string. Measure baseline peak memory against the same data and client
-buffer sizes. Prove use of SQLite incremental handles and byte equality
-across chunk boundaries. Preserve the existing buffered path for disabled
-or ineligible statements, including ambiguous origins, expressions, joins,
-WITHOUT ROWID and unknown write lengths.
+The GUI, DSN and connection string now support `IncrementalBlob`, off by
+default. [Read eligibility and evidence](ODBC_API.md#incremental-blob-reads-in-070-alpha6)
+cover single-column forward-only rowid lookups, the original buffered
+path and lock lifetime. Six Debian ODBC configurations passed. A 16 MiB
+plus three byte read reduced the process peak from 93,108 to 34,464 KiB
+in one direct W run with matching hashes. The portable tests cover
+cancellation inside a read, cleanup and retry on both pointer sizes.
 
-1. Read only when the base table, column and rowid are unambiguous.
-   Check partial SQLGetData, length probes, truncation, NULL versus empty,
-   peer changes, cancellation, result close and handle cleanup.
-2. Write only with a known length and safe target. Verify restrictions
-   on indexed columns, constraints and triggers before starting. Preserve
-   transaction ownership and rollback. Exercise short and excess data,
-   aborted writes, busy errors, cancellation, peer visibility, autocommit
-   and explicit commit. Never retry a partially executed write using the
-   buffered path.
+Next, upgrade Windows x64 from alpha.5 and run all six `--blob-read`
+stages. Verify the DSN, driver traces, memory comparison and peer writes.
+The `--combined` suite now has 37 stages.
+
+### Alpha.7 incremental BLOB writes
+
+Use the same explicit setting. Write only with a known length and safe
+target. Preserve buffering when disabled or ineligible, including unknown
+lengths and ambiguous targets. Verify indexed columns, constraints and
+triggers before starting. Prove SQLite handle use, byte equality and
+peak memory reduction with the same data and chunk sizes. Preserve
+transaction ownership and rollback. Exercise short and excess data,
+aborted writes, busy errors, cancellation, peer visibility, autocommit
+and explicit commit. Never retry a partially executed write using the
+buffered path.
 
 Run focused Windows x64 acceptance for each increment. Before RC run
 the full expanded suite on one installed candidate, including the

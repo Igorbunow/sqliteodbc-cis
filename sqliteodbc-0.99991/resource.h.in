@@ -75,6 +75,7 @@
 #define IDC_ENGINE_VARIABLE              487
 #define IDC_ENGINE_VARIABLE_LABEL        497
 #define IDC_ENGINE_NOTE                  498
+#define IDC_INCREMENTAL_BLOB             499
 #define IDC_METRICS_NOTE                 472
 #define IDC_EXACT_DECIMAL                459
 #define IDC_EXT_NOTE                     442
