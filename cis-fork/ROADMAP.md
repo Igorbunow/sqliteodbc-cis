@@ -360,9 +360,9 @@ integrity and foreign key checks. The existing manager ANSI diagnostic
 field-length exceptions were unchanged.
 
 RC1 retains the driver, engine, packaging scripts and tests from
-`18a3e04`. Upgrade Windows x64 from alpha.7 with bundled SQLite 3.55.0.
-Run `--combined` on the installed RC, verify all 38 stages and compare
-the databases and diagnostics with alpha.7 before the release decision.
+`18a3e04`. The [RC1 upgrade and combined regression](tests/WINDOWS-ACCEPTANCE.md#070-rc1-combined-regression)
+passed all 38 stages and 435 database checks. Verify the GitHub 0.7.0
+draft over RC1 before publication.
 Keep the SQLite 3.46.1 fixture unchanged. Inspect Capture CIS and Altium
 table lists on the actual draft with FTS3/4 and analyzed tables, alongside
 the live Derive, search, BIGINT and DbLib checks. Follow the release checks

@@ -1,5 +1,30 @@
 # Windows x64 release acceptance
 
+## 0.7.0 RC1 combined regression
+
+Windows x64 build 22622 passed all 38 stages on bundled SQLite 3.55.0
+in run `20261223T183315.303472Z`. All 90 files matched the handoff
+from commit `792536b25ec4bb370a7d5d54529f19d3ba061394`.
+Manifest SHA-256 was `de5554c1385918f3ebef907fecdd30000c61cfaed4d32110168e1598d4d28db2`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2537696 | `f0e31049dbd78de9c697af2753270f826f9eeebf0db5ce10d5ecc5655ed44b2e` |
+| DLL | 2278912 | `d573fe6567b6ea76f40081f2a8bf7a4366889838f005087f097ab612441535fc` |
+| CLI | 2077696 | `ac667c38a5803790c117a9edd87fd30c642b6a1ca6227982d8ec4316febfe239` |
+
+Both wizards exited 0 during the upgrade from alpha.7. All four
+components, UsageCount 1, 16 DSN settings, cleanup and replay passed.
+The 504 client groups, 42 recovery cases and 17,010 foreign key timing
+checks passed. Known manager ANSI field-length exceptions remained at
+6, 9 and 42 in the same three suites as alpha.7.
+
+Debian verified integrity and foreign keys for all 435 databases.
+433 matched each alpha.7 run byte for byte. Only the random read BLOB
+and two generated part numbers differed. The read peak fell from
+92,136 to 27,124 KiB and the write peak from 60,128 to 26,956 KiB.
+Both write payloads matched the original 16,777,219 bytes.
+
 ## 0.7.0-alpha.7 combined regression
 
 Two Windows x64 runs on the [installed alpha.7 package](#070-alpha7-incremental-blob-writes)
