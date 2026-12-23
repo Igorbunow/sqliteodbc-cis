@@ -1,6 +1,10 @@
 # Windows x64 release acceptance
 
-## 0.6.0 draft acceptance
+## GitHub release v0.6.0
+
+All 11 [published files](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.6.0)
+matched the accepted draft by SHA-256. Installer SHA-256 was
+`61e2894ca766e624db6d721edf1f477ae3257ba0d305265b6bef9f16480bbc8d`.
 
 [Build 51206934326](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51206934326)
 used commit `31e6be390fbb54bfa9a67fff9b06850a8aea9ca8` and bundled SQLite
@@ -19,7 +23,16 @@ used commit `31e6be390fbb54bfa9a67fff9b06850a8aea9ca8` and bundled SQLite
   9007199254740993 in both fields. MSDASQL passed. All four live
   test DSNs were removed.
 
-Independent integrity and foreign key checks passed on 415 databases.
+Picker run `20261223T005502.238696Z` using supplemental test `81263ef`
+showed Board, Boxes, Parts, Parts_data and Search in both applications.
+Both screenshots omitted all 11 shadow tables. Capture reported the
+expected absence of TMPPRTS in the catalog fixture. Both clients used
+read-only connections and both temporary DSNs were removed. Picker.db
+matched the Debian fixture byte for byte, with both indexes intact
+and an FTS5 hit for R1.
+
+Independent integrity and foreign key checks passed on 415 databases
+from the automated and live tests preceding the picker run.
 Of 410 automated results, 409 matched RC1 byte for byte. Only generated
 component IDs differed in the Parts.db dump.
 

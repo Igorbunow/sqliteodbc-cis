@@ -207,7 +207,8 @@ on Debian and on [Windows x64](tests/WINDOWS-ACCEPTANCE.md#060-alpha2-spatial-qu
 after upgrading from alpha.1. All 32 stages of `--combined` passed on the same
 installation. [RC1](tests/WINDOWS-ACCEPTANCE.md#060-rc1-combined-regression)
 passed the same suite after upgrading from alpha.2.
-Keep live application checks for the release draft.
+The [published 0.6.0 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v060)
+passed the upgrade from RC1, all 32 stages and live application checks.
 
 - Enable rtree and rtree_i32 in both engines. Check overlap, containment,
   boundary rounding, signed coordinates, auxiliary columns and 64-bit
@@ -227,8 +228,8 @@ Keep live application checks for the release draft.
   effect on metadata and integrity checks before release. Keep the
   authorizer intact. Leave Geopoly, DBPAGE and STAT4 disabled.
 
-Run combined acceptance on a single candidate. Check real application
-pickers on the release draft with representative user and shadow tables.
+Capture CIS and Altium DbLib listed the two ordinary tables and three
+virtual tables while hiding all 11 FTS5 and R-Tree shadow tables.
 
 ## Later work
 

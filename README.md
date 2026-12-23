@@ -4,21 +4,18 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**[Download 0.5.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.5.0/sqliteodbc-cis-win64-0.5.0.exe)**
-· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.5.0)
+**[Download 0.6.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.6.0/sqliteodbc-cis-win64-0.6.0.exe)**
+· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.6.0)
 
-The [0.6.0 candidate](cis-fork/tests/WINDOWS-ACCEPTANCE.md#060-rc1-combined-regression)
-passed automated Windows checks. It adds DBSTAT, percentile functions
-and R-Tree. Draft acceptance is pending.
-
-Version 0.5.0 bundles SQLite 3.55.0 with FTS5 in both the driver and CLI.
-ODBC lists user virtual tables and hides shadow tables in pattern searches.
-The CLI now supports SQLite soundex().
+Version 0.6.0 bundles SQLite 3.55.0 with DBSTAT, percentile functions
+and R-Tree in the driver and CLI. For spatial databases use an ordinary
+connection, including ReadOnly=1 for browsing. The experimental
+UnicodeSearch mode blocks R-Tree initialization.
 Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
 before installation. The installer uses a self-signed test certificate.
 Windows may report an unknown publisher.
 
-The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v050)
+The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v060)
 passed the upgrade from RC1, the combined regression, Capture CIS 25.1
 and Altium Designer 22.9.1 DbLib browsing. See the
 [ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work)
@@ -29,7 +26,7 @@ On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.4.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v050)
+On 0.6.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v060)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -198,7 +195,7 @@ the repository default branch.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v050)
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v060)
 and a prepared test kit. For a pinned upgrade, pass
 `--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
 `install_cis_acceptance.py`. Both digests identify complete station
