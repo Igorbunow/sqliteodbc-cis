@@ -73,6 +73,15 @@ int wmain(int argc, wchar_t **argv)
                   wcsspn(argv[i] + 12, L"0123456789abcdef") == 16);
         }
         CHECK(!wcscmp(argv[3] + 12, argv[4] + 12));
+
+        /* Record the actual client context before touching either manager. */
+        BYTE admins[SECURITY_MAX_SID_SIZE];
+        DWORD size = sizeof(admins);
+        BOOL member;
+        CHECK(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, admins, &size));
+        CHECK(CheckTokenMembership(NULL, admins, &member));
+        printf("Client access %u-bit %s\n", (unsigned)sizeof(void *) * 8,
+               member ? "administrator" : "standard");
     }
     CHECK(GetModuleHandleW(L"sqlite3odbc-cis.dll") == NULL);
     OK(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &env));

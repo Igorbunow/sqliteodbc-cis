@@ -343,7 +343,11 @@ def cycle_x86(root, log, pin):
 
 
 def system_dsn(root, log, pin, files):
-    """Only the registry helper requests elevation. Both managers run in ordinary child processes."""
+    """Keep the caller's access for both managers. Only the registry helper requests elevation."""
+    access = 'administrator' if C.WinDLL('shell32').IsUserAnAdmin() else 'standard'
+    print('Python access', access)
+    if access == 'administrator':
+        print('This run cannot establish standard-user access.')
     packages()
     state(root, NEW)
     token = os.urandom(8).hex()
@@ -388,7 +392,8 @@ def system_dsn(root, log, pin, files):
             output = result.stdout.decode('utf-8', errors='replace').splitlines()
             print(*output, sep='\n')
             bits = 64 if arch == 'x64' else 32
-            expected = {f'PASS all visibility {bits}-bit own={int(present)} other=0'}
+            expected = {f'Client access {bits}-bit {access}',
+                        f'PASS all visibility {bits}-bit own={int(present)} other=0'}
             if present:
                 expected.update({f'PASS system visibility {bits}-bit own=1 other=0',
                                  f'PASS read-only SQLConnectW marker {markers[arch]}',
@@ -429,7 +434,7 @@ def system_dsn(root, log, pin, files):
 
     try:
         require(C.get_last_error() != 183, 'Unexpected event collision')
-        print('Confirm UAC for temporary System DSNs only.', flush=True)
+        print('If prompted, confirm UAC for dsn-registry.exe only.', flush=True)
         elevated(helper, f'{token} {log.name}', registered)
     finally:
         kernel.CloseHandle(done)
@@ -446,7 +451,7 @@ def system_dsn(root, log, pin, files):
     packages()
     state(root, NEW)
     require(not failures, f'System DSN checks failed {failures}')
-    print('PASS Windows System DSNs x86+x64')
+    print(f'PASS Windows System DSNs x86+x64 ({access} clients)')
 
 
 def run(root, log, pin, files, apply):
@@ -532,15 +537,6 @@ def main():
                         os.environ.get('PROCESSOR_ARCHITECTURE') == 'AMD64', 'Use Windows x64 Python')
                 print('Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
                 files = verify(HERE, 'TEST-SHA256SUMS', args.manifest)
-                if args.system_dsn:
-                    if C.WinDLL('shell32').IsUserAnAdmin():
-                        print('BLOCKED System DSN test. Python has active administrator rights.')
-                        print('This run did not start the registry helper or create any DSNs or databases.')
-                        print('Use Win+R from a standard desktop session. Press Enter without Ctrl+Shift.')
-                        print(f'cmd.exe /d /k py -3-64 -I -B -X utf8 "{HERE / "transition_windows.py"}" '
-                              f'--system-dsn {args.manifest}')
-                        return 2
-                    print('PASS parent process has no active admin membership')
                 sys.path.insert(0, str(HERE))
                 import winreg as reg
                 import test_win32_abi as abi

@@ -255,14 +255,20 @@ The default remains IncrementalBlob=0.
 ### System DSN visibility on Windows x64
 
 Run [transition_windows.py](transition_windows.py) with `--system-dsn`
-from ordinary 64-bit Python. Use the supplied test manifest digest.
+using 64-bit Python and the supplied test manifest digest. Run the
+command in the current PowerShell window, standard or elevated.
 The [x64 registry helper](windows_dsn_registry.c) alone requests UAC.
 It creates two temporary machine profiles under ODBC.INI, one per
 registry view. The user profiles, installed files and driver registrations
 stay unchanged. Other users can see the temporary names during the test.
 No production DSN names or descriptions are logged.
 
-The [manager clients](windows_installed.c) run as children of Python.
+The [manager clients](windows_installed.c) inherit Python's access.
+Before using ODBC, both report whether administrator membership is
+active. All six reports must match Python. A mismatch in either initial
+check stops the run before registration. A pass with administrator
+clients records that context only. Standard-user coverage requires a
+pass with standard clients.
 Each one checks the ordinary list before, during and after registration.
 While both profiles exist, each process also checks SQL_FETCH_FIRST_SYSTEM,
 expects its own profile exactly once and excludes the other architecture.
@@ -287,10 +293,7 @@ i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -munico
 SQLDataSourcesW with SQL_FETCH_FIRST_SYSTEM (32). Both managers returned
 SQL_ERROR without a diagnostic record. The ordinary lists, view isolation,
 two connections, marker values and cleanup passed. The same system-only
-call failed with no temporary entries. The rehearsal used Wine's default
-admin membership. The final runner rejects that starting state so the
-Windows clients must run with an ordinary token. UAC and native manager
-results are pending.
+call failed with no temporary entries. Wine used administrator access.
 
 The elevated helper owns only newly created names. It checks their data
 before cleanup and removes a newly created parent only if empty. It
@@ -305,10 +308,16 @@ Both temporary keys and list entries were absent afterwards.
 verified the manifests and installation, then stopped because the Python
 process had active administrator rights. The registry helper never started.
 No test names or databases were created. The previous generic failure
-message incorrectly suggested checking two names. The runner now reports
-this as `BLOCKED` (exit 2) and prints a Win+R command before importing the
-test clients. Only a failed final registry check requests inspection of
-specific names. Native enumeration and connections are still pending.
+message incorrectly suggested checking two names. Five more launches of `9cb41ae`
+from `20261223T234319.761481Z` to `20261223T234441.522886Z` stopped at
+the same check before registration. Moving the check earlier and
+suggesting Win+R did not resolve the issue.
+
+The runner now records the access level and accepts either launch
+context. Wine run `20261223T235009.956009Z` reached all six client
+checks as administrator. Both marker reads and cleanup passed.
+Both SQL_FETCH_FIRST_SYSTEM calls returned SQL_ERROR, so the runner
+reported failure. Native Windows results are pending.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 
