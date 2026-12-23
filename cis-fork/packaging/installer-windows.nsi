@@ -21,6 +21,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 ShowInstDetails show
 ShowUninstDetails show
+SpaceTexts none
 Var Old
 Var New
 Var Before
@@ -450,7 +451,7 @@ FunctionEnd
 !macroend
 
 !macro Apply prefix
-Section "${prefix}-Apply"
+Section "${prefix}"
   StrCpy $Initial $Old
   Call ${prefix}ReadState
   ${If} $Old != $Initial
