@@ -1,6 +1,22 @@
 # Windows x64 release acceptance
 
-## 0.7.0 draft upgrade and application checks
+## GitHub release v0.7.0
+
+[Stable Windows x64 release](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.7.0)
+published without rebuilding. All 11 published asset hashes matched
+the accepted draft. Installer SHA-256
+`1d00f87761263d9dda8eda21c2f3edf0f18987effb95665737b1c97d20b95bad`.
+
+Picker run `20261223T200544.949682Z` with test commit `430c72b`
+confirmed Board, Boxes, Legacy3, Legacy4, Parts, Parts_data and Search
+in both screenshots. All 19 shadow tables and SQLite internal tables
+were hidden after ANALYZE. Capture reported the expected absence of
+TMPPRTS in this disposable fixture. Traces showed one Capture and two
+Altium opens, all read-only. Both temporary DSNs were removed.
+The database remained unchanged and passed integrity and foreign key
+checks.
+
+### Upgrade and application checks
 
 GitHub Actions run 51411394545, draft 495075504, commit
 `65e6a232d7533ceb53cbc8369a0142e6b31f3e62`. All 11 assets matched

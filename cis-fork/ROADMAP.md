@@ -361,12 +361,15 @@ field-length exceptions were unchanged.
 
 RC1 retains the driver, engine, packaging scripts and tests from
 `18a3e04`. The [RC1 upgrade and combined regression](tests/WINDOWS-ACCEPTANCE.md#070-rc1-combined-regression)
-passed all 38 stages and 435 database checks. Verify the GitHub 0.7.0
-draft over RC1 before publication.
-Keep the SQLite 3.46.1 fixture unchanged. Inspect Capture CIS and Altium
-table lists on the actual draft with FTS3/4 and analyzed tables, alongside
-the live Derive, search, BIGINT and DbLib checks. Follow the release checks
-below.
+passed all 38 stages and 435 database checks.
+
+### 0.7.0 stable
+
+The [published Windows x64 package](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+passed the RC1 upgrade, all 38 stages, Capture CIS switch, BIGINT,
+Derive, Unicode search and Altium DbLib tests. Both pickers showed
+the seven expected tables including FTS3 and FTS4 after ANALYZE.
+The SQLite 3.46.1 fixture remains unchanged.
 
 ### Portability checks during 0.7
 
