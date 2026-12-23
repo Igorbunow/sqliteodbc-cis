@@ -1,5 +1,40 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.1 legacy full-text indexes
+
+Windows x64 build 22622 passed all five `--legacy-fts` stages on local
+build `1b4acbfb307f6f9ae8441582665add32e563caf4` with bundled SQLite 3.55.0.
+All 39 transferred files matched. Package manifest SHA-256 was
+`a02f6028b9abec7f501298f9c08742b69ed85b4f1a24a93cc3da8b1ab17f3ed7`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2461468 | `f772c007973689d8dd35c428f6c16a18f0c623643aa304223b9aa5b8413743e6` |
+| DLL | 2169344 | `3889e26f5082ed89ffc6ece9a90c8fd381bd871cc76ebc7973596993fde4847b` |
+| CLI | 1997824 | `0c27131c73aceec5529aa31a2c0b846e430ed784fb82273532abbddf61ac5c66` |
+
+- Upgrade `20261223T135713.656155Z` from 0.6.0 passed. Both wizards
+  exited 0, component selection was 7 and UsageCount was 1. All 16 DSN
+  settings survived. Both read-only routes, replay and cleanup passed.
+- Engine run `20261223T135730.256575Z` matched all 47 compile options.
+  Relative to 0.6.0, both engines added only ENABLE_FTS3 and ENABLE_FTS4
+  and the associated four modules and six function entries. Virtual
+  catalogs passed. FTS5 passed 162 bound searches and 18 rollback and
+  commit pairs.
+- Run `legacy-fts-20261223T135733.532104Z` used a synthetic SQLite
+  3.46.1 database. Direct W and manager W/A with StepAPI off and on
+  passed metadata, bound MATCH, peer visibility, rollback, commit and
+  edits through both ODBC and the CLI on separate copies. The 0.6.0
+  CLI read ordinary data and rejected both legacy modules on an
+  unchanged copy. Both UnicodeSearch routes allowed searches and
+  denied writes. The temporary preview DSN was removed.
+
+On Debian, the bundled CLI verified integrity and foreign keys in all
+25 databases. All 20 files with native counterparts matched byte for
+byte. SQLite 3.46.1 independently verified the rows, 13 shadow tables
+per database and 144 MATCH results across the eight legacy test files.
+The original fixture and the copy for 0.6.0 retained their SHA-256.
+
 ## GitHub release v0.6.0
 
 All 11 [published files](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.6.0)

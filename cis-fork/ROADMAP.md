@@ -239,11 +239,11 @@ SQLite version, DSN defaults, ODBC types, explicit shadow table opt-in
 and UnicodeSearch restrictions. Leave user schemas and search terms
 unchanged. Keep STAT4 and additional tokenizer switches out of this change.
 
-1. In alpha.1 run the [legacy fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
-   from SQLite 3.46.1. Verify metadata and bound MATCH in direct W and
-   manager W/A with both StepAPI modes. Exercise rollback, commit, peer
-   reads and edits in both directions on copies. Compare 0.6.0 CLI
-   behavior read-only. Upgrade from 0.6.0 on the current Windows laptop.
+1. **Verified on Windows x64.** The [alpha.1 upgrade and compatibility
+   checks](tests/WINDOWS-ACCEPTANCE.md#070-alpha1-legacy-full-text-indexes)
+   passed from 0.6.0. The [SQLite 3.46.1 fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
+   passed metadata, bound MATCH and transaction checks on all six
+   ODBC configurations. The original database stayed unchanged.
 2. Run the 33-stage combined regression on the installed candidate.
    Review results before the RC decision. Test Capture CIS and Altium
    table lists with both legacy modules on the actual release draft.
