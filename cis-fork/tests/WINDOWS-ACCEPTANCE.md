@@ -1,5 +1,21 @@
 # Windows x64 release acceptance
 
+## 0.6.0-alpha.2 combined regression
+
+Run `20261222T235546.403933Z` passed all 32 stages on the same Windows
+installation and package documented below. All 84 files matched.
+The DLL hash stayed unchanged and all 16 temporary DSN settings survived.
+All 504 client groups passed. Recovery passed with zero FK timing
+mismatches in 17,010 checks. Diagnostic retry and SQLite error logs
+matched 0.5.0 RC1 after normalizing hashes, including the known ANSI
+length differences. FTS5 passed 162 bound queries and 18 rollback and
+commit pairs. Statistics and spatial checks passed on all six routes.
+
+The Debian CIS CLI verified integrity and foreign keys in all 410 files.
+Of the 402 files shared with 0.5.0 RC1, 401 matched byte for byte. Only
+the generated resistor and capacitor IDs differed in the Parts.db dump.
+The eight additional files cover statistics and both spatial indexes.
+
 ## 0.6.0-alpha.2 spatial queries
 
 Windows x64 build 22622 passed `--rtree` on local build

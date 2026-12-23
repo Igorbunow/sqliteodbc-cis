@@ -204,8 +204,9 @@ passed on the current laptop with both engine inventories verified.
 
 The [spatial suite](ODBC_API.md#spatial-indexes-in-060-alpha2) passed
 on Debian and on [Windows x64](tests/WINDOWS-ACCEPTANCE.md#060-alpha2-spatial-queries)
-after upgrading from alpha.1. Run `--combined` on the same installed
-alpha.2 before the RC decision.
+after upgrading from alpha.1. All 32 stages of `--combined` passed on the same
+installation. Verify 0.6.0-rc.1 over alpha.2 with the same suite.
+Keep live application checks for the release draft.
 
 - Enable rtree and rtree_i32 in both engines. Check overlap, containment,
   boundary rounding, signed coordinates, auxiliary columns and 64-bit

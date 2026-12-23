@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.6.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
+**Release candidate 0.6.0-rc.1** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 Both engines now support `rtree` and `rtree_i32`. For example, to find
