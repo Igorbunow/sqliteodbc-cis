@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Igorbunow/sqliteodbc-cis
-source_branch=development/0.5.0
+source_branch=development/0.6.0
 workflow=build-win64.yml
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
@@ -31,7 +31,7 @@ Options:
   --plan         Show local VERSION or a local tag's version and exit offline.
   -h, --help     Print this help and exit.
 
-Without a tag, use origin/development/0.5.0 or resume its version tag.
+Without a tag, use origin/development/0.6.0 or resume its version tag.
 With a tag, resume that published Git tag. Existing assets are never replaced.
 A real run can promote master, push a signed tag and dispatch a GitHub build.
 Confirm each action and test the exact downloaded binaries before publication.

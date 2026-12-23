@@ -7,6 +7,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 **[Download 0.5.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.5.0/sqliteodbc-cis-win64-0.5.0.exe)**
 · [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.5.0)
 
+The [0.6.0 candidate](cis-fork/tests/WINDOWS-ACCEPTANCE.md#060-rc1-combined-regression)
+passed automated Windows checks. It adds DBSTAT, percentile functions
+and R-Tree. Draft acceptance is pending.
+
 Version 0.5.0 bundles SQLite 3.55.0 with FTS5 in both the driver and CLI.
 ODBC lists user virtual tables and hides shadow tables in pattern searches.
 The CLI now supports SQLite soundex().

@@ -1,5 +1,27 @@
 # Windows x64 release acceptance
 
+## 0.6.0-rc.1 combined regression
+
+Windows x64 build 22622 passed all 32 stages in run
+`20261223T001053.387375Z` on local build
+`3911a2d37b97cdf8387e1af17626fbe3bd03f0cd` with bundled SQLite 3.55.0.
+All 82 files matched. The package manifest SHA-256 was
+`cd2806e01e8d53e896192017647291361ac26dd121aa1afd03a7468065617fa1`.
+Installed DLL SHA-256 was
+`b6efb394c021a7c98cd9d9b59479823e9e11d777c1d9b31b0aa38eb50496da39`.
+
+Both upgrade wizards exited 0. Component selection was 7 and UsageCount
+was 1. All 16 DSN settings survived. Both read-only connections, replay
+and cleanup passed. All 504 client groups passed. Recovery reported zero
+FK timing mismatches in 17,010 checks. Both diagnostic logs matched
+alpha.2 after hash normalization. FTS5 passed 162 bound searches and
+18 rollback and commit pairs. Statistics and R-Tree passed on all six
+ODBC configurations.
+
+Independent Debian checks verified integrity and foreign keys in 410
+databases. Of these, 409 matched alpha.2 byte for byte. Only generated
+component IDs differed in the Parts.db dump.
+
 ## 0.6.0-alpha.2 combined regression
 
 Run `20261222T235546.403933Z` passed all 32 stages on the same Windows
