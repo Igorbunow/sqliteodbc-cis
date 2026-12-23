@@ -505,6 +505,40 @@ uses real pyodbc clients to test upgrades from alpha.2, rollback,
 reinstallation and recovery from damaged packages. Keep the strict
 ANSI diagnostic result separate from deployment acceptance.
 
+**Deployment results, 2026-12-24.** Built from clean commit
+`324fb664fc2d21ad9751cdab8ddfba398a93a80e` with bundled SQLite 3.55.0.
+The extracted package matched the build directory. Its CLI was identical
+to alpha.2. The driver kept all 86 exports and the same ELF text section
+with a new versioned SONAME.
+
+| Linux amd64 artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-linux-amd64-0.8.0-alpha.3.tar.gz | `1e1cc884b7ef85a45a4d249748c7f524ff75f91d24a676bd4f07bdd06ff30225` |
+| sqlite3odbc-cis-0.8.0-alpha.3.so | `5d957cb4392cdf736289acc00db23247e433a538fbf5b7e070600dc2488a0238` |
+
+On Debian 13 amd64, the deployment check passed with unixODBC 2.3.12
+and separately with private 2.3.11 libraries. Both used the verified
+alpha.2 package above. Each run exercised the following cases.
+
+- Seven fresh pyodbc 5.5.0 processes each checked three named profiles,
+  the actual loaded driver, metadata, bound Unicode search, exact BIGINT,
+  read-only restrictions and rollback. The paired CLI read the same
+  database. The DSN and database stayed byte-identical. Connections
+  failed before installation and after removal as expected.
+- All 13 refusal checks passed. A corrupt update left alpha.2 usable.
+  With the active alpha.3 CLI deliberately damaged, selecting alpha.2
+  still worked. Modified files, a changed registry, replaced links and
+  a concurrent deployment lock prevented removal. Restoring the
+  originals allowed clean removal and reinstallation.
+- The separate regression command still returned failure in one of
+  15 suites. The [42 ANSI field failures](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2),
+  126 full records and 18 database readbacks matched alpha.2. Independent
+  CLI checks on all 68 retained databases per run passed integrity and
+  foreign key checks with unchanged hashes.
+
+**Next, alpha.4.** Build and inspect the Windows x86 package. Keep
+system-wide Linux installation and any release decision separate.
+
 ### 2. Windows x86
 
 1. Build a 32-bit driver and matching CLI with the same source pins.
