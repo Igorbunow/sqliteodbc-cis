@@ -59,6 +59,59 @@ python3 -B cis-fork/tests/test_wine_installer.py dist/cis-windows-0.8.0-alpha.5 
 These checks use wide manager calls. The two ANSI catalog failures in
 Wine from alpha.4 still require native comparison.
 
+## Windows x64 transition to both alpha.5 drivers
+
+[transition_windows.py](transition_windows.py) targets the accepted full
+v0.7.0 x64 installation and the local alpha.5 package above. Use the
+matching handoff directory and the supplied SHA-256 of `TEST-SHA256SUMS`.
+The script checks both manifests, both registry views, all installed
+files, the generated uninstaller and the previous tool selection (7).
+`--check` stops after verification. `--combined` starts the two interactive
+wizards when v0.7.0 is present. Only the wizards request elevation.
+A complete alpha.5 installation (mask 31) skips the transition. Reruns
+keep prior logs. A partial installation requires inspection.
+
+The [client](win32_abi.c) is built for both architectures. For each
+compiler use the matching output directory under the test folder.
+
+~~~bash
+i686-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -Wl,--no-insert-timestamp -s -o x86/win32-abi.exe cis-fork/tests/win32_abi.c -ladvapi32
+x86_64-w64-mingw32-gcc -std=gnu11 -O2 -static-libgcc -Wall -Wextra -Werror -Wl,--no-insert-timestamp -s -o x64/win32-abi.exe cis-fork/tests/win32_abi.c -ladvapi32
+~~~
+
+In the test folder, include `transition_windows.py`, `test_win32_abi.py`,
+`test_win32_engine.py`, `test_engine_features.py`, `test_windows_trace.py`,
+`test_windows_odbc.py` and `test_windows_diagnostics.py` from this revision.
+Generate the manifest there with
+`sha256sum *.py x64/win32-abi.exe x86/win32-abi.exe >TEST-SHA256SUMS`.
+The rehearsal used manifest
+`5443530a671b1f589cea09892fb2235c2820947ed118dd5a9db20b6fb67a78f5`.
+
+**Wine 10.0 rehearsal on Debian.** Windows Python 3.11.9 run
+`20261223T225335.253044Z` exercised both graphical wizards in a private
+prefix and virtual display. The installer preselected both drivers and
+all three tools. There was one uninstall entry and two matching ODBC
+registrations. A read-only User DSN kept its old absolute Driver value
+and returned `9007199254740993` through the new x64 DLL. Fresh x64 and
+x86 User DSNs worked too. All three temporary profiles were removed.
+A separate retry skipped both wizards. Nine negative checks rejected
+an incorrect manifest pin, changes to either installer or the x86
+client, an unexpected file and four simulated registration mismatches.
+
+| Registered client | StepAPI 0 and 1 | Result |
+| --- | --- | --- |
+| x64 and x86 wide | Four cases passed | Both catalog calls succeeded. |
+| x64 and x86 ANSI | Four cases failed | SQLTables and SQLColumns returned SQL_ERROR without a diagnostic record. |
+
+All eight cases passed exact DLL path checks, row counts, transactions,
+BIGINT, NFC/NFD, interrupted BLOB write, retry, 131071-byte readback
+and nine metrics records. The Linux amd64 alpha.3 CLI independently
+checked the marker and all eight databases. The eight databases matched
+SHA-256 `923577442f94f8033502fee2cb7a61e3b7ccb9d369bf867c7ce5077d5e785a1d`.
+Both portable x86 direct cases still passed. Wine reported startup errors
+for disabled device components. The combined run remains **failed** on
+Wine. Native Windows results, UAC and System DSN checks remain open.
+
 ## 0.8.0-alpha.4 Windows x86 direct
 
 Run `20261223T214645.642465Z` passed on Windows x64 build 22622 with

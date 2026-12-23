@@ -1,0 +1,340 @@
+"""Verify or transition the accepted Windows x64 0.7.0 installation to both alpha.5 drivers."""
+import argparse
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
+import ctypes as C
+from ctypes import wintypes as W
+from datetime import datetime, timezone
+from hashlib import sha256
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+PACKS = HERE.parents[1] / 'packs'
+OLD = PACKS / 'cis-65e6a23'
+NEW = PACKS / 'cis-99715ab'
+RECOVERY = OLD / 'sqliteodbc-cis-win64-0.7.0.exe'
+SETUP = NEW / 'sqliteodbc-cis-windows-0.8.0-alpha.5.exe'
+REMOVERS = {
+    OLD: '2db3f1ee1d51f0dbf75d8977b6e80530977295a6f951c9517cac2f64804ac0a8',
+    NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
+}
+PACKAGES = {
+    OLD: ('2034108d63eea3e1e0362cb9dca61ab3307b0bd2a8bb802588fbc31f36d1db9a',
+          '65e6a232d7533ceb53cbc8369a0142e6b31f3e62', '0.7.0', 'release'),
+    NEW: ('3e65455cd8a44f72a3729fa8c9ee68a22d64e501c7db10b6a23d1587189189a2',
+          '99715ab8b7fff9e90aa8f678de0a622d4bdebb8a', '0.8.0-alpha.5', 'local'),
+}
+PRODUCT = r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS'
+LEGACY = PRODUCT + '-x64'
+TOOLS = {'SQLiteCLI': 'sqlite3.exe', 'DbcGUI': 'cis-dbc-gui.exe', 'DbcCLI': 'cis-dbc.exe'}
+DOCS = {'license.terms', 'README.md', 'README-upstream.txt', 'UNICODE-LICENSE.txt',
+        'EXPAT-LICENSE.txt', 'DBC.md'}
+ARCHES = ('x64', 'x86')
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def check_path(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    require(kind(info.st_mode) and not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+            f'Unexpected file type or redirect at {path}')
+
+
+def digest(path):
+    check_path(path)
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def verify(folder, name, pin):
+    check_path(folder, True)
+    manifest = folder / name
+    check_path(manifest)
+    data = manifest.read_bytes()
+    require(sha256(data).hexdigest() == pin, f'Unexpected manifest {manifest}')
+    files = {}
+    for line in data.decode('ascii').splitlines():
+        expected, relative = line.split('  ', 1)
+        path = folder / relative
+        require(path.is_relative_to(folder) and '..' not in path.parts, 'Unexpected manifest path')
+        check_path(path.parent, True)
+        require(digest(path) == expected, f'Checksum mismatch {path}')
+        files[relative] = expected
+    print('PASS', folder.name, name, pin, len(files), 'files')
+    return files
+
+
+def packages():
+    for folder, (pin, commit, version, mode) in PACKAGES.items():
+        verify(folder, 'SHA256SUMS', pin)
+        info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
+        require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
+                <= set(info), f'Unexpected build {folder}')
+        print('Build', version, commit)
+
+
+def exists(key, view, hive=None):
+    try:
+        with reg.OpenKey(hive or reg.HKEY_LOCAL_MACHINE, key, 0, reg.KEY_READ | view):
+            return True
+    except FileNotFoundError:
+        return False
+
+
+def value(key, name, view, hive=None):
+    try:
+        with reg.OpenKey(hive or reg.HKEY_LOCAL_MACHINE, key, 0, reg.KEY_READ | view) as handle:
+            return reg.QueryValueEx(handle, name)
+    except FileNotFoundError:
+        return None
+
+
+def expect(key, view, fields):
+    for name, expected in fields.items():
+        kind = reg.REG_DWORD if isinstance(expected, int) else reg.REG_SZ
+        require(value(key, name, view) == (expected, kind), f'Unexpected {key} / {name} (view {view})')
+
+
+def state(root, package):
+    """Accept one exact installation, or complete absence between the wizards."""
+    product = {OLD: LEGACY, NEW: PRODUCT, None: None}[package]
+    files = set()
+    for arch, view in zip(ARCHES, (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY)):
+        for key in (PRODUCT, LEGACY):
+            require(exists(key, view) == (key == product and arch == 'x64'),
+                    f'Unexpected {arch} uninstall state for {key}')
+        key = odbc.ODBC_INST + '\\' + odbc.DRIVER
+        listing = odbc.ODBC_INST + r'\ODBC Drivers'
+        if package is None or (arch == 'x86' and package == OLD):
+            require(not exists(key, view) and value(listing, odbc.DRIVER, view) is None,
+                    f'Unexpected {arch} ODBC registration')
+            continue
+        subdir = Path(arch) if package == NEW else Path()
+        dll = root / subdir / abi.DLL
+        expect(listing, view, {odbc.DRIVER: 'Installed'})
+        expect(key, view, {'Driver': str(dll), 'Setup': str(dll), 'UsageCount': 1, 'DriverODBCVer': '03.80'})
+        files.update(subdir / name for name in (abi.DLL, *TOOLS.values()))
+    if package is None:
+        require(not root.exists(), 'Previous installation directory still present')
+        return
+
+    # The accepted laptop has all three tools (mask 7). Stop on a changed selection.
+    version = PACKAGES[package][2]
+    fields = {'DisplayName': 'SQLite3 ODBC CIS fork' + (' (x64)' if package == OLD else ''),
+              'DisplayVersion': version, 'InstallLocation': str(root),
+              'UninstallString': f'"{root / "uninstall.exe"}"'}
+    fields.update(dict.fromkeys(TOOLS, 1) if package == OLD else {'Components': 31})
+    expect(product, reg.KEY_WOW64_64KEY, fields)
+    check_path(root, True)
+    files.update(map(Path, DOCS))
+    expected = files | {Path('uninstall.exe')}
+    if package == NEW:
+        for arch in ARCHES:
+            check_path(root / arch, True)
+            expected.add(Path(arch))
+    require({p.relative_to(root) for p in root.rglob('*')} == expected, 'Unexpected installation contents')
+    for relative in sorted(files):
+        actual = digest(root / relative)
+        require(actual == digest(package / relative), f'Installed file mismatch {relative}')
+        if relative.name == abi.DLL:
+            print('DLL', root / relative, actual)
+    remover = digest(root / 'uninstall.exe')
+    require(remover == REMOVERS[package], f'Unknown {version} uninstaller')
+    print('PASS installed', version, 'tools=7, both registry views, uninstaller', remover)
+
+
+class ShellExecuteInfo(C.Structure):
+    _fields_ = [('cbSize', W.DWORD), ('fMask', W.DWORD), ('hwnd', W.HWND),
+                ('lpVerb', W.LPCWSTR), ('lpFile', W.LPCWSTR), ('lpParameters', W.LPCWSTR),
+                ('lpDirectory', W.LPCWSTR), ('nShow', C.c_int), ('hInstApp', W.HINSTANCE),
+                ('lpIDList', W.LPVOID), ('lpClass', W.LPCWSTR), ('hkeyClass', W.HKEY),
+                ('dwHotKey', W.DWORD), ('hIcon', W.HANDLE), ('hProcess', W.HANDLE)]
+
+
+def wizard(path, arguments=None):
+    """Only NSIS runs elevated. Never execute an uninstall string from the registry."""
+    shell = C.WinDLL('shell32', use_last_error=True)
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    shell.ShellExecuteExW.argtypes = [C.POINTER(ShellExecuteInfo)]
+    kernel.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    kernel.GetExitCodeProcess.argtypes = [W.HANDLE, C.POINTER(W.DWORD)]
+    kernel.CloseHandle.argtypes = [W.HANDLE]
+    info = ShellExecuteInfo(cbSize=C.sizeof(ShellExecuteInfo), fMask=0x40 | 0x100,
+                            lpVerb='runas', lpFile=str(path), lpParameters=arguments,
+                            lpDirectory=str(path.parent), nShow=1)
+    print('Complete the wizard for', path, arguments or '', flush=True)
+    if not shell.ShellExecuteExW(C.byref(info)):
+        raise C.WinError(C.get_last_error())
+    require(info.hProcess, 'No wizard process handle')
+    code = W.DWORD()
+    try:
+        if kernel.WaitForSingleObject(info.hProcess, 0xffffffff) or not kernel.GetExitCodeProcess(
+                info.hProcess, C.byref(code)):
+            raise C.WinError(C.get_last_error())
+    finally:
+        kernel.CloseHandle(info.hProcess)
+    require(code.value == 0, f'Wizard exited with {code.value}')
+
+
+def transition(root, pin):
+    verify(HERE, 'TEST-SHA256SUMS', pin)
+    packages()
+    state(root, OLD)
+    print('Recovery if installation is absent:', RECOVERY, 'with all three tools')
+    print('Close ODBC clients and CIS tools before confirming the removal.')
+    wizard(root / 'uninstall.exe')
+    # The NSIS uninstaller can exit after starting a second copy in %TEMP%.
+    deadline = time.monotonic() + 240
+    while root.exists() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    state(root, None)
+    print('PASS standalone removed. Keep all five boxes selected.')
+    packages()
+    wizard(SETUP, '/CISARCH=both /CISCOMPONENTS=7')
+    state(root, NEW)
+
+
+@contextmanager
+def profile(path, dll):
+    view = reg.KEY_WOW64_64KEY
+    hive = reg.HKEY_CURRENT_USER
+    listing = odbc.ODBC_INI + r'\ODBC Data Sources'
+    with odbc.user_dsn(reg, path, dll, 1, 1, 0) as name:
+        print('Temporary User DSN', name, flush=True)
+        key = odbc.ODBC_INI + '\\' + name
+        with reg.OpenKey(hive, key, 0, reg.KEY_SET_VALUE | view) as handle:
+            for field in ('ReadOnly', 'BigInt', 'ForceDSNDatabase'):
+                reg.SetValueEx(handle, field, 0, reg.REG_SZ, '1')
+
+        def snapshot():
+            require(value(listing, name, view, hive) == (odbc.DRIVER, reg.REG_SZ), 'DSN list changed')
+            with reg.OpenKey(hive, key, 0, reg.KEY_READ | view) as handle:
+                return sorted(reg.EnumValue(handle, i) for i in range(reg.QueryInfoKey(handle)[1]))
+
+        before = snapshot()
+        try:
+            yield name
+        finally:
+            require(snapshot() == before, 'Temporary DSN changed')
+    require(not exists(key, view, hive) and value(listing, name, view, hive) is None, 'DSN cleanup failed')
+    print('PASS temporary DSN unchanged and removed')
+
+
+def connect(arch, name, work):
+    print('SQLConnectW', arch, name)
+    child = subprocess.run([str(HERE / arch / abi.PROBE), 'dsn-W', name], cwd=work, timeout=45,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = child.stdout.decode('utf-8', errors='replace').splitlines()
+    print(*output, sep='\n')
+    require(f'PASS exact DLL path, SQLLEN={8 if arch == "x64" else 4}' in output,
+            f'Unexpected driver path or SQLLEN for {arch}')
+    require(child.returncode == 0 and 'PASS temporary DSN via SQLConnectW' in output,
+            f'{arch} named connection failed, exit code {child.returncode}')
+
+
+def run(root, log, pin, files, apply):
+    packages()
+    old = exists(LEGACY, reg.KEY_WOW64_64KEY)
+    state(root, OLD if old else NEW)
+    if not apply:
+        return
+    failures = []
+
+    def attempt(label, function, *args):
+        try:
+            function(*args)
+        except Exception:
+            traceback.print_exc()
+            failures.append(label)
+
+    marker = log / 'marker.db'
+    with closing(sqlite3.connect(marker)) as db:
+        db.executescript('CREATE TABLE marker(n BIGINT); INSERT INTO marker VALUES(9007199254740993);')
+    original = digest(marker)
+    if old:
+        with profile(marker, root / abi.DLL) as name:
+            connect('x64', name, log)
+            transition(root, pin)
+            verify(HERE, 'TEST-SHA256SUMS', pin)
+            attempt('preserved x64 DSN', connect, 'x64', name, log)
+    else:
+        print('Already installed. Skipping both wizards and the legacy DSN check.')
+    for arch in ARCHES:
+        with profile(marker, root / arch / abi.DLL) as name:
+            attempt(f'{arch} DSN', connect, arch, name, log)
+        output = log / arch
+        output.mkdir()
+        probe = f'{arch}/{abi.PROBE}'
+        args = SimpleNamespace(probe=HERE / probe, probe_sha256=files[probe], wine=None)
+        print('Probe', arch, files[probe])
+        with tempfile.TemporaryDirectory(dir=output) as tmp:
+            for route in ('installed-W', 'installed-A'):
+                for step in (0, 1):
+                    attempt(f'{arch} {route}-{step}', abi.case, args, output, Path(tmp), route, step)
+    require(digest(marker) == original, 'Read-only fixture changed')
+    verify(HERE, 'TEST-SHA256SUMS', pin)
+    packages()
+    state(root, NEW)
+    require(not failures, f'Failed checks {failures}')
+
+
+class Transcript:
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        self.stream.write(text)
+        sys.__stdout__.write(text)
+
+    def flush(self):
+        self.stream.flush()
+        sys.__stdout__.flush()
+
+
+def main():
+    global abi, odbc, reg
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
+    mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
+    args = parser.parse_args()
+    log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+    log.mkdir(parents=True)
+    path = log / 'transition.log'
+    with path.open('x', encoding='utf-8', buffering=1) as stream:
+        tee = Transcript(stream)
+        with redirect_stdout(tee), redirect_stderr(tee):
+            print('Log', path, flush=True)
+            try:
+                require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and
+                        os.environ.get('PROCESSOR_ARCHITECTURE') == 'AMD64', 'Use Windows x64 Python')
+                print('Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
+                files = verify(HERE, 'TEST-SHA256SUMS', args.manifest)
+                sys.path.insert(0, str(HERE))
+                import winreg as reg
+                import test_win32_abi as abi
+                import test_windows_odbc as odbc
+                run(Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS', log, args.manifest, files, args.combined)
+            except (Exception, KeyboardInterrupt):
+                traceback.print_exc()
+                print('FAIL. Keep the log. Do not remove or overwrite a partial installation.')
+                print('Recovery package for an empty installation only:', RECOVERY)
+                return 1
+            print('PASS Windows combined x64+x86' if args.combined else 'PASS preflight only')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

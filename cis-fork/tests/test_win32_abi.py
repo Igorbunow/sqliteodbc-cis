@@ -70,7 +70,9 @@ def case(args, log, work, route, step):
     folder.mkdir()
     evidence = log / tag
     evidence.mkdir()
-    for source in (args.package / DLL, args.probe):
+    installed = route.startswith('installed-')
+    sources = (args.probe,) if installed else (args.package / DLL, args.probe)
+    for source in sources:
         shutil.copy(source, folder)
         require(digest(folder / source.name) == digest(source), f'Changed copy of {source.name}')
     path = folder / 'abi.db'
@@ -85,8 +87,11 @@ def case(args, log, work, route, step):
         for pattern in ('abi.db*', 'cis-metrics-*.csv'):
             for source in folder.glob(pattern):
                 shutil.copyfile(source, evidence / source.name)
-    require(digest(folder / DLL) == digest(args.package / DLL) and digest(folder / PROBE) == args.probe_sha256,
-            'Binary changed during test')
+    if installed:
+        require(not (folder / DLL).exists(), 'Unexpected local DLL')
+    else:
+        require(digest(folder / DLL) == digest(args.package / DLL), 'DLL changed during test')
+    require(digest(folder / PROBE) == args.probe_sha256, 'Probe changed during test')
     if route.startswith('manager-'):
         require('PASS temporary profile removed' in output, 'Profile cleanup not confirmed')
     require(digest(evidence / 'abi.db') == digest(path), 'Database changed during copy')

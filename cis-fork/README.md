@@ -870,6 +870,11 @@ Silent removal requires `/CISREMOVE=all` or the sum of installed bits
 to remove, including x86 (8) and x64 (16). The standalone x64 upgrade
 scripts do not manage this package.
 
+The [alpha.5 acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#windows-x64-transition-to-both-alpha5-drivers)
+checks the verified full v0.7.0 installation, preserves a temporary
+User DSN across both wizards and exercises the registered x86 and x64
+drivers. Use the command and test manifest supplied with the handoff.
+
 ### Windows x64 cross-build
 
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:

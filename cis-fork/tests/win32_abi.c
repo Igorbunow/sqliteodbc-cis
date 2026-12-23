@@ -1,5 +1,5 @@
-/* Win32 calls against a verified portable DLL. Run from test_win32_abi.py
- * in a disposable folder, one client per process. */
+/* Windows ODBC checks in a disposable folder, one client per process.
+ * Only installed-* and dsn-W use the machine's CIS registration. */
 #include <windows.h>
 #include <sql.h>
 #include <sqlext.h>
@@ -7,8 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
-_Static_assert(sizeof(void *) == 4 && sizeof(SQLLEN) == 4 && sizeof(SQLULEN) == 4 &&
-               sizeof(SQLBIGINT) == 8 && sizeof(SQLWCHAR) == 2, "Expected Win32 ODBC");
+_Static_assert(sizeof(SQLLEN) == sizeof(void *) && sizeof(SQLULEN) == sizeof(void *) &&
+               sizeof(SQLBIGINT) == 8 && sizeof(SQLWCHAR) == 2, "Expected Windows ODBC");
 
 #define DLL L"sqlite3odbc-cis.dll"
 #define SENTINEL 0xc15a1234u
@@ -28,6 +28,8 @@ _Static_assert(sizeof(void *) == 4 && sizeof(SQLLEN) == 4 && sizeof(SQLULEN) == 
 #define WIDE(F) F(SQLDriverConnectW) F(SQLExecDirectW) F(SQLPrepareW) F(SQLTablesW) F(SQLColumnsW)
 /* The unsuffixed manager entry points use ANSI text. */
 #define ANSI(F) F(SQLDriverConnect) F(SQLExecDirect) F(SQLPrepare) F(SQLTables) F(SQLColumns)
+DECLARE(SQLConnectW)
+DECLARE(SQLGetInfoW)
 COMMON(DECLARE)
 WIDE(DECLARE)
 ANSI(DECLARE)
@@ -198,7 +200,7 @@ static int blobs(void)
     return 0;
 }
 
-static int exercise(HMODULE module, const WCHAR *path, const char *driver, int step)
+static int exercise(HMODULE module, const WCHAR *path, const char *driver, int step, const char *dsn)
 {
     SQLHENV env;
     SQLHDBC db;
@@ -226,22 +228,42 @@ static int exercise(HMODULE module, const WCHAR *path, const char *driver, int s
     CHECK(pSQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &env) == SQL_SUCCESS);
     CHECK(pSQLSetEnvAttr(env, SQL_ATTR_ODBC_VERSION, (SQLPOINTER)SQL_OV_ODBC3, 0) == SQL_SUCCESS);
     CHECK(pSQLAllocHandle(SQL_HANDLE_DBC, env, &db) == SQL_SUCCESS);
-    DB(ansi ? pSQLDriverConnect(db, NULL, settings, SQL_NTS, result_a, 2048, &length, SQL_DRIVER_NOPROMPT) :
-              pSQLDriverConnectW(db, NULL, wide, SQL_NTS, result_w, 2048, &length, SQL_DRIVER_NOPROMPT));
-    CHECK(length > 0 && length < 2048);
+    if (dsn) {
+        LOAD(SQLConnectW);
+        CHECK(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dsn, -1, wide, 512));
+        DB(pSQLConnectW(db, wide, SQL_NTS, NULL, 0, NULL, 0));
+    } else {
+        DB(ansi ? pSQLDriverConnect(db, NULL, settings, SQL_NTS, result_a, 2048, &length, SQL_DRIVER_NOPROMPT) :
+                  pSQLDriverConnectW(db, NULL, wide, SQL_NTS, result_w, 2048, &length, SQL_DRIVER_NOPROMPT));
+        CHECK(length > 0 && length < 2048);
+    }
     loaded = GetModuleHandleW(DLL);
     CHECK(loaded != NULL);
     size = GetModuleFileNameW(loaded, actual, MAX_PATH);
     CHECK(size && size < MAX_PATH && !_wcsicmp(path, actual));
-    puts("PASS exact DLL path, SQLLEN=4");
+    printf("PASS exact DLL path, SQLLEN=%u\n", (unsigned)sizeof(SQLLEN));
     DB(pSQLAllocHandle(SQL_HANDLE_STMT, db, &st));
-    CHECK(!binding(db));
-    CHECK(!blobs());
-    /* A failed metadata call must not hide the other result. */
-    failed = tables();
-    DB(pSQLFreeHandle(SQL_HANDLE_STMT, st));
-    DB(pSQLAllocHandle(SQL_HANDLE_STMT, db, &st));
-    failed |= columns();
+    if (dsn) {
+        SQLBIGINT marker = 0;
+        SQLWCHAR readonly[8] = {0};
+        LOAD(SQLGetInfoW);
+        DB(pSQLGetInfoW(db, SQL_DATA_SOURCE_READ_ONLY, readonly, sizeof(readonly), NULL));
+        CHECK(!wcscmp(readonly, L"Y"));
+        SQLLEN bytes = 0;
+        EXEC("SELECT n FROM marker");
+        ST(pSQLFetch(st));
+        ST(pSQLGetData(st, 1, SQL_C_SBIGINT, &marker, sizeof(marker), &bytes));
+        CHECK(marker == INT64_C(9007199254740993) && bytes == 8 && pSQLFetch(st) == SQL_NO_DATA);
+        failed = 0;
+    } else {
+        CHECK(!binding(db));
+        CHECK(!blobs());
+        /* A failed metadata call must not hide the other result. */
+        failed = tables();
+        DB(pSQLFreeHandle(SQL_HANDLE_STMT, st));
+        DB(pSQLAllocHandle(SQL_HANDLE_STMT, db, &st));
+        failed |= columns();
+    }
     DB(pSQLFreeHandle(SQL_HANDLE_STMT, st));
     DB(pSQLDisconnect(db));
     CHECK(pSQLFreeHandle(SQL_HANDLE_DBC, db) == SQL_SUCCESS);
@@ -294,7 +316,7 @@ static int managed(const WCHAR *path, int step)
                          NULL, copy, &length));
 #undef PROFILE
     if (wcscmp(path, copy)) goto cleanup;
-    failed = exercise(manager, path, "Driver={CIS_Probe};", step);
+    failed = exercise(manager, path, "Driver={CIS_Probe};", step, NULL);
 cleanup:
     if (overridden && RegOverridePredefKey(HKEY_LOCAL_MACHINE, NULL)) failed = 1;
     if (key) RegCloseKey(key);
@@ -317,19 +339,44 @@ int main(int argc, char **argv)
     DWORD n;
     HMODULE module;
     setbuf(stdout, NULL);
-    CHECK(argc == 3 && (!strcmp(argv[1], "direct-W") || !strcmp(argv[1], "manager-W") ||
-                        !strcmp(argv[1], "manager-A")) &&
-          (!strcmp(argv[2], "0") || !strcmp(argv[2], "1")));
+    CHECK(argc == 3);
+    int dsn = !strcmp(argv[1], "dsn-W");
+    if (dsn) {
+        CHECK(!strncmp(argv[2], "CIS_TEST_", 9) && strlen(argv[2]) == 25 &&
+              strspn(argv[2] + 9, "0123456789abcdef") == 16);
+    } else {
+        CHECK(!strcmp(argv[2], "0") || !strcmp(argv[2], "1"));
+    }
     n = GetCurrentDirectoryW(MAX_PATH, cwd);
     CHECK(n && n < MAX_PATH && SetEnvironmentVariableW(L"TMP", cwd));
     n = GetFullPathNameW(DLL, MAX_PATH, path, NULL);
     CHECK(n && n < MAX_PATH && GetModuleHandleW(DLL) == NULL);
-    if (!strcmp(argv[1], "direct-W")) {
+    if (dsn || !strcmp(argv[1], "installed-W") || !strcmp(argv[1], "installed-A")) {
+        const WCHAR key[] = L"Software\\ODBC\\ODBCINST.INI\\SQLite3 ODBC Driver (CIS fork)";
+        WCHAR system[MAX_PATH];
+        DWORD length = sizeof(path);
+        CHECK(RegGetValueW(HKEY_LOCAL_MACHINE, key, L"Driver", RRF_RT_REG_SZ,
+                           NULL, path, &length) == ERROR_SUCCESS);
+        n = GetSystemDirectoryW(system, MAX_PATH);
+        CHECK(n && n + 12 < MAX_PATH);
+        wcscat(system, L"\\odbc32.dll");
+        module = LoadLibraryW(system);
+        CHECK(module != NULL);
+        ansi = !strcmp(argv[1], "installed-A");
+        CHECK(!exercise(module, path, "Driver={SQLite3 ODBC Driver (CIS fork)};",
+                        dsn ? 0 : argv[2][0] - '0', dsn ? argv[2] : NULL));
+        CHECK(FreeLibrary(module));
+        if (dsn) {
+            puts("PASS temporary DSN via SQLConnectW");
+            return 0;
+        }
+    } else if (!strcmp(argv[1], "direct-W")) {
         module = LoadLibraryW(path);
         CHECK(module != NULL);
-        CHECK(!exercise(module, path, "", argv[2][0] - '0'));
+        CHECK(!exercise(module, path, "", argv[2][0] - '0', NULL));
         CHECK(FreeLibrary(module));
     } else {
+        CHECK(!strcmp(argv[1], "manager-W") || !strcmp(argv[1], "manager-A"));
         ansi = !strcmp(argv[1], "manager-A");
         CHECK(!managed(path, argv[2][0] - '0'));
     }

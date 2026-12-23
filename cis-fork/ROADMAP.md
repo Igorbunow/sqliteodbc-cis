@@ -614,15 +614,21 @@ passed both graphical selection pages, 15 installation state checks,
 both removal orders, seven refusal cases, rollback with a locked DLL
 and a v0.7.0 recovery rehearsal. Native Windows acceptance remains open.
 
+The [transition rehearsal](tests/WINDOWS-ACCEPTANCE.md#windows-x64-transition-to-both-alpha5-drivers)
+verified both packages, the previous tool selection and the original
+read-only User DSN across both wizards. All four wide combinations
+passed under Wine. The same two ANSI catalog calls failed for both
+architectures with either value of StepAPI.
+
 **Remaining Windows checks**
 
-1. Adapt Windows package verification and recovery scripts for the
-   single product. Preserve the verified standalone v0.7.0 package.
-   Check the two ODBC views, component selection, User and System DSN
-   visibility and preservation, cancellation, recovery and full removal.
-2. On the Windows laptop, compare 32-bit and 64-bit manager results,
-   including both ANSI catalog calls. Check transactions, cancellation,
-   metrics and bounded BLOB transfers. Measure x86 memory separately.
+1. Run the prepared transition from standalone v0.7.0 to both alpha.5
+   drivers on the laptop. Verify the single uninstall entry, two ODBC
+   views, User DSN preservation, native ANSI and wide catalogs,
+   transactions, cancellation, metrics and BLOB transfers.
+2. Test System DSN visibility and preservation separately. Check selective
+   removal, cancellation, recovery and full removal on Windows with the
+   verified standalone v0.7.0 package available. Measure x86 memory.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
 3. Run x64 regression with the combined package, then review the
