@@ -55,6 +55,10 @@
 #define IDC_STRICT_LENGTH                466
 #define IDC_LEGACY_TIME_TEXT             467
 #define IDC_EXACT_SHADOW                 468
+#define IDC_METRICS                      469
+#define IDC_METRICS_LABEL                470
+#define IDC_METRICS_DIR                  471
+#define IDC_METRICS_NOTE                 472
 #define IDC_EXACT_DECIMAL                459
 #define IDC_EXT_NOTE                     442
 #define IDC_TRACETEXT                    443

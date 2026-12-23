@@ -1,5 +1,35 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.2 planner statistics
+
+Windows x64 build 22622 passed both `--statistics` stages on local build
+`eb2f5cc97379335fc80589d8e77bcdcf600854cf` with bundled SQLite 3.55.0.
+All 36 transferred files matched. Package manifest SHA-256 was
+`825f792c0168c43497525f8d19f5f74e7f78166ddc9cae6a0e31dd7c69448626`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2480984 | `17cd5edae5ab317472e84dcb2f25816d1166377b2f0047340077d97d9b043822` |
+| DLL | 2185216 | `fa062c419b2c010c07cc73fe1258b7dac4d05eb31d2404e8bd422bbbf46d0ba6` |
+| CLI | 2013696 | `38d00b82c9a9f40065d03cd4d3122d4017c5a418ecc692ccb2e5129d482a35b4` |
+
+- Upgrade `20261223T143005.463749Z` from alpha.1 passed. Both wizards
+  exited 0, component selection was 7 and UsageCount was 1. All 16 DSN
+  settings survived. Both read-only routes, replay and cleanup passed.
+- Engine run `20261223T143021.767577Z` matched all 48 options. Compared
+  to alpha.1 both engines added only ENABLE_STAT4. The function and
+  module inventories stayed unchanged for each engine.
+- Run `statistics-20261223T143022.221722Z` passed DBSTAT, percentiles,
+  alternating bound plans, catalog filtering and exact opt-in for both
+  planner tables, read-only checks, rollback and commit of ANALYZE
+  through direct W and manager W/A with StepAPI off and on.
+
+On Debian the bundled CLI verified integrity and foreign keys in all 14
+databases. Ten matched the native run byte for byte and four matched
+the preceding Windows regression. All seven analyzed databases contained
+48 samples across two indexes. Independent reads of the two distributions
+returned 900 rows totaling 125139 and one row totaling 252.
+
 ## 0.7.0-alpha.1 combined regression
 
 Windows x64 run `20261223T140452.797768Z` passed all 33 stages on the

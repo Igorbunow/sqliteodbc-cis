@@ -4,6 +4,56 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v020)
 covers the published 0.2.0 DLL. See the [baseline audit](#030-baseline-audit)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Query metrics in 0.7.0-alpha.3
+
+Collection is off by default. Enable `QueryMetrics=1` in the DSN or
+connection string, or use the Metrics tab. Set `QueryMetricsDir` to an
+existing writable absolute folder (drive path on Windows). Leave it
+empty for the Windows temporary folder or TMPDIR on Unix with /tmp as
+the default. Explicit options override the DSN and survive replay.
+Inherited options follow the DSN on reconnect.
+
+Each connection opens a new `cis-metrics-<24 hex digits>.csv` exclusively.
+A successful pool reset starts a separate file. An unavailable destination
+disables collection with a connection warning (01000 on an otherwise
+clean connect). There is no retry in another directory. A later write
+failure stops collection and leaves SQL results intact. The driver flushes
+each record and leaves files for the user to review and remove. Limit
+collection to a diagnostic session. TraceFile is independent and can
+include SQL. The metrics CSV excludes SQL, parameters, identifiers,
+file paths and diagnostic text.
+
+One record covers one execution of a SQLite statement in the buffered
+or streaming query path. Preparation failures before the first step and
+separate internal operations such as catalog lookups have no record.
+A batch or parameter array can produce multiple records.
+
+| Field | Meaning |
+| --- | --- |
+| status | `done`, `partial` for early close while streaming, `error` or `interrupted` (timeout or cancellation). |
+| elapsed_us | Microseconds from the first step through completion or close. Includes waits between streaming fetches and excludes writing the record. |
+| rows_returned | Rows produced by SQLite. A buffered result can finish before the application reads it. |
+| rows_affected | Direct SQLite changes at completion, excluding trigger effects. Zero for reads or unchanged totals. −1 for incomplete execution or an indeterminate count. A later transaction rollback does not revise the record. |
+| fullscan_steps, sorts, autoindex_rows | SQLite full-scan steps, sort operations and rows added to transient indexes. |
+| vm_steps, reprepares | VM operations and automatic recompilations for this execution. Metadata refresh still sees the reprepare count. |
+| statement_bytes | Approximate SQLite memory for the prepared statement at the end of measurement. |
+| cache_hits, cache_misses | Connection cache deltas during this interval, including interleaved work. −1 if unavailable or the counter decreased. |
+
+The [metrics test](tests/test_query_metrics.py) passed on Debian amd64
+through direct W and unixODBC W/A with StepAPI off and on. It checked
+Cyrillic paths, scan/sort versus point lookup, early close, constraint
+errors, interrupted queries and retry, STAT4 rebinding, reset, reconnect
+and a missing folder. The Windows run adds temporary DSN configuration,
+inheritance and override checks.
+
+In a Debian amd64 direct W test with StepAPI off, the median time in
+microseconds per prepared in-memory `SELECT 1` cycle was 5.55 on alpha.2,
+5.68 on alpha.3 with collection off and 13.11 with CSV enabled. The
+cycle included Python ctypes calls for execution, fetch, drain and close.
+Each of 15 rounds rotated the order and measured 10,000 cycles after
+50 warmups per configuration. The first two ranges overlapped. File
+system cost and actual application workloads can differ significantly.
+
 ## STAT4 in 0.7.0-alpha.2
 
 Both bundled engines enable `SQLITE_ENABLE_STAT4`. Existing samples

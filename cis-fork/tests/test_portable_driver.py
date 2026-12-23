@@ -1,0 +1,122 @@
+"""Compile the Windows x86 driver or run a direct ODBC smoke test on Debian and QEMU."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+DRIVER = ROOT / 'sqliteodbc-0.99991'
+TARGETS = {
+    'native': (['gcc'], []),
+    'i386': (['clang', '-m32', '--rtlib=compiler-rt'], ['qemu-i386']),
+    'win32': (['i686-w64-mingw32-gcc'], None),
+}
+for arch, emulator in [('arm-linux-gnueabihf', 'arm'), ('aarch64-linux-gnu', 'aarch64'),
+                       ('riscv64-linux-gnu', 'riscv64')]:
+    TARGETS[emulator] = ([arch + '-gcc'], ['qemu-' + emulator, '-L', '/usr/' + arch])
+
+# Use the actual target headers for libc and set the unixODBC long size
+# from the target compiler. Only the public ODBC declarations are shared.
+ODBC = ('sql.h', 'sqlext.h', 'sqltypes.h', 'sqlucode.h', 'odbcinst.h')
+DEFINES = ['HAVE_LONG_LONG', 'HAVE_SQLLEN', 'HAVE_SQLULEN', 'HAVE_SQLROWCOUNT',
+           'HAVE_SQLSETPOSIROW', 'PTRDIFF_T=ptrdiff_t', 'CIS_UNICODE', 'WITHOUT_SHELL']
+DEFINES += ['HAVE_SQLITE3' + name for name in (
+    'COLUMNTABLENAME', 'COLUMNDATABASENAME', 'COLUMNORIGINNAME', 'LOADEXTENSION',
+    'PREPAREV2', 'VFS', 'PROFILE', 'CLOSEV2', 'STRNICMP', 'TABLECOLUMNMETADATA')]
+
+PROBE = r'''
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sql.h>
+#include <sqlext.h>
+#define OK(call) do { SQLRETURN ret=(call); if (!SQL_SUCCEEDED(ret)) { fprintf(stderr,"%s returned %d at %d\n",#call,ret,__LINE__);return 1;} }while(0)
+#define CHECK(cond) do { if (!(cond)) {fprintf(stderr,"check failed %s\n",#cond);return 1;} }while(0)
+#define EXEC(text) OK(SQLExecDirectW(s,(SQLWCHAR *)u##text,SQL_NTS))
+int main(void) {
+    SQLHENV env;
+    SQLHDBC db;
+    SQLHSTMT s;
+    SQLLEN n;
+    int64_t value;
+    CHECK(sizeof(SQLLEN)==sizeof(void *) && sizeof(SQLINTEGER)==4 && sizeof(SQLWCHAR)==2);
+    OK(SQLAllocHandle(SQL_HANDLE_ENV,SQL_NULL_HANDLE,&env));
+    OK(SQLSetEnvAttr(env,SQL_ATTR_ODBC_VERSION,(SQLPOINTER)SQL_OV_ODBC3,0));
+    OK(SQLAllocHandle(SQL_HANDLE_DBC,env,&db));
+    OK(SQLDriverConnectW(db,NULL,(SQLWCHAR *)u"Database=:memory:;StepAPI=1;QueryMetrics=1;",SQL_NTS,NULL,0,NULL,SQL_DRIVER_NOPROMPT));
+    OK(SQLAllocHandle(SQL_HANDLE_STMT,db,&s));
+    EXEC("CREATE TABLE t(id INTEGER PRIMARY KEY, n BIGINT)");
+    OK(SQLSetConnectAttrW(db,SQL_ATTR_AUTOCOMMIT,(SQLPOINTER)SQL_AUTOCOMMIT_OFF,0));
+    EXEC("INSERT INTO t VALUES(1,9007199254740993)");
+    OK(SQLRowCount(s,&n));
+    CHECK(n==1);
+    OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_COMMIT));
+    EXEC("UPDATE t SET n=2");
+    OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_ROLLBACK));
+    EXEC("SELECT n FROM t WHERE id=1 AND cis_casefold_u16_0(char(1025))=char(1105) AND sqlite_compileoption_used('ENABLE_STAT4')");
+    OK(SQLFetch(s));
+    OK(SQLGetData(s,1,SQL_C_SBIGINT,&value,sizeof(value),&n));
+    CHECK(n==8 && value==INT64_C(9007199254740993) && SQLFetch(s)==SQL_NO_DATA);
+    OK(SQLFreeHandle(SQL_HANDLE_STMT,s));
+    OK(SQLEndTran(SQL_HANDLE_DBC,db,SQL_ROLLBACK));
+    OK(SQLDisconnect(db));
+    OK(SQLFreeHandle(SQL_HANDLE_DBC,db));
+    OK(SQLFreeHandle(SQL_HANDLE_ENV,env));
+    printf("PASS direct ODBC SQLLEN=%d BIGINT, Unicode, STAT4, commit/rollback\n",(int)sizeof(SQLLEN));
+    return 0;
+}
+'''
+
+
+def check_target(target, folder):
+    compiler, emulator = TARGETS[target]
+    flags = ['-std=gnu11', '-O0', '-Ithird_party/sqlite', '-I' + str(folder)]
+    flags.extend('-D' + key for key in DEFINES)
+
+    def build(*args):
+        subprocess.run([*compiler, *flags, *args], check=True, cwd=ROOT)
+
+    if target == 'win32':
+        version = (DRIVER / 'VERSION').read_text().strip()
+        resource = (DRIVER / 'resource.h.in').read_text().replace('--VERS--', version)
+        (folder / 'resource3.h').write_text(resource.replace('--VERS_C--', ','.join(version.split('.')[:2])))
+        build('-Wall', '-Werror', '-DHAVE_SQLROWOFFSET', '-c', DRIVER / 'sqlite3odbc.c',
+              '-o', folder / 'driver.o')
+        print('PASS Windows x86 driver object only')
+        return
+
+    for name in ODBC:
+        shutil.copyfile(Path('/usr/include') / name, folder / name)
+    (folder / 'probe.c').write_text(PROBE)
+    build('-DSIZEOF_LONG_INT=__SIZEOF_LONG__', '-DHAVE_UNIXODBC', '-DUSE_DLOPEN_FOR_GPPS',
+          '-DHAVE_LOCALECONV', '-DHAVE_USLEEP', '-DSETSTMTOPTION_LAST_ARG_TYPE=SQLULEN',
+          '-DSQLROWCOUNT=SQLULEN', '-DCOLATTRIBUTE_LAST_ARG_TYPE=SQLLEN *',
+          '@cis-fork/packaging/sqlite-features.rsp', folder / 'probe.c',
+          DRIVER / 'sqlite3odbc.c', 'cis-fork/unicode/cis_unicode.c', 'third_party/sqlite/sqlite3.c',
+          '-o', folder / 'probe', '-ldl', '-lm', '-pthread')
+    subprocess.run([*emulator, folder / 'probe'], cwd=folder, check=True, timeout=60,
+                   env={**os.environ, 'TMPDIR': str(folder)})
+    report, = folder.glob('cis-metrics-*.csv')
+    with report.open(encoding='ascii', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    if ([r['rows_affected'] for r in rows] != ['0', '1', '1', '0']
+            or rows[-1]['rows_returned'] != '1' or any(r['status'] != 'done' for r in rows)):
+        raise RuntimeError(f'Unexpected {target} counters {rows}')
+    print('PASS CSV counts', target)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('targets', nargs='+', choices=TARGETS)
+    for target in parser.parse_args().targets:
+        print('Checking', target, flush=True)
+        with tempfile.TemporaryDirectory(prefix='cis-port-') as temp:
+            check_target(target, Path(temp))
+
+
+if __name__ == '__main__':
+    main()

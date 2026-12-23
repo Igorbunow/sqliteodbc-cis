@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**Test version 0.7.0-alpha.2** targets Windows x64 with SQLite 3.55.0. The installer
+**Test version 0.7.0-alpha.3** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
@@ -512,7 +512,7 @@ The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows C
 
 The `ForceOEMCP` flag is a registered DSN policy, not a connection-string option. With the flag set to 1, the driver enables existing OEMCP conversion even when an incoming connection string says OEMCP=0. The effective OEMCP value is used in the returned connection string. With the flag absent or zero, existing upstream precedence is retained. SQLConnect and SQLDriverConnect paths are covered; the regular connection prompt remains unchanged. This does not force CP1251 on non-Russian systems, change Unicode SQL types, or modify SQLite storage. The upstream conversion still uses its original Windows code-page selection logic. Characters outside the chosen ANSI code page may be lost; use WCHAR clients for full Unicode.
 
-Alpha.16 adds General, Compatibility, Advanced and Diagnostics tabs.
+The DSN editor has General, Compatibility, Advanced, Metrics and Diagnostics tabs.
 Hover over a setting or focus it and press F1 for help. Use the arrow keys
 on the tab strip to change pages. Default sets the lock timeout to 100000 ms.
 The Diagnostics page shows the driver bitness and Windows ANSI and OEM code
@@ -520,6 +520,29 @@ pages of the configuration process. A client's thread code page may differ.
 Description uses the existing `Description` profile key. The
 interactive connection prompt applies connection options and leaves the
 registered DSN alone. See [alpha.14 acceptance](https://github.com/Igorbunow/sqliteodbc-cis/blob/experimental/unicode-search/cis-fork/tests/WINDOWS-ACCEPTANCE.md#alpha14-dsn-dialog).
+
+### Query metrics in 0.7.0-alpha.3
+
+On the **Metrics** tab in the Windows DSN editor or connection prompt,
+select **Collect query metrics**. Leave **Output folder** empty to use
+the user's temporary directory, or enter an existing writable directory
+with an absolute drive path. Save and reconnect. Collection defaults to
+off. The equivalent connection options are `QueryMetrics=1` and
+`QueryMetricsDir=C:\Logs`. An explicit `QueryMetrics=0` overrides a
+saved setting. An empty `QueryMetricsDir=` selects the default folder.
+
+Each connection creates a new `cis-metrics-*.csv`. The driver never
+appends to an existing file. Reports contain timing, row counts,
+SQLite statement counters and cache activity. SQL, bound values, paths
+and names are excluded. Keep TraceFile off to avoid recording SQL in
+a separate trace. Use a private folder, limit collection to a test
+session and remove reports when finished. Reports are flushed on every
+record and remain after disconnect. They can grow during long sessions.
+
+An unavailable folder disables collection for the connection with a
+warning. No alternate folder is used. Later write failures stop logging
+without retrying the SQL. Check the CSV after testing. For StepAPI the
+elapsed interval includes time the application spends between fetches.
 
 ### Alpha.15 trace file and diagnostics
 

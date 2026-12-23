@@ -266,7 +266,7 @@ Keep the [0.3.0 assessment](AUDIT-0.3.0.md) as historical evidence.
 Upgrade from 0.6.0 and all 33 regression stages passed on the installed
 Windows x64 build. Keep the [compatibility fixture](ODBC_API.md#fts3-and-fts4-in-070-alpha1)
 and the existing 3.46.1 checks. The release stays in development until
-the following increments pass. No ports are scheduled in 0.7.
+the following increments pass. Portability checks start now. Additional release targets follow later.
 
 ### Alpha.2 planner statistics
 
@@ -275,18 +275,19 @@ cover skewed values, plans, repeated bindings and the cost of ANALYZE.
 Verify rollback and commit on disposable copies and visibility through
 the other engine. Never analyze user databases on connect or upgrade.
 Hide the two planner tables in listings and verify exact opt-in, direct
-reads and cursor protection. Windows upgrade from alpha.1 is pending.
+reads and cursor protection. The [Windows upgrade from alpha.1](tests/WINDOWS-ACCEPTANCE.md#070-alpha2-planner-statistics)
+passed both stages, all six ODBC configurations and independent checks
+on 14 databases.
 
 ### Alpha.3 performance diagnostics
 
-Default off. Keep existing tracing independent. Collect elapsed time,
-rows returned and affected, full-scan steps, sorts, automatic indexes,
-VM steps, reprepares, statement memory and connection cache hits/misses.
-Document units, scope, partial results and unknown counts. No SQL text,
-parameters, database paths or customer data in the metrics. Preserve
-reprepare detection, including the alpha.2 alternating bindings. Check
-indexed versus scan/sort queries, early close, cancellation, errors,
-connection reuse, reset and overhead with collection off and on.
+Alpha.3 adds [query metrics](ODBC_API.md#query-metrics-in-070-alpha3)
+in the GUI, DSN and connection string. Collection defaults to off.
+Each connection writes a separate numeric CSV in the temporary folder
+or a folder selected by the user. TraceFile stays independent. Debian
+passed all six ODBC configurations, including STAT4 reprepare counts.
+The Windows upgrade from alpha.2 and the three `--metrics` stages
+(engine parity, statistics and query metrics) are pending.
 
 ### Alpha.4 SQLite Engine settings
 
@@ -334,6 +335,37 @@ existing legacy fixture. Inspect Capture CIS and Altium table lists on
 the actual draft with FTS3/4 and analyzed tables, alongside the live
 Derive, search, BIGINT and DbLib checks. Follow the release checks below.
 
+### Portability checks during 0.7
+
+Keep Windows x64 as the release target. Repeat the [driver checks](tests/test_portable_driver.py)
+when changing architecture-sensitive code in the remaining increments.
+Use SQLLEN for counts at the ODBC boundary and explicit widths for SQLite
+values. Check conversions and allocation bounds on both pointer sizes.
+Isolate filesystem, timing and UI dependencies.
+
+```sh
+python3 -B cis-fork/tests/test_portable_driver.py win32 native i386 arm aarch64 riscv64
+```
+
+Alpha.3 passed on Debian with the bundled SQLite sources. The probe
+checks BIGINT 9007199254740993, Unicode folding, STAT4, row counts,
+commit, rollback and the resulting CSV. It links the driver directly
+using unixODBC headers with the target long size.
+
+| Target | Evidence | Remaining coverage |
+| --- | --- | --- |
+| Windows x86 | MinGW compiled the driver object with warnings as errors. | DLL, installer, 32-bit manager and application tests. |
+| Linux amd64 | Direct probe with 8-byte SQLLEN. The separate metrics tests passed through unixODBC. | Packaged driver, DSN and deployment tests. |
+| Linux i386, ARM hard float | QEMU user mode passed with 4-byte SQLLEN. | Target managers, packages and native tests. |
+| Linux AArch64, RISC-V64 | QEMU user mode passed with 8-byte SQLLEN. | Target managers, packages and native tests. |
+
+The command needs the requested toolchains. Use i686 MinGW for Windows,
+GCC and unixODBC headers for native Linux, Clang with the 32-bit C
+runtime and compiler-rt for i386, and matching GNU cross compilers
+with their target sysroots for ARM and RISC-V. QEMU user mode runs
+the four foreign Linux executables. Add further targets when a toolchain
+and repeatable checks are available.
+
 ## Later work
 
 Choose subsequent increments independently. Each requires a use case
@@ -344,7 +376,7 @@ the current capabilities and original priorities.
 | --- | --- |
 | Linguistic ordering | Agree on locale-specific ordering, versioning and a cross-client index migration strategy separately from NFC/NFD. |
 | Named parameters and optional APIs | Keep positional binding. Revisit only with a client contract. The [optional interfaces](AUDIT-0.3.0.md#optional-interfaces-and-exclusions) and CARRAY need ownership and lifetime rules. Leave DBPAGE disabled. |
-| Ports | Windows x86 follows count and ABI checks. Linux amd64 distribution and ARM64 need their own manager and installer tests. Require connect, read, write and rollback per target. Keep XP, Capture 17.x and other architectures separate. |
+| Ports | Select Windows x86 and Linux targets individually. For each, verify ABI, packaging, native driver manager, DSNs, connect, read, write, rollback and upgrade on the target. Keep XP and Capture 17.x separate. |
 
 ## Release checks
 

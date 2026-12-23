@@ -456,12 +456,6 @@ xfree_(void *x, char *file, int line)
     free(p);
 }
 
-static void
-xfree__(void *x)
-{
-    xfree_(x, "unknown location", 0);
-}
-
 static char *
 xstrdup_(const char *str, char *file, int line)
 {
@@ -1546,7 +1540,7 @@ static void
 drvgetgpps(DBC *d)
 {
     void *lib;
-    int (*gpps)();
+    ProfileReader gpps;
 
     lib = dlopen("libodbcinst.so.2", RTLD_LAZY);
     if (!lib) {
@@ -1562,7 +1556,7 @@ drvgetgpps(DBC *d)
 	lib = dlopen("libiodbcinst.so", RTLD_LAZY);
     }
     if (lib) {
-	gpps = (int (*)()) dlsym(lib, "SQLGetPrivateProfileString");
+	gpps = (ProfileReader)dlsym(lib, "SQLGetPrivateProfileString");
 	if (!gpps) {
 	    dlclose(lib);
 	    return;
@@ -1723,13 +1717,206 @@ copy_result_text(sqlite3_stmt *stmt, int col, int **sizes, int slots, int index,
     }
     return copy;
 }
+/* Query metrics and timeouts share the same elapsed-time clock. */
+static sqlite3_int64
+elapsed_clock_us(void)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    LARGE_INTEGER ticks, hz;
+
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&ticks);
+    return ticks.QuadPart / hz.QuadPart * 1000000 +
+           ticks.QuadPart % hz.QuadPart * 1000000 / hz.QuadPart;
+#elif defined(CLOCK_MONOTONIC)
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (sqlite3_int64) ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#else
+    struct timeval tv;
+
+    gettimeofday(&tv, NULL);
+    return (sqlite3_int64) tv.tv_sec * 1000000 + tv.tv_usec;
+#endif
+}
+
+/* SQLGetTypeInfo owns a single allocation, unlike a buffered rowset. */
+static void
+free_type_rows(char **rows)
+{
+    xfree(rows);
+}
+
+static void freep(void *);
+
+/* A metrics record contains only fixed status labels and numeric values.
+ * Keep this independent of the trace callback, which can receive SQL. */
+static void
+metrics_close(DBC *d)
+{
+    if (d->metrics) fclose(d->metrics);
+    d->metrics = NULL;
+    freep(&d->metrics_dir);
+}
+
+#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3037000
+#define CIS_QUERY_METRICS 1
+#include <fcntl.h>
+#include <sys/stat.h>
+
+/* Never append to an existing file, including another connection's log.
+ * An empty directory selects the current user's temporary directory. */
+static FILE *
+metrics_file(const char *dir)
+{
+    unsigned char id[12];
+    char name[64];
+    size_t i;
+    FILE *out;
+    int fd;
+
+    sqlite3_randomness(sizeof(id), id);
+    strcpy(name, "cis-metrics-");
+    for (i = 0; i < sizeof(id); ++i)
+        sprintf(name + 12 + 2*i, "%02x", (unsigned)id[i]);
+    strcat(name, ".csv");
+#if defined(_WIN32) || defined(_WIN64)
+    {
+        WCHAR path[1104];
+        DWORD n;
+
+        if (*dir) {
+            n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dir, -1, path, 1040);
+            if (!n || n < 4 || path[1] != L':' ||
+                (path[2] != L'\\' && path[2] != L'/')) return NULL;
+            --n;
+        } else {
+            n = GetTempPathW(1040, path);
+            if (!n || n >= 1040) return NULL;
+        }
+        if (path[n-1] != L'\\' && path[n-1] != L'/') path[n++] = L'\\';
+        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, path+n, 64)) return NULL;
+        fd = _wopen(path, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY | _O_NOINHERIT,
+                    _S_IREAD | _S_IWRITE);
+        if (fd < 0) return NULL;
+        out = _fdopen(fd, "wb");
+        if (!out) _close(fd);
+    }
+#else
+    {
+        char path[1104];
+        int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
+        if (!*dir) dir = getenv("TMPDIR");
+        if (!dir || !*dir) dir = "/tmp";
+        if (*dir != '/' || strlen(dir) >= 1040) return NULL;
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        fd = open(path, flags, 0600);
+        if (fd < 0) return NULL;
+        out = fdopen(fd, "w");
+        if (!out) close(fd);
+    }
+#endif
+    if (out && (fputs("status,elapsed_us,rows_returned,rows_affected,fullscan_steps,"
+                      "sorts,autoindex_rows,vm_steps,reprepares,statement_bytes,"
+                      "cache_hits,cache_misses\n", out) < 0 || fflush(out))) {
+        fclose(out);
+        return NULL;
+    }
+    return out;
+}
+
+static int
+cache_count(sqlite3 *db, int kind)
+{
+    int value, high;
+    return sqlite3_db_status(db, kind, &value, &high, 0) == SQLITE_OK && value >= 0
+        ? value : -1;
+}
+
+static int
+cache_delta(sqlite3 *db, int kind, int before)
+{
+    int after = cache_count(db, kind);
+    return before >= 0 && after >= before ? after - before : -1;
+}
+
+static void
+metrics_begin(STMT *s, sqlite3_stmt *q)
+{
+    DBC *d = s->dbc;
+    QueryMetrics *m = &s->measurement;
+
+    if (!d->metrics) return;
+    sqlite3_stmt_status(q, SQLITE_STMTSTATUS_FULLSCAN_STEP, 1);
+    sqlite3_stmt_status(q, SQLITE_STMTSTATUS_SORT, 1);
+    sqlite3_stmt_status(q, SQLITE_STMTSTATUS_AUTOINDEX, 1);
+    sqlite3_stmt_status(q, SQLITE_STMTSTATUS_VM_STEP, 1);
+    /* The existing metadata refresh owns the reset of this counter. */
+    m->reprepares = -sqlite3_stmt_status(q, SQLITE_STMTSTATUS_REPREPARE, 0);
+    m->hits = cache_count(d->sqlite, SQLITE_DBSTATUS_CACHE_HIT);
+    m->misses = cache_count(d->sqlite, SQLITE_DBSTATUS_CACHE_MISS);
+    m->changes = sqlite3_total_changes64(d->sqlite);
+    m->rows = 0;
+    m->active = 1;
+    m->start = elapsed_clock_us();
+}
+
+static void
+metrics_finish(STMT *s, sqlite3_stmt *q, int rc)
+{
+    DBC *d = s->dbc;
+    QueryMetrics *m = &s->measurement;
+    sqlite3_int64 elapsed, affected = 0;
+    const char *status;
+    char line[384];
+
+    if (!m->active) return;
+    m->active = 0;
+    if (!d->metrics) return;
+    elapsed = elapsed_clock_us() - m->start;
+    if (rc == SQLITE_DONE) {
+        status = "done";
+        /* DDL may leave sqlite3_changes64 at a previous write's value.
+         * Count only direct writes, never trigger side effects. */
+        if (!sqlite3_stmt_readonly(q) && sqlite3_total_changes64(d->sqlite) != m->changes) {
+            affected = sqlite3_changes64(d->sqlite);
+            if (!affected) affected = -1;
+        }
+    } else {
+        status = rc == SQLITE_ROW ? "partial" :
+            (rc & 255) == SQLITE_INTERRUPT ? "interrupted" : "error";
+        affected = -1;
+    }
+    m->reprepares += sqlite3_stmt_status(q, SQLITE_STMTSTATUS_REPREPARE, 0);
+    sqlite3_snprintf(sizeof(line), line, "%s,%lld,%lld,%lld,%d,%d,%d,%d,%lld,%d,%d,%d\n",
+        status, elapsed >= 0 ? elapsed : -1, m->rows, affected,
+        sqlite3_stmt_status(q, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0),
+        sqlite3_stmt_status(q, SQLITE_STMTSTATUS_SORT, 0),
+        sqlite3_stmt_status(q, SQLITE_STMTSTATUS_AUTOINDEX, 0),
+        sqlite3_stmt_status(q, SQLITE_STMTSTATUS_VM_STEP, 0), m->reprepares,
+        sqlite3_stmt_status(q, SQLITE_STMTSTATUS_MEMUSED, 0),
+        cache_delta(d->sqlite, SQLITE_DBSTATUS_CACHE_HIT, m->hits),
+        cache_delta(d->sqlite, SQLITE_DBSTATUS_CACHE_MISS, m->misses));
+    if (fputs(line, d->metrics) < 0 || fflush(d->metrics)) metrics_close(d);
+}
+#else
+#define metrics_begin(s,q) ((void)0)
+#define metrics_finish(s,q,rc) ((void)0)
+#endif
+
 /* sqlite3_step may recompile a prepared query after a schema change.
  * Consume the counter once per execution, including empty results. */
 static int
-result_reprepared(sqlite3_stmt *stmt)
+result_reprepared(STMT *s, sqlite3_stmt *stmt)
 {
 #if defined(SQLITE_STMTSTATUS_REPREPARE) && !defined(SQLITE_DYNLOAD)
-    return sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 1) != 0;
+    int count = sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_REPREPARE, 1);
+    if (s->measurement.active) s->measurement.reprepares += count;
+    return count != 0;
 #else
     return 0;
 #endif
@@ -2179,19 +2366,21 @@ retrieve:
         }
 	ncol = sqlite3_column_count(tres.stmt);
         if (keep) s->s3stmt_noreset = 0;
+        metrics_begin(s, tres.stmt);
 	while (1) {
 	    if (!s->returning_rows && s->max_rows && tres.nrow >= s->max_rows) {
 		rc = SQLITE_OK;
 		goto tbldone;
 	    }
 	    rc = sqlite3_step(tres.stmt);
+            if (rc == SQLITE_ROW && s->measurement.active) ++s->measurement.rows;
             /* Limit displayed rows, never the writes or later parameter sets. */
             if (rc == SQLITE_ROW && s->returning_rows && s->max_rows &&
                 tres.nrow >= s->max_rows) continue;
 	    if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
                 if (tres.nrow == 0) {
                     ncol = sqlite3_column_count(tres.stmt);
-                    if (result_reprepared(tres.stmt) && s->isselect == 1) {
+                    if (result_reprepared(s, tres.stmt) && s->isselect == 1) {
                         s->guessed_types = 1;
                     }
                 }
@@ -2202,6 +2391,7 @@ retrieve:
 	    }
 	    if (rc != SQLITE_ROW) {
                 if (error && rc != SQLITE_DONE) capture_failure(error, d->sqlite, rc, 0);
+                metrics_finish(s, tres.stmt, rc);
 		if (keep) {
 		    dbtraceapi(d, "sqlite3_reset", 0);
 		    rc = sqlite3_reset(tres.stmt);
@@ -2227,6 +2417,7 @@ retrieve:
     }
 tbldone:
     if (tres.stmt) {
+        metrics_finish(s, tres.stmt, rc == SQLITE_OK ? SQLITE_ROW : rc);
 	if (keep) {
 	    if (!s->s3stmt_noreset) {
 		dbtraceapi(d, "sqlite3_reset", 0);
@@ -2678,28 +2869,10 @@ row_transfer_busy(STMT *s)
 
 static SQLRETURN column_data(STMT *s, SQLPOINTER *token);
 static SQLRETURN column_chunk(STMT *s, SQLPOINTER data, SQLLEN len);
-/* Both timeout settings use the same elapsed-time clock. */
 static sqlite3_int64
 elapsed_clock_ms(void)
 {
-#if defined(_WIN32) || defined(_WIN64)
-    LARGE_INTEGER ticks, hz;
-
-    QueryPerformanceFrequency(&hz);
-    QueryPerformanceCounter(&ticks);
-    return ticks.QuadPart / hz.QuadPart * 1000 +
-           ticks.QuadPart % hz.QuadPart * 1000 / hz.QuadPart;
-#elif defined(CLOCK_MONOTONIC)
-    struct timespec ts;
-
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (sqlite3_int64) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-#else
-    struct timeval tv;
-
-    gettimeofday(&tv, NULL);
-    return (sqlite3_int64) tv.tv_sec * 1000 + tv.tv_usec / 1000;
-#endif
+    return elapsed_clock_us() / 1000;
 }
 
 static int
@@ -7269,6 +7442,7 @@ stream_columns(STMT *s, int ncols)
         mkbindcols(s, ncols) != SQL_SUCCESS) {
         s->ncols = 0;
         dbtraceapi(d, "sqlite3_finalize", 0);
+        metrics_finish(s, s->s3stmt, SQLITE_NOMEM);
         sqlite3_finalize(s->s3stmt);
         s->s3stmt = NULL;
         d->cur_s3stmt = NULL;
@@ -7301,12 +7475,14 @@ s3stmt_step(STMT *s)
 	return SQL_ERROR;
     }
     s->s3stmt_noreset = 0;
+    if (s->s3stmt_rownum < 0) metrics_begin(s, s->s3stmt);
     rc = sqlite3_step(s->s3stmt);
+    if (rc == SQLITE_ROW && s->measurement.active) ++s->measurement.rows;
     if (rc == SQLITE_ROW || rc == SQLITE_DONE) {
 	++s->s3stmt_rownum;
 	ncols = sqlite3_column_count(s->s3stmt);
         if (s->s3stmt_rownum == 0 &&
-            (result_reprepared(s->s3stmt) || s->ncols != ncols)) {
+            (result_reprepared(s, s->s3stmt) || s->ncols != ncols)) {
             d->s3stmt_needmeta = 1;
         }
         if (d->s3stmt_needmeta && s->s3stmt_rownum == 0 && ncols > 0 &&
@@ -7318,6 +7494,7 @@ s3stmt_step(STMT *s)
 	    freeresult(s, 0);
 	    s->nrows = 0;
             s->stream_total = s->s3stmt_rownum;
+            metrics_finish(s, s->s3stmt, SQLITE_DONE);
 	    dbtraceapi(d, "sqlite3_finalize", 0);
 	    sqlite3_finalize(s->s3stmt);
 	    s->s3stmt = NULL;
@@ -7422,6 +7599,7 @@ s3stmt_step(STMT *s)
     }
 killstmt:
     capture_failure(&error, d->sqlite, rc, 0);
+    metrics_finish(s, s->s3stmt, rc == SQLITE_ROW ? SQLITE_NOMEM : rc);
     dbtraceapi(d, "sqlite3_reset", 0);
     rc = sqlite3_reset(s->s3stmt);
     s->s3stmt_noreset = 1;
@@ -7451,6 +7629,7 @@ s3stmt_end(STMT *s)
     d = (DBC *) s->dbc;
     if (!s->s3stmt_noreset) {
 	dbtraceapi(d, "sqlite3_reset", 0);
+        metrics_finish(s, s->s3stmt, SQLITE_ROW);
 	sqlite3_reset(s->s3stmt);
 	s->s3stmt_noreset = 1;
 	s->s3stmt_rownum = -1;
@@ -7485,6 +7664,7 @@ s3stmt_drop(STMT *s)
 {
     if (s->s3stmt) {
 	DBC *d = (DBC *) s->dbc;
+        metrics_finish(s, s->s3stmt, SQLITE_ROW);
 
 	if (d) {
 	    dbtraceapi(d, "sqlite3_finalize", 0);
@@ -7794,9 +7974,9 @@ connection_string(char *buf, size_t cap, const ConnectionOption *options,
 #endif
         if (!s) continue;
 #if defined(_WIN32) || defined(_WIN64)
-        /* Windows stores Database as UTF-8 and other fields in the ACP. */
-        if (*s && (wide ? strcmp(options->key, "Database") != 0
-                        : strcmp(options->key, "Database") == 0)) {
+        /* Path attributes are UTF-8. Other fields use the ACP. */
+        if (*s && !!wide != (!strcmp(options->key, "Database") ||
+                            !strcmp(options->key, "QueryMetricsDir"))) {
             converted = wide ? wmb_to_utf((char *)s, -1) : utf_to_wmb((char *)s, -1);
             if (!converted) return 0;
             s = converted;
@@ -21997,6 +22177,7 @@ drvfreeconnect(SQLHDBC dbc)
 	}
     }
     drvrelgpps(d);
+    metrics_close(d);
     d->magic = DEAD_MAGIC;
     if (d->trace) {
 	fclose(d->trace);
@@ -22377,6 +22558,17 @@ reset_connection(DBC *d, SQLULEN value)
             connection_defaults(d);
             memset(d->browse, 0, sizeof(d->browse));
             d->t0 = d->s3stmt_needmeta = 0;
+#ifdef CIS_QUERY_METRICS
+            if (d->metrics) {
+                fclose(d->metrics);
+                d->metrics = metrics_file(d->metrics_dir);
+                if (!d->metrics) {
+                    metrics_close(d);
+                    setstatd(d, 0, "Query metrics unavailable after reset", "01000");
+                    return SQL_SUCCESS_WITH_INFO;
+                }
+            }
+#endif
             return SQL_SUCCESS;
 restore:
             d->sqlite = old;
@@ -22914,6 +23106,26 @@ getdsnattr(char *dsn, char *attr, char *out, int outLen)
 }
 #endif
 
+/* An unavailable optional sink must never turn a successful connect
+ * into a failure or redirect the report to another location. */
+static SQLRETURN
+metrics_open(DBC *d, SQLRETURN result, int enabled, const char *dir)
+{
+    metrics_close(d);
+    if (!SQL_SUCCEEDED(result) || !enabled) return result;
+#ifdef CIS_QUERY_METRICS
+    d->metrics_dir = xstrdup(dir);
+    if (d->metrics_dir) d->metrics = metrics_file(dir);
+    if (d->metrics) return result;
+    metrics_close(d);
+#else
+    (void)dir;
+#endif
+    if (result == SQL_SUCCESS)
+        setstatd(d, 0, "Query metrics unavailable, collection disabled", "01000");
+    return SQL_SUCCESS_WITH_INFO;
+}
+
 /* A reused connection handle must never inherit a previous trace target. */
 static void
 SetTraceFile(DBC *d, const char *path)
@@ -22957,7 +23169,7 @@ load_query_seconds(DBC *d, const char *text)
 /* Let the installer API resolve the current user/system configuration
  * scope. The DSN key still follows the existing Windows ANSI API. */
 static int
-read_database_path(const char *dsn, char *path, int capacity)
+read_profile_path(const char *dsn, const WCHAR *key, char *path, int capacity)
 {
     WCHAR section[SQL_MAX_DSN_LENGTH + 1], value[1041] = { 0 };
     int n;
@@ -22965,14 +23177,20 @@ read_database_path(const char *dsn, char *path, int capacity)
     path[0] = 0;
     if (!dsn || !*dsn) return 1;
     if (!MultiByteToWideChar(CP_ACP, 0, dsn, -1, section, array_size(section))) return 0;
-    n = SQLGetPrivateProfileStringW(section, L"Database", L"", value,
+    n = SQLGetPrivateProfileStringW(section, key, L"", value,
                                     array_size(value), L"ODBC.INI");
     if (n < 0 || n >= (int)array_size(value) - 1) return 0;
     return WideCharToMultiByte(CP_UTF8, 0, value, -1, path, capacity, NULL, NULL) > 0;
 }
 
 static int
-write_database_path(const char *dsn, const char *path)
+read_database_path(const char *dsn, char *path, int capacity)
+{
+    return read_profile_path(dsn, L"Database", path, capacity);
+}
+
+static int
+write_profile_path(const char *dsn, const WCHAR *key, const char *path)
 {
     WCHAR section[SQL_MAX_DSN_LENGTH + 1], value[1040];
     char actual[1040];
@@ -22980,8 +23198,8 @@ write_database_path(const char *dsn, const char *path)
     return MultiByteToWideChar(CP_ACP, 0, dsn, -1, section, array_size(section)) &&
            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
                                value, array_size(value)) &&
-           SQLWritePrivateProfileStringW(section, L"Database", value, L"ODBC.INI") &&
-           read_database_path(dsn, actual, sizeof(actual)) && !strcmp(actual, path);
+           SQLWritePrivateProfileStringW(section, key, value, L"ODBC.INI") &&
+           read_profile_path(dsn, key, actual, sizeof(actual)) && !strcmp(actual, path);
 }
 /* Only the registered profile can enable these compatibility policies. */
 static int
@@ -23019,6 +23237,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char decimals[32] = "";
     char checkvalues[32] = "";
     char exact_shadow[32] = "";
+    char metrics[32] = "", metrics_dir[sizeof(buf)] = "";
     char trunc_ts[32] = "";
     char strict_len[32] = "";
     char legacy_time[32] = "";
@@ -23093,6 +23312,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
+    getdsnattr(buf, "QueryMetrics", metrics, sizeof(metrics));
+    getdsnattr(buf, "QueryMetricsDir", metrics_dir, sizeof(metrics_dir));
     getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
@@ -23154,6 +23375,15 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "DecimalTypes", "0", decimals, sizeof(decimals), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     SQLGetPrivateProfileString(buf, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
+    SQLGetPrivateProfileString(buf, "QueryMetrics", "0", metrics, sizeof(metrics), ODBC_INI);
+#if defined(_WIN32) || defined(_WIN64)
+    if (!read_profile_path(buf, L"QueryMetricsDir", metrics_dir, sizeof(metrics_dir))) {
+        setstatd(d, -1, "cannot read query metrics directory", "HY090");
+        return SQL_ERROR;
+    }
+#else
+    SQLGetPrivateProfileString(buf, "QueryMetricsDir", "", metrics_dir, sizeof(metrics_dir), ODBC_INI);
+#endif
     SQLGetPrivateProfileString(buf, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     SQLGetPrivateProfileString(buf, "StrictDataLength", "0", strict_len, sizeof(strict_len), ODBC_INI);
     SQLGetPrivateProfileString(buf, "LegacyTimeText", "0", legacy_time, sizeof(legacy_time), ODBC_INI);
@@ -23268,6 +23498,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     }
     ret = dbopen(d, dbname, isu, buf, sflag, spflag, ntflag,
 		  jmode, busy);
+    ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
     if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
@@ -23417,6 +23648,7 @@ drvdisconnect(SQLHDBC dbc)
     }
     desc_clear(d);
     SetTraceFile(d, NULL);
+    metrics_close(d);
     d->trans_disable = 0;
     freep(&d->dbname);
     freep(&d->dsn);
@@ -23473,8 +23705,10 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     int decimals_supplied;
     char checkvalues[32] = "";
     char exact_shadow[32] = "";
+    char metrics[32] = "", metrics_dir[sizeof(buf)] = "";
     int checkvalues_supplied;
     int exact_shadow_supplied;
+    int metrics_supplied, metrics_dir_supplied;
     char trunc_ts[32] = "";
     int trunc_ts_supplied;
     char strict_len[32] = "";
@@ -23574,6 +23808,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     decimals_supplied = getdsnattr(buf, "DecimalTypes", decimals, sizeof(decimals));
     checkvalues_supplied = getdsnattr(buf, "CheckCursorValues", checkvalues, sizeof(checkvalues));
     exact_shadow_supplied = getdsnattr(buf, "ExactShadowTables", exact_shadow, sizeof(exact_shadow));
+    metrics_supplied = getdsnattr(buf, "QueryMetrics", metrics, sizeof(metrics));
+    metrics_dir_supplied = getdsnattr(buf, "QueryMetricsDir", metrics_dir, sizeof(metrics_dir));
     trunc_ts_supplied = getdsnattr(buf, "TruncateTimestamp", trunc_ts, sizeof(trunc_ts));
     strict_len_supplied = getdsnattr(buf, "StrictDataLength", strict_len, sizeof(strict_len));
     legacy_time_supplied = getdsnattr(buf, "LegacyTimeText", legacy_time, sizeof(legacy_time));
@@ -23590,6 +23826,10 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", checkvalues, sizeof(checkvalues), ODBC_INI);
     if (dsn[0] && !exact_shadow_supplied)
         SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", exact_shadow, sizeof(exact_shadow), ODBC_INI);
+    if (dsn[0] && !metrics_supplied)
+        SQLGetPrivateProfileString(dsn, "QueryMetrics", "0", metrics, sizeof(metrics), ODBC_INI);
+    if (dsn[0] && !metrics_dir_supplied)
+        SQLGetPrivateProfileString(dsn, "QueryMetricsDir", "", metrics_dir, sizeof(metrics_dir), ODBC_INI);
     if (dsn[0] && !trunc_ts_supplied)
         SQLGetPrivateProfileString(dsn, "TruncateTimestamp", "0", trunc_ts, sizeof(trunc_ts), ODBC_INI);
     if (dsn[0] && !strict_len_supplied)
@@ -23773,6 +24013,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
             {"DecimalTypes", decimals_supplied ? (d->decimal_types ? "1" : "0") : NULL},
             {"CheckCursorValues", checkvalues_supplied ? (d->check_cursor_values ? "1" : "0") : NULL},
             {"ExactShadowTables", exact_shadow_supplied ? (d->exact_shadow ? "1" : "0") : NULL},
+            {"QueryMetrics", metrics_supplied ? (multi_enabled(metrics) ? "1" : "0") : NULL},
+            {"QueryMetricsDir", metrics_dir_supplied ? metrics_dir : NULL},
             {"TruncateTimestamp", trunc_ts_supplied ? (d->truncate_timestamp ? "1" : "0") : NULL},
             {"StrictDataLength", strict_len_supplied ? (d->strict_data_length ? "1" : "0") : NULL},
             {"LegacyTimeText", legacy_time_supplied ? (d->legacy_time_text ? "1" : "0") : NULL},
@@ -23821,6 +24063,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->pwdLen = strlen(pwd);
     d->pwd = (d->pwdLen > 0) ? pwd : NULL;
     ret = dbopen(d, dbname, 0, dsn, sflag, spflag, ntflag, jmode, busy);
+    ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
     memset(pwd, 0, sizeof (pwd));
     if (SQL_SUCCEEDED(ret)) {
 	dbloadext(d, loadext);
@@ -26823,11 +27066,7 @@ drvgettypeinfo(SQLHSTMT stmt, SQLSMALLINT sqltype)
 	s->nrows = 0;
 	return nomem(s);
     }
-#ifdef MEMORY_DEBUG
-    s->rowfree = xfree__;
-#else
-    s->rowfree = sqlite3_free;
-#endif
+    s->rowfree = free_type_rows;
     memset(s->rows, 0, sizeof (char *) * (s->nrows + 1) * asize);
     for (i = 0; i < count; ++i) {
         int index = selected[i];
@@ -31014,7 +31253,9 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_STRICT_LENGTH      36
 #define KEY_LEGACY_TIME_TEXT   37
 #define KEY_EXACT_SHADOW       38
-#define NUMOFKEYS              39
+#define KEY_METRICS            39
+#define KEY_METRICS_DIR        40
+#define NUMOFKEYS              41
 
 typedef struct {
     BOOL supplied;
@@ -31051,6 +31292,8 @@ static struct {
     { "DecimalTypes", KEY_DECIMAL_TYPES },
     { "CheckCursorValues", KEY_CURSOR_VALUES },
     { "ExactShadowTables", KEY_EXACT_SHADOW },
+    { "QueryMetrics", KEY_METRICS },
+    { "QueryMetricsDir", KEY_METRICS_DIR },
     { "TruncateTimestamp", KEY_TRUNCATE_TS },
     { "StrictDataLength", KEY_STRICT_LENGTH },
     { "LegacyTimeText", KEY_LEGACY_TIME_TEXT },
@@ -31125,15 +31368,16 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
         /* Only ConfigDSN can set the connection-string override. */
         if (mode && elem == KEY_IGNORE_CONNECTION_RO) continue;
         if (elem >= 0) {
+            int path_key = elem == KEY_DBNAME || elem == KEY_METRICS_DIR;
             int length = (int)strlen(start);
             int end = min(length, (int)sizeof(setupdlg->attr[elem].attr) - 1);
 
 	    setupdlg->attr[elem].supplied = TRUE;
-            /* Store database paths as UTF-8 on every setup and connection route.
+            /* Store paths as UTF-8 on every setup and connection route.
              * Profile keys and the other setup options still use Windows
              * multibyte strings. Never truncate an explicit file name. */
-            if (mode == 2 && elem == KEY_DBNAME && length > end) return 0;
-            if (mode != 2 && elem == KEY_DBNAME && length) {
+            if (mode == 2 && path_key && length > end) return 0;
+            if (mode != 2 && path_key && length) {
                 char *utf = wmb_to_utf(start, length);
                 if (!utf || strlen(utf) >= sizeof(setupdlg->attr[elem].attr)) {
                     if (utf) uc_free(utf);
@@ -31142,7 +31386,7 @@ ParseAttributes(LPCSTR attribs, SETUPDLG *setupdlg, int mode)
                 end = (int)strlen(utf);
                 memcpy(setupdlg->attr[elem].attr, utf, end);
                 uc_free(utf);
-            } else if (mode == 2 && elem != KEY_DBNAME && length) {
+            } else if (mode == 2 && !path_key && length) {
                 char *converted = utf_to_wmb(start, length);
                 if (!converted) return 0;
                 end = min(strlen(converted), sizeof(setupdlg->attr[elem].attr) - 1);
@@ -31271,7 +31515,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
         return FALSE;
     }
     if (parent || setupdlg->attr[KEY_DBNAME].supplied) {
-        if (!write_database_path(dsn, setupdlg->attr[KEY_DBNAME].attr)) {
+        if (!write_profile_path(dsn, L"Database", setupdlg->attr[KEY_DBNAME].attr)) {
             if (parent) MessageBoxA(parent, "Could not verify the saved database path.",
                                     "SQLite3 ODBC Setup", MB_ICONERROR);
             return FALSE;
@@ -31329,6 +31573,14 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_CURSOR_VALUES].supplied) &&
         !WriteVerifiedOption(parent, dsn, "CheckCursorValues",
                              multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0")) return FALSE;
+    if ((parent || setupdlg->attr[KEY_METRICS_DIR].supplied) &&
+        !write_profile_path(dsn, L"QueryMetricsDir", setupdlg->attr[KEY_METRICS_DIR].attr)) {
+        if (parent) MessageBoxA(parent, "Cannot save the metrics folder.", "SQLite3 ODBC", MB_ICONERROR);
+        return FALSE;
+    }
+    if ((parent || setupdlg->attr[KEY_METRICS].supplied) &&
+        !WriteVerifiedOption(parent, dsn, "QueryMetrics",
+                             multi_enabled(setupdlg->attr[KEY_METRICS].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_EXACT_SHADOW].supplied) &&
         !WriteVerifiedOption(parent, dsn, "ExactShadowTables",
                              multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0")) return FALSE;
@@ -31510,6 +31762,12 @@ GetAttributes(SETUPDLG *setupdlg)
     if (!setupdlg->attr[KEY_CURSOR_VALUES].supplied)
         SQLGetPrivateProfileString(dsn, "CheckCursorValues", "0", setupdlg->attr[KEY_CURSOR_VALUES].attr,
                                    sizeof(setupdlg->attr[KEY_CURSOR_VALUES].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_METRICS].supplied)
+        SQLGetPrivateProfileString(dsn, "QueryMetrics", "0", setupdlg->attr[KEY_METRICS].attr,
+                                   sizeof(setupdlg->attr[KEY_METRICS].attr), ODBC_INI);
+    if (!setupdlg->attr[KEY_METRICS_DIR].supplied &&
+        !read_profile_path(dsn, L"QueryMetricsDir", setupdlg->attr[KEY_METRICS_DIR].attr,
+                           sizeof(setupdlg->attr[KEY_METRICS_DIR].attr))) return FALSE;
     if (!setupdlg->attr[KEY_EXACT_SHADOW].supplied)
         SQLGetPrivateProfileString(dsn, "ExactShadowTables", "0", setupdlg->attr[KEY_EXACT_SHADOW].attr,
                                    sizeof(setupdlg->attr[KEY_EXACT_SHADOW].attr), ODBC_INI);
@@ -31624,16 +31882,14 @@ GetAttributes(SETUPDLG *setupdlg)
     return TRUE;
 }
 
-/* KEY_DBNAME is UTF-8 throughout setup. Only the filename control uses
- * wide text. Other controls retain the legacy profile encoding. */
 static BOOL
-show_database_path(HWND hdlg, SETUPDLG *setup)
+show_path(HWND hdlg, SETUPDLG *setup, int key, int control)
 {
     WCHAR path[1040] = { 0 };
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                             setup->attr[KEY_DBNAME].attr, -1, path, array_size(path)) ||
-        !SetDlgItemTextW(hdlg, IDC_DBNAME, path)) {
-        MessageBoxA(hdlg, "Cannot display the database path.", "SQLite3 ODBC", MB_ICONERROR);
+                             setup->attr[key].attr, -1, path, array_size(path)) ||
+        !SetDlgItemTextW(hdlg, control, path)) {
+        MessageBoxA(hdlg, "Cannot display the path.", "SQLite3 ODBC", MB_ICONERROR);
         EndDialog(hdlg, 0);
         return FALSE;
     }
@@ -31641,16 +31897,16 @@ show_database_path(HWND hdlg, SETUPDLG *setup)
 }
 
 static BOOL
-capture_database_path(HWND hdlg, SETUPDLG *setup)
+capture_path(HWND hdlg, SETUPDLG *setup, int key, int control)
 {
     WCHAR path[1040] = { 0 };
-    ATTR *field = &setup->attr[KEY_DBNAME];
-    int n = GetWindowTextLengthW(GetDlgItem(hdlg, IDC_DBNAME));
+    ATTR *field = &setup->attr[key];
+    int n = GetWindowTextLengthW(GetDlgItem(hdlg, control));
     if (n >= (int)array_size(path) ||
-        GetDlgItemTextW(hdlg, IDC_DBNAME, path, array_size(path)) != n ||
+        GetDlgItemTextW(hdlg, control, path, array_size(path)) != n ||
         !WideCharToMultiByte(CP_UTF8, 0, path, -1, field->attr, sizeof(field->attr),
                              NULL, NULL)) {
-        MessageBoxA(hdlg, "The database path is too long.", "SQLite3 ODBC", MB_ICONERROR);
+        MessageBoxA(hdlg, "The path is too long.", "SQLite3 ODBC", MB_ICONERROR);
         return FALSE;
     }
     field->supplied = TRUE;
@@ -31688,7 +31944,7 @@ GetDBFile(HWND hdlg)
 		OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_FILEMUSTEXIST;
     if (GetOpenFileNameW(&ofn)) {
         SetDlgItemTextW(hdlg, IDC_DBNAME, path);
-        capture_database_path(hdlg, setupdlg);
+        capture_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME);
     }
 }
 
@@ -32033,7 +32289,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_DIAGNOSTICS, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -32094,6 +32350,10 @@ static const struct {
     { IDC_ATTASTEXT, PAGE_ADVANCED, NULL },
     { IDC_ATTAS, PAGE_ADVANCED, "Comma-separated aliases for attaching the same database file." },
     { IDC_EXT_NOTE, PAGE_ADVANCED, NULL },
+    { IDC_METRICS, PAGE_METRICS, "Create a separate CSV for each connection. No SQL, parameter values or paths." },
+    { IDC_METRICS_LABEL, PAGE_METRICS, NULL },
+    { IDC_METRICS_DIR, PAGE_METRICS, "Existing absolute folder. Clear to use the temporary folder." },
+    { IDC_METRICS_NOTE, PAGE_METRICS, NULL },
     { IDC_TRACETEXT, PAGE_DIAGNOSTICS, NULL },
     { IDC_TRACEFILE, PAGE_DIAGNOSTICS, "Save a path to enable SQL tracing on reconnect. Clear and save to disable." },
     { IDC_TRACE_BROWSE, PAGE_DIAGNOSTICS, "Choose a dedicated local trace file." },
@@ -32126,7 +32386,7 @@ ShowSettingsPage(HWND dialog)
 static void
 InitSettingsPages(HWND dialog, BOOL configure)
 {
-    static const char *titles[] = { "General", "Compatibility", "Advanced", "Diagnostics" };
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "Metrics", "Diagnostics" };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
     HWND tips;
     TCITEMA item = { 0 };
@@ -32135,7 +32395,7 @@ InitSettingsPages(HWND dialog, BOOL configure)
     size_t i;
 
     item.mask = TCIF_TEXT;
-    for (page = PAGE_GENERAL; page <= (configure ? PAGE_DIAGNOSTICS : PAGE_ADVANCED); ++page) {
+    for (page = PAGE_GENERAL; page <= (configure ? PAGE_DIAGNOSTICS : PAGE_METRICS); ++page) {
         item.pszText = (LPSTR) titles[page];
         if (SendMessageA(tabs, TCM_INSERTITEMA, page, (LPARAM) &item) == -1) {
             MessageBoxA(dialog, "Cannot create settings tabs.", "SQLite3 ODBC", MB_ICONERROR);
@@ -32245,7 +32505,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	ShowBuildVersions(hdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
 	SetDlgItemText(hdlg, IDC_DESC, setupdlg->attr[KEY_DESC].attr);
-        if (!show_database_path(hdlg, setupdlg)) return TRUE;
+        if (!show_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
+            !show_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+        CheckDlgButton(hdlg, IDC_METRICS, multi_enabled(setupdlg->attr[KEY_METRICS].attr));
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
                         setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
@@ -32418,7 +32680,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 			       sizeof (setupdlg->attr[KEY_DESC].attr));
 		setupdlg->attr[KEY_DESC].supplied = TRUE;
 	    }
-            if (!capture_database_path(hdlg, setupdlg)) return TRUE;
+            if (!capture_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
+                !capture_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+            strcpy(setupdlg->attr[KEY_METRICS].attr, IsDlgButtonChecked(hdlg, IDC_METRICS) == BST_CHECKED ? "1" : "0");
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
 			   sizeof (setupdlg->attr[KEY_BUSY].attr));
@@ -32584,7 +32848,9 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	setupdlg = (SETUPDLG *) lparam;
         InitCatalogMode(hdlg, setupdlg);
 	SetDlgItemText(hdlg, IDC_DSNAME, setupdlg->attr[KEY_DSN].attr);
-        if (!show_database_path(hdlg, setupdlg)) return TRUE;
+        if (!show_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
+            !show_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+        CheckDlgButton(hdlg, IDC_METRICS, multi_enabled(setupdlg->attr[KEY_METRICS].attr));
 	SetDlgItemText(hdlg, IDC_TONAME, setupdlg->attr[KEY_BUSY].attr);
         SetDlgItemTextA(hdlg, IDC_QUERY_SECONDS, setupdlg->attr[KEY_QUERY_TIMEOUT].attr[0] ?
                         setupdlg->attr[KEY_QUERY_TIMEOUT].attr : "0");
@@ -32683,7 +32949,9 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    GetDlgItemText(hdlg, IDC_DSNAME,
 			   setupdlg->attr[KEY_DSN].attr,
 			   sizeof (setupdlg->attr[KEY_DSN].attr));
-            if (!capture_database_path(hdlg, setupdlg)) return TRUE;
+            if (!capture_path(hdlg, setupdlg, KEY_DBNAME, IDC_DBNAME) ||
+                !capture_path(hdlg, setupdlg, KEY_METRICS_DIR, IDC_METRICS_DIR)) return TRUE;
+            strcpy(setupdlg->attr[KEY_METRICS].attr, IsDlgButtonChecked(hdlg, IDC_METRICS) == BST_CHECKED ? "1" : "0");
 	    GetDlgItemText(hdlg, IDC_TONAME,
 			   setupdlg->attr[KEY_BUSY].attr,
 			   sizeof (setupdlg->attr[KEY_BUSY].attr));
@@ -32914,6 +33182,10 @@ retry:
                 (multi_enabled(setupdlg->attr[KEY_DECIMAL_TYPES].attr) ? "1" : "0") : NULL},
             {"CheckCursorValues", prompt || setupdlg->attr[KEY_CURSOR_VALUES].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_CURSOR_VALUES].attr) ? "1" : "0") : NULL},
+            {"QueryMetrics", prompt || setupdlg->attr[KEY_METRICS].supplied ?
+                (multi_enabled(setupdlg->attr[KEY_METRICS].attr) ? "1" : "0") : NULL},
+            {"QueryMetricsDir", prompt || setupdlg->attr[KEY_METRICS_DIR].supplied ?
+                setupdlg->attr[KEY_METRICS_DIR].attr : NULL},
             {"ExactShadowTables", prompt || setupdlg->attr[KEY_EXACT_SHADOW].supplied ?
                 (multi_enabled(setupdlg->attr[KEY_EXACT_SHADOW].attr) ? "1" : "0") : NULL},
             {"TruncateTimestamp", prompt || setupdlg->attr[KEY_TRUNCATE_TS].supplied ?
@@ -33010,6 +33282,8 @@ retry:
     }
     memset(setupdlg->attr[KEY_PASSWD].attr, 0,
 	   sizeof (setupdlg->attr[KEY_PASSWD].attr));
+    ret = metrics_open(d, ret, multi_enabled(setupdlg->attr[KEY_METRICS].attr),
+                       setupdlg->attr[KEY_METRICS_DIR].attr);
     if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, setupdlg->attr[KEY_LOADEXT].attr);
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);

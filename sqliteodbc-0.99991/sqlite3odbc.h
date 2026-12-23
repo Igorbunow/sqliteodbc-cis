@@ -120,6 +120,11 @@ typedef SQLRETURN (SQL_API *CIS_NOTIFY)(SQLPOINTER, BOOL);
  * Driver internal structure for database connection (HDBC).
  */
 
+#ifdef USE_DLOPEN_FOR_GPPS
+typedef int (*ProfileReader)(const char *, const char *, const char *,
+                             char *, int, const char *);
+#endif
+
 typedef struct dbc {
     int magic;                  /**< Handle type tag, first in every handle */
     volatile long operation;   /**< Connection cancellation or statement ownership */
@@ -198,12 +203,14 @@ typedef struct dbc {
     int ilike;			/**< True for ILIKE fixup */
     struct stmt *cur_s3stmt;	/**< Current STMT executing sqlite statement */
     int s3stmt_needmeta;	/**< True to get meta data in s3stmt_step(). */
-    FILE *trace;		/**< sqlite3_trace() file pointer or NULL */
+    FILE *trace;                /**< SQL trace or NULL */
+    FILE *metrics;              /**< Private CSV for this logical connection */
+    char *metrics_dir;          /**< UTF-8 directory, empty for the system temp path */
     char *pwd;			/**< Password or NULL */
     int pwdLen;			/**< Length of password */
 #ifdef USE_DLOPEN_FOR_GPPS
     void *instlib;
-    int (*gpps)();
+    ProfileReader gpps;
 #endif
 #if defined(_WIN32) || defined(_WIN64)
     CRITICAL_SECTION cs;	/**< For serializing most APIs */
@@ -343,6 +350,11 @@ typedef struct {
     char state[6], message[1024];
 } FETCHDIAG;
 
+typedef struct {
+    sqlite3_int64 start, rows, changes, reprepares;
+    int hits, misses, active;
+} QueryMetrics;
+
 typedef struct stmt {
     int magic;                  /**< Handle type tag */
     CISDESC automatic[4], *active[4];
@@ -399,7 +411,7 @@ typedef struct stmt {
     int rowp;			/**< Current result row */
     int rowprs;			/**< Current start row of rowset */
     char **rows;		/**< 2-dim array, result set */
-    void (*rowfree)();		/**< Free function for rows */
+    void (*rowfree)(char **);		/**< Free function for rows */
     int naterr;			/**< Native error code */
     char sqlstate[6];		/**< SQL state for SQLError() */
     SQLCHAR logmsg[1024];       /**< Last diagnostic message, UTF-8 */
@@ -460,6 +472,7 @@ typedef struct stmt {
     int fallback_type;        /**< Restore requested type on result release */
     SQLULEN noscan;		/**< SQL_NOSCAN statement option */
     SQLUINTEGER metadata_id;    /**< Literal catalog identifiers when SQL_TRUE */
+    QueryMetrics measurement;   /**< Active from first step to completion or close */
     sqlite3_stmt *s3stmt;	/**< SQLite statement handle or NULL */
     int s3stmt_noreset;		/**< False when sqlite3_reset() needed. */
     SQLLEN s3stmt_rownum;		/**< Current row number */
