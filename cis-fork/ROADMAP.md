@@ -345,16 +345,18 @@ Peer visibility, busy at write and release, short and excess input,
 cancellation, statement drop, explicit commit and rollback passed.
 The portable probe now covers cancellation during both reads and writes.
 
-Next, upgrade Windows x64 from alpha.6 and verify the seven `--blob-write`
-stages. Check both memory comparisons, traces, transaction results and
-fixture integrity. Then run all 38 `--combined` stages on the installed
-build before deciding on RC.
+[Windows x64 acceptance](tests/WINDOWS-ACCEPTANCE.md#070-alpha7-incremental-blob-writes)
+passed all seven stages after upgrading from alpha.6 to `18a3e04`.
+All 24 databases passed integrity and foreign key checks. For identical
+16,777,219-byte transfers, streaming reduced the measured Windows
+process peak by 70.5% on reads and 55.0% on writes.
 
-Run focused Windows x64 acceptance for each increment. Before RC run
-the full expanded suite on one installed candidate, including the
-existing legacy fixture. Inspect Capture CIS and Altium table lists on
-the actual draft with FTS3/4 and analyzed tables, alongside the live
-Derive, search, BIGINT and DbLib checks. Follow the release checks below.
+Next, run all 38 `--combined` stages on the installed alpha.7 build
+without reinstalling. Keep the SQLite 3.46.1 fixture unchanged. Verify
+the returned logs and databases before deciding on RC. Inspect Capture
+CIS and Altium table lists on the actual draft with FTS3/4 and analyzed
+tables, alongside the live Derive, search, BIGINT and DbLib checks.
+Follow the release checks below.
 
 ### Portability checks during 0.7
 

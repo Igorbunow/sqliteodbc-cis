@@ -1,5 +1,63 @@
 # Windows x64 release acceptance
 
+## 0.7.0-alpha.7 incremental BLOB writes
+
+Windows x64 build 22622 passed all seven `--blob-write` stages on local
+build `18a3e04f6659a17873a94e7308eae065ce29f00e` with bundled SQLite 3.55.0.
+All 42 transferred files matched. Package manifest SHA-256 was
+`cd8152cce6055974d035e17cf5d8f3ba7d1ed4b6a90a70a3fac498aa8bee167c`.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Installer | 2537695 | `7137d02b2068024ea174554e8ea0b5751af9926ca409b546400eb62ba04443c7` |
+| DLL | 2278912 | `633aa7d6ae77c39dc9e38d812ef652dd0fdddda8cf61bf6c15ff29e19134b65e` |
+| CLI | 2077696 | `91877ac3e0f1108e7257698cc50f91c4d9844bf6ca75766a1c50f44d8233a4f4` |
+
+- Upgrade `20261223T172437.939555Z` from alpha.6 passed. The real
+  uninstaller and installer exited 0. The intentional cancellations
+  and hash failures were confined to the upgrade simulation. Component
+  mask 7, UsageCount 1, all 16 DSN settings, read-only connections,
+  BIGINT, replay and temporary DSN cleanup passed.
+- Engine run `20261223T172456.401608Z` matched 48 options. Both inventories
+  matched alpha.6. Statistics, metrics, engine settings and normalization
+  passed at `172456.885475Z`, `172459.570400Z`, `172501.735466Z` and
+  `172502.219032Z`. The CLI and all six ODBC configurations passed
+  19,965 Unicode vectors each.
+- Read run `20261223T172504.554408Z` repeated the alpha.6 checks. Each
+  direct W and manager W/A trace with StepAPI 0 or 1 recorded eight
+  opens, seven initial reads and eight closes.
+- Write run `20261223T172506.660223Z` used IncrementalBlob and
+  StrictDataLength. Each of the six traces showed four savepoint pairs,
+  three opens, two initial writes and three closes. The fallback trace
+  showed no handle use. ConfigDSN, SQLConnect, replay, the BIGINT key,
+  empty BLOB, NULL and missing UPDATE row passed.
+
+Isolated direct W processes used 65,536-byte chunks for 16,777,219 bytes
+with CacheSize -512 and MmapSize 0. Working set high-water marks include
+the Python process.
+
+| Operation | Buffered start / peak, KiB | Streamed start / peak, KiB | Peak reduction |
+| --- | ---: | ---: | ---: |
+| Read | 26,224 / 92,020 | 26,116 / 27,112 | 70.5% |
+| Write | 26,096 / 60,000 | 26,256 / 27,004 | 55.0% |
+
+Independent Debian reads matched both Windows read hashes
+(`a49fee0319ce163f2a66d6677d9839195e8aca6183a48f52fbf402fcf0e2102b`).
+Both writes matched the input byte for byte, with SHA-256
+`18a38005f8d075ef78597b4e16417c65ec9a823be88f9a7af1a69ea8bda9bb8e`.
+
+The separate peer saw the committed data only. Short and excess input,
+concatenated NULL, cancellation, statement drop, duplicate key and busy
+errors at the first chunk and release passed. Manual commit preserved
+row 42, the cancelled insert left no row 43 and rollback kept X'7879'.
+Both trigger records contained X'6162'. The final write fixture matched
+the native Debian test database byte for byte.
+
+All 24 databases passed integrity and foreign key checks. Twenty matched
+alpha.6 byte for byte. The 12 CSV files contained 63 completions, six
+expected errors, three partial results and two interruptions. Full
+`--combined` regression on this same installation is the next check.
+
 ## 0.7.0-alpha.6 incremental BLOB reads
 
 Windows x64 build 22622 passed all six `--blob-read` stages on local
