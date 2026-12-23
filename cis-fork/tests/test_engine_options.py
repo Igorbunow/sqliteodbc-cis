@@ -195,15 +195,15 @@ def dsn_checks(api, dll, path, folder, defaults, note):
         with api.opened(explicit) as db:
             require(settings(api, db)[0] == 32 and limits(api, db) == (defaults[1][0], 512),
                     'Lost explicit overrides')
-        if WIN:
-            save(dict(UnicodeSearch='1'))
-            for login in (True, False):
-                with api.opened(name if login else f'DSN={name};', login=login) as db:
-                    require(limits(api, db) == (1024, 512), 'Preview limits')
-                    require(scalar(api, db, 'SELECT count(*) FROM Parts') == '2', 'Preview read')
-                    failure(api, db, 'PRAGMA cache_size=123', 23)
-                    failure(api, db, 'INSERT INTO Parts VALUES(3)', 23)
-            note('PASS UnicodeSearch restrictions and ConfigDSN validation')
+        save(dict(UnicodeSearch='1'))
+        for login in (True, False):
+            with api.opened(name if login else f'DSN={name};', login=login) as db:
+                require(limits(api, db) == (1024, 512), 'Preview limits')
+                require(scalar(api, db, 'SELECT count(*) FROM Parts') == '2', 'Preview read')
+                failure(api, db, 'PRAGMA cache_size=123', 23)
+                failure(api, db, 'INSERT INTO Parts VALUES(3)', 23)
+        note('PASS UnicodeSearch restrictions and ConfigDSN validation' if WIN else
+             'PASS UnicodeSearch restrictions and profile settings')
     note('PASS SQLConnect, inherited DSN, explicit and empty overrides, replay and cleanup')
 
 

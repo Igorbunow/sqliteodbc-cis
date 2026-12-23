@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from test_engine_features import digest, installed, previous_cli, shell
-from test_fts5_search import bound, windows_preview
+from test_fts5_search import bound, dsn_preview
 from test_virtual_catalog import CursorAPI, DRIVER, P, ROOT, S, WIN, catalog, require
 
 FIXTURE_HASH = 'a5d0d476e4d10acc90496b5a1c80ab0a249c8f12a70196d4a575677f4fded23c'
@@ -182,8 +182,7 @@ def run(folder, note):
     reopen(cli, seed, False)
     if prior:
         previous_check(prior, seed, note)
-    if WIN:
-        windows_preview(manager, dll, seed, note, preview)
+    dsn_preview(manager, dll, seed, note, preview)
     for lib, mode, label in ((direct, 'W', 'directW'), (manager, 'W', 'managerW'), (manager, 'A', 'managerA')):
         api = CursorAPI(lib, mode, lib is direct)
         wide = mode == 'W'

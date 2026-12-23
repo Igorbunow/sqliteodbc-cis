@@ -23511,6 +23511,29 @@ dsn_policy(const char *dsn, const char *key)
 }
 #endif
 
+/* Read the preview policy afresh from a named DSN only. A connection
+ * string may contain cached options, but cannot change this policy. */
+static int
+load_unicode_search(DBC *d, const char *dsn, int incompatible)
+{
+    d->unicode_search = 0;
+#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD) && !defined(WITHOUT_DRIVERMGR)
+    if (dsn && *dsn) {
+        char mode[32] = "";
+        SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
+        d->unicode_search = getbool(mode);
+    }
+#else
+    (void)dsn;
+#endif
+    if (d->unicode_search && incompatible) {
+        setstatd(d, -1, "Unicode search preview does not support LoadExt, AttachAs or JournalMode",
+                 (*d->ov3) ? "HY000" : "S1000");
+        return 0;
+    }
+    return 1;
+}
+
 /**
  * Internal connect to SQLite database.
  * @param dbc database connection handle
@@ -23741,18 +23764,9 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
         return SQL_ERROR;
     }
 #endif
-    d->unicode_search = 0;
-#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD) && !defined(WITHOUT_DRIVERMGR) && (defined(_WIN32) || defined(_WIN64))
-    {
-        char mode[32];
-        SQLGetPrivateProfileString(buf, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
-        d->unicode_search = getbool(mode);
-    }
-    if (d->unicode_search && (loadext[0] || attas[0] || jmode[0])) {
-        setstatd(d, -1, "Unicode search preview does not support LoadExt, AttachAs or JournalMode", (*d->ov3) ? "HY000" : "S1000");
+    if (!load_unicode_search(d, buf, loadext[0] || attas[0] || jmode[0])) {
         return SQL_ERROR;
     }
-#endif
     if (!load_query_seconds(d, seconds)) {
         return SQL_ERROR;
     }
@@ -24202,9 +24216,6 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     if (dsn[0] && !getbool(roflag)) {
         SQLGetPrivateProfileString(dsn, "ReadOnly", "0", roflag, sizeof (roflag), ODBC_INI);
     }
-#endif
-    d->main_ro = d->requested_ro || getbool(roflag);
-#ifndef WITHOUT_DRIVERMGR
     if (dsn[0] && !ncflag[0]) {
 	SQLGetPrivateProfileString(dsn, "nocreat", "",
 				   ncflag, sizeof (ncflag), ODBC_INI);
@@ -24290,6 +24301,10 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         return SQL_ERROR;
     }
 #endif
+    if (!load_unicode_search(d, dsn, loadext[0] || attas[0] || jmode[0])) {
+        return SQL_ERROR;
+    }
+    d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
     if (!dbname[0] && !dsn[0]) {
 	strcpy(dsn, "SQLite");
 	strncpy(dbname, buf, sizeof (dbname));
@@ -24371,7 +24386,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     ret = dbopen(d, dbname, 0, dsn, sflag, spflag, ntflag, jmode, busy);
     ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
     memset(pwd, 0, sizeof (pwd));
-    if (SQL_SUCCEEDED(ret)) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -34115,21 +34130,13 @@ retry:
             strcpy(setupdlg->attr[KEY_OEMCP].attr, "1");
         }
     }
-    d->unicode_search = 0;
-#if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
-    if (dsn[0] && !defaultdsn) {
-        char mode[32];
-        SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
-        d->unicode_search = getbool(mode);
-    }
-    if (d->unicode_search && (setupdlg->attr[KEY_LOADEXT].attr[0] ||
-                              setupdlg->attr[KEY_ATTAS].attr[0] ||
-                              setupdlg->attr[KEY_JMODE].attr[0])) {
-        setstatd(d, -1, "Unicode search preview does not support LoadExt, AttachAs or JournalMode", (*d->ov3) ? "HY000" : "S1000");
+    if (!load_unicode_search(d, defaultdsn ? NULL : dsn,
+                             setupdlg->attr[KEY_LOADEXT].attr[0] ||
+                             setupdlg->attr[KEY_ATTAS].attr[0] ||
+                             setupdlg->attr[KEY_JMODE].attr[0])) {
         xfree(setupdlg);
         return SQL_ERROR;
     }
-#endif
     if (!defaultdsn) {
         force_database = dsn_policy(dsn, "ForceDSNDatabase");
         advisory = dsn_policy(dsn, "AdvisoryAccessMode");

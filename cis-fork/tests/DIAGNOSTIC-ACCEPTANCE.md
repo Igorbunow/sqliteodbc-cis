@@ -511,3 +511,40 @@ and replay A were unchanged. Only B contained the edit and TMP-1.
 The BIGINT database matched the original byte for byte. The combined
 suite includes the new cases. Other IOERR and BUSY variants and the
 previous failed-connection truncation issue remain outside this run.
+
+## Linux amd64 0.8.0-alpha.2
+
+On Debian 13 amd64, libodbc2 2.3.12-2+deb13u1 reported SQL_DM_VER
+03.52.0002.0003. Run the strict check with the bundled driver.
+
+~~~bash
+python3 -B cis-fork/tests/test_sqlite_errors.py --library /path/to/driver.so --unixodbc
+~~~
+
+The alpha.1 control and alpha.2 both passed all 42 direct W and 42
+manager W cases. All 42 manager A cases failed the short ANSI message
+field check across ODBC 2, 3 and 3.8 with both StepAPI settings. The
+126 full records, full retries, rollbacks and all 18 independent
+database checks agreed. The test still returns a failure and records
+the A and W results on the same statement when the ANSI check fails.
+
+For a duplicate key, SQLGetDiagRecA reported 63 message bytes. The
+following SQLGetDiagField results were observed on the same handle.
+
+| Interface and buffer | Return | Content | Reported bytes |
+| --- | --- | --- | --- |
+| A, NULL/0 | SQL_SUCCESS | No output | 126 |
+| A, 3 bytes | SQL_SUCCESS_WITH_INFO | UNI without NUL | 63 |
+| W, NULL/0 | SQL_SUCCESS | No output | 126 |
+| W, 6 bytes | SQL_SUCCESS_WITH_INFO | UN followed by NUL | 126 |
+
+In a separate instrumented test build, the manager requested 8 bytes
+from SQLGetDiagFieldW for the 3-byte ANSI call. The driver returned
+three UTF-16 letters and a NUL in those 8 bytes. The manager returned
+only the three letters to the client. Adding an unsuffixed diagnostic
+field export in that experiment did not change the result. The package
+keeps the original exports and the standard W length contract.
+
+Prefer SQLGetDiagRec for ANSI messages on this manager. The NULL/0
+field length and the missing terminator are distinct from the Windows
+ANSI field-length observations. No Windows exception applies here.

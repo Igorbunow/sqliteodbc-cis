@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from test_cursor_values import CursorAPI, DRIVER, L, ROOT, WIN, require
+from test_cursor_values import CursorAPI, DRIVER, L, ROOT, WIN, preview_dsn, require
 from test_engine_features import digest, installed, shell
 from test_engine_options import failure, scalar
 
@@ -79,15 +79,8 @@ def check(api, db):
 
 
 def preview(manager, dll, path, note):
-    import winreg
-    from test_windows_odbc import ODBC_INI, user_dsn
-
     api = CursorAPI(manager, 'W', False)
-    with user_dsn(winreg, path, dll, 0, 0, 0) as name:
-        note('Temporary preview DSN', name)
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
-                            winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
-            winreg.SetValueEx(key, 'UnicodeSearch', 0, winreg.REG_SZ, '1')
+    with preview_dsn(dll, path, note) as name:
         for login in (True, False):
             with api.opened(name if login else f'DSN={name};', login=login) as db:
                 check(api, db)
@@ -147,8 +140,8 @@ def run(folder, note):
         failure(api, db, 'SELECT cis_nfd_u16_0(char(' + ','.join(['44033'] * 16) + '))', 18)
         require(scalar(api, db, 'SELECT hex(cis_nfc_u16_0(char(101,769)))') == 'C3A9', 'Retry after limit')
     note('PASS MaxValueLength and retry')
+    preview(manager, dll, path, note)
     if WIN:
-        preview(manager, dll, path, note)
         require(installed(args) == (dll, cli, installer), 'Installation changed')
     require(before == digest(path) and shell(cli, path, 'PRAGMA integrity_check', readonly=True) == ['ok'],
             'Normalization changed the database')

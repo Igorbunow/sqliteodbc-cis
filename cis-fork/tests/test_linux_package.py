@@ -13,6 +13,7 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, require
 from test_engine_features import VERSION, digest, run as compare_engines
 from test_engine_options import scalar
+from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
@@ -75,11 +76,43 @@ def example(folder, package):
     print('PASS read-only example DSN and FTS5')
 
 
+def regression(folder, library, cli, fixture):
+    """Run the existing acceptance programs on the very same relocated driver."""
+    failed = []
+
+    def run(suite, *options):
+        print('Checking', suite, flush=True)
+        test = Path(__file__).with_name(f'test_{suite}.py')
+        result = subprocess.run([sys.executable, '-B', test, *options])
+        if result.returncode:
+            failed.append((suite, result.returncode))
+
+    if fixture is None:
+        from test_legacy_fts import make_fixture
+        fixture = folder / 'legacy.db'
+        make_fixture(fixture)
+    run('sqlite_errors', '--library', library, '--unixodbc')
+    for suite in ('cursor_limits', 'catalog_state', 'virtual_catalog', 'fts5_search'):
+        run(suite, '--library', library)
+    for suite in ('engine_statistics', 'engine_options', 'query_metrics', 'legacy_fts',
+                  'fts5_lifecycle', 'rtree', 'normalization', 'blob_read', 'blob_write'):
+        extra = ['--fixture', fixture] if suite == 'legacy_fts' else []
+        run(suite, '--library', library, '--cli', cli, *extra)
+    client = folder / 'client'
+    client.mkdir()
+    run('pyodbc', library, client)
+    return failed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('--commit', help='Require this exact clean source revision')
+    parser.add_argument('--regression', action='store_true', help='Also run driver suites and pyodbc')
+    parser.add_argument('--fixture', type=Path, help='Existing pinned 3.46.1 legacy.db for --regression')
     args = parser.parse_args()
+    if args.fixture and not args.regression:
+        parser.error('--fixture requires --regression')
     manifest(args.package, args.commit)
     with tempfile.TemporaryDirectory(prefix='cis-package-') as tmp:
         folder = Path(tmp).resolve()
@@ -93,8 +126,13 @@ def main():
             check_connect(library, sys.stdout)
             example(folder, package)
             profiles(folder, library, UPSTREAM)
+            verify_preview(library)
+            failed = regression(folder, library, cli, args.fixture) if args.regression else []
         manifest(package, args.commit)
     print('PASS relocated Linux amd64 package')
+    if args.regression:
+        require(not failed, f'Linux regression failures (suite, exit code): {failed}')
+        print('PASS Linux amd64 regression and pyodbc')
 
 
 if __name__ == '__main__':

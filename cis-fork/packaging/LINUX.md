@@ -26,8 +26,43 @@ command use the same bundled SQLite engine and CIS Unicode functions.
    profile, driver installation or change to the system sqlite3
    command is required. This directory is independent of Windows DSNs.
 
-Use ReadOnly=1 explicitly for browsing. The experimental Windows
-UnicodeSearch setting has no effect in this alpha. Use explicit
-cis_like_u16_0, cis_nfc_u16_0 and cis_nfd_u16_0 functions.
 SQL_DRIVER_VER retains 0.99991 for compatibility. The CIS package
 version appears in the driver filename and build-info.txt.
+
+## Experimental Unicode search
+
+For ordinary browsing, keep ReadOnly=1. Explicit cis_like_u16_0,
+cis_nfc_u16_0 and cis_nfd_u16_0 work without the preview.
+
+Starting with 0.8.0-alpha.2, add the following line inside a **named**
+.odbc.ini section such as [CISExample] to test the preview on an
+isolated copy of a database. Check for this setting in existing profiles
+before upgrading from alpha.1, which ignored it.
+
+~~~ini
+UnicodeSearch=1
+~~~
+
+Reconnect to read the setting. SQLConnect and SQLDriverConnect use the
+profile value. Connection strings cannot enable or disable it. The
+default is 0. DSN-less connections and the CLI keep ordinary behavior.
+The preview changes LIKE, LOWER and UPPER for direct queries. NOCASE,
+BINARY and Unicode normalization stay unchanged.
+
+- The database opens read-only even with ReadOnly=0. Writes, DDL,
+  temporary tables, ATTACH and mutable PRAGMAs are rejected.
+- Leave LoadExt, AttachAs and JournalMode empty. Any occurrence of
+  like, lower or upper in stored schema SQL, even in names or comments,
+  prevents connection. Keep other clients from changing the schema.
+- Leave the preview off for R-Tree databases. SQLite prepares internal
+  writes for these indexes, which can block even SELECT, SQLColumns
+  and integrity checks. Use ordinary ReadOnly=1 instead.
+
+Remove the line or set it to 0 and reconnect to restore ordinary search.
+
+## Diagnostic messages
+
+On Debian 13 with unixODBC 2.3.12, prefer SQLGetDiagRec for ANSI clients.
+A truncated SQLGetDiagFieldA message can lack its final NUL. A length-only
+call can report the wide byte count. Full retries and the wide interface
+returned the expected text in local tests.

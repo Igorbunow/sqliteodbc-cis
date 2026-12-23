@@ -1,6 +1,6 @@
 # Experimental Unicode comparison, LIKE, case conversion and normalization (16.0.0)
 
-`CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins by default. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. Registration is enabled by the fork's static Windows build; the original upstream build is not changed by default.
+`CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins by default. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. The fork registers these functions in the bundled Windows and Linux builds. The upstream defaults remain unchanged.
 
 
 ## Canonical normalization
@@ -103,7 +103,7 @@ Both hashes must come from the same verified artifact. The test uses disposable 
 
 ## Read-only DSN search preview (alpha.5)
 
-The Windows static build adds `UnicodeSearch` (0 by default) to DSN configuration. It is read from the named DSN at connection time for SQLConnect and SQLDriverConnect, not from an incoming connection string. CLI registration remains unchanged. In preview mode ordinary `LIKE` (two and three arguments), `lower` and `upper` use the same implementation as the explicit Unicode 16.0 functions. The aliases are direct-only and deliberately not registered as deterministic; `NOCASE` and `BINARY` retain their original semantics. No normalization or locale tailoring is added. SQLite's built-in LIKE index optimization is not available with the overridden operator.
+The bundled Windows driver and the Linux driver from 0.8.0-alpha.2 support `UnicodeSearch` (0 by default). It is read from the named DSN at connection time for SQLConnect and SQLDriverConnect, not from an incoming connection string. CLI registration remains unchanged. In preview mode ordinary `LIKE` (two and three arguments), `lower` and `upper` use the same implementation as the explicit Unicode 16.0 functions. The aliases are direct-only and deliberately not registered as deterministic; `NOCASE` and `BINARY` retain their original semantics. No normalization or locale tailoring is added. SQLite's built-in LIKE index optimization is not available with the overridden operator.
 
 This is a **read-only research mode for isolated database copies**, not production-ready Unicode search. The driver opens the database with `SQLITE_OPEN_READONLY`, rejects LoadExt/AttachAs/JournalMode, and installs an authorizer allowing reads, transactions, functions (excluding extension loading and blob import/export), and a short list of read-oriented catalog PRAGMAs. All other SQL authorization requests are denied, including creation of temporary tables, DDL, ATTACH and mutable PRAGMAs. Do not rely on this as a general security sandbox. At connection time a conservative scan of main.sqlite_master.sql (ASCII case-insensitive substrings) rejects any occurrence of `like`, `lower` or `upper`; this intentionally includes false positives. It is not a complete SQL parser or a schema migration mechanism. Do not allow other clients to change the schema during preview. Existing databases with dependent schema objects must not be opened in this mode. The driver reports read-only access while preview is active; normal upstream access-mode behavior is unchanged. Test Connection is still a simple database readability check, not a check of this mode.
 
@@ -118,6 +118,12 @@ Native tests including preview checks
 ```sh
 python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
 ```
+
+Linux amd64 with the bundled driver and private profiles
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_preview.py --library /path/to/driver.so
+~~~
 
 Windows x64 (copy `test_windows_unicode_preview.py` and `test_windows_odbc.py` to an ASCII directory):
 

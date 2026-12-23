@@ -1,6 +1,6 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-23.** [0.7.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+**Updated 2026-12-24.** [0.7.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
 is the current stable Windows x64 release. Work on `development/0.8.0`
 starts with [Linux amd64 and Windows x86](#08-platform-work).
 See the [current audit](AUDIT-0.7.0.md) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -452,22 +452,33 @@ and build metadata. No installation or system DSN changes were made.
   altered CLI bytes, an invalid engine version record and a modified
   source tree when an exact clean commit was requested.
 
-**Next steps**
+**0.8.0-alpha.2 Linux behavior.** The [preview tests](tests/test_linux_preview.py)
+now cover direct W and unixODBC A/W, both connection APIs and StepAPI
+off and on. On alpha.1 all six connection routes ignored UnicodeSearch=1.
+On alpha.2 the named profile enables Unicode LIKE, LOWER and UPPER and
+forces read-only access. Connection strings cannot override the choice.
+Ordinary and DSN-less connections keep the default comparisons.
+The tests check UTF-8 paths, bound patterns, catalog metadata, rejected
+options and schemas, reset and reuse, and unchanged database hashes.
 
-1. Compare direct wide calls and unixODBC A/W with named and DSN-less
-   connections. Test StepAPI on and off, UTF-8 paths, DSN precedence,
-   read-only writes, diagnostics, parameter arrays, transactions,
-   catalogs and connection reuse. Include the release capabilities
-   from 0.7, especially exact BIGINT, Unicode, metrics and BLOB recovery.
-2. Define the Linux option contract before distributing a package.
-   The experimental Windows UnicodeSearch profile currently has no effect
-   here. Prefer a clear connection error for an unsupported preview request
-   unless the full preview can be ported and verified. Keep explicit
-   Unicode functions available on ordinary connections.
-3. Exercise clean setup, replacement, rollback and removal with isolated
-   profiles. Verify data and DSN preservation and a real client through
-   the manager from the staged package. Record dependencies and deployment
-   instructions before choosing a system installer.
+The [regression command](README.md#linux-amd64-test-build) runs 15 suites.
+Fourteen passed locally, including eight pyodbc 5.5.0 configurations,
+parameter arrays, transaction checks, metrics, BLOB recovery and the
+engine features from 0.7. The temporary profile tests also cover FTS3/4/5,
+normalization, engine limits and the existing R-Tree restriction in preview.
+
+**Open diagnostic issue.** The strict [diagnostic suite](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2)
+passed 84 direct and manager W cases. All 42 manager A cases still failed
+the short field check on unixODBC 2.3.12. The full regression returns a
+failure. Keep this visible and compare with another unixODBC version
+before deciding the supported manager versions and ANSI limitations.
+No exception has been accepted.
+
+**Next, alpha.3.** Exercise clean setup, replacement, rollback and
+removal with isolated profiles. Verify data and DSN preservation and
+a real client through the manager from the staged package. Record
+dependencies and deployment instructions before choosing a system
+installer. Keep the diagnostic issue separate from deployment results.
 
 ### 2. Windows x86
 

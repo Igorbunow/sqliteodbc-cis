@@ -1,4 +1,4 @@
-"""Exercise bound FTS5 queries and the Windows DSN-only Unicode preview."""
+"""Exercise bound FTS5 queries and the DSN-only Unicode preview."""
 import argparse
 import ctypes as C
 from datetime import datetime, timezone
@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 
+from test_cursor_values import preview_dsn
 from test_virtual_catalog import CursorAPI, DRIVER, L, ROOT, S, WIN, catalog, require
 
 PARTS = (
@@ -131,16 +132,9 @@ def check_preview(api, lib, db):
     api.sql(db, 'SELECT count(*) FROM Parts', len(PARTS))
 
 
-def windows_preview(dm, dll, path, note, check=check_preview):
-    import winreg as reg
-    from test_windows_odbc import ODBC_INI, user_dsn
-
+def dsn_preview(dm, dll, path, note, check=check_preview):
     api = CursorAPI(dm, 'W', False)
-    with user_dsn(reg, path, dll, 0, 0, 0) as name:
-        note('Temporary User DSN', name)
-        with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
-                         reg.KEY_SET_VALUE | reg.KEY_WOW64_64KEY) as key:
-            reg.SetValueEx(key, 'UnicodeSearch', 0, reg.REG_SZ, '1')
+    with preview_dsn(dll, path, note) as name:
         for login in (True, False):
             # A connection string cannot disable this DSN policy.
             with api.opened(name if login else f'DSN={name};UnicodeSearch=0;', login=login) as db:
@@ -178,8 +172,7 @@ def run(folder, note):
                 search(api, db, wide)
             count += len(WORDS) + len(TRIGRAM) + 4
             note('PASS bound MATCH, SQLDescribeParam, rank and Unicode', label, 'StepAPI', step)
-    if WIN:
-        windows_preview(dm, dll, path, note)
+    dsn_preview(dm, dll, path, note)
     require(sha256(path.read_bytes()).hexdigest() == before, 'Search fixture changed')
     note('PASS unchanged search.db SHA256', before)
     note('PASS FTS5 search', count, 'bound executions outside preview')

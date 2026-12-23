@@ -7,6 +7,7 @@ import shutil
 import sys
 import traceback
 
+from test_cursor_values import preview_dsn
 from test_engine_features import digest, installed, previous_cli, shell
 from test_virtual_catalog import CursorAPI, DRIVER, P, ROOT, S, WIN, catalog, require
 from test_windows_default_ctype import DEFAULT, I, L, num
@@ -139,16 +140,9 @@ def preview(api, lib, db):
     api.sql(db, "SELECT count(*) FROM Words WHERE Words MATCH 'resistor'", 1)
 
 
-def windows_preview(manager, dll, path, note):
-    import winreg
-    from test_windows_odbc import ODBC_INI, user_dsn
-
+def dsn_preview(manager, dll, path, note):
     api = CursorAPI(manager, 'W', False)
-    with user_dsn(winreg, path, dll, 0, 0, 0) as name:
-        note('Temporary preview DSN', name)
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
-                            winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
-            winreg.SetValueEx(key, 'UnicodeSearch', 0, winreg.REG_SZ, '1')
+    with preview_dsn(dll, path, note) as name:
         with api.opened(name, login=True) as db:
             preview(api, manager, db)
     note('PASS preview restrictions, ordinary and FTS5 reads, temporary DSN cleanup')
@@ -198,8 +192,7 @@ def run(folder, note):
     require(shell(cli, seed, CHECK, readonly=True) == ['ok|ok', 'ok'], 'Initial index integrity')
     if prior:
         previous_check(prior, seed, note)
-    if WIN:
-        windows_preview(manager, dll, seed, note)
+    dsn_preview(manager, dll, seed, note)
 
     for lib, mode, label in ((direct, 'W', 'directW'), (manager, 'W', 'managerW'), (manager, 'A', 'managerA')):
         api = CursorAPI(lib, mode, lib is direct)

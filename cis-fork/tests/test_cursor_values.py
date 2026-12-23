@@ -419,6 +419,34 @@ def cursor_policy(api, settings, peer, label, note):
     restore(api, peer)
 
 
+@contextmanager
+def preview_dsn(dll, path, note):
+    """Provide a named test profile with the UnicodeSearch policy enabled."""
+    if WIN:
+        import winreg
+        from test_windows_odbc import ODBC_INI, user_dsn
+
+        with user_dsn(winreg, path, dll, 0, 0, 0) as name:
+            note('Temporary preview DSN', name)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
+                                winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY) as key:
+                winreg.SetValueEx(key, 'UnicodeSearch', 0, winreg.REG_SZ, '1')
+            yield name
+    else:
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory(prefix='cis-profile-') as tmp:
+            ini = Path(tmp) / '.odbc.ini'
+            name = 'CIS_PREVIEW'
+            ini.write_text(f'[{name}]\nDriver={dll}\nDatabase={path}\nNoCreat=1\nUnicodeSearch=1\n',
+                           encoding='utf-8')
+            with patch.dict(os.environ, HOME=tmp, ODBCSYSINI=tmp, ODBCINI=str(ini),
+                            ODBCINSTINI='odbcinst.ini'):
+                yield name
+
+
 def dsn_checks(dm, dll, path, note, automatic):
     import winreg as reg
     from test_windows_odbc import ODBC_INI, user_dsn

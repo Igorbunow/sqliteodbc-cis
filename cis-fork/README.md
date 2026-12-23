@@ -6,8 +6,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.8.0-alpha.1** adds a [local Linux amd64 test build](#linux-amd64-test-build)
-for Debian 13 and unixODBC. It requires no system installation.
+**0.8.0-alpha.2** adds the opt-in read-only Unicode search preview to the
+[Linux amd64 test build](#linux-amd64-test-build) for Debian 13 and unixODBC.
+Existing named profiles with UnicodeSearch=1 now activate the preview.
+The local build requires no system installation.
 
 **Stable 0.7.0** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
@@ -520,7 +522,14 @@ Applying a function to a column can prevent an ordinary index lookup.
 
 ### DSN Unicode search preview (alpha.5)
 
-Enable **Compatibility → Unicode search (read-only)** in the Windows DSN dialog (`UnicodeSearch=1` in the DSN registry key). It is off by default and applies only to named DSNs. The DSN value is read again at each connection; a connection-string `UnicodeSearch` value does not override it. Reconnect after changing this option. This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries, without overriding NOCASE or BINARY. Explicit versioned functions remain available in both modes; CLI behavior is unchanged.
+Enable **Compatibility → Unicode search (read-only)** in the Windows DSN
+dialog or set `UnicodeSearch=1` in a named Linux .odbc.ini section
+([Linux instructions](packaging/LINUX.md#experimental-unicode-search)).
+The default is off. The driver reads the profile on each new connection.
+An incoming connection string cannot override it. Reconnect after edits.
+This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries
+and preserves NOCASE and BINARY. Explicit versioned functions remain
+available in both modes. CLI behavior is unchanged.
 
 **For testing only, on an isolated copy of a database.** The driver opens the main database read-only, rejects nonempty LoadExt, AttachAs and JournalMode, and blocks writes, DDL (including temporary tables), ATTACH and mutable PRAGMAs. A conservative scan of stored schema SQL rejects any occurrence of `like`, `lower` or `upper` (including unrelated names/comments). Do not use a database whose schema other processes can change while this mode is active. This is not a general ODBC read-only security feature or an automatic migration of expression indexes. Clients that need temporary tables or writes can fail in preview mode. Test database still checks only database readability, not preview compatibility. The regular read/write path is unchanged; disable the option and reconnect to restore upstream behavior. See `cis-fork/unicode/README.md` for details and focused tests.
 
@@ -700,8 +709,23 @@ The optional --commit check expects clean build inputs from that revision.
 Omit it when trying uncommitted changes. The package test relocates a
 copy and uses temporary private profiles and databases. It checks ELF
 dependencies, direct wide calls, unixODBC A/W and CLI interoperability.
-No files are installed. The Windows UnicodeSearch preview is unavailable
-on Linux. Select ReadOnly=1 explicitly for read-only access.
+It also checks the [UnicodeSearch preview](#dsn-unicode-search-preview-alpha5)
+and ordinary connections on the same handles. No files are installed.
+
+For the full regression, use Python with pyodbc (tested with 5.5.0).
+The existing suites write evidence under cis-fork/tests/logs and expect
+simple ASCII paths. Python linked with SQLite 3.46.1 can generate the
+pinned FTS fixture. Otherwise append `--fixture /path/to/legacy.db`
+with that same fixture. The runner completes all 15 suites and returns
+a failure if any suite fails.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+~~~
+
+On Debian 13 with unixODBC 2.3.12 the strict ANSI diagnostic test still
+fails on truncated SQLGetDiagFieldA messages. See the [observed results
+and reproduction](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2).
 
 ### Windows x64 cross-build
 

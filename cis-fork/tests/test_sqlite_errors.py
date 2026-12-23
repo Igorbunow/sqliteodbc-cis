@@ -58,6 +58,19 @@ def check_database(path):
         print('READBACK', path.name, rows, 'integrity ok')
 
 
+def report_unix_fields(api, st):
+    """Compare the raw short ANSI result with W on the same statement after a failure."""
+    peer = API(C.CDLL('libodbc.so.2'), 'W', False)
+    buf = C.create_string_buffer(b'\xa5' * 19, 19)
+    size = S(-1)
+    rc = api.diagfield(3, st, 1, SQL_DIAG_MESSAGE_TEXT, buf, 3, C.byref(size))
+    require(buf.raw[3:] == b'\xa5' * 16, 'ANSI field guard changed')
+    print('unixODBC fields', 'A/3', (rc, buf.raw[:3], size.value),
+          'A/NULL', api.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True),
+          'W/6', peer.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=6),
+          'W/NULL', peer.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True))
+
+
 def exercise(api, dbc, version, baseline):
     # Check the bytes that reached SQLite, including through the ANSI manager.
     scalar(api, dbc, "SELECT hex('Ё')='D081'", 1)
@@ -96,6 +109,8 @@ def exercise(api, dbc, version, baseline):
             except AssertionError as exc:
                 print('BUFFER FAILURE', name, str(exc))
                 differences.append((name, str(exc)))
+                if not WINDOWS and not api.direct and api.mode == 'A':
+                    report_unix_fields(api, st)
             require(api.rec(3, st, cap=length + 1) == full, 'Record retry changed')
             field = api.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=(length + 1) * api.unit)
             require(field == (SQL_SUCCESS, message, length * api.unit), f'Field retry {field!r}')
@@ -321,6 +336,7 @@ def run(args, folder):
         require(verified_driver(args.package) == dll, 'Driver registration changed')
     require(sha256(dll.read_bytes()).hexdigest() == digest, 'Driver changed during run')
     print('ANSI FIELD-LENGTH XFAIL', len(reports))
+    print('Diagnostic cases passed in complete groups', count, 'failed groups', failures)
     require(not failures, f'Failed groups: {failures}')
     require(count == (126 if manager is not None else 42), f'Incomplete coverage: {count}')
     require(not reports or (WINDOWS and args.allow_dm_ansi_field_length), 'ANSI field length differences')

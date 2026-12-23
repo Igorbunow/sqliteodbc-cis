@@ -4,6 +4,24 @@ The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
 covers the published 0.7.0 DLL. See the [current audit](AUDIT-0.7.0.md)
 and [remaining work](#remaining-work) for current findings and limits.
 
+## Linux UnicodeSearch in 0.8.0-alpha.2
+
+SQLConnect and SQLDriverConnect read UnicodeSearch from the named
+unixODBC profile on every connection. The default is 0. Setting 1 forces
+SQL_DATA_SOURCE_READ_ONLY=Y and ReadOnly=1 in the completed connection
+string. The completed string omits UnicodeSearch. Reconnecting by DSN
+reads the policy again. A string option alone cannot change this policy.
+Use [ordinary ReadOnly](packaging/LINUX.md#experimental-unicode-search)
+when the SQLite built-ins must retain their default semantics.
+
+The [profile tests](tests/test_linux_preview.py) cover 12 combinations
+of direct W and manager W/A, both APIs and StepAPI off/on. The tests
+check SQLColumns, bound LIKE, explicit functions, unchanged NOCASE,
+SQLITE_AUTH on denied statements and recovery on the same HDBC.
+Direct SQL_ATTR_RESET_CONNECTION retains the restrictions. This does
+not establish manager pooling behavior. See also the [unixODBC ANSI
+diagnostic limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2).
+
 ## Incremental BLOB writes
 
 Starting with 0.7.0-alpha.7, set both [IncrementalBlob and
