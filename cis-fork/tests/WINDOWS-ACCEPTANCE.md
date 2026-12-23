@@ -55,8 +55,20 @@ the native Debian test database byte for byte.
 
 All 24 databases passed integrity and foreign key checks. Twenty matched
 alpha.6 byte for byte. The 12 CSV files contained 63 completions, six
-expected errors, three partial results and two interruptions. Full
-`--combined` regression on this same installation is the next check.
+expected errors, three partial results and two interruptions.
+
+A second `--blob-write` run at `20261223T174827.824565Z` passed the same
+seven stages with the installed alpha.7 DLL. Both DLL hashes matched and
+the wizards stayed closed. All 24 databases passed integrity and foreign
+key checks. Twenty-three matched the upgrade run byte for byte. A fresh
+random read fixture accounted for the remaining file. Independent reads
+matched both reported hashes. Both write payloads matched the input
+byte for byte. Peak working sets fell from 91,952 to 27,068 KiB on reads
+and from 59,992 to 26,916 KiB on writes.
+
+The next check is the 38-stage `--combined` run on this installation.
+Confirm `Selected suite --combined` in the new `upgrade.log` and
+`PASS CIS upgrade checks and combined runtime regression` at the end.
 
 ## 0.7.0-alpha.6 incremental BLOB reads
 
