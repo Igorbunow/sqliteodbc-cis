@@ -317,7 +317,34 @@ The runner now records the access level and accepts either launch
 context. Wine run `20261223T235009.956009Z` reached all six client
 checks as administrator. Both marker reads and cleanup passed.
 Both SQL_FETCH_FIRST_SYSTEM calls returned SQL_ERROR, so the runner
-reported failure. Native Windows results are pending.
+reported failure.
+
+**Verified on Windows x64 build 22622.** Run `20261223T235321.039114Z`
+passed with Python 3.14.11 and the [updated runner](https://github.com/Igorbunow/sqliteodbc-cis/blob/e7b3d85f5bcb22aba48b7515bf06b58836928e69/cis-fork/tests/transition_windows.py).
+Python and all six native clients reported active administrator
+membership. This run leaves standard-user access unverified.
+
+- Both managers initially saw neither temporary name. During registration,
+  both SQL_FETCH_FIRST and SQL_FETCH_FIRST_SYSTEM returned exactly one
+  matching name for the calling architecture and none for the other.
+  The Wine enumeration failure did not reproduce.
+- Each SQLConnectW loaded the registered DLL and read its own integer in
+  read-only mode. Both registry views retained the expected profiles
+  during the checks. After cleanup both entries were absent in the
+  registry and both managers' ordinary lists.
+- The product retained mask 31, all 15 files and one uninstall entry.
+  Debian verified the 14 test files, 19 alpha.5 files and 16 recovery
+  files against the manifests recorded before and after the run.
+  The Linux alpha.3 CLI confirmed integrity, no foreign key errors and
+  one integer per database. Both hashes matched the unchanged markers
+  in the log. The x64 file also matched the selective removal fixture.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Test manifest | `6b18bee6963dccbc057e727d1e5efb08824797e9d1e007cbc04397ec67c4d871` |
+| transition.log | `4731fe83e491d6c205787fe2d02442fd42b225404b27589a2f13de0a9077f554` |
+| x64.db | `b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19` |
+| x86.db | `ac3433171bba9290e8b7cd4a34b4a04373b760707aa43df3aba5d9fad543261d` |
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

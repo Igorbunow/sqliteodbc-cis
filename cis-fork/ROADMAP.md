@@ -639,14 +639,19 @@ incremental I/O reduced median growth of the process peak working set
 by about 97% on writes and 99% on reads for both client architectures.
 The four retained databases were byte-identical.
 
+The [temporary System DSN run](tests/WINDOWS-ACCEPTANCE.md#system-dsn-visibility-on-windows-x64)
+passed on build 22622. Both native managers enumerated only their own
+test profile in both lists, loaded the right DLL and read distinct
+64-bit markers. Cleanup passed. The Wine SQL_FETCH_FIRST_SYSTEM error
+did not reproduce. All six clients had administrator access. Access
+from a standard-user process remains unverified.
+
 **Remaining Windows checks**
 
-1. [Check temporary System DSNs](tests/WINDOWS-ACCEPTANCE.md#system-dsn-visibility-on-windows-x64)
-   through both native managers. Wine passed ordinary enumeration and
-   named connections but failed SQL_FETCH_FIRST_SYSTEM in both views.
-2. Check System DSN preservation across maintenance, wizard cancellation,
-   full removal and recovery separately with the verified standalone
-   v0.7.0 package available.
+1. Check System DSN preservation across wizard cancellation, selective
+   x86 removal and restoration while x64 remains installed.
+2. Check full removal and recovery separately with the verified
+   standalone v0.7.0 package available.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
 3. Run x64 regression with the combined package, then review the
