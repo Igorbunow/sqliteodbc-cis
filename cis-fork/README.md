@@ -6,6 +6,9 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
+**0.8.0-alpha.5** adds a [combined Windows installer](#combined-windows-installer)
+for local acceptance. One product manages both driver architectures.
+
 **0.8.0-alpha.4** adds a [Windows x86 test package](#windows-x86-test-build)
 with the driver and CLI for direct tests without registration. Keep
 this package separate from the installed x64 driver.
@@ -821,6 +824,51 @@ subtree until restart. No system driver installation, DSN or elevation
 is involved. ANSI calls use the unsuffixed ODBC text functions.
 [Wine results](ROADMAP.md#2-windows-x86) and native Windows results
 are tracked separately.
+
+### Combined Windows installer
+
+Build from a clean checkout on Debian with both MinGW toolchains,
+NSIS, wrestool and 7z. The local build uses bundled SQLite. It checks
+the matching driver versions, exports, dialogs, machine types and every
+embedded program and document against the staged files.
+
+~~~bash
+bash cis-fork/packaging/build-windows.sh
+~~~
+
+The unsigned test installer is `sqliteodbc-cis-windows-<version>.exe`
+in `dist/cis-windows-<version>`. Check the manifest against a trusted
+digest before use. Keep the x64 release workflow separate.
+
+1. Close ODBC clients and CIS tools. An existing standalone x64
+   installation must be removed with its own uninstaller before the
+   combined package can take ownership. Keep the recovery installer,
+   DSNs and databases. Never store user files in the installation folder.
+2. Choose the architecture of each application. Fresh Windows x64 setup
+   selects x64 and the SQLite CLI by default. Select x86 for 32-bit
+   clients or select both. Each optional tool is installed for each
+   selected driver. On a 32-bit system only x86 is offered. Native 32-bit
+   Windows support remains unverified.
+3. Setup uses `SQLiteODBC-CIS` under native Program Files. The `x86` and
+   `x64` folders have separate DLLs and tools. Both ODBC views retain
+   the name `SQLite3 ODBC Driver (CIS fork)`. System and user DSNs and
+   database files are outside the installer's ownership.
+4. Run the same installer again to add components of the same version.
+   Existing components are checked and locked. To remove components,
+   open **SQLite3 ODBC CIS fork** in Installed apps. Check only the
+   drivers or tools to remove. Removing a tool removes it for every
+   installed architecture. Removing the last driver removes all remaining
+   tools, shared documents and the single uninstall entry.
+5. A different version requires removal first. Setup refuses conflicting
+   registrations or occupied destinations. If cleanup fails, inspect both
+   ODBC views and the product directory before retrying.
+
+For automated isolated tests, silent setup requires `/CISARCH=x86`,
+`/CISARCH=x64` or `/CISARCH=both`. The optional `/CISCOMPONENTS=N`
+retains the mask for SQLite CLI (1), DBC GUI (2) and DBC CLI (4).
+Silent removal requires `/CISREMOVE=all` or the sum of installed bits
+to remove, including x86 (8) and x64 (16). The standalone x64 upgrade
+scripts do not manage this package.
 
 ### Windows x64 cross-build
 

@@ -602,16 +602,26 @@ six cases. The same result occurred in the preceding run.
   Wine. Overflow values were synthetic. The packaged DLL exercised
   unknown counts via an INSTEAD OF trigger.
 
+**0.8.0-alpha.5 combined installer.** The [local NSIS build](README.md#combined-windows-installer)
+uses one entry in Installed apps and one selective removal wizard.
+The user can select x86, x64 or both. A second run can add a missing
+architecture. Each architecture has its own ODBC view and directory.
+Shared documents and the uninstall entry remain until the last driver
+is removed. This replaces the earlier plan for separate uninstall entries.
+
 **Remaining Windows checks**
 
-1. Run the extended direct and managed cases on the Windows x64 laptop.
-   Review both ANSI catalog calls, bounded BLOB transfers, cancellation
-   and metrics. Measure memory headroom separately from x64.
-2. Isolate 32-bit driver registration, installation paths and uninstall
-   records. Verify DSN visibility from both process sizes, clean setup,
-   recovery and removal in either order on disposable data. Confirm the
-   x64 registration, files, DSNs and client access remain intact. A
-   32-bit process on x64 does not establish native 32-bit OS or XP support.
+1. Check the installer, both removal orders, optional tools and rollback
+   with private Windows profiles. Reject conflicting and legacy standalone
+   registrations without overwriting them. Verify the contents of the EXE.
+2. Test on the laptop after planning recovery from the existing x64
+   installation. Check real 32-bit and 64-bit manager connections, both
+   ANSI catalogs, DSN visibility and preservation. Measure memory headroom
+   for x86 BLOB transfers. A 32-bit client on x64 does not establish
+   support for a 32-bit OS or XP.
+3. Adapt package verification and upgrade tests for the one product.
+   Confirm cancellation, recovery, selective removal and final cleanup,
+   preserving unrelated drivers, DSNs, databases and files.
 
 ### 3. Release decision
 
