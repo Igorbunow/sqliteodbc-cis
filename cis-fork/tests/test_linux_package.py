@@ -21,7 +21,7 @@ PACKAGE = (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
 FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
-         'odbc.ini.example', 'build-info.txt'}
+         'odbc.ini.example', 'build-info.txt', 'deploy-linux.py'}
 UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
                 'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
 

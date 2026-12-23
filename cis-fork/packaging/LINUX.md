@@ -29,6 +29,93 @@ command use the same bundled SQLite engine and CIS Unicode functions.
 SQL_DRIVER_VER retains 0.99991 for compatibility. The CIS package
 version appears in the driver filename and build-info.txt.
 
+## Private installation and rollback
+
+Starting with 0.8.0-alpha.3 the package includes `deploy-linux.py`. It
+uses Python 3 and the standard library. Use a local filesystem with
+symbolic links and directory locking. Run as your normal account.
+Keep a trusted extracted package outside the installation so its helper
+remains available even if the installation is damaged.
+
+Choose a new directory under an existing private parent. The prefix
+is dedicated to this driver. Its path is stored in a private
+`odbcinst.ini` and must stay fixed. Keep DSNs, database files, logs and
+backups outside it. Close all clients before changing versions.
+The example starts in the trusted extracted package and uses a fresh
+working directory. Keep the printed path for future commands.
+
+~~~bash
+package=$PWD
+work=$(mktemp -d)
+echo "$work"
+prefix="$work/cis"
+python3 "$package/deploy-linux.py" --prefix "$prefix" install "$package"
+python3 "$package/deploy-linux.py" --prefix "$prefix" status
+"$prefix/current/sqlite3" -batch -init /dev/null :memory: 'SELECT sqlite_version();'
+~~~
+
+Create `$work/.odbc.ini` in that new directory. Use an absolute path to
+an existing test database. The helper never edits this file.
+
+~~~ini
+[CISBrowse]
+Driver=SQLite3 ODBC Driver (CIS fork)
+Database=/absolute/path/example.db
+NoCreat=1
+ReadOnly=1
+~~~
+
+Launch the 64-bit client in a subshell with a private unixODBC registry.
+The system driver list is hidden in this subshell. The following example
+requires pyodbc. It reads the engine version through the named DSN.
+
+~~~bash
+(
+    export HOME="$work" ODBCSYSINI="$prefix" ODBCINI="$work/.odbc.ini"
+    export ODBCINSTINI=odbcinst.ini
+    python3 -c 'import pyodbc; c=pyodbc.connect("DSN=CISBrowse;"); print(c.execute("SELECT sqlite_version()").fetchval()); c.close()'
+)
+~~~
+
+### Change versions
+
+From the same shell, replace the example path with another trusted,
+extracted Linux amd64 directory. To test the alpha.2 to alpha.3 upgrade,
+install alpha.2 first using the alpha.3 helper. Run `install` again
+with the alpha.3 directory. Repeating an identical install is safe.
+
+~~~bash
+python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
+python3 "$package/deploy-linux.py" --prefix "$prefix" status
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.2
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.3
+~~~
+
+The helper checks the source and staged files against SHA256SUMS and
+retains a digest of that manifest. It refuses a different package with
+the same version. A single `current` link switches both `driver.so` and
+`sqlite3`. Clients already running may retain the old library.
+`activate` checks the selected version, so a damaged active binary does
+not prevent rollback to an intact version. Alpha.1 **ignores**
+UnicodeSearch. Always set ReadOnly=1 explicitly if writes must be blocked
+across rollbacks. The helper never migrates SQLite data.
+
+### Remove the private installation
+
+Close clients first. This removes **all installed versions** and the
+private driver registry under the selected prefix.
+
+~~~bash
+python3 "$package/deploy-linux.py" --prefix "$prefix" remove
+~~~
+
+The helper checks each version and the registry before removing files.
+If an unexpected file, changed registry or damaged package is found,
+preserve user files and restore the original package contents before
+retrying. The link switch is atomic. Removal consists of separate file
+operations and can be interrupted. An external DSN stays on disk and
+will fail to connect until the driver is installed again.
+
 ## Experimental Unicode search
 
 For ordinary browsing, keep ReadOnly=1. Explicit cis_like_u16_0,
@@ -62,7 +149,7 @@ Remove the line or set it to 0 and reconnect to restore ordinary search.
 
 ## Diagnostic messages
 
-On Debian 13 with unixODBC 2.3.12, prefer SQLGetDiagRec for ANSI clients.
+On Debian 13 with unixODBC 2.3.11 or 2.3.12, prefer SQLGetDiagRec for ANSI clients.
 A truncated SQLGetDiagFieldA message can lack its final NUL. A length-only
 call can report the wide byte count. Full retries and the wide interface
 returned the expected text in local tests.

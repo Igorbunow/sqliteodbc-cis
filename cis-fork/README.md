@@ -6,10 +6,11 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.8.0-alpha.2** adds the opt-in read-only Unicode search preview to the
-[Linux amd64 test build](#linux-amd64-test-build) for Debian 13 and unixODBC.
-Existing named profiles with UnicodeSearch=1 now activate the preview.
-The local build requires no system installation.
+**0.8.0-alpha.3** adds [private installation and rollback](packaging/LINUX.md#private-installation-and-rollback)
+to the [Linux amd64 test build](#linux-amd64-test-build) for Debian 13
+and unixODBC. Keep databases and user DSNs outside the installation.
+Named profiles with UnicodeSearch=1 enable read-only Unicode search
+since alpha.2.
 
 **Stable 0.7.0** targets Windows x64 with SQLite 3.55.0. The installer
 registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
@@ -723,7 +724,22 @@ a failure if any suite fails.
 python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
-On Debian 13 with unixODBC 2.3.12 the strict ANSI diagnostic test still
+### Linux deployment check
+
+Use the verified extracted alpha.2 package as the previous version.
+Run from the build checkout with pyodbc available. This test runs the
+packaged [deployment helper](packaging/deploy-linux.py) in a temporary
+private directory. It starts fresh clients, checks the loaded library,
+tests the paired CLI and compares database and DSN hashes through
+upgrade, rollback, removal and reinstall. Only the disposable copies
+are changed during failure tests.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/alpha.2
+~~~
+
+Use the build commit in both test commands if the checkout has moved.
+On Debian 13 with unixODBC 2.3.11 and 2.3.12 the strict ANSI diagnostic test still
 fails on truncated SQLGetDiagFieldA messages. See the [observed results
 and reproduction](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2).
 

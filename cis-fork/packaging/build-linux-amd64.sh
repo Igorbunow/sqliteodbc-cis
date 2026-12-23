@@ -47,6 +47,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
     gcc -o package/sqlite3 shell.o sqlite3.o cis_cli_init.o cis_unicode.o -ldl -lm -pthread
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" package/
     cp "$here/LINUX.md" package/README.md
+    cp "$here/deploy-linux.py" package/
     printf '[CISExample]\nDriver=/absolute/path/%s\nDatabase=/absolute/path/example.db\nNoCreat=1\nReadOnly=1\n' \
         "$driver" >package/odbc.ini.example
     sqlite_version=$(package/sqlite3 -batch -bail -init /dev/null :memory: 'SELECT sqlite_version()')
@@ -64,7 +65,8 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         done
     } >package/build-info.txt
     cd package
-    sha256sum "$driver" sqlite3 license.terms UNICODE-LICENSE.txt README.md odbc.ini.example build-info.txt >SHA256SUMS
+    sha256sum "$driver" sqlite3 license.terms UNICODE-LICENSE.txt README.md odbc.ini.example build-info.txt \
+        deploy-linux.py >SHA256SUMS
 )
 mkdir -p -- "$(dirname -- "$out")"
 mkdir -- "$out"

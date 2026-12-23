@@ -1,0 +1,201 @@
+"""Check private installation, rollback and removal using two trusted Linux test packages."""
+import argparse
+from contextlib import closing
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+from test_cursor_values import DRIVER, require
+from test_engine_features import digest
+from test_linux_package import PACKAGE, manifest
+
+BIG = 9007199254740993
+
+
+def client(driver, expected):
+    """Use a fresh manager and actual client for each change of active version."""
+    import pyodbc
+
+    pyodbc.pooling = False
+    if not driver:
+        try:
+            with closing(pyodbc.connect('DSN=Search;')):
+                raise AssertionError('Unexpected fallback driver')
+        except pyodbc.Error as error:
+            require(error.args[0] in ('IM002', 'IM003', '01000'), str(error))
+        print('PASS no fallback after driver removal or before installation')
+        return
+    require(DRIVER in pyodbc.drivers(), 'Missing private driver')
+    require(digest(driver) == expected, 'Wrong installed driver')
+    for dsn in ('Plain', 'Browse', 'Search'):
+        preview, readonly = dsn == 'Search', dsn != 'Plain'
+        text = f'DSN={dsn};UnicodeSearch={int(not preview)};ReadOnly=0;'
+        with closing(pyodbc.connect(text, autocommit=False)) as db, closing(db.cursor()) as cur:
+            require(str(driver) in Path('/proc/self/maps').read_text(), 'Unexpected loaded library')
+            require(db.getinfo(pyodbc.SQL_DATA_SOURCE_READ_ONLY) == readonly, dsn)
+            require([r.column_name for r in cur.columns(table='Parts')] == ['id', 'label'], 'Columns')
+            rows = cur.execute('SELECT id FROM Parts WHERE label LIKE ?', 'ёж').fetchall()
+            require([r[0] for r in rows] == ([BIG] if preview else []), 'Bound LIKE')
+            if readonly:
+                try:
+                    cur.execute('DELETE FROM Parts')
+                    raise AssertionError('Write accepted')
+                except pyodbc.Error as error:
+                    require(('(23)' if preview else '(8)') in str(error), str(error))
+            else:
+                cur.execute("UPDATE Parts SET label='changed'")
+                require(cur.rowcount == 1, 'Update count')
+            db.rollback()
+            require(cur.execute('SELECT label FROM Parts').fetchval() == 'ЁЖ', 'Rollback')
+    print('PASS pyodbc', pyodbc.version, 'plain, read-only and preview', driver.name)
+
+
+def deployment(home, package, previous, old):
+    prefix = home / 'Драйвер 1'
+    database = home / 'Библиотека 1.db'
+    ini = home / '.odbc.ini'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('CREATE TABLE Parts(id BIGINT PRIMARY KEY,label TEXT)')
+        db.execute('INSERT INTO Parts VALUES(?, ?)', (BIG, 'ЁЖ'))
+    ini.write_text(''.join(f'[{name}]\nDriver={DRIVER}\nDatabase={database}\nBigInt=1\n'
+                           f'NoCreat=1\n{settings}\n\n' for name, settings in
+                           [('Plain', 'StepAPI=0'), ('Browse', 'ReadOnly=1'),
+                            ('Search', 'UnicodeSearch=1\nStepAPI=1')]), encoding='utf-8')
+    registry = prefix / 'odbcinst.ini'
+    original = digest(database), digest(ini)
+    env = dict(os.environ, HOME=str(home), ODBCINI=str(ini), ODBCSYSINI=str(prefix),
+               ODBCINSTINI='odbcinst.ini')
+
+    def unchanged():
+        require((digest(database), digest(ini)) == original, 'Database or DSN changed')
+
+    def deploy(*args, refusal=None, target=prefix):
+        cmd = [sys.executable, '-B', package / 'deploy-linux.py', '--prefix', target, *args]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        if refusal:
+            require(result.returncode == 1 and refusal in result.stderr,
+                    f'Expected {refusal}, got {result}')
+            print('PASS refused', refusal)
+        else:
+            require(result.returncode == 0, f'{args} failed: {result.stderr}')
+        unchanged()
+        return result.stdout
+
+    def probe(source=None):
+        cmd = [sys.executable, '-B', Path(__file__).resolve(), '--client']
+        if source:
+            require(digest(registry) == initial_registry, 'Private registry changed')
+            driver, = source.glob('*.so')
+            active = (prefix / 'current').resolve(strict=True)
+            target = (active / 'driver.so').resolve(strict=True)
+            require(target == active / driver.name, 'Wrong driver alias')
+            cli = active / 'sqlite3'
+            require(digest(cli) == digest(source / 'sqlite3'), 'Wrong CLI')
+            sql = 'SELECT id,hex(label) FROM Parts; PRAGMA integrity_check; PRAGMA foreign_key_check;'
+            result = subprocess.check_output([cli, '-batch', '-bail', '-readonly', '-init',
+                                              '/dev/null', database, sql], env=env, text=True)
+            require(result.splitlines() == [f'{BIG}|D081D096', 'ok'], 'CLI readback')
+            cmd += [target, digest(driver)]
+        subprocess.run(cmd, check=True, env=env)
+        unchanged()
+
+    probe()
+    deploy('install', package, target=home, refusal='Not a managed prefix')
+    deploy('install', previous)
+    initial_registry = digest(registry)
+    probe(previous)
+    broken = shutil.copytree(package, home / 'broken')
+    (broken / 'sqlite3').write_bytes((broken / 'sqlite3').read_bytes() + b'x')
+    deploy('install', broken, refusal='Checksum mismatch')
+    require(not (prefix / PACKAGE).exists(), 'Failed install left a version')
+    probe(previous)
+    deploy('install', package)
+    deploy('install', package)
+    require(f'Active {PACKAGE}\n' in deploy('status'), 'Unexpected active version')
+    probe(package)
+    # A different build under the same version must not replace the installed one.
+    sums = broken / 'SHA256SUMS'
+    sums.write_text(sums.read_text().replace(digest(package / 'sqlite3'), digest(broken / 'sqlite3')))
+    deploy('install', broken, refusal='Different package already installed')
+    deploy('activate', '../outside', refusal='Unknown installed version')
+    shortcut = home / 'shortcut'
+    shortcut.symlink_to(prefix)
+    deploy('remove', target=shortcut, refusal='symbolic link')
+    # An altered active CLI must not prevent switching back to a verified release.
+    cli = prefix / PACKAGE / 'sqlite3'
+    cli.write_bytes(cli.read_bytes() + b'x')
+    deploy('status', refusal='Checksum mismatch')
+    deploy('activate', old)
+    probe(previous)
+    deploy('activate', PACKAGE, refusal='Checksum mismatch')
+    deploy('remove', refusal='Checksum mismatch')
+    require(digest(cli) == digest(broken / 'sqlite3'), 'Modified CLI removed')
+    shutil.copyfile(package / 'sqlite3', cli)
+    deploy('activate', PACKAGE)
+    probe(package)
+
+    # A rejected operation must leave the old release and the active link intact.
+    foreign = prefix / old / 'notes.txt'
+    foreign.write_text('preserve')
+    deploy('remove', refusal='Unexpected files')
+    require(foreign.read_text() == 'preserve', 'Unrelated file removed')
+    foreign.unlink()
+    saved = registry.read_bytes()
+    registry.write_bytes(saved + b'; user edit\n')
+    deploy('remove', refusal='modified private registry')
+    require(registry.read_bytes() == saved + b'; user edit\n', 'Registry overwritten')
+    registry.write_bytes(saved)
+    alias = prefix / old / 'driver.so'
+    original_link = os.readlink(alias)
+    alias.unlink()
+    alias.symlink_to(database)
+    deploy('activate', old, refusal='Changed installation')
+    deploy('remove', refusal='Changed installation')
+    alias.unlink()
+    alias.symlink_to(original_link)
+    fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        deploy('remove', refusal='Deployment already in progress')
+    finally:
+        os.close(fd)
+    probe(package)
+    deploy('remove')
+    require(not prefix.exists(), 'Installation left behind')
+    probe()
+    deploy('install', package)
+    probe(package)
+    deploy('remove')
+    require(not prefix.exists(), 'Reinstallation left behind')
+    print('PASS clean install, failed update, upgrade, rollback, refusal checks, removal and reinstall')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('--previous', type=Path, required=True, help='Extracted Linux alpha.2 or newer')
+    parser.add_argument('--commit', help='Require this clean source commit for the new package')
+    args = parser.parse_args()
+    package, previous = (p.resolve(strict=True) for p in (args.package, args.previous))
+    manifest(package, args.commit)
+    lines = (previous / 'build-info.txt').read_text().splitlines()
+    old, = [v[8:] for v in lines if v.startswith('package=')]
+    require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')
+    with tempfile.TemporaryDirectory(prefix='cis-deployment-') as tmp:
+        deployment(Path(tmp).resolve(), package, previous, old)
+    manifest(package, args.commit)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--client']:
+        if len(sys.argv) == 4:
+            client(Path(sys.argv[2]), sys.argv[3])
+        else:
+            client(None, None)
+    else:
+        main()

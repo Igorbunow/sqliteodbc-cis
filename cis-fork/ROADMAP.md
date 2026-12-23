@@ -496,11 +496,14 @@ profiles retained their behavior. The database and both profile files
 kept their hashes. The client failed to connect before the link existed
 and after its removal. No system driver or profile was changed.
 
-**Next, alpha.3.** Exercise clean setup, replacement, rollback and
-removal with isolated profiles. Verify data and DSN preservation and
-a real client through the manager from the staged package. Record
-dependencies and deployment instructions before choosing a system
-installer. Keep the diagnostic issue separate from deployment results.
+**0.8.0-alpha.3 private deployment.** The [packaged helper](packaging/LINUX.md#private-installation-and-rollback)
+manages a dedicated prefix with a private unixODBC registry and one
+active link for the driver and CLI. User DSNs and databases remain
+outside the prefix. No system installation or ancillary services are
+required. The [deployment check](README.md#linux-deployment-check)
+uses real pyodbc clients to test upgrades from alpha.2, rollback,
+reinstallation and recovery from damaged packages. Keep the strict
+ANSI diagnostic result separate from deployment acceptance.
 
 ### 2. Windows x86
 
