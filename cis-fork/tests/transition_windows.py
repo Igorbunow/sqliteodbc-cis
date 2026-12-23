@@ -353,8 +353,6 @@ def system_dsn(root, log, pin, files):
     views = {'x64': reg.KEY_WOW64_64KEY, 'x86': reg.KEY_WOW64_32KEY}
     listing = odbc.ODBC_INI + r'\ODBC Data Sources'
     failures = []
-    require(not C.WinDLL('shell32').IsUserAnAdmin(), 'Start the System DSN test in an ordinary PowerShell window')
-    print('PASS parent process has no active admin membership')
     for arch, name in names.items():
         print('Temporary System DSN', arch, name, flush=True)
         path = log / f'{arch}.db'
@@ -435,7 +433,11 @@ def system_dsn(root, log, pin, files):
         elevated(helper, f'{token} {log.name}', registered)
     finally:
         kernel.CloseHandle(done)
-        check_registry(False)
+        try:
+            check_registry(False)
+        except Exception:
+            print('Cleanup not confirmed. Check only these temporary names:', *names.values())
+            raise
     clients('after')
     for path, original in hashes.items():
         require(digest(path) == original, 'Read-only marker changed')
@@ -530,6 +532,15 @@ def main():
                         os.environ.get('PROCESSOR_ARCHITECTURE') == 'AMD64', 'Use Windows x64 Python')
                 print('Windows', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
                 files = verify(HERE, 'TEST-SHA256SUMS', args.manifest)
+                if args.system_dsn:
+                    if C.WinDLL('shell32').IsUserAnAdmin():
+                        print('BLOCKED System DSN test. Python has active administrator rights.')
+                        print('This run did not start the registry helper or create any DSNs or databases.')
+                        print('Use Win+R from a standard desktop session. Press Enter without Ctrl+Shift.')
+                        print(f'cmd.exe /d /k py -3-64 -I -B -X utf8 "{HERE / "transition_windows.py"}" '
+                              f'--system-dsn {args.manifest}')
+                        return 2
+                    print('PASS parent process has no active admin membership')
                 sys.path.insert(0, str(HERE))
                 import winreg as reg
                 import test_win32_abi as abi
@@ -554,7 +565,7 @@ def main():
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
                 if args.system_dsn:
-                    print('FAIL System DSN check. Keep this log and check the two temporary names.')
+                    print('FAIL System DSN check. Keep this log for review.')
                     return 1
                 if args.blob_memory:
                     print('FAIL Windows BLOB memory. Keep the log and peaks.csv for review.')

@@ -301,6 +301,15 @@ list entry and cleaned up x64 after each x86 failure. With no signal
 from the parent, the unmodified helper timed out after 120 seconds.
 Both temporary keys and list entries were absent afterwards.
 
+**Windows launch preflight.** Run `20261223T233837.989061Z` on build 22622
+verified the manifests and installation, then stopped because the Python
+process had active administrator rights. The registry helper never started.
+No test names or databases were created. The previous generic failure
+message incorrectly suggested checking two names. The runner now reports
+this as `BLOCKED` (exit 2) and prints a Win+R command before importing the
+test clients. Only a failed final registry check requests inspection of
+specific names. Native enumeration and connections are still pending.
+
 ## 0.8.0-alpha.4 Windows x86 direct
 
 Run `20261223T214645.642465Z` passed on Windows x64 build 22622 with
