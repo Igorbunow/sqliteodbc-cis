@@ -1,5 +1,64 @@
 # Windows driver acceptance
 
+## 0.8.0-alpha.5 combined Windows installer in Wine
+
+The local unsigned package was built on Debian with bundled SQLite
+3.55.0 at `99715ab8b7fff9e90aa8f678de0a622d4bdebb8a`. The DLL code
+and the stable release workflow did not change. The wizard was tested
+on an isolated virtual display under Wine 10.0. Native Windows acceptance
+and actual UAC prompts remain pending.
+
+| File | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-windows-0.8.0-alpha.5.exe | `8e748048df671fb21314981951542a316c4dea0bb95933d911f0f8b250c5af16` |
+| SHA256SUMS | `3e65455cd8a44f72a3729fa8c9ee68a22d64e501c7db10b6a23d1587189189a2` |
+| x86/sqlite3odbc-cis.dll | `0e4c36ffc7be17e2f8245c0a28323bc2690ecfcf1a25023dabdd8d570080d881` |
+| x64/sqlite3odbc-cis.dll | `254b694cf57819a61d896cb0b80ab3ea214f7816115cb8cb47386c9e104f6486` |
+
+The [package check](test_windows_package.py) verified 19 checksums,
+eight native programs and six shared documents extracted from the EXE.
+The DLLs matched on 384 named exports and two dialogs. Four negative
+controls rejected a corrupt document, a replacement with a regenerated
+manifest and two x64 programs placed in the x86 directory.
+
+The graphical test confirmed five choices, x64 and SQLite CLI selected
+initially, and all five removal options initially clear. Installing both
+with all tools and removing only x86 left the x64 files and uninstaller.
+In a separate 32-bit Wine prefix the combined selection was refused,
+x86 setup, a 32-bit manager connection and complete removal passed.
+
+The [installer test](test_wine_installer.py) creates a disposable Win64
+Wine prefix. Supply an absolute path for each matching loader and server.
+Run on Debian from the checkout containing the same package inputs.
+
+~~~bash
+python3 -B cis-fork/tests/test_wine_installer.py dist/cis-windows-0.8.0-alpha.5 \
+  --commit 99715ab8b7fff9e90aa8f678de0a622d4bdebb8a \
+  --wine /usr/lib/wine/wine --wine64 /usr/lib/wine/wine64 \
+  --wineserver /usr/lib/wine/wineserver64
+~~~
+
+- A single uninstall entry tracked component changes and both removal
+  orders. The [x86 and x64 clients](windows_installed.c) checked the
+  loaded driver path, NFC and exact BIGINT after each change. The User
+  DSN sentinel retained its database value.
+- All 15 state checks passed. Holding the x86 DLL open forced rollback
+  of a full removal. All 15 installed files and both ODBC views remained
+  present. Repeating the same command after releasing the lock succeeded.
+- Seven refusal cases covered missing and invalid architecture options,
+  an invalid mask, an existing standalone entry, a partial registration,
+  an unchanged selection and an occupied tool path. The original console
+  summary counted six. Its label was corrected after checking all seven
+  calls. The test assertions are unchanged.
+- A separate rehearsal used the actual standalone v0.7.0 installer.
+  Combined setup refused it without changing any of the 11 installed
+  files. After removal with the old uninstaller both new drivers installed.
+  Full removal and recovery with v0.7.0 restored the original x64 DLL.
+  The temporary User DSN value survived the round trip.
+
+These checks use wide manager calls. The two ANSI catalog failures in
+Wine from alpha.4 still require native comparison.
+
 ## 0.8.0-alpha.4 Windows x86 direct
 
 Run `20261223T214645.642465Z` passed on Windows x64 build 22622 with

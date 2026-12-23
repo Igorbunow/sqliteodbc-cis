@@ -609,19 +609,24 @@ architecture. Each architecture has its own ODBC view and directory.
 Shared documents and the uninstall entry remain until the last driver
 is removed. This replaces the earlier plan for separate uninstall entries.
 
+The [Wine acceptance run](tests/WINDOWS-ACCEPTANCE.md#080-alpha5-combined-windows-installer-in-wine)
+passed both graphical selection pages, 15 installation state checks,
+both removal orders, seven refusal cases, rollback with a locked DLL
+and a v0.7.0 recovery rehearsal. Native Windows acceptance remains open.
+
 **Remaining Windows checks**
 
-1. Check the installer, both removal orders, optional tools and rollback
-   with private Windows profiles. Reject conflicting and legacy standalone
-   registrations without overwriting them. Verify the contents of the EXE.
-2. Test on the laptop after planning recovery from the existing x64
-   installation. Check real 32-bit and 64-bit manager connections, both
-   ANSI catalogs, DSN visibility and preservation. Measure memory headroom
-   for x86 BLOB transfers. A 32-bit client on x64 does not establish
-   support for a 32-bit OS or XP.
-3. Adapt package verification and upgrade tests for the one product.
-   Confirm cancellation, recovery, selective removal and final cleanup,
-   preserving unrelated drivers, DSNs, databases and files.
+1. Adapt Windows package verification and recovery scripts for the
+   single product. Preserve the verified standalone v0.7.0 package.
+   Check the two ODBC views, component selection, User and System DSN
+   visibility and preservation, cancellation, recovery and full removal.
+2. On the Windows laptop, compare 32-bit and 64-bit manager results,
+   including both ANSI catalog calls. Check transactions, cancellation,
+   metrics and bounded BLOB transfers. Measure x86 memory separately.
+   A 32-bit client on x64 and a Wine run do not establish support for
+   native 32-bit Windows or XP.
+3. Run x64 regression with the combined package, then review the
+   remaining Linux ANSI diagnostic differences before an RC decision.
 
 ### 3. Release decision
 

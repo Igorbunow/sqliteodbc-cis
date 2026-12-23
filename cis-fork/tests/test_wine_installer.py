@@ -1,0 +1,196 @@
+"""Exercise the actual combined installer only in a new temporary Win64 Wine prefix."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from test_engine_features import digest, require
+from test_windows_package import check, SETUP, PACKAGE, DOCS
+
+HERE = Path(__file__).resolve().parent
+NAME = 'SQLite3 ODBC Driver (CIS fork)'
+ODBC = r'HKLM\Software\ODBC\ODBCINST.INI'
+KEY = ODBC + '\\' + NAME
+ENTRY = r'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CIS'
+DSN = r'HKCU\Software\ODBC\ODBC.INI\CIS_Disposable_Test'
+WINROOT = r'C:\Program Files\SQLiteODBC-CIS'
+TARGETS = (('x86', 8, 'i686', 32), ('x64', 16, 'x86_64', 64))
+OPTIONS = ((1, 'sqlite3.exe'), (2, 'cis-dbc-gui.exe'), (4, 'cis-dbc.exe'))
+
+
+def exercise(package, work, wine, wine64, server):
+    prefix = work / 'prefix'
+    prefix.mkdir()
+    env = dict(os.environ, HOME=str(work), TMPDIR=str(work), WINEARCH='win64',
+               WINEPREFIX=str(prefix), WINESERVER=server, WINEDEBUG='fixme-all',
+               WINEDLLOVERRIDES='winemenubuilder.exe,mscoree,mshtml,winebus.sys,wineusb.sys,'
+                               'winealsa.drv,winepulse.drv,winex11.drv,winewayland.drv,winebluetooth.sys=d')
+    for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'):
+        env.pop(variable, None)
+    root = prefix / 'drive_c/Program Files/SQLiteODBC-CIS'
+    for arch, _, compiler, _ in TARGETS:
+        subprocess.run([compiler + '-w64-mingw32-gcc', '-municode', '-static-libgcc', '-Wall',
+                        '-Wextra', '-Werror', '-o', work / (arch + '.exe'),
+                        HERE / 'windows_installed.c', '-lodbc32'], check=True)
+
+    def run(*args, loader=wine, ok=True):
+        # Wine services can inherit handles and outlive the requested process.
+        # Pipes would wait for those services after the client has exited.
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            result = subprocess.run([loader, *args], env=env, cwd=work, timeout=100,
+                                    stdout=out, stderr=err)
+            out.seek(0)
+            text = out.read().decode('ascii', errors='replace')
+            if ok and result.returncode:
+                err.seek(0)
+                raise RuntimeError((args, result.returncode, text[-500:], err.read()[-500:]))
+            return result.returncode, text
+
+    def query(key, bits, name=None):
+        option = ['/v', name] if name else []
+        rc, text = run('reg', 'query', key, *option, f'/reg:{bits}', ok=False)
+        require(rc in (0, 1), f'Unexpected reg exit {rc}')
+        return text if not rc else ''
+
+    def validate(mask):
+        product = query(ENTRY, 64)
+        require(not query(ENTRY, 32), 'Duplicate 32-bit uninstall entry')
+        require(not query(ENTRY + '-x64', 64), 'Legacy x64 uninstall entry')
+        expected = set()
+        if mask:
+            require(re.search(rf'Components\s+REG_DWORD\s+{hex(mask)}\s', product) and
+                    f'"{WINROOT}\\uninstall.exe"' in product and PACKAGE in product, product)
+            expected.update(DOCS)
+            if not mask & 6:
+                expected -= {'DBC.md', 'EXPAT-LICENSE.txt'}
+            require((root / 'uninstall.exe').stat().st_size > 0, 'Missing uninstaller')
+        else:
+            require(not product, 'Uninstall entry survived')
+        for arch, flag, _, bits in TARGETS:
+            record = query(KEY, bits)
+            listing = query(ODBC + r'\ODBC Drivers', bits, NAME)
+            if mask & flag:
+                dll = WINROOT + '\\' + arch + r'\sqlite3odbc-cis.dll'
+                require(record.count(dll) == 2 and '03.80' in record and '0x1' in record and
+                        'Installed' in listing, f'Wrong registration for {arch}')
+                expected.add(f'{arch}/sqlite3odbc-cis.dll')
+                expected.update(f'{arch}/{file}' for bit, file in OPTIONS if mask & bit)
+                rc, text = run(work / (arch + '.exe'), dll, loader=wine if bits == 32 else wine64)
+                require(f'PASS installed ODBC {bits}-bit' in text, text)
+            else:
+                require(not record and not listing, f'Stale {arch} registration')
+        actual = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
+        require(actual == expected | ({'uninstall.exe'} if mask else set()), str(actual ^ expected))
+        for name in expected:
+            require(digest(root / name) == digest(package / name), f'Changed {name}')
+        require('keep.db' in query(DSN, 64), 'User DSN was changed')
+        print('PASS mask', mask, 'files', len(actual), 'registry views and native ODBC clients', flush=True)
+
+    def install(arch, options, mask):
+        run(package / SETUP, '/S', f'/CISARCH={arch}', f'/CISCOMPONENTS={options}')
+        validate(mask)
+
+    def remove(bits, mask):
+        run(root / 'uninstall.exe', '/S', f'/CISREMOVE={bits}')
+        # NSIS starts a temporary copy before deleting its own executable.
+        for _ in range(80):
+            product = query(ENTRY, 64)
+            if (not mask and not root.exists()) or (mask and re.search(
+                    rf'Components\s+REG_DWORD\s+{hex(mask)}\s', product)):
+                break
+            time.sleep(.15)
+        time.sleep(.3)
+        validate(mask)
+        if not mask:
+            require(not root.exists(), 'Empty install directory survived')
+
+    def locked_removal():
+        # Use a separate copy to synchronously observe the NSIS exit code.
+        # The x86 DLL is encountered after shared files and all x64 programs.
+        shutil.copyfile(root / 'uninstall.exe', work / 'remove.exe')
+        (work / 'remove.cmd').write_bytes(('@echo off\r\nremove.exe /S /CISREMOVE=all _?=' +
+                                           WINROOT + '\r\nexit /b %errorlevel%\r\n').encode('ascii'))
+        with subprocess.Popen([wine, work / 'x86.exe', WINROOT + r'\x86\sqlite3odbc-cis.dll', 'hold'],
+                              env=env, cwd=work, stderr=subprocess.DEVNULL) as holder:
+            try:
+                for _ in range(200):
+                    if (work / 'held').exists():
+                        break
+                    require(holder.poll() is None, 'Could not lock the installed x86 DLL')
+                    time.sleep(.1)
+                require((work / 'held').exists(), 'Missing lock signal')
+                rc, _ = run('cmd', '/c', 'remove.cmd', ok=False)
+                require(rc == 2 and holder.poll() is None, f'Expected refusal with a locked file, got {rc}')
+            finally:
+                (work / 'release').touch()
+                holder.wait(timeout=30)
+        validate(31)
+        run('cmd', '/c', 'remove.cmd')
+        validate(0)
+        require(not root.exists(), 'Final removal did not clean the product directory')
+        print('PASS rollback while locked and full removal after closing the file', flush=True)
+
+    def refuse(*options):
+        rc, _ = run(package / SETUP, '/S', *options, ok=False)
+        require(rc == 2, f'Expected refusal for {options}, got {rc}')
+
+    subprocess.run([server, '-p60'], cwd=work, env=env, check=True)
+    try:
+        run('cmd', '/c', 'ver', loader=wine64)
+        print('PASS private Win64 Wine prefix ready', flush=True)
+        run('reg', 'add', DSN, '/v', 'Database', '/d', 'keep.db', '/f')
+        refuse()
+        refuse('/CISARCH=invalid')
+        refuse('/CISARCH=both', '/CISCOMPONENTS=8')
+        run('reg', 'add', ENTRY + '-x64', '/v', 'DisplayVersion', '/d', '0.7.0', '/reg:64', '/f')
+        refuse('/CISARCH=x86')
+        require('0.7.0' in query(ENTRY + '-x64', 64), 'Changed legacy entry')
+        run('reg', 'delete', ENTRY + '-x64', '/reg:64', '/f')
+        run('reg', 'add', KEY, '/v', 'Setup', '/d', 'foreign.dll', '/reg:32', '/f')
+        refuse('/CISARCH=both')
+        require('foreign.dll' in query(KEY, 32), 'Changed partial registration')
+        run('reg', 'delete', KEY, '/reg:32', '/f')
+        require(not root.exists(), 'Refusal left an installation directory')
+        install('x64', 0, 16)
+        refuse('/CISARCH=x64', '/CISCOMPONENTS=0')
+        foreign = root / 'x64/sqlite3.exe'
+        foreign.write_bytes(b'preserve')
+        refuse('/CISARCH=both', '/CISCOMPONENTS=1')
+        require(foreign.read_bytes() == b'preserve', 'Replaced foreign file')
+        foreign.unlink()
+        validate(16)
+        install('x86', 7, 31)
+        remove(2, 29)
+        remove(4, 25)
+        remove(1, 24)
+        remove(8, 16)
+        remove(16, 0)
+        install('x86', 2, 10)
+        install('x64', 4, 30)
+        remove(16, 14)
+        remove('all', 0)
+        install('both', 7, 31)
+        locked_removal()
+        print('PASS combined setup, component changes, both removal orders and seven refusal paths')
+    finally:
+        # Only the newly created isolated prefix belongs to this test.
+        subprocess.run([server, '-k'], env=env, cwd=work, timeout=15, check=False)
+        subprocess.run([server, '-w'], env=env, cwd=work, timeout=30, check=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('--commit', required=True)
+    for name in ('wine', 'wine64', 'wineserver'):
+        parser.add_argument('--' + name, required=True, type=Path)
+    args = parser.parse_args()
+    package = args.package.resolve(strict=True)
+    check(package, args.commit)
+    with tempfile.TemporaryDirectory(prefix='cis-wine-') as tmp:
+        exercise(package, Path(tmp).resolve(), *(str(p.resolve(strict=True))
+                 for p in (args.wine, args.wine64, args.wineserver)))
