@@ -1,0 +1,128 @@
+name: Linux native glibc and musl acceptance
+
+on:
+  push:
+    branches: [development/0.10.0]
+    paths: [.github/workflows/linux-platform-acceptance.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'Igorbunow/sqliteodbc-cis' && contains(github.event.head_commit.message, '[linux-check]')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        host: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 45
+    env:
+      CANDIDATE: fd85de5fa653139b7588ea8da7ceaa5acc45d906
+      PREVIOUS: 239b75da7903cf15819667b86e6282f65f0b7cb6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: current
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: previous
+          ref: ${{ env.PREVIOUS }}
+          persist-credentials: false
+      - name: Prepare the same checks for both native builds
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/fixture"
+          cat > verify.sh <<'CHECK'
+          set -euo pipefail
+          export LC_ALL=C.UTF-8 PYTHONUNBUFFERED=1 JOBS=3
+          case "$RUNNER_ARCH:$(uname -m)" in
+            X64:x86_64) target=amd64 ;;
+            ARM64:aarch64) target=arm64 ;;
+            *) echo "Unexpected host"; exit 1 ;;
+          esac
+          test -z "${QEMU_LD_PREFIX:-}"
+          if [[ -f /etc/alpine-release ]]; then
+            target+=-musl
+            cat /etc/alpine-release
+            apk info -v unixodbc musl
+          else
+            cat /etc/debian_version
+            dpkg-query -W libodbc2 libc6
+          fi
+          echo "Native $target $(gcc -dumpmachine)"
+          python3 -c 'import platform, sys, sqlite3, pyodbc; print(platform.machine(), sys.version, sqlite3.sqlite_version, pyodbc.version)'
+          cp -R /input/current /input/previous /tmp/
+          cd /tmp/current
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C /tmp/previous rev-parse HEAD)" = "$PREVIOUS"
+          if [[ $target != *-musl ]]; then
+            (cd cis-fork/tests; python3 -B -c 'from pathlib import Path; from test_legacy_fts import make_fixture; make_fixture(Path("/fixture/legacy.db"))')
+          fi
+          sha256sum /fixture/legacy.db
+          build_package() {
+            (cd "/tmp/$1"
+             bash cis-fork/packaging/build-linux.sh "$target" dist/package > /tmp/build.log 2>&1 || {
+               tail -50 /tmp/build.log
+               exit 1
+             }
+             cd dist/package
+             sha256sum --quiet -c SHA256SUMS
+             grep -Fx "commit=$2" build-info.txt
+             grep -Fx 'tree=clean' build-info.txt
+             grep -Fx "package=$3" build-info.txt
+             sha256sum SHA256SUMS libodbc.so.2)
+          }
+          build_package current "$CANDIDATE" 0.10.0-alpha.4
+          tar xf dist/package/unixODBC-source.tar.gz -C dist
+          export CIS_UNIXODBC_SOURCES="$PWD/dist/sources"
+          build_package previous "$PREVIOUS" 0.10.0-alpha.2
+          for manager in bundled system; do
+            echo "Deployment $target $manager"
+            python3 -B cis-fork/tests/test_linux_deployment.py dist/package --commit "$CANDIDATE" \
+              --manager "$manager" --previous /tmp/previous/dist/package
+          done
+          regression() {
+            python3 -B cis-fork/tests/test_linux_package.py dist/package --commit "$CANDIDATE" \
+              --regression --fixture /fixture/legacy.db --manager "$@" 2>&1 | tee "/tmp/$1.log"
+          }
+          regression bundled
+          grep -F '126 cases, ANSI field length XFAIL 0' /tmp/bundled.log
+          if regression system; then
+            echo "PASS $target system strict"
+          else
+            grep -F "Linux regression failures (suite, exit code): [('sqlite_errors', 1)]" /tmp/system.log
+            echo "::warning::$target system strict failed. Checking only the documented ANSI field exception."
+            regression system --allow-unixodbc-ansi-field
+            grep -F '126 cases, unixODBC ANSI field XFAIL 42' /tmp/system.log
+          fi
+          CHECK
+          bash -n verify.sh
+      - name: Debian 13 glibc installation, rollback and both driver managers
+        run: |
+          docker run --rm -e CANDIDATE -e PREVIOUS -e RUNNER_ARCH \
+            -v "$GITHUB_WORKSPACE:/input:ro" -v "$RUNNER_TEMP/fixture:/fixture" debian:13 bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates git curl build-essential binutils \
+              autoconf automake libtool libltdl-dev patch xz-utils file pkg-config python3 python3-pyodbc \
+              unixodbc-dev unixodbc odbcinst
+            bash /input/verify.sh'
+      - name: Alpine 3.25 musl installation, rollback and both driver managers
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -e CANDIDATE -e PREVIOUS -e RUNNER_ARCH \
+            -v "$GITHUB_WORKSPACE:/input:ro" -v "$RUNNER_TEMP/fixture:/fixture:ro" alpine:3.25 sh -ec '
+            apk add --no-cache bash build-base binutils coreutils git python3 python3-dev py3-setuptools \
+              linux-headers autoconf automake libtool unixodbc-dev unixodbc patch tar gzip xz grep sed \
+              gawk findutils curl ca-certificates file pkgconf
+            mkdir /tmp/client
+            cd /tmp/client
+            curl -fsSL --retry 3 https://deb.debian.org/debian/pool/main/p/pyodbc/pyodbc_5.2.0.orig.tar.gz -o source.tar.gz
+            echo "de8be39809c8ddeeee26a4b876a6463529cd487a60d1393eb2a93e9bcd44a8f5  source.tar.gz" | sha256sum -c -
+            tar xf source.tar.gz --strip-components=1
+            python3 setup.py build_ext --build-lib /tmp/client/lib
+            export PYTHONPATH=/tmp/client/lib
+            bash /input/verify.sh'
