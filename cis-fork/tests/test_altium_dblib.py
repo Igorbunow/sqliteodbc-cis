@@ -13,7 +13,7 @@ import traceback
 import uuid
 
 from test_windows_odbc import ODBC, ODBC_INI, P, require, textbuf, user_dsn
-from test_windows_trace import verified_driver
+from test_windows_trace import verified_live_driver
 
 ROOT = Path(__file__).resolve().parent
 NUMBER = 9007199254740993
@@ -165,7 +165,7 @@ def run(folder, note):
     import winreg
 
     require(len(sys.argv) == 2, 'Usage: test_altium_dblib.py cis-<revision>')
-    dll = verified_driver(sys.argv[1])
+    dll = verified_live_driver(sys.argv[1])
     note('Package', sys.argv[1], 'DLL SHA256', sha256(dll.read_bytes()).hexdigest())
     token = uuid.uuid4().hex[:6].upper()
     db = folder / 'Parts.db'

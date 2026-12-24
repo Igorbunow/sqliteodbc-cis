@@ -2,7 +2,7 @@
 
 ## 0.8.0 draft Windows x86 and x64
 
-**Native acceptance pending.** The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542)
+**Native upgrade accepted. Live checks pending.** The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542)
 used tag v0.8.0 at `f49f79a904db3bc76852b2b1f3209bf2b1d87b75`.
 Both downloads matched all five files from artifact 17728225653.
 The installer matched the copy inside the ZIP. Both DLLs have 384
@@ -48,6 +48,41 @@ in Wine. The separate x64 run passed both converters and stopped at
 Wine's unimplemented SQLPrepareA. The 76 inputs stayed intact. Engine
 parity passed. Simulated dispatch preserved the 38-stage order and
 propagated child failure. The native Windows checks remain mandatory.
+
+### Windows draft results and live checks
+
+Run `20261224T022136.287570Z` on Windows x64 build 22622 used Python
+3.14.11 and test revision `b216caf9b84c4c4350d8900c0c269427fde64043`.
+The log recorded removal of RC1 and setup of the draft. Both installed
+DLLs matched the release archive. Both registry views, one uninstall
+entry, all 15 installed files and four named connections passed. Three
+temporary transition and client profiles were removed. Both marker
+databases matched RC1. The SHA-256 of transition.log was
+`81f246c5da09d1fa06790105550f35b91f9babd1179bfad601eb3a272eb5b7cb`.
+
+All eight x86 and x64 clients passed with ANSI and wide calls and both
+StepAPI settings. Both converters passed. The installed x64 combined
+suite completed all 38 stages in the RC1 order. All 504 groups, 42
+recovery cases and 17,010 foreign key timing checks passed. Known ANSI
+field-length exceptions remained at 6, 9 and 42. All 76 runtime inputs
+matched the handoff. The Wine failures did not reproduce on Windows.
+
+For the 16,777,219-byte BLOB, peak working set growth fell from 65,732
+to 872 KiB for reads and from 34,016 to 764 KiB for writes. All three
+payloads matched their logged hashes. The Linux draft CLI verified
+integrity and foreign keys on copies of all 444 test databases. All ten
+transition and client files and 432 of the 434 runtime files matched
+RC1 byte for byte. Only generated part numbers and the random read
+payload differed.
+
+For live tests, use the new test directory and keep the verified Windows
+package under `packs/cis-f49f79a`. The x64 clients check the pinned
+Windows manifest, registered driver path and hashes of the required
+installed programs. Keep the RC1 installation tests and logs separate.
+Run Capture switch, BIGINT and Unicode search, then Derive with
+`--derive-text`, Altium DbLib with MSDASQL, and both table pickers.
+Check the recorded observations, traces, screenshots and disposable
+database contents before a publication decision.
 
 ## 0.8.0-rc.1 Windows x86 and x64
 

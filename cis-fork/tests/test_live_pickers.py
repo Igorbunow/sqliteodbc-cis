@@ -8,12 +8,10 @@ import traceback
 
 from test_altium_dblib import profile
 from test_windows_odbc import require, user_dsn
-from test_windows_trace import verified_driver
+from test_windows_trace import verified_live_driver
+from transition_windows import DRAFT
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE = 'cis-65e6a23'
-DLL = 'b2d98ecf0da0826be966b6b492bbc68955ac0719b2e7b38dcb9ad3434ee7c610'
-CLI = 'a61b1a5a8f0885c50f30419259ad9375d3baa08e0abfea84ee141212d0a73808'
 
 
 def digest(path):
@@ -62,10 +60,9 @@ def fixture(cli, db):
 
 def collect(folder, note):
     import winreg
-    dll = verified_driver(PACKAGE)
+    dll = verified_live_driver(DRAFT.name, 'sqlite3.exe')
     cli = dll.with_name('sqlite3.exe')
-    require(digest(dll) == DLL and digest(cli) == CLI, 'Wrong installed draft')
-    note('DLL', DLL, 'CLI', CLI)
+    note('Package', DRAFT.name, 'DLL', digest(dll), 'CLI', digest(cli))
     db = folder / 'Picker.db'
     db.with_suffix('.rc').touch(exist_ok=False)
     fixture(cli, db)

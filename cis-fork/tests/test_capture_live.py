@@ -14,7 +14,7 @@ import make_orcad_unicode_fixture as search
 from test_cis_bigint import (DB_HASH, DBC_HASH, MAPPED_HASH, Probe, copy_dbc,
                              fixture_file, inspect_copy)
 from test_windows_odbc import ODBC, ODBC_INI, P, require, user_dsn
-from test_windows_trace import dialog, verified_driver
+from test_windows_trace import dialog, verified_live_driver
 
 ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT.parents[1] / 'acceptance' / ROOT.name
@@ -268,11 +268,8 @@ def unicode_search(reg, folder, dll, template, note):
 
 
 def station_tools(package, note):
-    dll = verified_driver(package)
-    manifest = ROOT.parents[1] / 'packs' / package / 'SHA256SUMS'
+    dll = verified_live_driver(package, 'cis-dbc.exe')
     cli = dll.with_name('cis-dbc.exe')
-    require(sha256(cli.read_bytes()).hexdigest() + '  cis-dbc.exe' in manifest.read_text().splitlines(),
-            'Installed CLI does not match package')
     note('Package', package, 'DLL SHA256', sha256(dll.read_bytes()).hexdigest())
     require(C.WinDLL('kernel32').GetACP() == 1251, 'This test needs the existing ANSI code page 1251')
     return dll, cli

@@ -707,8 +707,17 @@ Verify the new workflow on master before creating the tag. Check all
 five draft assets against the workflow artifact and GitHub attestations.
 Installation of the draft and publication require separate decisions.
 
-Keep Win64 regression and live Capture CIS and Altium acceptance on the
-actual x64 candidate. Record per-platform evidence, versions, provenance,
+**0.8.0 draft on 2026-12-24.** The signed tag points to `f49f79a`.
+All five downloads matched the [workflow artifact](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542).
+Linux passed 15 suites per manager on unixODBC 2.3.11, 2.3.12 and 2.3.14
+in the agreed compatibility mode. Each strict run retained the same 42
+ANSI field failures. All 408 databases passed independent checks.
+The [native Windows upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-draft-results-and-live-checks)
+from RC1 passed x86 and x64 clients, 38 stages and 444 database checks.
+Next, complete live Capture CIS and Altium checks with the installed
+x64 draft and review the results before authorizing publication.
+
+Record per-platform evidence, versions, provenance,
 upgrade results and limitations. Require distinct asset names and verified
 checksums. Review automation and signing separately before changing the
 release workflow. Retain i386, ARM hard float, AArch64 and RISC-V64

@@ -97,21 +97,47 @@ def run_checks(reg, key, odbc, handle, name):
     print('PASS GUI disable and reconnect')
 
 
-def verified_driver(package=None):
+def registered_driver():
     import winreg as reg
 
     require(C.sizeof(P) == 8, 'Use x64 Python')
     require(str(ROOT).isascii(), 'Use an ASCII path')
+    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
+        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
+    require(dll.is_absolute(), 'Expected absolute driver path')
+    return dll
+
+
+def verified_driver(package=None, *, tools=()):
+    """Check the flat x64 package used by older releases and combined runtime tests."""
     if package is not None:
         require(re.fullmatch(r'(?:attr|cis)-[0-9a-f]{7,40}', package), 'Expected package folder')
     pack = ROOT.parents[1] / 'packs' / (package or ROOT.name)
-    with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, ODBC_INST + '\\' + DRIVER) as key:
-        dll = Path(reg.QueryValueEx(key, 'Driver')[0])
+    dll = registered_driver()
+    entries = (pack / 'SHA256SUMS').read_text().splitlines()
     digest = hashlib.sha256(dll.read_bytes()).hexdigest()
     print('DLL SHA256', digest)
-    require(dll.is_absolute() and
-            digest + '  sqlite3odbc-cis.dll' in (pack / 'SHA256SUMS').read_text().splitlines(),
-            'Wrong installed DLL')
+    require(digest + '  sqlite3odbc-cis.dll' in entries, 'Wrong installed DLL')
+    for name in tools:
+        tool_hash = hashlib.sha256(dll.with_name(name).read_bytes()).hexdigest()
+        require(tool_hash + '  ' + name in entries, f'Wrong installed {name}')
+    return dll
+
+
+def verified_live_driver(package, *tools):
+    """Require the pinned combined package and its installed x64 programs for live checks."""
+    import os
+    from transition_windows import DRAFT, PACKAGES, digest, verify
+
+    if package != DRAFT.name:
+        return verified_driver(package, tools=tools)
+    files = verify(DRAFT, 'SHA256SUMS', PACKAGES[DRAFT][0])
+    dll = registered_driver()
+    expected = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS' / 'x64' / 'sqlite3odbc-cis.dll'
+    require(dll == expected, 'Expected the registered x64 driver from the combined installer')
+    for name in (dll.name, *tools):
+        require(digest(dll.with_name(name)) == files['x64/' + name], f'Wrong installed x64 {name}')
+    print('DLL SHA256', files['x64/' + dll.name])
     return dll
 
 
