@@ -177,7 +177,9 @@ def exercise(folder, work, host):
     def remove(bits, mask, expected=0):
         # Run the copied uninstaller synchronously. NSIS consumes the entire
         # unquoted tail after _?=, including spaces in Program Files.
-        exe = work / 'remove.exe'
+        # Windows may keep a previous executable mapped briefly after exit.
+        # Do not overwrite it or retry a completed installation operation.
+        exe = Path(tempfile.mkdtemp(prefix='remove-', dir=work)) / 'remove.exe'
         shutil.copyfile(root / 'uninstall.exe', exe)
         run(f'"{exe}" /S /CISREMOVE={bits} _?={root}', expected)
         state(mask)
