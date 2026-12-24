@@ -9,7 +9,7 @@ import traceback
 from test_altium_dblib import profile
 from test_windows_odbc import require, user_dsn
 from test_windows_trace import verified_live_driver
-from transition_windows import DRAFT
+from transition_windows import DRAFT09
 
 ROOT = Path(__file__).resolve().parent
 
@@ -60,9 +60,9 @@ def fixture(cli, db):
 
 def collect(folder, note):
     import winreg
-    dll = verified_live_driver(DRAFT.name, 'sqlite3.exe')
+    dll = verified_live_driver(DRAFT09.name, 'sqlite3.exe')
     cli = dll.with_name('sqlite3.exe')
-    note('Package', DRAFT.name, 'DLL', digest(dll), 'CLI', digest(cli))
+    note('Package', DRAFT09.name, 'DLL', digest(dll), 'CLI', digest(cli))
     db = folder / 'Picker.db'
     db.with_suffix('.rc').touch(exist_ok=False)
     fixture(cli, db)

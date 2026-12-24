@@ -127,11 +127,12 @@ def verified_driver(package=None, *, tools=()):
 def verified_live_driver(package, *tools):
     """Require the pinned combined package and its installed x64 programs for live checks."""
     import os
-    from transition_windows import DRAFT, PACKAGES, digest, verify
+    from transition_windows import DRAFT, DRAFT09, PACKAGES, digest, verify
 
-    if package != DRAFT.name:
+    draft = {DRAFT.name: DRAFT, DRAFT09.name: DRAFT09}.get(package)
+    if draft is None:
         return verified_driver(package, tools=tools)
-    files = verify(DRAFT, 'SHA256SUMS', PACKAGES[DRAFT][0])
+    files = verify(draft, 'SHA256SUMS', PACKAGES[draft][0])
     dll = registered_driver()
     expected = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS' / 'x64' / 'sqlite3odbc-cis.dll'
     require(dll == expected, 'Expected the registered x64 driver from the combined installer')

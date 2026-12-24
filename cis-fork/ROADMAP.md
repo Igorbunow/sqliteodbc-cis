@@ -957,7 +957,7 @@ the strict bundled suite on native runners. The ARM64 release payload
 matched the native artifact after accounting for the release mode and
 regenerated manifest. The downloaded amd64 package passed both deployment
 cycles and all 15 bundled suites. System mode retained the 42 known
-diagnostic deviations. Complete installed Windows and live application
+diagnostic deviations. Complete live application
 acceptance and recheck the draft before publication.
 
 A local cross-build alone cannot qualify a release target. Retain i386,

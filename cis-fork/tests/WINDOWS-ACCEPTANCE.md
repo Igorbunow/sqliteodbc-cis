@@ -26,8 +26,20 @@ Keep the first log. A retry with an installed draft tests runtime only.
 
 The Wine rehearsal verified both installer wizards, 15 installed files,
 both registry views, Python imports and both DBC converters. All 15
-simulated controller and transition scenarios passed. Native Windows,
-Capture CIS and Altium acceptance are pending.
+simulated controller and transition scenarios passed.
+
+**Native Windows result, 20261224T171438.561694Z.** The complete RC3
+to draft transition passed. Both installed DLLs matched the release,
+both DBC converters and the x86/x64 clients passed, and the temporary
+DSN was preserved and removed. The combined x64 run passed all 38
+stages with 76 unchanged inputs and the known ANSI length exceptions.
+Integrity and foreign key checks passed on copies of all 447 databases.
+All 525 original database and sidecar files remained unchanged.
+The transition log SHA-256 is
+`b8ccdcdd1db9c3bc46883e190edb1e1d1710d815b9d9b2af5bcc7a8a0a9cc0a7`.
+
+Use the verified x64 package `cis-e7eb90c` for the four live checks.
+Capture CIS and Altium acceptance remain pending.
 
 ## Local 0.9.0-rc.3 acceptance plan
 
