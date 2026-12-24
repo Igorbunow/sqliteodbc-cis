@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
-VERSION = '0.8.0'
+VERSION = '0.9.0'
 COMMIT = 'a' * 40
 SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
 LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
@@ -26,7 +26,10 @@ class ReleaseTests(unittest.TestCase):
         self.linux = self.root / 'linux'
         self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',
                      'authenticode=test-signed\nauthenticode_timestamp=none')
-        self.fixture(self.linux, assets['LINUX'] | {LIBRARY}, 'linux-amd64', 'sqlite_version=3.55.0')
+        self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
+                                               'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
+        self.fixture(self.linux, self.linux_files, 'linux-amd64', 'sqlite_version=3.55.0')
+        (self.linux / 'cis-odbc').chmod(0o755)
         (self.linux / 'sqlite3').chmod(0o755)
 
     def fixture(self, folder, names, target, status):
@@ -57,7 +60,28 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(list(self.output.iterdir())), 5)
         self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
+        self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
+
+    def test_original_linux_layout(self):
+        self.assertEqual(assets['linux_files_for']('0.8.0'), {
+            'build-info.txt', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
+            'sqlite3', 'deploy-linux.py', 'odbc.ini.example', 'sqlite3odbc-cis-0.8.0.so'})
+
+    def test_manager_files_required(self):
+        for name in ('cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'):
+            with self.subTest(name=name):
+                item = self.linux / name
+                item.rename(self.root / name)
+                assets['write_sums'](self.linux, self.linux_files - {name})
+                with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+                    self.invoke('create')
+                (self.root / name).rename(item)
+
+    def test_launcher_must_be_executable(self):
+        (self.linux / 'cis-odbc').chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'cis-odbc lacks execute permission'):
+            self.invoke('create')
 
     def test_unsigned_requires_test_mode(self):
         self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',

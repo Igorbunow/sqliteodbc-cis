@@ -16,8 +16,14 @@ COMMON = {INFO, 'README.md', 'license.terms', 'UNICODE-LICENSE.txt'}
 WINDOWS = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt', 'setup.log'} | {
     f'{arch}/{name}' for arch in ('x64', 'x86')
     for name in ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'build.log')}
-LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example',
-                  'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
+LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
+MANAGER = {'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
+
+
+def linux_files_for(version):
+    # Select the exact layout by the requested version, never by missing archive members.
+    files = LINUX | {f'sqlite3odbc-cis-{version}.so'}
+    return files if version == '0.8.0' else files | MANAGER
 
 
 def require(ok, message):
@@ -87,7 +93,7 @@ def unpack(assets, folder, win, linux, windows_files, linux_files):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.extractfile(entry).read())
             if path.name in ('sqlite3', 'cis-odbc'):
-                require(entry.mode & 0o111, 'CLI lacks execute permission')
+                require(entry.mode & 0o111, f'{path.name} lacks execute permission')
                 path.chmod(0o755)
 
 
@@ -110,7 +116,7 @@ def main():
     linux = 'sqliteodbc-cis-linux-amd64-' + args.version
     setup = win + '.exe'
     windows_files = WINDOWS | {setup}
-    linux_files = LINUX | {f'sqlite3odbc-cis-{args.version}.so'}
+    linux_files = linux_files_for(args.version)
     outer = {INFO, setup, win + '.zip', linux + '.tar.gz'}
     assets = args.assets
     with tempfile.TemporaryDirectory() as tmp:
