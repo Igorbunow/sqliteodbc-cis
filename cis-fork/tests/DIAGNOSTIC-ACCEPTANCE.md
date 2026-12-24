@@ -622,6 +622,9 @@ diagnostic policy tests passed on Debian. There was no driver change.
 
 ### unixODBC message conversion
 
+The [unixODBC patch and comparison scripts](../tools/unixodbc/README.md)
+are available for private builds. The driver packages use the host manager.
+
 The 42 failures are a driver manager limitation in the tested builds.
 They cover seven errors, three ODBC versions and two StepAPI values.
 The [ODBC field contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)

@@ -1,0 +1,91 @@
+# Private reproduction of the unixODBC ANSI message field issue
+
+This local experiment targets the Debian 13 unixODBC 2.3.12-2+deb13u1
+source package and the SQLite ODBC CIS 0.9.0-alpha.2 tests. It provides
+an experimental manager patch and a minimal Unicode driver that emits
+a constant diagnostic without loading SQLite. No library is shipped.
+Use this for comparison in a temporary directory only. Keep the
+distribution's driver manager in place.
+
+## Reproduce on Debian 13 amd64
+
+Use an unprivileged shell with a C compiler, make, autoconf, automake,
+libtool, libltdl development files, unixODBC headers, patch, coreutils,
+tar, xz, gzip, Python 3 and the CIS tests. The two source archives
+named in sources.sha256 should come from a verified Debian source
+index for unixodbc 2.3.12-2+deb13u1. The scripts do no downloading.
+Use a disposable checkout at e6c4accf1e5eb4992e289e60e151f9b1c5cf3343
+and the matching extracted amd64 CIS package. The test writes logs
+and disposable databases under the checkout's cis-fork/tests/logs.
+
+Run these commands in the unpacked kit directory, supplying your paths.
+
+~~~bash
+sha256sum --check SHA256SUMS
+archives=/absolute/path/to/source-archives
+checkout=/absolute/path/to/test-checkout
+driver=/absolute/path/to/sqlite3odbc-cis-0.9.0-alpha.2.so
+bash build-private.sh "$archives" >build.log 2>&1 && tail -1 build.log
+~~~
+
+After a successful build, use the printed work directory.
+
+~~~bash
+work=$(sed -n 's/^work=//p' build.log)
+bash compare.sh "$work" "$driver" "$checkout"
+~~~
+
+Builds stay in a fresh private directory under /tmp. Neither script
+runs make install. The comparison selects the manager only for child
+processes, with an isolated user profile. It saves both strict logs,
+records and control traces under "$work/results". The first strict
+run must fail in the six ANSI groups. The explicit compatibility run
+must recognize the paired failure 42 times. The patched strict run
+must succeed without exceptions and with all 126 records identical.
+
+## Interpretation
+
+The two ANSI entry points, SQLGetDiagField and SQLGetDiagFieldA, both
+reach the driver's W export even when the driver has all three names.
+The control driver records the same calls for a genuine W length
+query and an ANSI length query. The same holds for a W capacity of
+eight bytes and an ANSI capacity of three.
+
+| Driver message UNIT TEST | Unchanged manager | Patched manager |
+| --- | --- | --- |
+| ANSI length only | 18 | 9 |
+| ANSI capacity 3 | UNI, no NUL | UN followed by NUL |
+| W length only | 18 | 18 |
+| W capacity 8 | UNI and wide NUL | UNI and wide NUL |
+
+The patch changes only the ANSI path for driver-supplied
+SQL_DIAG_MESSAGE_TEXT in DriverManager/SQLGetDiagField.c. It uses
+the manager's conversion routine on the complete W text, reports
+the converted byte count and reserves space for NUL. The normal
+short-buffer result remains SQL_SUCCESS_WITH_INFO. The driver
+and its public API stay unchanged.
+
+## Evidence and limits
+
+The unmodified 2.3.11, 2.3.12 and 2.3.14 amd64 managers exhibited
+the same field behavior on the constant control. Only the Debian
+2.3.12 source was patched. The amd64 regression with that private
+manager passed 15 suites including eight pyodbc configurations.
+AArch64 under QEMU passed 126 strict cases with the same source
+change. ARM64 native acceptance remains pending. The scripts here
+reproduce the focused comparison on amd64.
+
+The additional reads include UTF-8, short buffers, optional length
+pointers, an exact retry and a 639-byte message. The prototype uses
+a byte prefix on truncation, which may end inside a UTF-8 character.
+Always retry with the full size plus NUL before decoding. The patch
+assumes repeatable fields and lengths that fit SQLSMALLINT. It can
+return SQL_ERROR on an invalid or unrepresentable length or allocation
+failure. Other drivers, encodings, fields and manager builds need
+independent review before wider use.
+
+For existing installations, use SQLGetDiagRec or SQLGetDiagRecA for
+the tested ASCII messages and SQLGetDiagRecW for Unicode.
+
+See the [ODBC field contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)
+and the [unixODBC ANSI dispatch](https://github.com/lurcher/unixODBC/blob/master/DriverManager/SQLGetDiagField.c#L540-L575).
