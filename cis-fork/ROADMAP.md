@@ -4,7 +4,7 @@
 is the stable release for Windows x86 and x64 and Linux amd64.
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
-See the [current audit](AUDIT-0.7.0.md) and the [0.3.0 review](AUDIT-0.3.0.md).
+See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
 Earlier milestone descriptions below record their original scope and results.
 
 | Order | Deliverable | Why now |
@@ -19,7 +19,9 @@ Earlier milestone descriptions below record their original scope and results.
 | 8 · 0.7 | Performance metrics and eight SQLite Engine controls | Diagnose expensive operations and expose explicit per-connection settings. |
 | 9 · 0.7 | NFC/NFD and opt-in incremental BLOB reads and writes | Support canonical equivalence and bounded transfers without changing client defaults. |
 | 10 · 0.8 | Linux amd64 and Windows x86 | Extend verified deployment beyond x64 while preserving existing Windows clients. |
-| 11 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
+| 11 · 0.9 | Exact Unicode output lengths | Case functions reject valid values on the configured byte boundary. |
+| 12 · 0.9 | Linux ARM64 with unixODBC | Qualify another 64-bit Linux target with target-specific packaging and native tests. |
+| 13 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -728,14 +730,67 @@ release workflow. Retain i386, ARM hard float, AArch64 and RISC-V64
 direct checks as portability controls. Packaging and native acceptance
 on those Linux targets are separate future work.
 
+## 0.9 Unicode and Linux ARM64
+
+**Agreed 2026-12-24.** Start from `657bf07` on `development/0.9.0`.
+Preserve Windows x86/x64, Linux amd64, bundled SQLite, DSNs and public
+ODBC behavior. Keep local builds separate from installation and release.
+
+### 1. Unicode output limits
+
+Reproduce the [exact-fit failure](AUDIT-0.8.0.md#exact-utf-8-length) on
+the released driver and CLI. Share the bounded UTF-8 writer used by
+normalization. Check the byte limit before appending a scalar and keep
+the terminating byte separate. Preserve NULL, empty strings, embedded
+NUL, invalid input handling, expansions and contextual final sigma.
+Keep mappings, comparisons, built-ins and index ordering unchanged.
+Run below, at and above the limit, retry after errors, the Unicode
+vectors and CLI, direct W and manager W/A with both StepAPI settings.
+
+**0.9.0-alpha.1, 2026-12-24.** The new CLI test failed on the released
+0.8.0 upper mapping of U+0390 at 128 bytes. With the shared writer,
+all 31 native Unicode tests passed. The Debian amd64 CLI and the six
+direct and manager configurations agreed on 45 cases each. Every
+127-byte and 128-byte result fit, with 15 expected errors per route
+at 129. All 19,965 normalization vectors passed. A separate CLI sweep
+of limits 120 through 136 accepted all five functions at every limit.
+
+### 2. Linux ARM64
+
+1. Build a separate Debian arm64 driver and CLI with the same SQLite
+   and Unicode settings. Check ELF class, byte order, machine, SONAME,
+   dependencies, exports, checksums and package identity for both
+   Linux targets. Keep the existing amd64 build command.
+2. Run the target unixODBC manager and profile reader, private DSNs,
+   ANSI and wide connect paths, BIGINT, read-only, UnicodeSearch,
+   commit, rollback and readback. Record QEMU separately. Reject mixed
+   packages and cross-architecture activation without changing the
+   active private installation.
+3. Require native ARM64 execution before announcing support. Run the
+   package suite, pyodbc, strict diagnostics, private install, upgrade,
+   rollback and removal. Record manager versions and any differences
+   before deciding on compatibility exceptions. Verify results on
+   existing platforms and verify that no working DSNs or databases change.
+
+### 3. Release decision
+
+Review native results and any omissions before selecting an RC. Review
+release automation separately, including asset lists, SHA-256, build
+identity and attestations. Keep historical downloads verifiable.
+A local cross-build alone cannot qualify a release target. Retain i386,
+ARM hard float and RISC-V64 as direct regression controls.
+
 ## Later work
 
-Track the [case conversion boundary](AUDIT-0.7.0.md#case-conversion-at-an-explicit-length-limit)
-separately from the platform changes. Check exact-length and expanding
-mappings, embedded NUL and retry before changing behavior.
+**Proposed for 0.10.0, Linux i386.** Keep four-byte SQLLEN coverage
+in the direct 0.9 matrix. Before adding a package, verify an ELF32
+driver and CLI with a 32-bit unixODBC stack and client. Check
+row counts around INT32_MAX, guarded data and indicator buffers,
+64-bit identifiers, streamed transfers and private upgrades. Keep
+ARM hard float and RISC-V64 on their own qualification paths.
 
 Choose subsequent increments independently. Each requires a use case
-and an observable acceptance check. The [audit](AUDIT-0.7.0.md) records
+and an observable acceptance check. The [audit](AUDIT-0.8.0.md) records
 the current capabilities and original priorities.
 
 | Candidate | Entry condition and completion check |

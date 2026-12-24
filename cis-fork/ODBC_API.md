@@ -1,8 +1,17 @@
 # ODBC compatibility matrix
 
-The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
-covers the published 0.7.0 DLL. See the [current audit](AUDIT-0.7.0.md)
+The [release evidence](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+covers Windows x86 and x64 on 0.8.0. See the [current audit](AUDIT-0.8.0.md)
 and [remaining work](#remaining-work) for current findings and limits.
+
+## Case conversion limits in 0.9.0-alpha.1
+
+The explicit Unicode 16 lower, upper and casefold functions now count
+UTF-8 payload bytes the same way as NFC and NFD. A result exactly at
+MaxValueLength fits. An expansion beyond the limit yields SQLITE_TOOBIG.
+The trailing zero occupies a separate byte. Embedded zeros are data.
+The [0.8.0 reproducer](AUDIT-0.8.0.md#exact-utf-8-length) covers the
+previous behavior. No change to mappings, comparisons or index order.
 
 ## Linux UnicodeSearch in 0.8.0-alpha.2
 
@@ -185,8 +194,8 @@ in effect, including in the read-only UnicodeSearch preview.
 
 MaxValueLength bounds the result in UTF-8 bytes, excluding the terminating
 zero. At 128 bytes, NFD returned 127 and 128 bytes, rejected 129 with
-SQLITE_TOOBIG and allowed a subsequent query. The older case functions
-use SQLite's string builder. A 128-byte `cis_lower_u16_0` result at the
+SQLITE_TOOBIG and allowed a subsequent query. Through 0.8.0 the case functions
+used SQLite's string builder. A 128-byte `cis_lower_u16_0` result at the
 same limit can fail because that builder counts the terminator.
 
 On Debian, [test_normalization.py](tests/test_normalization.py) checked
@@ -2086,9 +2095,9 @@ detachment through the Windows manager remains necessary on this host.
 
 ## Remaining work
 
-The [development roadmap](ROADMAP.md#08-platform-work) covers Linux
-amd64 and Windows x86. The [0.7.0 audit](AUDIT-0.7.0.md) revisits the
-original priorities. The following station results are historical controls.
+The [development roadmap](ROADMAP.md#09-unicode-and-linux-arm64) covers
+Unicode limits and Linux ARM64. The [0.8.0 audit](AUDIT-0.8.0.md) revisits
+the original priorities. The following station results are historical controls.
 
 ### Windows x64 baseline for 0.3.0
 

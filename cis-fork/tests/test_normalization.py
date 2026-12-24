@@ -69,6 +69,49 @@ def bound(api, db, wide):
                 api.ok(api.close(st, 0), 'Close normalized result')
 
 
+def case_limits():
+    # The suffix expands to six UTF-8 bytes for upper, three for lower and fold.
+    # Keep the input within 128 bytes even when the output should be rejected.
+    for fn, cp, mapped in (('upper', 912, (921, 776, 769)),
+                           ('lower', 304, (105, 775)), ('casefold', 304, (105, 775))):
+        call = f'cis_{fn}_u16_0'
+        yield (f"SELECT {call}(NULL) IS NULL AND {call}('')='' AS ok", '1')
+        for n in (127, 128, 129):
+            pad = '0' * (n - len(''.join(map(chr, mapped)).encode('utf-8')))
+            expr = f"{call}('{pad}'||char({cp}))"
+            if n > 128:
+                yield (f'SELECT octet_length({expr}) AS n', None)
+            else:
+                tail = ','.join(map(str, mapped))
+                yield (f"SELECT {expr} COLLATE BINARY=('{pad}'||char({tail})) AS ok", '1')
+                for suffix in ("'aa'", "char(0,97)"):
+                    prefix = '0' * (n - 2)
+                    out = 65 if fn == 'upper' else 97
+                    first = 0 if suffix.startswith('char') else out
+                    yield (f"SELECT {call}('{prefix}'||{suffix}) COLLATE BINARY="
+                           f"('{prefix}'||char({first},{out})) AS ok", '1')
+
+
+def check_case_limits(api, db):
+    for sql, expected in case_limits():
+        if expected is None:
+            failure(api, db, sql, 18)
+            require(scalar(api, db, 'SELECT 1') == '1', 'Retry after case expansion')
+        else:
+            require(scalar(api, db, sql) == expected, sql)
+    for fn in ('upper', 'lower', 'casefold'):
+        failure(api, db, f"SELECT cis_{fn}_u16_0(X'61FF')", 1)
+        require(scalar(api, db, 'SELECT 1') == '1', 'Retry after invalid case input')
+
+
+def cli_case_limits(cli, folder):
+    for sql, expected in case_limits():
+        rows = shell(cli, folder / ':memory:', '.limit length 128\n' + sql,
+                     'string or blob too big' if expected is None else None)
+        if expected is not None:
+            require(rows == [expected], sql)
+
+
 def check(api, db):
     require(scalar(api, db, CONTROL) == '1', 'Explicit normalization or unchanged comparisons')
     require(scalar(api, db, 'SELECT count(*) FROM vectors') == str(VECTORS), 'Row count')
@@ -118,6 +161,7 @@ def run(folder, note):
         shell(cli, folder / ':memory:', f"CREATE VIEW v AS SELECT cis_{mode}_u16_0('a');SELECT * FROM v",
               'unsafe use')
     note('PASS CLI', VECTORS, 'vectors, invalid input and direct-only functions')
+    cli_case_limits(cli, folder)
     base = f'Driver={{{DRIVER if WIN else dll}}};Database={path};NoCreat=1;ReadOnly=1;'
     for lib, mode, label in ((direct, 'W', 'directW'), (manager, 'W', 'managerW'), (manager, 'A', 'managerA')):
         api = CursorAPI(lib, mode, lib is direct)
@@ -128,6 +172,9 @@ def run(folder, note):
                 for form in ('nfc', 'nfd'):
                     failure(api, db, f"SELECT cis_{form}_u16_0(X'FF')", 1)
                 require(scalar(api, db, 'SELECT 1') == '1', 'Retry after invalid input')
+            with api.opened(base + f'StepAPI={step};MaxValueLength=128;') as db:
+                check_case_limits(api, db)
+            note('PASS case conversion byte limits and retry', label, step)
             note('PASS NFC and NFD', label, step, VECTORS, 'vectors and bound values')
     api = CursorAPI(direct, 'W', True)
     with api.opened(base + 'MaxValueLength=128;') as db:

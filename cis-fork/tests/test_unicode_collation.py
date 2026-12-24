@@ -312,6 +312,20 @@ class UnicodeCollationTest(unittest.TestCase):
         finally:
             self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH,old)
 
+    def test_case_output_byte_limits(self):
+        old = self.db.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
+        self.addCleanup(self.db.setlimit, sqlite3.SQLITE_LIMIT_LENGTH, old)
+        for n in (120, 127, 128, 129, 136):
+            self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, n)
+            for mode, src, dest in [('upper', 'ΐ', 'Ι\u0308\u0301'),
+                                    ('lower', 'İ', 'i\u0307'), ('casefold', 'İ', 'i\u0307')]:
+                with self.subTest(mode=mode, limit=n):
+                    pad = '0' * (n - len(dest.encode()))
+                    self.assertEqual(self.case_convert(mode, pad + src), pad + dest)
+                    with self.assertRaises(sqlite3.DataError):
+                        self.case_convert(mode, pad + src + 'a')
+                    self.assertEqual(self.case_convert(mode, '0' * n), '0' * n)
+
     def test_case_conversion_direct_only_and_builtins(self):
         for mode in ('lower','upper','casefold'):
             self.db.execute(f"CREATE VIEW v_{mode} AS SELECT cis_{mode}_u16_0('a')")

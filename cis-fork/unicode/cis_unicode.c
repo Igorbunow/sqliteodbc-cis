@@ -313,12 +313,48 @@ cis_encode_scalar(uint32_t c, unsigned char bytes[4])
     return n;
 }
 
-static void
-cis_append_scalar(sqlite3_str *str, uint32_t c)
+struct cis_text_result {
+    unsigned char *text;
+    size_t length, allocated, limit;
+};
+
+/* SQL limits count UTF-8 payload bytes. Reserve the trailing NUL separately
+ * so a result exactly at SQLITE_LIMIT_LENGTH is still representable. */
+static int
+cis_write_scalar(struct cis_text_result *s, uint32_t c)
 {
     unsigned char bytes[4];
-    int n = cis_encode_scalar(c, bytes);
-    sqlite3_str_append(str, (const char *)bytes, n);
+    size_t n = (size_t)cis_encode_scalar(c, bytes);
+    if (n > s->limit - s->length) return SQLITE_TOOBIG;
+    if (s->length + n > s->allocated) {
+        size_t capacity = s->allocated ? s->allocated * 2 : 64;
+        unsigned char *text;
+        if (capacity > s->limit) capacity = s->limit;
+        text = sqlite3_realloc64(s->text, capacity + 1);
+        if (!text) return SQLITE_NOMEM;
+        s->text = text;
+        s->allocated = capacity;
+    }
+    memcpy(s->text + s->length, bytes, n);
+    s->length += n;
+    return SQLITE_OK;
+}
+
+static void
+cis_finish_text(sqlite3_context *ctx, struct cis_text_result *s, int rc,
+                const char *invalid_utf8)
+{
+    if (rc != SQLITE_OK) {
+        sqlite3_free(s->text);
+        if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
+        else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
+        else sqlite3_result_error(ctx, invalid_utf8, -1);
+    } else if (!s->text) {
+        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
+    } else {
+        s->text[s->length] = 0;
+        sqlite3_result_text(ctx, (const char *)s->text, (int)s->length, sqlite3_free);
+    }
 }
 
 enum cis_case_mode { CIS_CASEFOLD, CIS_LOWER, CIS_UPPER };
@@ -328,9 +364,8 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
                  enum cis_case_mode mode)
 {
     struct cis_fold_iter it = {NULL, 0, {0}, 0, 0};
-    sqlite3_str *str;
-    char *result;
-    int rc, length, preceded = 0, invalid = 0;
+    struct cis_text_result output = {0};
+    int rc = SQLITE_OK, preceded = 0;
     if (sqlite3_value_type(value) == SQLITE_NULL) {
         sqlite3_result_null(ctx);
         return;
@@ -338,19 +373,19 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
     it.p = sqlite3_value_text(value);
     if (!it.p) { sqlite3_result_error_nomem(ctx); return; }
     it.left = (size_t)sqlite3_value_bytes(value);
-    str = sqlite3_str_new(sqlite3_context_db_handle(ctx));
-    while (it.left && sqlite3_str_errcode(str) == SQLITE_OK) {
+    output.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx), SQLITE_LIMIT_LENGTH, -1);
+    while (it.left && rc == SQLITE_OK) {
         uint32_t c = cis_decode(&it);
         const struct cis_fold_entry *entry;
         unsigned int j;
-        if (c > 0x10ffffu) { invalid = 1; break; }
+        if (c > 0x10ffffu) { rc = SQLITE_ERROR; break; }
         if (mode == CIS_CASEFOLD) {
             entry = cis_mapping(c, cis_fold_table, CIS_COUNT(cis_fold_table));
         } else if (mode == CIS_LOWER) {
             /* Final_Sigma uses original text, ignoring Case_Ignorable even
              * when that character is also Cased. No locale tailoring. */
             if (c == 0x03a3 && preceded && !cis_followed_by_cased(it)) {
-                cis_append_scalar(str, 0x03c2);
+                rc = cis_write_scalar(&output, 0x03c2);
                 preceded = 1;
                 continue;
             }
@@ -359,23 +394,12 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
         } else {
             entry = cis_mapping(c, cis_upper_table, CIS_COUNT(cis_upper_table));
         }
-        if (!entry) cis_append_scalar(str, c);
-        else for (j = 0; j < entry->count; ++j) cis_append_scalar(str, entry->folded[j]);
+        if (!entry) rc = cis_write_scalar(&output, c);
+        else for (j = 0; j < entry->count && rc == SQLITE_OK; ++j) {
+            rc = cis_write_scalar(&output, entry->folded[j]);
+        }
     }
-    rc = sqlite3_str_errcode(str);
-    length = sqlite3_str_length(str);
-    result = sqlite3_str_finish(str);
-    if (invalid || rc != SQLITE_OK) {
-        sqlite3_free(result);
-        if (invalid) sqlite3_result_error(ctx, "CIS case conversion: invalid UTF-8", -1);
-        else if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
-        else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
-        else sqlite3_result_error_code(ctx, rc);
-    } else if (length == 0) {
-        sqlite3_free(result);
-        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
-    } else if (!result) sqlite3_result_error_nomem(ctx);
-    else sqlite3_result_text(ctx, result, length, sqlite3_free);
+    cis_finish_text(ctx, &output, rc, "CIS case conversion: invalid UTF-8");
 }
 
 static void cis_casefold(sqlite3_context *ctx, int argc, sqlite3_value **argv)
@@ -433,35 +457,12 @@ cis_compose_pair(uint32_t a, uint32_t b)
 }
 
 struct cis_normalizer {
-    unsigned char *text;
-    size_t length, allocated, limit;
+    struct cis_text_result output;
     struct cis_combining *marks;
     size_t count, capacity;
     uint32_t starter;
     int compose, unordered;
 };
-
-/* SQL limits count UTF-8 payload bytes. Reserve the trailing NUL separately
- * so a result exactly at SQLITE_LIMIT_LENGTH is still representable. */
-static int
-cis_normal_write(struct cis_normalizer *s, uint32_t c)
-{
-    unsigned char bytes[4];
-    size_t n = (size_t)cis_encode_scalar(c, bytes);
-    if (n > s->limit - s->length) return SQLITE_TOOBIG;
-    if (s->length + n > s->allocated) {
-        size_t capacity = s->allocated ? s->allocated * 2 : 64;
-        unsigned char *text;
-        if (capacity > s->limit) capacity = s->limit;
-        text = sqlite3_realloc64(s->text, capacity + 1);
-        if (!text) return SQLITE_NOMEM;
-        s->text = text;
-        s->allocated = capacity;
-    }
-    memcpy(s->text + s->length, bytes, n);
-    s->length += n;
-    return SQLITE_OK;
-}
 
 /* Stable counting sort only for out-of-order runs. A long run of combining
  * marks must not cause quadratic work or change the order of equal classes. */
@@ -514,11 +515,11 @@ cis_end_segment(struct cis_normalizer *s, uint32_t next)
         }
     }
     if (s->starter != CIS_NO_STARTER) {
-        int rc = cis_normal_write(s, s->starter);
+        int rc = cis_write_scalar(&s->output, s->starter);
         if (rc != SQLITE_OK) return rc;
     }
     for (i = 0; i < s->count; ++i) {
-        int rc = cis_normal_write(s, s->marks[i].code);
+        int rc = cis_write_scalar(&s->output, s->marks[i].code);
         if (rc != SQLITE_OK) return rc;
     }
     s->starter = next;
@@ -592,24 +593,14 @@ cis_normalize(sqlite3_context *ctx, sqlite3_value *value, int compose)
     input.left = (size_t)sqlite3_value_bytes(value);
     s.compose = compose;
     s.starter = CIS_NO_STARTER;
-    s.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx), SQLITE_LIMIT_LENGTH, -1);
+    s.output.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx), SQLITE_LIMIT_LENGTH, -1);
     while (input.left && rc == SQLITE_OK) {
         uint32_t c = cis_decode(&input);
         rc = c > 0x10ffffu ? SQLITE_ERROR : cis_decompose(&s, c);
     }
     if (rc == SQLITE_OK) rc = cis_end_segment(&s, CIS_NO_STARTER);
     sqlite3_free(s.marks);
-    if (rc != SQLITE_OK) {
-        sqlite3_free(s.text);
-        if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
-        else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
-        else sqlite3_result_error(ctx, "CIS normalization: invalid UTF-8", -1);
-    } else if (!s.text) {
-        sqlite3_result_text(ctx, "", 0, SQLITE_STATIC);
-    } else {
-        s.text[s.length] = 0;
-        sqlite3_result_text(ctx, (const char *)s.text, (int)s.length, sqlite3_free);
-    }
+    cis_finish_text(ctx, &s.output, rc, "CIS normalization: invalid UTF-8");
 }
 
 static void cis_nfc(sqlite3_context *ctx, int argc, sqlite3_value **argv)
