@@ -1026,8 +1026,20 @@ test in QEMU with Wine, and exercise the Windows 11 ARM64 driver
 manager on a disposable runner. Keep native and emulated results
 separate. Review installer integration after the smoke tests.
 
-Next, qualify both libc variants of ARMv7,
-ARM64 and RV64GC natively. Check the available ARMv7 client and
+**0.10.0-alpha.3 results, 2026-12-24 UTC.** Use the corrected
+[Windows ARM64 package](tests/WINDOWS-ACCEPTANCE.md#windows-arm64-alpha3)
+from `efa0932`. All six cases passed on Windows 11 ARM64, including
+both ANSI catalog calls that failed under Wine. The CLI and DBC
+conversion passed and the native DBC window opened and closed.
+The first build from `cc4363f` failed to start the DBC CLI on Windows.
+Both managers passed [Linux upgrade and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-upgrade-and-rollback-for-0100-alpha3)
+from alpha.2 on ARMv7 and RV64GC with both libc variants under QEMU.
+
+Next, decide Windows ARM64 installer scope and test registration,
+DSN setup, upgrade, rollback and removal before claiming installed
+support. Keep the combined x86/x64 installer unchanged for now.
+Qualify both libc variants of ARMv7, ARM64 and RV64GC natively.
+Check the available ARMv7 client and
 review system manager acceptance on each new target. Keep Windows
 regression and combined release verification ahead of any RC decision.
 

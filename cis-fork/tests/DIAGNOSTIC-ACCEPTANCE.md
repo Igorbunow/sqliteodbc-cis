@@ -875,3 +875,34 @@ The four new targets used `--first` for eight cycles. All 20 exercised
 removal and reinstallation. They verified 484 expected refusals
 (12 × 23 and 8 × 26). Upgrade and rollback on ARMv7 and RISC-V
 require a second distinct build for each libc.
+
+### Linux upgrade and rollback for 0.10.0-alpha.3
+
+On 2026-12-24 UTC the four new targets from alpha.2 received a second
+independent build from `efa093262ffc07cf4d7520e06bf1f0eec5c49c8d`.
+Each build used the same target root and ABI as the [alpha.2 runs](#ten-linux-packages-for-0100-alpha2).
+All four CLIs matched their predecessors byte for byte. The .text
+sections of each driver and bundled manager also matched. The driver
+SONAME includes the new package version.
+
+| Target | Archive SHA-256 |
+| --- | --- |
+| armhf | `3e2b72ba52402589f276712acfafe5262cb3200414e56d0bef3781f771a80077` |
+| armhf-musl | `c6e60e7a88439af90deaa2deede5a946c27485d063f73dd03db4a7464f312349` |
+| riscv64 | `6e98c59b0d85ce3926ae678f52b3bbedd435c89bb9fc1cd96388d336805da5a9` |
+| riscv64-musl | `f1efb218a1fa30bfe606b8ca3181820367c75d16315becfc419712748bafb30d` |
+
+After extraction, run `test_linux_deployment.py` on the target with
+`--commit` set to the revision above, `--previous` pointing to the
+corresponding extracted alpha.2 and each of `--manager bundled` and
+`--manager system`. The eight QEMU user-mode runs each checked a
+private installation and registered the following sequence of loaded
+drivers. The original alpha.2 remained active after a rejected update.
+The client then loaded alpha.3, rolled back to alpha.2, returned to
+alpha.3, and checked removal and reinstallation. All 208 refusal
+checks passed (26 per run). ARMv7 used the corrected pyodbc client
+and RV64GC used 5.2.0. No host installation or system DSN was changed.
+
+This focused follow-up closes the four pending upgrade cases.
+The full manager regression and the other six Linux targets retain
+their alpha.2 results. Native ARM and RISC-V checks remain separate.

@@ -1,5 +1,73 @@
 # Windows driver acceptance
 
+## Windows ARM64 alpha.3
+
+The [native run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51673596675)
+on 2026-12-24 used the standalone 0.10.0-alpha.3 ZIP from
+`efa093262ffc07cf4d7520e06bf1f0eec5c49c8d`. The
+[workflow](../../.github/workflows/windows-arm64-acceptance.yml)
+pins the candidate independently of the workflow revision. Its push
+trigger requires a change to that file on development/0.10.0 with
+`[winarm64-check]` in the head commit message. Update CANDIDATE for
+the next approved run. The transfer artifact expires after one day.
+
+The [offline build](../README.md#windows-arm64-test-build) used
+LLVM-MinGW 20261215 UCRT and bundled SQLite 3.55.0. It checked PE32+
+ARM64 machine AA64, imports, all 80 ODBC exports, ConfigDSN, the
+SQLite source ID, version strings, dialogs and DBC manifest. The two
+builds produced identical DLL and EXE files. The extracted build.log
+contains different working paths, so SHA256SUMS and the ZIP hashes
+differ. Both packages are unsigned development builds.
+
+| Verified file | SHA-256 |
+| --- | --- |
+| GitHub ZIP used on Windows | `11b91558a9008740c4e8260adbf44a5f497ebb1487cd3d24ffb0e233ddcef9dc` |
+| Local ZIP used under Wine | `fd7360ca03c4359c599b78eb3e84ab1e5b0014443fe578756c76e9816a123ac0` |
+| sqlite3odbc-cis.dll | `38f670b09fa67cc3bf135f358242ad56e6e463c89d82586ede5604770fddcadb` |
+| sqlite3.exe | `45b13aac76e25b20fde0b37e1cc1ba1f3faebd8b24b5f2c1230fd7421fb62afe` |
+| cis-dbc.exe | `daeb43532b75a4b61a13e8e98dc02abb9ca7828fadec8837f1de85a90c9c8037` |
+| cis-dbc-gui.exe | `c1790ab5aab3cddf87aaf315512cf44f1bc1d1485a7f69bc1d894b80d735eaf6` |
+| Separate ARM64 win32-abi.exe | `ddbcc67051fb8f8a10387f35f6d35b4155f8b119043aabebe2f68ff4eae68b1d` |
+
+The first [Windows run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51672971705)
+used `cc4363f`. Its DBC CLI failed at load time with 0xC000007B.
+Do not use those first packages. Specifying PE subsystem 10.0
+reproduced an [LLVM-MinGW limitation](https://github.com/mstorsjo/llvm-mingw/issues/511).
+Restoring the linker's defaults changed only the two major version
+bytes in each DBC executable. The test now checks those programs for
+subsystem 6.0. This describes the binary header only.
+
+| Test on both StepAPI values | Windows 11 ARM64 build 26200 | Debian Wine 10.0 ARM64 under QEMU |
+| --- | --- | --- |
+| Direct Unicode | 2/2 | 2/2 |
+| Manager Unicode | 2/2 | 2/2 |
+| Manager ANSI | 2/2 | 0/2, SQLTables and SQLColumns returned SQL_ERROR |
+
+The [test](test_winarm64.py) used a fresh database per case and a
+volatile test profile for each manager connection. Both environments
+confirmed the exact DLL path, 8-byte SQLLEN, transactions, BIGINT,
+NFC/NFD, cancellation and retry of a 131071-byte BLOB, independent
+database readback, nine metrics rows per case and removal of all four
+profiles. Wine's strict exit remains a failure. The native Windows
+manager passed both catalog calls. Both environments passed the CLI
+query and DBC conversion of a Cyrillic field. The native runner also
+opened and closed the DBC main window. Interactive editing, DSN setup,
+system installation and real CAD clients remain untested on ARM64.
+
+A separate DBC regression rebuilt the CLI and GUI with the x86 and
+x64 MinGW GCC toolchains. Comparing the Makefile at `c917087` and
+the candidate at the same package version gave four byte-identical
+executables. This comparison covers the build rules only.
+
+The emulated run used QEMU user mode with `QEMU_CPU=cortex-a72` and
+a private 64-bit Wine prefix in a network-isolated Debian 13 ARM64
+root. The default emulated CPU stalled during wineboot. Include
+libc-bin for the C.UTF-8 locale when assembling a minimal root.
+Without it the DBC field name did not survive the Unix command line.
+The runner mapped the temporary test directory to /work, started
+wine64 with /work followed by the executable basename, and passed
+the remaining arguments unchanged. No system driver was installed.
+
 ## GitHub release v0.9.0
 
 The [release run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51629512189)

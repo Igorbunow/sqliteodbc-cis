@@ -973,6 +973,9 @@ Use the build commit in the test commands if the checkout has moved.
 
 ### Windows ARM64 test build
 
+For 0.10.0-alpha.3 use the [verified ZIP from efa0932](tests/WINDOWS-ACCEPTANCE.md#windows-arm64-alpha3).
+The initial cc4363f package has a DBC startup failure on Windows.
+
 Starting with 0.10.0-alpha.3, the [native ARM64 test package](packaging/WINARM64.md)
 is separate from the combined Windows x86/x64 installer. Use the client
 process architecture to select the driver. This build shares the
