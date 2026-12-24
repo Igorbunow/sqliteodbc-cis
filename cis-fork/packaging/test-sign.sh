@@ -16,7 +16,7 @@ sha256sum -c SHA256SUMS
 [[ ! -e authenticode.txt && ! -e timestamp.txt ]]
 if [[ ${3:-win64} == combined ]]; then
     grep -Fxq "package=$version" build-info.txt
-    grep -Fxq 'target=windows-x86-x64' build-info.txt
+    grep -Fxq 'target=windows-x86-x64-arm64' build-info.txt
     grep -Fxq 'authenticode=unsigned' build-info.txt
     [[ -f $installer ]]
     layout=combined
@@ -69,8 +69,8 @@ prepare_certificate(){
 }
 prepare_combined(){
     local arch name
-    mkdir x64 x86 || return 1
-    for arch in x64 x86; do
+    mkdir x64 x86 arm64 || return 1
+    for arch in x64 x86 arm64; do
         for name in sqlite3odbc-cis.dll sqlite3.exe cis-dbc.exe cis-dbc-gui.exe; do
             sign_one "$out/$arch/$name" "$arch/$name" || return 1
         done
@@ -126,7 +126,7 @@ case "$mode" in
         if [[ -n $stage ]]; then
             # Output I/O failures must stop the build, never publish a partial copy.
             if [[ $layout == combined ]]; then
-                for arch in x64 x86; do
+                for arch in x64 x86 arm64; do
                     cp "$stage/$arch"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-gui.exe} "$arch/"
                 done
                 cp "$stage"/{"$installer",setup.log} .
@@ -148,7 +148,7 @@ esac
 if [[ $layout == combined ]]; then
     sed -i "s/^authenticode=unsigned$/authenticode=$status/" build-info.txt
     printf 'authenticode_timestamp=%s\n' "$timestamp" >>build-info.txt
-    sha256sum *.exe *.md *.txt license.terms setup.log x{64,86}/* >SHA256SUMS
+    sha256sum *.exe *.md *.txt license.terms setup.log x{64,86}/* arm64/* >SHA256SUMS
     sha256sum -c SHA256SUMS
 else
     printf '%s\n' "$status" > authenticode.txt

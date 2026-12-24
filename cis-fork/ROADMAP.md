@@ -1035,9 +1035,14 @@ The first build from `cc4363f` failed to start the DBC CLI on Windows.
 Both managers passed [Linux upgrade and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-upgrade-and-rollback-for-0100-alpha3)
 from alpha.2 on ARMv7 and RV64GC with both libc variants under QEMU.
 
-Next, decide Windows ARM64 installer scope and test registration,
-DSN setup, upgrade, rollback and removal before claiming installed
-support. Keep the combined x86/x64 installer unchanged for now.
+**0.10.0-alpha.4 scope.** Add ARM64 to the [combined Windows installer](README.md#combined-windows-installer).
+On Windows 11 ARM64 choose native ARM64 by default or x64 for emulated
+clients. Keep x86 independent. Filter the component list by host and
+offer a full view. Check Vista-targeted x86/x64 PE imports separately
+from legacy OS execution. Test both registry views, a temporary
+User DSN, selective removal, failed removal and rollback, replacement
+and final cleanup on disposable Windows ARM64 and x64 runners. Continue
+Linux native regression on Debian and Alpine with both managers.
 Qualify both libc variants of ARMv7, ARM64 and RV64GC natively.
 Check the available ARMv7 client and
 review system manager acceptance on each new target. Keep Windows

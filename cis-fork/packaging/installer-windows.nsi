@@ -1,7 +1,7 @@
 ; One product owns both ODBC registry views. Only the selected files change.
 Unicode true
 !include "MUI2.nsh"
-!include "x64.nsh"
+!include "WinVer.nsh"
 !include "Sections.nsh"
 !include "FileFunc.nsh"
 !ifndef CIS_VERSION
@@ -30,6 +30,7 @@ Var Root
 Var Selection
 Var Mutex
 Var Initial
+Var Native
 
 !macro Stop text
   DetailPrint "${text}"
@@ -39,14 +40,13 @@ Var Initial
 !macroend
 
 !include "${__FILEDIR__}/installer-options.nsh"
+!include "${__FILEDIR__}/installer-components.nsh"
 
 !define MUI_COMPONENTSPAGE_NODESC
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "license.terms"
-!define MUI_COMPONENTSPAGE_TEXT_TOP "Choose drivers for the applications you use. Tools are installed for each selected driver. Installed components are locked. Use Uninstall to remove them."
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckSelection
-!insertmacro MUI_PAGE_COMPONENTS
+Page custom ComponentsPage ComponentsLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
 !insertmacro MUI_PAGE_DIRECTORY
@@ -59,23 +59,21 @@ Page custom OptionsPage OptionsLeave
 !insertmacro MUI_LANGUAGE "English"
 
 ; The low three bits retain the established CISCOMPONENTS tool mask.
-!macro SectionList prefix label
-Section /o "${prefix}${label}64-bit ODBC driver (x64)" ${prefix}Driver64
+Section /o "un.Remove 64-bit ODBC driver (x64)" un.Driver64
 SectionEnd
-Section /o "${prefix}${label}32-bit ODBC driver (x86)" ${prefix}Driver32
+Section /o "un.Remove 32-bit ODBC driver (x86)" un.Driver32
 SectionEnd
-Section /o "${prefix}${label}SQLite command line" ${prefix}SQLiteCLI
+Section /o "un.Remove 64-bit ODBC driver (ARM64)" un.DriverARM
 SectionEnd
-Section /o "${prefix}${label}OrCAD CIS DBC converter (GUI)" ${prefix}DbcGUI
+Section /o "un.Remove SQLite command line" un.SQLiteCLI
 SectionEnd
-Section /o "${prefix}${label}OrCAD CIS DBC converter (command line)" ${prefix}DbcCLI
+Section /o "un.Remove OrCAD CIS DBC converter (GUI)" un.DbcGUI
 SectionEnd
-!macroend
-!insertmacro SectionList "" ""
-!insertmacro SectionList "un." "Remove "
+Section /o "un.Remove OrCAD CIS DBC converter (command line)" un.DbcCLI
+SectionEnd
 
 !macro MainView
-  ${If} ${RunningX64}
+  ${If} $Native != x86
     SetRegView 64
   ${Else}
     SetRegView 32
@@ -132,12 +130,10 @@ Function ${prefix}ReadState
       !insertmacro Stop "Another CIS setup may be running. Close it and retry."
     ${EndIf}
   ${EndIf}
-  ${If} ${IsNativeAMD64}
-    StrCpy $8 0x20119
-  ${ElseIf} ${IsNativeIA32}
+  ${If} $Native == x86
     StrCpy $8 0x20219
   ${Else}
-    !insertmacro Stop "This local build targets Intel/AMD Windows only."
+    StrCpy $8 0x20119
   ${EndIf}
   !insertmacro MainView
   !insertmacro KeyExists "${ARP}\SQLiteODBC-CIS-x64"
@@ -164,21 +160,33 @@ Function ${prefix}ReadState
     ReadRegStr $4 HKLM "${PRODUCT}" "DisplayName"
     ${If} ${Errors}
     ${OrIf} $Old < 8
-    ${OrIf} $Old > 31
+    ${OrIf} $Old > 143
     ${OrIf} $1 != $Root
     ${OrIf} $2 != "${CIS_VERSION}"
     ${OrIf} $3 != '$\"$Root\uninstall.exe$\"'
     ${OrIf} $4 != "${TITLE}"
       !insertmacro Stop "Different or incomplete CIS installation. Check Installed apps before continuing."
     ${EndIf}
-    ${IfNot} ${RunningX64}
+    ${If} $Old > 31
+    ${AndIf} $Old < 128
+      !insertmacro Stop "Invalid driver components."
+    ${EndIf}
+    ${If} $Native != arm64
+    ${AndIf} $Old >= 128
+      !insertmacro Stop "Unexpected ARM64 driver on this system."
+    ${EndIf}
+    ${If} $Native == x86
     ${AndIf} $Old >= 16
       !insertmacro Stop "Unexpected x64 package state on 32-bit Windows."
     ${EndIf}
   ${EndIf}
   !insertmacro InspectDriver 32 x86 8 0x20219
-  ${If} ${RunningX64}
-    !insertmacro InspectDriver 64 x64 16 0x20119
+  ${If} $Native != x86
+    ${If} $Old >= 128
+      !insertmacro InspectDriver 64 arm64 128 0x20119
+    ${Else}
+      !insertmacro InspectDriver 64 x64 16 0x20119
+    ${EndIf}
   ${EndIf}
   !insertmacro MainView
   !if "${prefix}" == "un."
@@ -193,16 +201,6 @@ FunctionEnd
 !insertmacro ReadState ""
 !insertmacro ReadState "un."
 
-!macro InitChoice section bit
-  IntOp $0 $Selection & ${bit}
-  ${If} $0 != 0
-    !insertmacro SelectSection ${section}
-  ${EndIf}
-  IntOp $0 $Old & ${bit}
-  ${If} $0 != 0
-    SectionSetFlags ${section} 17 ; SF_SELECTED | SF_RO
-  ${EndIf}
-!macroend
 !macro RemoveChoice section bit
   IntOp $0 $Old & ${bit}
   ${If} $0 = 0
@@ -216,6 +214,16 @@ FunctionEnd
 !macroend
 
 !macro FindRoot
+  ${IfNot} ${AtLeastWinVista}
+    !insertmacro Stop "This package requires Windows Vista or later."
+  ${EndIf}
+  !insertmacro ShellCall host "" "" "" ""
+  ${If} $Result != x86
+  ${AndIf} $Result != x64
+  ${AndIf} $Result != arm64
+    !insertmacro Stop "$Result"
+  ${EndIf}
+  StrCpy $Native $Result
   SetRegView 32
   ReadRegStr $Root HKLM "${INVENTORY}" "Root"
   !insertmacro MainView
@@ -223,7 +231,7 @@ FunctionEnd
     ReadRegStr $Root HKLM "${PRODUCT}" "InstallLocation"
   ${EndIf}
   ${If} $Root == ""
-    ${If} ${RunningX64}
+    ${If} $Native != x86
       StrCpy $Root "$PROGRAMFILES64\SQLiteODBC-CIS"
     ${Else}
       StrCpy $Root "$PROGRAMFILES32\SQLiteODBC-CIS"
@@ -246,8 +254,34 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; x86=8 and x64=16 retain their existing meanings. ARM64=128 avoids
+; the two internal shared-file flags. Both 64-bit DLLs use one ODBC name.
+!macro ValidateArch
+  IntOp $1 $Selection & 144
+  ${If} $1 == 144
+    !insertmacro Stop "ARM64 and x64 share a registration. Remove the installed 64-bit driver before switching."
+  ${EndIf}
+  ${If} $1 == 128
+  ${AndIf} $Native != arm64
+    !insertmacro Stop "ARM64 drivers require Windows on Arm."
+  ${EndIf}
+  ${If} $1 == 16
+  ${AndIf} $X64Allowed == 0
+    !insertmacro Stop "x64 drivers require x64 Windows or Windows 11 on Arm with x64 emulation."
+  ${EndIf}
+!macroend
+
 Function .onInit
   !insertmacro FindRoot
+  StrCpy $ShowAll 0
+  StrCpy $X64Allowed 0
+  ${If} $Native == x64
+    StrCpy $X64Allowed 1
+  ${ElseIf} $Native == arm64
+    ${If} ${AtLeastWin11}
+      StrCpy $X64Allowed 1
+    ${EndIf}
+  ${EndIf}
   StrCpy $Interactive 1
   ${If} ${Silent}
     StrCpy $Interactive 0
@@ -283,42 +317,44 @@ Function .onInit
   !insertmacro SetupOption "/CISARCH="
   ${If} ${Errors}
     ${If} ${Silent}
-      !insertmacro Stop "Silent setup requires an explicit /CISARCH=x86, x64 or both."
+      !insertmacro Stop "Silent setup requires /CISARCH=native, x86, x64, arm64 or both."
     ${EndIf}
-    ${If} $Old = 0
-      ${If} ${RunningX64}
-        StrCpy $0 x64
-      ${Else}
-        StrCpy $0 x86
-      ${EndIf}
+    StrCpy $0 native
+    ${If} $Old != 0
+    ${AndIf} $Native != x86
+      StrCpy $0 both
+    ${EndIf}
+  ${EndIf}
+  ; "both" adds x86 to the installed 64-bit choice or the host default.
+  ${If} $0 == both
+    ${If} $Native == x86
+      !insertmacro Stop "Installing both drivers requires 64-bit Windows."
+    ${EndIf}
+    IntOp $Selection $Selection | 8
+    IntOp $1 $Old & 16
+    ${If} $1 != 0
+      StrCpy $0 x64
     ${Else}
-      ${If} ${RunningX64}
-        StrCpy $0 both
-      ${Else}
-        StrCpy $0 x86
-      ${EndIf}
+      StrCpy $0 native
     ${EndIf}
+  ${EndIf}
+  ${If} $0 == native
+    StrCpy $0 $Native
   ${EndIf}
   ${If} $0 == x86
     IntOp $Selection $Selection | 8
   ${ElseIf} $0 == x64
     IntOp $Selection $Selection | 16
-  ${ElseIf} $0 == both
+  ${ElseIf} $0 == arm64
+    IntOp $Selection $Selection | 128
+  ${ElseIf} $0 == x64+x86
     IntOp $Selection $Selection | 24
+  ${ElseIf} $0 == arm64+x86
+    IntOp $Selection $Selection | 136
   ${Else}
     !insertmacro Stop "Unknown architecture selection."
   ${EndIf}
-  !insertmacro InitChoice ${Driver64} 16
-  !insertmacro InitChoice ${Driver32} 8
-  !insertmacro InitChoice ${SQLiteCLI} 1
-  !insertmacro InitChoice ${DbcGUI} 2
-  !insertmacro InitChoice ${DbcCLI} 4
-  ${IfNot} ${RunningX64}
-    ${If} $Selection >= 16
-      !insertmacro Stop "64-bit drivers require Windows x64."
-    ${EndIf}
-    SectionSetText ${Driver64} ""
-  ${EndIf}
+  !insertmacro ValidateArch
 FunctionEnd
 
 Function un.onInit
@@ -342,6 +378,7 @@ Function un.onInit
     ${EndIf}
   ${EndIf}
   !insertmacro RemoveChoice ${un.Driver64} 16
+  !insertmacro RemoveChoice ${un.DriverARM} 128
   !insertmacro RemoveChoice ${un.Driver32} 8
   !insertmacro RemoveChoice ${un.SQLiteCLI} 1
   !insertmacro RemoveChoice ${un.DbcGUI} 2
@@ -354,32 +391,33 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro Choices prefix
-Function ${prefix}CheckSelection
+Function un.CheckSelection
   StrCpy $Selection 0
-  !insertmacro Pick ${${prefix}Driver64} 16
-  !insertmacro Pick ${${prefix}Driver32} 8
-  !insertmacro Pick ${${prefix}SQLiteCLI} 1
-  !insertmacro Pick ${${prefix}DbcGUI} 2
-  !insertmacro Pick ${${prefix}DbcCLI} 4
-  !if "${prefix}" == "un."
-    IntOp $New $Old ^ $Selection
-    ${If} $New < 8
-      StrCpy $New 0
-    ${EndIf}
-  !else
-    StrCpy $New $Selection
-    ${If} $New < 8
-      !insertmacro Stop "Select at least one ODBC driver."
-    ${EndIf}
-  !endif
+  !insertmacro Pick ${un.Driver64} 16
+  !insertmacro Pick ${un.DriverARM} 128
+  !insertmacro Pick ${un.Driver32} 8
+  !insertmacro Pick ${un.SQLiteCLI} 1
+  !insertmacro Pick ${un.DbcGUI} 2
+  !insertmacro Pick ${un.DbcCLI} 4
+  IntOp $New $Old ^ $Selection
+  ${If} $New < 8
+    StrCpy $New 0
+  ${EndIf}
   ${If} $New = $Old
     !insertmacro Stop "No changes selected."
   ${EndIf}
 FunctionEnd
-!macroend
-!insertmacro Choices ""
-!insertmacro Choices "un."
+
+Function CheckSelection
+  !insertmacro ValidateArch
+  StrCpy $New $Selection
+  ${If} $New < 8
+    !insertmacro Stop "Select at least one ODBC driver."
+  ${EndIf}
+  ${If} $New = $Old
+    !insertmacro Stop "No changes selected."
+  ${EndIf}
+FunctionEnd
 
 ; Keep one inventory for setup, removal and rollback. Bits 32 and 64
 ; describe shared files, derived from the component masks at run time.
@@ -390,6 +428,10 @@ FunctionEnd
   !insertmacro Item ${action} 32 "UNICODE-LICENSE.txt"
   !insertmacro Item ${action} 64 "DBC.md"
   !insertmacro Item ${action} 64 "EXPAT-LICENSE.txt"
+  !insertmacro Item ${action} 128 "arm64\sqlite3odbc-cis.dll"
+  !insertmacro Item ${action} 129 "arm64\sqlite3.exe"
+  !insertmacro Item ${action} 130 "arm64\cis-dbc-gui.exe"
+  !insertmacro Item ${action} 132 "arm64\cis-dbc.exe"
   !insertmacro Item ${action} 16 "x64\sqlite3odbc-cis.dll"
   !insertmacro Item ${action} 17 "x64\sqlite3.exe"
   !insertmacro Item ${action} 18 "x64\cis-dbc-gui.exe"
@@ -485,6 +527,7 @@ FunctionEnd
   ClearErrors
   !insertmacro DriverState ${from} ${to} 32 x86 8
   !insertmacro DriverState ${from} ${to} 64 x64 16
+  !insertmacro DriverState ${from} ${to} 64 arm64 128
   !insertmacro MainView
   ${If} ${to} = 0
     DeleteRegKey HKLM "${PRODUCT}"
@@ -507,6 +550,11 @@ FunctionEnd
   IntOp $2 ${to} & 16
   ${If} $1 != $2
     RMDir "$Root\x64"
+  ${EndIf}
+  IntOp $1 ${from} & 128
+  IntOp $2 ${to} & 128
+  ${If} $1 != $2
+    RMDir "$Root\arm64"
   ${EndIf}
   ${If} ${to} = 0
     RMDir "$Root"
@@ -533,6 +581,7 @@ Section "${prefix}"
   ${If} $Old != 0
     !insertmacro Directory "" 32
   ${EndIf}
+  !insertmacro Directory "\arm64" 128
   !insertmacro Directory "\x64" 16
   !insertmacro Directory "\x86" 8
   !insertmacro Files Check
@@ -543,6 +592,8 @@ Section "${prefix}"
     File "license.terms" "README.md" "README-upstream.txt" "UNICODE-LICENSE.txt"
     File "DBC.md" "EXPAT-LICENSE.txt"
     WriteUninstaller "$PLUGINSDIR\uninstall.exe"
+    SetOutPath "$PLUGINSDIR\arm64"
+    File "arm64\sqlite3odbc-cis.dll" "arm64\sqlite3.exe" "arm64\cis-dbc.exe" "arm64\cis-dbc-gui.exe"
     SetOutPath "$PLUGINSDIR\x64"
     File "x64\sqlite3odbc-cis.dll" "x64\sqlite3.exe" "x64\cis-dbc.exe" "x64\cis-dbc-gui.exe"
     SetOutPath "$PLUGINSDIR\x86"
@@ -556,6 +607,10 @@ Section "${prefix}"
     IntOp $1 $New & 8
     ${If} $1 != 0
       CreateDirectory "$Root\x86"
+    ${EndIf}
+    IntOp $1 $New & 128
+    ${If} $1 != 0
+      CreateDirectory "$Root\arm64"
     ${EndIf}
     IntOp $1 $New & 16
     ${If} $1 != 0

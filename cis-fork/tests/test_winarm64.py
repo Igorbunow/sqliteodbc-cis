@@ -1,5 +1,6 @@
 """Check the ARM64 package on Linux or exercise it with an ARM64 Windows client."""
 import argparse
+import os
 from pathlib import Path
 import re
 import shutil
@@ -47,7 +48,7 @@ def manifest(package, commit):
     expected = sorted(f'{digest(package / name)}  {name}' for name in CONTENTS)
     require(sorted((package / 'SHA256SUMS').read_text(encoding='ascii').splitlines()) == expected,
             'Checksum mismatch')
-    version = (ROOT / 'cis-fork/VERSION').read_text().strip()
+    version = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
     info = (package / 'build-info.txt').read_text(encoding='ascii').splitlines()
     require(re.fullmatch('[0-9a-f]{40}', commit), 'Expected full source revision')
     for field in ('tree=clean', 'target=windows-arm64', 'mode=local', 'sqlite_source=bundled',

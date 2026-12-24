@@ -13,15 +13,24 @@ SUMS = 'SHA256SUMS'
 INFO = 'build-info.txt'
 RUN = 'https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/'
 COMMON = {INFO, 'README.md', 'license.terms', 'UNICODE-LICENSE.txt'}
-WINDOWS = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt', 'setup.log'} | {
+WINDOWS_LEGACY = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt', 'setup.log'} | {
     f'{arch}/{name}' for arch in ('x64', 'x86')
     for name in ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'build.log')}
+WINDOWS = WINDOWS_LEGACY | {name.replace('x64/', 'arm64/', 1) for name in WINDOWS_LEGACY if name.startswith('x64/')}
 LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
 MANAGER = {'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 
 
 ALPHA1 = ('amd64', 'arm64', 'i386', 'amd64-musl', 'arm64-musl', 'i386-musl')
 PLATFORMS = ALPHA1 + ('armhf', 'riscv64', 'armhf-musl', 'riscv64-musl')
+
+
+def windows_layout(version):
+    # The first three 0.10 development versions still shipped a two-CPU setup.
+    core = tuple(map(int, version.split('-')[0].split('.')))
+    if core < (0, 10, 0) or re.fullmatch(r'0\.10\.0-alpha\.[123](?:\.test\..+)?', version):
+        return 'windows-x86-x64', WINDOWS_LEGACY
+    return 'windows-x86-x64-arm64', WINDOWS
 
 
 def linux_targets(version):
@@ -143,7 +152,8 @@ def main():
         else:
             require(not source, f'Unexpected {platform} package for {args.version}')
     setup = win + '.exe'
-    windows_files = WINDOWS | {setup}
+    windows_target, payload = windows_layout(args.version)
+    windows_files = payload | {setup}
     linux_files = linux_files_for(args.version)
     outer = {INFO, setup, win + '.zip'} | {name + '.tar.gz' for name in linux_packages}
     assets = args.assets
@@ -152,7 +162,7 @@ def main():
         if args.action == 'create':
             require(args.windows and args.linux and args.run and re.fullmatch('[1-9][0-9]*', args.run),
                     'Creation needs all builds and a run ID')
-            sources = [(args.windows, 'windows-x86-x64', win, windows_files)]
+            sources = [(args.windows, windows_target, win, windows_files)]
             for name, (target, source) in linux_packages.items():
                 require(source, f'Missing {target} package')
                 sources.append((source, target, name, linux_files))
@@ -188,7 +198,7 @@ def main():
         root = stage / 'unpacked'
         unpack(assets, root, win, linux_packages, windows_files, linux_files)
         check(root / win, windows_files)
-        wi = identity(root / win, args, args.mode, 'windows-x86-x64')
+        wi = identity(root / win, args, args.mode, windows_target)
         require((root / win / setup).read_bytes() == (assets / setup).read_bytes(), 'Installer differs')
         require(signature(wi, args.mode) == signature(lines, args.mode), 'Signing status differs')
         for linux, (target, _) in linux_packages.items():

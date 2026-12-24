@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cstring>
 
 
 using Str = std::wstring;
@@ -21,6 +22,11 @@ static const wchar_t odbc[] = LR"(SOFTWARE\ODBC\ODBCINST.INI\)";
 struct File { const wchar_t *name, *stable, *rc1; };
 static const File inventory[] = {
 #include "installer-known.h"
+    // No pre-inventory ARM64 package exists. Require the recorded file digests.
+    { LR"(arm64\sqlite3odbc-cis.dll)", L"", L"" },
+    { LR"(arm64\sqlite3.exe)", L"", L"" },
+    { LR"(arm64\cis-dbc.exe)", L"", L"" },
+    { LR"(arm64\cis-dbc-gui.exe)", L"", L"" },
 };
 
 static void check(bool ok, const Str &message)
@@ -28,11 +34,28 @@ static void check(bool ok, const Str &message)
     if (!ok) throw message;
 }
 static bool same(const Str &a, const Str &b) { return !_wcsicmp(a.c_str(), b.c_str()); }
-static bool is64()
+// The installer plug-in is x86. IsWow64Process alone can miss ARM64 hosts.
+static USHORT hostMachine()
 {
-    BOOL wow = FALSE;
-    return IsWow64Process(GetCurrentProcess(), &wow) && wow;
+    FARPROC proc = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2");
+    if (proc) {
+        BOOL (WINAPI *query)(HANDLE, USHORT *, USHORT *);
+        std::memcpy(&query, &proc, sizeof(query));
+        USHORT process = 0, host = 0;
+        if (query(GetCurrentProcess(), &process, &host) && host) return host;
+    }
+    // Vista/7 do not export IsWow64Process2. Use a native system query
+    // instead of guessing the OS from this x86 process or its environment.
+    SYSTEM_INFO info{};
+    GetNativeSystemInfo(&info);
+    switch (info.wProcessorArchitecture) {
+    case PROCESSOR_ARCHITECTURE_AMD64: return IMAGE_FILE_MACHINE_AMD64;
+    case PROCESSOR_ARCHITECTURE_ARM64: return IMAGE_FILE_MACHINE_ARM64;
+    case PROCESSOR_ARCHITECTURE_INTEL: return IMAGE_FILE_MACHINE_I386;
+    default: throw Str(L"Unsupported native Windows architecture.");
+    }
 }
+static bool is64() { return hostMachine()!=IMAGE_FILE_MACHINE_I386; }
 static REGSAM native() { return is64() ? KEY_WOW64_64KEY : KEY_WOW64_32KEY; }
 
 struct Value {
@@ -246,6 +269,11 @@ static void createLink(const Str &file, const Str &exe)
     check(SUCCEEDED(hr),L"Cannot create shortcut " + file);
 }
 
+enum { X86 = 8, X64 = 16, ARM64Driver = 128 };
+static const wchar_t *folder(int arch)
+{
+    return arch==ARM64Driver ? L"arm64" : arch==X64 ? L"x64" : L"x86";
+}
 enum { Desktop = 1, Menu = 2, Machine = 4, User = 8, Prefer32 = 16 };
 struct Tool { int bit; const wchar_t *exe, *label; };
 static const Tool tools[] = {{1,L"sqlite3.exe",L"SQLite console"},
@@ -255,7 +283,9 @@ static void integrate(const Key &config, const Str &root, int selected, int flag
 {
     if (!(selected & 7)) flags = 0;
     if (flags & Menu) validateMenu(menu);
-    Str path = root + ((selected & 8) && (!(selected & 16) || (flags & Prefer32)) ? L"\\x86" : L"\\x64");
+    int preferred = selected & ARM64Driver ? ARM64Driver : X64;
+    if ((selected & X86) && (!(selected & preferred) || (flags & Prefer32))) preferred = X86;
+    Str path = root + L"\\" + folder(preferred);
     updatePath(config, true, flags & Machine ? path : L"");
     updatePath(config, false, flags & User ? path : L"");
     for (auto location : {Desktop,Menu}) {
@@ -270,8 +300,8 @@ static void integrate(const Key &config, const Str &root, int selected, int flag
                 if (location==Menu) config.set(L"CreatedMenu",dir);
             }
         }
-        for (int arch : {16,8}) for (auto &tool : tools) {
-            Str bits = arch == 16 ? L"x64" : L"x86";
+        for (int arch : {ARM64Driver,X64,X86}) for (auto &tool : tools) {
+            Str bits = folder(arch);
             Str name = std::to_wstring(location*100+arch+tool.bit);
             Str link = config.get(name);
             Str wanted = dir.empty() || !(selected & arch) || !(selected & tool.bit) ?
@@ -306,9 +336,12 @@ static bool required(const Str &file,int mask)
 {
     if (!mask) return false;
     if (file == L"DBC.md" || file == L"EXPAT-LICENSE.txt") return mask & 6;
-    if (file.size() < 4 || file[3] != '\\') return true;
-    if (!(mask & (file[1]=='6' ? 16 : 8))) return false;
-    for (auto &tool:tools) if (file.substr(4)==tool.exe) return mask & tool.bit;
+    auto sep = file.find(L'\\');
+    if (sep == Str::npos) return true;
+    Str dir = file.substr(0,sep);
+    int arch = dir==L"arm64" ? ARM64Driver : dir==L"x64" ? X64 : X86;
+    if (!(mask & arch)) return false;
+    for (auto &tool:tools) if (file.substr(sep+1)==tool.exe) return mask & tool.bit;
     return true;
 }
 static bool emptyDir(const Str &name)
@@ -354,9 +387,12 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
               same(app.get(L"UninstallString"),L"\""+root+L"\\uninstall.exe\""),
               L"Unrecognized installation. Check Installed apps.");
         check(!RegQueryValueExW(app.key,L"Components",nullptr,&type,(BYTE*)&components,&size)
-              && type==REG_DWORD && components>=8 && components<=31,L"Invalid CIS component record.");
+              && type==REG_DWORD && ((components>=8 && components<=31) ||
+                 (components>=128 && components<=143 && hostMachine()==IMAGE_FILE_MACHINE_ARM64)),
+              L"Invalid CIS component record.");
     }
     if (attr(root)!=INVALID_FILE_ATTRIBUTES) {
+        attr(root+L"\\arm64");
         attr(root+L"\\x64");
         attr(root+L"\\x86");
     }
@@ -395,7 +431,11 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
     std::vector<REGSAM> views;
     for (auto view : {KEY_WOW64_32KEY,KEY_WOW64_64KEY}) {
         if (view==KEY_WOW64_64KEY && !is64()) continue;
-        Str dll=root+(view==KEY_WOW64_64KEY ? L"\\x64" : L"\\x86")+L"\\sqlite3odbc-cis.dll";
+        const bool arm = (components & ARM64Driver) ||
+            (!app.key && hostMachine()==IMAGE_FILE_MACHINE_ARM64 &&
+             !config.get(L"arm64\\sqlite3odbc-cis.dll").empty() && config.get(L"x64\\sqlite3odbc-cis.dll").empty());
+        Str dll=root+L"\\"+folder(view==KEY_WOW64_64KEY ? (arm ? ARM64Driver : X64) : X86)
+                +L"\\sqlite3odbc-cis.dll";
         Key key(HKEY_LOCAL_MACHINE,Str(odbc)+driver,view);
         Key list(HKEY_LOCAL_MACHINE,Str(odbc)+L"ODBC Drivers",view);
         Str entry=list.get(driver);
@@ -429,7 +469,7 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
         check(hashFile(f.first)==f.second && DeleteFileW(f.first.c_str()),L"Cannot remove " + f.first);
     if (app.key) removeKey(product,native());
     if (config.key) forget();
-    for (auto sub:{L"\\x86",L"\\x64",L""}) RemoveDirectoryW((root+sub).c_str());
+    for (auto sub:{L"\\x86",L"\\x64",L"\\arm64",L""}) RemoveDirectoryW((root+sub).c_str());
     check(emptyDir(root),L"Verified components removed. Other files remain. Choose an empty folder.");
 }
 
@@ -473,7 +513,14 @@ extern "C" __declspec(dllexport) void __cdecl Run(HWND owner, int capacity, wcha
             return text;
         };
         Str action=pop(), root=pop(), a=pop(), b=pop(), c=pop(), d=pop();
-        if (action==L"option") {
+        if (action==L"host") {
+            switch (hostMachine()) {
+            case IMAGE_FILE_MACHINE_AMD64: result=L"x64"; break;
+            case IMAGE_FILE_MACHINE_ARM64: result=L"arm64"; break;
+            case IMAGE_FILE_MACHINE_I386: result=L"x86"; break;
+            default: throw Str(L"Unsupported native Windows architecture.");
+            }
+        } else if (action==L"option") {
             int argc=0;
             LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
             check(argv!=nullptr, L"Cannot read setup arguments.");

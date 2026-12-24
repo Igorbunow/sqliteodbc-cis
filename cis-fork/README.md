@@ -976,8 +976,9 @@ Use the build commit in the test commands if the checkout has moved.
 For 0.10.0-alpha.3 use the [verified ZIP from efa0932](tests/WINDOWS-ACCEPTANCE.md#windows-arm64-alpha3).
 The initial cc4363f package has a DBC startup failure on Windows.
 
-Starting with 0.10.0-alpha.3, the [native ARM64 test package](packaging/WINARM64.md)
-is separate from the combined Windows x86/x64 installer. Use the client
+The [standalone ARM64 test package](packaging/WINARM64.md) remains
+available for tests without registration. The [combined installer](#combined-windows-installer)
+includes ARM64 from 0.10.0-alpha.4. Use the client
 process architecture to select the driver. This build shares the
 driver, SQLite flags, Unicode tables and DBC sources with the other
 Windows targets. It uses the UCRT toolchain from [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215).
@@ -1106,14 +1107,47 @@ are tracked separately.
 
 ### Combined Windows installer
 
-Build from a clean checkout on Debian with both MinGW toolchains,
-the i686 C++ compiler (g++-mingw-w64-i686-win32), NSIS, wrestool and 7z. The local build uses bundled SQLite. It checks
+From 0.10.0-alpha.4 the development installer contains x86, x64 and
+ARM64. Use a clean checkout on Debian with the two MinGW GCC toolchains,
+the i686 C++ compiler (g++-mingw-w64-i686-win32), NSIS, wrestool, zip and 7z.
+Prepare the [LLVM-MinGW compiler](#windows-arm64-test-build) for ARM64.
+Keep the GCC toolchains first on PATH. Set CIS_LLVM_MINGW_BIN only for
+the ARM64 stage. The local build uses bundled SQLite. It checks
 the matching driver versions, exports, dialogs, machine types and every
 embedded program and document against the staged files.
 
 ~~~bash
-bash cis-fork/packaging/build-windows.sh
+CIS_LLVM_MINGW_BIN=/path/to/llvm-mingw/bin bash cis-fork/packaging/build-windows.sh
 ~~~
+
+| Windows host | Fresh 64-bit choice | Alternative | Independent option |
+| --- | --- | --- | --- |
+| Windows 11 ARM64 | ARM64 | x64 for emulated applications | x86 |
+| Windows 10 ARM64 | ARM64 | None | x86 |
+| Windows x64 (Vista or later) | x64 | None | x86 |
+| Windows x86 (Vista or later) | None | None | x86 only, unverified |
+
+The installer and its plug-ins are x86. A native OS query selects the
+registry view even under emulation. If IsWow64Process2 is unavailable,
+setup uses GetNativeSystemInfo. **Show all architectures** exposes the
+complete list on the Drivers and tools page. Unavailable or conflicting
+choices are disabled. Showing them does not override the OS, the
+existing installation or the one-driver-per-registry-view rule.
+
+Vista is the x86/x64 build target, not a completed OS qualification.
+The package check inspects PE headers and rejects known newer imports.
+In the x86 and x64 SQLite builds, [TryAcquireSRWLockExclusive](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-tryacquiresrwlockexclusive)
+is optional. If absent, the nonrecursive [mutex try](https://sqlite.org/c3ref/mutex_alloc.html)
+reports busy. Blocking locks are unchanged. The x64 CLI falls back to
+GetSystemTimeAsFileTime when the precise clock is unavailable. Test
+on actual Vista and Windows 7 before promising deployment there.
+
+On Windows on Arm, [x64 and ARM64 share the 64-bit registry](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation).
+The driver name is the same, so select one 64-bit version for your
+applications. Select x64 for emulated x64 CAD clients. Switching an
+installed 64-bit driver requires removing it first. You can leave x86
+installed. Check DSN settings after switching architectures, especially
+when a profile specifies an absolute driver path.
 
 The unsigned local installer is `sqliteodbc-cis-windows-<version>.exe`
 in `dist/cis-windows-<version>`. Check the manifest against a trusted
@@ -1126,11 +1160,11 @@ digest before use. For the signed release packages see [Start here](#start-here)
 2. Choose the architecture of each application. Fresh Windows x64 setup
    selects x64 and the SQLite CLI by default. Select x86 for 32-bit
    clients or select both. Each optional tool is installed for each
-   selected driver. On a 32-bit system only x86 is offered. Native 32-bit
+   selected driver. On a 32-bit system only x86 is selectable. Native 32-bit
    Windows support remains unverified.
 3. Starting with **0.9.0-rc.2**, select an empty, dedicated folder on
    a fixed local drive. The default is `SQLiteODBC-CIS` under native
-   Program Files. The x86 and x64 subfolders have separate DLLs and
+   Program Files. The selected architecture subfolders have separate DLLs and
    tools. To move an installation, uninstall and reinstall. Avoid
    redirects, network locations, Windows itself and paths over 185
    characters. The ODBC name remains `SQLite3 ODBC Driver (CIS fork)`.
@@ -1142,7 +1176,7 @@ digest before use. For the signed release packages see [Start here](#start-here)
    independently. If UAC requests different credentials, the user
    setting belongs to the elevated account. Use a location protected
    against writes by other users for machine PATH. With both drivers,
-   x64 is preferred unless **Prefer x86** is checked. Only one tool
+   the 64-bit build is preferred unless **Prefer x86** is checked. Only one tool
    directory is appended per selected scope. Earlier commands with the
    same name keep precedence. Open a new terminal and check
    `where.exe sqlite3` or `where.exe cis-dbc`.
@@ -1174,12 +1208,15 @@ the upstream project and maintainer, repository, releases, issue
 tracker and pull requests. Select an address to copy it, or use
 the adjacent button to launch the registered browser or mail client.
 
-For automated isolated tests, silent setup requires `/CISARCH=x86`,
-`/CISARCH=x64` or `/CISARCH=both`. The optional `/CISCOMPONENTS=N`
+For automated isolated tests, pass `/CISARCH=native`, `x86`, `x64`,
+`arm64`, `x64+x86`, `arm64+x86` or `both` as the architecture choice.
+For example, `/CISARCH=both` combines x86 with the installed 64-bit
+choice or the native default on a fresh 64-bit host.
+The optional `/CISCOMPONENTS=N`
 retains the mask for SQLite CLI (1), DBC GUI (2) and DBC CLI (4).
 For a fresh installation pass `/CISDIR="C:\CIS Tools"` to select a folder.
 Silent removal requires `/CISREMOVE=all` or the sum of installed bits
-to remove, including x86 (8) and x64 (16). The standalone x64 upgrade
+to remove, including x86 (8), x64 (16) and ARM64 (128). The standalone x64 upgrade
 scripts do not manage this package.
 
 The [Windows acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#transition-from-the-complete-rc1-installation)
@@ -1321,12 +1358,12 @@ and keep the default pin and vendor files separate.
 with 3.53.4 produced the DLL, CLI and installer. Do not install it on XP.
 The DLL still imports [Vista thread-pool functions](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback)
 for completion notifications. A legacy target needs a compatible worker
-or polling with matching capability reporting. The CLI imports
+or polling with matching capability reporting. The earlier x64 CLI imported
 [GetSystemTimePreciseAsFileTime](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime).
 Compiling the 3.53.4 shell object with `_WIN32_WINNT=0x0502` selected
 the VFS clock instead. A release for an older OS still requires a target
 architecture, toolchain and runtime checks, a PE import review, and
-installer, CLI and ODBC tests on that OS. The current driver build is x64 only.
+installer, CLI and ODBC tests on that OS. The combined installer rejects Windows versions before Vista.
 
 ## GitHub Actions builds
 

@@ -1,5 +1,5 @@
 ; State is shared by setup and uninstaller. The NSIS host and inventory
-; use the 32-bit registry view, even when installing only the x64 driver.
+; use the 32-bit registry view, even when installing only a 64-bit driver.
 !addplugindir /x86-unicode "${CIS_PLUGINS}"
 !include "nsDialogs.nsh"
 !define INVENTORY "SOFTWARE\SQLiteODBC-CIS\Setup"
@@ -87,7 +87,7 @@ Function OptionsPage
   Pop $0
   !insertmacro SettingsBox $UserBox 8 69 "Add the tools folder to PATH for the current user (setup account)"
   !insertmacro SettingsBox $MachineBox 4 86 "Add the tools folder to the system PATH for all users"
-  !insertmacro SettingsBox $PreferBox 16 103 "Prefer x86 in PATH when both drivers are installed (default: x64)"
+  !insertmacro SettingsBox $PreferBox 16 103 "Prefer x86 in PATH when both drivers are installed (default: 64-bit)"
   ${NSD_CreateLabel} 0 122u 100% 25u "Use a protected location for system PATH. Open a new terminal after setup. Removing the preferred driver switches PATH to the other architecture."
   Pop $0
   nsDialogs::Show

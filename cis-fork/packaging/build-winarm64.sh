@@ -5,7 +5,7 @@ export LC_ALL=C
 umask 022
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-version=$(cat "$root/cis-fork/VERSION")
+version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 prefix=aarch64-w64-mingw32-
 cc=${prefix}gcc
 [[ $# -le 1 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||

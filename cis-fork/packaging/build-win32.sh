@@ -31,7 +31,7 @@ for table in casefold case-mapping normalization; do
 done
 python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
 cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,resource.h.in,sqliteodbc.ico} "$work/"
-cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
+cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$here/sqlite-win-vista.h" "$work/"
 (
     cd "$work"
     mkdir package
@@ -45,7 +45,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c cis_cli_init.c
         # Use the same driver rules as x64. Link i686 integer helpers statically.
         make -f Makefile.mingw64-cross MINGW="$prefix" CC="${prefix}gcc -static-libgcc" \
-            SQLITE3_A10N_O='sqlite3a10n.o cis_unicode.o' SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp \
+            SQLITE3_A10N_O='sqlite3a10n.o cis_unicode.o' SQLITE3_FEATURE_FLAGS='@sqlite-features.rsp -include sqlite-win-vista.h' \
             ADD_CFLAGS='-DWITHOUT_SHELL=1 -DCIS_UNICODE=1' sqlite3odbc.dll
         cp sqlite3odbc.dll package/sqlite3odbc-cis.dll
         # Both binaries link exactly the same engine and Unicode objects.
@@ -63,7 +63,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         "${prefix}gcc" --version | sed -n '1p'
         "${prefix}objdump" --version | sed -n '1p'
         sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc cis_dialog.h resource.h.in sqliteodbc.ico \
-            sqlite-features.rsp cis_*.c *_table.h sqlite3a10n.o cis_unicode.o
+            sqlite-features.rsp sqlite-win-vista.h cis_*.c *_table.h sqlite3a10n.o cis_unicode.o
         (cd sqlite3 && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
     } >package/build-info.txt
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" package/

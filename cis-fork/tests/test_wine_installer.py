@@ -146,6 +146,8 @@ def exercise(package, work, wine, wine64, server):
         run('reg', 'add', DSN, '/v', 'Database', '/d', 'keep.db', '/f')
         refuse()
         refuse('/CISARCH=invalid')
+        refuse('/CISARCH=arm64')
+        refuse('/CISARCH=arm64+x86')
         refuse('/CISARCH=both', '/CISCOMPONENTS=8')
         run('reg', 'add', ENTRY + '-x64', '/v', 'DisplayVersion', '/d', '0.7.0', '/reg:64', '/f')
         refuse('/CISARCH=x86')
@@ -176,7 +178,7 @@ def exercise(package, work, wine, wine64, server):
         remove('all', 0)
         install('both', 7, 31)
         locked_removal()
-        print('PASS combined setup, component changes, both removal orders and seven refusal paths')
+        print('PASS combined setup, component changes, both removal orders and architecture refusal paths')
     finally:
         # Only the newly created isolated prefix belongs to this test.
         subprocess.run([server, '-k'], env=env, cwd=work, timeout=15, check=False)

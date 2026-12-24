@@ -24,7 +24,7 @@ class ReleaseTests(unittest.TestCase):
         self.output = self.root / 'assets'
         self.win = self.root / 'windows'
         self.linux = self.root / 'linux'
-        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',
+        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64-arm64',
                      'authenticode=test-signed\nauthenticode_timestamp=none')
         self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
                                                'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
@@ -83,6 +83,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.1')), 6)
         self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.2')), 10)
 
+    def test_windows_arm64_boundary(self):
+        for version in ('0.8.0', '0.9.0', '0.10.0-alpha.3', '0.10.0-alpha.2.test.9'):
+            target, files = assets['windows_layout'](version)
+            self.assertEqual(target, 'windows-x86-x64')
+            self.assertNotIn('arm64/sqlite3.exe', files)
+        for version in ('0.10.0-alpha.4', '0.10.0-alpha.10', '0.10.0-rc.1', VERSION):
+            target, files = assets['windows_layout'](version)
+            self.assertEqual(target, 'windows-x86-x64-arm64')
+            self.assertIn('arm64/sqlite3.exe', files)
+        (self.win / 'arm64/sqlite3odbc-cis.dll').unlink()
+        with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+            self.invoke('create')
+
     def test_incompatible_new_targets(self):
         for name in ('armhf', 'riscv64', 'armhf-musl', 'riscv64-musl'):
             with self.subTest(target=name):
@@ -137,7 +150,7 @@ class ReleaseTests(unittest.TestCase):
             self.invoke('create')
 
     def test_unsigned_requires_test_mode(self):
-        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',
+        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64-arm64',
                      'authenticode=unsigned\nauthenticode_timestamp=not-applicable')
         with self.assertRaisesRegex(ValueError, 'signed Windows'):
             self.invoke('create')
