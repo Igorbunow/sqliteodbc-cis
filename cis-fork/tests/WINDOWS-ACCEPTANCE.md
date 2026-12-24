@@ -515,7 +515,44 @@ failure and confirmed all 76 runtime inputs and the installation still
 matched. A separate engine parity test passed. Normalization passed
 19,965 vectors through the CLI, direct W and manager W with both StepAPI
 values. Wine stopped at its unimplemented SQLDriverConnectA on the ANSI
-route. Both ANSI calls remain required. Native Windows results are pending.
+route. Both ANSI calls remain required.
+
+**Native Windows x64 build 22622.** Run `20261224T003640.275219Z`
+used Python 3.14.11 and tests from
+`86a242cd97877430e4eacdd21e764f8c56cf7d34` on the installed alpha.5
+pair from `99715ab8b7fff9e90aa8f678de0a622d4bdebb8a`. Both DBC
+converters passed. The x64 child selected `--combined` and passed
+all 38 stages in the same order as v0.7.0. Both registrations, the
+single product, 15 installed files and 76 runtime inputs passed the
+final checks. No installer ran.
+
+- Client regression passed 504 groups in 13 suites. Process recovery
+  passed all 42 cases. Foreign key deferrability matched in all 17,010
+  comparisons. Both ANSI calls missing in Wine ran on Windows.
+- The existing Windows manager ANSI field-length exceptions remained
+  visible in the three suites (6, 9 and 42). All 126 SQLite error
+  cases passed under that policy. Normalization passed 19,965 vectors
+  through the CLI, direct W and manager W and A with both StepAPI values.
+- With a 16,777,219-byte BLOB, peak working set growth fell from 65,804
+  to 880 KiB on reads and from 33,944 to 824 KiB on writes. An independent
+  read of the three stored payloads matched the logged SHA-256 for both
+  modes of each operation.
+
+Debian verified the handoff, the two packages and the private x64
+manifest. The Linux alpha.3 CLI returned integrity ok and no foreign
+key violations on read-only copies of all 434 runtime databases.
+Their hashes were unchanged. In comparison with the v0.7.0 run, 408
+matched byte for byte by SHA-256 including multiplicities. Row checks
+accounted for the other 26 files. Only generated part numbers, the
+date and Julian day in 24 temporal cases, and a random read payload
+differed. The earlier upgrade alone created `Before.db`.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| TEST-SHA256SUMS | `2a1087f6a1ee6e71a55225be45d1c12db6918b8a3916344d0fd82d55cf9d40ba` |
+| FIXTURE-SHA256SUMS | `87e2a307aa2293a0ae585aa108a8964d70bbbc9f9ef436d37c74a37fd3a7f44f` |
+| transition.log | `4bb605b1721b30e64c21bd0c45f118f44e4acd1d0b329c20a5ebee064e785dc4` |
+| Child upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

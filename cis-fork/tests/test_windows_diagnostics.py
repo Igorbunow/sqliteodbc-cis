@@ -195,6 +195,12 @@ class API:
         require(self.exec(st, self.text(f'SELECT * FROM [{name}]'), -3) == SQL_ERROR,
                 'invalid SQL unexpectedly succeeded')
 
+    def check_message_buffers(self, typ, h, full):
+        _, _, _, msg, length = full
+        null_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
+        short_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=3*self.unit)
+        self.check_message_field_lengths(typ, h, msg, length, null_field, short_field)
+
     def check_record(self, typ, h, fragment):
         count = self.number(typ, h)
         require(count == 1 if self.direct else count >= 1, f'diagnostic count {count}')
@@ -213,9 +219,7 @@ class API:
                     f'truncated record mismatch {short!r}')
         field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT)
         require(field == (SQL_SUCCESS, msg, length*self.unit), f'message field mismatch {field!r}')
-        null_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
-        short_field = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=3*self.unit)
-        self.check_message_field_lengths(typ, h, msg, length, null_field, short_field)
+        self.check_message_buffers(typ, h, full)
         field = self.field(typ, h, SQL_DIAG_SQLSTATE)
         require(field == (SQL_SUCCESS, state, 5*self.unit), f'SQLSTATE field mismatch {field!r}')
         nv = I(-999)

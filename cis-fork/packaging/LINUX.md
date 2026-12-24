@@ -1,6 +1,6 @@
 # SQLite ODBC CIS for Linux amd64
 
-Local alpha for Debian 13 amd64 with unixODBC 2.3.12. This is an
+Local release candidate for Debian 13 amd64 with unixODBC 2.3.12. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
@@ -80,15 +80,15 @@ requires pyodbc. It reads the engine version through the named DSN.
 ### Change versions
 
 From the same shell, replace the example path with another trusted,
-extracted Linux amd64 directory. To test the alpha.2 to alpha.3 upgrade,
-install alpha.2 first using the alpha.3 helper. Run `install` again
-with the alpha.3 directory. Repeating an identical install is safe.
+extracted Linux amd64 directory. To test the alpha.3 to RC1 upgrade,
+install alpha.3 first using the RC1 helper. Run `install` again
+with the RC1 directory. Repeating an identical install is safe.
 
 ~~~bash
 python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
 python3 "$package/deploy-linux.py" --prefix "$prefix" status
-python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.2
 python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.3
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-rc.1
 ~~~
 
 The helper checks the source and staged files against SHA256SUMS and
@@ -149,7 +149,8 @@ Remove the line or set it to 0 and reconnect to restore ordinary search.
 
 ## Diagnostic messages
 
-On Debian 13 with unixODBC 2.3.11 or 2.3.12, prefer SQLGetDiagRec for ANSI clients.
-A truncated SQLGetDiagFieldA message can lack its final NUL. A length-only
-call can report the wide byte count. Full retries and the wide interface
-returned the expected text in local tests.
+On Debian 13 with unixODBC 2.3.11, 2.3.12 or 2.3.14, use
+SQLGetDiagRec for ANSI messages. A length-only SQLGetDiagField or
+SQLGetDiagFieldA call can return a wide byte count. A truncated
+message can lack its final NUL. The wide interface and full retries
+returned the expected text in the tested cases.

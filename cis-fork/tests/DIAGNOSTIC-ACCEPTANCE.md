@@ -563,3 +563,59 @@ package version confirmed identical full records, 42 missing short
 field terminators, 42 ANSI length-only results in wide bytes, and
 18 matching database readbacks per run. Each full regression retained
 the diagnostic failure and completed the other 14 suites.
+
+### Linux ANSI field compatibility decision
+
+On 2026-12-24 the operator accepted the paired message field limitation
+for Linux amd64. The default regression remains strict. The separate
+acceptance command for the same library is
+
+~~~bash
+python3 -B cis-fork/tests/test_sqlite_errors.py --library /path/to/driver.so --unixodbc --allow-unixodbc-ansi-field
+~~~
+
+The exception applies only to ASCII statement messages through the
+Linux manager A route in the seven SQLite cases, across ODBC 2, 3
+and 3.8 and both StepAPI values. For a record of N bytes, both of
+the following observations are required on the same statement.
+
+- A NULL/0 message field succeeds with length 2N.
+- A three-byte message field returns SQL_SUCCESS_WITH_INFO and N,
+  contains exactly the first three bytes without NUL and leaves the
+  following guard bytes intact.
+
+SQLGetDiagRecA must still supply the correct SQLSTATE, native code,
+length, truncated strings at capacities 1, 3 and 5 and an exact retry.
+The full W record and the W fields at NULL/0, six bytes and exact fit
+must match on the same handle. The full ANSI field, retry, diagnostic
+lifetime, rollback, stored rows and all direct and W checks stay strict.
+Every exception is logged. A mixture of conforming and deviating cases
+fails the run. A fully conforming manager needs zero exceptions.
+The Windows length policy remains separate.
+
+**Evidence on Debian 13 amd64.** The verified Linux alpha.3 package
+from `324fb664fc2d21ad9751cdab8ddfba398a93a80e` ran with libodbc2
+and libodbcinst2 at 2.3.11-2+deb12u1, 2.3.12-2+deb13u1 and 2.3.14-2.
+The first and third pairs were extracted privately. All three reported
+SQL_DM_VER 03.52.0002.0003. The process library paths and package
+versions distinguished the managers.
+
+A separate disposable Unicode driver returned a fixed nine-character
+message, `UNIT TEST`, without linking SQLite. Through each manager,
+both SQLGetDiagField and SQLGetDiagFieldA returned 18 for NULL/0 and
+the three bytes `UNI` with length 9 for a three-byte buffer. The driver
+received an eight-byte W request. SQLGetDiagRec with capacity three
+returned `UN` followed by NUL. With the CIS driver, separate checks
+of the explicit A and unsuffixed functions reproduced both field
+deviations and correct record retries in all 42 cases per manager.
+
+| Package regression on each manager | Passed suites | ANSI message fields | Exit |
+| --- | --- | --- | --- |
+| Default | 14 of 15 | 42 failures in sqlite_errors | 1 |
+| Explicit compatibility | 15 of 15 | 42 reported XFAILs | 0 |
+
+All six runs matched on 126 records and 18 independent readbacks and
+passed eight pyodbc configurations each. For each run the packaged
+CLI checked all 68 retained database files read-only. Integrity and
+foreign keys passed and file hashes stayed unchanged. All 24 offline
+diagnostic policy tests passed on Debian. There was no driver change.

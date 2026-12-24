@@ -6,6 +6,10 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
+**0.8.0-rc.1** is the local release candidate for the combined Windows
+x64 and x86 installer and Linux amd64 with unixODBC. The driver code
+is unchanged from alpha.5. See the [acceptance plan](ROADMAP.md#3-release-decision).
+
 **0.8.0-alpha.5** adds a [combined Windows installer](#combined-windows-installer)
 for local acceptance. One product manages both driver architectures.
 
@@ -731,9 +735,19 @@ a failure if any suite fails.
 python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
+The strict regression reports 42 ANSI message field failures on the
+tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. ANSI clients should
+use SQLGetDiagRec for message length and truncated text. For the separate
+[compatibility check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision),
+run the same suites with explicit reporting of the known paired result.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --allow-unixodbc-ansi-field
+~~~
+
 ### Linux deployment check
 
-Use the verified extracted alpha.2 package as the previous version.
+Use the verified extracted Linux alpha.3 package as the previous version.
 Run from the build checkout with pyodbc available. This test runs the
 packaged [deployment helper](packaging/deploy-linux.py) in a temporary
 private directory. It starts fresh clients, checks the loaded library,
@@ -742,13 +756,10 @@ upgrade, rollback, removal and reinstall. Only the disposable copies
 are changed during failure tests.
 
 ~~~bash
-python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/alpha.2
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/alpha.3
 ~~~
 
-Use the build commit in both test commands if the checkout has moved.
-On Debian 13 with unixODBC 2.3.11 and 2.3.12 the strict ANSI diagnostic test still
-fails on truncated SQLGetDiagFieldA messages. See the [observed results
-and reproduction](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2).
+Use the build commit in the test commands if the checkout has moved.
 
 ### Windows x86 test build
 

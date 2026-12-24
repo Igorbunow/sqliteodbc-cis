@@ -76,7 +76,7 @@ def example(folder, package):
     print('PASS read-only example DSN and FTS5')
 
 
-def regression(folder, library, cli, fixture):
+def regression(folder, library, cli, fixture, allow_ansi_field=False):
     """Run the existing acceptance programs on the very same relocated driver."""
     failed = []
 
@@ -91,7 +91,8 @@ def regression(folder, library, cli, fixture):
         from test_legacy_fts import make_fixture
         fixture = folder / 'legacy.db'
         make_fixture(fixture)
-    run('sqlite_errors', '--library', library, '--unixodbc')
+    diagnostic_options = ['--allow-unixodbc-ansi-field'] if allow_ansi_field else []
+    run('sqlite_errors', '--library', library, '--unixodbc', *diagnostic_options)
     for suite in ('cursor_limits', 'catalog_state', 'virtual_catalog', 'fts5_search'):
         run(suite, '--library', library)
     for suite in ('engine_statistics', 'engine_options', 'query_metrics', 'legacy_fts',
@@ -105,12 +106,16 @@ def regression(folder, library, cli, fixture):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('package', type=Path)
     parser.add_argument('--commit', help='Require this exact clean source revision')
     parser.add_argument('--regression', action='store_true', help='Also run driver suites and pyodbc')
+    parser.add_argument('--allow-unixodbc-ansi-field', action='store_true',
+                        help='Use explicit Linux ANSI field compatibility mode in the diagnostic suite')
     parser.add_argument('--fixture', type=Path, help='Existing pinned 3.46.1 legacy.db for --regression')
     args = parser.parse_args()
+    if args.allow_unixodbc_ansi_field and not args.regression:
+        parser.error('--allow-unixodbc-ansi-field requires --regression')
     if args.fixture and not args.regression:
         parser.error('--fixture requires --regression')
     manifest(args.package, args.commit)
@@ -127,12 +132,14 @@ def main():
             example(folder, package)
             profiles(folder, library, UPSTREAM)
             verify_preview(library)
-            failed = regression(folder, library, cli, args.fixture) if args.regression else []
+            if args.regression:
+                failed = regression(folder, library, cli, args.fixture, args.allow_unixodbc_ansi_field)
         manifest(package, args.commit)
     print('PASS relocated Linux amd64 package')
     if args.regression:
         require(not failed, f'Linux regression failures (suite, exit code): {failed}')
-        print('PASS Linux amd64 regression and pyodbc')
+        mode = 'unixODBC ANSI field compatibility' if args.allow_unixodbc_ansi_field else 'strict'
+        print(f'PASS Linux amd64 regression and pyodbc ({mode})')
 
 
 if __name__ == '__main__':

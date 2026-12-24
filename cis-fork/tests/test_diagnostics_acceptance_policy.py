@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Offline tests of the exact Windows DM ANSI length-compatibility policy."""
+"""Offline tests of the Windows and unixODBC ANSI diagnostic policies."""
 import contextlib
 import ctypes as C
 import io
+import sys
 import unittest
 from unittest.mock import Mock
 
 from test_windows_diagnostics import (API, SQL_SUCCESS, SQL_INFO, SQL_ERROR,
-                                      SQL_NO_DATA, I, report_result)
+                                      SQL_NO_DATA, SQL_DIAG_MESSAGE_TEXT, I, S, report_result)
 
 
 def fake_api(mode='A', direct=False, message='message'):
@@ -210,6 +211,88 @@ class PolicyTests(unittest.TestCase):
     def test_clean_success(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(report_result(['pass'], [], [], False))
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux unixODBC policy')
+class UnixAnsiPolicyTests(unittest.TestCase):
+    full = (SQL_SUCCESS, '23000', 19, 'message', 7)
+
+    def client(self, *, null=(SQL_SUCCESS, None, 14), short=(SQL_INFO, b'mes', 7)):
+        from test_sqlite_errors import UnixAnsiAPI
+
+        api = UnixAnsiAPI.__new__(UnixAnsiAPI)
+        api.mode, api.direct, api.label = 'A', False, 'mock'
+        api.ansi_field_reports = []
+        api.field = Mock(return_value=null)
+
+        def raw(typ, handle, record, ident, out, cap, size):
+            self.assertEqual((typ, handle, record, ident, cap), (3, 123, 1, SQL_DIAG_MESSAGE_TEXT, 3))
+            rc, data, n = short
+            out[:len(data)] = data
+            C.cast(size, C.POINTER(S))[0] = n
+            return rc
+
+        api.diagfield = raw
+        api.rec = Mock(side_effect=[(SQL_INFO, '23000', 19, prefix, 7)
+                                    for prefix in ('', 'me', 'mess')] + [self.full])
+        api.wide_peer = Mock(mode='W', direct=False)
+        api.wide_peer.rec.return_value = self.full
+        api.wide_peer.field.side_effect = [(SQL_SUCCESS, None, 14), (SQL_INFO, 'me', 14),
+                                           (SQL_SUCCESS, 'message', 14)]
+        return api
+
+    def rejected(self, api, typ=3, full=None):
+        with self.assertRaises(AssertionError):
+            api.check_message_buffers(typ, 123, full or self.full)
+        self.assertEqual(api.ansi_field_reports, [])
+
+    def test_exact_pair_and_record_retries(self):
+        api = self.client()
+        with contextlib.redirect_stdout(io.StringIO()):
+            api.check_message_buffers(3, 123, self.full)
+        self.assertEqual(len(api.ansi_field_reports), 1)
+        self.assertEqual([c.kwargs['cap'] for c in api.rec.call_args_list], [1, 3, 5, 8])
+        api.wide_peer.rec.assert_called_once_with(3, 123)
+        self.assertEqual([c.kwargs['cap'] for c in api.wide_peer.field.call_args_list], [0, 6, 16])
+        for call in api.rec.call_args_list + api.wide_peer.field.call_args_list:
+            self.assertEqual(call.args[:2], (3, 123))
+
+    def test_conforming_pair_needs_no_exception(self):
+        api = self.client(null=(SQL_SUCCESS, None, 7), short=(SQL_INFO, b'me\0', 7))
+        api.check_message_buffers(3, 123, self.full)
+        self.assertEqual(api.ansi_field_reports, [])
+
+    def test_partial_or_changed_signature_is_rejected(self):
+        for null in ((SQL_SUCCESS, None, 7), (SQL_SUCCESS, None, 13), (SQL_INFO, None, 14)):
+            with self.subTest(null=null):
+                self.rejected(self.client(null=null))
+        for short in ((SQL_INFO, b'me\0', 7), (SQL_INFO, b'mez', 7), (SQL_SUCCESS, b'mes', 7),
+                      (SQL_INFO, b'mes', 14), (SQL_INFO, b'mes\0', 7)):
+            with self.subTest(short=short):
+                self.rejected(self.client(short=short))
+
+    def test_strict_route_still_requires_terminator(self):
+        api = self.client()
+        api.unit = 1
+        with self.assertRaisesRegex(AssertionError, 'A field terminator missing'):
+            API.field(api, 3, 123, SQL_DIAG_MESSAGE_TEXT, cap=3)
+
+    def test_scope_is_only_manager_ansi_ascii_statements(self):
+        for attr, value in (('direct', True), ('mode', 'W')):
+            api = self.client()
+            setattr(api, attr, value)
+            self.rejected(api)
+        self.rejected(self.client(), typ=2)
+        self.rejected(self.client(), full=(SQL_SUCCESS, '23000', 19, 'messagé', 7))
+
+    def test_record_or_wide_difference_is_rejected(self):
+        for member in ('rec', 'wide_peer.rec', 'wide_peer.field'):
+            with self.subTest(member=member):
+                api = self.client()
+                method = getattr(api.wide_peer if '.' in member else api, member.split('.')[-1])
+                method.side_effect = None
+                method.return_value = (SQL_ERROR, None, 0)
+                self.rejected(api)
 
 
 if __name__ == '__main__':

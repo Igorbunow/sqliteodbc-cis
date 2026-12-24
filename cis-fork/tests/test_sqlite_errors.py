@@ -10,7 +10,7 @@ import sys
 import traceback
 
 from test_windows_diagnostics import (API, DRIVER, I, L, P, S, U, SQL_DIAG_MESSAGE_TEXT,
-                                      SQL_ERROR, SQL_NO_DATA, SQL_SUCCESS, require)
+                                      SQL_ERROR, SQL_INFO, SQL_NO_DATA, SQL_SUCCESS, require)
 from test_windows_trace import ROOT, verified_driver
 
 WINDOWS = sys.platform == 'win32'
@@ -58,17 +58,57 @@ def check_database(path):
         print('READBACK', path.name, rows, 'integrity ok')
 
 
-def report_unix_fields(api, st):
-    """Compare the raw short ANSI result with W on the same statement after a failure."""
-    peer = API(C.CDLL('libodbc.so.2'), 'W', False)
+def unix_short_field(api, st):
+    """Inspect all three bytes, including a missing NUL, without decoding the buffer."""
     buf = C.create_string_buffer(b'\xa5' * 19, 19)
     size = S(-1)
     rc = api.diagfield(3, st, 1, SQL_DIAG_MESSAGE_TEXT, buf, 3, C.byref(size))
     require(buf.raw[3:] == b'\xa5' * 16, 'ANSI field guard changed')
-    print('unixODBC fields', 'A/3', (rc, buf.raw[:3], size.value),
+    return rc, buf.raw[:3], size.value
+
+
+def report_unix_fields(api, st):
+    """Compare the raw short ANSI result with W on the same statement after a failure."""
+    peer = API(C.CDLL('libodbc.so.2'), 'W', False)
+    print('unixODBC fields', 'A/3', unix_short_field(api, st),
           'A/NULL', api.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True),
           'W/6', peer.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=6),
           'W/NULL', peer.field(3, st, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True))
+
+
+class UnixAnsiAPI(API):
+    """Explicit Linux acceptance for the manager's paired ANSI field deviations."""
+
+    def check_message_buffers(self, typ, h, full):
+        rc, state, native, msg, length = full
+        peer = self.wide_peer
+        require(sys.platform == 'linux' and not self.direct and self.mode == 'A' and typ == 3
+                and peer.mode == 'W' and not peer.direct, 'Expected unixODBC A/W statement')
+        require(rc == SQL_SUCCESS and msg.isascii() and length == len(msg) and length > 3,
+                f'Unexpected ANSI record {full!r}')
+        null = self.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=0, null=True)
+        short = unix_short_field(self, h)
+        prefix = msg[:3].encode('ascii')
+        if (null in ((SQL_SUCCESS, None, length), (SQL_INFO, None, length))
+                and short == (SQL_INFO, prefix[:2] + b'\0', length)):
+            return  # A conforming manager needs no exception.
+        detail = f'{self.label} NULL/0={null!r} A/3={short!r}'
+        require(null == (SQL_SUCCESS, None, 2*length) and short == (SQL_INFO, prefix, length),
+                f'Unexpected unixODBC fields {detail}')
+        # Validate the alternative ANSI record API and W on this same statement.
+        # Common checks also cover SQLSTATE, native code, full field and retries.
+        for cap in (1, 3, 5):
+            require(self.rec(typ, h, cap=cap) == (SQL_INFO, state, native, msg[:cap-1], length),
+                    f'Incorrect ANSI record at capacity {cap}')
+        require(self.rec(typ, h, cap=length+1) == full, 'Incorrect ANSI record retry')
+        require(peer.rec(typ, h) == full, 'Wide record differs on the same statement')
+        for cap, expected in ((0, (SQL_SUCCESS, None, 2*length)),
+                              (6, (SQL_INFO, msg[:2], 2*length)),
+                              (2*(length+1), (SQL_SUCCESS, msg, 2*length))):
+            result = peer.field(typ, h, SQL_DIAG_MESSAGE_TEXT, cap=cap, null=not cap)
+            require(result == expected, f'Incorrect W field at capacity {cap}: {result!r}')
+        self.ansi_field_reports.append(detail)
+        print('unixODBC ANSI FIELD XFAIL', detail, flush=True)
 
 
 def exercise(api, dbc, version, baseline):
@@ -313,13 +353,17 @@ def run(args, folder):
     digest = sha256(dll.read_bytes()).hexdigest()
     print('Driver SHA256', digest, 'baseline', args.baseline)
     reports, failures = [], []
+    compat = not WINDOWS and args.allow_unixodbc_ansi_field
+    if compat:
+        print('Explicit unixODBC ANSI field compatibility mode')
     count = 0
     routes = [('direct-W', direct)]
     if manager is not None:
         routes.extend([('manager-W', manager), ('manager-A', manager)])
     for route, lib in routes:
-        peer = API(manager, 'W', False) if WINDOWS and route == 'manager-A' else None
-        api = API(lib, route[-1], lib is direct, wide_peer=peer, ansi_field_reports=reports)
+        peer = API(manager, 'W', False) if (WINDOWS or compat) and route == 'manager-A' else None
+        client = UnixAnsiAPI if compat and route == 'manager-A' else API
+        api = client(lib, route[-1], lib is direct, wide_peer=peer, ansi_field_reports=reports)
         for version in (2, 3, 380):
             for step in (0, 1):
                 label = f'{route}-{version}-step{step}'
@@ -335,17 +379,20 @@ def run(args, folder):
     if WINDOWS:
         require(verified_driver(args.package) == dll, 'Driver registration changed')
     require(sha256(dll.read_bytes()).hexdigest() == digest, 'Driver changed during run')
-    print('ANSI FIELD-LENGTH XFAIL', len(reports))
+    print('unixODBC ANSI field XFAIL' if compat else 'ANSI FIELD-LENGTH XFAIL', len(reports))
     print('Diagnostic cases passed in complete groups', count, 'failed groups', failures)
     require(not failures, f'Failed groups: {failures}')
     require(count == (126 if manager is not None else 42), f'Incomplete coverage: {count}')
+    if compat:
+        require(len(reports) in (0, 42), f'Partial unixODBC deviation count {len(reports)}')
+        return f'PASS SQLite error details {count} cases, unixODBC ANSI field XFAIL {len(reports)}'
     require(not reports or (WINDOWS and args.allow_dm_ansi_field_length), 'ANSI field length differences')
     mode = 'baseline' if args.baseline else 'details'
     return f'PASS SQLite error {mode} {count} cases, ANSI field length XFAIL {len(reports)}'
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=WINDOWS)
     if WINDOWS:
         parser.add_argument('--package', required=True)
         parser.add_argument('--allow-dm-ansi-field-length', action='store_true',
@@ -353,8 +400,13 @@ def main():
     else:
         parser.add_argument('--library', required=True, type=Path)
         parser.add_argument('--unixodbc', action='store_true', help='Also check unixODBC W and A')
+        parser.add_argument('--allow-unixodbc-ansi-field', action='store_true',
+                            help='Accept only the documented Linux ANSI message field deviation')
     parser.add_argument('--baseline', action='store_true', help='Require the original 0.3.0 messages')
     args = parser.parse_args()
+    if not WINDOWS and args.allow_unixodbc_ansi_field and (
+            sys.platform != 'linux' or not args.unixodbc or args.baseline):
+        parser.error('--allow-unixodbc-ansi-field requires Linux and --unixodbc without --baseline')
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     path = folder / 'sqlite-errors.log'

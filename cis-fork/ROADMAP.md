@@ -481,12 +481,12 @@ limits and the existing R-Tree restriction in preview. A separate CLI
 check of all 68 retained database files per run returned integrity ok,
 no foreign key violations and unchanged file hashes.
 
-**Open diagnostic issue.** On both managers the strict [diagnostic
+**Strict diagnostic result on alpha.2.** On both managers the strict [diagnostic
 suite](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-amd64-080-alpha2) passed 84
 direct and manager W cases. All 42 manager A cases failed the short
 field check. The full regression returns a failure. Keep this visible
 when deciding supported manager versions and ANSI limitations.
-No exception has been accepted.
+See the subsequent [Linux decision](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
 
 **Deployment experiment.** Fresh pyodbc processes used three private
 DSNs through a single temporary driver link. The sequence was alpha.1,
@@ -661,16 +661,29 @@ One temporary User DSN survived both removals and was cleaned up.
 The marker database was unchanged. A 32-bit client on x64 and a Wine
 run do not establish support for native 32-bit Windows or XP.
 
-**Remaining checks before an RC decision**
-
-1. Run the [38-stage installed x64 regression](tests/WINDOWS-ACCEPTANCE.md#installed-x64-regression-on-the-combined-package)
-   on the combined Windows package. Keep the ANSI checks that Wine
-   could not execute.
-2. Review the 42 outstanding Linux unixODBC ANSI diagnostic field
-   failures. Keep the strict failure visible until resolved or an
-   explicit compatibility decision is made.
+The [installed x64 regression](tests/WINDOWS-ACCEPTANCE.md#installed-x64-regression-on-the-combined-package)
+passed both DBC converters, all 38 x64 stages and both ANSI calls that
+Wine could not execute. All 434 retained databases passed independent
+integrity and foreign key checks. The established Windows ANSI length
+exceptions remained visible.
 
 ### 3. Release decision
+
+**0.8.0-rc.1 approved for local acceptance on 2026-12-24.** Keep the
+driver unchanged. The [Linux compatibility decision](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision)
+preserves strict failures. On the Linux alpha.3 package each of the
+three tested managers passed all 15 suites with 42 explicit ANSI field
+exceptions. The strict runs passed 14 of 15 suites.
+
+- Build the combined Windows package and Linux amd64 package at the
+  same clean commit with bundled SQLite. Verify both manifests.
+- Repeat Linux strict and compatibility checks and test private upgrade
+  from alpha.3, rollback and removal. Keep system profiles untouched.
+- On the Windows x64 laptop verify the installed alpha.5 pair and its
+  recovery package. Remove both architectures, install RC1 with all
+  tools and check User DSN preservation, both managers, both DBC
+  converters and the 38-stage x64 suite. Keep the alpha.5 package
+  available for recovery.
 
 Keep Win64 regression and live Capture CIS and Altium acceptance on the
 actual x64 candidate. Record per-platform evidence, versions, provenance,
