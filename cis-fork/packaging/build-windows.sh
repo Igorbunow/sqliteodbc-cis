@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-version=$(cat "$root/cis-fork/VERSION")
+version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 [[ $# -le 1 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
     { echo "Usage: $0 [new-output-directory] from a versioned checkout" >&2; exit 1; }
 out=${1:-"$root/dist/cis-windows-$version"}
@@ -24,7 +24,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 pkg="$work/package"
 mkdir -p "$pkg"/{x64,x86}
-unset CIS_BUILD_VERSION MINGW_PREFIX
+unset MINGW_PREFIX
+export CIS_BUILD_VERSION="$version"
 export SQLITE_SOURCE=bundled SQLITE_PROFILE=current DBC_WIN32=1
 # The x64 build supplies the x86 DBC tools as well. Never nest its installer.
 bash "$here/build-win64.sh" "$work/amd64"

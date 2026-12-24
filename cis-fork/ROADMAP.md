@@ -695,12 +695,17 @@ The RC1 CLI verified integrity, foreign keys and unchanged hashes on
 alpha.3, rollback, removal, reinstall, seven pyodbc clients and 13
 refusal checks passed. No system driver or profile was installed.
 
-**Windows RC1 pending.** The [combined package rehearsal](tests/WINDOWS-ACCEPTANCE.md#080-rc1-windows-x86-and-x64)
-verified setup and removal. Wine still fails the ANSI catalog calls
-and SQLPrepareA. On the laptop verify the actual transition from both
-alpha.5 drivers to both RC1 drivers with all tools, temporary User DSN
-preservation, eight installed client cases and all 38 x64 stages.
-Keep the verified alpha.5 installer for recovery.
+**Windows RC1 accepted.** The [native alpha.5 to RC1 upgrade](tests/WINDOWS-ACCEPTANCE.md#080-rc1-windows-x86-and-x64)
+passed both wizards, DSN preservation, all eight x86 and x64 clients
+and 38 x64 stages. All 444 test databases passed independent checks.
+The ANSI failures observed in Wine did not reproduce on Windows.
+
+**0.8.0 release preparation approved on 2026-12-24.** Keep the RC1
+driver source unchanged. Use one signed tag for the combined Windows
+installer, Windows ZIP, Linux amd64 archive, build record and SHA256SUMS.
+Verify the new workflow on master before creating the tag. Check all
+five draft assets against the workflow artifact and GitHub attestations.
+Installation of the draft and publication require separate decisions.
 
 Keep Win64 regression and live Capture CIS and Altium acceptance on the
 actual x64 candidate. Record per-platform evidence, versions, provenance,

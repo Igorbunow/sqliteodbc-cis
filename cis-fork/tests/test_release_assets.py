@@ -1,0 +1,101 @@
+"""Offline release layout checks with synthetic inputs and no signing or network access."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
+VERSION = '0.8.0'
+COMMIT = 'a' * 40
+SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
+LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.output = self.root / 'assets'
+        self.win = self.root / 'windows'
+        self.linux = self.root / 'linux'
+        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',
+                     'authenticode=test-signed\nauthenticode_timestamp=none')
+        self.fixture(self.linux, assets['LINUX'] | {LIBRARY}, 'linux-amd64', 'sqlite_version=3.55.0')
+        (self.linux / 'sqlite3').chmod(0o755)
+
+    def fixture(self, folder, names, target, status):
+        for name in names:
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        (folder / 'build-info.txt').write_text(
+            f'package={VERSION}\nmode=local\ncommit={COMMIT}\ntree=clean\nsqlite_source=bundled\n'
+            f'target={target}\n{status}\n')
+        assets['write_sums'](folder, names)
+
+    def invoke(self, action, *options, commit=COMMIT):
+        args = ['release-assets.py', action, str(self.output), '--commit', commit,
+                '--version', VERSION, '--run', '1234', *options]
+        if action == 'create':
+            args.extend(['--windows', str(self.win), '--linux', str(self.linux)])
+        with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
+            assets['main']()
+
+    def refresh(self):
+        assets['write_sums'](self.output, {p.name for p in self.output.iterdir()} - {'SHA256SUMS'})
+
+    def test_round_trip(self):
+        self.invoke('create')
+        extracted = self.root / 'unpacked'
+        self.invoke('verify', '--extract', str(extracted))
+        self.assertEqual(len(list(self.output.iterdir())), 5)
+        self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
+        self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
+        self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
+
+    def test_unsigned_requires_test_mode(self):
+        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64',
+                     'authenticode=unsigned\nauthenticode_timestamp=not-applicable')
+        with self.assertRaisesRegex(ValueError, 'signed Windows'):
+            self.invoke('create')
+        self.invoke('create', '--mode', 'test')
+        with self.assertRaisesRegex(ValueError, 'Wrong mode'):
+            self.invoke('verify')
+
+    def test_wrong_source_revision(self):
+        self.invoke('create')
+        with self.assertRaisesRegex(ValueError, 'Wrong commit'):
+            self.invoke('verify', commit='b' * 40)
+
+    def test_different_standalone_installer(self):
+        self.invoke('create')
+        (self.output / SETUP).write_bytes(b'other build')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'Installer differs'):
+            self.invoke('verify')
+
+    def test_changed_input_or_extra_file(self):
+        (self.win / 'x86/sqlite3.exe').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'Checksum mismatch'):
+            self.invoke('create')
+        (self.win / 'other.txt').touch()
+        with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+            self.invoke('create')
+
+    def test_unexpected_archive_entry(self):
+        self.invoke('create')
+        with zipfile.ZipFile(next(self.output.glob('*.zip')), 'a') as archive:
+            archive.writestr('extra.txt', b'not part of this build')
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'ZIP contents'):
+            self.invoke('verify')
+
+
+if __name__ == '__main__':
+    unittest.main()

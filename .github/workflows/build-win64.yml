@@ -1,4 +1,4 @@
-name: Windows x64 build
+name: Windows (x86, x64) and Linux amd64
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
         default: test
         required: true
       sqlite_source:
-        description: 'SQLite input (release requires bundled)'
+        description: 'Check downloaded sources against bundled files (tests only)'
         type: choice
         options: [bundled, download]
         default: bundled
@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: win64-${{ github.ref }}-${{ inputs.build_type || 'test' }}
+  group: packages-${{ github.ref }}-${{ inputs.build_type || 'test' }}
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +49,9 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             ca-certificates git curl python3 build-essential \
-            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis \
+            gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 icoutils 7zip \
+            unixodbc-dev unixodbc odbcinst python3-pyodbc
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -80,74 +82,76 @@ jobs:
             *) exit 1 ;;
           esac
           commit=$(git rev-parse HEAD)
-          artifact="sqliteodbc-cis-win64-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          artifact="sqliteodbc-cis-packages-$version-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           printf 'version=%s\nartifact=%s\ncommit=%s\n' "$version" "$artifact" "$commit" >> "$GITHUB_OUTPUT"
           printf 'CIS_BUILD_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Compare optional upstream download with bundled SQLite
+        if: inputs.sqlite_source == 'download'
+        run: |
+          python3 -B cis-fork/packaging/prepare-sqlite.py download --output dist/upstream
+          for file in sqlite3.c sqlite3.h sqlite3ext.h shell.c; do
+            cmp "dist/upstream/$file" "third_party/sqlite/$file"
+          done
       - name: Test source preparation and chunked-read harness
         run: |
           python3 -m unittest discover -s cis-fork/tests -p test_sqlite_sources.py -v
           python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
+          python3 -B cis-fork/tests/test_diagnostics_acceptance_policy.py
+          python3 -B cis-fork/tests/test_release_assets.py -v
           python3 -m unittest discover -s cis-fork/tests -p test_unicode_collation.py -v
       - name: Test native Unicode CLI using verified SQLite sources
         run: |
           python3 cis-fork/tests/test_unicode_cli.py --build-native
-      - name: Build DLL, CLI and NSIS installer
+      - name: Build both Windows architectures and Linux amd64 with bundled SQLite
         run: |
-          ./build-win64.sh dist/ci-win64
-          cd dist/ci-win64
-          sha256sum -c SHA256SUMS
-      - name: Install optional signing tools
+          bash cis-fork/packaging/build-windows.sh dist/windows
+          bash cis-fork/packaging/build-linux-amd64.sh dist/linux
+      - name: Install signing tools
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-        run: apt-get install -y --no-install-recommends openssl osslsigncode || echo '::warning::Signing tools unavailable'
-      - name: Optionally sign trusted test builds
+        run: apt-get install -y --no-install-recommends openssl osslsigncode
+      - name: Sign both Windows payloads before building and signing the combined installer
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
         env:
           CIS_TEST_PEM_B64: ${{ secrets.CIS_TEST_PEM_B64 }}
           CIS_SIGN_MODE: ${{ vars.CIS_SIGN_MODE || 'optional' }}
           CIS_TSA_MODE: ${{ vars.CIS_TSA_MODE || 'optional' }}
           CIS_TSA_URL: ${{ vars.CIS_TSA_URL || 'http://timestamp.digicert.com' }}
-        run: |
-          bash cis-fork/packaging/test-sign.sh dist/ci-win64 "$CIS_BUILD_VERSION"
-      - name: Record provenance
+        run: bash cis-fork/packaging/test-sign.sh dist/windows "$CIS_BUILD_VERSION" combined
+      - name: Record unsigned test build on other refs
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/tags/v'))
+        run: CIS_SIGN_MODE=off bash cis-fork/packaging/test-sign.sh dist/windows "$CIS_BUILD_VERSION" combined
+      - name: Pack and test the exact archives
         env:
           BUILD_COMMIT: ${{ steps.version.outputs.commit }}
         run: |
-          {
-            printf 'package=%s\nmode=%s\ncommit=%s\nsqlite_source=%s\nrun=%s/%s/actions/runs/%s\n' \
-              "$CIS_BUILD_VERSION" "$BUILD_TYPE" "$BUILD_COMMIT" "$SQLITE_SOURCE" \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-            status=unsigned
-            if [[ -f dist/ci-win64/authenticode.txt ]]; then
-              status=$(cat dist/ci-win64/authenticode.txt)
-              rm dist/ci-win64/authenticode.txt
-            fi
-            echo "authenticode=$status"
-            timestamp=not-applicable
-            if [[ -f dist/ci-win64/timestamp.txt ]]; then
-              timestamp=$(cat dist/ci-win64/timestamp.txt)
-              rm dist/ci-win64/timestamp.txt
-            fi
-            echo "authenticode_timestamp=$timestamp"
-            cat /etc/os-release
-            dpkg-query -W gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis
-            python3 -c 'import json; print("sqlite_version=" + json.load(open("cis-fork/packaging/sqlite-source.json"))["version"])'
-          } > dist/ci-win64/build-info.txt
-          (cd dist/ci-win64 && sha256sum build-info.txt >> SHA256SUMS)
+          set -euo pipefail
+          python3 -B cis-fork/packaging/release-assets.py create dist/assets \
+            --version "$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" --mode "$BUILD_TYPE" \
+            --windows dist/windows --linux dist/linux --run "$GITHUB_RUN_ID" --extract dist/check
+          signing=$(sed -n 's/^authenticode=//p' dist/assets/build-info.txt)
+          python3 -B cis-fork/tests/test_windows_package.py \
+            "dist/check/sqliteodbc-cis-windows-$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" \
+            --mode "$BUILD_TYPE" --signing "$signing"
+          python3 -B cis-fork/tests/test_linux_package.py \
+            "dist/check/sqliteodbc-cis-linux-amd64-$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" \
+            --regression --allow-unixodbc-ansi-field
+          (cd dist/assets && sha256sum -c SHA256SUMS)
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.version.outputs.artifact }}
-          path: dist/ci-win64/
+          path: dist/assets/
           if-no-files-found: error
           retention-days: 30
       - name: Upload failed build diagnostics
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: win64-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          name: packages-failure-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            dist/ci-win64/build.log
-            dist/ci-win64/pe-info.txt
+            dist/windows/*/build.log
+            dist/windows/setup.log
+            cis-fork/tests/logs/*/*.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -176,9 +180,10 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            attestation-assets/sqlite3odbc-cis.dll
-            attestation-assets/sqlite3.exe
-            attestation-assets/sqliteodbc-cis-win64-${{ needs.build.outputs.version }}.exe
+            attestation-assets/sqliteodbc-cis-windows-${{ needs.build.outputs.version }}.exe
+            attestation-assets/sqliteodbc-cis-windows-${{ needs.build.outputs.version }}.zip
+            attestation-assets/sqliteodbc-cis-linux-amd64-${{ needs.build.outputs.version }}.tar.gz
+            attestation-assets/build-info.txt
             attestation-assets/SHA256SUMS
 
   draft-release:
@@ -210,7 +215,9 @@ jobs:
           cd release-assets
           sha256sum -c SHA256SUMS
           # Verify the exact release assets against this workflow, tag and commit.
-          for asset in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" SHA256SUMS; do
+          assets=("sqliteodbc-cis-windows-$PACKAGE_VERSION.exe" "sqliteodbc-cis-windows-$PACKAGE_VERSION.zip"
+                  "sqliteodbc-cis-linux-amd64-$PACKAGE_VERSION.tar.gz" build-info.txt SHA256SUMS)
+          for asset in "${assets[@]}"; do
             gh attestation verify "$asset" --repo "$GH_REPO" \
               --signer-workflow "${GITHUB_WORKFLOW_REF%@*}" \
               --source-ref "$GITHUB_REF" --source-digest "$BUILD_COMMIT" \
@@ -223,18 +230,15 @@ jobs:
           auth_status=$(grep '^authenticode=' build-info.txt)
           case "$auth_status" in
             authenticode=test-signed) signing="self-signed TEST certificate, not publicly trusted" ;;
-            authenticode=unsigned) signing="not signed" ;;
             *) exit 1 ;;
           esac
           case "$auth_status:$(grep '^authenticode_timestamp=' build-info.txt)" in
             authenticode=test-signed:authenticode_timestamp=rfc3161-verified) timestamp="RFC 3161 verified" ;;
             authenticode=test-signed:authenticode_timestamp=none) timestamp="not available" ;;
-            authenticode=unsigned:authenticode_timestamp=not-applicable) timestamp="not applicable" ;;
             *) exit 1 ;;
           esac
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "CI build from $BUILD_COMMIT. GitHub artifact attestations available for the DLL, CLI, installer and SHA256SUMS. Windows Authenticode: $signing. Timestamp: $timestamp. Complete Windows/OrCAD acceptance for these exact artifacts before publishing." \
-            sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$PACKAGE_VERSION.exe" \
-            SHA256SUMS build-info.txt build.log pe-info.txt license.terms UNICODE-LICENSE.txt README-upstream.txt README.md
+            --notes "Built from $BUILD_COMMIT. Windows x86/x64 installer and ZIP, Linux amd64 archive. GitHub attestations cover all five assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
+            "${assets[@]}"

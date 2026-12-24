@@ -18,7 +18,7 @@ PAYLOAD = DOCS | {f'{arch}/{name}' for arch in ('x86', 'x64') for name in PROGRA
 FILES = PAYLOAD | {SETUP, 'setup.log', 'build-info.txt', 'x64/build.log', 'x86/build.log'}
 
 
-def check(package, commit):
+def check(package, commit, *, mode='local', signing='unsigned'):
     paths = list(package.rglob('*'))
     require(not any(p.is_symlink() for p in paths), 'Unexpected link')
     require({p.relative_to(package).as_posix() for p in paths if not p.is_dir()} == FILES | {'SHA256SUMS'},
@@ -27,8 +27,8 @@ def check(package, commit):
     require(sorted(entries) == sorted(f'{digest(package / name)}  {name}' for name in FILES),
             'Package checksum mismatch')
     info = (package / 'build-info.txt').read_text(encoding='ascii').splitlines()
-    expected = {f'package={PACKAGE}', 'mode=local', f'commit={commit}', 'tree=clean',
-                'sqlite_source=bundled', 'authenticode=unsigned', 'target=windows-x86-x64'}
+    expected = {f'package={PACKAGE}', f'mode={mode}', f'commit={commit}', 'tree=clean',
+                'sqlite_source=bundled', f'authenticode={signing}', 'target=windows-x86-x64'}
     require(re.fullmatch('[0-9a-f]{40}', commit) and expected <= set(info), 'Wrong build identity')
     for name in ('cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
                  'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c'):
@@ -45,8 +45,8 @@ def check(package, commit):
             data = (package / arch / tool).read_bytes()
             start, = struct.unpack_from('<I', data, 60)
             machine, = struct.unpack_from('<H', data, start + 4)
-            mode, = struct.unpack_from('<H', data, start + 24 + 68)
-            require(data[start:start+4] == b'PE\0\0' and mode == subsystem and
+            subsystem_id, = struct.unpack_from('<H', data, start + 24 + 68)
+            require(data[start:start+4] == b'PE\0\0' and subsystem_id == subsystem and
                     machine == (0x8664 if arch == 'x64' else 0x14c), f'Unexpected {arch}/{tool}')
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['7z', 'x', '-y', '-o' + tmp, package / SETUP], check=True, stdout=subprocess.DEVNULL)
@@ -63,5 +63,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--mode', choices=('local', 'test', 'release'), default='local')
+    parser.add_argument('--signing', choices=('unsigned', 'test-signed'), default='unsigned')
     args = parser.parse_args()
-    check(args.package.resolve(strict=True), args.commit)
+    check(args.package.resolve(strict=True), args.commit, mode=args.mode, signing=args.signing)

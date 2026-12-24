@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Igorbunow/sqliteodbc-cis
-source_branch=development/0.7.0
+source_branch=development/0.8.0
 workflow=build-win64.yml
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
@@ -31,7 +31,8 @@ Options:
   --plan         Show local VERSION or a local tag's version and exit offline.
   -h, --help     Print this help and exit.
 
-Without a tag, use origin/development/0.7.0 or resume its version tag.
+Verify all five assets for combined packages. Earlier tags keep the win64 layout.
+Without a tag, use origin/development/0.8.0 or resume its version tag.
 With a tag, resume that published Git tag. Existing assets are never replaced.
 A real run can promote master, push a signed tag and dispatch a GitHub build.
 Confirm each action and test the exact downloaded binaries before publication.
@@ -136,7 +137,7 @@ if [[ ${SSH_AUTH_SOCK:-} == "$runtime_dir/keyring/ssh" ]]; then
         echo "Keyring SSH agent unreachable, using $SSH_AUTH_SOCK" >&2
     fi
 fi
-git fetch origin --prune --tags
+git fetch origin --tags
 if [[ -n $resume ]]; then
     tag=$resume
     target=$(git rev-parse --verify "refs/tags/$tag^{commit}")
@@ -227,20 +228,33 @@ check_snapshot(){
 mkdir -p dist
 out=$(mktemp -d "$PWD/dist/release-${version}.XXXXXX")
 gh release download "$tag" -R "$repo" --dir "$out"
-for asset in SHA256SUMS sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe"; do
+# Select the layout by the signed source revision, never by missing download files.
+if git cat-file -e "$target:cis-fork/packaging/release-assets.py" 2>/dev/null; then
+    layout=combined
+    assets=("sqliteodbc-cis-windows-$version.exe" "sqliteodbc-cis-windows-$version.zip"
+            "sqliteodbc-cis-linux-amd64-$version.tar.gz" build-info.txt SHA256SUMS)
+else
+    layout=win64
+    assets=(SHA256SUMS sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe")
+fi
+for asset in "${assets[@]}"; do
     gh attestation verify "$out/$asset" --repo "$repo" \
         --signer-workflow "$repo/.github/workflows/$workflow" \
         --source-ref "refs/tags/$tag" --source-digest "$target" \
         --deny-self-hosted-runners || fail "Invalid or missing attestation for $asset"
 done
-(cd "$out" && sha256sum -c SHA256SUMS)
-for name in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe" build-info.txt; do
-    [[ -f "$out/$name" ]] || fail "Missing $name"
-    grep -Eq "^[[:xdigit:]]{64} [ *]${name//./\\.}$" "$out/SHA256SUMS" || fail "Missing checksum for $name"
-done
-for entry in "package=$version" "commit=$target" mode=release sqlite_source=bundled; do
-    grep -Fxq "$entry" "$out/build-info.txt" || fail "Provenance mismatch: $entry"
-done
+if [[ $layout == combined ]]; then
+    python3 -B cis-fork/packaging/release-assets.py verify "$out" --version "$version" --commit "$target"
+else
+    (cd "$out" && sha256sum -c SHA256SUMS)
+    for name in sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe" build-info.txt; do
+        [[ -f "$out/$name" ]] || fail "Missing $name"
+        grep -Eq "^[[:xdigit:]]{64} [ *]${name//./\\.}$" "$out/SHA256SUMS" || fail "Missing checksum for $name"
+    done
+    for entry in "package=$version" "commit=$target" mode=release sqlite_source=bundled; do
+        grep -Fxq "$entry" "$out/build-info.txt" || fail "Provenance mismatch: $entry"
+    done
+fi
 check_snapshot
 receipt(){
     printf '%s\n' "$repo" "$tag" "$target" "$snapshot"

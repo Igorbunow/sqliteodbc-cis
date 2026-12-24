@@ -1,6 +1,6 @@
 # SQLite ODBC CIS for Linux amd64
 
-Local release candidate for Debian 13 amd64 with unixODBC 2.3.12. This is an
+Package for Debian 13 amd64 with unixODBC 2.3.12. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
@@ -80,15 +80,15 @@ requires pyodbc. It reads the engine version through the named DSN.
 ### Change versions
 
 From the same shell, replace the example path with another trusted,
-extracted Linux amd64 directory. To test the alpha.3 to RC1 upgrade,
-install alpha.3 first using the RC1 helper. Run `install` again
-with the RC1 directory. Repeating an identical install is safe.
+extracted Linux amd64 directory. To test the alpha.3 to 0.8.0 upgrade,
+install alpha.3 first using the 0.8.0 helper. Run `install` again
+with the 0.8.0 directory. Repeating an identical install is safe.
 
 ~~~bash
 python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
 python3 "$package/deploy-linux.py" --prefix "$prefix" status
 python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.3
-python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-rc.1
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0
 ~~~
 
 The helper checks the source and staged files against SHA256SUMS and

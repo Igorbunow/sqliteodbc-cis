@@ -7,7 +7,7 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 src="$root/sqliteodbc-0.99991"
 unicode="$root/cis-fork/unicode"
-version=$(cat "$root/cis-fork/VERSION")
+version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 prefix=i686-w64-mingw32-
 [[ $# -le 1 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
     { echo "Usage: $0 [new-output-directory] with a valid cis-fork/VERSION" >&2; exit 1; }

@@ -6,9 +6,13 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.8.0-rc.1** is the local release candidate for the combined Windows
-x64 and x86 installer and Linux amd64 with unixODBC. The driver code
-is unchanged from alpha.5. See the [acceptance plan](ROADMAP.md#3-release-decision).
+**0.8.0** packages both Windows driver architectures in a single
+installer and adds Linux amd64 with unixODBC. Driver code is unchanged
+from RC1. Match the Windows driver to the client process. Choose both
+for mixed clients on x64 Windows. Close ODBC clients and uninstall the
+previous version before changing versions. For Linux see the [private
+deployment instructions](packaging/LINUX.md) and the [ANSI diagnostic
+limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
 
 **0.8.0-alpha.5** adds a [combined Windows installer](#combined-windows-installer)
 for local acceptance. One product manages both driver architectures.
@@ -847,7 +851,7 @@ embedded program and document against the staged files.
 bash cis-fork/packaging/build-windows.sh
 ~~~
 
-The unsigned test installer is `sqliteodbc-cis-windows-<version>.exe`
+The unsigned local installer is `sqliteodbc-cis-windows-<version>.exe`
 in `dist/cis-windows-<version>`. Check the manifest against a trusted
 digest before use. Keep the x64 release workflow separate.
 
@@ -1029,39 +1033,39 @@ installer, CLI and ODBC tests on that OS. The current driver build is x64 only.
 
 ## GitHub Actions builds
 
-The `Windows x64 build` workflow runs the existing cross-build in a Debian 13
-container on GitHub-hosted Linux. Pushes to `master` and `release/**` and pull
-requests build **test** artifacts only. The manual **Run workflow** selector
-also supports `test` (default) or `release`, and `bundled` (default) or
-`download` SQLite source. Manual dispatch requires the workflow to exist on
-the repository default branch.
+The workflow in `.github/workflows/build-win64.yml` builds Windows x86
+and x64 and Linux amd64 together on a GitHub-hosted runner in Debian 13.
+Pull requests and pushes to `master` and `release/**` produce test
+artifacts. Their filenames, driver dialogs, Windows DisplayVersion
+and Linux library name include the run ID and attempt. The optional
+download test compares all four upstream SQLite files with the bundled
+copies. Builds use the verified bundled engine.
 
-- Test packages get a unique version suffix containing the run ID and attempt;
-  the installer, its Windows DisplayVersion and the DLL's DSN dialog are
-  labeled accordingly. They are downloaded from Actions / workflow run /
-  Artifacts, not Releases. GitHub Packages is a separate package registry,
-  not used for these Windows installers.
-- Release mode requires an existing tag `v<version>` matching `cis-fork/VERSION`
-  and bundled sources. Dispatch on that tag, not a branch. It creates a draft
-  GitHub Release only after a warning-clean build, harness tests and checksum
-  verification; prerelease versions are marked as such. It refuses to replace
-  an existing release. Run `./publ.sh --help` at the repository root for the interactive and staged publication procedures.
-- For both modes, `CIS_BUILD_VERSION` controls the package version (default:
-  `cis-fork/VERSION`). The same validated value is embedded in the DLL and
-  shown in the read-only, copyable `CIS build version` field in the DSN
-  dialog. The SQLite runtime version is shown separately. The upstream ODBC
-  driver version stays unchanged. A build outside our packaging script shows
-  `unversioned` rather than claiming an official fork version.
-  Normal local builds remain `./build-win64.sh`; e.g. for local experiments
-  `CIS_BUILD_VERSION=0.2.0-rc.1.test.local ./build-win64.sh dist/local-test`.
-- Artifacts include the DLL, SQLite CLI, installer, licenses, build log,
-  PE details, `SHA256SUMS` and `build-info.txt` with source commit and toolchain.
-  The container tag and apt packages are not immutable toolchain pins; do not
-  assume byte-identical binaries. Windows runtime tests are not executed by
-  this Linux workflow. Re-run Windows acceptance on the exact draft DLL hash
-  and verify the installer/OrCAD manually before publishing. Check `build-info.txt` for signing and timestamp status.
-  The 0.3.0 release uses a self-signed test certificate with an RFC 3161
-  timestamp. Windows may report an unknown publisher.
+A release requires manual dispatch on a matching signed version tag.
+Use `./publ.sh --release --draft` only after reviewing the source commit.
+The workflow signs both Windows payloads with the test certificate,
+rebuilds the installer from them and signs it. Check the timestamp
+status in `build-info.txt`. Windows may report an unknown publisher.
+A missing test signature stops release packaging. Pull requests receive
+no signing material.
+
+| File | Contents |
+| --- | --- |
+| `sqliteodbc-cis-windows-<version>.exe` | One installer with separate x64 and x86 driver choices. |
+| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, both driver DLLs, both sets of CLI and DBC tools, licenses, documentation, build logs and internal checksums. |
+| `sqliteodbc-cis-linux-amd64-<version>.tar.gz` | Driver, CLI, deployment helper, example profile, documentation, licenses and internal checksums. |
+| `build-info.txt` | Commit, run, engine version and Windows signing status. |
+| `SHA256SUMS` | SHA-256 of the other four files. |
+
+The workflow checks the installer payloads and runs the Linux regression
+on the extracted package with the documented unixODBC ANSI exception.
+GitHub attestations cover all five files. `./publ.sh --release --download
+v0.8.0` verifies the draft against the tag, commit and workflow. Keep the
+download and its adjacent `.publ` receipt intact. Use `--verify v0.8.0
+--from DIR` to compare the tested copy with a fresh download. Extract
+archives outside that directory. Check the actual Windows installation,
+Capture CIS and Altium and verify Linux deployment before publishing.
+See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 

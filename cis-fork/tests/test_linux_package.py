@@ -17,7 +17,7 @@ from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
-PACKAGE = (ROOT / 'cis-fork/VERSION').read_text().strip()
+PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
 FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
@@ -33,7 +33,9 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
-    for item in ('target=linux-amd64', 'mode=local', f'package={PACKAGE}', 'sqlite_source=bundled',
+    modes = [line for line in lines if line.startswith('mode=')]
+    require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
+    for item in ('target=linux-amd64', f'package={PACKAGE}', 'sqlite_source=bundled',
                  f'sqlite_version={VERSION}', f'driver_ver={UPSTREAM}'):
         require(item in lines, f'Missing {item}')
     if commit:

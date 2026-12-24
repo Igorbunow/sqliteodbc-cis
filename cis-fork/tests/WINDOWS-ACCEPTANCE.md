@@ -60,7 +60,38 @@ A separate installed x64 run `20261224T010733.263186Z` passed both DBC
 converters and stopped at Wine's unimplemented SQLPrepareA before
 the 38 stages. The 76 inputs remained intact. Engine parity passed.
 Simulated dispatch reproduced the original stage order and propagated
-a child failure. Native Windows RC1 acceptance remains pending.
+a child failure.
+
+**Native Windows RC1 accepted.** Run `20261224T011244.455468Z` on
+Windows x64 build 22622 with Python 3.14.11 used the pinned tests from
+`ccf7e8ada9fad03144a00a7b34d83ed82aa50d1f`. This was the full
+transition from alpha.5. Both wizards ran. Both driver registrations,
+the shared uninstall entry and all 15 installed files passed verification.
+The temporary x64 profile survived removal and setup. All four named
+connections passed and all three temporary profiles were removed.
+
+- All eight installed cases passed across x86 and x64, A and W, and
+  both StepAPI settings. SQLTables and SQLColumns passed in every
+  case. Each client produced nine metrics records and the expected
+  independent readback.
+- Both DBC converters passed. The installed x64 child selected
+  `--combined` and passed the same 38 stages in the original order.
+  All 504 client groups, 42 recovery cases and 17,010 foreign key
+  checks passed. The existing Windows ANSI field-length exceptions
+  remained visible (6, 9 and 42). The Wine failures did not reproduce.
+- For a 16,777,219-byte BLOB the peak working set growth dropped from
+  65,796 to 876 KiB on reads and from 33,932 to 764 KiB on writes.
+  All three stored payloads matched their logged hashes.
+
+On Debian the RC1 CLI verified integrity and foreign keys on read-only
+copies of 434 runtime databases and ten additional transition and client
+files. Of the 434, 432 matched the alpha.5 run byte for byte including
+multiplicities. Only generated part numbers and a random read payload
+differed in the other two. Both marker files kept the same integer
+9007199254740993. The eight client databases matched the earlier native
+alpha.5 client results. Both packages, the handoff and 76 runtime inputs
+matched. The SHA-256 of transition.log was
+`9e256034e7a6b1852d7bf3e1a9ebffec684ef7e2112236904e1189320ce9a3bc`.
 
 ## 0.8.0-alpha.5 combined Windows installer in Wine
 

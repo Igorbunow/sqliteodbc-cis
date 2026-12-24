@@ -6,11 +6,25 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$(realpath "$1")
 version=$2
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
-installer=sqliteodbc-cis-win64-$version.exe
+case ${3:-win64} in
+    win64) installer=sqliteodbc-cis-win64-$version.exe ;;
+    combined) installer=sqliteodbc-cis-windows-$version.exe ;;
+    *) echo 'Unknown Windows package layout' >&2; exit 1 ;;
+esac
 cd "$out"
 sha256sum -c SHA256SUMS
-sha256sum -c DBC-SHA256SUMS
-[[ ! -e build-info.txt && ! -e authenticode.txt && ! -e timestamp.txt ]]
+[[ ! -e authenticode.txt && ! -e timestamp.txt ]]
+if [[ ${3:-win64} == combined ]]; then
+    grep -Fxq "package=$version" build-info.txt
+    grep -Fxq 'target=windows-x86-x64' build-info.txt
+    grep -Fxq 'authenticode=unsigned' build-info.txt
+    [[ -f $installer ]]
+    layout=combined
+else
+    sha256sum -c DBC-SHA256SUMS
+    [[ ! -e build-info.txt ]]
+    layout=win64
+fi
 status=unsigned
 mode=${CIS_SIGN_MODE:-optional}
 tsa_mode=${CIS_TSA_MODE:-optional}
@@ -53,8 +67,25 @@ prepare_certificate(){
     openssl x509 -in "$work/cert" -noout -ext extendedKeyUsage | grep -Fq 'Code Signing' &&
     openssl x509 -in "$work/cert" -noout -ext basicConstraints | grep -Fq 'CA:FALSE'
 }
+prepare_combined(){
+    local arch name
+    mkdir x64 x86 || return 1
+    for arch in x64 x86; do
+        for name in sqlite3odbc-cis.dll sqlite3.exe cis-dbc.exe cis-dbc-gui.exe; do
+            sign_one "$out/$arch/$name" "$arch/$name" || return 1
+        done
+    done
+    cp "$out"/{DBC.md,EXPAT-LICENSE.txt,license.terms,UNICODE-LICENSE.txt,README-upstream.txt,README.md} . &&
+    makensis -NOCD -WX -DCIS_VERSION="$version" "$here/installer-windows.nsi" >setup.log &&
+    mv "$installer" unsigned.exe &&
+    sign_one unsigned.exe "$installer"
+}
 prepare_signed(){
     local stage=$1 with_timestamp=$2
+    if [[ $layout == combined ]]; then
+        mkdir "$stage" && cd "$stage" && prepare_combined
+        return $?
+    fi
     mkdir "$stage" &&
     cd "$stage" &&
     sign_one "$out/sqlite3odbc-cis.dll" sqlite3odbc-cis.dll &&
@@ -94,10 +125,17 @@ case "$mode" in
         fi
         if [[ -n $stage ]]; then
             # Output I/O failures must stop the build, never publish a partial copy.
-            cp "$stage"/{sqlite3odbc-cis.dll,sqlite3.exe,"$installer",SHA256SUMS} .
-            cp "$stage"/{cis-dbc.exe,cis-dbc-gui.exe,DBC-SHA256SUMS} .
-            sha256sum -c SHA256SUMS
-            sha256sum -c DBC-SHA256SUMS
+            if [[ $layout == combined ]]; then
+                for arch in x64 x86; do
+                    cp "$stage/$arch"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-gui.exe} "$arch/"
+                done
+                cp "$stage"/{"$installer",setup.log} .
+            else
+                cp "$stage"/{sqlite3odbc-cis.dll,sqlite3.exe,"$installer",SHA256SUMS} .
+                cp "$stage"/{cis-dbc.exe,cis-dbc-gui.exe,DBC-SHA256SUMS} .
+                sha256sum -c SHA256SUMS
+                sha256sum -c DBC-SHA256SUMS
+            fi
             status=test-signed
         elif [[ $mode == required ]]; then
             echo 'Test signing required but unavailable or unsuccessful.' >&2
@@ -107,6 +145,13 @@ case "$mode" in
         fi ;;
     *) echo 'Invalid CIS_SIGN_MODE' >&2; exit 1 ;;
 esac
-printf '%s\n' "$status" > authenticode.txt
-printf '%s\n' "$timestamp" > timestamp.txt
+if [[ $layout == combined ]]; then
+    sed -i "s/^authenticode=unsigned$/authenticode=$status/" build-info.txt
+    printf 'authenticode_timestamp=%s\n' "$timestamp" >>build-info.txt
+    sha256sum *.exe *.md *.txt license.terms setup.log x{64,86}/* >SHA256SUMS
+    sha256sum -c SHA256SUMS
+else
+    printf '%s\n' "$status" > authenticode.txt
+    printf '%s\n' "$timestamp" > timestamp.txt
+fi
 echo "Authenticode: $status; timestamp: $timestamp"

@@ -12,7 +12,7 @@ from test_engine_features import VERSION, digest, require
 from test_win32_engine import CLI, DLL, manifest
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE = (ROOT / 'cis-fork/VERSION').read_text().strip()
+PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 SOURCE = ROOT / 'third_party/sqlite'
 RELEASE = {DLL: 'b2d98ecf0da0826be966b6b492bbc68955ac0719b2e7b38dcb9ad3434ee7c610',
            CLI: 'a61b1a5a8f0885c50f30419259ad9375d3baa08e0abfea84ee141212d0a73808'}
