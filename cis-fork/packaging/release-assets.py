@@ -16,7 +16,8 @@ COMMON = {INFO, 'README.md', 'license.terms', 'UNICODE-LICENSE.txt'}
 WINDOWS = COMMON | {'README-upstream.txt', 'DBC.md', 'EXPAT-LICENSE.txt', 'setup.log'} | {
     f'{arch}/{name}' for arch in ('x64', 'x86')
     for name in ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-dbc.exe', 'cis-dbc-gui.exe', 'build.log')}
-LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
+LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example',
+                  'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 
 
 def require(ok, message):
@@ -85,7 +86,7 @@ def unpack(assets, folder, win, linux, windows_files, linux_files):
             path = folder / entry.name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.extractfile(entry).read())
-            if path.name == 'sqlite3':
+            if path.name in ('sqlite3', 'cis-odbc'):
                 require(entry.mode & 0o111, 'CLI lacks execute permission')
                 path.chmod(0o755)
 

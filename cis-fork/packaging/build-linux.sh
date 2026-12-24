@@ -41,7 +41,7 @@ out=${2:-"$root/dist/cis-linux-$arch-$version"}
 [[ ! -e $out && ! -L $out ]] || { echo "Output already exists: $out" >&2; exit 1; }
 out=$(realpath -m -- "$out")
 commit=$(git -C "$root" rev-parse --verify HEAD)
-changes=$(git -C "$root" status --porcelain -- cis-fork/VERSION cis-fork/packaging cis-fork/unicode \
+changes=$(git -C "$root" status --porcelain -- cis-fork/VERSION cis-fork/packaging cis-fork/tools/unixodbc cis-fork/unicode \
     sqliteodbc-0.99991 third_party/sqlite)
 tree=clean
 [[ -z $changes ]] || tree=modified
@@ -57,6 +57,9 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
 (
     cd "$work"
     mkdir package
+    bash "$here/build-manager.sh" package
+    install -m 755 "$here/cis-odbc" package/
+    readelf -h package/libodbc.so.2 | grep -F "Machine:"
     # Reuse the exact same SQLite and Unicode objects across both binaries.
     flags=(-std=gnu11 -O2 -fPIC -Isqlite3 -Werror)
     "$cc" "${flags[@]}" -Wall -Wextra -c cis_unicode.c cis_cli_init.c
@@ -88,6 +91,8 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         else
             dpkg-query -W gcc binutils "libc6:$arch" "unixodbc-dev:$arch" "libodbcinst2:$arch"
         fi
+        echo 'manager=unixODBC-2.3.12-cis1'
+        (cd "$root/cis-fork/tools/unixodbc" && sha256sum unixODBC-2.3.12-ansi-message.patch)
         sha256sum linux-odbc.rsp sqlite-features.rsp sqlite3/sqlite3.c sqlite3/shell.c \
             sqlite3odbc.c sqlite3odbc.h cis_unicode.c cis_cli_init.c *_table.h
         for file in "$driver" sqlite3; do
@@ -97,7 +102,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
     } >package/build-info.txt
     cd package
     sha256sum "$driver" sqlite3 license.terms UNICODE-LICENSE.txt README.md odbc.ini.example build-info.txt \
-        deploy-linux.py >SHA256SUMS
+        deploy-linux.py cis-odbc libodbc.so.2 unixODBC-LICENSE.txt unixODBC-source.tar.gz >SHA256SUMS
 )
 mkdir -p -- "$(dirname -- "$out")"
 mkdir -- "$out"

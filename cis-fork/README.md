@@ -701,7 +701,11 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 ### Linux amd64 test build
 
 Use a Git checkout, Bash, GCC, GNU binutils, Python 3, dpkg and
-unixodbc-dev. The package tests send UTF-8 through unixODBC ANSI calls.
+unixodbc-dev. Install autoconf, automake, libtool, libltdl-dev, patch,
+xz-utils and curl for the private manager. The build fetches two
+SHA-256 pinned source archives from Debian. For offline builds set
+CIS_UNIXODBC_SOURCES to the absolute directory containing both files
+listed in tools/unixodbc/sources.sha256. The package tests send UTF-8 through unixODBC ANSI calls.
 Run them in a UTF-8 locale (for example, `export LC_ALL=C.UTF-8` in the
 test shell). From the repository root, choose a new output directory.
 
@@ -731,10 +735,11 @@ with that same fixture. The runner completes all 15 suites and returns
 a failure if any suite fails.
 
 ~~~bash
-python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+"$out/cis-odbc" python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
-The strict regression reports 42 ANSI message field failures on the
+The strict regression with the packaged manager requires zero exceptions.
+Launching without cis-odbc uses the host manager and reports 42 ANSI message field failures on the
 tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. The
 [manager conversion test](tests/DIAGNOSTIC-ACCEPTANCE.md#unixodbc-message-conversion)
 isolates the problem to the ANSI handling of SQL_DIAG_MESSAGE_TEXT.
@@ -758,13 +763,13 @@ driver and CLI must all target arm64. Use separate private prefixes.
 export LC_ALL=C.UTF-8
 out=dist/cis-linux-arm64-$(cat cis-fork/VERSION)
 bash cis-fork/packaging/build-linux.sh arm64 "$out"
-python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+"$out/cis-odbc" python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
 On Debian amd64, use the Debian AArch64 cross compiler, target libc
 under /usr/aarch64-linux-gnu, binutils and QEMU user mode. Prepare a
 private directory containing the extracted Debian arm64 unixodbc-dev,
-libodbc2, libodbcinst2 and libltdl7 packages from a verified package
+libodbc2, libodbcinst2, libltdl-dev and libltdl7 packages from a verified package
 index. Set CIS_ARM64_ROOT to that directory for the build only.
 
 ~~~bash

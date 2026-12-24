@@ -814,7 +814,8 @@ isolated all 42 failures to unixODBC. A private correction to the
 2.3.12 manager passed all 126 strict cases on amd64 and under AArch64
 QEMU with the same alpha.2 drivers. Close the driver investigation.
 Keep the existing amd64 decision for the affected managers and repeat
-the strict test on native ARM64. Ship no replacement manager.
+the strict test on native ARM64. Include the patched manager for clients launched with cis-odbc.
+Keep the host manager intact and test the packaged manager in strict mode.
 
 On both Linux architectures, relocation, 86 exports, CLI and driver parity,
 DSN-less connections, SQLConnect and SQLDriverConnect A/W, UnicodeSearch

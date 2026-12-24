@@ -50,6 +50,11 @@ def verify(folder, installed=False):
         key = field.split('=')[0] + '='
         check([line for line in lines if line.startswith(key)] == [field], f'Expected {field}')
     files = COMMON | {library(version)}
+    managers = [line for line in lines if line.startswith('manager=')]
+    if managers:
+        check(managers == ['manager=unixODBC-2.3.12-cis1'], 'Unexpected manager')
+        files.update({'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'})
+        check(os.access(folder / 'cis-odbc', os.X_OK), 'Missing executable launcher')
     # The first two Linux packages predate this helper.
     if version not in ('0.8.0-alpha.1', '0.8.0-alpha.2'):
         files.add('deploy-linux.py')
@@ -61,7 +66,7 @@ def verify(folder, installed=False):
     expected = []
     for name in files:
         data = regular(folder / name)
-        if name in ('sqlite3', library(version)):
+        if name in ('sqlite3', library(version), 'libodbc.so.2'):
             check(data[:6] == b'\x7fELF\x02\x01' and data[18:20] == machine.to_bytes(2, 'little'),
                   f'Expected a Linux {arch} ELF file for {name}')
         expected.append(f'{sha256(data).hexdigest()}  {name}')

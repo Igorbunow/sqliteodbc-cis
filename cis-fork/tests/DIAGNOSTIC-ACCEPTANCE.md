@@ -623,7 +623,8 @@ diagnostic policy tests passed on Debian. There was no driver change.
 ### unixODBC message conversion
 
 The [unixODBC patch and comparison scripts](../tools/unixodbc/README.md)
-are available for private builds. The driver packages use the host manager.
+are available for private builds. Run clients through the packaged cis-odbc launcher
+to use the corrected manager. Direct client starts retain the host default.
 
 The 42 failures are a driver manager limitation in the tested builds.
 They cover seven errors, three ODBC versions and two StepAPI values.
@@ -675,8 +676,7 @@ All 126 underlying records matched across architectures and runs.
 Both corrected builds passed additional checks of the two ANSI entry
 points with ASCII, Cyrillic, Chinese and a 639-byte message. The amd64
 strict package regression passed all 15 suites, including eight pyodbc
-configurations. The private correction is experimental and is outside
-the CIS packages. Native ARM64 acceptance remains open.
+configurations. The comparison preceded integration into the Linux packages. Native ARM64 acceptance remains open.
 
 For the affected managers use SQLGetDiagRec or SQLGetDiagRecA for
 the tested ASCII messages and retry with room for NUL. Prefer

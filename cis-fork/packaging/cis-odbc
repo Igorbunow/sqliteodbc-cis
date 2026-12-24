@@ -1,0 +1,8 @@
+#!/bin/sh
+# Select the packaged manager before starting a dynamically linked ODBC client.
+set -eu
+dir=$(dirname "$(realpath -e -- "$0")")
+test -f "$dir/libodbc.so.2" || exit 1
+case "$dir" in *:*|*';'*) echo "Unsupported library directory" >&2; exit 1;; esac
+export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$@"

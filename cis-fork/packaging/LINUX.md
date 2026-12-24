@@ -157,7 +157,24 @@ BINARY and Unicode normalization stay unchanged.
 
 Remove the line or set it to 0 and reconnect to restore ordinary search.
 
-## Diagnostic messages
+## Launch with the patched driver manager
+
+Run `./cis-odbc /path/to/client [arguments]` from this package or use
+`"$prefix/current/cis-odbc" /path/to/client` after private installation.
+Start a new client process. The launcher puts this package first on
+LD_LIBRARY_PATH for the client and its children. Use a trusted directory.
+Applications that load a fixed absolute library path or ignore the loader
+environment can still use their own manager. Driver registration alone
+does not switch a running application.
+
+The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
+ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
+Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
+unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
+checksums, patch and comparison script. Extract the archive and run
+`bash sources/build-private.sh sources` for a local comparison build.
+
+## Diagnostic messages with a stock manager
 
 On Debian 13 with unixODBC 2.3.11, 2.3.12 or 2.3.14, use
 SQLGetDiagRec for ANSI messages. A length-only SQLGetDiagField or

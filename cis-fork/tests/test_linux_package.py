@@ -22,7 +22,8 @@ PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').rea
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
 FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
-         'odbc.ini.example', 'build-info.txt', 'deploy-linux.py'}
+         'odbc.ini.example', 'build-info.txt', 'deploy-linux.py',
+         'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
                 'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
 
@@ -40,6 +41,9 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
+    require('manager=unixODBC-2.3.12-cis1' in lines, 'Missing patched manager')
+    with (folder / 'libodbc.so.2').open('rb') as manager:
+        require(manager.read(20)[18:] == target()[1], 'Wrong manager architecture')
     modes = [line for line in lines if line.startswith('mode=')]
     require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
     require([line for line in lines if line.startswith('target=')] == [f'target=linux-{target()[0]}'],
@@ -134,6 +138,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='cis-package-') as tmp:
         folder = Path(tmp).resolve()
         package = shutil.copytree(args.package, folder / 'moved package')
+        # A separate client must resolve the relocated manager by SONAME.
+        probe = "import ctypes, pathlib, sys; ctypes.CDLL('libodbc.so.2'); " \
+                "sys.exit(sys.argv[1] not in pathlib.Path('/proc/self/maps').read_text())"
+        subprocess.run([package / 'cis-odbc', sys.executable, '-c', probe,
+                        package / 'libodbc.so.2'], check=True)
         library, cli = package / LIBRARY, package / 'sqlite3'
         elf(library, True)
         elf(cli, False)
