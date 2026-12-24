@@ -1,5 +1,45 @@
 # Windows driver acceptance
 
+## Local 0.9.0-rc.3 acceptance plan
+
+Use [transition_windows.py](transition_windows.py) with `--rc3` and the
+SHA-256 of TEST-SHA256SUMS below. The clean bundled build comes from
+`58cbac5bf97594551c78031b4bb096bb51529e35`. The package manifest has a detached SSH
+signature (namespace `sqliteodbc-cis-windows`). The local Windows
+executables have no Authenticode signature.
+
+Close ODBC clients. Keep the complete RC2 installer available. Remove
+all five RC2 components and select all five in RC3. Keep the default
+Program Files folder, leave shortcuts, PATH and x86 preference off.
+Expect `PASS Windows 0.9.0-rc.2 to 0.9.0-rc.3 upgrade and regression`.
+A rerun on an installed RC3 tests the runtime only. Preserve the first
+log to distinguish a full transition from a resumed setup.
+
+Inspect Compatibility in a new User DSN editor and cancel without
+saving. Check both columns, including Legacy time text and Strict data
+lengths. Inspect the DBC field list, bottom actions and About tab.
+The target is 560 by 420 at 96 DPI, with one spare row on Compatibility.
+
+In isolated Wine, both installed architectures opened and cancelled
+ConfigDSN and SQLDriverConnectW at 560 by 420. All 29 editor checkboxes
+and 24 prompt checkboxes shared the same two column positions. Local
+visual checks covered 100% and 125% scaling. A synthetic DBC round trip
+at 125% on a virtual 800 by 600 display preserved selections across a
+tab change and changed only the two selected field types and precisions
+in the copy. The original stayed byte-identical.
+
+The RC2 removal and RC3 setup rehearsal verified 15 installed files.
+Windows Python checked the client imports and both registry views.
+The transition and controller simulations passed all 15 cases.
+Native Windows UAC, installation and acceptance remain pending.
+
+| Local RC3 evidence | SHA-256 |
+| --- | --- |
+| Package manifest | `f3616d1c9296f0369df9d009bf3f15e97d546f0dffe721c18f151a40bb0573e1` |
+| Installer | `cfbabb2635a3732220d7bb5f6d33587e7c3f1fd4e1c68f035e9643f7088cdfd8` |
+| Uninstaller | `2cc75e978373e976c05d9df9849557c32764727fb1a76d2bb8201792dfead872` |
+| Test manifest | `bd95343c918c6c7f985f7c7db0af32eec4e57ded964ba8e75e292ebb8da864e4` |
+
 ## Local 0.9.0-rc.2 acceptance plan
 
 The laptop log for 20261224T144407.260901Z started with no installed
