@@ -794,6 +794,38 @@ run also needs the target libraries in the guest search path and support
 for running target subprocesses. Record emulated results separately.
 An amd64 Python process cannot load the ARM64 driver.
 
+### Native ARM64 acceptance on GitHub
+
+The separate [ARM64 workflow](../.github/workflows/linux-arm64-acceptance.yml)
+uses GitHub's [ubuntu-24.04-arm runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+and a Debian 13 container. A push to `development/0.9.0` must change that
+workflow file and the head commit message must contain `[arm64-check]`.
+Documentation-only commits do not run the job. To repeat the exact
+revision, use Re-run jobs on the original Actions run. This test uses
+read-only repository permissions and creates no release, tag or system DSN.
+
+1. Check the runner, kernel, Debian userspace and native compiler for
+   ARM64. Record the commit, versions, build details and manifest hashes.
+   Cross compilation and QEMU are outside this check.
+2. Build the candidate using the version in cis-fork/VERSION and bundled
+   SQLite. Reuse the verified unixODBC sources for a second native build
+   with the suffix `.test.1`. This control exercises switching on the
+   same revision before the first stable ARM64 release.
+3. Run the full [Linux package tests](#linux-arm64-test-build) in strict
+   mode with each manager. Exercise the private [deployment check](#linux-deployment-check)
+   with both choices. Require the installed manager path and matching
+   hashes across activation and rollback when using the bundled manager.
+4. After a system regression failure, run a separate comparison with
+   `--allow-unixodbc-ansi-field`. The original strict step stays failed.
+   Review both logs and the individual diagnostics before deciding on
+   any exception. The bundled run always requires zero exceptions.
+5. Check integrity and foreign keys on disposable copies of retained
+   databases using the control CLI. It registers the CIS collation
+   used by the normalization index. Download `arm64-acceptance-RUN-ATTEMPT`
+   from the run within 14 days for the evidence. The artifact includes
+   build and test logs, manifests and diagnostics. It excludes packages
+   and test databases.
+
 ### Linux deployment check
 
 Use a different verified build of the same architecture as the previous version.
