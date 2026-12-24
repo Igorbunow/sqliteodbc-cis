@@ -646,15 +646,21 @@ test profile in both lists, loaded the right DLL and read distinct
 did not reproduce. All six clients had administrator access. Access
 from a standard-user process remains unverified.
 
+The [System DSN maintenance run](tests/WINDOWS-ACCEPTANCE.md#system-dsns-during-selective-x86-maintenance)
+passed on the same laptop with administrator access. Both profiles
+survived Setup cancellation, selective x86 removal and restoration.
+All seven connections passed. The x64 driver remained available
+throughout. Both temporary profiles were removed and the two databases
+matched the earlier Windows fixtures byte for byte.
+
 **Remaining Windows checks**
 
-1. Check System DSN preservation across wizard cancellation, selective
-   x86 removal and restoration while x64 remains installed.
-2. Check full removal and recovery separately with the verified
-   standalone v0.7.0 package available.
+1. [Check full removal and recovery](tests/WINDOWS-ACCEPTANCE.md#full-windows-recovery-through-standalone-070)
+   on Windows. Keep one temporary User DSN through standalone v0.7.0
+   x64 and the return to both alpha.5 drivers.
    A 32-bit client on x64 and a Wine run do not establish support for
    native 32-bit Windows or XP.
-3. Run x64 regression with the combined package, then review the
+2. Run x64 regression with the combined package, then review the
    remaining Linux ANSI diagnostic differences before an RC decision.
 
 ### 3. Release decision

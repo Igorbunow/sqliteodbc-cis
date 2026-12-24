@@ -203,18 +203,22 @@ def wizard(path, arguments=None):
     elevated(path, arguments)
 
 
-def transition(root, pin):
-    verify(HERE, 'TEST-SHA256SUMS', pin)
-    packages()
-    state(root, OLD)
-    print('Recovery if installation is absent:', RECOVERY, 'with all three tools')
-    print('Close ODBC clients and CIS tools before confirming the removal.')
+def remove_standalone(root):
     wizard(root / 'uninstall.exe')
     # The NSIS uninstaller can exit after starting a second copy in %TEMP%.
     deadline = time.monotonic() + 240
     while root.exists() and time.monotonic() < deadline:
         time.sleep(0.5)
     state(root, None)
+
+
+def transition(root, pin):
+    verify(HERE, 'TEST-SHA256SUMS', pin)
+    packages()
+    state(root, OLD)
+    print('Recovery if installation is absent:', RECOVERY, 'with all three tools')
+    print('Close ODBC clients and CIS tools before confirming the removal.')
+    remove_standalone(root)
     print('PASS standalone removed. Keep all five boxes selected.')
     packages()
     wizard(SETUP, '/CISARCH=both /CISCOMPONENTS=7')
@@ -276,7 +280,7 @@ def create_marker(log):
     return marker
 
 
-def wait_x86_removal():
+def wait_combined_removal():
     """NSIS can return while its copy in TEMP still owns the setup mutex."""
     kernel = C.WinDLL('kernel32', use_last_error=True)
     kernel.OpenMutexW.argtypes = [W.DWORD, W.BOOL, W.LPCWSTR]
@@ -294,13 +298,76 @@ def wait_x86_removal():
             if error == 2:  # ERROR_FILE_NOT_FOUND, including before the child starts
                 if value(PRODUCT, 'Components', reg.KEY_WOW64_64KEY) != (BOTH_TOOLS, reg.REG_DWORD):
                     return
-                require(not seen, 'Removal cancelled or rolled back. No x86 setup started.')
+                require(not seen, 'Removal cancelled or rolled back. No setup started.')
             elif error == 5:  # An elevated wizard may deny access until it exits.
                 seen = True
             else:
                 raise C.WinError(error)
         time.sleep(0.5)
     raise RuntimeError('Removal timed out or was cancelled. Check the open windows.')
+
+
+def full_recovery(root, log, pin):
+    """Round-trip the combined installation through the verified standalone release."""
+    packages()
+    view = reg.KEY_WOW64_64KEY
+    start = NEW if exists(PRODUCT, view) else OLD if exists(LEGACY, view) else None
+    state(root, start)
+    if start != NEW:
+        print('Resuming from', 'standalone 0.7.0' if start == OLD else 'an empty installation',
+              'to restore alpha.5 only.', flush=True)
+    marker = create_marker(log)
+    original = digest(marker)
+    print('Recovery database', marker.name, original)
+    dll = root / abi.DLL if start == OLD else root / 'x64' / abi.DLL
+
+    with profile(marker, dll) as name:
+        before = profile_snapshot(name)
+
+        def checkpoint(phase, package):
+            verify(HERE, 'TEST-SHA256SUMS', pin)
+            packages()
+            state(root, package)
+            require(profile_snapshot(name) == before, 'User DSN changed')
+            require(digest(marker) == original, 'Read-only fixture changed')
+            if package:
+                connect('x64', name, log)
+            if package == NEW:
+                # The one persistent User DSN belongs to the x64 client.
+                # Exercise the x86 registration separately without creating a second profile.
+                result = subprocess.run([str(HERE / 'x86' / 'installed.exe'), str(root / 'x86' / abi.DLL)],
+                                        cwd=log, timeout=45, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                output = result.stdout.decode('utf-8', errors='replace').splitlines()
+                print(*output, sep='\n')
+                require(result.returncode == 0 and 'PASS installed ODBC 32-bit' in output,
+                        'Installed x86 connection failed')
+            require(profile_snapshot(name) == before and digest(marker) == original,
+                    'Recovery DSN or database changed')
+            print('PASS recovery checkpoint', phase, 'User DSN and marker unchanged', flush=True)
+
+        if start == NEW:
+            checkpoint('combined', NEW)
+            print('1/4 Uninstall alpha.5. Check all five removal boxes. Close all CIS clients.', flush=True)
+            wizard(root / 'uninstall.exe', '/CISREMOVE=all')
+            wait_combined_removal()
+            checkpoint('combined-removed', None)
+            print('2/4 Install 0.7.0 x64. Keep all four components and the default directory.', flush=True)
+            wizard(RECOVERY, '/CISCOMPONENTS=7')
+        if start is not None:
+            checkpoint('standalone', OLD)
+            print('3/4 Uninstall 0.7.0 x64. Confirm the default directory.', flush=True)
+            remove_standalone(root)
+        checkpoint('empty', None)
+        print('4/4 Install alpha.5. Keep all five components selected.', flush=True)
+        wizard(SETUP, '/CISARCH=both /CISCOMPONENTS=7')
+        checkpoint('restored', NEW)
+
+    require(digest(marker) == original, 'Recovery database changed during cleanup')
+    print('PASS unchanged', marker.name, original)
+    if start == NEW:
+        print('PASS Windows full recovery via 0.7.0 x64')
+    else:
+        print('PASS combined restoration only. Full recovery cycle incomplete.')
 
 
 def cycle_x86(root, log, pin):
@@ -329,7 +396,7 @@ def cycle_x86(root, log, pin):
             checkpoint(False)
             print('Close CIS clients. Check ONLY Remove 32-bit ODBC driver (x86).')
             wizard(root / 'uninstall.exe', '/CISREMOVE=8')
-            wait_x86_removal()
+            wait_combined_removal()
 
         checkpoint(True)
         connect('x64', x64, log)
@@ -438,7 +505,7 @@ def system_dsn(root, log, pin, files, *, cycle=False):
         checkpoint('cancelled')
         print('2/3 Uninstall: check ONLY Remove 32-bit ODBC driver (x86).', flush=True)
         wizard(root / 'uninstall.exe', '/CISREMOVE=8')
-        wait_x86_removal()
+        wait_combined_removal()
         checkpoint('x64-only', x64_only=True)
         print('3/3 Setup: restore x86 with all five boxes selected.', flush=True)
         wizard(SETUP, '/CISARCH=x86 /CISCOMPONENTS=7')
@@ -572,6 +639,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--full-recovery', action='store_true',
+                      help='Remove both drivers, recover 0.7.0 x64 and reinstall both alpha.5 drivers.')
     mode.add_argument('--cycle-x86', action='store_true',
                       help='Remove only x86 and add it back. A verified x64-only alpha.5 resumes setup.')
     mode.add_argument('--blob-memory', action='store_true',
@@ -599,6 +668,9 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.full_recovery:
+                    full_recovery(root, log, args.manifest)
+                    return 0
                 if args.system_dsn or args.system_cycle_x86:
                     system_dsn(root, log, args.manifest, files, cycle=args.system_cycle_x86)
                     return 0
@@ -617,6 +689,11 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.full_recovery:
+                    print('FAIL recovery. Keep this log. Do not install over a partial installation.')
+                    print('After closing all wizards, the same command can restore alpha.5 from a verified')
+                    print('empty installation or full 0.7.0. A full alpha.5 would start a new removal.')
+                    return 1
                 if args.system_dsn or args.system_cycle_x86:
                     print('FAIL System DSN check. Keep this log for review.')
                     if args.system_cycle_x86:

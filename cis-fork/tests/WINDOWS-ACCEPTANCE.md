@@ -395,7 +395,68 @@ runs. A separate test let the mutex owner exit without signalling.
 The helper reported failure and removed both temporary entries.
 Existing test keys and list values survived collision checks.
 The independent visibility test still reported both Wine system-only
-enumeration errors. Native Windows maintenance results are pending.
+enumeration errors.
+
+**Verified on Windows x64 build 22622.** Run `20261224T000747.189440Z`
+passed with Python 3.14.11 and the [maintenance runner](https://github.com/Igorbunow/sqliteodbc-cis/blob/785d62457f0e06801d786d7b80b69ed1307fb3bf/cis-fork/tests/transition_windows.py).
+The initial Setup cancellation returned 1. All four checkpoints above
+matched, with one product entry throughout. The x64 client connected
+four times and x86 three times. The x86 profile retained all six
+values while its driver and files were absent. Both views were clean
+after registration ended. All 11 client processes reported administrator
+access. This result does not establish standard-user access.
+
+Debian verified all 14 test files, 19 alpha.5 files and 16 recovery
+files against the six manifest checks. The installed DLL hashes matched
+at each applicable checkpoint. The Linux alpha.3 CLI verified integrity,
+foreign keys and exactly one integer marker per file. Both files matched
+the previous Windows System DSN fixtures byte for byte. The 124 common
+log lines matched the Wine rehearsal after normalizing the test folder
+and excluding session details, random names and platform-specific file
+hashes. The Windows log SHA-256 is
+`904d6f7e2f7811257c20d8d0c9013826f6b61704b2343edc673478b236819088`.
+
+### Full Windows recovery through standalone 0.7.0
+
+Run [transition_windows.py](transition_windows.py) with `--full-recovery`
+on the verified full alpha.5 installation. Close all clients and tools.
+Both drivers become unavailable during removal. Keep both verified
+packages available. The ten-file test manifest covers the seven Python
+files, both win32-abi.exe clients and x86/installed.exe. Its SHA-256 is
+`131bca110ea8ce92f4ee1525a2b492c3537e27bffb96e5ad329c9dafd95c5647`.
+
+1. Select all five removal boxes in the combined uninstaller.
+2. Install 0.7.0 x64 with all four components in the default folder.
+3. Confirm the standalone uninstaller warning and remove 0.7.0.
+4. Reinstall both alpha.5 architectures with all five boxes selected.
+
+The five checkpoints require the exact files, uninstall entries and
+driver registrations for each state. The same temporary x64 User DSN
+and read-only BIGINT database must survive both empty states. Three
+SQLConnectW calls must load the registered x64 DLL and read the same
+marker before removal, on 0.7.0 and after restoration. Both alpha.5
+checkpoints also require the x86 driver to connect to an in-memory
+database and pass BIGINT and normalization checks. No System DSN is
+created. A pass requires cleanup of the temporary User DSN.
+
+If interrupted, close all wizards and inspect the log. From verified
+absence the command starts at step 4. From a verified full 0.7.0 it
+checks the standalone connection and starts at step 3. Both cases
+report restoration only. From a full alpha.5 it starts a fresh cycle.
+An unexpected installation must stop before another wizard opens.
+
+**Wine 10.0 rehearsal.** Both `20261224T001213.901175Z` and
+`20261224T001458.694420Z` passed all five checkpoints and five
+connections. The combined installation returned to one uninstall entry,
+mask 31 and 15 files. A foreign file stopped the runner before DSN
+creation or a wizard. Cancelling combined removal, standalone setup
+or final setup failed the cycle and cleaned up the test profile.
+Separate starts from absence and from full 0.7.0 restored alpha.5
+without claiming a complete cycle. All seven temporary profiles were
+removed. The Linux alpha.3 CLI verified all seven identical databases,
+including integer `9007199254740993`, integrity and foreign keys.
+The final installation preflight passed. Native Windows recovery
+remains pending.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 
