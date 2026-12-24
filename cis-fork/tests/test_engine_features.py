@@ -62,6 +62,7 @@ def installed(args):
     dll = verified_driver(args.package)
     cli = dll.with_name('sqlite3.exe')
     installers = list(pack.glob('sqliteodbc-cis-win64-*.exe'))
+    installers.extend(pack.glob('sqliteodbc-cis-windows-*.exe'))
     require(len(installers) == 1, 'Expected one installer')
     for path in (dll, cli, installers[0]):
         require(digest(path) + '  ' + path.name in entries,

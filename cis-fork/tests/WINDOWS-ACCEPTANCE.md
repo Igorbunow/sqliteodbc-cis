@@ -455,8 +455,67 @@ Separate starts from absence and from full 0.7.0 restored alpha.5
 without claiming a complete cycle. All seven temporary profiles were
 removed. The Linux alpha.3 CLI verified all seven identical databases,
 including integer `9007199254740993`, integrity and foreign keys.
-The final installation preflight passed. Native Windows recovery
-remains pending.
+The final installation preflight passed.
+
+**Verified on Windows x64 build 22622.** Run `20261224T002055.097134Z`
+passed with Python 3.14.11 and the [recovery runner](https://github.com/Igorbunow/sqliteodbc-cis/blob/ca8cc27d74d9efa5b390a4aa7c9afd4ea228a10d/cis-fork/tests/transition_windows.py).
+All four wizards completed. Both empty states passed directory, driver
+and uninstall checks. The standalone x64 DLL matched v0.7.0. The final
+alpha.5 installation matched both DLLs, all 15 files, one uninstall
+entry and mask 31. All three x64 connections used the same temporary
+User DSN. Both x86 in-memory connections passed. The DSN settings and
+database stayed unchanged through all five checkpoints and the profile
+was removed.
+
+Debian rechecked all 10 test files and 35 package files against the
+six manifest checks. The 72 common log lines agreed with the final
+Wine run after excluding the OS, Python, log path and database hash
+and normalizing the temporary name and test folder. The Linux alpha.3
+CLI found one integer `9007199254740993`, intact pages and no foreign
+key errors. The database matched the x64 maintenance marker byte for
+byte. Windows transition.log SHA-256 was
+`35648538232b53002fe63e6ce77c1fca9ee80f654653e958661a8d65ebd40744`.
+
+### Installed x64 regression on the combined package
+
+Use `--combined-x64` in [transition_windows.py](transition_windows.py)
+with the test manifest digest. This is a runtime test of the verified
+full alpha.5 pair. It requires no setup, removal or elevation request.
+The separate `--combined` transition and `--installed` RC subset keep
+their original behavior.
+
+The runner checks both package manifests, both installed views and all
+15 installed files. It copies pinned scripts and fixtures to a new UTC
+log directory. The older x64 checks expect flat paths. Their private
+SHA256SUMS lists the original installer name, x64 DLL and CLI with
+hashes from the verified package. The installer is only read as data.
+The original package stays intact. Inputs, installed files and both
+registrations are verified again after the child finishes.
+
+The runner exercises both installed DBC converters. It invokes
+[the acceptance suite](install_cis_acceptance.py) with
+`--installed --combined` and the private manifest digest. BIGINT and
+CIS replay precede the same 38 stages as v0.7.0. The application provider
+checks run on synthetic data. Live Capture CIS and Altium remain separate.
+A pass requires successful execution, the 38-stage completion line
+and the final input and installation checks. Inspect transition.log
+and the nested tests directory printed as `Runtime logs`.
+
+**Offline and Wine 10.0 checks.** Simulated child dispatch reproduced
+the exact 38 stage names and order from `20261223T190152.960276Z`.
+Missing or wrong pins, incompatible arguments, a failed child, a
+37-stage completion line and changed inputs failed their controls.
+All 18 diagnostic policy tests passed.
+
+With the default Wine locale the Cyrillic BIGINT query could not be
+encoded. With the Russian locale run `20261224T002930.333143Z` passed
+both DBC converters and fixture checks, then failed before the 38 stages
+at the unimplemented Wine SQLPrepareA entry point. The runner reported
+failure and confirmed all 76 runtime inputs and the installation still
+matched. A separate engine parity test passed. Normalization passed
+19,965 vectors through the CLI, direct W and manager W with both StepAPI
+values. Wine stopped at its unimplemented SQLDriverConnectA on the ANSI
+route. Both ANSI calls remain required. Native Windows results are pending.
 
 ## 0.8.0-alpha.4 Windows x86 direct
 

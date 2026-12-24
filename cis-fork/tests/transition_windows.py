@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -576,6 +577,72 @@ def system_dsn(root, log, pin, files, *, cycle=False):
     print(f'PASS Windows {label} ({access} clients)')
 
 
+def combined_x64(root, log, pin, files):
+    """Run the established x64 suite against the installed pair, without an installer action."""
+    packages()
+    state(root, NEW)
+    tests = log / 'tests' / HERE.name
+    pack = log / 'packs' / HERE.name
+    inputs = log / 'acceptance' / HERE.name
+    data = HERE.parents[1] / 'acceptance' / HERE.name
+    for directory in (tests, pack, inputs / 'wheels'):
+        directory.mkdir(parents=True)
+
+    copies = {}
+
+    def copy(source, target, expected):
+        require(digest(source) == expected, f'Changed input {source}')
+        shutil.copyfile(source, target)
+        require(digest(target) == expected, f'Copy failed {target}')
+        copies[target] = expected
+
+    for name, expected in files.items():
+        if name.endswith(('.py', '.ps1')):
+            copy(HERE / name, tests / name, expected)
+    fixtures = verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
+    for name, expected in fixtures.items():
+        target = log if name in ('CIS_TYPES.DBC', 'orcad_cis_types.db') else inputs
+        copy(data / name, target / name, expected)
+
+    # Legacy clients consume flat x64 filenames relative to their own test tree.
+    # Derive this run's list only from the pinned package, never from the installed DLL.
+    entries = verify(NEW, 'SHA256SUMS', PACKAGES[NEW][0])
+    lines = []
+    for relative in ('x64/' + abi.DLL, 'x64/sqlite3.exe', SETUP.name):
+        copy(NEW / relative, pack / Path(relative).name, entries[relative])
+        lines.append(f'{entries[relative]}  {Path(relative).name}\n')
+    manifest = pack / 'SHA256SUMS'
+    manifest.write_bytes(''.join(lines).encode('ascii'))
+    flat_pin = digest(manifest)
+    print('Runtime x64 manifest', flat_pin, 'from', NEW.name, PACKAGES[NEW][0])
+    print('Runtime logs', tests / 'logs', flush=True)
+
+    try:
+        for arch in ARCHES:
+            subprocess.run([sys.executable, '-B', '-X', 'utf8', str(tests / 'test_dbc_bigint.py'),
+                            str(root / arch / 'cis-dbc.exe')], cwd=log, check=True)
+            print('PASS DBC converter', arch, flush=True)
+        command = [sys.executable, '-B', '-u', '-X', 'utf8', str(tests / 'install_cis_acceptance.py'),
+                   '--installed', '--combined', flat_pin]
+        last = ''
+        with subprocess.Popen(command, cwd=log, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+            for line in child.stdout:
+                last = line.decode('utf-8', errors='replace').rstrip()
+                print(last, flush=True)
+        require(child.returncode == 0, f'Combined x64 suite exited with {child.returncode}')
+        require(last == 'PASS installed combined runtime regression 38 stages', 'Incomplete combined run')
+    finally:
+        verify(HERE, 'TEST-SHA256SUMS', pin)
+        verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
+        verify(pack, 'SHA256SUMS', flat_pin)
+        packages()
+        state(root, NEW)
+        for path, expected in copies.items():
+            require(digest(path) == expected, f'Runtime input changed {path}')
+        print('PASS unchanged runtime inputs', len(copies))
+    print('PASS Windows combined x64 runtime regression')
+
+
 def run(root, log, pin, files, apply):
     packages()
     old = exists(LEGACY, reg.KEY_WOW64_64KEY)
@@ -639,6 +706,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--combined-x64', action='store_true',
+                      help='Run the complete x64 regression on installed alpha.5 without setup or removal.')
     mode.add_argument('--full-recovery', action='store_true',
                       help='Remove both drivers, recover 0.7.0 x64 and reinstall both alpha.5 drivers.')
     mode.add_argument('--cycle-x86', action='store_true',
@@ -668,6 +737,9 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.combined_x64:
+                    combined_x64(root, log, args.manifest, files)
+                    return 0
                 if args.full_recovery:
                     full_recovery(root, log, args.manifest)
                     return 0
@@ -689,6 +761,9 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.combined_x64:
+                    print('FAIL combined x64 runtime regression. Keep the logs. No installation was requested.')
+                    return 1
                 if args.full_recovery:
                     print('FAIL recovery. Keep this log. Do not install over a partial installation.')
                     print('After closing all wizards, the same command can restore alpha.5 from a verified')

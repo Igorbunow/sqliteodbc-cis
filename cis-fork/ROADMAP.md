@@ -653,15 +653,22 @@ All seven connections passed. The x64 driver remained available
 throughout. Both temporary profiles were removed and the two databases
 matched the earlier Windows fixtures byte for byte.
 
-**Remaining Windows checks**
+The [full recovery run](tests/WINDOWS-ACCEPTANCE.md#full-windows-recovery-through-standalone-070)
+passed all five checkpoints on Windows x64 build 22622. Both drivers
+were removed, standalone v0.7.0 x64 was restored and verified, then
+both alpha.5 drivers returned with all tools and one uninstall entry.
+One temporary User DSN survived both removals and was cleaned up.
+The marker database was unchanged. A 32-bit client on x64 and a Wine
+run do not establish support for native 32-bit Windows or XP.
 
-1. [Check full removal and recovery](tests/WINDOWS-ACCEPTANCE.md#full-windows-recovery-through-standalone-070)
-   on Windows. Keep one temporary User DSN through standalone v0.7.0
-   x64 and the return to both alpha.5 drivers.
-   A 32-bit client on x64 and a Wine run do not establish support for
-   native 32-bit Windows or XP.
-2. Run x64 regression with the combined package, then review the
-   remaining Linux ANSI diagnostic differences before an RC decision.
+**Remaining checks before an RC decision**
+
+1. Run the [38-stage installed x64 regression](tests/WINDOWS-ACCEPTANCE.md#installed-x64-regression-on-the-combined-package)
+   on the combined Windows package. Keep the ANSI checks that Wine
+   could not execute.
+2. Review the 42 outstanding Linux unixODBC ANSI diagnostic field
+   failures. Keep the strict failure visible until resolved or an
+   explicit compatibility decision is made.
 
 ### 3. Release decision
 

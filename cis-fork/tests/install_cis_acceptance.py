@@ -195,6 +195,11 @@ if __name__ == '__main__':
                 require(len(args) == 4 and re.fullmatch(r'cis-[0-9a-f]{7,40}:[0-9a-f]{64}', args[1]),
                         'Expected --previous cis-REV:PREVIOUS_SHA256 SUITE MANIFEST_SHA256')
                 recovery, args = args[1], args[2:]
+            runtime_combined = args[:2] == ['--installed', '--combined']
+            if runtime_combined:
+                require(not recovery and len(args) == 3 and re.fullmatch('[0-9a-f]{64}', args[2]),
+                        'Expected --installed --combined RUNTIME_MANIFEST_SHA256')
+                args = args[1:]
             installed = args == ['--installed']
             if installed:
                 selected = '--rc'
@@ -308,8 +313,9 @@ if __name__ == '__main__':
                                   '--transactions', '--timestamps', '--parameters', '--lengths',
                                   '--time-text', '--clients'):
                     from test_cis_bigint import DB_HASH, DBC_HASH, fixture_file
-                    required.extend(['CisPackage.psm1', 'Test-DBC.ps1', 'test_dbc_bigint.py',
-                                     'test_cis_replay.py'])
+                    if not runtime_combined:
+                        required.extend(['CisPackage.psm1', 'Test-DBC.ps1'])
+                    required.extend(['test_dbc_bigint.py', 'test_cis_replay.py'])
                     if '--rc' in checks:
                         required.extend(['test_altium_dblib.py', 'test_altium_edit.py', 'Test-AltiumAdo.ps1'])
                     fixture_file(ROOT.parents[1] / 'CIS_TYPES.DBC', DBC_HASH)
@@ -327,7 +333,18 @@ if __name__ == '__main__':
                     report('PASS FTS3/4 fixture hash')
             import winreg
             tests = ROOT
-            if installed:
+            if runtime_combined:
+                from types import SimpleNamespace
+                from test_engine_features import installed as engine_installation
+                package = SimpleNamespace(package=ROOT.name, manifest=args[0])
+                binaries = engine_installation(package)
+                report('Verified installed x64 runtime, no setup', binaries[0], 'stages', len(checks))
+                subprocess.run([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'test_cis_bigint.py'),
+                                '--verify-only', ROOT.name, '--converter', str(binaries[0].with_name('cis-dbc.exe'))],
+                               check=True)
+                subprocess.run([sys.executable, '-B', '-X', 'utf8', str(ROOT / 'test_cis_replay.py')], check=True)
+                report('PASS installed BIGINT and CIS replay')
+            elif installed:
                 report('Installed runtime only, no installer or package verification')
                 tests, dll, digest = installed_suite(winreg, folder, source, required, report)
             else:
@@ -369,7 +386,10 @@ if __name__ == '__main__':
                         report('PASS legacy handles')
                     else:
                         subprocess.run(command, check=True)
-                if installed:
+                if runtime_combined:
+                    require(engine_installation(package) == binaries, 'Installed x64 runtime changed')
+                    report('PASS installed combined runtime regression', len(checks), 'stages')
+                elif installed:
                     require(registration(winreg) == dll and sha256(dll.read_bytes()).hexdigest() == digest,
                             'Registered driver changed during testing')
                     report('PASS CIS installed runtime regression')
