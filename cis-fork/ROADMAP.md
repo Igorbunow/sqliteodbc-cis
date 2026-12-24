@@ -2,7 +2,8 @@
 
 **Updated 2026-12-24.** [0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
 is the stable release for Windows x86 and x64 and Linux amd64 and arm64.
-Current development covers the [Linux target matrix](#010-linux-target-matrix).
+Current development covers the [Linux target matrix](#010-linux-target-matrix)
+and a [Windows ARM64 test package](README.md#windows-arm64-test-build).
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -1017,8 +1018,15 @@ exactly the 42 known ANSI deviations. Both managers passed private
 deployment on every target, including upgrade and rollback on the
 six targets carried forward from alpha.1.
 
-Next, verify upgrade and rollback from alpha.2 on the four new
-targets with a second build. Qualify both libc variants of ARMv7,
+**0.10.0-alpha.3 scope.** Check private upgrade and rollback from
+alpha.2 on ARMv7 and RV64GC with both libc variants and managers.
+Build a separate Windows ARM64 ZIP with the driver, CLI and DBC
+tools. Keep the x86/x64 installer unchanged. Verify PE and exports,
+test in QEMU with Wine, and exercise the Windows 11 ARM64 driver
+manager on a disposable runner. Keep native and emulated results
+separate. Review installer integration after the smoke tests.
+
+Next, qualify both libc variants of ARMv7,
 ARM64 and RV64GC natively. Check the available ARMv7 client and
 review system manager acceptance on each new target. Keep Windows
 regression and combined release verification ahead of any RC decision.

@@ -971,6 +971,61 @@ python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-pa
 
 Use the build commit in the test commands if the checkout has moved.
 
+### Windows ARM64 test build
+
+Starting with 0.10.0-alpha.3, the [native ARM64 test package](packaging/WINARM64.md)
+is separate from the combined Windows x86/x64 installer. Use the client
+process architecture to select the driver. This build shares the
+driver, SQLite flags, Unicode tables and DBC sources with the other
+Windows targets. It uses the UCRT toolchain from [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215).
+
+Use a clean checkout on Debian amd64 with Bash, GNU make, Python 3,
+icoutils, zip, xz-utils and Git. Download and verify the compiler in
+a new directory. The build itself uses only local files.
+
+~~~bash
+set -euo pipefail
+tools=$(mktemp -d)
+name=llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$name.tar.xz" -o "$tools/$name.tar.xz"
+echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  $tools/$name.tar.xz" | sha256sum -c -
+tar -C "$tools" -xf "$tools/$name.tar.xz"
+export PATH="$tools/$name/bin:$PATH"
+out="$PWD/dist/cis-winarm64-$(cat cis-fork/VERSION)"
+bash cis-fork/packaging/build-winarm64.sh "$out"
+(cd "$out" && sha256sum -c SHA256SUMS)
+~~~
+
+The script checks ARM64 PE headers, DLL exports and imports, dialogs,
+version strings and the SQLite source ID. The ZIP contains the DLL,
+SQLite CLI, DBC command line and GUI programs, documentation, licenses
+and checksums. The separate ARM64 client retains the shared test name
+`win32-abi.exe`. Its PE machine is checked before execution.
+
+On Windows 11 ARM64 use Python 3 and the same source revision. Verify
+the ZIP and client against the build's SHA256SUMS before extracting
+to a fresh directory. Run the following from the checkout, with
+`$out` set to the transferred output directory and `$revision` set
+to the full build commit. Use the verified probe SHA-256 for `$hash`.
+
+~~~powershell
+python -B cis-fork/tests/test_winarm64.py "$out/package" --commit $revision --probe "$out/win32-abi.exe" --probe-sha256 $hash --manager
+~~~
+
+The default probe mode loads the DLL directly. Adding `--manager`
+also tests ANSI and wide connections through the system manager
+using a volatile HKCU profile and a process-local registry mapping.
+Each case checks cleanup, the loaded path, SQLLEN, BIGINT, rollback,
+Unicode, interrupted BLOB transfer, catalogs, metrics and independent
+database readback. No driver installation is required.
+
+For emulation supply `--wine /absolute/path/to/launcher` on Linux.
+Use a separate ARM64 Wine prefix, a UTF-8 locale and QEMU user mode
+with `QEMU_CPU=cortex-a72`. The launcher receives an absolute host
+executable path followed by its arguments. Expose the temporary
+working directory inside Wine and run the file by basename there.
+Wine and native Windows manager results are recorded separately.
+
 ### Windows x86 test build
 
 On Debian 13 use the i686 MinGW GCC and binutils, icoutils, Bash,

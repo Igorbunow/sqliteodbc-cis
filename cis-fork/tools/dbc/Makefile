@@ -8,9 +8,17 @@ CC = $(MINGW)gcc
 EXT = .exe
 XML = ../../../third_party/expat
 COMMON += $(addprefix $(OUT)/,xmlparse.o xmltok.o xmlrole.o xcs.o random_rand_s.o)
+ifneq ($(filter %aarch64-w64-mingw32-,$(MINGW)),)
+MAJOR = 10
+MINOR = 0
+WIN_TARGET = 0x0A00
+else
+MAJOR = 5
 MINOR = $(if $(findstring i686,$(MINGW)),1,2)
-FLAGS += -D_WIN32_WINNT=0x050$(MINOR) -DWINVER=0x050$(MINOR) -DUNICODE -D_UNICODE -DXML_STATIC -I. -I$(XML)
-LINK += -municode -static -s -Wl,--no-insert-timestamp,--major-os-version,5,--minor-os-version,$(MINOR),--major-subsystem-version,5,--minor-subsystem-version,$(MINOR)
+WIN_TARGET = 0x050$(MINOR)
+endif
+FLAGS += -D_WIN32_WINNT=$(WIN_TARGET) -DWINVER=$(WIN_TARGET) -DUNICODE -D_UNICODE -DXML_STATIC -I. -I$(XML)
+LINK += -municode -static -s -Wl,--no-insert-timestamp,--major-os-version,$(MAJOR),--minor-os-version,$(MINOR),--major-subsystem-version,$(MAJOR),--minor-subsystem-version,$(MINOR)
 GUI = $(OUT)/win32.o $(OUT)/dialog.o
 GUI_LIBS = -mwindows -lcomctl32 -lcomdlg32 -lshell32
 else
