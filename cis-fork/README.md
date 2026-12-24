@@ -748,7 +748,7 @@ python3 -B cis-fork/tests/test_linux_package.py "$out" --regression --manager sy
 
 Both test_linux_package.py and test_linux_deployment.py default to
 `--manager bundled`. Each logs the loaded library path and SHA-256.
-Choose `--manager system` for Debian's libodbc.so.2. The strict
+Choose `--manager system` for the distribution's libodbc.so.2. The strict
 system regression reports 42 ANSI message field failures on the
 tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. The
 [manager conversion test](tests/DIAGNOSTIC-ACCEPTANCE.md#unixodbc-message-conversion)
@@ -789,6 +789,17 @@ target=i386
 out=dist/cis-linux-$target-$(cat cis-fork/VERSION)
 bash cis-fork/packaging/build-linux.sh "$target" "$out"
 python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --manager bundled --fixture /path/to/legacy.db
+~~~
+
+For a new target without a prior build, check private deployment in a
+temporary directory. This covers rejected installs, the active driver,
+CLI readback, DSNs, removal and reinstallation. For later builds replace
+`--first` with `--previous /path/to/earlier-package` to exercise upgrades
+and rollback as well. Run both manager selections.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --manager bundled --first
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --manager system --first
 ~~~
 
 Supply the pinned SQLite 3.46.1 test database on systems with a

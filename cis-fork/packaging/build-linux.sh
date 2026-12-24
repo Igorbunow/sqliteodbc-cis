@@ -107,9 +107,13 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
             -e "s|/usr/lib/x86_64-linux-musl|$target/usr/lib|g" \
             -e 's|ld-musl-x86_64|ld-musl-aarch64|g' \
             /usr/lib/x86_64-linux-musl/musl-gcc.specs >musl.specs
-        abi=("-specs=$work/musl.specs")
+        # Libtool repeats compiler flags when linking convenience archives.
+        # GCC specs rename built-in sections and must be loaded exactly once.
+        cc="$work/aarch64-linux-musl-gcc"
+        printf '%s\n' '#!/bin/sh' 'exec aarch64-linux-gnu-gcc -specs="${0%/*}/musl.specs" "$@"' >"$cc"
+        chmod 755 "$cc"
         libraries=("-Wl,-rpath-link,$target/lib" "-Wl,-rpath-link,$target/usr/lib")
-        CC="$cc ${abi[*]}" LDFLAGS="${libraries[*]}" bash "$here/build-manager.sh" package
+        CC="$cc" LDFLAGS="${libraries[*]}" bash "$here/build-manager.sh" package
     elif [[ -n ${CIS_I386_ROOT:-} ]]; then
         CC="$cc -m32" CPPFLAGS="${includes[*]}" LDFLAGS="${libraries[*]}" \
             bash "$here/build-manager.sh" package

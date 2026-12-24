@@ -1,4 +1,4 @@
-"""Check private installation, rollback and removal using two trusted Linux test packages."""
+"""Check private installation, rollback and removal with trusted Linux test packages."""
 import argparse
 from contextlib import closing
 import fcntl
@@ -117,9 +117,18 @@ def deployment(home, package, previous, old, manager, bundled):
 
     probe()
     deploy('install', package, target=home, refusal='Not a managed prefix')
-    deploy('install', previous)
-    initial_registry = digest(registry)
-    probe(previous)
+    if previous:
+        deploy('install', previous)
+        initial_registry = digest(registry)
+        probe(previous)
+
+    def rejected():
+        if previous:
+            require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
+                    'Rejected update changed the active package')
+        else:
+            require(not prefix.exists(), 'Rejected first install created a prefix')
+
     # Recompute receipts so architecture errors are independent of checksum errors.
     arch, machine = target()
     other, foreign = ('arm64', b'\xb7\x00') if arch.startswith('amd64') else ('amd64', b'\x3e\x00')
@@ -137,8 +146,7 @@ def deployment(home, package, previous, old, manager, bundled):
         sums = mixed / 'SHA256SUMS'
         sums.write_text(sums.read_text().replace(digest(package / name), digest(file)))
         deploy('install', mixed, refusal=error)
-        require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
-                'Architecture mismatch changed the active package')
+        rejected()
         if name == 'build-info.txt':
             continue
         # Even with a new checksum and the right CPU, a different libc is incompatible.
@@ -148,14 +156,15 @@ def deployment(home, package, previous, old, manager, bundled):
             file.write_bytes(bad)
             sums.write_text((package / 'SHA256SUMS').read_text().replace(digest(package / name), digest(file)))
             deploy('install', mixed, refusal='Unsupported Linux ELF')
-            require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
-                    'ABI mismatch changed the active package')
+            rejected()
     broken = shutil.copytree(package, home / 'broken')
     (broken / 'sqlite3').write_bytes((broken / 'sqlite3').read_bytes() + b'x')
     deploy('install', broken, refusal='Checksum mismatch')
-    require(not (prefix / PACKAGE).exists(), 'Failed install left a version')
+    rejected()
     probe(previous)
     deploy('install', package)
+    if not previous:
+        initial_registry = digest(registry)
     deploy('install', package)
     require(f'Active {PACKAGE}\n' in deploy('status'), 'Unexpected active version')
     probe(package)
@@ -171,8 +180,9 @@ def deployment(home, package, previous, old, manager, bundled):
     cli = prefix / PACKAGE / 'sqlite3'
     cli.write_bytes(cli.read_bytes() + b'x')
     deploy('status', refusal='Checksum mismatch')
-    deploy('activate', old)
-    probe(previous)
+    if previous:
+        deploy('activate', old)
+        probe(previous)
     deploy('activate', PACKAGE, refusal='Checksum mismatch')
     deploy('remove', refusal='Checksum mismatch')
     require(digest(cli) == digest(broken / 'sqlite3'), 'Modified CLI removed')
@@ -180,7 +190,7 @@ def deployment(home, package, previous, old, manager, bundled):
     deploy('activate', PACKAGE)
     probe(package)
 
-    # A rejected operation must leave the old release and the active link intact.
+    # Refusals must preserve the installed files and active link.
     foreign = prefix / old / 'notes.txt'
     foreign.write_text('preserve')
     deploy('remove', refusal='Unexpected files')
@@ -213,7 +223,10 @@ def deployment(home, package, previous, old, manager, bundled):
     probe(package)
     deploy('remove')
     require(not prefix.exists(), 'Reinstallation left behind')
-    print('PASS clean install, failed update, upgrade, rollback, refusal checks, removal and reinstall')
+    if previous:
+        print('PASS clean install, failed update, upgrade, rollback, refusal checks, removal and reinstall')
+    else:
+        print('PASS first install, refusal checks, removal and reinstall. Upgrade and rollback pending.')
 
 
 def main():
@@ -221,15 +234,20 @@ def main():
     parser.add_argument('package', type=Path)
     parser.add_argument('--manager', choices=('bundled', 'system'), default='bundled',
                         help='Select the patched package manager (default) or the system manager')
-    parser.add_argument('--previous', type=Path, required=True, help='Extracted Linux alpha.2 or newer')
+    baseline = parser.add_mutually_exclusive_group(required=True)
+    baseline.add_argument('--previous', type=Path, help='Distinct clean package for upgrade and rollback')
+    baseline.add_argument('--first', action='store_true', help='New target without an earlier package')
     parser.add_argument('--commit', help='Require this clean source commit for the new package')
     args = parser.parse_args()
-    package, previous = (p.resolve(strict=True) for p in (args.package, args.previous))
+    package = args.package.resolve(strict=True)
+    previous = args.previous.resolve(strict=True) if args.previous else None
     manifest(package, args.commit)
     manager = select_manager(package, args.manager)
-    lines = (previous / 'build-info.txt').read_text().splitlines()
-    old, = [v[8:] for v in lines if v.startswith('package=')]
-    require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')
+    old = PACKAGE
+    if previous:
+        lines = (previous / 'build-info.txt').read_text().splitlines()
+        old, = [v[8:] for v in lines if v.startswith('package=')]
+        require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')
     with tempfile.TemporaryDirectory(prefix='cis-deployment-') as tmp:
         deployment(Path(tmp).resolve(), package, previous, old, manager, args.manager == 'bundled')
     manifest(package, args.commit)
