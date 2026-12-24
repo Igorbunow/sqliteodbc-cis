@@ -1,5 +1,54 @@
 # Windows driver acceptance
 
+## 0.8.0 draft Windows x86 and x64
+
+**Native acceptance pending.** The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542)
+used tag v0.8.0 at `f49f79a904db3bc76852b2b1f3209bf2b1d87b75`.
+Both downloads matched all five files from artifact 17728225653.
+The installer matched the copy inside the ZIP. Both DLLs have 384
+matching exports. All eight Windows payload signatures and the installer
+signature verified against the 0.7.0 self-signed test certificate and
+RFC 3161 timestamps. The test certificate has no public trust.
+
+| File | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-windows-0.8.0.exe | `bd084d6a697fca544d78e20a551e0e15b272a80657d6ac0dcb53272907845e26` |
+| sqliteodbc-cis-windows-0.8.0.zip | `2517091a46d67ba30b22ba2c58445871d6b8a3d8947dd14abaf334ef9ea27144` |
+| Windows SHA256SUMS inside the ZIP | `e0a1ae28c47b5de06a55bc9026386ffb5840dba9ba68f7fdd256762ece7c5108` |
+| x64/sqlite3odbc-cis.dll | `963574199e7abc3b58b7db5f920eabf32826bd9eb00f5db4facf24430136bad2` |
+| x86/sqlite3odbc-cis.dll | `2841862298e60eef5c33d0aef364153ea3b76c78e38f3e86620d3b19a454a9b9` |
+| Installed uninstall.exe | `02d8997679fe0caf72610e84b57ad7447c62372a98110ee2d1dbb3a5e1049f5d` |
+
+### Transition from the complete RC1 installation
+
+Use [transition_windows.py](transition_windows.py) with `--draft` and the
+SHA-256 of TEST-SHA256SUMS. Keep the verified [RC1](#080-rc1-windows-x86-and-x64)
+package for recovery. The two packages use their own pinned uninstallers.
+Only a verified full RC1 installation can trigger removal. The same
+command resumes setup on a verified empty machine or checks a complete
+draft installation without running either wizard. Neither resume path
+counts as a successful upgrade. Require all eight client cases, both
+DBC converters, the full 38-stage x64 run and independent database checks.
+Live Capture CIS and Altium checks follow separately.
+
+**Debian rehearsal on 2026-12-24.** The private Wine installer matrix
+passed both removal orders, component changes, seven refusal paths and
+rollback under a file lock. The uninstaller digest matched 12 times.
+Thirty simulated transition and controller cases covered both target
+versions. Ten additional changes to the two packages were rejected.
+
+Wine run `20261224T021503.066008Z` completed both interactive wizards
+and verified 15 files, both registry views, four named connections and
+cleanup of three temporary profiles. A repeat skipped both wizards.
+All eight client databases matched the native RC1 files byte for byte.
+The two marker files matched the RC1 data with only the SQLite writer
+version differing in their headers. Integrity and foreign keys passed.
+As in RC1, four wide cases passed and all four ANSI catalog cases failed
+in Wine. The separate x64 run passed both converters and stopped at
+Wine's unimplemented SQLPrepareA. The 76 inputs stayed intact. Engine
+parity passed. Simulated dispatch preserved the 38-stage order and
+propagated child failure. The native Windows checks remain mandatory.
+
 ## 0.8.0-rc.1 Windows x86 and x64
 
 The local candidate and Linux package share the [same clean build

@@ -25,12 +25,21 @@ RECOVERY = OLD / 'sqliteodbc-cis-win64-0.7.0.exe'
 SETUP = NEW / 'sqliteodbc-cis-windows-0.8.0-alpha.5.exe'
 RC1 = PACKS / 'cis-1b3e3b2'
 RC_SETUP = RC1 / 'sqliteodbc-cis-windows-0.8.0-rc.1.exe'
+DRAFT = PACKS / 'cis-f49f79a'
+DRAFT_SETUP = DRAFT / 'sqliteodbc-cis-windows-0.8.0.exe'
+# Keep the recovery package and the setup wizard tied to the selected target.
+PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1}
+INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP}
+LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft'}
 REMOVERS = {
+    DRAFT: '02d8997679fe0caf72610e84b57ad7447c62372a98110ee2d1dbb3a5e1049f5d',
     RC1: '3550d168f01405d0b1c4ae1540cc9598f319e511996b996acc6dd140fb1dfd65',
     OLD: '2db3f1ee1d51f0dbf75d8977b6e80530977295a6f951c9517cac2f64804ac0a8',
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    DRAFT: ('e0a1ae28c47b5de06a55bc9026386ffb5840dba9ba68f7fdd256762ece7c5108',
+            'f49f79a904db3bc76852b2b1f3209bf2b1d87b75', '0.8.0', 'release'),
     RC1: ('ecb1cea877650320a0f4a15787b747e4bb2ccccd5c982566c8e0281d83f7faa4',
           '1b3e3b2963a2b748d252e1d2861b432f2ce64e8e', '0.8.0-rc.1', 'local'),
     OLD: ('2034108d63eea3e1e0362cb9dca61ab3307b0bd2a8bb802588fbc31f36d1db9a',
@@ -83,13 +92,16 @@ def verify(folder, name, pin):
     return files
 
 
-def packages(*, rc1=False):
-    for folder in ((NEW, RC1) if rc1 else (OLD, NEW)):
+def packages(candidate=NEW):
+    for folder in (PREVIOUS[candidate], candidate):
         pin, commit, version, mode = PACKAGES[folder]
         verify(folder, 'SHA256SUMS', pin)
         info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
         require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
                 <= set(info), f'Unexpected build {folder}')
+        if folder == DRAFT:
+            require({'tree=clean', 'target=windows-x86-x64', 'authenticode=test-signed',
+                     'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
         print('Build', version, commit)
 
 
@@ -117,9 +129,9 @@ def expect(key, view, fields):
 
 def state(root, package, *, x64_only=False):
     """Accept one exact installation, or complete absence between the wizards."""
-    combined = package in (NEW, RC1)
+    combined = package in PREVIOUS
     require(not x64_only or combined, 'Only the combined package can retain just x64')
-    product = {OLD: LEGACY, NEW: PRODUCT, RC1: PRODUCT, None: None}[package]
+    product = PRODUCT if combined else {OLD: LEGACY, None: None}[package]
     installed = ARCHES if combined and not x64_only else ('x64',)
     files = set()
     for arch, view in zip(ARCHES, (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY)):
@@ -584,10 +596,10 @@ def system_dsn(root, log, pin, files, *, cycle=False):
     print(f'PASS Windows {label} ({access} clients)')
 
 
-def combined_x64(root, log, pin, files, *, rc1=False):
+def combined_x64(root, log, pin, files, *, candidate=NEW):
     """Run the established x64 suite against the installed pair, without an installer action."""
-    packages(rc1=rc1)
-    candidate, setup = (RC1, RC_SETUP) if rc1 else (NEW, SETUP)
+    packages(candidate)
+    setup = INSTALLER[candidate]
     state(root, candidate)
     tests = log / 'tests' / HERE.name
     pack = log / 'packs' / HERE.name
@@ -643,7 +655,7 @@ def combined_x64(root, log, pin, files, *, rc1=False):
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
         verify(pack, 'SHA256SUMS', flat_pin)
-        packages(rc1=rc1)
+        packages(candidate)
         state(root, candidate)
         for path, expected in copies.items():
             require(digest(path) == expected, f'Runtime input changed {path}')
@@ -651,60 +663,61 @@ def combined_x64(root, log, pin, files, *, rc1=False):
     print('PASS Windows combined x64 runtime regression')
 
 
-def upgrade_rc1(root, log, pin, files):
-    """Upgrade a complete alpha.5 pair. Never remove an installed RC on a retry."""
+def upgrade_pair(root, log, pin, files, candidate):
+    """Upgrade one verified pair. Never remove an installed target on a retry."""
+    require(candidate in (RC1, DRAFT), 'Expected a combined upgrade target')
+    previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
     view = reg.KEY_WOW64_64KEY
 
     def checkpoint(package):
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
-        packages(rc1=True)
+        packages(candidate)
         state(root, package)
 
     if not exists(PRODUCT, view):
         start = None
-    elif value(PRODUCT, 'DisplayVersion', view) == (PACKAGES[RC1][2], reg.REG_SZ):
-        start = RC1
+    elif value(PRODUCT, 'DisplayVersion', view) == (PACKAGES[candidate][2], reg.REG_SZ):
+        start = candidate
     else:
-        start = NEW
+        start = previous
     checkpoint(start)
-    if start == RC1:
-        print('RC1 already installed. Runtime checks only.')
+    if start == candidate:
+        print(f'{LABEL[candidate]} already installed. Runtime checks only.')
         return False
     if start is None:
         print('Installation absent. Resume setup only. No removal or upgrade claim.')
 
     marker = create_marker(log, 'upgrade.db')
     original = digest(marker)
-    print('Recovery package if installation is absent', SETUP, flush=True)
+    print('Recovery package if installation is absent', INSTALLER[previous], flush=True)
     with profile(marker, root / 'x64' / abi.DLL) as name:
         before = profile_snapshot(name)
-        if start == NEW:
+        if start == previous:
             connect('x64', name, log)
-            checkpoint(NEW)
+            checkpoint(previous)
             require(profile_snapshot(name) == before and digest(marker) == original,
                     'User DSN or marker changed before removal')
-            print('1/2 Remove alpha.5. Close clients and select all five removal boxes.', flush=True)
+            print(f'1/2 Remove {LABEL[previous]}. Close clients and select all five removal boxes.', flush=True)
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
-        print('2/2 Install RC1. Keep all five components selected.', flush=True)
-        wizard(RC_SETUP, '/CISARCH=both /CISCOMPONENTS=7')
-        checkpoint(RC1)
+        print(f'2/2 Install {LABEL[candidate]}. Keep all five components selected.', flush=True)
+        wizard(INSTALLER[candidate], '/CISARCH=both /CISCOMPONENTS=7')
+        checkpoint(candidate)
         require(profile_snapshot(name) == before, 'User DSN changed during setup')
         connect('x64', name, log)
     require(digest(marker) == original, 'Upgrade marker changed')
     print('PASS unchanged upgrade marker', original)
-    return start == NEW
+    return start == previous
 
 
-def run(root, log, pin, files, apply, *, rc1=False):
-    packages(rc1=rc1)
-    old = not rc1 and exists(LEGACY, reg.KEY_WOW64_64KEY)
-    candidate = RC1 if rc1 else NEW
+def run(root, log, pin, files, apply, *, candidate=NEW):
+    packages(candidate)
+    old = candidate == NEW and exists(LEGACY, reg.KEY_WOW64_64KEY)
     state(root, OLD if old else candidate)
     if not apply:
         return
@@ -725,7 +738,7 @@ def run(root, log, pin, files, apply, *, rc1=False):
             transition(root, pin)
             verify(HERE, 'TEST-SHA256SUMS', pin)
             attempt('preserved x64 DSN', connect, 'x64', name, log)
-    elif not rc1:
+    elif candidate == NEW:
         print('Already installed. Skipping both wizards and the legacy DSN check.')
     for arch in ARCHES:
         with profile(marker, root / arch / abi.DLL) as name:
@@ -741,7 +754,7 @@ def run(root, log, pin, files, apply, *, rc1=False):
                     attempt(f'{arch} {route}-{step}', abi.case, args, output, Path(tmp), route, step)
     require(digest(marker) == original, 'Read-only fixture changed')
     verify(HERE, 'TEST-SHA256SUMS', pin)
-    packages(rc1=rc1)
+    packages(candidate)
     state(root, candidate)
     require(not failures, f'Failed checks {failures}')
 
@@ -765,7 +778,9 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
-    mode.add_argument('--rc1', action='store_true',
+    mode.add_argument('--draft', action='store_const', const=DRAFT, dest='upgrade',
+                      help='Replace both RC1 drivers with the verified 0.8.0 draft and run both suites.')
+    mode.add_argument('--rc1', action='store_const', const=RC1, dest='upgrade',
                       help='Replace both alpha.5 drivers with RC1 and run both clients and the x64 suite.')
     mode.add_argument('--combined-x64', action='store_true',
                       help='Run the complete x64 regression on installed alpha.5 without setup or removal.')
@@ -798,13 +813,15 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
-                if args.rc1:
-                    upgraded = upgrade_rc1(root, log, args.manifest, files)
-                    run(root, log, args.manifest, files, True, rc1=True)
-                    print('PASS RC1 x64 and x86 installed clients')
-                    combined_x64(root, log, args.manifest, files, rc1=True)
-                    print('PASS Windows alpha.5 to RC1 upgrade and regression' if upgraded
-                          else 'PASS Windows RC1 runtime only. Upgrade was not repeated.')
+                if args.upgrade:
+                    candidate = args.upgrade
+                    source, target = LABEL[PREVIOUS[candidate]], LABEL[candidate]
+                    upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
+                    run(root, log, args.manifest, files, True, candidate=candidate)
+                    print(f'PASS {target} x64 and x86 installed clients')
+                    combined_x64(root, log, args.manifest, files, candidate=candidate)
+                    print(f'PASS Windows {source} to {target} upgrade and regression' if upgraded
+                          else f'PASS Windows {target} runtime only. Upgrade was not repeated.')
                     return 0
                 if args.combined_x64:
                     combined_x64(root, log, args.manifest, files)
@@ -830,10 +847,12 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
-                if args.rc1:
-                    print('FAIL Windows RC1. Keep this log. Never install over a partial installation.')
-                    print('With no installation, rerun for RC1 setup or restore both alpha.5 drivers from', SETUP)
-                    print('With full RC1, rerun for runtime checks only.')
+                if args.upgrade:
+                    previous, target = PREVIOUS[args.upgrade], LABEL[args.upgrade]
+                    print(f'FAIL Windows {target}. Keep this log. Never install over a partial installation.')
+                    print(f'With no installation, rerun for {target} setup or restore both {LABEL[previous]}'
+                          ' drivers from', INSTALLER[previous])
+                    print(f'With full {target}, rerun for runtime checks only.')
                     return 1
                 if args.combined_x64:
                     print('FAIL combined x64 runtime regression. Keep the logs. No installation was requested.')
