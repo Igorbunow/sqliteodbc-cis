@@ -1,4 +1,4 @@
-"""Verify Windows alpha.5 drivers, installed components, BLOB memory and DSN visibility."""
+"""Verify Windows combined drivers and exercise the approved installation transitions."""
 import argparse
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
@@ -23,11 +23,16 @@ OLD = PACKS / 'cis-65e6a23'
 NEW = PACKS / 'cis-99715ab'
 RECOVERY = OLD / 'sqliteodbc-cis-win64-0.7.0.exe'
 SETUP = NEW / 'sqliteodbc-cis-windows-0.8.0-alpha.5.exe'
+RC1 = PACKS / 'cis-1b3e3b2'
+RC_SETUP = RC1 / 'sqliteodbc-cis-windows-0.8.0-rc.1.exe'
 REMOVERS = {
+    RC1: '3550d168f01405d0b1c4ae1540cc9598f319e511996b996acc6dd140fb1dfd65',
     OLD: '2db3f1ee1d51f0dbf75d8977b6e80530977295a6f951c9517cac2f64804ac0a8',
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    RC1: ('ecb1cea877650320a0f4a15787b747e4bb2ccccd5c982566c8e0281d83f7faa4',
+          '1b3e3b2963a2b748d252e1d2861b432f2ce64e8e', '0.8.0-rc.1', 'local'),
     OLD: ('2034108d63eea3e1e0362cb9dca61ab3307b0bd2a8bb802588fbc31f36d1db9a',
           '65e6a232d7533ceb53cbc8369a0142e6b31f3e62', '0.7.0', 'release'),
     NEW: ('3e65455cd8a44f72a3729fa8c9ee68a22d64e501c7db10b6a23d1587189189a2',
@@ -78,8 +83,9 @@ def verify(folder, name, pin):
     return files
 
 
-def packages():
-    for folder, (pin, commit, version, mode) in PACKAGES.items():
+def packages(*, rc1=False):
+    for folder in ((NEW, RC1) if rc1 else (OLD, NEW)):
+        pin, commit, version, mode = PACKAGES[folder]
         verify(folder, 'SHA256SUMS', pin)
         info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
         require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
@@ -111,9 +117,10 @@ def expect(key, view, fields):
 
 def state(root, package, *, x64_only=False):
     """Accept one exact installation, or complete absence between the wizards."""
-    require(not x64_only or package == NEW, 'Only the combined package can retain just x64')
-    product = {OLD: LEGACY, NEW: PRODUCT, None: None}[package]
-    installed = ARCHES if package == NEW and not x64_only else ('x64',)
+    combined = package in (NEW, RC1)
+    require(not x64_only or combined, 'Only the combined package can retain just x64')
+    product = {OLD: LEGACY, NEW: PRODUCT, RC1: PRODUCT, None: None}[package]
+    installed = ARCHES if combined and not x64_only else ('x64',)
     files = set()
     for arch, view in zip(ARCHES, (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY)):
         for key in (PRODUCT, LEGACY):
@@ -125,7 +132,7 @@ def state(root, package, *, x64_only=False):
             require(not exists(key, view) and value(listing, odbc.DRIVER, view) is None,
                     f'Unexpected {arch} ODBC registration')
             continue
-        subdir = Path(arch) if package == NEW else Path()
+        subdir = Path(arch) if combined else Path()
         dll = root / subdir / abi.DLL
         expect(listing, view, {odbc.DRIVER: 'Installed'})
         expect(key, view, {'Driver': str(dll), 'Setup': str(dll), 'UsageCount': 1, 'DriverODBCVer': '03.80'})
@@ -145,7 +152,7 @@ def state(root, package, *, x64_only=False):
     check_path(root, True)
     files.update(map(Path, DOCS))
     expected = files | {Path('uninstall.exe')}
-    if package == NEW:
+    if combined:
         for arch in installed:
             check_path(root / arch, True)
             expected.add(Path(arch))
@@ -158,7 +165,7 @@ def state(root, package, *, x64_only=False):
     remover = digest(root / 'uninstall.exe')
     require(remover == REMOVERS[package], f'Unknown {version} uninstaller')
     print('PASS installed', version, 'tools=7, both registry views, uninstaller', remover)
-    if package == NEW:
+    if combined:
         print('PASS single product, Components', components, 'files', len(files) + 1)
 
 
@@ -274,8 +281,8 @@ def connect(arch, name, work):
             f'{arch} named connection failed, exit code {child.returncode}')
 
 
-def create_marker(log):
-    marker = log / 'marker.db'
+def create_marker(log, filename='marker.db'):
+    marker = log / filename
     with closing(sqlite3.connect(marker)) as db:
         db.executescript('CREATE TABLE marker(n BIGINT); INSERT INTO marker VALUES(9007199254740993);')
     return marker
@@ -577,10 +584,11 @@ def system_dsn(root, log, pin, files, *, cycle=False):
     print(f'PASS Windows {label} ({access} clients)')
 
 
-def combined_x64(root, log, pin, files):
+def combined_x64(root, log, pin, files, *, rc1=False):
     """Run the established x64 suite against the installed pair, without an installer action."""
-    packages()
-    state(root, NEW)
+    packages(rc1=rc1)
+    candidate, setup = (RC1, RC_SETUP) if rc1 else (NEW, SETUP)
+    state(root, candidate)
     tests = log / 'tests' / HERE.name
     pack = log / 'packs' / HERE.name
     inputs = log / 'acceptance' / HERE.name
@@ -606,15 +614,15 @@ def combined_x64(root, log, pin, files):
 
     # Legacy clients consume flat x64 filenames relative to their own test tree.
     # Derive this run's list only from the pinned package, never from the installed DLL.
-    entries = verify(NEW, 'SHA256SUMS', PACKAGES[NEW][0])
+    entries = verify(candidate, 'SHA256SUMS', PACKAGES[candidate][0])
     lines = []
-    for relative in ('x64/' + abi.DLL, 'x64/sqlite3.exe', SETUP.name):
-        copy(NEW / relative, pack / Path(relative).name, entries[relative])
+    for relative in ('x64/' + abi.DLL, 'x64/sqlite3.exe', setup.name):
+        copy(candidate / relative, pack / Path(relative).name, entries[relative])
         lines.append(f'{entries[relative]}  {Path(relative).name}\n')
     manifest = pack / 'SHA256SUMS'
     manifest.write_bytes(''.join(lines).encode('ascii'))
     flat_pin = digest(manifest)
-    print('Runtime x64 manifest', flat_pin, 'from', NEW.name, PACKAGES[NEW][0])
+    print('Runtime x64 manifest', flat_pin, 'from', candidate.name, PACKAGES[candidate][0])
     print('Runtime logs', tests / 'logs', flush=True)
 
     try:
@@ -635,18 +643,69 @@ def combined_x64(root, log, pin, files):
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
         verify(pack, 'SHA256SUMS', flat_pin)
-        packages()
-        state(root, NEW)
+        packages(rc1=rc1)
+        state(root, candidate)
         for path, expected in copies.items():
             require(digest(path) == expected, f'Runtime input changed {path}')
         print('PASS unchanged runtime inputs', len(copies))
     print('PASS Windows combined x64 runtime regression')
 
 
-def run(root, log, pin, files, apply):
-    packages()
-    old = exists(LEGACY, reg.KEY_WOW64_64KEY)
-    state(root, OLD if old else NEW)
+def upgrade_rc1(root, log, pin, files):
+    """Upgrade a complete alpha.5 pair. Never remove an installed RC on a retry."""
+    data = HERE.parents[1] / 'acceptance' / HERE.name
+    view = reg.KEY_WOW64_64KEY
+
+    def checkpoint(package):
+        verify(HERE, 'TEST-SHA256SUMS', pin)
+        verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
+        packages(rc1=True)
+        state(root, package)
+
+    if not exists(PRODUCT, view):
+        start = None
+    elif value(PRODUCT, 'DisplayVersion', view) == (PACKAGES[RC1][2], reg.REG_SZ):
+        start = RC1
+    else:
+        start = NEW
+    checkpoint(start)
+    if start == RC1:
+        print('RC1 already installed. Runtime checks only.')
+        return False
+    if start is None:
+        print('Installation absent. Resume setup only. No removal or upgrade claim.')
+
+    marker = create_marker(log, 'upgrade.db')
+    original = digest(marker)
+    print('Recovery package if installation is absent', SETUP, flush=True)
+    with profile(marker, root / 'x64' / abi.DLL) as name:
+        before = profile_snapshot(name)
+        if start == NEW:
+            connect('x64', name, log)
+            checkpoint(NEW)
+            require(profile_snapshot(name) == before and digest(marker) == original,
+                    'User DSN or marker changed before removal')
+            print('1/2 Remove alpha.5. Close clients and select all five removal boxes.', flush=True)
+            wizard(root / 'uninstall.exe', '/CISREMOVE=all')
+            wait_combined_removal()
+        checkpoint(None)
+        require(profile_snapshot(name) == before and digest(marker) == original,
+                'User DSN or marker changed before setup')
+        print('2/2 Install RC1. Keep all five components selected.', flush=True)
+        wizard(RC_SETUP, '/CISARCH=both /CISCOMPONENTS=7')
+        checkpoint(RC1)
+        require(profile_snapshot(name) == before, 'User DSN changed during setup')
+        connect('x64', name, log)
+    require(digest(marker) == original, 'Upgrade marker changed')
+    print('PASS unchanged upgrade marker', original)
+    return start == NEW
+
+
+def run(root, log, pin, files, apply, *, rc1=False):
+    packages(rc1=rc1)
+    old = not rc1 and exists(LEGACY, reg.KEY_WOW64_64KEY)
+    candidate = RC1 if rc1 else NEW
+    state(root, OLD if old else candidate)
     if not apply:
         return
     failures = []
@@ -666,7 +725,7 @@ def run(root, log, pin, files, apply):
             transition(root, pin)
             verify(HERE, 'TEST-SHA256SUMS', pin)
             attempt('preserved x64 DSN', connect, 'x64', name, log)
-    else:
+    elif not rc1:
         print('Already installed. Skipping both wizards and the legacy DSN check.')
     for arch in ARCHES:
         with profile(marker, root / arch / abi.DLL) as name:
@@ -682,8 +741,8 @@ def run(root, log, pin, files, apply):
                     attempt(f'{arch} {route}-{step}', abi.case, args, output, Path(tmp), route, step)
     require(digest(marker) == original, 'Read-only fixture changed')
     verify(HERE, 'TEST-SHA256SUMS', pin)
-    packages()
-    state(root, NEW)
+    packages(rc1=rc1)
+    state(root, candidate)
     require(not failures, f'Failed checks {failures}')
 
 
@@ -706,6 +765,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--rc1', action='store_true',
+                      help='Replace both alpha.5 drivers with RC1 and run both clients and the x64 suite.')
     mode.add_argument('--combined-x64', action='store_true',
                       help='Run the complete x64 regression on installed alpha.5 without setup or removal.')
     mode.add_argument('--full-recovery', action='store_true',
@@ -737,6 +798,14 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.rc1:
+                    upgraded = upgrade_rc1(root, log, args.manifest, files)
+                    run(root, log, args.manifest, files, True, rc1=True)
+                    print('PASS RC1 x64 and x86 installed clients')
+                    combined_x64(root, log, args.manifest, files, rc1=True)
+                    print('PASS Windows alpha.5 to RC1 upgrade and regression' if upgraded
+                          else 'PASS Windows RC1 runtime only. Upgrade was not repeated.')
+                    return 0
                 if args.combined_x64:
                     combined_x64(root, log, args.manifest, files)
                     return 0
@@ -761,6 +830,11 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.rc1:
+                    print('FAIL Windows RC1. Keep this log. Never install over a partial installation.')
+                    print('With no installation, rerun for RC1 setup or restore both alpha.5 drivers from', SETUP)
+                    print('With full RC1, rerun for runtime checks only.')
+                    return 1
                 if args.combined_x64:
                     print('FAIL combined x64 runtime regression. Keep the logs. No installation was requested.')
                     return 1

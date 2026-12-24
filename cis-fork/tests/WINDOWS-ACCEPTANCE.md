@@ -1,5 +1,67 @@
 # Windows driver acceptance
 
+## 0.8.0-rc.1 Windows x86 and x64
+
+The local candidate and Linux package share the [same clean build
+commit](../ROADMAP.md#3-release-decision) and bundled SQLite 3.55.0.
+Both Windows DLLs have 384 matching exports, matching dialogs and RC1
+version resources. The package test checked all 19 hashes and extracted
+eight programs and six documents from the unsigned installer.
+
+| File | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-windows-0.8.0-rc.1.exe | `df58353b581063f5ead1870d68a90a63e71abfa7c5d40099cf6e3e14dfa52b71` |
+| SHA256SUMS | `ecb1cea877650320a0f4a15787b747e4bb2ccccd5c982566c8e0281d83f7faa4` |
+| x64/sqlite3odbc-cis.dll | `35e03366515c1fa5b493d3429303615daabd9244c426886cf5092fea7067c92e` |
+| x86/sqlite3odbc-cis.dll | `7d3fb3ded74ba10e578f94d2ccdfee1bab110cd92b099d6606139420efdbf5b5` |
+| Installed uninstall.exe | `3550d168f01405d0b1c4ae1540cc9598f319e511996b996acc6dd140fb1dfd65` |
+
+### Transition from the complete alpha.5 installation
+
+Run [transition_windows.py](transition_windows.py) with `--rc1` and the
+test manifest SHA-256. Use the same 64 entries as the [installed x64
+regression](#installed-x64-regression-on-the-combined-package) refreshed
+from the test commit, plus x64/win32-abi.exe and x86/win32-abi.exe. Both
+rebuilt clients matched the alpha.5 recovery clients. The test manifest
+digest is `eb62ab508fa290695711169e73eb78512950e283184cd720872d5143441e8006`.
+
+The runner pins the alpha.5 recovery package and RC1. It checks both
+registry views, every installed file, a private marker database and
+one temporary x64 User DSN. It launches the installed uninstaller for
+all five components, verifies removal and starts RC1 with both drivers
+and all tools selected. The same DSN must work before and after the
+change. Fresh x64 and x86 profiles and eight installed client cases
+precede both DBC converters and the x64 `--installed --combined` suite.
+
+A complete RC1 installation skips both wizards. An empty installation
+resumes at setup. Neither retry establishes an upgrade by itself.
+Unexpected installations stop the run. The exact alpha.5 and RC1
+uninstallers differ. Never uninstall a partial installation with a
+remover from another package.
+
+**Debian rehearsal.** The private Wine 10.0 installer matrix passed
+component changes, both removal orders, seven refusal cases and rollback
+under a file lock. The uninstaller digest agreed in 12 checks. Ten
+simulated upgrade paths included cancellation, partial installation,
+changed inputs, DSN and marker, and both resume states. The child
+controller rejected an incomplete run, changed fixture, changed private
+input and failed child for both the existing and RC1 packages.
+
+In Wine run `20261224T010554.646888Z`, both interactive wizards selected
+all five components. All four named connections and cleanup of all
+three temporary profiles passed. The two marker files were identical
+and retained the integer 9007199254740993. The eight client databases
+matched the earlier native alpha.5 results byte for byte. Each client
+produced nine metrics records. The four wide cases passed. The four
+ANSI cases failed SQLTables and SQLColumns as in alpha.5 under Wine,
+so the transition returned failure.
+
+A separate installed x64 run `20261224T010733.263186Z` passed both DBC
+converters and stopped at Wine's unimplemented SQLPrepareA before
+the 38 stages. The 76 inputs remained intact. Engine parity passed.
+Simulated dispatch reproduced the original stage order and propagated
+a child failure. Native Windows RC1 acceptance remains pending.
+
 ## 0.8.0-alpha.5 combined Windows installer in Wine
 
 The local unsigned package was built on Debian with bundled SQLite

@@ -675,15 +675,32 @@ preserves strict failures. On the Linux alpha.3 package each of the
 three tested managers passed all 15 suites with 42 explicit ANSI field
 exceptions. The strict runs passed 14 of 15 suites.
 
-- Build the combined Windows package and Linux amd64 package at the
-  same clean commit with bundled SQLite. Verify both manifests.
-- Repeat Linux strict and compatibility checks and test private upgrade
-  from alpha.3, rollback and removal. Keep system profiles untouched.
-- On the Windows x64 laptop verify the installed alpha.5 pair and its
-  recovery package. Remove both architectures, install RC1 with all
-  tools and check User DSN preservation, both managers, both DBC
-  converters and the 38-stage x64 suite. Keep the alpha.5 package
-  available for recovery.
+**Local RC1 builds.** Both packages used clean commit
+`1b3e3b2963a2b748d252e1d2861b432f2ce64e8e` with bundled SQLite 3.55.0.
+The tested Linux directory and the separately unpacked archive matched.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-linux-amd64-0.8.0-rc.1.tar.gz | `98a5ca787320ca5102c46ffaeae08c36a052d27f2576791afab42be2a471c2c7` |
+| Linux SHA256SUMS | `e751d70598043cca73e7485e7a3741f79097d8fc09560ff2c9f48eeb6155286e` |
+| Windows SHA256SUMS | `ecb1cea877650320a0f4a15787b747e4bb2ccccd5c982566c8e0281d83f7faa4` |
+
+**Linux amd64 RC1 accepted with the documented limitation.** Debian 13
+with unixODBC 2.3.11, 2.3.12 and 2.3.14 reproduced the alpha.3 results.
+On each manager the strict regression failed only sqlite_errors.
+The explicit mode passed all 15 suites and logged 42 ANSI exceptions.
+All six runs matched the earlier 126 records and 18 readbacks per run.
+The RC1 CLI verified integrity, foreign keys and unchanged hashes on
+408 retained files in total. On each manager private upgrade from
+alpha.3, rollback, removal, reinstall, seven pyodbc clients and 13
+refusal checks passed. No system driver or profile was installed.
+
+**Windows RC1 pending.** The [combined package rehearsal](tests/WINDOWS-ACCEPTANCE.md#080-rc1-windows-x86-and-x64)
+verified setup and removal. Wine still fails the ANSI catalog calls
+and SQLPrepareA. On the laptop verify the actual transition from both
+alpha.5 drivers to both RC1 drivers with all tools, temporary User DSN
+preservation, eight installed client cases and all 38 x64 stages.
+Keep the verified alpha.5 installer for recovery.
 
 Keep Win64 regression and live Capture CIS and Altium acceptance on the
 actual x64 candidate. Record per-platform evidence, versions, provenance,

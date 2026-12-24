@@ -68,6 +68,7 @@ def exercise(package, work, wine, wine64, server):
             if not mask & 6:
                 expected -= {'DBC.md', 'EXPAT-LICENSE.txt'}
             require((root / 'uninstall.exe').stat().st_size > 0, 'Missing uninstaller')
+            print('Installed uninstaller SHA256', digest(root / 'uninstall.exe'), flush=True)
         else:
             require(not product, 'Uninstall entry survived')
         for arch, flag, _, bits in TARGETS:
