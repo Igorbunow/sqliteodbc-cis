@@ -6,16 +6,17 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**[Stable 0.8.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0)** bundles SQLite 3.55.0 for Windows x86
-and x64, and for Linux amd64. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v080).
+**[Stable 0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)** bundles SQLite 3.55.0 for Windows x86
+and x64, and for Linux amd64 and arm64. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v090).
 
-- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.zip).
+- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.zip).
   Match the architecture to your client. Choose both for mixed clients
   on 64-bit Windows. Close ODBC clients and remove the previous CIS
   version with its own uninstaller first. The [combined installer](#combined-windows-installer)
   registers `SQLite3 ODBC Driver (CIS fork)` in the selected ODBC views.
   Windows may report an unknown publisher for the self-signed test certificate.
-- [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-linux-amd64-0.8.0.tar.gz) for unixODBC. See the [private installation and
+- [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-amd64-0.9.0.tar.gz) or
+  [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-arm64-0.9.0.tar.gz) for unixODBC. See the [private installation and
   rollback guide](packaging/LINUX.md) and [ANSI diagnostics limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
   Keep databases and user DSNs outside the installation. Use a UTF-8 locale
   for UTF-8 through ANSI calls. Named DSNs with `UnicodeSearch=1` enable
@@ -1191,9 +1192,9 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
-with the matching test kit. The upgrade check from 0.8.0 RC1 uses
-[`transition_windows.py`](tests/transition_windows.py) with `--draft` and
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v090)
+with the matching test kit. The upgrade check from 0.9.0 RC3 uses
+[`transition_windows.py`](tests/transition_windows.py) with `--draft09` and
 the SHA-256 of the test manifest. It verifies both packages, runs both
 wizards when required and exercises x86 and x64 clients. The x64 tests
 run the combined regression against the installed driver.

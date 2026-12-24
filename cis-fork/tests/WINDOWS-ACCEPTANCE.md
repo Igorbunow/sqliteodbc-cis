@@ -1,6 +1,6 @@
 # Windows driver acceptance
 
-## GitHub draft v0.9.0
+## GitHub release v0.9.0
 
 The [release run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51629512189)
 built signed tag v0.9.0 at `e7eb90cc606285454fc05e88aac9a3235a139bf6`.
@@ -39,7 +39,29 @@ The transition log SHA-256 is
 `b8ccdcdd1db9c3bc46883e190edb1e1d1710d815b9d9b2af5bcc7a8a0a9cc0a7`.
 
 Use the verified x64 package `cis-e7eb90c` for the four live checks.
-Capture CIS and Altium acceptance remain pending.
+
+### Live applications v0.9.0
+
+All four sessions used scripts from `53333e0b99b340ab4f2b9672ca59a209b0f2b94c`.
+The installed x64 DLL and CLI matched the release archive.
+
+- Capture CIS 25.1 (`20261224T172701.987060Z`) switched A to B. Each
+  database opened three times. Only B received a committed part and
+  TMPPRTS link. Integer64 stored 2147483648. All six read-only Unicode
+  Contains searches matched the reference results.
+- Derive (`20261224T173734.114983Z`) stored 9007199254740993 as an
+  integer with BigIntAsText enabled. The operator recorded exact digits
+  in the list and dialog. There was no separate dialog screenshot.
+- Altium Designer 22.9.1 (`20261224T174013.388885Z`) read both tables
+  via MSDASQL and saved both mappings. The capacitor screenshot shows
+  9007199254740993 in both columns. The database remained unchanged.
+- The picker screenshots (`20261224T174829.284623Z`) show Board, Boxes,
+  Legacy3, Legacy4, Parts, Parts_data and Search in both applications.
+  All 19 shadow tables and internal SQLite tables stayed hidden.
+
+All six temporary DSNs were removed. All six database copies passed
+integrity and foreign key checks. Verification left all 33 original
+files unchanged. The six release assets matched the tested download.
 
 ## Local 0.9.0-rc.3 acceptance plan
 

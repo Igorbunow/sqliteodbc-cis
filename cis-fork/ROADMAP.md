@@ -950,15 +950,15 @@ foreign keys passed on 204 copies per architecture. The native evidence
 ZIP SHA-256 is `cc7f13adc0fe3116a19a557dc141066a6328c980d1cbb8af34d210792f0e5d5b`.
 The separate cross-build ran SQLite 3.55.0 under QEMU.
 
-**0.9.0 draft, 2026-12-24.** The master check and tagged run passed.
-All six [draft files](tests/WINDOWS-ACCEPTANCE.md#github-draft-v090)
+**0.9.0 release, 2026-12-24.** The master check and tagged run passed.
+All six [release files](tests/WINDOWS-ACCEPTANCE.md#github-release-v090)
 matched Actions and their attestations. Both Linux architectures passed
 the strict bundled suite on native runners. The ARM64 release payload
 matched the native artifact after accounting for the release mode and
 regenerated manifest. The downloaded amd64 package passed both deployment
 cycles and all 15 bundled suites. System mode retained the 42 known
-diagnostic deviations. Complete live application
-acceptance and recheck the draft before publication.
+diagnostic deviations. All four [live application checks](tests/WINDOWS-ACCEPTANCE.md#live-applications-v090)
+passed. The verified draft was published as stable v0.9.0 without a rebuild.
 
 A local cross-build alone cannot qualify a release target. Retain i386,
 ARM hard float and RISC-V64 as direct regression controls.

@@ -2,8 +2,8 @@
 
 Check the target in build-info.txt before running the package. Use
 linux-amd64 on Debian 13 x86-64 and linux-arm64 on Debian 13 AArch64.
-Native arm64 alpha.2 passed the full suite with the patched manager.
-This candidate still needs release verification. Use a
+Both native architectures passed the 0.9.0 regression suite with the
+packaged manager. Use a
 64-bit client and unixODBC for the same architecture. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3

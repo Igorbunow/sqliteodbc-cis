@@ -4,14 +4,15 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-## [Stable release 0.8.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0)
+## [Stable release 0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
 
 | Download | Use |
 | --- | --- |
-| [Windows installer (x86 and x64)](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.exe) | Choose 32-bit, 64-bit or both drivers to match your applications. |
-| [Windows ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.zip) | The same installer, both DLLs, SQLite and DBC tools, documentation and build logs. |
-| [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-linux-amd64-0.8.0.tar.gz) | Driver and CLI for unixODBC, example profile and a private deployment helper. |
-| [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/build-info.txt) | Verify downloads and identify the source revision. |
+| [Windows installer (x86 and x64)](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.exe) | Choose 32-bit, 64-bit or both drivers to match your applications. |
+| [Windows ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.zip) | The same installer, both DLLs, SQLite and DBC tools, documentation and build logs. |
+| [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-amd64-0.9.0.tar.gz) | Driver and CLI for unixODBC, example profile and a private deployment helper. |
+| [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-arm64-0.9.0.tar.gz) | Driver and CLI for unixODBC, example profile and a private deployment helper. |
+| [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/build-info.txt) | Verify downloads and identify the source revision. |
 
 **Windows.** Close ODBC clients and uninstall the previous CIS version
 before upgrading. One [combined installer](cis-fork/README.md#combined-windows-installer)
@@ -20,8 +21,9 @@ test certificate with verified RFC 3161 timestamps. Windows may report
 an unknown publisher. The x86 checks used 32-bit clients on 64-bit Windows.
 
 **Linux.** Start with the [private installation guide](cis-fork/packaging/LINUX.md).
-Use a UTF-8 locale for UTF-8 text through ANSI calls. Debian 13 amd64
-passed the 15-suite regression on three unixODBC versions with the
+Use a UTF-8 locale for UTF-8 text through ANSI calls. Both Debian 13 architectures
+passed all 15 suites with the bundled manager. Use `cis-odbc` to select
+it. The system manager retains the
 [documented ANSI diagnostic exception](cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
 
 The driver and CLI bundle SQLite 3.55.0 with FTS3, FTS4, FTS5, STAT4,
@@ -29,8 +31,8 @@ DBSTAT, percentile functions and R-Tree. For spatial databases use an
 ordinary connection, including ReadOnly=1 for browsing. Experimental
 UnicodeSearch blocks R-Tree initialization.
 
-The [released Windows package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
-passed the upgrade from RC1, eight x86/x64 client cases, all 38 x64 stages,
+The [released Windows package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v090)
+passed the upgrade from RC3, eight x86/x64 client cases, all 38 x64 stages,
 Capture CIS 25.1 and Altium Designer 22.9.1 DbLib browsing. See the
 [configuration guide](cis-fork/README.md#start-here),
 [ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work)
@@ -41,7 +43,7 @@ On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.8.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-application-results)
+On 0.9.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-applications-v090)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -219,9 +221,9 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
-with the matching test kit. The upgrade check from 0.8.0 RC1 uses
-[`transition_windows.py`](cis-fork/tests/transition_windows.py) with `--draft` and
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v090)
+with the matching test kit. The upgrade check from 0.9.0 RC3 uses
+[`transition_windows.py`](cis-fork/tests/transition_windows.py) with `--draft09` and
 the SHA-256 of the test manifest. It verifies both packages, runs both
 wizards when required and exercises x86 and x64 clients. The x64 tests
 run the combined regression against the installed driver.
