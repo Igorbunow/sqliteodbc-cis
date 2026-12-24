@@ -3,7 +3,9 @@ name: Combined Windows setup acceptance
 on:
   push:
     branches: [development/0.10.0]
-    paths: [.github/workflows/windows-installer-acceptance.yml]
+    paths:
+      - .github/workflows/windows-installer-acceptance.yml
+      - cis-fork/tests/test_windows_installer.py
 
 permissions:
   contents: read

@@ -183,6 +183,20 @@ def exercise(folder, work, host):
         shutil.copyfile(root / 'uninstall.exe', exe)
         run(f'"{exe}" /S /CISREMOVE={bits} _?={root}', expected)
         state(mask)
+        # On Windows on Arm the x86 image can outlive the process handle.
+        # Retry only deletion of this private copy. Keep failures visible.
+        deadline = time.monotonic() + 30
+        retries = 0
+        while True:
+            try:
+                exe.unlink()
+                break
+            except PermissionError as exc:
+                if exc.winerror not in (5, 32) or time.monotonic() >= deadline:
+                    raise
+                retries += 1
+                time.sleep(0.2)
+        print('PASS private copy removed, retries', retries)
 
     def probe(arch):
         return folder / 'probes' / arch / PROBE
@@ -252,6 +266,8 @@ def main():
             C.windll.shell32.IsUserAnAdmin(), 'Requires a disposable elevated GitHub Windows runner')
     with tempfile.TemporaryDirectory() as tmp:
         exercise(args.transfer.resolve(strict=True), Path(tmp), host)
+    require(not Path(tmp).exists(), 'Temporary files remain')
+    print('PASS test directory removed')
 
 
 if __name__ == '__main__':
