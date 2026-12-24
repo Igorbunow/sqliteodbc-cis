@@ -840,6 +840,41 @@ the fix on Linux amd64 and under QEMU for i386, ARM hard float, AArch64
 and RISC-V64. All five direct runs and their CSV checks passed. The
 Windows x86 object also compiled. These checks use no system DSNs.
 
+**Packaged unixODBC follow-up, 2026-12-24.** The Linux alpha.2
+packages built from `3adb375946011c2383c6ccee99535982343543b4` include
+the corrected manager and launcher. Use these manifest digests to
+distinguish them from the earlier alpha.2 packages above.
+
+| Linux target | SHA-256 of SHA256SUMS | Bundled strict suites |
+| --- | --- | --- |
+| amd64 | `ca83c442fb3297cabfe66fd86fe821d948d2563f4129657d2178ecfbf7742308` | 15 of 15 on Debian 13 |
+| arm64 | `14a207d969002ebd7e4edd953064f40b2af514b0d036fefd8b352c990d35c779` | 15 of 15 under QEMU |
+
+Both bundled runs passed all 126 diagnostic cases without exceptions,
+eight pyodbc configurations and 19,965 normalization vectors. The
+0.8.0 amd64 CLI checked copies of all 68 ARM64 regression databases
+for integrity and foreign keys. The strict system comparison on amd64
+still reported 42 ANSI field failures on Debian unixODBC 2.3.12.
+Track [unixODBC PR 253](https://github.com/lurcher/unixODBC/pull/253)
+separately. Keep testing the actual system library after distribution
+updates.
+
+The [deployment check](README.md#linux-deployment-check) passed in both
+manager modes on amd64 and under AArch64 QEMU. Each run verified nine
+client mappings and 17 expected refusals. The bundled run checked four
+loads from the active installation. A disposable launcher that left
+the search path unchanged passed the old test and failed the new one.
+The amd64 comparison used 0.8.0. ARM64 used the separate
+`0.9.0-alpha.2.test.1` control from `e6c4acc`. This exercises local
+version switching before the first native release.
+
+**Next decision.** Run both manager modes on native ARM64 with
+private profiles. Require full strict success for the bundled manager,
+review the system results independently and retain the native evidence
+before announcing support. The archive verifier now recognizes the
+original 0.8.0 layout and requires all four manager files on 0.9.0.
+The five saved 0.8.0 release assets and nine offline layout tests passed.
+
 ### 3. Release decision
 
 Review native results and any omissions before selecting an RC. Review

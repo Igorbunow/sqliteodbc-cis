@@ -12,15 +12,17 @@ import tempfile
 
 from test_cursor_values import DRIVER, require
 from test_engine_features import digest
-from test_linux_package import PACKAGE, manifest, select_manager, target
+from test_linux_package import PACKAGE, check_loaded_manager, manifest, select_manager, target
 
 BIG = 9007199254740993
 
 
-def client(driver, expected):
+def client(manager, driver=None, expected=None):
     """Use a fresh manager and actual client for each change of active version."""
     import pyodbc
 
+    check_loaded_manager(manager)
+    print('PASS client manager', manager, flush=True)
     pyodbc.pooling = False
     if not driver:
         try:
@@ -55,7 +57,7 @@ def client(driver, expected):
     print('PASS pyodbc', pyodbc.version, 'plain, read-only and preview', driver.name)
 
 
-def deployment(home, package, previous, old):
+def deployment(home, package, previous, old, manager, bundled):
     prefix = home / 'Драйвер 1'
     database = home / 'Библиотека 1.db'
     ini = home / '.odbc.ini'
@@ -88,6 +90,7 @@ def deployment(home, package, previous, old):
 
     def probe(source=None):
         cmd = [sys.executable, '-B', Path(__file__).resolve(), '--client']
+        expected_manager = manager
         if source:
             require(digest(registry) == initial_registry, 'Private registry changed')
             driver, = source.glob('*.so')
@@ -100,7 +103,15 @@ def deployment(home, package, previous, old):
             result = subprocess.check_output([cli, '-batch', '-bail', '-readonly', '-init',
                                               '/dev/null', database, sql], env=env, text=True)
             require(result.splitlines() == [f'{BIG}|D081D096', 'ok'], 'CLI readback')
-            cmd += [target, digest(driver)]
+            # Older packages have no launcher. Keep the selected manager for those probes.
+            if bundled and (source / 'libodbc.so.2').is_file():
+                expected_manager = active / 'libodbc.so.2'
+                require(digest(expected_manager) == digest(source / 'libodbc.so.2'),
+                        'Wrong installed manager')
+                cmd.insert(0, prefix / 'current' / 'cis-odbc')
+            cmd += [expected_manager, target, digest(driver)]
+        else:
+            cmd.append(expected_manager)
         subprocess.run(cmd, check=True, env=env)
         unchanged()
 
@@ -112,7 +123,7 @@ def deployment(home, package, previous, old):
     # Recompute receipts so architecture errors are independent of checksum errors.
     arch, machine = target()
     other, foreign = ('arm64', b'\xb7\x00') if arch == 'amd64' else ('amd64', b'\x3e\x00')
-    for name in ('build-info.txt', 'sqlite3', f'sqlite3odbc-cis-{PACKAGE}.so'):
+    for name in ('build-info.txt', 'sqlite3', 'libodbc.so.2', f'sqlite3odbc-cis-{PACKAGE}.so'):
         mixed = shutil.copytree(package, home / ('mixed-' + name))
         file = mixed / name
         original_bytes = file.read_bytes()
@@ -204,20 +215,21 @@ def main():
     args = parser.parse_args()
     package, previous = (p.resolve(strict=True) for p in (args.package, args.previous))
     manifest(package, args.commit)
-    select_manager(package, args.manager)
+    manager = select_manager(package, args.manager)
     lines = (previous / 'build-info.txt').read_text().splitlines()
     old, = [v[8:] for v in lines if v.startswith('package=')]
     require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')
     with tempfile.TemporaryDirectory(prefix='cis-deployment-') as tmp:
-        deployment(Path(tmp).resolve(), package, previous, old)
+        deployment(Path(tmp).resolve(), package, previous, old, manager, args.manager == 'bundled')
     manifest(package, args.commit)
 
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--client']:
-        if len(sys.argv) == 4:
-            client(Path(sys.argv[2]), sys.argv[3])
+        if len(sys.argv) == 5:
+            client(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
         else:
-            client(None, None)
+            require(len(sys.argv) == 3, 'Expected a manager path and optional driver and hash')
+            client(Path(sys.argv[2]))
     else:
         main()

@@ -54,10 +54,16 @@ def select_manager(package, mode):
         result = subprocess.run([sys.executable, '-B', *sys.argv], env=env)
         raise SystemExit(result.returncode)
     C.CDLL(name)
-    paths = [line.split(None, 5)[-1] for line in Path('/proc/self/maps').read_text().splitlines()]
-    managers = {path for path in paths if Path(path).name.startswith(name)}
-    require(managers == {str(expected)}, f'Expected {expected}, loaded {managers}')
+    check_loaded_manager(expected)
     print(f'ODBC manager {mode} {expected} SHA256 {digest(expected)}', flush=True)
+    return expected
+
+
+def check_loaded_manager(expected):
+    """Check the actual mapping after the client has loaded its manager."""
+    paths = [line.split(None, 5)[-1] for line in Path('/proc/self/maps').read_text().splitlines()]
+    managers = {path for path in paths if Path(path).name.startswith('libodbc.so.2')}
+    require(managers == {str(expected)}, f'Expected {expected}, loaded {managers}')
 
 
 def manifest(folder, commit):

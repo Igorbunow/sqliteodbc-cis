@@ -801,8 +801,13 @@ Run from the build checkout with pyodbc available. This test runs the
 packaged [deployment helper](packaging/deploy-linux.py) in a temporary
 private directory. It starts fresh clients, checks the loaded library,
 tests the paired CLI and compares database and DSN hashes through
-upgrade, rollback, removal and reinstall. Only the disposable copies
-are changed during failure tests.
+upgrade, rollback, removal and reinstall. Each client checks the
+manager path in /proc/self/maps. With `--manager bundled`, active
+versions that ship a manager use `current/cis-odbc` and the installed
+library must match the package hash. Older versions and probes without
+a driver use the manager selected from the candidate. With
+`--manager system` every probe uses the system manager. Failure tests
+modify only disposable copies and include a manager for the wrong CPU.
 
 ~~~bash
 python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/previous
