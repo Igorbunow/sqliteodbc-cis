@@ -110,7 +110,8 @@ static int cleanup(Profile *p)
 int wmain(int argc, WCHAR **argv)
 {
     WCHAR folder[MAX_PATH], event[80];
-    if (argc != 3 || wcslen(argv[1]) != 16 || wcsspn(argv[1], L"0123456789abcdef") != 16 ||
+    int cycle = argc == 4 && !wcscmp(argv[3], L"cycle-x86");
+    if ((argc != 3 && !cycle) || wcslen(argv[1]) != 16 || wcsspn(argv[1], L"0123456789abcdef") != 16 ||
         wcslen(argv[2]) != 23 || argv[2][8] != L'T' || argv[2][15] != L'.' || argv[2][22] != L'Z')
         return 2;
     for (int i = 0; i < 22; ++i) {
@@ -120,7 +121,10 @@ int wmain(int argc, WCHAR **argv)
     if (!length || length >= MAX_PATH || !wcsrchr(folder, L'\\')) return 3;
     *wcsrchr(folder, L'\\') = 0;
     if (swprintf(event, COUNT(event), L"Local\\CIS_DSN_done_%ls", argv[1]) < 0) return 3;
-    HANDLE done = OpenEventW(SYNCHRONIZE, FALSE, event);
+    /* During interactive maintenance the parent owns a mutex. If its
+     * thread exits, abandonment triggers cleanup without waiting for a wizard. */
+    HANDLE done = cycle ? OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, event)
+                        : OpenEventW(SYNCHRONIZE, FALSE, event);
     if (!done) return 4;
     Profile x64 = {.view = KEY_WOW64_64KEY, .arch = L"x64"};
     Profile x86 = {.view = KEY_WOW64_32KEY, .arch = L"x86"};
@@ -129,7 +133,12 @@ int wmain(int argc, WCHAR **argv)
         rc = create(&x86, folder, argv[2], argv[1]);
         if (rc) rc += 20;
     }
-    if (!rc && WaitForSingleObject(done, 120000) != WAIT_OBJECT_0) rc = 50;
+    if (!rc) {
+        DWORD result = WaitForSingleObject(done, cycle ? 15 * 60000 : 120000);
+        if (result != WAIT_OBJECT_0) rc = 50;
+        if (cycle && (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED))
+            ReleaseMutex(done);
+    }
     if (!cleanup(&x86)) rc = 51;
     if (!cleanup(&x64)) rc = 52;
     CloseHandle(done);

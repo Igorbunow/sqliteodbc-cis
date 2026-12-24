@@ -66,7 +66,8 @@ int wmain(int argc, wchar_t **argv)
     int system_dsn = argc == 5;
     CHECK((argc == 2 || system_dsn) && sizeof(SQLLEN) == sizeof(void *));
     if (system_dsn) {
-        CHECK(!wcscmp(argv[2], L"absent") || !wcscmp(argv[2], L"present"));
+        CHECK(!wcscmp(argv[2], L"absent") || !wcscmp(argv[2], L"present") ||
+              !wcscmp(argv[2], L"maintenance"));
         for (int i = 3; i <= 4; ++i) {
             const WCHAR *prefix = ((i == 3) == (sizeof(void *) == 8)) ? L"CIS_SYS_x64_" : L"CIS_SYS_x86_";
             CHECK(!wcsncmp(argv[i], prefix, 12) && wcslen(argv[i]) == 28 &&
@@ -86,9 +87,12 @@ int wmain(int argc, wchar_t **argv)
     CHECK(GetModuleHandleW(L"sqlite3odbc-cis.dll") == NULL);
     OK(SQLAllocHandle(SQL_HANDLE_ENV, SQL_NULL_HANDLE, &env));
     OK(SQLSetEnvAttr(env, SQL_ATTR_ODBC_VERSION, (SQLPOINTER)SQL_OV_ODBC3, 0));
-    int present = system_dsn && !wcscmp(argv[2], L"present");
+    /* Maintenance checks the ordinary list and the actual connection.
+     * The dedicated visibility test additionally requests the system-only list. */
+    int present = system_dsn && wcscmp(argv[2], L"absent") != 0;
     int failed = system_dsn && visibility(env, argv[3], argv[4], present, SQL_FETCH_FIRST);
-    if (present) failed |= visibility(env, argv[3], argv[4], 1, SQL_FETCH_FIRST_SYSTEM);
+    if (present && !wcscmp(argv[2], L"present"))
+        failed |= visibility(env, argv[3], argv[4], 1, SQL_FETCH_FIRST_SYSTEM);
     if (system_dsn && !present) {
         OK(SQLFreeHandle(SQL_HANDLE_ENV, env));
         return failed;

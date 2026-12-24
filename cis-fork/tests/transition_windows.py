@@ -169,7 +169,7 @@ class ShellExecuteInfo(C.Structure):
                 ('dwHotKey', W.DWORD), ('hIcon', W.HANDLE), ('hProcess', W.HANDLE)]
 
 
-def elevated(path, arguments, during=None):
+def elevated(path, arguments, during=None, *, expected_exit=0):
     """Start a verified executable and wait for it, including cleanup after a failed check."""
     shell = C.WinDLL('shell32', use_last_error=True)
     kernel = C.WinDLL('kernel32', use_last_error=True)
@@ -192,7 +192,8 @@ def elevated(path, arguments, during=None):
             if kernel.WaitForSingleObject(info.hProcess, 0xffffffff) or not kernel.GetExitCodeProcess(
                     info.hProcess, C.byref(code)):
                 raise C.WinError(C.get_last_error())
-            require(code.value == 0, f'{path.name} exited with {code.value}')
+            require(code.value == expected_exit,
+                    f'{path.name} exited with {code.value}, expected {expected_exit}')
     finally:
         kernel.CloseHandle(info.hProcess)
 
@@ -342,13 +343,22 @@ def cycle_x86(root, log, pin):
     print('PASS x86 restoration only' if resume else 'PASS Windows x86 removal and restoration')
 
 
-def system_dsn(root, log, pin, files):
-    """Keep the caller's access for both managers. Only the registry helper requests elevation."""
+def system_dsn(root, log, pin, files, *, cycle=False):
+    """Keep the caller's access for both managers. Only the helper and wizards request elevation."""
     access = 'administrator' if C.WinDLL('shell32').IsUserAnAdmin() else 'standard'
     print('Python access', access)
     if access == 'administrator':
         print('This run cannot establish standard-user access.')
     packages()
+    if cycle and value(PRODUCT, 'Components', reg.KEY_WOW64_64KEY) == (X64_TOOLS, reg.REG_DWORD):
+        state(root, NEW, x64_only=True)
+        print('Verified x64 only. Restore x86 with all five boxes selected. No new System DSNs.')
+        wizard(SETUP, '/CISARCH=x86 /CISCOMPONENTS=7')
+        verify(HERE, 'TEST-SHA256SUMS', pin)
+        packages()
+        state(root, NEW)
+        print('PASS x86 restoration only. System DSN cycle incomplete.')
+        return
     state(root, NEW)
     token = os.urandom(8).hex()
     names = {arch: f'CIS_SYS_{arch}_{token}' for arch in ARCHES}
@@ -372,48 +382,88 @@ def system_dsn(root, log, pin, files):
                 for hive in (reg.HKEY_LOCAL_MACHINE, reg.HKEY_CURRENT_USER):
                     if active and hive == reg.HKEY_LOCAL_MACHINE and view == views[arch]:
                         expect(listing, view, {name: odbc.DRIVER})
-                        expect(key, view, {'Driver': str(root / arch / abi.DLL), 'Database': str(log / f'{arch}.db'),
-                                           'ReadOnly': '1', 'NoCreat': '1', 'BigInt': '1', 'ForceDSNDatabase': '1'})
+                        fields = {'Driver': str(root / arch / abi.DLL), 'Database': str(log / f'{arch}.db'),
+                                  'ReadOnly': '1', 'NoCreat': '1', 'BigInt': '1', 'ForceDSNDatabase': '1'}
+                        expect(key, view, fields)
+                        with reg.OpenKey(hive, key, 0, reg.KEY_READ | view) as profile_key:
+                            require(reg.QueryInfoKey(profile_key)[:2] == (0, len(fields)),
+                                    f'Unexpected entries in {name}')
                     else:
                         require(not exists(key, view, hive) and value(listing, name, view, hive) is None,
                                 f'Unexpected profile or list entry for {name} (view {view})')
         print('PASS both registry views, System DSNs', 'isolated' if active else 'absent', flush=True)
 
-    def clients(phase):
-        present = phase == 'during'
+    def clients(phase, mode='absent', *, x64_only=False):
+        present = mode != 'absent'
         for arch, other in (('x64', 'x86'), ('x86', 'x64')):
+            if x64_only and arch == 'x86':
+                continue
             relative = f'{arch}/installed.exe'
             exe = HERE / relative
             require(digest(exe) == files[relative], 'Changed test client')
             print('Testing', phase, arch, flush=True)
-            result = subprocess.run([str(exe), str(root / arch / abi.DLL), 'present' if present else 'absent',
-                                     names[arch], names[other]], cwd=log, timeout=30,
+            result = subprocess.run([str(exe), str(root / arch / abi.DLL), mode, names[arch], names[other]],
+                                    cwd=log, timeout=30,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             output = result.stdout.decode('utf-8', errors='replace').splitlines()
             print(*output, sep='\n')
             bits = 64 if arch == 'x64' else 32
             expected = {f'Client access {bits}-bit {access}',
                         f'PASS all visibility {bits}-bit own={int(present)} other=0'}
+            if mode == 'present':
+                expected.add(f'PASS system visibility {bits}-bit own=1 other=0')
             if present:
-                expected.update({f'PASS system visibility {bits}-bit own=1 other=0',
-                                 f'PASS read-only SQLConnectW marker {markers[arch]}',
+                expected.update({f'PASS read-only SQLConnectW marker {markers[arch]}',
                                  f'PASS installed ODBC {bits}-bit'})
             if result.returncode or not expected.issubset(output):
                 failures.append((phase, arch, result.returncode))
+
+    def checkpoint(phase, *, x64_only=False):
+        verify(HERE, 'TEST-SHA256SUMS', pin)
+        packages()
+        state(root, NEW, x64_only=x64_only)
+        check_registry(True)
+        clients(phase, 'maintenance', x64_only=x64_only)
+        require(not failures, f'System DSN checks failed {failures}')
+        check_registry(True)
+        for path, original in hashes.items():
+            require(digest(path) == original, 'Read-only marker changed')
+        print('PASS System DSN checkpoint', phase, flush=True)
+
+    def maintenance():
+        checkpoint('initial')
+        print('1/3 Setup: click Cancel on Welcome. Confirm cancellation if asked. Accept UAC.', flush=True)
+        elevated(SETUP, '/CISARCH=both /CISCOMPONENTS=7', expected_exit=1)
+        print('PASS intentional Setup cancellation (exit 1)')
+        checkpoint('cancelled')
+        print('2/3 Uninstall: check ONLY Remove 32-bit ODBC driver (x86).', flush=True)
+        wizard(root / 'uninstall.exe', '/CISREMOVE=8')
+        wait_x86_removal()
+        checkpoint('x64-only', x64_only=True)
+        print('3/3 Setup: restore x86 with all five boxes selected.', flush=True)
+        wizard(SETUP, '/CISARCH=x86 /CISCOMPONENTS=7')
+        checkpoint('restored')
 
     check_registry(False)
     clients('before')
     require(not failures, f'Preflight failed {failures}')
     kernel = C.WinDLL('kernel32', use_last_error=True)
-    kernel.CreateEventW.argtypes = [W.LPVOID, W.BOOL, W.BOOL, W.LPCWSTR]
-    kernel.CreateEventW.restype = W.HANDLE
-    kernel.SetEvent.argtypes = [W.HANDLE]
+    if cycle:
+        kernel.CreateMutexW.argtypes = [W.LPVOID, W.BOOL, W.LPCWSTR]
+        kernel.CreateMutexW.restype = W.HANDLE
+        signal = kernel.ReleaseMutex
+    else:
+        kernel.CreateEventW.argtypes = [W.LPVOID, W.BOOL, W.BOOL, W.LPCWSTR]
+        kernel.CreateEventW.restype = W.HANDLE
+        signal = kernel.SetEvent
+    signal.argtypes = [W.HANDLE]
     kernel.CloseHandle.argtypes = [W.HANDLE]
     kernel.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
     helper = HERE / 'dsn-registry.exe'
     require(digest(helper) == files[helper.name], 'Changed registry helper')
     C.set_last_error(0)
-    done = kernel.CreateEventW(None, True, False, 'Local\\CIS_DSN_done_' + token)
+    name = 'Local\\CIS_DSN_done_' + token
+    done = kernel.CreateMutexW(None, True, name) if cycle else kernel.CreateEventW(None, True, False, name)
     if not done:
         raise C.WinError(C.get_last_error())
 
@@ -425,17 +475,21 @@ def system_dsn(root, log, pin, files):
                 require(kernel.WaitForSingleObject(process, 100) == 258,
                         'Helper exited before registration completed')
                 require(time.monotonic() < deadline, 'System DSN registration timed out')
-            check_registry(True)
-            clients('during')
-            check_registry(True)
+            if cycle:
+                maintenance()
+            else:
+                check_registry(True)
+                clients('during', 'present')
+                check_registry(True)
         finally:
-            if not kernel.SetEvent(done):
+            if not signal(done):
                 raise C.WinError(C.get_last_error())
 
     try:
-        require(C.get_last_error() != 183, 'Unexpected event collision')
-        print('If prompted, confirm UAC for dsn-registry.exe only.', flush=True)
-        elevated(helper, f'{token} {log.name}', registered)
+        require(C.get_last_error() != 183, 'Unexpected completion object collision')
+        print('If prompted, confirm UAC for dsn-registry.exe.', flush=True)
+        arguments = f'{token} {log.name}' + (' cycle-x86' if cycle else '')
+        elevated(helper, arguments, registered)
     finally:
         kernel.CloseHandle(done)
         try:
@@ -451,7 +505,8 @@ def system_dsn(root, log, pin, files):
     packages()
     state(root, NEW)
     require(not failures, f'System DSN checks failed {failures}')
-    print(f'PASS Windows System DSNs x86+x64 ({access} clients)')
+    label = 'System DSN x86 maintenance' if cycle else 'System DSNs x86+x64'
+    print(f'PASS Windows {label} ({access} clients)')
 
 
 def run(root, log, pin, files, apply):
@@ -523,6 +578,8 @@ def main():
                       help='Compare installed x86 and x64 BLOB peak memory without DSNs or elevation.')
     mode.add_argument('--system-dsn', action='store_true',
                       help='Use UAC for two temporary machine profiles and test both managers.')
+    mode.add_argument('--system-cycle-x86', action='store_true',
+                      help='Check temporary System DSNs across Setup cancellation and x86 removal and restore.')
     parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
     args = parser.parse_args()
     log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
@@ -542,8 +599,8 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
-                if args.system_dsn:
-                    system_dsn(root, log, args.manifest, files)
+                if args.system_dsn or args.system_cycle_x86:
+                    system_dsn(root, log, args.manifest, files, cycle=args.system_cycle_x86)
                     return 0
                 if args.blob_memory:
                     packages()
@@ -560,8 +617,10 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
-                if args.system_dsn:
+                if args.system_dsn or args.system_cycle_x86:
                     print('FAIL System DSN check. Keep this log for review.')
+                    if args.system_cycle_x86:
+                        print('If only x86 was removed, the same command can restore it from verified x64.')
                     return 1
                 if args.blob_memory:
                     print('FAIL Windows BLOB memory. Keep the log and peaks.csv for review.')

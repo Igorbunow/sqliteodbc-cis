@@ -346,6 +346,57 @@ membership. This run leaves standard-user access unverified.
 | x64.db | `b3ccdaf35ee2fb30623e3313f5e95ed3c910501412219947658088dc3f3c0f19` |
 | x86.db | `ac3433171bba9290e8b7cd4a34b4a04373b760707aa43df3aba5d9fad543261d` |
 
+### System DSNs during selective x86 maintenance
+
+Use `--system-cycle-x86` in [transition_windows.py](transition_windows.py)
+with the [System DSN binaries and manifest](#system-dsn-visibility-on-windows-x64).
+The rehearsed manifest has SHA-256
+`f8bbc9bfa389e32aa50f63a6bfbee885c2e8fada254c90a24a9fd9d29a882ee5`.
+Start with the full alpha.5 installation. Close ODBC applications first.
+Keep PowerShell open. Allow elevation for the registration helper and
+the three wizards if prompted.
+
+1. Cancel Setup on Welcome. Only this launch expects exit code 1.
+   A refused UAC prompt fails the test.
+2. In Uninstall select only **Remove 32-bit ODBC driver (x86)**.
+   Click **Uninstall**, then **Close**. Leave x64 and all tool boxes clear.
+3. In Setup retain all five components to restore x86. Click **Install**,
+   then **Close**. Both drivers and all their tools should be back.
+
+| Checkpoint | Components | Files | Read-only SQLConnectW |
+| --- | ---: | ---: | --- |
+| Initial | 31 | 15 | x64 and x86 |
+| Cancelled Setup | 31 | 15 | x64 and x86 |
+| x64 only | 23 | 11 | x64 |
+| Restored | 31 | 15 | x64 and x86 |
+
+At each checkpoint the runner checks both temporary System DSNs in
+their original registry views, all six values, the two list entries
+and both database hashes. The active clients check their ordinary
+source list, access level, loaded DLL and distinct BIGINT markers.
+The x86 profile must remain even while its driver is absent.
+The separate `--system-dsn` test still requires SQL_FETCH_FIRST_SYSTEM.
+
+In maintenance mode the helper waits up to 15 minutes on a mutex
+owned by the runner. Release or abandonment triggers cleanup.
+Stopping the helper itself can leave temporary records. The visibility
+test retains its 120-second event wait. If the last wizard is cancelled,
+the same command on an exact x64-only installation restores x86 without
+another removal or new System DSNs. Restoration alone does not count
+as a complete cycle.
+
+**Wine 10.0 rehearsal.** Run `20261224T000156.071749Z` passed all four
+checkpoints, seven connections and cleanup. Cancellation of removal
+(`20261224T000117.251024Z`) and restoration (`20261224T000129.875501Z`)
+each failed the cycle as expected and left no test profiles.
+Run `20261224T000147.621194Z` restored x86 only. The Linux alpha.3 CLI
+verified the two marker databases in each of the three registration
+runs. A separate test let the mutex owner exit without signalling.
+The helper reported failure and removed both temporary entries.
+Existing test keys and list values survived collision checks.
+The independent visibility test still reported both Wine system-only
+enumeration errors. Native Windows maintenance results are pending.
+
 ## 0.8.0-alpha.4 Windows x86 direct
 
 Run `20261223T214645.642465Z` passed on Windows x64 build 22622 with
