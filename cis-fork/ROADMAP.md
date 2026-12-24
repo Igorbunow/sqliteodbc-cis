@@ -772,6 +772,66 @@ of limits 120 through 136 accepted all five functions at every limit.
    before deciding on compatibility exceptions. Verify results on
    existing platforms and verify that no working DSNs or databases change.
 
+**Linux packages from `e6c4acc`, 2026-12-24.** Use the
+[ARM64 build instructions](README.md#linux-arm64-test-build) and
+[deployment tests](README.md#linux-deployment-check) from this commit.
+Both packages have clean source records, SQLite 3.55.0 and the same
+versioned driver name. Their directories and ELF machine types differ.
+
+| Local build | SHA-256 of SHA256SUMS | Execution |
+| --- | --- | --- |
+| Windows x86/x64 alpha.1 from `97782a4` | `3bad38ab8acc83c0924258266efae248749562aa0a9b746f3f7584eaab0b80b7` | Local combined installer, unsigned |
+| Linux amd64 alpha.2 | `fe4bb5e2c11661fb6dceb369693b2bb68fb33538acdb1bff0ef228071d33c9df` | Debian 13 amd64 |
+| Linux arm64 alpha.2 | `497360f5dd015f4b99a75e39e54bcd3f0bc5283985d011cbe98568134898fbb0` | Debian AArch64 userspace under QEMU |
+
+The local Windows installer contained eight programs and six shared
+documents. The DLLs matched on 384 exports, version and dialog checks.
+With a private Wine prefix, both CLIs and both direct W drivers
+passed 128-byte upper, lower and casefold checks. The DLL runs used a
+temporary adaptation of win32_direct.c with architecture-sized SQLLEN,
+an in-memory database, MaxValueLength=128 and StepAPI off and on.
+No new native Windows installation is covered by these results.
+
+For ARM64, cross GCC 14.2.0 used Debian target headers and libraries
+from an extracted unixODBC 2.3.12-2+deb13u1 package set. QEMU user
+mode 10.0.13 ran the ARM64 driver, CLI, Python 3.13.5 and pyodbc 5.2.0
+with the target loader, libodbc and libodbcinst. Use C.UTF-8, the
+matching AArch64 library directory, QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+and target subprocess support for the regression. The package
+test first checks the target and inspects both ELF headers. The first regression
+attempt used a partial checkout missing sqlite-source.json.
+The complete test tree passed with the same packaged bytes.
+
+On ARM64, the strict diagnostic test failed in all six manager A
+groups. It passed the 84 direct and manager W cases. In a separate
+measurement, the explicit compatibility test verified exactly 42
+paired field deviations with all 126 cases covered. This observation
+under emulation leaves the native ARM64 compatibility decision open.
+Keep the strict run as the default.
+
+On both Linux architectures, relocation, 86 exports, CLI and driver parity,
+DSN-less connections, SQLConnect and SQLDriverConnect A/W, UnicodeSearch
+restrictions and all 15 suites passed in compatibility mode. They
+included the new case boundaries, 19,965 normalization vectors, eight
+pyodbc configurations and incremental BLOB reads and writes. The amd64
+0.8.0 CLI independently checked integrity and foreign keys on copies
+of 68 amd64 and 86 ARM64 databases. The latter count includes the 18
+additional strict diagnostic files.
+
+Private installation, failed update, upgrade, rollback, removal and
+reinstall passed with seven pyodbc client runs and 16 refusal cases
+per architecture. These included wrong target metadata, driver machine
+and CLI machine with recomputed checksums. The amd64 test upgraded
+from 0.8.0. ARM64 has no earlier release. It used alpha.2 and a second
+local build from the same commit with CIS_BUILD_VERSION set to
+`0.9.0-alpha.2.test.1`. This checks switching and recovery within one
+source revision. Native ARM64 qualification is still pending.
+
+The [portable probe](tests/test_portable_driver.py) was repeated after
+the fix on Linux amd64 and under QEMU for i386, ARM hard float, AArch64
+and RISC-V64. All five direct runs and their CSV checks passed. The
+Windows x86 object also compiled. These checks use no system DSNs.
+
 ### 3. Release decision
 
 Review native results and any omissions before selecting an RC. Review
