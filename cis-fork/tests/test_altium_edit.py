@@ -7,8 +7,8 @@ import subprocess
 import uuid
 
 from test_altium_dblib import (ODBC_INI, ROOT, SETTINGS, ado, answer, check_trace,
-                               fixture, logged, odbc, require, user_dsn, verified_driver)
-from test_windows_trace import dialog
+                               fixture, logged, odbc, require, user_dsn)
+from test_windows_trace import dialog, verified_driver
 
 TEMPLATE_HASH = '9cdc1651f8efe331ea8f1fdf7b52f26b67ce4d482928ae21b8659cbefa6dc7e0'
 CHANGES = (('Resistors', '47k', 'AD-47k'), ('Capacitors', '100n', 'AD-100n Ёж'))

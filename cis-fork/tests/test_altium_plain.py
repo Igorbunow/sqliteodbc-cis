@@ -5,7 +5,8 @@ import sys
 import uuid
 
 from test_altium_dblib import (ODBC, P, ado, answer, check_trace, controls, fixture,
-                               logged, odbc, profile, require, user_dsn, verified_driver)
+                               logged, odbc, profile, require, user_dsn)
+from test_windows_trace import verified_driver
 from test_altium_edit import CHANGES, expected_changes, library, snapshot
 
 

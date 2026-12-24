@@ -822,6 +822,11 @@ def main():
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
                 if args.upgrade:
+                    # Import the verified combined clients before touching an installed pair.
+                    import test_altium_plain
+                    import test_altium_edit
+                    require(test_altium_plain.verified_driver is test_altium_edit.verified_driver,
+                            'Altium clients disagree on package verification')
                     candidate = args.upgrade
                     source, target = LABEL[PREVIOUS[candidate]], LABEL[candidate]
                     if candidate == RC09:
