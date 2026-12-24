@@ -1,5 +1,98 @@
 # Windows driver acceptance
 
+## Combined Windows installer alpha.4
+
+Candidate `fd85de5fa653139b7588ea8da7ceaa5acc45d906` is an unsigned
+development build. The [build and first run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51680157217)
+used Debian 13, MinGW GCC for x86/x64 and LLVM-MinGW 20261215 UCRT for
+ARM64. The [completed retest](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51681075487)
+used the same file on both Windows runners. No rebuild took place.
+
+| Item | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-windows-0.10.0-alpha.4.exe from Actions | `1ced58b413dbc28266811edd2a7964051229d4c30a7bca76d23116831f2f5715` |
+| SHA256SUMS from Actions | `3ce71624000728986de69df99933fcde485dabda1599e9876374f283d3b5ed3c` |
+| Receipt covering SHA256SUMS and the three test clients | `66bd7435b658b9e3abd779f4d6387fdfb4faf8856cd9922fd4b326d91ded4019` |
+| Local installer from the same source | `0a154777110ddd5944115a3f578de31aad7becac8bc8c7ad3590c4f6073dbe71` |
+
+Extraction matched all 12 programs and six documents against the
+Actions manifest. Eight programs matched the local build byte for byte.
+The x86 and x64 CLI and driver differences were confined to PE time
+stamps, DLL export timestamps and checksums. The installer is PE32 x86.
+The three plug-ins and all x86/x64 payloads passed the subsystem and
+known post-Windows 7 import checks. Both SQLite programs retain the
+native try-lock. The x64 CLI resolves its precise clock dynamically.
+
+| Hosted Windows OS | Initial selection | Registered client checks |
+| --- | --- | --- |
+| Windows 11 ARM64, build 26200 | ARM64 | ARM64, x86, then emulated x64, 12 cases |
+| Windows Server 2025 x64, build 26100 | x64 | x64 and x86, 8 cases |
+
+The [client test](test_windows_installer.py) checks the interactive
+defaults, **Show all architectures**, switching and cancellation before
+installing silently. Each client uses the registered DLL via Windows
+ODBC, ANSI and wide calls and both StepAPI settings. Assertions cover
+the actual DLL path, long values, interruption and retry, metadata,
+metrics and independent database readback. Each installed SQLite CLI
+returned 42. A locked x86 DLL forced rollback. A temporary read-only
+User DSN still returned 9007199254740993 after rollback and after
+removal and restoration of the native driver. Both hosts ended without
+the test DSN, installation, product inventory or working directory.
+
+The initial ARM64 job tried to overwrite a still-mapped private
+uninstaller. The [next attempt](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51680908893)
+completed product removal but Windows still held the last temporary
+copy. The test now creates distinct copies and retries only deletion
+of a private copy for up to 30 seconds on sharing or access errors.
+ARM64 needed at most one 200 ms delay. The x64 host needed none.
+
+The [workflow](../../.github/workflows/windows-installer-acceptance.yml)
+requires an approved development/0.10.0 push with `[setup-check]` and
+a matching path. Set CANDIDATE to a reviewed source revision first.
+The artifact contains the installer, three clients and two checksum
+files for one day. It contains no databases or profiles. Use only
+disposable GitHub-hosted machines for elevated Windows installation.
+
+The explicit `[setup-retest]` mode skips compilation and checks the
+pinned transfer receipt for run 51680157217, attempt 1. To use another
+artifact, review its run, attempt, source and receipt before updating
+all three pinned values. Never reuse an expired transfer.
+
+### Local checks for the combined package
+
+Start from a verified clean build as described in the
+[installer instructions](../README.md#combined-windows-installer).
+Use the acceptance test revision containing the 32-bit Wine checks.
+Set the tool locations for the local installation. The mixed prefix
+requires compatible 32-bit and 64-bit Wine loaders and a 64-bit server.
+The x86-only run uses a separate 32-bit prefix. Neither test reads or
+changes a normal Wine profile.
+
+~~~bash
+export PATH="$PATH:$CIS_LLVM_MINGW_BIN"
+source_commit=fd85de5fa653139b7588ea8da7ceaa5acc45d906
+package=dist/cis-windows-0.10.0-alpha.4
+python3 -B cis-fork/tests/test_wine_installer.py "$package" --commit "$source_commit" --x86-only \
+  --wine "$WINE32" --wineserver "$SERVER32"
+python3 -B cis-fork/tests/test_wine_installer.py "$package" --commit "$source_commit" \
+  --wine "$WINE32" --wine64 "$WINE64" --wineserver "$SERVER64"
+~~~
+
+The actual Actions installer was unpacked and checked against the
+pinned SHA256SUMS. Both the transferred and local installers passed
+the two Wine runs in separate fresh prefixes. The Vista
+version profile was rejected before installation. In the Windows 7
+profile a pure x86 prefix accepted native x86 and rejected x64, ARM64
+and mixed choices. The mixed prefix passed both removal orders,
+per-tool changes, rollback while locked and complete cleanup. The
+registered clients and installed CLIs ran successfully. The
+[isolated timer check](windows_cli_clock.c) exercised both API lookup
+outcomes independently of Wine's exports.
+
+Wine reports a Windows version but provides its own system DLLs.
+There was no physical Windows 7 RTM, 32-bit Windows or Windows 10
+ARM64 acceptance, and no CAD application run in this cycle.
+
 ## Windows ARM64 alpha.3
 
 The [native run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51673596675)

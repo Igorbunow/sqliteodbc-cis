@@ -1,4 +1,4 @@
-"""Exercise the actual combined installer only in a new temporary Win64 Wine prefix."""
+"""Exercise the actual combined installer only in new temporary Wine prefixes."""
 import argparse
 import os
 from pathlib import Path
@@ -22,17 +22,21 @@ TARGETS = (('x86', 8, 'i686', 32), ('x64', 16, 'x86_64', 64))
 OPTIONS = ((1, 'sqlite3.exe'), (2, 'cis-dbc-gui.exe'), (4, 'cis-dbc.exe'))
 
 
-def exercise(package, work, wine, wine64, server):
+def exercise(package, work, wine, wine64, server, x86_only=False):
+    targets = TARGETS[:1] if x86_only else TARGETS
+    view = 32 if x86_only else 64
+    if x86_only:
+        wine64 = wine
     prefix = work / 'prefix'
     prefix.mkdir()
-    env = dict(os.environ, HOME=str(work), TMPDIR=str(work), WINEARCH='win64',
+    env = dict(os.environ, HOME=str(work), TMPDIR=str(work), WINEARCH='win32' if x86_only else 'win64',
                WINEPREFIX=str(prefix), WINESERVER=server, WINEDEBUG='fixme-all',
                WINEDLLOVERRIDES='winemenubuilder.exe,mscoree,mshtml,winebus.sys,wineusb.sys,'
                                'winealsa.drv,winepulse.drv,winex11.drv,winewayland.drv,winebluetooth.sys=d')
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'):
         env.pop(variable, None)
     root = prefix / 'drive_c/Program Files/SQLiteODBC-CIS'
-    for arch, _, compiler, _ in TARGETS:
+    for arch, _, compiler, _ in targets:
         subprocess.run([compiler + '-w64-mingw32-gcc', '-municode', '-static-libgcc', '-Wall',
                         '-Wextra', '-Werror', '-o', work / (arch + '.exe'),
                         HERE / 'windows_installed.c', '-lodbc32'], check=True)
@@ -57,9 +61,10 @@ def exercise(package, work, wine, wine64, server):
         return text if not rc else ''
 
     def validate(mask):
-        product = query(ENTRY, 64)
-        require(not query(ENTRY, 32), 'Duplicate 32-bit uninstall entry')
-        require(not query(ENTRY + '-x64', 64), 'Legacy x64 uninstall entry')
+        product = query(ENTRY, view)
+        if not x86_only:
+            require(not query(ENTRY, 32), 'Duplicate 32-bit uninstall entry')
+        require(not query(ENTRY + '-x64', view), 'Legacy x64 uninstall entry')
         expected = set()
         if mask:
             require(re.search(rf'Components\s+REG_DWORD\s+{hex(mask)}\s', product) and
@@ -71,7 +76,7 @@ def exercise(package, work, wine, wine64, server):
             print('Installed uninstaller SHA256', digest(root / 'uninstall.exe'), flush=True)
         else:
             require(not product, 'Uninstall entry survived')
-        for arch, flag, _, bits in TARGETS:
+        for arch, flag, _, bits in targets:
             record = query(KEY, bits)
             listing = query(ODBC + r'\ODBC Drivers', bits, NAME)
             if mask & flag:
@@ -88,7 +93,7 @@ def exercise(package, work, wine, wine64, server):
         require(actual == expected | ({'uninstall.exe'} if mask else set()), str(actual ^ expected))
         for name in expected:
             require(digest(root / name) == digest(package / name), f'Changed {name}')
-        require('keep.db' in query(DSN, 64), 'User DSN was changed')
+        require('keep.db' in query(DSN, view), 'User DSN was changed')
         print('PASS mask', mask, 'files', len(actual), 'registry views and native ODBC clients', flush=True)
 
     def install(arch, options, mask):
@@ -99,7 +104,7 @@ def exercise(package, work, wine, wine64, server):
         run(root / 'uninstall.exe', '/S', f'/CISREMOVE={bits}')
         # NSIS starts a temporary copy before deleting its own executable.
         for _ in range(80):
-            product = query(ENTRY, 64)
+            product = query(ENTRY, view)
             if (not mask and not root.exists()) or (mask and re.search(
                     rf'Components\s+REG_DWORD\s+{hex(mask)}\s', product)):
                 break
@@ -142,16 +147,43 @@ def exercise(package, work, wine, wine64, server):
     subprocess.run([server, '-p60'], cwd=work, env=env, check=True)
     try:
         run('cmd', '/c', 'ver', loader=wine64)
-        print('PASS private Win64 Wine prefix ready', flush=True)
+        print('PASS private Wine prefix ready', env['WINEARCH'], flush=True)
+        # This profile belongs only to the disposable prefix. It exercises
+        # the version gate, not a genuine Windows 7 or Vista kernel.
+        profile = r'HKCU\Software\Wine'
+        run('reg', 'add', profile, '/v', 'Version', '/d', 'vista', '/f')
+        require('6.0.' in run('cmd', '/c', 'ver')[1], 'Expected Wine Vista emulation')
+        refuse('/CISARCH=native')
+        require(not root.exists(), 'Old OS refusal left files')
+        run('reg', 'add', profile, '/v', 'Version', '/d', 'win7', '/f')
+        require('6.1.' in run('cmd', '/c', 'ver')[1], 'Expected Wine Windows 7 emulation')
+        print('PASS Vista refusal, switching to Wine Windows 7 emulation')
+        if not x86_only:
+            subprocess.run(['x86_64-w64-mingw32-gcc', '-Wall', '-Wextra', '-Werror', '-static-libgcc',
+                            '-I', HERE.parent / 'packaging', '-o', work / 'clock.exe',
+                            HERE / 'windows_cli_clock.c'], check=True)
+            _, text = run(work / 'clock.exe', loader=wine64)
+            require('PASS shell FILETIME fallback and precise API dispatch' in text, text)
+            print(text.strip())
         run('reg', 'add', DSN, '/v', 'Database', '/d', 'keep.db', '/f')
         refuse()
         refuse('/CISARCH=invalid')
         refuse('/CISARCH=arm64')
         refuse('/CISARCH=arm64+x86')
         refuse('/CISARCH=both', '/CISCOMPONENTS=8')
+        if x86_only:
+            for arch in ('x64', 'both', 'x64+x86'):
+                refuse('/CISARCH=' + arch)
+            validate(0)
+            install('native', 7, 15)
+            _, result = run(root / 'x86/sqlite3.exe', '-batch', '-init', 'NUL', ':memory:', 'SELECT 6*7;')
+            require(result.strip() == '42', 'Wrong x86 CLI result')
+            remove('all', 0)
+            print('PASS x86-only setup, CLI, registered ODBC, architecture refusals and removal')
+            return
         run('reg', 'add', ENTRY + '-x64', '/v', 'DisplayVersion', '/d', '0.7.0', '/reg:64', '/f')
         refuse('/CISARCH=x86')
-        require('0.7.0' in query(ENTRY + '-x64', 64), 'Changed legacy entry')
+        require('0.7.0' in query(ENTRY + '-x64', view), 'Changed legacy entry')
         run('reg', 'delete', ENTRY + '-x64', '/reg:64', '/f')
         run('reg', 'add', KEY, '/v', 'Setup', '/d', 'foreign.dll', '/reg:32', '/f')
         refuse('/CISARCH=both')
@@ -167,6 +199,10 @@ def exercise(package, work, wine, wine64, server):
         foreign.unlink()
         validate(16)
         install('x86', 7, 31)
+        _, result = run(root / 'x64/sqlite3.exe', '-batch', '-init', 'NUL', '-cmd', '.timer on',
+                        ':memory:', 'SELECT 6*7;', loader=wine64)
+        require('42' in result.splitlines(), f'Wrong x64 CLI result {result!r}')
+        print('PASS installed x64 CLI under Wine Windows 7 emulation')
         remove(2, 29)
         remove(4, 25)
         remove(1, 24)
@@ -189,11 +225,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('--commit', required=True)
-    for name in ('wine', 'wine64', 'wineserver'):
+    parser.add_argument('--x86-only', action='store_true', help='Use a pure 32-bit Wine prefix')
+    parser.add_argument('--wine64', type=Path, help='Required for a Win64 prefix')
+    for name in ('wine', 'wineserver'):
         parser.add_argument('--' + name, required=True, type=Path)
     args = parser.parse_args()
+    if not args.x86_only and not args.wine64:
+        parser.error('--wine64 is required unless --x86-only is selected')
     package = args.package.resolve(strict=True)
     check(package, args.commit)
     with tempfile.TemporaryDirectory(prefix='cis-wine-') as tmp:
         exercise(package, Path(tmp).resolve(), *(str(p.resolve(strict=True))
-                 for p in (args.wine, args.wine64, args.wineserver)))
+                 for p in (args.wine, args.wine64 or args.wine, args.wineserver)),
+                 x86_only=args.x86_only)

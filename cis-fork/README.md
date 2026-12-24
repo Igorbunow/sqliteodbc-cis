@@ -1221,7 +1221,10 @@ Silent removal requires `/CISREMOVE=all` or the sum of installed bits
 to remove, including x86 (8), x64 (16) and ARM64 (128). The standalone x64 upgrade
 scripts do not manage this package.
 
-The [Windows acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#transition-from-the-complete-rc1-installation)
+For alpha.4 see [combined setup acceptance](tests/WINDOWS-ACCEPTANCE.md#combined-windows-installer-alpha4)
+for the checksums, hosted Windows tests, Wine commands and untested systems.
+
+The earlier [Windows acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#transition-from-the-complete-rc1-installation)
 checks the RC1 and release installations, preserves a temporary
 User DSN across both wizards and exercises the registered x86 and x64
 drivers. Use the command and test manifest supplied with the handoff.
