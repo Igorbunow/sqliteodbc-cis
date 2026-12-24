@@ -285,7 +285,8 @@ if [[ $state == draft ]]; then
     prerelease=true
     latest=false
     if [[ $kind == stable ]]; then prerelease=false; latest=true; fi
-    gh api --method PATCH "repos/$repo/releases/$release_id" --silent \
+    # A draft edit without tag_name can restore GitHub's temporary untagged name.
+    gh api --method PATCH "repos/$repo/releases/$release_id" --silent -f tag_name="$tag" \
         -F draft=false -F prerelease="$prerelease" -f make_latest="$latest"
 elif [[ $state == pre-release && $mode == --release ]]; then
     confirm "Have these exact binaries passed acceptance? Promote $tag to stable and Latest?"
