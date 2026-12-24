@@ -987,6 +987,19 @@ point](README.md#linux-i386-and-musl-test-builds) and separate prefixes.
    operations are separate decisions. No host installation is required
    for the Linux checks.
 
+**0.10.0-alpha.1 local results, 2026-12-24.** All six
+[development archives](tests/DIAGNOSTIC-ACCEPTANCE.md#six-linux-packages-for-0100-alpha1)
+passed 15/15 suites per target with the bundled manager. The system
+manager passed 14/15 on each. The separate diagnostic check confirmed
+the same 42 ANSI field deviations. Both ARM64 results used QEMU.
+Private installation passed with both managers on all targets.
+Debian amd64 and arm64 also passed upgrade and rollback from 0.9.0.
+
+Next, test a second build against these first i386 and musl packages,
+verify both ARM64 variants natively and decide system manager acceptance
+for the new targets. Keep the Windows checks and the actual combined
+release workflow ahead of any release decision.
+
 ## Later work
 
 Keep ARM hard float and RISC-V64 on their own qualification paths.

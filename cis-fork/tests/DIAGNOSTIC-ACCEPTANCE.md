@@ -736,3 +736,59 @@ manifests. Use `--manager bundled` for strict acceptance. Always run
 `--manager system` strictly first. Only a separate system run may use
 `--allow-unixodbc-ansi-field`. It must report either the complete known
 signature or zero exceptions. Reject new or partial deviations.
+
+### Six Linux packages for 0.10.0-alpha.1
+
+Local checks on 2026-12-24 used bundled SQLite 3.55.0, pyodbc 5.2.0,
+and the pinned SQLite 3.46.1 FTS fixture. Debian 13 used Python 3.13.5
+and system unixODBC 2.3.12-2+deb13u1. The isolated Alpine roots used
+Python 3.14.11, musl 1.2.6-r7 and system unixODBC 2.3.14-r1. All
+six packages carry a private unixODBC 2.3.12-cis1. The x86 clients ran
+on the same amd64 kernel with four-byte or eight-byte pointers.
+Both AArch64 clients ran under QEMU user mode.
+
+All packages except arm64-musl came from `c0194cb`. The initial arm64-musl
+link failed because libtool passed GCC specs twice. Its replacement
+from `cc2a3b6` supplies the specs once through a temporary compiler
+wrapper. These are development archives with distinct source revisions.
+A release requires a fresh set from one revision.
+
+| Target | Archive SHA-256 |
+| --- | --- |
+| i386 | `7e9c6728feffd5df8a691c87d8f858eb9ca46493159bcfb4654460e56fa6f2f0` |
+| amd64 | `a75a209e381d4a115aaf57bf7269dc716dedfcd35a7371f1db44d111580621f2` |
+| arm64 | `49849a8fed3d1b298a7c655ccce98c6752872dd35d414d9cd576ca93e93f6277` |
+| amd64-musl | `454e0e03b28d123157319b19ee7f8822366a1697f0997c2985e47f6a6956e31d` |
+| i386-musl | `1147952ab4fb993a613fc43fe7ab47f2c3d78a55e4e07c3ee56c351d339c5173` |
+| arm64-musl | `d15cfb84aaae0d05b9d2378d110e234f77019379f26fc399c8cb3dc997eb766b` |
+
+For each extracted archive, `test_linux_package.py --regression` verified
+the clean source revision, manifest, mapped manager, 86 ODBC exports,
+driver and CLI on the target. Both manager selections ran all 15 suites.
+The bundled mode passed 15/15 on each target, including all 126
+diagnostic cases without exceptions. The strict system result on each
+was 14/15. Only sqlite_errors failed. The separate
+`test_sqlite_errors.py --unixodbc --allow-unixodbc-ansi-field` run
+reproduced exactly 42 paired exceptions per target. Keep the strict
+result visible. Check the actual library after distribution updates.
+
+The i386 baseline exposed four test failures. SQL_ATTR_MAX_ROWS had
+been supplied a value outside SQLULEN. A shared profile requested a
+4 GiB mapping, over the driver's 32-bit ceiling. The corrected tests
+use UINT32_MAX for that cursor attribute and check both 2147418112
+bytes and the first rejected mapping size. The independent native
+count harness checked the SQLLEN destination with adjacent guards
+on both Debian and Alpine x86 clients at both widths.
+BIGINT, 64-bit journal size limits, BLOB memory checks and all eight
+pyodbc configurations remain in the suite.
+
+Deployment checks used both managers, each in a private prefix.
+Debian amd64 and arm64 upgraded from the verified 0.9.0 release and
+rolled back. The other four targets used `--first` for first install,
+refusals, removal and reinstallation. Upgrade and rollback for those
+targets require a second build. All 12 cycles included 23 refusal
+checks each. A separate comparison ran every archive through each
+target's deployment helper. It accepted the six matching pairs and
+refused all 30 others. Substituting a driver, CLI or manager for the
+other libc on the same CPU and refreshing the manifest produced 18
+additional refusals. No system installation or host DSN was used.
