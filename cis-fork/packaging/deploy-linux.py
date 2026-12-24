@@ -16,7 +16,9 @@ VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z]+(?:[.-][0-9a-zA-Z]+
 COMMON = {'sqlite3', 'license.terms', 'UNICODE-LICENSE.txt', 'README.md',
           'odbc.ini.example', 'build-info.txt'}
 # Little-endian ELF class and machine, followed by the Alpine libc name.
-TARGETS = {(1, 3): ('i386', 'x86'), (2, 62): ('amd64', 'x86_64'), (2, 183): ('arm64', 'aarch64')}
+TARGETS = {(1, 3): ('i386', 'x86'), (2, 62): ('amd64', 'x86_64'),
+           (2, 183): ('arm64', 'aarch64'), (1, 40): ('armhf', 'armv7'),
+           (2, 243): ('riscv64', 'riscv64')}
 REGISTRY = 'odbcinst.ini'
 ACTIVE = 'current'
 ALIAS = 'driver.so'
@@ -44,6 +46,13 @@ def elf_target(data, name):
     key = data[4], int.from_bytes(data[18:20], 'little')
     check(key in TARGETS, error)
     arch, cpu = TARGETS[key]
+    # e_machine alone also admits incompatible floating-point calling conventions.
+    if arch == 'armhf':
+        flags = struct.unpack_from('<I', data, 36)[0]
+        check(flags & 0xff000600 == 0x05000400, error)  # EABI5, hard float
+    elif arch == 'riscv64':
+        flags = struct.unpack_from('<I', data, 48)[0]
+        check(flags & 0x0e == 0x04, error)  # LP64D, no reduced register ABI
     # Both ELF classes have the same section order but different word sizes.
     word = 'I' if data[4] == 1 else 'Q'
     offset = struct.unpack_from('<' + word, data, 32 if word == 'I' else 40)[0]

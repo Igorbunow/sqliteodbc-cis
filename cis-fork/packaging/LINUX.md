@@ -11,6 +11,15 @@ private prefix per target. A musl package requires a musl process.
 | 64-bit x86 | linux-amd64 | linux-amd64-musl |
 | 32-bit x86 | linux-i386 | linux-i386-musl |
 | 64-bit ARM | linux-arm64 | linux-arm64-musl |
+| 32-bit ARMv7-A hard float | linux-armhf | linux-armhf-musl |
+| 64-bit RISC-V RV64GC, LP64D | linux-riscv64 | linux-riscv64-musl |
+
+For armhf use a little-endian ARMv7-A client with VFPv3-D16 and the
+hard-float calling convention (Debian armhf or Alpine armv7). ARMv6
+and soft float are outside this build. For riscv64 use little-endian
+RV64GC and the LP64D calling convention. The deployment helper checks
+the ELF floating-point ABI of Python and the three binaries. Check
+the CPU instruction set separately before use.
 
 Stable 0.9.0 covers Debian 13 amd64 and arm64. The remaining targets
 are under test in 0.10.0. This is an

@@ -2,7 +2,7 @@
 
 **Updated 2026-12-24.** [0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
 is the stable release for Windows x86 and x64 and Linux amd64 and arm64.
-Current development covers [Linux i386 and musl](#010-linux-i386-and-musl).
+Current development covers [Linux target matrix](#010-linux-i386-and-musl).
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -24,7 +24,8 @@ Earlier milestone descriptions below record their original scope and results.
 | 12 · 0.9 | Linux ARM64 with unixODBC | Qualify another 64-bit Linux target with target-specific packaging and native tests. |
 | 13 · 0.10 | Linux i386 with glibc | Exercise the complete 32-bit ODBC path. |
 | 14 · 0.10 | Linux amd64, i386 and arm64 with musl | Match the target libc throughout the client stack. |
-| 15 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
+| 15 · 0.10 | Linux ARMv7 hard float and RV64GC | Package the two remaining direct-test targets with both glibc and musl. |
+| 16 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -1000,9 +1001,16 @@ verify both ARM64 variants natively and decide system manager acceptance
 for the new targets. Keep the Windows checks and the actual combined
 release workflow ahead of any release decision.
 
-## Later work
+**0.10.0-alpha.2 scope, 2026-12-24.** Add [ARMv7 and RISC-V](README.md#linux-armv7-and-risc-v-test-builds)
+on both libc variants. Build all ten development archives from one
+revision. Use Debian armhf and Alpine armv7 for ARMv7-A hard float
+and riscv64 with LP64D for RV64GC. Keep the first six targets and
+exercise their upgrade from alpha.1 and rollback. Exercise the four
+new packages under QEMU including first install and ABI refusals.
+Record strict results with both managers and any separate system
+diagnostic check. Native ARM and RISC-V qualification stays separate.
 
-Keep ARM hard float and RISC-V64 on their own qualification paths.
+## Later work
 
 Choose subsequent increments independently. Each requires a use case
 and an observable acceptance check. The [audit](AUDIT-0.8.0.md) records

@@ -20,7 +20,8 @@ LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
 MANAGER = {'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 
 
-PLATFORMS = ('amd64', 'arm64', 'i386', 'amd64-musl', 'arm64-musl', 'i386-musl')
+ALPHA1 = ('amd64', 'arm64', 'i386', 'amd64-musl', 'arm64-musl', 'i386-musl')
+PLATFORMS = ALPHA1 + ('armhf', 'riscv64', 'armhf-musl', 'riscv64-musl')
 
 
 def linux_targets(version):
@@ -29,6 +30,8 @@ def linux_targets(version):
         return ('amd64',)
     if (major, minor) == (0, 9):
         return ('amd64', 'arm64')
+    if version == '0.10.0-alpha.1' or version.startswith('0.10.0-alpha.1.test.'):
+        return ALPHA1
     return PLATFORMS
 
 
@@ -71,7 +74,7 @@ def identity(folder, args, mode, target=None):
     expected = dict(package=args.version, commit=args.commit, mode=mode, tree='clean', sqlite_source='bundled')
     if target:
         expected['target'] = target
-        if target.startswith('linux-') and linux_targets(args.version) == PLATFORMS:
+        if target.startswith('linux-') and 'i386' in linux_targets(args.version):
             expected['libc'] = 'musl' if target.endswith('-musl') else 'glibc'
     for key, value in expected.items():
         require(field(lines, key) == value, f'Wrong {key} in {folder}')

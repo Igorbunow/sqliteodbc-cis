@@ -10,77 +10,93 @@ unicode="$root/cis-fork/unicode"
 version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 upstream=$(cat "$src/VERSION")
 [[ $# -ge 1 && $# -le 2 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] ||
-    { echo "Usage: $0 amd64|i386|arm64 (optional -musl suffix) [new-output-directory]" >&2; exit 1; }
+    { echo "Usage: $0 amd64|i386|arm64|armhf|riscv64 (optional -musl suffix) [new-output-directory]" >&2; exit 1; }
 platform=$1
 arch=${platform%-musl}
 libc=glibc
-if [[ $platform == *-musl ]]; then
-    libc=musl
-    [[ -z ${CIS_I386_ROOT:-} && -z ${CIS_ARM64_ROOT:-} ]] ||
-        { echo 'Debian target roots cannot be used for Alpine' >&2; exit 1; }
-fi
+if [[ $platform == *-musl ]]; then libc=musl; fi
 case "$arch" in
     amd64) triple=x86_64-linux-gnu; cpu=x86_64 ;;
     i386) triple=i386-linux-gnu; cpu=x86 ;;
-    arm64) triple=aarch64-linux-gnu; cpu=aarch64 ;;
+    arm64) triple=aarch64-linux-gnu; cpu=aarch64; emulator=aarch64; loader=aarch64 ;;
+    armhf) triple=arm-linux-gnueabihf; cpu=armv7; emulator=arm; loader=armhf ;;
+    riscv64) triple=riscv64-linux-gnu; cpu=riscv64; emulator=riscv64; loader=riscv64 ;;
     *) echo "Unsupported Linux architecture: $arch" >&2; exit 1 ;;
 esac
+# Retain the original ARM64 and i386 invocation forms. One root per build.
+dep_root=${CIS_LINUX_ROOT:-}
+for legacy in CIS_ARM64_ROOT CIS_ARM64_MUSL_ROOT CIS_I386_ROOT; do
+    [[ -n ${!legacy:-} ]] || continue
+    [[ -z $dep_root ]] || { echo 'Select only one target root' >&2; exit 1; }
+    case "$legacy:$platform" in
+        CIS_ARM64_ROOT:arm64|CIS_ARM64_MUSL_ROOT:arm64-musl|CIS_I386_ROOT:i386) dep_root=${!legacy} ;;
+        *) echo "$legacy does not match $platform" >&2; exit 1 ;;
+    esac
+done
+
 cc=gcc
 abi=()
 includes=()
 libraries=()
 runner=()
-# The optional tree holds extracted target unixODBC packages. Debian's
-# cross compiler and QEMU use their matching libc under /usr/<triple>.
-if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
-    [[ $platform == arm64-musl ]] || { echo 'CIS_ARM64_MUSL_ROOT requires arm64-musl' >&2; exit 1; }
-    target=$(realpath -e -- "$CIS_ARM64_MUSL_ROOT")
-    [[ $target =~ ^/[a-zA-Z0-9_/.-]+$ ]] || { echo 'Use a simple Alpine sysroot path' >&2; exit 1; }
-    for f in lib/ld-musl-aarch64.so.1 usr/include/{unixodbc.h,sql.h,ltdl.h} \
-             usr/lib/{libodbcinst.so,libodbc.so.2,libltdl.so,Scrt1.o}; do
-        [[ -f $target/$f ]] || { echo "Missing arm64-musl dependency: $f" >&2; exit 1; }
-    done
-    cc=aarch64-linux-gnu-gcc
-    runner=(qemu-aarch64 -L "$target")
-elif [[ -n ${CIS_I386_ROOT:-} ]]; then
-    [[ $arch == i386 && -z ${CIS_ARM64_ROOT:-} ]] || { echo 'Use CIS_I386_ROOT only for i386' >&2; exit 1; }
-    cc=${CIS_I386_CC:-gcc}
-    abi=(-m32)
-    target=$(realpath -e -- "$CIS_I386_ROOT")/usr
-    lib="$target/lib/$triple"
-    [[ $target =~ ^/[a-zA-Z0-9_/.-]+$ ]] || { echo 'Use a simple i386 root path' >&2; exit 1; }
-    for f in "$target/include/sql.h" "$target/include/$triple/unixodbc.h" "$target/include/ltdl.h" \
-             "$lib"/{libodbcinst.so,libodbc.so.2,libltdl.so}; do
-        [[ -f $f ]] || { echo "Missing i386 dependency: $f" >&2; exit 1; }
-    done
-    includes=("-I$target/include/$triple" "-I$target/include")
-    libraries=("-L$lib" "-Wl,-rpath-link,$lib")
-elif [[ -n ${CIS_ARM64_ROOT:-} ]]; then
-    [[ $arch == arm64 ]] || { echo 'CIS_ARM64_ROOT requires arm64' >&2; exit 1; }
-    target=$(realpath -e -- "$CIS_ARM64_ROOT")/usr
-    lib="$target/lib/$triple"
-    [[ -f $target/include/sql.h && -f $target/include/$triple/unixodbc.h &&
-       -f $lib/libodbcinst.so && -f $lib/libodbc.so.2 && -f $lib/libltdl.so.7 ]] ||
-        { echo 'Missing arm64 unixODBC headers or libraries' >&2; exit 1; }
-    cc=$triple-gcc
-    includes=("-I$target/include/$triple" "-I$target/include")
-    libraries=("-L$lib" "-Wl,-rpath-link,$lib")
-    runner=(qemu-aarch64 -L "/usr/$triple" -E "LD_LIBRARY_PATH=$lib")
+host=
+if [[ -n $dep_root ]]; then
+    dep_root=$(realpath -e -- "$dep_root")
+    [[ $dep_root =~ ^/[a-zA-Z0-9_/.-]+$ ]] || { echo 'Use a simple target root path' >&2; exit 1; }
+    case "$platform" in
+        i386) cc=${CIS_I386_CC:-gcc}; abi=(-m32) ;;
+        arm64|armhf|riscv64|arm64-musl|armhf-musl|riscv64-musl)
+            cc=$triple-gcc
+            host=$triple
+            ;;
+        *) echo "Use a native build for $platform" >&2; exit 1 ;;
+    esac
+    if [[ $libc == musl ]]; then
+        host=${triple/-gnu/-musl}
+        target=$dep_root
+        for f in "lib/ld-musl-$loader.so.1" "lib/libc.musl-$cpu.so.1" \
+                 usr/include/{unixodbc.h,sql.h,ltdl.h} usr/lib/{libodbcinst.so,libodbc.so.2,libltdl.so,Scrt1.o}; do
+            [[ -f $target/$f ]] || { echo "Missing $platform dependency: $f" >&2; exit 1; }
+        done
+        [[ $("$cc" -dumpmachine) == "$triple" && -f /usr/lib/x86_64-linux-musl/musl-gcc.specs ]] ||
+            { echo "Expected Debian amd64 with musl-dev and $triple GCC" >&2; exit 1; }
+        runner=("qemu-$emulator" -L "$target")
+    else
+        # Debian's cross compiler and QEMU use matching libc under /usr/<triple>.
+        target=$dep_root/usr
+        lib="$target/lib/$triple"
+        ltdl="$target"
+        if [[ $arch == arm64 && -n ${CIS_ARM64_LTDL_ROOT:-} ]]; then
+            ltdl=$(realpath -e -- "$CIS_ARM64_LTDL_ROOT")/usr
+        fi
+        for f in "$target/include/sql.h" "$target/include/$triple/unixodbc.h" "$ltdl/include/ltdl.h" \
+                 "$lib"/{libodbcinst.so,libodbc.so.2,libltdl.so.7} "$ltdl/lib/$triple/libltdl.so"; do
+            [[ -f $f ]] || { echo "Missing $platform dependency: $f" >&2; exit 1; }
+        done
+        includes=("-I$target/include/$triple" "-I$target/include")
+        libraries=("-L$lib" "-Wl,-rpath-link,$lib")
+        if [[ -n $host ]]; then
+            runner=("qemu-$emulator" -L "/usr/$triple" -E "LD_LIBRARY_PATH=$lib")
+        fi
+    fi
 fi
 [[ $upstream == 0.99991 ]] || { echo 'Expected upstream 0.99991' >&2; exit 1; }
-if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
-    [[ $("$cc" -dumpmachine) == aarch64-linux-gnu && -f /usr/lib/x86_64-linux-musl/musl-gcc.specs ]] ||
-        { echo 'Expected Debian amd64 with musl-tools and AArch64 GCC' >&2; exit 1; }
-elif [[ $libc == musl ]]; then
+if [[ $libc == glibc ]]; then
+    [[ $("$cc" "${abi[@]}" -print-multiarch) == "$triple" ]] ||
+        { echo "Expected $triple GCC" >&2; exit 1; }
+elif [[ -z $host ]]; then
     case "$arch:$("$cc" -dumpmachine)" in
-        amd64:x86_64-*-linux-musl|i386:i?86-*-linux-musl|arm64:aarch64-*-linux-musl) ;;
+        amd64:x86_64-*-linux-musl|i386:i?86-*-linux-musl|arm64:aarch64-*-linux-musl|\
+        armhf:armv7-*-linux-musleabihf|riscv64:riscv64-*-linux-musl) ;;
         *) echo "Expected native Alpine GCC for $arch" >&2; exit 1 ;;
     esac
     [[ $(apk --print-arch) == "$cpu" ]] || { echo "Expected Alpine $cpu" >&2; exit 1; }
-else
-    [[ $("$cc" "${abi[@]}" -print-multiarch) == "$triple" ]] ||
-        { echo "Expected $triple GCC" >&2; exit 1; }
 fi
+# Pin the ISA and calling convention for the new targets, including the manager.
+case "$arch" in
+    armhf) abi=(-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard) ;;
+    riscv64) abi=(-march=rv64gc -mabi=lp64d) ;;
+esac
 out=${2:-"$root/dist/cis-linux-$platform-$version"}
 [[ ! -e $out && ! -L $out ]] || { echo "Output already exists: $out" >&2; exit 1; }
 out=$(realpath -m -- "$out")
@@ -101,24 +117,24 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
 (
     cd "$work"
     mkdir package
-    if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
+    if [[ -n $host && $libc == musl ]]; then
         # Retarget Debian's musl-gcc search paths, startup files and interpreter.
         sed -e "s|/usr/include/x86_64-linux-musl|$target/usr/include|g" \
             -e "s|/usr/lib/x86_64-linux-musl|$target/usr/lib|g" \
-            -e 's|ld-musl-x86_64|ld-musl-aarch64|g' \
+            -e "s|ld-musl-x86_64|ld-musl-$loader|g" \
             /usr/lib/x86_64-linux-musl/musl-gcc.specs >musl.specs
         # Libtool repeats compiler flags when linking convenience archives.
         # GCC specs rename built-in sections and must be loaded exactly once.
-        cc="$work/aarch64-linux-musl-gcc"
-        printf '%s\n' '#!/bin/sh' 'exec aarch64-linux-gnu-gcc -specs="${0%/*}/musl.specs" "$@"' >"$cc"
+        cc="$work/$host-gcc"
+        printf '%s\n' '#!/bin/sh' "exec $triple-gcc"' -specs="${0%/*}/musl.specs" "$@"' >"$cc"
         chmod 755 "$cc"
         libraries=("-Wl,-rpath-link,$target/lib" "-Wl,-rpath-link,$target/usr/lib")
-        CC="$cc" LDFLAGS="${libraries[*]}" bash "$here/build-manager.sh" package
-    elif [[ -n ${CIS_I386_ROOT:-} ]]; then
-        CC="$cc -m32" CPPFLAGS="${includes[*]}" LDFLAGS="${libraries[*]}" \
-            bash "$here/build-manager.sh" package
+        CC="$cc ${abi[*]}" LDFLAGS="${libraries[*]}" bash "$here/build-manager.sh" package "$host"
+    elif [[ -n $dep_root ]]; then
+        CC="$cc ${abi[*]}" CPPFLAGS="-I$ltdl/include" LDFLAGS="-L$ltdl/lib/$triple" \
+            bash "$here/build-manager.sh" package "$host"
     else
-        bash "$here/build-manager.sh" package
+        CC="$cc ${abi[*]}" bash "$here/build-manager.sh" package
     fi
     install -m 755 "$here/cis-odbc" package/
     # Reuse the exact same SQLite and Unicode objects across both binaries.
@@ -138,6 +154,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         header=$(readelf -h "package/$file")
         case "$arch:$header" in
             amd64:*ELF64*"Advanced Micro Devices X86-64"*|i386:*ELF32*"Intel 80386"*|arm64:*ELF64*AArch64*) ;;
+            armhf:*ELF32*ARM*"Version5 EABI, hard-float ABI"*|riscv64:*ELF64*RISC-V*"double-float ABI"*) ;;
             *) echo "Unexpected ELF target for $file" >&2; exit 1 ;;
         esac
         needed=libc.so.6
@@ -154,26 +171,27 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
     {
         printf 'package=%s\nmode=local\ncommit=%s\ntree=%s\ntarget=linux-%s\n' "$version" "$commit" "$tree" "$platform"
         printf 'libc=%s\n' "$libc"
+        if (( ${#abi[@]} )); then printf 'abi_flags=%s\n' "${abi[*]}"; fi
         printf 'sqlite_source=bundled\nsqlite_version=%s\n' "$sqlite_version"
         printf 'driver_ver=%s\n' "$upstream"
         "$cc" --version | sed -n '1p'
-        if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
+        if [[ -n $host && $libc == musl ]]; then
             echo 'build=cross'
-            dpkg-query -W gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu musl-dev
+            dpkg-query -W "gcc-$triple" "binutils-$triple" musl-dev
             sha256sum /usr/lib/x86_64-linux-musl/musl-gcc.specs
-            (cd "$target" && sha256sum lib/ld-musl-aarch64.so.1 usr/include/{unixodbc,sql,sqlext,sqltypes,sqlucode,odbcinst}.h \
+            (cd "$target" && sha256sum "lib/ld-musl-$loader.so.1" usr/include/{unixodbc,sql,sqlext,sqltypes,sqlucode,odbcinst}.h \
                 usr/lib/{libodbcinst.so.2,libodbc.so.2,libltdl.so.7})
         elif [[ $libc == musl ]]; then
             apk list --installed gcc binutils musl musl-dev unixodbc unixodbc-dev libtool
-        elif [[ -n ${CIS_I386_ROOT:-} ]]; then
-            echo 'build=multilib'
-            dpkg-query -W binutils
-            dpkg-query -W libc6-dev:i386 2>/dev/null || dpkg-query -W libc6-dev-i386
-            (cd "$target" && sha256sum "include/$triple/unixodbc.h" include/{sql,sqlext,sqltypes,sqlucode,odbcinst}.h \
-                "lib/$triple"/{libodbcinst.so.2,libodbc.so.2,libltdl.so.7})
-        elif [[ -n ${CIS_ARM64_ROOT:-} ]]; then
-            echo 'build=cross'
-            dpkg-query -W gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-arm64-cross
+        elif [[ -n $dep_root ]]; then
+            if [[ -n $host ]]; then
+                echo 'build=cross'
+                dpkg-query -W "gcc-$triple" "binutils-$triple" "libc6-$arch-cross"
+            else
+                echo 'build=multilib'
+                dpkg-query -W binutils
+                dpkg-query -W libc6-dev:i386 2>/dev/null || dpkg-query -W libc6-dev-i386
+            fi
             (cd "$target" && sha256sum "include/$triple/unixodbc.h" include/{sql,sqlext,sqltypes,sqlucode,odbcinst}.h \
                 "lib/$triple"/{libodbcinst.so.2,libodbc.so.2,libltdl.so.7})
         else

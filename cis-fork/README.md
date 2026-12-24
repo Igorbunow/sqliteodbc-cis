@@ -765,7 +765,7 @@ python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse
 ### Linux i386 and musl test builds
 
 The 0.10 development builds use the same bundled SQLite, Unicode tables
-and private patched manager on all six [Linux targets](packaging/LINUX.md).
+and private patched manager on all ten [Linux targets](packaging/LINUX.md).
 Use the target's Python, pyodbc, libodbcinst and libltdl for runtime
 checks. Use an independent prefix per architecture and libc.
 A 32-bit process can run on an amd64 kernel with 32-bit support.
@@ -781,7 +781,8 @@ On Alpine use native build-base, bash, binutils, coreutils, git,
 python3, linux-headers, autoconf, automake, libtool, unixodbc-dev,
 patch, tar, gzip, xz, grep, sed, gawk and findutils. Provide curl or
 the same pinned offline sources. Select amd64-musl on x86_64,
-i386-musl on x86 or arm64-musl on aarch64.
+i386-musl on x86, arm64-musl on aarch64, armhf-musl on armv7 or
+riscv64-musl on riscv64.
 
 ~~~bash
 export LC_ALL=C.UTF-8
@@ -815,6 +816,34 @@ musl, musl-dev, libtool and unixodbc-dev and their dependencies.
 Use a simple absolute path without spaces. This mode adapts Debian's
 musl-gcc specs in a temporary directory. It runs the CLI under QEMU
 and records the target dependencies. Native acceptance remains separate.
+
+### Linux ARMv7 and RISC-V test builds
+
+Starting in 0.10.0-alpha.2, select armhf or riscv64 on native Debian,
+or append -musl on Alpine. The targets are ARMv7-A hard float with
+VFPv3-D16 and RV64GC with LP64D. Use the same prerequisites as for
+the corresponding [i386 and musl builds](#linux-i386-and-musl-test-builds).
+For example, the following commands cross-compile on Debian amd64.
+Use one extracted target root per architecture and libc.
+
+~~~bash
+export LC_ALL=C.UTF-8
+CIS_LINUX_ROOT=/path/to/debian-armhf bash cis-fork/packaging/build-linux.sh armhf
+CIS_LINUX_ROOT=/path/to/alpine-armv7 bash cis-fork/packaging/build-linux.sh armhf-musl
+CIS_LINUX_ROOT=/path/to/debian-riscv64 bash cis-fork/packaging/build-linux.sh riscv64
+CIS_LINUX_ROOT=/path/to/alpine-riscv64 bash cis-fork/packaging/build-linux.sh riscv64-musl
+~~~
+
+The Debian cross toolchains are arm-linux-gnueabihf and riscv64-linux-gnu.
+Install their matching compiler, binutils, cross libc development files
+and QEMU user mode on the build host. For glibc extract the target
+unixodbc-dev, libodbc2, libodbcinst2, libltdl-dev and libltdl7.
+For musl also provide Debian amd64 musl-dev for its GCC specs and use
+an Alpine target root as described above. The build records ABI flags,
+checks all three binaries and exercises the CLI. Use a matching
+interpreter and pyodbc for the full runtime tests. Always report
+QEMU and native results separately. Use --first only when an earlier
+build for that target is unavailable.
 
 ### Linux arm64 test build
 

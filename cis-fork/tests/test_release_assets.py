@@ -29,7 +29,9 @@ class ReleaseTests(unittest.TestCase):
         self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
                                                'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
         self.arm = self.root / 'arm64'
-        self.extra = {key: self.root / key for key in ('i386', 'amd64-musl', 'arm64-musl', 'i386-musl')}
+        extra = ('i386', 'amd64-musl', 'arm64-musl', 'i386-musl',
+                 'armhf', 'riscv64', 'armhf-musl', 'riscv64-musl')
+        self.extra = {key: self.root / key for key in extra}
         for key, folder in dict(amd64=self.linux, arm64=self.arm, **self.extra).items():
             libc = 'musl' if key.endswith('-musl') else 'glibc'
             self.fixture(folder, self.linux_files, 'linux-' + key, f'sqlite_version=3.55.0\nlibc={libc}')
@@ -63,7 +65,11 @@ class ReleaseTests(unittest.TestCase):
         self.invoke('create')
         extracted = self.root / 'unpacked'
         self.invoke('verify', '--extract', str(extracted))
-        self.assertEqual(len(list(self.output.iterdir())), 10)
+        self.assertEqual(len(list(self.output.iterdir())), 14)
+        for arch in ('amd64', 'i386', 'arm64', 'armhf', 'riscv64'):
+            for suffix in ('', '-musl'):
+                name = f'sqliteodbc-cis-linux-{arch}{suffix}-{VERSION}.tar.gz'
+                self.assertTrue((self.output / name).is_file(), name)
         self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
@@ -73,6 +79,17 @@ class ReleaseTests(unittest.TestCase):
         for version in ('0.9.0', '0.9.0-rc.3', '0.9.0-test.42'):
             self.assertEqual(assets['linux_targets'](version), ('amd64', 'arm64'))
         self.assertEqual(assets['linux_targets']('0.8.0'), ('amd64',))
+
+        self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.1')), 6)
+        self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.2')), 10)
+
+    def test_incompatible_new_targets(self):
+        for name in ('armhf', 'riscv64', 'armhf-musl', 'riscv64-musl'):
+            with self.subTest(target=name):
+                self.extra[name] = self.arm
+                with self.assertRaisesRegex(ValueError, 'Wrong target'):
+                    self.invoke('create')
+                self.extra[name] = self.root / name
 
     def test_missing_musl_build(self):
         del self.extra['i386-musl']

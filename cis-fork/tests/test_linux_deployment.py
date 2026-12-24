@@ -142,16 +142,22 @@ def deployment(home, package, previous, old, manager, bundled):
         else:
             require(original_bytes[18:20] == machine, 'Invalid original machine type')
             file.write_bytes(original_bytes[:18] + foreign + original_bytes[20:])
-            error = 'Unsupported Linux ELF' if arch.endswith('-musl') or arch == 'i386' else f'Expected a Linux {arch} ELF file'
+            error = 'Unsupported Linux ELF' if arch.endswith('-musl') or arch in ('i386', 'armhf') else f'Expected a Linux {arch} ELF file'
         sums = mixed / 'SHA256SUMS'
         sums.write_text(sums.read_text().replace(digest(package / name), digest(file)))
         deploy('install', mixed, refusal=error)
         rejected()
         if name == 'build-info.txt':
             continue
-        # Even with a new checksum and the right CPU, a different libc is incompatible.
-        for bad in (original_bytes[:4] + bytes([3 - original_bytes[4]]) + original_bytes[5:],
-                    original_bytes.replace(b'libc.', b'libX.')):
+        # Refresh checksums for each incompatible class, libc or calling convention.
+        mutations = [original_bytes[:4] + bytes([3 - original_bytes[4]]) + original_bytes[5:],
+                     original_bytes.replace(b'libc.', b'libX.')]
+        if arch.startswith(('armhf', 'riscv64')):
+            # Substitute a soft-float EABI or LP64 without changing the CPU or libc.
+            offset, mask = (36, 0x600) if arch.startswith('armhf') else (48, 0x4)
+            flags = int.from_bytes(original_bytes[offset:offset+4], 'little') ^ mask
+            mutations.append(original_bytes[:offset] + flags.to_bytes(4, 'little') + original_bytes[offset+4:])
+        for bad in mutations:
             require(bad != original_bytes, 'Fixture mutation did not change the binary')
             file.write_bytes(bad)
             sums.write_text((package / 'SHA256SUMS').read_text().replace(digest(package / name), digest(file)))

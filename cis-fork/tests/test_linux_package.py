@@ -18,7 +18,10 @@ from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
-MACHINES = {(1, 3): ('i386', 'i386'), (2, 62): ('amd64', 'x86_64'), (2, 183): ('arm64', 'aarch64')}
+# Package name, musl interpreter suffix and Alpine libc suffix.
+MACHINES = {(1, 3): ('i386', 'i386', 'x86'), (2, 62): ('amd64', 'x86_64', 'x86_64'),
+            (2, 183): ('arm64', 'aarch64', 'aarch64'), (1, 40): ('armhf', 'armhf', 'armv7'),
+            (2, 243): ('riscv64', 'riscv64', 'riscv64')}
 PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
@@ -36,7 +39,7 @@ def target():
     machine = header[18:20]
     key = header[4], int.from_bytes(machine, 'little')
     require(key in MACHINES and header[4] * 4 == C.sizeof(C.c_void_p), f'Unsupported Python ABI {key}')
-    arch, loader = MACHINES[key]
+    arch, loader, _ = MACHINES[key]
     program = subprocess.check_output(['readelf', '-l', sys.executable], text=True, env={**os.environ, 'LC_ALL': 'C'})
     if f'ld-musl-{loader}.so.1' in program:
         arch += '-musl'
@@ -53,7 +56,8 @@ def select_manager(package, mode):
     else:
         # Debian multiarch paths, including a private target root under QEMU.
         triple = {'amd64': 'x86_64-linux-gnu', 'arm64': 'aarch64-linux-gnu',
-                  'i386': 'i386-linux-gnu'}.get(target()[0], '')
+                  'i386': 'i386-linux-gnu', 'armhf': 'arm-linux-gnueabihf',
+                  'riscv64': 'riscv64-linux-gnu'}.get(target()[0], '')
         directory = Path('/usr/lib') / triple
         if os.environ.get('QEMU_LD_PREFIX') and os.environ.get('PYTHONHOME'):
             directory = Path(os.environ['PYTHONHOME']) / 'lib' / triple
@@ -104,13 +108,16 @@ def elf(path, driver):
         header = stream.read(20)
     arch, machine = target()
     require(header[:6] == b'\x7fELF' + bytes([C.sizeof(C.c_void_p) // 4, 1]) and header[18:] == machine, f'Expected {arch} ELF: {path}')
+    if arch.startswith(('armhf', 'riscv64')):
+        detail = subprocess.check_output(['readelf', '-h', path], text=True, env={**os.environ, 'LC_ALL': 'C'})
+        abi = 'Version5 EABI, hard-float ABI' if arch.startswith('armhf') else 'double-float ABI'
+        require(abi in detail, f'Expected {abi} for {path}')
     dynamic = subprocess.check_output(['readelf', '-d', path], text=True, env={**os.environ, 'LC_ALL': 'C'})
     require('(RPATH)' not in dynamic and '(RUNPATH)' not in dynamic, 'Unexpected library search path')
     needed = set(re.findall(r'\(NEEDED\).*\[(.*?)\]', dynamic))
     expected = {'libc.so.6', 'libm.so.6'}
     if arch.endswith('-musl'):
-        loader = MACHINES[header[4], int.from_bytes(machine, 'little')][1]
-        cpu = 'x86' if loader == 'i386' else loader
+        cpu = MACHINES[header[4], int.from_bytes(machine, 'little')][2]
         expected = {f'libc.musl-{cpu}.so.1'}
     if path.name == 'libodbc.so.2':
         expected.discard('libm.so.6')

@@ -25,14 +25,8 @@ while read -r name; do
 done <debian/patches/series
 patch --batch --fuzz=0 -p1 <../sources/unixODBC-2.3.12-ansi-message.patch
 args=()
-if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
-    args=(--host=aarch64-linux-musl --build="$(gcc -dumpmachine)")
-elif [[ -n ${CIS_ARM64_ROOT:-} ]]; then
-    ltdl=${CIS_ARM64_LTDL_ROOT:-$CIS_ARM64_ROOT}/usr
-    test -f "$ltdl/include/ltdl.h"
-    test -f "$ltdl/lib/aarch64-linux-gnu/libltdl.so"
-    export CPPFLAGS="-I$ltdl/include" LDFLAGS="-L$ltdl/lib/aarch64-linux-gnu"
-    args=(--host=aarch64-linux-gnu --build="$(gcc -dumpmachine)")
+if [[ -n ${2:-} ]]; then
+    args=(--host="$2" --build="$(gcc -dumpmachine)")
 fi
 autoreconf -fi
 ./configure "${args[@]}" --prefix=/usr --sysconfdir=/etc --disable-static \
