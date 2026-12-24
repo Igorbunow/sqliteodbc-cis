@@ -918,6 +918,21 @@ both DLLs at MaxValueLength=128 with StepAPI off and on for direct W
 calls. Native Windows installation and native ARM64 execution of RC1
 remain separate acceptance steps.
 
+**Windows RC2, 2026-12-24.** The first RC1 combined run stopped at a
+Python import in the Altium provider test. See the [RC2 handoff](tests/WINDOWS-ACCEPTANCE.md#local-090-rc2-acceptance-plan).
+The local Windows pair from `b1cf2bd031be720dd979931603f43d8eb3384780`
+adds verified cleanup, folder choice, optional tool shortcuts and
+user/machine PATH with an architecture preference. The DSN and DBC
+dialogs target 800 by 600 at 96 DPI, with resource-sized buttons and
+edits. Both expose project and support links in About. A synthetic DBC
+round trip on a virtual 800 by 600 display preserved the original and
+changed only the selected BIGINT fields.
+
+The Debian amd64 port check passed for all four A/W connection routes.
+Keep the previous Linux RC1 evidence separate. Native Windows RC2
+acceptance, Linux candidate qualification and release automation are
+still pending.
+
 Review release automation separately, including asset lists, SHA-256, build
 identity and attestations. Keep historical downloads verifiable.
 A local cross-build alone cannot qualify a release target. Retain i386,

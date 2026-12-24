@@ -1,5 +1,49 @@
 # Windows driver acceptance
 
+## Local 0.9.0-rc.2 acceptance plan
+
+The laptop log for 20261224T144407.260901Z started with no installed
+product. It therefore proves RC1 setup and the installed clients only.
+Both DLLs, all 15 files, the eight installed client cases and both DBC
+converters passed. The combined x64 run stopped before provider testing
+when test_altium_plain imported verified_driver from test_altium_dblib.
+The latter moved to the live package verifier for the 0.8.0 draft.
+Commit 6685c13 imports the flat runtime verifier directly in both Altium
+clients and loads them before any upgrade. Keep the first log as failed.
+
+Use [transition_windows.py](transition_windows.py) with `--rc2` and the
+SHA-256 of TEST-SHA256SUMS. The complete installed RC1 is the recovery
+package. The new unsigned candidate was built from
+`b1cf2bd031be720dd979931603f43d8eb3384780`.
+Close all clients. Uninstall all five components, then select all five
+in RC2. Keep the original Program Files folder for DSN continuity.
+Leave all tool shortcut, PATH and x86 preference boxes clear. Expect
+`PASS Windows 0.9.0-rc.1 to 0.9.0-rc.2 upgrade and regression`.
+A retry on a complete RC2 installation skips both wizards and cannot
+by itself prove the upgrade. Native Windows results are pending.
+
+Local Wine checks used disposable prefixes. An installer rehearsal
+used a path with spaces, public desktop and nested Start menu folders,
+both PATH scopes and x86 preference. Removing x86 switched to x64
+and reduced twelve shortcuts to six. Full removal restored PATH.
+A staged .cis-remove file triggered a confirmation. Declining kept
+the installation. Accepting removed the verified components. A changed
+document blocked setup. An unrelated database marker survived removal.
+The offline test checks 24 component masks, long PATH entries, ownership
+and invalid menu names. These checks do not exercise native Windows UAC.
+
+The local Wine rehearsal used the following candidate. Both installed
+architectures and all 15 installed files matched. Windows Python
+loaded both Altium clients. The simulated transition and controller
+passed all 15 scenarios, including failed checks and cancellation.
+
+| Local RC2 evidence | SHA-256 |
+| --- | --- |
+| Package manifest | `d72029808898f7c03c281e9a22128540d7461d7ee40ceb58d71a8e5b1da5d124` |
+| Installer | `92cfc57eab957c26f11065bea336b0a3ac6b9636a34c25d7d2a26ba924e9695f` |
+| Uninstaller | `431d8b85ae7ff1e7c478541d379571e10f3989e0c675feb2e596e267fef65e2d` |
+| Test manifest | `4bb9de7f20b2f441b09124a858d61b3ed81c35c0c44883171332d4f4df7d1b6a` |
+
 ## Local 0.9.0-rc.1 acceptance plan
 
 Use [transition_windows.py](transition_windows.py) with `--rc09` and the

@@ -29,11 +29,15 @@ DRAFT = PACKS / 'cis-f49f79a'
 DRAFT_SETUP = DRAFT / 'sqliteodbc-cis-windows-0.8.0.exe'
 RC09 = PACKS / 'cis-229ec65'
 RC09_SETUP = RC09 / 'sqliteodbc-cis-windows-0.9.0-rc.1.exe'
+RC2 = PACKS / 'cis-b1cf2bd'
+RC2_SETUP = RC2 / 'sqliteodbc-cis-windows-0.9.0-rc.2.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
-PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT}
-INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP, RC09: RC09_SETUP}
-LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft', RC09: '0.9.0-rc.1'}
+PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09}
+INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP, RC09: RC09_SETUP, RC2: RC2_SETUP}
+LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
+         RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2'}
 REMOVERS = {
+    RC2: '431d8b85ae7ff1e7c478541d379571e10f3989e0c675feb2e596e267fef65e2d',
     RC09: '1bfc0654adf0a5fbcddf46d11a2044e657de32057b73801a7a84fb25afab6d00',
     DRAFT: '02d8997679fe0caf72610e84b57ad7447c62372a98110ee2d1dbb3a5e1049f5d',
     RC1: '3550d168f01405d0b1c4ae1540cc9598f319e511996b996acc6dd140fb1dfd65',
@@ -41,6 +45,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    RC2: ('d72029808898f7c03c281e9a22128540d7461d7ee40ceb58d71a8e5b1da5d124',
+          'b1cf2bd031be720dd979931603f43d8eb3384780', '0.9.0-rc.2', 'local'),
     RC09: ('053a77002554f1531c64904babdd4ffd15f40a8b1ed6ad2033d88d6e2c9b19e9',
            '229ec6533e662083af3e9709986137cf3f04d3bd', '0.9.0-rc.1', 'local'),
     DRAFT: ('e0a1ae28c47b5de06a55bc9026386ffb5840dba9ba68f7fdd256762ece7c5108',
@@ -670,7 +676,7 @@ def combined_x64(root, log, pin, files, *, candidate=NEW):
 
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09), 'Expected a combined upgrade target')
+    require(candidate in (RC1, DRAFT, RC09, RC2), 'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
     view = reg.KEY_WOW64_64KEY
@@ -709,6 +715,8 @@ def upgrade_pair(root, log, pin, files, candidate):
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
+        if candidate == RC2:
+            print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
         print(f'2/2 Install {LABEL[candidate]}. Keep all five components selected.', flush=True)
@@ -784,6 +792,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--rc2', action='store_const', const=RC2, dest='upgrade',
+                      help='Upgrade both 0.9.0-rc.1 drivers to RC2 and run both suites.')
     mode.add_argument('--rc09', action='store_const', const=RC09, dest='upgrade',
                       help='Upgrade both 0.8.0 drivers to 0.9.0-rc.1 and run both suites.')
     mode.add_argument('--draft', action='store_const', const=DRAFT, dest='upgrade',
