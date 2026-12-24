@@ -44,11 +44,11 @@ cp "$work/source.log" "$out/build.log"
 (
  cd "$work"
  cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" "$root/cis-fork/unicode/normalization_table.h" "$root/cis-fork/unicode/cis_cli_init.c" .
- cp "$here/sqlite-features.rsp" "$here/sqlite-win-vista.h" .
+ cp "$here/sqlite-features.rsp" "$here/sqlite-cli-clock.h" .
  echo "CIS package version: $version"
  echo "Shared SQLite feature flags"
  cat sqlite-features.rsp
- sha256sum sqlite-features.rsp sqlite-win-vista.h
+ sha256sum sqlite-features.rsp sqlite-cli-clock.h
  "${prefix}gcc" --version
  sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
  # Embed the same validated package version used by NSIS in the DLL.
@@ -57,13 +57,14 @@ cp "$work/source.log" "$out/build.log"
  sed -i "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
  "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c -o cis_unicode.o
  make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O="sqlite3a10n.o cis_unicode.o" \
-     SQLITE3_FEATURE_FLAGS='@sqlite-features.rsp -include sqlite-win-vista.h' ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1" sqlite3odbc.dll
+     SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1" sqlite3odbc.dll
  cp sqlite3odbc.dll sqlite3odbc-cis.dll
  # Same Unicode module, registered by the upstream shell startup hook.
  grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c || { echo "Missing SQLite CLI init hook" >&2; exit 1; }
  "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_cli_init.c -o cis_cli_init.o
- "${prefix}gcc" -O2 -include sqlite-win-vista.h @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
-     -o sqlite3.exe sqlite3/shell.c sqlite3/sqlite3.c cis_cli_init.o cis_unicode.o
+ "${prefix}gcc" -O2 -include sqlite-cli-clock.h @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
+     -c sqlite3/shell.c -o shell.o
+ "${prefix}gcc" -o sqlite3.exe shell.o sqlite3a10n.o cis_cli_init.o cis_unicode.o
  "${prefix}strip" sqlite3.exe
  "${prefix}objdump" -f sqlite3odbc-cis.dll
  "${prefix}objdump" -p sqlite3odbc-cis.dll > "$out/pe-info.txt"

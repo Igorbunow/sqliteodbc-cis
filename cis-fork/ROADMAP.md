@@ -1038,7 +1038,7 @@ from alpha.2 on ARMv7 and RV64GC with both libc variants under QEMU.
 **0.10.0-alpha.4 scope.** Add ARM64 to the [combined Windows installer](README.md#combined-windows-installer).
 On Windows 11 ARM64 choose native ARM64 by default or x64 for emulated
 clients. Keep x86 independent. Filter the component list by host and
-offer a full view. Check Vista-targeted x86/x64 PE imports separately
+offer a full view. Check Windows 7 RTM x86/x64 PE imports separately
 from legacy OS execution. Test both registry views, a temporary
 User DSN, selective removal, failed removal and rollback, replacement
 and final cleanup on disposable Windows ARM64 and x64 runners. Continue
@@ -1049,6 +1049,10 @@ review system manager acceptance on each new target. Keep Windows
 regression and combined release verification ahead of any RC decision.
 
 ## Later work
+
+Consider a separate XP/Vista compatibility build with the pinned SQLite
+3.53.4 profile. SQLite 3.54.0 dropped XP. Qualify the threading API,
+runtime, installer and clients on each legacy OS before distribution.
 
 Choose subsequent increments independently. Each requires a use case
 and an observable acceptance check. The [audit](AUDIT-0.8.0.md) records

@@ -20,15 +20,18 @@ PAYLOAD = DOCS | {f'{arch}/{name}' for arch in ARCHES for name in PROGRAMS}
 FILES = PAYLOAD | {SETUP, 'setup.log', 'build-info.txt'} | {f'{arch}/build.log' for arch in ARCHES}
 
 
-def vista_image(path, machine=0x14c):
-    """Reject newer PE subsystem targets and known post-Vista hard imports."""
+def win7_image(path, machine=0x14c):
+    """Reject newer PE subsystem targets and known post-Windows 7 hard imports."""
     data = path.read_bytes()
     pe, = struct.unpack_from('<I', data, 60)
     require(data[pe:pe+4] == b'PE\0\0' and
             struct.unpack_from('<H', data, pe + 4)[0] == machine, f'Wrong CPU: {path}')
-    require(struct.unpack_from('<HH', data, pe + 24 + 48) <= (6, 0), f'Newer subsystem: {path}')
-    table = subprocess.check_output(['i686-w64-mingw32-objdump', '-p', path], text=True)
-    for symbol in ('TryAcquireSRWLockExclusive', 'GetSystemTimePreciseAsFileTime',
+    require(struct.unpack_from('<HH', data, pe + 24 + 48) <= (6, 1), f'Newer subsystem: {path}')
+    prefix = 'i686' if machine == 0x14c else 'x86_64'
+    table = subprocess.check_output([prefix + '-w64-mingw32-objdump', '-p', path], text=True)
+    if path.name in PROGRAMS[:2]:
+        require('TryAcquireSRWLockExclusive' in table, f'{path} missing native SQLite try-lock')
+    for symbol in ('GetSystemTimePreciseAsFileTime',
                    'IsWow64Process2', 'GetMachineTypeAttributes', 'GetDpiForWindow'):
         require(not re.search(r'\b' + symbol + r'\b', table), f'{path} requires {symbol}')
 
@@ -48,14 +51,14 @@ def check(package, commit, *, mode='local', signing='unsigned'):
     inputs = ['cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
               'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c']
     inputs.extend('cis-fork/packaging/' + name for name in
-                  ('installer-options.nsh', 'installer-components.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh', 'sqlite-win-vista.h'))
+                  ('installer-options.nsh', 'installer-components.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh', 'sqlite-cli-clock.h'))
     for name in inputs:
         require(f'{digest(ROOT / name)}  {name}' in info, f'Unexpected input {name}')
-    vista_image(package / SETUP)
+    win7_image(package / SETUP)
     baseline = None
     for arch in ('x86', 'x64'):
         for name in PROGRAMS:
-            vista_image(package / arch / name, 0x8664 if arch == 'x64' else 0x14c)
+            win7_image(package / arch / name, 0x8664 if arch == 'x64' else 0x14c)
         driver = package / arch / 'sqlite3odbc-cis.dll'
         names = check_pe(driver, True, arch == 'x64')
         check_pe(package / arch / 'sqlite3.exe', False, arch == 'x64')
@@ -79,8 +82,8 @@ def check(package, commit, *, mode='local', signing='unsigned'):
         require(extracted == PAYLOAD | {'modern-wizard.bmp', 'nsDialogs.dll', 'System.dll', 'CisSetup.dll'},
                 f'Unexpected installer inventory {sorted(extracted)}')
         for name in ('nsDialogs.dll', 'System.dll', 'CisSetup.dll'):
-            vista_image(files / name)
-        print('PASS x86 installer, plug-ins and x86/x64 Vista PE import checks')
+            win7_image(files / name)
+        print('PASS x86 installer, plug-ins and x86/x64 Windows 7 PE import checks')
         for name in sorted(PAYLOAD):
             require(digest(files / name) == digest(package / name), f'Archive mismatch {name}')
     print('PASS combined package, 12 native programs, 6 shared documents, dialogs and ODBC exports')

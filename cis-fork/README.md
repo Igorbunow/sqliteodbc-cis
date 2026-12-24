@@ -1124,8 +1124,8 @@ CIS_LLVM_MINGW_BIN=/path/to/llvm-mingw/bin bash cis-fork/packaging/build-windows
 | --- | --- | --- | --- |
 | Windows 11 ARM64 | ARM64 | x64 for emulated applications | x86 |
 | Windows 10 ARM64 | ARM64 | None | x86 |
-| Windows x64 (Vista or later) | x64 | None | x86 |
-| Windows x86 (Vista or later) | None | None | x86 only, unverified |
+| Windows x64 (7 RTM or later) | x64 | None | x86 |
+| Windows x86 (7 RTM or later) | None | None | x86 only, unverified |
 
 The installer and its plug-ins are x86. A native OS query selects the
 registry view even under emulation. If IsWow64Process2 is unavailable,
@@ -1134,13 +1134,15 @@ complete list on the Drivers and tools page. Unavailable or conflicting
 choices are disabled. Showing them does not override the OS, the
 existing installation or the one-driver-per-registry-view rule.
 
-Vista is the x86/x64 build target, not a completed OS qualification.
-The package check inspects PE headers and rejects known newer imports.
-In the x86 and x64 SQLite builds, [TryAcquireSRWLockExclusive](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-tryacquiresrwlockexclusive)
-is optional. If absent, the nonrecursive [mutex try](https://sqlite.org/c3ref/mutex_alloc.html)
-reports busy. Blocking locks are unchanged. The x64 CLI falls back to
-GetSystemTimeAsFileTime when the precise clock is unavailable. Test
-on actual Vista and Windows 7 before promising deployment there.
+Windows 7 RTM (6.1, no service pack required by the version check)
+is the x86/x64 target. This is a build and import check. Qualification
+on real Windows 7 remains open. The stock engine uses
+[TryAcquireSRWLockExclusive](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-tryacquiresrwlockexclusive)
+for the nonblocking [mutex try](https://sqlite.org/c3ref/mutex_alloc.html).
+The x64 shell resolves the precise clock at runtime. Windows 7 uses
+GetSystemTimeAsFileTime with coarser timer resolution. The driver is
+unaffected. The build checks the installer, plug-ins, drivers and tools
+for known newer imports and validates the PE subsystem versions.
 
 On Windows on Arm, [x64 and ARM64 share the 64-bit registry](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation).
 The driver name is the same, so select one 64-bit version for your
@@ -1363,7 +1365,7 @@ or polling with matching capability reporting. The earlier x64 CLI imported
 Compiling the 3.53.4 shell object with `_WIN32_WINNT=0x0502` selected
 the VFS clock instead. A release for an older OS still requires a target
 architecture, toolchain and runtime checks, a PE import review, and
-installer, CLI and ODBC tests on that OS. The combined installer rejects Windows versions before Vista.
+installer, CLI and ODBC tests on that OS. The combined installer requires Windows 7 or later.
 
 ## GitHub Actions builds
 

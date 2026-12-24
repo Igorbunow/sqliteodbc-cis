@@ -214,8 +214,8 @@ FunctionEnd
 !macroend
 
 !macro FindRoot
-  ${IfNot} ${AtLeastWinVista}
-    !insertmacro Stop "This package requires Windows Vista or later."
+  ${IfNot} ${AtLeastWin7}
+    !insertmacro Stop "This package requires Windows 7 or later."
   ${EndIf}
   !insertmacro ShellCall host "" "" "" ""
   ${If} $Result != x86
