@@ -9,16 +9,17 @@ EXT = .exe
 XML = ../../../third_party/expat
 COMMON += $(addprefix $(OUT)/,xmlparse.o xmltok.o xmlrole.o xcs.o random_rand_s.o)
 ifneq ($(filter %aarch64-w64-mingw32-,$(MINGW)),)
-MAJOR = 10
-MINOR = 0
+# Target Windows 10 APIs but keep the LLVM-MinGW PE defaults on ARM64.
+# Explicit subsystem 10.0 fails in the native loader (llvm-mingw #511).
 WIN_TARGET = 0x0A00
+PE_VERSION =
 else
-MAJOR = 5
 MINOR = $(if $(findstring i686,$(MINGW)),1,2)
 WIN_TARGET = 0x050$(MINOR)
+PE_VERSION = ,--major-os-version,5,--minor-os-version,$(MINOR),--major-subsystem-version,5,--minor-subsystem-version,$(MINOR)
 endif
 FLAGS += -D_WIN32_WINNT=$(WIN_TARGET) -DWINVER=$(WIN_TARGET) -DUNICODE -D_UNICODE -DXML_STATIC -I. -I$(XML)
-LINK += -municode -static -s -Wl,--no-insert-timestamp,--major-os-version,$(MAJOR),--minor-os-version,$(MINOR),--major-subsystem-version,$(MAJOR),--minor-subsystem-version,$(MINOR)
+LINK += -municode -static -s -Wl,--no-insert-timestamp$(PE_VERSION)
 GUI = $(OUT)/win32.o $(OUT)/dialog.o
 GUI_LIBS = -mwindows -lcomctl32 -lcomdlg32 -lshell32
 else

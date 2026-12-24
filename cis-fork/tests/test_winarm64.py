@@ -29,6 +29,10 @@ def machine(path):
     require(flags & 2 and bool(flags & 0x2000) == (path.name == DLL), 'Wrong PE type')
     subsystem, = struct.unpack_from('<H', data, offset + 24 + 68)
     require(subsystem == (2 if path.name in (GUI, DLL) else 3), 'Unexpected subsystem')
+    if path.name in (DBC, GUI):
+        # Keep the pinned UCRT toolchain's subsystem version on both DBC programs.
+        require(struct.unpack_from('<HH', data, offset + 24 + 48) == (6, 0),
+                'Unexpected DBC subsystem version')
     if path.name in (DLL, CLI):
         source_id = re.search(rb'^#define SQLITE_SOURCE_ID\s+"([^"]+)"',
                               (ROOT / 'third_party/sqlite/sqlite3.h').read_bytes(), re.M)[1]
@@ -133,11 +137,21 @@ def main():
         work = Path(tmp)
         evidence = work / 'evidence'
         evidence.mkdir()
-        utilities(args, work)
+        failures = []
+        try:
+            utilities(args, work)
+        except (AssertionError, subprocess.SubprocessError, OSError) as exc:
+            print('FAIL utilities', exc, flush=True)
+            failures.append('utilities')
         for route in routes:
             for step in (0, 1):
-                case(args, evidence, work, route, step)
+                try:
+                    case(args, evidence, work, route, step)
+                except (AssertionError, subprocess.SubprocessError, OSError, ValueError) as exc:
+                    print('FAIL', route, step, exc, flush=True)
+                    failures.append(f'{route}-{step}')
     manifest(args.package, args.commit)
+    require(not failures, f'ARM64 failures {failures}')
     print('PASS Windows ARM64 client', len(routes) * 2, 'cases')
 
 
