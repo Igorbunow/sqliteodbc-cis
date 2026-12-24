@@ -2,7 +2,8 @@
 
 Check the target in build-info.txt before running the package. Use
 linux-amd64 on Debian 13 x86-64 and linux-arm64 on Debian 13 AArch64.
-The arm64 package is experimental pending native acceptance. Use a
+Native arm64 alpha.2 passed the full suite with the patched manager.
+This candidate still needs release verification. Use a
 64-bit client and unixODBC for the same architecture. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
@@ -198,8 +199,8 @@ correctly reports 18 bytes for this example. The driver cannot tell
 which ANSI requests the manager translated to identical W requests.
 
 We reproduced both symptoms on Debian amd64 with 2.3.11-2+deb12u1,
-2.3.12-2+deb13u1 and 2.3.14-2, and with 2.3.12-2+deb13u1 under
-AArch64 QEMU. Distribution backports may change the outcome. Test
+2.3.12-2+deb13u1 and 2.3.14-2, and with 2.3.12-2+deb13u1 on
+native Debian arm64 and under AArch64 QEMU. Distribution backports may change the outcome. Test
 the actual binary. SQL_DM_VER alone did not distinguish these builds.
 The 42 cases are seven SQLite errors across ODBC 2, 3 and 3.8 and
 two StepAPI settings. All underlying records agreed. The failure

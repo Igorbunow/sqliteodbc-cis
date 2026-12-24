@@ -763,7 +763,9 @@ python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse
 
 ### Linux arm64 test build
 
-ARM64 is experimental pending native acceptance. Use a clean Debian 13
+The [native alpha.2 results](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-arm64-090-alpha2)
+qualify ARM64 for RC testing with the packaged manager. The system
+manager retains the same narrow exception as amd64. Use a clean Debian 13
 checkout with the same prerequisites as the amd64 build. On native
 arm64, use the following commands. The test interpreter, unixODBC,
 driver and CLI must all target arm64. Use separate private prefixes.
@@ -819,6 +821,8 @@ read-only repository permissions and creates no release, tag or system DSN.
    `--allow-unixodbc-ansi-field`. The original strict step stays failed.
    Review both logs and the individual diagnostics before deciding on
    any exception. The bundled run always requires zero exceptions.
+   The [first native run](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-arm64-090-alpha2)
+   records the accepted system limitation and the strict failure.
 5. Check integrity and foreign keys on disposable copies of retained
    databases using the control CLI. It registers the CIS collation
    used by the normalization index. Download `arm64-acceptance-RUN-ATTEMPT`

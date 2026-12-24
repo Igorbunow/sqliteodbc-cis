@@ -833,7 +833,7 @@ and CLI machine with recomputed checksums. The amd64 test upgraded
 from 0.8.0. ARM64 has no earlier release. It used alpha.2 and a second
 local build from the same commit with CIS_BUILD_VERSION set to
 `0.9.0-alpha.2.test.1`. This checks switching and recovery within one
-source revision. Native ARM64 qualification is still pending.
+source revision. Native ARM64 qualification was still pending at this stage.
 
 The [portable probe](tests/test_portable_driver.py) was repeated after
 the fix on Linux amd64 and under QEMU for i386, ARM hard float, AArch64
@@ -868,17 +868,25 @@ The amd64 comparison used 0.8.0. ARM64 used the separate
 `0.9.0-alpha.2.test.1` control from `e6c4acc`. This exercises local
 version switching before the first native release.
 
-**Next decision.** Run both manager modes on native ARM64 with
-private profiles. Require full strict success for the bundled manager,
-review the system results independently and retain the native evidence
-before announcing support. The archive verifier now recognizes the
+**Native ARM64, 2026-12-24.** The [native alpha.2 report](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-arm64-090-alpha2)
+records 15 of 15 strict suites with the packaged manager. The system
+manager failed one suite in strict mode. A separate comparison matched
+the exact 42 ANSI deviations. The operator accepted this system-only
+limitation. The archived strict result stays red. Both deployment
+runs passed and 204 database copies passed integrity and foreign key
+checks. The archive verifier now recognizes the
 original 0.8.0 layout and requires all four manager files on 0.9.0.
 The five saved 0.8.0 release assets and nine offline layout tests passed.
 
 ### 3. Release decision
 
-Review native results and any omissions before selecting an RC. Review
-release automation separately, including asset lists, SHA-256, build
+**0.9.0-rc.1 approved on 2026-12-24.** Prepare a local combined
+Windows x86/x64 package and Linux amd64 and arm64 packages with bundled
+SQLite. Keep the tested driver sources unchanged. Distinguish the
+native ARM64 alpha.2 result from any cross-built RC checks. Native
+Windows installation and remote release builds require separate steps.
+
+Review release automation separately, including asset lists, SHA-256, build
 identity and attestations. Keep historical downloads verifiable.
 A local cross-build alone cannot qualify a release target. Retain i386,
 ARM hard float and RISC-V64 as direct regression controls.

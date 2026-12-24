@@ -676,10 +676,63 @@ All 126 underlying records matched across architectures and runs.
 Both corrected builds passed additional checks of the two ANSI entry
 points with ASCII, Cyrillic, Chinese and a 639-byte message. The amd64
 strict package regression passed all 15 suites, including eight pyodbc
-configurations. The comparison preceded integration into the Linux packages. Native ARM64 acceptance remains open.
+configurations. The comparison preceded integration into the Linux packages.
 
 For the affected managers use SQLGetDiagRec or SQLGetDiagRecA for
 the tested ASCII messages and retry with room for NUL. Prefer
 SQLGetDiagRecW for Unicode text. Recheck new manager builds in strict
 mode first. The explicit amd64 exception above stays limited to the
 observed pair of deviations.
+
+### Native Linux ARM64, 0.9.0-alpha.2
+
+On 2026-12-24 [Actions run 51601569320, attempt 1](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51601569320)
+built commit [9314317](https://github.com/Igorbunow/sqliteodbc-cis/commit/9314317d4107244bb53ca16cfb6b6b5790c48b9d)
+on a GitHub-hosted ARM64 runner with Debian 13.8 in a container.
+The runner reported ARM64, the kernel and Python reported aarch64,
+dpkg reported arm64 and GCC targeted aarch64-linux-gnu. The native
+build used bundled SQLite 3.55.0. The client used Python 3.13.5 and
+pyodbc 5.2.0. See the [procedure](../README.md#native-arm64-acceptance-on-github).
+
+**The Actions run failed.** The strict system step returned 1. Only
+sqlite_errors failed in that run. The separate comparison reproduced
+the same 42 paired results on the same driver. It did not replace the
+strict result. The operator accepted this exact limitation for the
+system manager on ARM64, following the amd64 policy above.
+
+| Manager and mode | Suites | Strict diagnostics | Explicit exceptions |
+| --- | --- | --- | --- |
+| Packaged unixODBC 2.3.12-cis1, strict | 15/15 | 126/126 | 0 |
+| Debian libodbc2 2.3.12-2+deb13u1, strict | 14/15 | 84/126 | 0 |
+| Same Debian manager, explicit comparison | 15/15 | 84 strict cases and 42 checked deviations | 42 |
+
+The raw three-byte ANSI fields and NULL lengths matched the comparison
+in all 42 cases. All 126 record lines and 18 database readbacks matched
+in all three modes and the earlier ARM64 QEMU run.
+All three passes checked 19,965 normalization vectors and eight pyodbc
+configurations. The control CLI verified integrity and foreign keys
+on 204 database copies. This includes repeated tests of the same cases.
+
+Each manager completed nine client launches and 17 expected refusals
+with private DSNs. With the bundled choice, four clients loaded the
+installed candidate manager, three loaded the installed control manager
+and two used the candidate package before installation or after removal.
+All nine system clients loaded the distribution library. The control
+was 0.9.0-alpha.2.test.1 built from the same source. This exercises
+upgrade, rollback and removal before a first stable arm64 release.
+
+| Verified item | SHA-256 |
+| --- | --- |
+| Candidate SHA256SUMS | `3b212b6d5d03e382d4af0083c2c9460b5c8100e993c96808a9f1c9033f6102fd` |
+| Control SHA256SUMS | `0e1ff89740c35f3ee5faf5880bd4bfc0ee732a7410870a14029c3ba2f57d0928` |
+| Candidate driver | `b24927d1625f10a3957e4cad2a506ee34d7c01b200d05b0e214e472947f78cb0` |
+| Candidate libodbc.so.2 | `a9fddf1e9e5a7bf1ed7ba6df506b63d8539f72791b3beec1910d72acd968a54b` |
+| System libodbc.so.2 | `d66012604a7e303354e2d8a34875d259415f522088c07673f9a83845028b252f` |
+| [Evidence ZIP](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51601569320/artifacts/17774626686) | `efc1bd497e94a1d62a281405ee1ef3ac85e5ae36c20aea874edb9a11878c0dc6` |
+
+The artifact is retained for 14 days. These results concern the
+native alpha.2 build. Verify later candidates against their own
+manifests. Use `--manager bundled` for strict acceptance. Always run
+`--manager system` strictly first. Only a separate system run may use
+`--allow-unixodbc-ansi-field`. It must report either the complete known
+signature or zero exceptions. Reject new or partial deviations.
