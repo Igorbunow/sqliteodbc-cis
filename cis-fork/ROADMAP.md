@@ -886,6 +886,38 @@ SQLite. Keep the tested driver sources unchanged. Distinguish the
 native ARM64 alpha.2 result from any cross-built RC checks. Native
 Windows installation and remote release builds require separate steps.
 
+**Local RC1 checks, 2026-12-24.** All packages used bundled SQLite
+3.55.0 from a clean checkout of
+`229ec6533e662083af3e9709986137cf3f04d3bd`. Only documentation and
+the version changed since the native ARM64 alpha.2 run.
+
+| Target | SHA-256 of the package's SHA256SUMS | Local verification |
+| --- | --- | --- |
+| Linux amd64 | `6171474813b63ec2526bcb258354020d87fc96f23628f48be13fecb12d32a3f3` | Debian 13 amd64 |
+| Linux arm64 | `c5def90543303023b2dbcac3e128ca6b6582dde7e91f3dc01a60ffb93d2fc00d` | Debian AArch64 userspace under QEMU |
+| Windows x86/x64 | `053a77002554f1531c64904babdd4ffd15f40a8b1ed6ad2033d88d6e2c9b19e9` | Unsigned combined installer and ZIP, Wine smoke tests |
+
+Both extracted Linux archives passed all 15 suites with
+`--manager bundled --regression`, including 126 diagnostic cases with
+zero exceptions, eight pyodbc configurations and 19,965 normalization
+vectors. With `--manager system` on amd64, only sqlite_errors failed
+(14 of 15 suites). The separate run with `--allow-unixodbc-ansi-field`
+passed all 15 suites with 42 expected deviations.
+
+The focused system diagnostic runs on both architectures matched
+the [native alpha.2 results](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-arm64-090-alpha2)
+for all 126 records and 18 readbacks. Strict mode reported the same
+42 failures across six ANSI groups. The explicit comparison accepted
+only those 42 cases. The ARM64 RC system check covered diagnostics
+only. The released 0.8.0 amd64 CLI verified integrity and foreign keys
+on copies of 240 amd64 and 104 ARM64 databases across the local runs.
+
+The Windows installer and extracted ZIP passed the combined package
+check. The same private Wine probe as alpha.1 verified both CLIs and
+both DLLs at MaxValueLength=128 with StepAPI off and on for direct W
+calls. Native Windows installation and native ARM64 execution of RC1
+remain separate acceptance steps.
+
 Review release automation separately, including asset lists, SHA-256, build
 identity and attestations. Keep historical downloads verifiable.
 A local cross-build alone cannot qualify a release target. Retain i386,
