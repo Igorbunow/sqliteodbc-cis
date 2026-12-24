@@ -10,7 +10,7 @@ permissions:
 
 # Both jobs use the signed package source, independent of workflow-only edits.
 env:
-  CANDIDATE: cc4363fe61bfd489dd15641883373f5b3ec21a7a
+  CANDIDATE: efa093262ffc07cf4d7520e06bf1f0eec5c49c8d
 
 jobs:
   build:
