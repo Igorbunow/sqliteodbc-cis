@@ -76,9 +76,11 @@ jobs:
             )
           }
           build_package candidate
+          grep -Fx "package=$(cat cis-fork/VERSION)" dist/candidate/build-info.txt
           tar xf dist/candidate/unixODBC-source.tar.gz -C dist
           export CIS_UNIXODBC_SOURCES="$PWD/dist/sources"
           CIS_BUILD_VERSION="$(cat cis-fork/VERSION).test.1" build_package control
+          grep -Fx "package=$(cat cis-fork/VERSION).test.1" dist/control/build-info.txt
       - name: Strict package regression with the bundled manager
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

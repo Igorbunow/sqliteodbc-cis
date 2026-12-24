@@ -936,8 +936,8 @@ installed x86/x64 checks. All 447 database copies passed integrity checks.
 to 560 by 420 at 96 DPI. Align DSN checkboxes in two columns and leave
 one spare row on Compatibility. Preserve the installer, DSN semantics,
 converter behavior and native control heights. The [RC3 handoff](tests/WINDOWS-ACCEPTANCE.md#local-090-rc3-acceptance-plan)
-records the local build and the Wine rehearsal. Verify the transition
-from the accepted RC2 on the laptop. Keep Linux RC1 evidence separate.
+records the local build and the Wine rehearsal. The laptop passed the RC2 to
+RC3 transition and all 38 combined stages. Keep Linux RC1 evidence separate.
 Linux candidate qualification and release automation remain pending.
 
 Review release automation separately, including asset lists, SHA-256, build

@@ -31,7 +31,14 @@ in the copy. The original stayed byte-identical.
 The RC2 removal and RC3 setup rehearsal verified 15 installed files.
 Windows Python checked the client imports and both registry views.
 The transition and controller simulations passed all 15 cases.
-Native Windows UAC, installation and acceptance remain pending.
+
+**Native Windows result, 20261224T162619.837707Z.** The full RC2 to RC3
+upgrade passed with both installed drivers, both DBC converters, the
+unchanged upgrade marker and all 38 combined stages. The six known
+ANSI diagnostic field length deviations remained visible. Both DLL
+hashes matched the candidate. Independent integrity and foreign key
+checks passed on 447 copies. All 525 original database and sidecar
+files remained unchanged. The operator accepted the compact layout.
 
 | Local RC3 evidence | SHA-256 |
 | --- | --- |
