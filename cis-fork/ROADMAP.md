@@ -938,7 +938,22 @@ one spare row on Compatibility. Preserve the installer, DSN semantics,
 converter behavior and native control heights. The [RC3 handoff](tests/WINDOWS-ACCEPTANCE.md#local-090-rc3-acceptance-plan)
 records the local build and the Wine rehearsal. The laptop passed the RC2 to
 RC3 transition and all 38 combined stages. Keep Linux RC1 evidence separate.
-Linux candidate qualification and release automation remain pending.
+
+**Linux RC3, 2026-12-24.** Debian amd64 at `241652a` and
+[native Debian ARM64 at 8b473c9](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51626496035)
+passed 15/15 bundled suites, including 126 diagnostic cases without
+exceptions. Both system runs passed 14/15 strictly. The ARM64 job stays
+red. Each strict log recorded exactly 42 missing ANSI field terminators.
+The explicit comparison passed 15/15 with 42 expected deviations on
+each host. Both managers passed deployment and rollback. Integrity and
+foreign keys passed on 204 copies per architecture. The native evidence
+ZIP SHA-256 is `cc7f13adc0fe3116a19a557dc141066a6328c980d1cbb8af34d210792f0e5d5b`.
+The separate cross-build ran SQLite 3.55.0 under QEMU.
+
+**0.9.0 release preparation.** Keep RC3 driver behavior. Package Windows
+x86/x64 and both Linux targets. Check the six files and their attestations
+before draft acceptance. The combined workflow run, release tag, draft
+and publication remain pending.
 
 Review release automation separately, including asset lists, SHA-256, build
 identity and attestations. Keep historical downloads verifiable.

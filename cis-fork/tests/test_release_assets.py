@@ -29,8 +29,11 @@ class ReleaseTests(unittest.TestCase):
         self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
                                                'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
         self.fixture(self.linux, self.linux_files, 'linux-amd64', 'sqlite_version=3.55.0')
-        (self.linux / 'cis-odbc').chmod(0o755)
-        (self.linux / 'sqlite3').chmod(0o755)
+        self.arm = self.root / 'arm64'
+        self.fixture(self.arm, self.linux_files, 'linux-arm64', 'sqlite_version=3.55.0')
+        for folder in (self.linux, self.arm):
+            (folder / 'cis-odbc').chmod(0o755)
+            (folder / 'sqlite3').chmod(0o755)
 
     def fixture(self, folder, names, target, status):
         for name in names:
@@ -46,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
         args = ['release-assets.py', action, str(self.output), '--commit', commit,
                 '--version', VERSION, '--run', '1234', *options]
         if action == 'create':
-            args.extend(['--windows', str(self.win), '--linux', str(self.linux)])
+            args.extend(['--windows', str(self.win), '--linux', str(self.linux), '--arm64', str(self.arm)])
         with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
             assets['main']()
 
@@ -57,11 +60,23 @@ class ReleaseTests(unittest.TestCase):
         self.invoke('create')
         extracted = self.root / 'unpacked'
         self.invoke('verify', '--extract', str(extracted))
-        self.assertEqual(len(list(self.output.iterdir())), 5)
+        self.assertEqual(len(list(self.output.iterdir())), 6)
         self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
+
+    def test_wrong_arm_target(self):
+        self.arm = self.linux
+        with self.assertRaisesRegex(ValueError, 'Wrong target'):
+            self.invoke('create')
+
+    def test_missing_arm_archive(self):
+        self.invoke('create')
+        next(self.output.glob('*arm64*.tar.gz')).unlink()
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, 'Unexpected files'):
+            self.invoke('verify')
 
     def test_original_linux_layout(self):
         self.assertEqual(assets['linux_files_for']('0.8.0'), {

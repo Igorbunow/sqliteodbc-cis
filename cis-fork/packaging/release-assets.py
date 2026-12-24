@@ -1,4 +1,4 @@
-"""Create or verify the five release files using the Python standard library."""
+"""Create or verify release files using the Python standard library."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -73,7 +73,7 @@ def signature(lines, mode):
     return signed, stamp
 
 
-def unpack(assets, folder, win, linux, windows_files, linux_files):
+def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
     """Write only expected regular files into a new directory. Never follow archive links."""
     folder.mkdir()
     expected = {f'{win}/{name}' for name in windows_files | {SUMS}}
@@ -84,17 +84,18 @@ def unpack(assets, folder, win, linux, windows_files, linux_files):
             path = folder / entry.filename
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(archive.read(entry))
-    expected = {f'{linux}/{name}' for name in linux_files | {SUMS}}
-    with tarfile.open(assets / (linux + '.tar.gz'), 'r:gz') as archive:
-        require(sorted(archive.getnames()) == sorted(expected), 'Unexpected Linux archive contents')
-        for entry in archive.getmembers():
-            require(entry.isfile(), 'Expected regular Linux file')
-            path = folder / entry.name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(archive.extractfile(entry).read())
-            if path.name in ('sqlite3', 'cis-odbc'):
-                require(entry.mode & 0o111, f'{path.name} lacks execute permission')
-                path.chmod(0o755)
+    for linux in linux_packages:
+        expected = {f'{linux}/{name}' for name in linux_files | {SUMS}}
+        with tarfile.open(assets / (linux + '.tar.gz'), 'r:gz') as archive:
+            require(sorted(archive.getnames()) == sorted(expected), 'Unexpected Linux archive contents')
+            for entry in archive.getmembers():
+                require(entry.isfile(), 'Expected regular Linux file')
+                path = folder / entry.name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(archive.extractfile(entry).read())
+                if path.name in ('sqlite3', 'cis-odbc'):
+                    require(entry.mode & 0o111, f'{path.name} lacks execute permission')
+                    path.chmod(0o755)
 
 
 def main():
@@ -107,25 +108,33 @@ def main():
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
     parser.add_argument('--linux', type=Path)
+    parser.add_argument('--arm64', type=Path)
     parser.add_argument('--extract', type=Path, help='New directory for inspection after verification')
     args = parser.parse_args()
     require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', args.version),
             'Invalid version')
     require(re.fullmatch('[0-9a-f]{40}', args.commit), 'Invalid commit')
     win = 'sqliteodbc-cis-windows-' + args.version
-    linux = 'sqliteodbc-cis-linux-amd64-' + args.version
+    linux_packages = {f'sqliteodbc-cis-linux-amd64-{args.version}': ('linux-amd64', args.linux)}
+    if args.version != '0.8.0':
+        linux_packages[f'sqliteodbc-cis-linux-arm64-{args.version}'] = ('linux-arm64', args.arm64)
+    else:
+        require(not args.arm64, 'Unexpected ARM64 package for 0.8.0')
     setup = win + '.exe'
     windows_files = WINDOWS | {setup}
     linux_files = linux_files_for(args.version)
-    outer = {INFO, setup, win + '.zip', linux + '.tar.gz'}
+    outer = {INFO, setup, win + '.zip'} | {name + '.tar.gz' for name in linux_packages}
     assets = args.assets
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         if args.action == 'create':
             require(args.windows and args.linux and args.run and re.fullmatch('[1-9][0-9]*', args.run),
-                    'Creation needs both builds and a run ID')
-            for source, target, name, names in ((args.windows, 'windows-x86-x64', win, windows_files),
-                                                (args.linux, 'linux-amd64', linux, linux_files)):
+                    'Creation needs all builds and a run ID')
+            sources = [(args.windows, 'windows-x86-x64', win, windows_files)]
+            for name, (target, source) in linux_packages.items():
+                require(source, f'Missing {target} package')
+                sources.append((source, target, name, linux_files))
+            for source, target, name, names in sources:
                 check(source, names)
                 lines = identity(source, args, 'local', target)
                 dest = stage / name
@@ -134,15 +143,16 @@ def main():
                 (dest / INFO).write_text('\n'.join(lines) + '\n', encoding='utf-8')
                 write_sums(dest, names)
             signed, stamp = signature(identity(stage / win, args, args.mode), args.mode)
-            sqlite = field(identity(stage / linux, args, args.mode), 'sqlite_version')
+            sqlite = field(identity(stage / next(iter(linux_packages)), args, args.mode), 'sqlite_version')
             assets.mkdir()
             shutil.copyfile(stage / win / setup, assets / setup)
             with zipfile.ZipFile(assets / (win + '.zip'), 'x', zipfile.ZIP_DEFLATED) as archive:
                 for name in sorted(windows_files | {SUMS}):
                     archive.write(stage / win / name, f'{win}/{name}')
-            with tarfile.open(assets / (linux + '.tar.gz'), 'x:gz') as archive:
-                for name in sorted(linux_files | {SUMS}):
-                    archive.add(stage / linux / name, f'{linux}/{name}', recursive=False)
+            for linux in linux_packages:
+                with tarfile.open(assets / (linux + '.tar.gz'), 'x:gz') as archive:
+                    for name in sorted(linux_files | {SUMS}):
+                        archive.add(stage / linux / name, f'{linux}/{name}', recursive=False)
             (assets / INFO).write_text(
                 f'package={args.version}\nmode={args.mode}\ncommit={args.commit}\ntree=clean\n'
                 f'sqlite_source=bundled\nsqlite_version={sqlite}\nrun={RUN}{args.run}\n'
@@ -154,17 +164,18 @@ def main():
         require(re.fullmatch(re.escape(RUN) + '[1-9][0-9]*', run)
                 and (not args.run or run == RUN + args.run), 'Wrong build URL')
         root = stage / 'unpacked'
-        unpack(assets, root, win, linux, windows_files, linux_files)
+        unpack(assets, root, win, linux_packages, windows_files, linux_files)
         check(root / win, windows_files)
-        check(root / linux, linux_files)
         wi = identity(root / win, args, args.mode, 'windows-x86-x64')
-        li = identity(root / linux, args, args.mode, 'linux-amd64')
         require((root / win / setup).read_bytes() == (assets / setup).read_bytes(), 'Installer differs')
         require(signature(wi, args.mode) == signature(lines, args.mode), 'Signing status differs')
-        require(field(li, 'sqlite_version') == field(lines, 'sqlite_version'), 'SQLite version differs')
+        for linux, (target, _) in linux_packages.items():
+            check(root / linux, linux_files)
+            li = identity(root / linux, args, args.mode, target)
+            require(field(li, 'sqlite_version') == field(lines, 'sqlite_version'), 'SQLite version differs')
         if args.extract:
             shutil.copytree(root, args.extract)
-        print('PASS five assets, both archive manifests, identical installer and build identity')
+        print(f'PASS {len(outer)+1} assets, all archive manifests, identical installer and build identity')
 
 
 if __name__ == '__main__':
