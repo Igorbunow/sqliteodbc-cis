@@ -1,10 +1,19 @@
-# SQLite ODBC CIS for Linux amd64 and arm64
+# SQLite ODBC CIS for Linux
 
-Check the target in build-info.txt before running the package. Use
-linux-amd64 on Debian 13 x86-64 and linux-arm64 on Debian 13 AArch64.
-Both native architectures passed the 0.9.0 regression suite with the
-packaged manager. Use a
-64-bit client and unixODBC for the same architecture. This is an
+Check target and libc in build-info.txt. Select the **client process**
+architecture and C library, including when running an i386 application
+on an amd64 kernel. The CLI, driver, Python used for deployment,
+libodbcinst and both choices of libodbc must agree. Keep a separate
+private prefix per target. A musl package requires a musl process.
+
+| Application | Debian with glibc | Alpine with musl |
+| --- | --- | --- |
+| 64-bit x86 | linux-amd64 | linux-amd64-musl |
+| 32-bit x86 | linux-i386 | linux-i386-musl |
+| 64-bit ARM | linux-arm64 | linux-arm64-musl |
+
+Stable 0.9.0 covers Debian 13 amd64 and arm64. The remaining targets
+are under test in 0.10.0. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
@@ -22,13 +31,15 @@ evaluated them. Wide calls preserved the text in both locales.
 2. Check the CLI with
    `./sqlite3 -batch -init /dev/null :memory: 'SELECT sqlite_version();'`.
    The driver needs libodbcinst.so.2 and clients use libodbc.so.2.
-   Both binaries use glibc and libm. See build-info.txt for versions.
+   The packaged manager also needs libltdl.so.7. Check build-info.txt
+   for the exact dependencies and libc. Use a dynamically linked Python
+   with ELF section headers for the optional deployment helper.
 3. For a private test, use an empty temporary directory as HOME and
    ODBCSYSINI in a new shell. Set ODBCINI to the absolute path of
    .odbc.ini inside that directory. Copy odbc.ini.example there as
    .odbc.ini. Replace the two /absolute/path prefixes with the
    actual driver and test database directories. Use a disposable,
-   existing database. Connect with DSN=CISExample from a 64-bit
+   existing database. Connect with DSN=CISExample from a matching
    unixODBC application in the same shell. Expect read-only access.
    Update the paths if you move either file.
 4. Close the client and the temporary shell when done. No system
@@ -74,7 +85,7 @@ NoCreat=1
 ReadOnly=1
 ~~~
 
-Launch the 64-bit client in a subshell with a private unixODBC registry.
+Launch the matching client in a subshell with a private unixODBC registry.
 The system driver list is hidden in this subshell. The following example
 requires pyodbc. It reads the engine version through the named DSN.
 

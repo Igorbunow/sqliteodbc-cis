@@ -122,7 +122,7 @@ def deployment(home, package, previous, old, manager, bundled):
     probe(previous)
     # Recompute receipts so architecture errors are independent of checksum errors.
     arch, machine = target()
-    other, foreign = ('arm64', b'\xb7\x00') if arch == 'amd64' else ('amd64', b'\x3e\x00')
+    other, foreign = ('arm64', b'\xb7\x00') if arch.startswith('amd64') else ('amd64', b'\x3e\x00')
     for name in ('build-info.txt', 'sqlite3', 'libodbc.so.2', f'sqlite3odbc-cis-{PACKAGE}.so'):
         mixed = shutil.copytree(package, home / ('mixed-' + name))
         file = mixed / name
@@ -133,12 +133,23 @@ def deployment(home, package, previous, old, manager, bundled):
         else:
             require(original_bytes[18:20] == machine, 'Invalid original machine type')
             file.write_bytes(original_bytes[:18] + foreign + original_bytes[20:])
-            error = f'Expected a Linux {arch} ELF file'
+            error = 'Unsupported Linux ELF' if arch.endswith('-musl') or arch == 'i386' else f'Expected a Linux {arch} ELF file'
         sums = mixed / 'SHA256SUMS'
         sums.write_text(sums.read_text().replace(digest(package / name), digest(file)))
         deploy('install', mixed, refusal=error)
         require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
                 'Architecture mismatch changed the active package')
+        if name == 'build-info.txt':
+            continue
+        # Even with a new checksum and the right CPU, a different libc is incompatible.
+        for bad in (original_bytes[:4] + bytes([3 - original_bytes[4]]) + original_bytes[5:],
+                    original_bytes.replace(b'libc.', b'libX.')):
+            require(bad != original_bytes, 'Fixture mutation did not change the binary')
+            file.write_bytes(bad)
+            sums.write_text((package / 'SHA256SUMS').read_text().replace(digest(package / name), digest(file)))
+            deploy('install', mixed, refusal='Unsupported Linux ELF')
+            require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
+                    'ABI mismatch changed the active package')
     broken = shutil.copytree(package, home / 'broken')
     (broken / 'sqlite3').write_bytes((broken / 'sqlite3').read_bytes() + b'x')
     deploy('install', broken, refusal='Checksum mismatch')
@@ -209,7 +220,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('--manager', choices=('bundled', 'system'), default='bundled',
-                        help='Select the patched package manager (default) or the Debian system manager')
+                        help='Select the patched package manager (default) or the system manager')
     parser.add_argument('--previous', type=Path, required=True, help='Extracted Linux alpha.2 or newer')
     parser.add_argument('--commit', help='Require this clean source commit for the new package')
     args = parser.parse_args()

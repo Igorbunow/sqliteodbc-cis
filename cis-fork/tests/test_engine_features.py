@@ -231,9 +231,9 @@ def connection(dll, db):
 
 
 def run(args, folder):
-    require(C.sizeof(P) == 8, 'Use 64-bit Python')
     print('Mode', 'baseline' if args.baseline else 'parity')
     if WINDOWS:
+        require(C.sizeof(P) == 8, 'Use 64-bit Python')
         print('Windows build', sys.getwindowsversion().build, 'manifest', args.manifest)
         dll, cli, installer = installed(args)
         print(installer.name, installer.stat().st_size, digest(installer))

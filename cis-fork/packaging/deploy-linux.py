@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage trusted Linux amd64 or arm64 CIS packages in a dedicated private directory."""
+"""Stage trusted Linux CIS packages in a dedicated private directory."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -8,14 +8,15 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
+import sys
 import tempfile
 
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z]+(?:[.-][0-9a-zA-Z]+)*)?')
 COMMON = {'sqlite3', 'license.terms', 'UNICODE-LICENSE.txt', 'README.md',
           'odbc.ini.example', 'build-info.txt'}
-# Debian ELF64 little-endian e_machine values. Use this process's target,
-# never an architecture selected by the package under inspection.
-TARGETS = {'x86_64': ('amd64', 62), 'aarch64': ('arm64', 183)}
+# Little-endian ELF class and machine, followed by the Alpine libc name.
+TARGETS = {(1, 3): ('i386', 'x86'), (2, 62): ('amd64', 'x86_64'), (2, 183): ('arm64', 'aarch64')}
 REGISTRY = 'odbcinst.ini'
 ACTIVE = 'current'
 ALIAS = 'driver.so'
@@ -36,6 +37,42 @@ def library(version):
     return f'sqlite3odbc-cis-{version}.so'
 
 
+def elf_target(data, name):
+    """Identify a dynamic ELF by class, machine and DT_NEEDED without executing it."""
+    error = f'Unsupported Linux ELF file for {name}'
+    check(len(data) >= 64 and data[:4] == b'\x7fELF' and data[5] == 1, error)
+    key = data[4], int.from_bytes(data[18:20], 'little')
+    check(key in TARGETS, error)
+    arch, cpu = TARGETS[key]
+    # Both ELF classes have the same section order but different word sizes.
+    word = 'I' if data[4] == 1 else 'Q'
+    offset = struct.unpack_from('<' + word, data, 32 if word == 'I' else 40)[0]
+    size, count = struct.unpack_from('<HH', data, 46 if word == 'I' else 58)
+    section = struct.Struct('<II' + word * 4 + 'II' + word * 2)
+    check(size == section.size and offset + count * size <= len(data), error)
+    sections = list(section.iter_unpack(data[offset:offset + count * size]))
+    dynamic = [row for row in sections if row[1] == 6]  # SHT_DYNAMIC
+    check(len(dynamic) == 1, error)
+    start, length, link = dynamic[0][4:7]
+    check(link < count and sections[link][1] == 3, error)  # SHT_STRTAB
+    base, limit = sections[link][4:6]
+    entry = struct.Struct('<' + word * 2)
+    check(start + length <= len(data) and length % entry.size == 0 and base + limit <= len(data), error)
+    libraries = []
+    for tag, value in entry.iter_unpack(data[start:start + length]):
+        if tag == 0:
+            break
+        if tag == 1:
+            end = data.find(b'\0', base + value, base + limit)
+            check(end != -1, error)
+            libraries.append(data[base + value:end])
+    libc = [lib for lib in libraries if lib.startswith(b'libc.')]
+    if libc == [b'libc.so.6']:
+        return arch
+    check(libc == [f'libc.musl-{cpu}.so.1'.encode()], error)
+    return arch + '-musl'
+
+
 def verify(folder, installed=False):
     """Validate a fixed file list. Never use paths supplied by the checksum file."""
     check(stat.S_ISDIR(folder.lstat().st_mode), f'Expected a directory at {folder}')
@@ -43,9 +80,12 @@ def verify(folder, installed=False):
     versions = [line[8:] for line in lines if line.startswith('package=')]
     check(len(versions) == 1 and VERSION.fullmatch(versions[0]), 'Invalid CIS package version')
     version = versions[0]
-    target = TARGETS.get(os.uname().machine)
-    check(target is not None, 'Expected Linux amd64 or arm64')
-    arch, machine = target
+    # A 32-bit interpreter on an amd64 kernel still needs i386 libraries.
+    arch = elf_target(Path(sys.executable).read_bytes(), 'Python')
+    libc = 'musl' if arch.endswith('-musl') else 'glibc'
+    declared = [line for line in lines if line.startswith('libc=')]
+    check(declared == [f'libc={libc}'] or (not declared and arch in ('amd64', 'arm64')),
+          f'Expected libc={libc}')
     for field in (f'target=linux-{arch}', 'sqlite_source=bundled', 'driver_ver=0.99991'):
         key = field.split('=')[0] + '='
         check([line for line in lines if line.startswith(key)] == [field], f'Expected {field}')
@@ -67,7 +107,7 @@ def verify(folder, installed=False):
     for name in files:
         data = regular(folder / name)
         if name in ('sqlite3', library(version), 'libodbc.so.2'):
-            check(data[:6] == b'\x7fELF\x02\x01' and data[18:20] == machine.to_bytes(2, 'little'),
+            check(elf_target(data, name) == arch,
                   f'Expected a Linux {arch} ELF file for {name}')
         expected.append(f'{sha256(data).hexdigest()}  {name}')
     check(os.access(folder / 'sqlite3', os.X_OK), 'The packaged CLI is not executable')

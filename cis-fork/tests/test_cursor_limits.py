@@ -30,6 +30,7 @@ def option(api, st, key, value):
 
 
 def scans(api, db, step, kind, note):
+    large_limit = 2**32 + 1 if C.sizeof(UL) == 8 else 2**32 - 1
     streamed = step and kind == 0
     bits = I()
     api.ok(api.info(db, (147, 151, 145, 168)[kind], C.byref(bits), 4, None), 'Cursor capabilities')
@@ -44,7 +45,7 @@ def scans(api, db, step, kind, note):
             option(api, st, 25, C.addressof(status))
             api.ok(api.bind(st, 1, 4, ids, 4, lengths), 'Bind key')
             api.ok(api.prepare(st, api.inbuf(QUERY), -3), 'Prepare ordered result')
-            for limit in (2, 1, 4, 5, 0, 2**32 + 1):
+            for limit in (2, 1, 4, 5, 0, large_limit):
                 note('Testing', 'scan', step, kind, width, limit)
                 option(api, st, 1, limit)
                 require(api.attr(st, 1) == limit, 'Truncated SQL_ATTR_MAX_ROWS')
@@ -286,7 +287,7 @@ def write_counts(api, db, more, cancel, note, unit=1):
         api.ok(api.exec(st, api.inbuf(batch), -3), 'View write')
         check(st, -1)
         api.ok(more(st), 'New count after unknown')
-        check(st, unit)
+        check(st, reported_total(unit, 1))
         api.ok(more(st), 'No matching rows')
         check(st, 0)
         require(more(st) == 100, 'Extra batch result')

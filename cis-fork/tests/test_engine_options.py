@@ -12,13 +12,16 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, DRIVER, I, P, ROOT, S, U, WIN, require
 from test_engine_features import digest, installed, shell
 
-SETTINGS = dict(CacheSize='-4096', MmapSize='4294967296', TempStore='Memory',
+# The mapping must fit the address space. File size limits remain 64-bit.
+MMAP_MAX = 68719476736 if C.sizeof(P) == 8 else 2147418112
+MMAP = min(4294967296, MMAP_MAX)
+SETTINGS = dict(CacheSize='-4096', MmapSize=str(MMAP), TempStore='Memory',
                 MaxSQLLength='256', MaxValueLength='512', MaxVariableNumber='2',
                 WalAutoCheckpoint='7', JournalSizeLimit='8589934592')
 PRAGMAS = ('cache_size', 'mmap_size', 'temp_store', 'wal_autocheckpoint', 'journal_size_limit')
-EXPECTED = (-4096, 4294967296, 2, 7, 8589934592)
+EXPECTED = (-4096, MMAP, 2, 7, 8589934592)
 INVALID = ('CacheSize=-2147483648', 'CacheSize=2147483648', 'CacheSize=1.5',
-           'CacheSize={1;PRAGMA journal_mode=WAL}', 'MmapSize=-1', 'MmapSize=68719476737',
+           'CacheSize={1;PRAGMA journal_mode=WAL}', 'MmapSize=-1', f'MmapSize={MMAP_MAX + 1}',
            'TempStore=ram', 'TempStore=3', 'MaxSQLLength=0', 'MaxSQLLength=1000000001',
            'MaxValueLength=29', 'MaxValueLength=1000000001', 'MaxVariableNumber=-1',
            'MaxVariableNumber=32767', 'WalAutoCheckpoint=-1', 'WalAutoCheckpoint=2147483648',
@@ -122,10 +125,10 @@ def boundaries(api, base, note):
                     'JournalSizeLimit=0;MaxVariableNumber=0;') as db:
         require(settings(api, db) == (0, 0, 0, 0, 0), 'Zero and Default')
         failure(api, db, 'SELECT ?', 1, prepare=True)
-    with api.opened(base + 'CacheSize=64;MmapSize=68719476736;TempStore=File;WalAutoCheckpoint=2147483647;'
+    with api.opened(base + f'CacheSize=64;MmapSize={MMAP_MAX};TempStore=File;WalAutoCheckpoint=2147483647;'
                     'JournalSizeLimit=9223372036854775807;MaxVariableNumber=32766;'
                     'MaxSQLLength=1000000000;MaxValueLength=1000000000;') as db:
-        require(settings(api, db) == (64, 68719476736, 1, 2147483647, 9223372036854775807),
+        require(settings(api, db) == (64, MMAP_MAX, 1, 2147483647, 9223372036854775807),
                 'Pragma maxima')
         require(limits(api, db) == (1000000000, 1000000000), 'Limit maxima')
     with api.opened(base + 'CacheSize=-1;TempStore=2;JournalSizeLimit=-1;') as db:

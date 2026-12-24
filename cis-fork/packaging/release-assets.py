@@ -20,6 +20,18 @@ LINUX = COMMON | {'sqlite3', 'deploy-linux.py', 'odbc.ini.example'}
 MANAGER = {'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 
 
+PLATFORMS = ('amd64', 'arm64', 'i386', 'amd64-musl', 'arm64-musl', 'i386-musl')
+
+
+def linux_targets(version):
+    major, minor, _ = map(int, version.split('-')[0].split('.'))
+    if (major, minor) == (0, 8):
+        return ('amd64',)
+    if (major, minor) == (0, 9):
+        return ('amd64', 'arm64')
+    return PLATFORMS
+
+
 def linux_files_for(version):
     # Select the exact layout by the requested version, never by missing archive members.
     files = LINUX | {f'sqlite3odbc-cis-{version}.so'}
@@ -59,6 +71,8 @@ def identity(folder, args, mode, target=None):
     expected = dict(package=args.version, commit=args.commit, mode=mode, tree='clean', sqlite_source='bundled')
     if target:
         expected['target'] = target
+        if target.startswith('linux-') and linux_targets(args.version) == PLATFORMS:
+            expected['libc'] = 'musl' if target.endswith('-musl') else 'glibc'
     for key, value in expected.items():
         require(field(lines, key) == value, f'Wrong {key} in {folder}')
     return lines
@@ -108,18 +122,23 @@ def main():
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
     parser.add_argument('--linux', type=Path)
-    parser.add_argument('--arm64', type=Path)
+    for platform in PLATFORMS[1:]:
+        parser.add_argument('--' + platform, type=Path)
     parser.add_argument('--extract', type=Path, help='New directory for inspection after verification')
     args = parser.parse_args()
     require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', args.version),
             'Invalid version')
     require(re.fullmatch('[0-9a-f]{40}', args.commit), 'Invalid commit')
     win = 'sqliteodbc-cis-windows-' + args.version
-    linux_packages = {f'sqliteodbc-cis-linux-amd64-{args.version}': ('linux-amd64', args.linux)}
-    if args.version != '0.8.0':
-        linux_packages[f'sqliteodbc-cis-linux-arm64-{args.version}'] = ('linux-arm64', args.arm64)
-    else:
-        require(not args.arm64, 'Unexpected ARM64 package for 0.8.0')
+    linux_packages = {}
+    targets = linux_targets(args.version)
+    for platform in PLATFORMS:
+        source = args.linux if platform == 'amd64' else getattr(args, platform.replace('-', '_'))
+        if platform in targets:
+            target = 'linux-' + platform
+            linux_packages[f'sqliteodbc-cis-{target}-{args.version}'] = target, source
+        else:
+            require(not source, f'Unexpected {platform} package for {args.version}')
     setup = win + '.exe'
     windows_files = WINDOWS | {setup}
     linux_files = linux_files_for(args.version)

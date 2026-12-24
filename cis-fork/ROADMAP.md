@@ -1,7 +1,8 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-24.** [0.8.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
-is the stable release for Windows x86 and x64 and Linux amd64.
+**Updated 2026-12-24.** [0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
+is the stable release for Windows x86 and x64 and Linux amd64 and arm64.
+Current development covers [Linux i386 and musl](#010-linux-i386-and-musl).
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -21,7 +22,9 @@ Earlier milestone descriptions below record their original scope and results.
 | 10 · 0.8 | Linux amd64 and Windows x86 | Extend verified deployment beyond x64 while preserving existing Windows clients. |
 | 11 · 0.9 | Exact Unicode output lengths | Case functions reject valid values on the configured byte boundary. |
 | 12 · 0.9 | Linux ARM64 with unixODBC | Qualify another 64-bit Linux target with target-specific packaging and native tests. |
-| 13 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
+| 13 · 0.10 | Linux i386 with glibc | Exercise the complete 32-bit ODBC path. |
+| 14 · 0.10 | Linux amd64, i386 and arm64 with musl | Match the target libc throughout the client stack. |
+| 15 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -963,14 +966,30 @@ passed. The verified draft was published as stable v0.9.0 without a rebuild.
 A local cross-build alone cannot qualify a release target. Retain i386,
 ARM hard float and RISC-V64 as direct regression controls.
 
+## 0.10 Linux i386 and musl
+
+Approved for development on 2026-12-24 from `aadcd1e`. Retain Windows
+x86/x64 and the two glibc archive names. Use one [build entry
+point](README.md#linux-i386-and-musl-test-builds) and separate prefixes.
+
+1. Build Debian i386. Verify the 32-bit client, manager, driver and CLI,
+   SQLLEN around INT32_MAX, indicator buffers, BIGINT, settings, BLOB
+   streaming and rollback. Repeat amd64 and arm64 checks.
+2. Build the same three targets with musl. Append -musl to the CPU
+   name before the version. Verify architecture, ELF class and libc of
+   all three binaries and reject mixed installations before activation.
+3. For each target run the complete relocated suite, private upgrade,
+   rollback and removal with both managers. Require strict bundled
+   diagnostics. Report system results independently. Keep emulation
+   distinct from native qualification.
+4. Verify the six archives, combined Windows package and release
+   metadata together. Native runners, a release candidate and release
+   operations are separate decisions. No host installation is required
+   for the Linux checks.
+
 ## Later work
 
-**Proposed for 0.10.0, Linux i386.** Keep four-byte SQLLEN coverage
-in the direct 0.9 matrix. Before adding a package, verify an ELF32
-driver and CLI with a 32-bit unixODBC stack and client. Check
-row counts around INT32_MAX, guarded data and indicator buffers,
-64-bit identifiers, streamed transfers and private upgrades. Keep
-ARM hard float and RISC-V64 on their own qualification paths.
+Keep ARM hard float and RISC-V64 on their own qualification paths.
 
 Choose subsequent increments independently. Each requires a use case
 and an observable acceptance check. The [audit](AUDIT-0.8.0.md) records

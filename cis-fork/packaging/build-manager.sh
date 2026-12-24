@@ -25,7 +25,9 @@ while read -r name; do
 done <debian/patches/series
 patch --batch --fuzz=0 -p1 <../sources/unixODBC-2.3.12-ansi-message.patch
 args=()
-if [[ -n ${CIS_ARM64_ROOT:-} ]]; then
+if [[ -n ${CIS_ARM64_MUSL_ROOT:-} ]]; then
+    args=(--host=aarch64-linux-musl --build="$(gcc -dumpmachine)")
+elif [[ -n ${CIS_ARM64_ROOT:-} ]]; then
     ltdl=${CIS_ARM64_LTDL_ROOT:-$CIS_ARM64_ROOT}/usr
     test -f "$ltdl/include/ltdl.h"
     test -f "$ltdl/lib/aarch64-linux-gnu/libltdl.so"

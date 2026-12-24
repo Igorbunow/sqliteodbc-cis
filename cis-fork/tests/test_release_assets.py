@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
-VERSION = '0.9.0'
+VERSION = '0.10.0'
 COMMIT = 'a' * 40
 SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
 LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
@@ -28,10 +28,11 @@ class ReleaseTests(unittest.TestCase):
                      'authenticode=test-signed\nauthenticode_timestamp=none')
         self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
                                                'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
-        self.fixture(self.linux, self.linux_files, 'linux-amd64', 'sqlite_version=3.55.0')
         self.arm = self.root / 'arm64'
-        self.fixture(self.arm, self.linux_files, 'linux-arm64', 'sqlite_version=3.55.0')
-        for folder in (self.linux, self.arm):
+        self.extra = {key: self.root / key for key in ('i386', 'amd64-musl', 'arm64-musl', 'i386-musl')}
+        for key, folder in dict(amd64=self.linux, arm64=self.arm, **self.extra).items():
+            libc = 'musl' if key.endswith('-musl') else 'glibc'
+            self.fixture(folder, self.linux_files, 'linux-' + key, f'sqlite_version=3.55.0\nlibc={libc}')
             (folder / 'cis-odbc').chmod(0o755)
             (folder / 'sqlite3').chmod(0o755)
 
@@ -50,6 +51,8 @@ class ReleaseTests(unittest.TestCase):
                 '--version', VERSION, '--run', '1234', *options]
         if action == 'create':
             args.extend(['--windows', str(self.win), '--linux', str(self.linux), '--arm64', str(self.arm)])
+            for name, folder in self.extra.items():
+                args.extend(['--' + name, str(folder)])
         with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
             assets['main']()
 
@@ -60,11 +63,29 @@ class ReleaseTests(unittest.TestCase):
         self.invoke('create')
         extracted = self.root / 'unpacked'
         self.invoke('verify', '--extract', str(extracted))
-        self.assertEqual(len(list(self.output.iterdir())), 6)
+        self.assertEqual(len(list(self.output.iterdir())), 10)
         self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
+
+    def test_previous_targets(self):
+        for version in ('0.9.0', '0.9.0-rc.3', '0.9.0-test.42'):
+            self.assertEqual(assets['linux_targets'](version), ('amd64', 'arm64'))
+        self.assertEqual(assets['linux_targets']('0.8.0'), ('amd64',))
+
+    def test_missing_musl_build(self):
+        del self.extra['i386-musl']
+        with self.assertRaisesRegex(ValueError, 'Missing linux-i386-musl'):
+            self.invoke('create')
+
+    def test_mislabeled_libc(self):
+        folder = self.extra['arm64-musl']
+        info = folder / 'build-info.txt'
+        info.write_text(info.read_text().replace('libc=musl', 'libc=glibc'))
+        assets['write_sums'](folder, self.linux_files)
+        with self.assertRaisesRegex(ValueError, 'Wrong libc'):
+            self.invoke('create')
 
     def test_wrong_arm_target(self):
         self.arm = self.linux

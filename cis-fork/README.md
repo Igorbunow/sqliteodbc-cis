@@ -762,6 +762,49 @@ run the same suites with explicit reporting of the known paired result.
 python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --manager system --allow-unixodbc-ansi-field
 ~~~
 
+### Linux i386 and musl test builds
+
+The 0.10 development builds use the same bundled SQLite, Unicode tables
+and private patched manager on all six [Linux targets](packaging/LINUX.md).
+Use the target's Python, pyodbc, libodbcinst and libltdl for runtime
+checks. Use an independent prefix per architecture and libc.
+A 32-bit process can run on an amd64 kernel with 32-bit support.
+
+On Debian i386 use the [amd64 prerequisites](#linux-amd64-test-build)
+and select i386. On Debian amd64 with multilib GCC and 32-bit glibc
+development files, extract i386 unixodbc-dev, libodbcinst2, libodbc2,
+libltdl-dev and libltdl7 into one directory. Set CIS_I386_ROOT to
+that directory and optionally CIS_I386_CC to the multilib GCC executable
+for the build only. Use a simple absolute path without spaces.
+
+On Alpine use native build-base, bash, binutils, coreutils, git,
+python3, linux-headers, autoconf, automake, libtool, unixodbc-dev,
+patch, tar, gzip, xz, grep, sed, gawk and findutils. Provide curl or
+the same pinned offline sources. Select amd64-musl on x86_64,
+i386-musl on x86 or arm64-musl on aarch64.
+
+~~~bash
+export LC_ALL=C.UTF-8
+target=i386
+out=dist/cis-linux-$target-$(cat cis-fork/VERSION)
+bash cis-fork/packaging/build-linux.sh "$target" "$out"
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --manager bundled --fixture /path/to/legacy.db
+~~~
+
+Supply the pinned SQLite 3.46.1 test database on systems with a
+different SQLite. Repeat with --manager system to measure the installed
+manager separately. The 32-bit tests use the maximum unsigned SQLULEN
+for SQL_ATTR_MAX_ROWS and check the MmapSize ceiling of 2147418112 bytes.
+JournalSizeLimit and BIGINT values still exercise 64-bit storage.
+
+For an emulated arm64-musl build on Debian amd64 use the AArch64 GCC
+cross compiler, musl-dev, binutils and qemu-aarch64. Set
+CIS_ARM64_MUSL_ROOT to a private extracted Alpine aarch64 root with
+musl, musl-dev, libtool and unixodbc-dev and their dependencies.
+Use a simple absolute path without spaces. This mode adapts Debian's
+musl-gcc specs in a temporary directory. It runs the CLI under QEMU
+and records the target dependencies. Native acceptance remains separate.
+
 ### Linux arm64 test build
 
 The [native alpha.2 results](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-arm64-090-alpha2)

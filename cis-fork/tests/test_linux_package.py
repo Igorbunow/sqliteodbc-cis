@@ -1,6 +1,7 @@
-"""Check a trusted Linux amd64 or arm64 test build after relocation, with private unixODBC profiles."""
+"""Check a trusted Linux test build after relocation, with private unixODBC profiles."""
 import argparse
 import ctypes as C
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -17,7 +18,7 @@ from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
-MACHINES = {'x86_64': ('amd64', b'\x3e\x00'), 'aarch64': ('arm64', b'\xb7\x00')}
+MACHINES = {(1, 3): ('i386', 'i386'), (2, 62): ('amd64', 'x86_64'), (2, 183): ('arm64', 'aarch64')}
 PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
@@ -28,10 +29,20 @@ UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
                 'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
 
 
+@lru_cache(maxsize=1)
 def target():
-    machine = os.uname().machine
-    require(machine in MACHINES and C.sizeof(C.c_void_p) == 8, f'Expected amd64 or arm64 Python, got {machine}')
-    return MACHINES[machine]
+    with open(sys.executable, 'rb') as stream:
+        header = stream.read(20)
+    machine = header[18:20]
+    key = header[4], int.from_bytes(machine, 'little')
+    require(key in MACHINES and header[4] * 4 == C.sizeof(C.c_void_p), f'Unsupported Python ABI {key}')
+    arch, loader = MACHINES[key]
+    program = subprocess.check_output(['readelf', '-l', sys.executable], text=True, env={**os.environ, 'LC_ALL': 'C'})
+    if f'ld-musl-{loader}.so.1' in program:
+        arch += '-musl'
+    else:
+        require('ld-linux' in program, 'Expected glibc or musl Python')
+    return arch, machine
 
 
 def select_manager(package, mode):
@@ -41,7 +52,8 @@ def select_manager(package, mode):
         directory = package.resolve()
     else:
         # Debian multiarch paths, including a private target root under QEMU.
-        triple = {'amd64': 'x86_64-linux-gnu', 'arm64': 'aarch64-linux-gnu'}[target()[0]]
+        triple = {'amd64': 'x86_64-linux-gnu', 'arm64': 'aarch64-linux-gnu',
+                  'i386': 'i386-linux-gnu'}.get(target()[0], '')
         directory = Path('/usr/lib') / triple
         if os.environ.get('QEMU_LD_PREFIX') and os.environ.get('PYTHONHOME'):
             directory = Path(os.environ['PYTHONHOME']) / 'lib' / triple
@@ -74,8 +86,7 @@ def manifest(folder, commit):
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
     require('manager=unixODBC-2.3.12-cis1' in lines, 'Missing patched manager')
-    with (folder / 'libodbc.so.2').open('rb') as manager:
-        require(manager.read(20)[18:] == target()[1], 'Wrong manager architecture')
+    elf(folder / 'libodbc.so.2', False)
     modes = [line for line in lines if line.startswith('mode=')]
     require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
     require([line for line in lines if line.startswith('target=')] == [f'target=linux-{target()[0]}'],
@@ -92,11 +103,18 @@ def elf(path, driver):
     with path.open('rb') as stream:
         header = stream.read(20)
     arch, machine = target()
-    require(header[:6] == b'\x7fELF\x02\x01' and header[18:] == machine, f'Expected {arch} ELF: {path}')
+    require(header[:6] == b'\x7fELF' + bytes([C.sizeof(C.c_void_p) // 4, 1]) and header[18:] == machine, f'Expected {arch} ELF: {path}')
     dynamic = subprocess.check_output(['readelf', '-d', path], text=True, env={**os.environ, 'LC_ALL': 'C'})
     require('(RPATH)' not in dynamic and '(RUNPATH)' not in dynamic, 'Unexpected library search path')
     needed = set(re.findall(r'\(NEEDED\).*\[(.*?)\]', dynamic))
     expected = {'libc.so.6', 'libm.so.6'}
+    if arch.endswith('-musl'):
+        loader = MACHINES[header[4], int.from_bytes(machine, 'little')][1]
+        cpu = 'x86' if loader == 'i386' else loader
+        expected = {f'libc.musl-{cpu}.so.1'}
+    if path.name == 'libodbc.so.2':
+        expected.discard('libm.so.6')
+        expected.add('libltdl.so.7')
     if driver:
         expected.add('libodbcinst.so.2')
         require(header[16:18] == b'\x03\x00' and f'[{LIBRARY}]' in dynamic, 'Wrong shared object name')
@@ -157,7 +175,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('package', type=Path)
     parser.add_argument('--manager', choices=('bundled', 'system'), default='bundled',
-                        help='Select the patched package manager (default) or the Debian system manager')
+                        help='Select the patched package manager (default) or the system manager')
     parser.add_argument('--commit', help='Require this exact clean source revision')
     parser.add_argument('--regression', action='store_true', help='Also run driver suites and pyodbc')
     parser.add_argument('--allow-unixodbc-ansi-field', action='store_true',

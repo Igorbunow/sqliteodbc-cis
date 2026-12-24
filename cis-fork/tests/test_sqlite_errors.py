@@ -341,8 +341,8 @@ def group(api, lib, driver, version, step, path, baseline):
 
 
 def run(args, folder):
-    require(C.sizeof(P) == 8, 'Use 64-bit Python')
     if WINDOWS:
+        require(C.sizeof(P) == 8, 'Use 64-bit Python')
         print('Windows build', sys.getwindowsversion().build, 'ACP', C.WinDLL('kernel32').GetACP())
         dll = verified_driver(args.package)
         driver, direct, manager = DRIVER, C.WinDLL(str(dll)), C.WinDLL('odbc32.dll')

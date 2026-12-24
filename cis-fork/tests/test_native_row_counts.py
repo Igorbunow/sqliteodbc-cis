@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real x64 driver on small writes with synthetic SQLite change counts."""
+"""Run the native driver on small writes with synthetic SQLite change counts."""
 import argparse
 import ctypes as C
 import os
@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_cursor_limits import CursorAPI, P, S, write_counts
+from test_cursor_limits import CursorAPI, L, P, S, reported_total, write_counts
 from test_native_sqlnativesql import SOURCE, function
 
 # Change only the count returned to the driver. SQLite still executes each write.
@@ -31,8 +31,6 @@ static sqlite3_int64 total(sqlite3 *db) {
 
 
 def run(lib):
-    if C.sizeof(P) != 8:
-        raise RuntimeError('The full driver checks require a 64-bit host')
     api = CursorAPI(lib, 'W', True)
     more = lib.SQLMoreResults
     more.argtypes, more.restype = [P], S
@@ -43,7 +41,12 @@ def run(lib):
             for n in (2**31-1, 2**31, 2**32-1, 2**32, 2**32+1, 2**63-1):
                 scale.value = n
                 api.ok(api.exec(st, api.inbuf('INSERT INTO sample VALUES(1)'), -3), 'Insert')
-                api.affected(st, n)
+                expected = reported_total(n, 1)
+                api.affected(st, expected)
+                slot = (L * 3)(123, -99, 456)
+                api.ok(api.count(st, C.cast(C.byref(slot, C.sizeof(L)), C.POINTER(L))), 'Guarded count')
+                if list(slot) != [123, expected, 456]:
+                    raise AssertionError((n, list(slot)))
         api.sql(db, 'SELECT count(*) FROM sample', 6)
     for value in (2**31-1, 2**32+1, 2**62, 2**63-1):
         scale.value = value
@@ -59,9 +62,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='cis_counts_') as folder:
         src = Path(folder) / 'probe.c'
         dll = Path(folder) / 'probe.so'
-        # Compile the same helper for a narrow destination without changing
-        # the host ODBC ABI or requiring a 32-bit SQLite library.
-        narrow = function(SOURCE.read_text(), 'add_changes').replace('add_changes(', 'add_narrow(')
+        # Check the arithmetic at both widths, plus the real host ABI below.
+        helper = function(SOURCE.read_text(), 'add_changes')
+        narrow = helper.replace('add_changes(', 'add_narrow(')
+        wide = helper.replace('add_changes(', 'add_wide(')
         src.write_text(HARNESS + """
 #undef SQLLEN
 #undef SQLULEN
@@ -69,7 +73,12 @@ def main():
 #define SQLULEN uint32_t
 """ + narrow + """
 int32_t narrow_sum(int32_t prior, int64_t rows) { return add_narrow(prior, rows); }
-int64_t wide_sum(int64_t prior, int64_t rows) { return add_changes(prior, rows); }
+#undef SQLLEN
+#undef SQLULEN
+#define SQLLEN int64_t
+#define SQLULEN uint64_t
+""" + wide + """
+int64_t wide_sum(int64_t prior, int64_t rows) { return add_wide(prior, rows); }
 """)
         flags = ['-std=gnu99', '-O1', '-fPIC', '-shared', '-Wl,-Bsymbolic', '-Wl,--no-undefined',
                  '-I', str(SOURCE.parent), '-DPTRDIFF_T=ptrdiff_t', '-DHAVE_SQLSETPOSIROW',
@@ -94,7 +103,7 @@ int64_t wide_sum(int64_t prior, int64_t rows) { return add_changes(prior, rows);
                         raise AssertionError((bits, prior, rows, actual, expected))
             print('PASS SQLLEN', bits, '54 additions')
         run(lib)
-    print('PASS native affected counts')
+    print('PASS native affected counts, SQLLEN bits', C.sizeof(L) * 8)
 
 
 if __name__ == '__main__':
