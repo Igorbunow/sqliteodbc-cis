@@ -1,6 +1,9 @@
-# SQLite ODBC CIS for Linux amd64
+# SQLite ODBC CIS for Linux amd64 and arm64
 
-Package for Debian 13 amd64 with unixODBC 2.3.12. This is an
+Check the target in build-info.txt before running the package. Use
+linux-amd64 on Debian 13 x86-64 and linux-arm64 on Debian 13 AArch64.
+The arm64 package is experimental pending native acceptance. Use a
+64-bit client and unixODBC for the same architecture. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
@@ -43,7 +46,7 @@ Keep a trusted extracted package outside the installation so its helper
 remains available even if the installation is damaged.
 
 Choose a new directory under an existing private parent. The prefix
-is dedicated to this driver. Its path is stored in a private
+is dedicated to one driver architecture. Its path is stored in a private
 `odbcinst.ini` and must stay fixed. Keep DSNs, database files, logs and
 backups outside it. Close all clients before changing versions.
 The example starts in the trusted extracted package and uses a fresh
@@ -85,9 +88,11 @@ requires pyodbc. It reads the engine version through the named DSN.
 ### Change versions
 
 From the same shell, replace the example path with another trusted,
-extracted Linux amd64 directory. To test the alpha.3 to 0.8.0 upgrade,
-install alpha.3 first using the 0.8.0 helper. Run `install` again
-with the 0.8.0 directory. Repeating an identical install is safe.
+extracted package of the same architecture. Use the current helper.
+It verifies the target field and both ELF machine types before activation.
+Repeating an identical install is safe. Use versions reported by
+`status` for rollback and return. The examples below use two amd64
+releases. Neither of those earlier releases shipped for arm64.
 
 ~~~bash
 python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
@@ -129,7 +134,7 @@ cis_nfc_u16_0 and cis_nfd_u16_0 work without the preview.
 Starting with 0.8.0-alpha.2, add the following line inside a **named**
 .odbc.ini section such as [CISExample] to test the preview on an
 isolated copy of a database. Check for this setting in existing profiles
-before upgrading from alpha.1, which ignored it.
+before upgrading from 0.8.0-alpha.1, which ignored it.
 
 ~~~ini
 UnicodeSearch=1

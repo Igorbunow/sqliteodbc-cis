@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage trusted Linux amd64 CIS packages in a dedicated private directory."""
+"""Stage trusted Linux amd64 or arm64 CIS packages in a dedicated private directory."""
 import argparse
 import fcntl
 from hashlib import sha256
@@ -13,6 +13,9 @@ import tempfile
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-zA-Z]+(?:[.-][0-9a-zA-Z]+)*)?')
 COMMON = {'sqlite3', 'license.terms', 'UNICODE-LICENSE.txt', 'README.md',
           'odbc.ini.example', 'build-info.txt'}
+# Debian ELF64 little-endian e_machine values. Use this process's target,
+# never an architecture selected by the package under inspection.
+TARGETS = {'x86_64': ('amd64', 62), 'aarch64': ('arm64', 183)}
 REGISTRY = 'odbcinst.ini'
 ACTIVE = 'current'
 ALIAS = 'driver.so'
@@ -40,7 +43,10 @@ def verify(folder, installed=False):
     versions = [line[8:] for line in lines if line.startswith('package=')]
     check(len(versions) == 1 and VERSION.fullmatch(versions[0]), 'Invalid CIS package version')
     version = versions[0]
-    for field in ('target=linux-amd64', 'sqlite_source=bundled', 'driver_ver=0.99991'):
+    target = TARGETS.get(os.uname().machine)
+    check(target is not None, 'Expected Linux amd64 or arm64')
+    arch, machine = target
+    for field in (f'target=linux-{arch}', 'sqlite_source=bundled', 'driver_ver=0.99991'):
         key = field.split('=')[0] + '='
         check([line for line in lines if line.startswith(key)] == [field], f'Expected {field}')
     files = COMMON | {library(version)}
@@ -56,8 +62,8 @@ def verify(folder, installed=False):
     for name in files:
         data = regular(folder / name)
         if name in ('sqlite3', library(version)):
-            check(data[:6] == b'\x7fELF\x02\x01' and data[18:20] == b'\x3e\x00',
-                  f'Expected an amd64 ELF file for {name}')
+            check(data[:6] == b'\x7fELF\x02\x01' and data[18:20] == machine.to_bytes(2, 'little'),
+                  f'Expected a Linux {arch} ELF file for {name}')
         expected.append(f'{sha256(data).hexdigest()}  {name}')
     check(os.access(folder / 'sqlite3', os.X_OK), 'The packaged CLI is not executable')
     check(sorted(sums.decode('ascii').splitlines()) == sorted(expected), f'Checksum mismatch in {folder}')
@@ -135,6 +141,9 @@ def deploy(prefix, command, source=None, version=None):
         current = os.readlink(active) if os.path.lexists(active) else None
         check(current is None or current in versions, 'Unexpected active link')
         if command == 'install':
+            # A private registry and its rollback slots belong to one architecture.
+            for previous in versions:
+                verify(prefix / previous, installed=True)
             install(prefix, source, package)
         elif command == 'activate':
             check(version in versions, 'Unknown installed version')

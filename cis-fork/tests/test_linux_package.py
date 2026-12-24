@@ -1,4 +1,4 @@
-"""Check a trusted Linux amd64 test build after relocation, with private unixODBC profiles."""
+"""Check a trusted Linux amd64 or arm64 test build after relocation, with private unixODBC profiles."""
 import argparse
 import ctypes as C
 import os
@@ -17,6 +17,7 @@ from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
 
+MACHINES = {'x86_64': ('amd64', b'\x3e\x00'), 'aarch64': ('arm64', b'\xb7\x00')}
 PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
@@ -24,6 +25,12 @@ FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt'
          'odbc.ini.example', 'build-info.txt', 'deploy-linux.py'}
 UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
                 'SQLGetStmtAttr', 'SQLSetStmtAttr', 'SQLTablePrivileges'}
+
+
+def target():
+    machine = os.uname().machine
+    require(machine in MACHINES and C.sizeof(C.c_void_p) == 8, f'Expected amd64 or arm64 Python, got {machine}')
+    return MACHINES[machine]
 
 
 def manifest(folder, commit):
@@ -35,7 +42,9 @@ def manifest(folder, commit):
     lines = (folder / 'build-info.txt').read_text().splitlines()
     modes = [line for line in lines if line.startswith('mode=')]
     require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
-    for item in ('target=linux-amd64', f'package={PACKAGE}', 'sqlite_source=bundled',
+    require([line for line in lines if line.startswith('target=')] == [f'target=linux-{target()[0]}'],
+            'Mismatched Linux architecture')
+    for item in (f'package={PACKAGE}', 'sqlite_source=bundled',
                  f'sqlite_version={VERSION}', f'driver_ver={UPSTREAM}'):
         require(item in lines, f'Missing {item}')
     if commit:
@@ -46,7 +55,8 @@ def manifest(folder, commit):
 def elf(path, driver):
     with path.open('rb') as stream:
         header = stream.read(20)
-    require(header[:6] == b'\x7fELF\x02\x01' and header[18:] == b'\x3e\x00', f'Expected amd64 ELF: {path}')
+    arch, machine = target()
+    require(header[:6] == b'\x7fELF\x02\x01' and header[18:] == machine, f'Expected {arch} ELF: {path}')
     dynamic = subprocess.check_output(['readelf', '-d', path], text=True, env={**os.environ, 'LC_ALL': 'C'})
     require('(RPATH)' not in dynamic and '(RUNPATH)' not in dynamic, 'Unexpected library search path')
     needed = set(re.findall(r'\(NEEDED\).*\[(.*?)\]', dynamic))
@@ -137,11 +147,11 @@ def main():
             if args.regression:
                 failed = regression(folder, library, cli, args.fixture, args.allow_unixodbc_ansi_field)
         manifest(package, args.commit)
-    print('PASS relocated Linux amd64 package')
+    print(f'PASS relocated Linux {target()[0]} package')
     if args.regression:
         require(not failed, f'Linux regression failures (suite, exit code): {failed}')
         mode = 'unixODBC ANSI field compatibility' if args.allow_unixodbc_ansi_field else 'strict'
-        print(f'PASS Linux amd64 regression and pyodbc ({mode})')
+        print(f'PASS Linux {target()[0]} regression and pyodbc ({mode})')
 
 
 if __name__ == '__main__':

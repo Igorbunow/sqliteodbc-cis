@@ -12,7 +12,7 @@ import tempfile
 
 from test_cursor_values import DRIVER, require
 from test_engine_features import digest
-from test_linux_package import PACKAGE, manifest
+from test_linux_package import PACKAGE, manifest, target
 
 BIG = 9007199254740993
 
@@ -109,6 +109,25 @@ def deployment(home, package, previous, old):
     deploy('install', previous)
     initial_registry = digest(registry)
     probe(previous)
+    # Recompute receipts so architecture errors are independent of checksum errors.
+    arch, machine = target()
+    other, foreign = ('arm64', b'\xb7\x00') if arch == 'amd64' else ('amd64', b'\x3e\x00')
+    for name in ('build-info.txt', 'sqlite3', f'sqlite3odbc-cis-{PACKAGE}.so'):
+        mixed = shutil.copytree(package, home / ('mixed-' + name))
+        file = mixed / name
+        original_bytes = file.read_bytes()
+        if name == 'build-info.txt':
+            file.write_bytes(original_bytes.replace(f'target=linux-{arch}'.encode(), f'target=linux-{other}'.encode()))
+            error = f'Expected target=linux-{arch}'
+        else:
+            require(original_bytes[18:20] == machine, 'Invalid original machine type')
+            file.write_bytes(original_bytes[:18] + foreign + original_bytes[20:])
+            error = f'Expected a Linux {arch} ELF file'
+        sums = mixed / 'SHA256SUMS'
+        sums.write_text(sums.read_text().replace(digest(package / name), digest(file)))
+        deploy('install', mixed, refusal=error)
+        require(os.readlink(prefix / 'current') == old and not (prefix / PACKAGE).exists(),
+                'Architecture mismatch changed the active package')
     broken = shutil.copytree(package, home / 'broken')
     (broken / 'sqlite3').write_bytes((broken / 'sqlite3').read_bytes() + b'x')
     deploy('install', broken, refusal='Checksum mismatch')

@@ -744,9 +744,42 @@ run the same suites with explicit reporting of the known paired result.
 python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --allow-unixodbc-ansi-field
 ~~~
 
+### Linux arm64 test build
+
+ARM64 is experimental pending native acceptance. Use a clean Debian 13
+checkout with the same prerequisites as the amd64 build. On native
+arm64, use the following commands. The test interpreter, unixODBC,
+driver and CLI must all target arm64. Use separate private prefixes.
+
+~~~bash
+export LC_ALL=C.UTF-8
+out=dist/cis-linux-arm64-$(cat cis-fork/VERSION)
+bash cis-fork/packaging/build-linux.sh arm64 "$out"
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+~~~
+
+On Debian amd64, use the Debian AArch64 cross compiler, target libc
+under /usr/aarch64-linux-gnu, binutils and QEMU user mode. Prepare a
+private directory containing the extracted Debian arm64 unixodbc-dev,
+libodbc2, libodbcinst2 and libltdl7 packages from a verified package
+index. Set CIS_ARM64_ROOT to that directory for the build only.
+
+~~~bash
+out=dist/cis-linux-arm64-$(cat cis-fork/VERSION)
+CIS_ARM64_ROOT=/path/to/extracted bash cis-fork/packaging/build-linux.sh arm64 "$out"
+qemu-aarch64 -L /usr/aarch64-linux-gnu "$out/sqlite3" -batch -init /dev/null :memory: 'SELECT sqlite_version()'
+~~~
+
+The cross-build records the compiler, cross libc, target headers and
+library hashes in build-info.txt. It embeds no path to that directory.
+Test the resulting package using ARM64 Python and unixODBC. An emulated
+run also needs the target libraries in the guest search path and support
+for running target subprocesses. Record emulated results separately.
+An amd64 Python process cannot load the ARM64 driver.
+
 ### Linux deployment check
 
-Use the verified extracted Linux alpha.3 package as the previous version.
+Use a different verified build of the same architecture as the previous version.
 Run from the build checkout with pyodbc available. This test runs the
 packaged [deployment helper](packaging/deploy-linux.py) in a temporary
 private directory. It starts fresh clients, checks the loaded library,
@@ -755,7 +788,7 @@ upgrade, rollback, removal and reinstall. Only the disposable copies
 are changed during failure tests.
 
 ~~~bash
-python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/alpha.3
+python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --previous /path/to/extracted/previous
 ~~~
 
 Use the build commit in the test commands if the checkout has moved.
