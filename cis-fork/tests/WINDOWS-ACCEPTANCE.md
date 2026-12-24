@@ -1,5 +1,26 @@
 # Windows driver acceptance
 
+## Local 0.9.0-rc.1 acceptance plan
+
+Use [transition_windows.py](transition_windows.py) with `--rc09` and the
+SHA-256 of TEST-SHA256SUMS. The previous package is the complete stable
+0.8.0 installation, identical to the accepted draft. The candidate is
+the unsigned local pair from `229ec6533e662083af3e9709986137cf3f04d3bd`.
+Close all ODBC clients first. Both drivers will be unavailable during
+replacement. Keep the verified 0.8.0 installer for recovery.
+
+Confirm the uninstall and setup wizards with all five components
+selected. Require an unchanged temporary user DSN and marker, both
+registry views, eight client cases, both DBC converters and all 38
+combined x64 stages including Unicode case limits. A successful first
+run ends with `PASS Windows 0.8.0 to 0.9.0-rc.1 upgrade and regression`.
+A retry on a complete candidate runs the tests only. Preserve the
+first transition.log for evidence of the upgrade.
+
+The local Wine installation supplied the uninstaller digest. The
+upgrade and outer controller passed 15 simulated cases. Native Windows
+acceptance is pending.
+
 ## GitHub release v0.8.0
 
 The [stable release](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0) was published on 2026-12-24 from draft
