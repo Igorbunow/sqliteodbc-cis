@@ -792,3 +792,86 @@ target's deployment helper. It accepted the six matching pairs and
 refused all 30 others. Substituting a driver, CLI or manager for the
 other libc on the same CPU and refreshing the manifest produced 18
 additional refusals. No system installation or host DSN was used.
+
+### Ten Linux packages for 0.10.0-alpha.2
+
+The local development archives came from clean commit
+`239b75da7903cf15819667b86e6282f65f0b7cb6` on 2026-12-24.
+All ten used bundled SQLite 3.55.0, private unixODBC 2.3.12-cis1
+and the same SQLite 3.46.1 FTS fixture for regression. Each
+[build target](../packaging/LINUX.md) has its own CLI, driver and
+manager. AMD64 and i386 processes ran on the amd64 host. Both libc
+variants of ARMv7-A hard float, AArch64 and RV64GC LP64D ran under
+QEMU user mode. Native acceptance for these six packages is pending.
+
+| Target | Archive SHA-256 |
+| --- | --- |
+| amd64 | `681abe51188c87226b1cf13d0afa8e0fbd61345cce9f254b2984e95f5d7fb4b5` |
+| amd64-musl | `ea55309ff41caa763b0bc5a7e8ce8b925efde77946aaf889694b590155ab0d03` |
+| arm64 | `52df7816d20c1ae62b446fdd1f9592eea73b28a19602e3383528c182822bf811` |
+| arm64-musl | `fbff5e7ca6e826fe05dab72c4bceb3a67544178b2065c45655579e9a88eec56f` |
+| armhf | `44b493d660962976d1431bc43c8284f33418997f915bf72ad7c4e56d1fe890f2` |
+| armhf-musl | `2b3135f604e8f72c25425b54771f9f5ce6f6e8b8a8f3934dd1dfdbd71151fd82` |
+| i386 | `d0c4c1bf226c85beb1df5c968bc051921e20db6219ffa3d270b4beb6c8290b63` |
+| i386-musl | `ebf254f2e126b30bf645347a3b9a290985f38e8b209556a5392dce038abea833` |
+| riscv64 | `e9ec43658935904cbc7695faccb8bf46daf8c03331f39b95e09e7f24316ba054` |
+| riscv64-musl | `c0c9cfbac7dc89a76a8be9de968f88376fffb9400d29acea48f2813a56fcb167` |
+
+Each `test_linux_package.py --regression` run verified the manifest,
+mapped manager, 86 exports and relocated driver and CLI. Both manager
+selections ran all 15 suites. The results below use pyodbc 5.2.0
+except on ARMv7, where the full run required the client fix below.
+
+| Manager | Per target | Total | Diagnostic result per target |
+| --- | --- | --- | --- |
+| Bundled, strict | 15/15 | 150/150 | 126 cases passed with zero exceptions |
+| System, strict | 14/15 | 140/150 | Only sqlite_errors failed, with 42 ANSI field deviations |
+
+Debian 13 used Python 3.13.5 and system unixODBC 2.3.12-2+deb13u1.
+Alpine used Python 3.14.11 and system unixODBC 2.3.14-r1. A separate
+`test_sqlite_errors.py --unixodbc --allow-unixodbc-ansi-field` run
+on each target matched exactly 42 known exceptions. Keep the strict
+results visible and repeat the checks when the system library changes.
+
+#### ARMv7 client alignment
+
+With pyodbc 5.2.0 both ARMv7 bundled runs initially passed 14/15.
+The client died with SIGBUS when binding mixed parameter arrays with
+fast_executemany. The glibc core showed an unaligned STRD in the
+client's ExecuteMulti. On each libc, using the same bundled manager,
+pyodbc parent `478636223e0cfca76a0ecb8ff6fcc7e5e0a960bf` reproduced
+the signal. Its [alignment fix](https://github.com/mkleehammer/pyodbc/commit/3c3d53793bbe29837b20a8008fab0b3488dcc27c)
+passed all eight configurations. The client reports 5.5.0. Select it
+by source revision as described in the [client instructions](../README.md#armv7-pyodbc-client).
+The driver archives contain no pyodbc extension.
+
+With the original client and `cursor.fast_executemany = False`, all
+four combinations of StepAPI and DecimalTypes passed on each libc
+with each manager (16/16). This checks ordinary binding only.
+
+A separate run with the updated Linux test logger recorded the SHA-256
+of the imported extension before the first database operation. Each
+package passed eight configurations with each manager (160/160).
+Both manager selections loaded the same client for each target.
+
+| Fixed ARMv7 test client | Extension SHA-256 |
+| --- | --- |
+| armhf | `cc92df6ecb24d1d891bd9b83d74df88fa94dd86b524a785dba17055f0d0e3107` |
+| armhf-musl | `ccacc7a267d44ed899113abb606f96a33e76e3481924b1579df8239efd4d1540` |
+
+#### Package compatibility
+
+Each target checked all ten archives. The ten matching packages passed
+and the other 90 combinations were refused. On each target, switching
+just the driver, CLI or manager to the other libc on the same CPU and
+refreshing the manifest produced three further refusals (30 total).
+
+All 20 `test_linux_deployment.py` cycles ran with private prefixes
+and temporary DSNs, once per target with each manager. The six
+existing targets used `--previous` with their alpha.1 package. All
+12 cycles verified the previous version after a failed update, the
+new version after activation and the previous version after rollback.
+The four new targets used `--first` for eight cycles. All 20 exercised
+removal and reinstallation. They verified 484 expected refusals
+(12 × 23 and 8 × 26). Upgrade and rollback on ARMv7 and RISC-V
+require a second distinct build for each libc.

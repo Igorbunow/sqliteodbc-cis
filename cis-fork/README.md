@@ -728,7 +728,9 @@ dependencies, direct wide calls, unixODBC A/W and CLI interoperability.
 It also checks the [UnicodeSearch preview](#dsn-unicode-search-preview-alpha5)
 and ordinary connections on the same handles. No files are installed.
 
-For the full regression, use Python with pyodbc (tested with 5.5.0).
+For the full regression use Python with a matching pyodbc build.
+See the [ARMv7 client requirement](#armv7-pyodbc-client) before testing
+fast_executemany on that target.
 The existing suites write evidence under cis-fork/tests/logs and expect
 simple ASCII paths. Python linked with SQLite 3.46.1 can generate the
 pinned FTS fixture. Otherwise append `--fixture /path/to/legacy.db`
@@ -844,6 +846,40 @@ checks all three binaries and exercises the CLI. Use a matching
 interpreter and pyodbc for the full runtime tests. Always report
 QEMU and native results separately. Use --first only when an earlier
 build for that target is unavailable.
+
+### ARMv7 pyodbc client
+
+On both Debian armhf and Alpine armv7 the alpha.2 mixed-type array test
+terminated in pyodbc 5.2.0 during fast_executemany. Use ordinary
+executemany with `cursor.fast_executemany = False` for an affected
+client. To test the complete suite including fast_executemany, select
+a client with the upstream [alignment fix](https://github.com/mkleehammer/pyodbc/commit/3c3d53793bbe29837b20a8008fab0b3488dcc27c).
+Changing libodbc does not replace pyodbc. No Python extension is
+included in the driver package.
+
+Use the exact revision for reproducibility. The test build reports
+5.5.0, and the [5.5.0 tag](https://github.com/mkleehammer/pyodbc/blob/5.5.0/src/params.cpp)
+still uses the previous layout. The following is a native build
+example for a fresh private directory on the target. It requires
+Git, C++, setuptools, Python development files and unixODBC headers.
+The local alpha.2 runs used cross-compiled clients under QEMU.
+
+~~~bash
+client=$(mktemp -d) || exit 1
+revision=3c3d53793bbe29837b20a8008fab0b3488dcc27c
+git init -q "$client/src"
+git -C "$client/src" fetch --no-tags --depth=1 https://github.com/mkleehammer/pyodbc.git "$revision" || exit 1
+git -C "$client/src" switch --detach "$revision"
+test "$(git -C "$client/src" rev-parse HEAD)" = "$revision" || exit 1
+(cd "$client/src" && python3 setup.py build_ext --build-lib "$client/lib") || exit 1
+export PYTHONPATH="$client/lib"
+python3 -c 'import pyodbc, pathlib, os; p=pathlib.Path(pyodbc.__file__).resolve(); print(p); assert p.parent == pathlib.Path(os.environ["PYTHONPATH"]).resolve()'
+~~~
+
+Run the [package and deployment tests](#linux-i386-and-musl-test-builds)
+in the same shell. Keep the exact source revision and extension SHA-256
+with the logs. Select the client before starting Python. The test suite
+continues to exercise both scalar and fast parameter binding.
 
 ### Linux arm64 test build
 

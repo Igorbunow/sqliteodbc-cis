@@ -2,7 +2,7 @@
 
 **Updated 2026-12-24.** [0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
 is the stable release for Windows x86 and x64 and Linux amd64 and arm64.
-Current development covers [Linux target matrix](#010-linux-i386-and-musl).
+Current development covers the [Linux target matrix](#010-linux-target-matrix).
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -967,7 +967,7 @@ passed. The verified draft was published as stable v0.9.0 without a rebuild.
 A local cross-build alone cannot qualify a release target. Retain i386,
 ARM hard float and RISC-V64 as direct regression controls.
 
-## 0.10 Linux i386 and musl
+## 0.10 Linux target matrix
 
 Approved for development on 2026-12-24 from `aadcd1e`. Retain Windows
 x86/x64 and the two glibc archive names. Use one [build entry
@@ -979,11 +979,13 @@ point](README.md#linux-i386-and-musl-test-builds) and separate prefixes.
 2. Build the same three targets with musl. Append -musl to the CPU
    name before the version. Verify architecture, ELF class and libc of
    all three binaries and reject mixed installations before activation.
-3. For each target run the complete relocated suite, private upgrade,
+3. Add ARMv7-A hard float and RV64GC with glibc and musl. Verify
+   the floating-point ABI of each executable and shared library.
+4. For each target run the complete relocated suite, private upgrade,
    rollback and removal with both managers. Require strict bundled
    diagnostics. Report system results independently. Keep emulation
    distinct from native qualification.
-4. Verify the six archives, combined Windows package and release
+5. Verify the ten Linux archives, combined Windows package and release
    metadata together. Native runners, a release candidate and release
    operations are separate decisions. No host installation is required
    for the Linux checks.
@@ -996,11 +998,6 @@ the same 42 ANSI field deviations. Both ARM64 results used QEMU.
 Private installation passed with both managers on all targets.
 Debian amd64 and arm64 also passed upgrade and rollback from 0.9.0.
 
-Next, test a second build against these first i386 and musl packages,
-verify both ARM64 variants natively and decide system manager acceptance
-for the new targets. Keep the Windows checks and the actual combined
-release workflow ahead of any release decision.
-
 **0.10.0-alpha.2 scope, 2026-12-24.** Add [ARMv7 and RISC-V](README.md#linux-armv7-and-risc-v-test-builds)
 on both libc variants. Build all ten development archives from one
 revision. Use Debian armhf and Alpine armv7 for ARMv7-A hard float
@@ -1009,6 +1006,22 @@ exercise their upgrade from alpha.1 and rollback. Exercise the four
 new packages under QEMU including first install and ABI refusals.
 Record strict results with both managers and any separate system
 diagnostic check. Native ARM and RISC-V qualification stays separate.
+
+**0.10.0-alpha.2 local results, 2026-12-24.** All ten
+[development packages](tests/DIAGNOSTIC-ACCEPTANCE.md#ten-linux-packages-for-0100-alpha2)
+from `239b75d` passed 15/15 suites with bundled unixODBC.
+ARMv7 required the [pyodbc alignment fix](README.md#armv7-pyodbc-client)
+for fast_executemany. With pyodbc 5.2.0 ordinary binding passed on both
+ARMv7 variants. Strict system runs passed 14/15 on each target, with
+exactly the 42 known ANSI deviations. Both managers passed private
+deployment on every target, including upgrade and rollback on the
+six targets carried forward from alpha.1.
+
+Next, verify upgrade and rollback from alpha.2 on the four new
+targets with a second build. Qualify both libc variants of ARMv7,
+ARM64 and RV64GC natively. Check the available ARMv7 client and
+review system manager acceptance on each new target. Keep Windows
+regression and combined release verification ahead of any RC decision.
 
 ## Later work
 

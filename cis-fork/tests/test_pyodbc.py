@@ -113,7 +113,7 @@ def check_expressions(cur, step):
 
 
 def exercise(odbc, driver, path, step, exact, fast):
-    print('Testing StepAPI', step, 'DecimalTypes', exact, 'fast_executemany', fast)
+    print('Testing StepAPI', step, 'DecimalTypes', exact, 'fast_executemany', fast, flush=True)
     require(not any(ch in str(path) for ch in ';{}'), 'Unsupported temporary path')
     path.touch(exist_ok=False)
     with closing(sqlite3.connect(path)) as db:
@@ -186,7 +186,11 @@ def main(driver, folder):
     if sys.platform == 'win32':
         require(Path(pyodbc.__file__).resolve().parent == folder, 'Expected temporary pyodbc')
     print('Python', sys.version.split()[0], 'pyodbc', pyodbc.version)
-    print('Decimal separator', pyodbc.getDecimalSeparator())
+    if sys.platform.startswith('linux'):
+        # Source revisions can share a version string. Identify the actual client.
+        extension = Path(pyodbc.__file__).resolve(strict=True)
+        print('pyodbc extension', extension.name, 'SHA256', sha256(extension.read_bytes()).hexdigest())
+    print('Decimal separator', pyodbc.getDecimalSeparator(), flush=True)
     pyodbc.pooling = False
     for step in (0, 1):
         for exact in (0, 1):

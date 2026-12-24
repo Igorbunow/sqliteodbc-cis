@@ -21,6 +21,12 @@ RV64GC and the LP64D calling convention. The deployment helper checks
 the ELF floating-point ABI of Python and the three binaries. Check
 the CPU instruction set separately before use.
 
+**ARMv7 pyodbc users.** Leave `cursor.fast_executemany = False`
+on clients without the [upstream alignment fix](https://github.com/mkleehammer/pyodbc/commit/3c3d53793bbe29837b20a8008fab0b3488dcc27c).
+Mixed-type array binding terminated both tested ARMv7 processes with
+pyodbc 5.2.0. The fixed client passed the same test. The driver package
+does not install or update pyodbc.
+
 Stable 0.9.0 covers Debian 13 amd64 and arm64. The remaining targets
 are under test in 0.10.0. This is an
 unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
