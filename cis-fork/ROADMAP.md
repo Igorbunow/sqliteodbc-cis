@@ -929,9 +929,15 @@ round trip on a virtual 800 by 600 display preserved the original and
 changed only the selected BIGINT fields.
 
 The Debian amd64 port check passed for all four A/W connection routes.
-Keep the previous Linux RC1 evidence separate. Native Windows RC2
-acceptance, Linux candidate qualification and release automation are
-still pending.
+The native RC1 to RC2 transition passed all 38 x64 stages and the
+installed x86/x64 checks. All 447 database copies passed integrity checks.
+
+**Windows RC3, 2026-12-24.** Reduce both dialog dimensions by 30 percent
+to 560 by 420 at 96 DPI. Align DSN checkboxes in two columns and leave
+one spare row on Compatibility. Preserve the installer, DSN semantics,
+converter behavior and native control heights. Verify the transition
+from the accepted RC2 on the laptop. Keep Linux RC1 evidence separate.
+Linux candidate qualification and release automation remain pending.
 
 Review release automation separately, including asset lists, SHA-256, build
 identity and attestations. Keep historical downloads verifiable.

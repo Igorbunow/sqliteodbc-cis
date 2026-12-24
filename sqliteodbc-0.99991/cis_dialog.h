@@ -42,8 +42,8 @@ static void cisFitDialog(HWND dlg)
     monitor.cbSize = sizeof(monitor);
     if (!GetMonitorInfoW(MonitorFromWindow(dlg, MONITOR_DEFAULTTONEAREST), &monitor)) return;
     area = monitor.rcWork;
-    w = min(MulDiv(800, dpi, 96), area.right - area.left);
-    h = min(MulDiv(600, dpi, 96), area.bottom - area.top);
+    w = min(MulDiv(560, dpi, 96), area.right - area.left);
+    h = min(MulDiv(420, dpi, 96), area.bottom - area.top);
     GetClientRect(dlg, &base);
     if (!base.right || !base.bottom) return;
     SetWindowPos(dlg, NULL, area.left + (area.right - area.left - w) / 2,
@@ -118,8 +118,8 @@ static void cisAboutItem(HWND dlg, int id, const WCHAR *type, const WCHAR *text,
     HWND control;
     GetClientRect(dlg, &r);
     control = CreateWindowExW(0, type, text, WS_CHILD | style,
-        MulDiv(x, r.right, 800), MulDiv(y, r.bottom, 560),
-        MulDiv(w, r.right, 800), MulDiv(h, r.bottom, 560),
+        MulDiv(x, r.right, 554), MulDiv(y, r.bottom, 388),
+        MulDiv(w, r.right, 554), MulDiv(h, r.bottom, 388),
         dlg, (HMENU)(INT_PTR)id, (HINSTANCE)GetWindowLongPtrW(dlg, GWLP_HINSTANCE), NULL);
     SendMessageW(control, WM_SETFONT, SendMessageW(dlg, WM_GETFONT, 0, 0), FALSE);
 }
@@ -129,17 +129,17 @@ static void cisInitAbout(HWND dlg)
     int i;
     cisAboutItem(dlg, CIS_ABOUT_FIRST, L"STATIC",
         L"SQLite ODBC CIS    " CIS_WIDE(CIS_PACKAGE_VERSION) L"    /    " CIS_BITS,
-        SS_LEFT, 30, 86, 740, 24);
+        SS_LEFT, 22, 46, 510, 20);
     cisAboutItem(dlg, CIS_ABOUT_FIRST + 1, L"STATIC",
         L"Unofficial fork of Christian Werner's SQLite ODBC Driver 0.99991.\r\n"
-        L"Fork maintained by Igor Gorbunov.", SS_LEFT, 30, 119, 740, 48);
+        L"Fork maintained by Igor Gorbunov.", SS_LEFT, 22, 70, 510, 40);
     for (i = 0; i < (int)ARRAYSIZE(cisLinks); i++) {
-        int y = 180 + 50 * i;
+        int y = 120 + 34 * i;
         cisAboutItem(dlg, CIS_LINK_FIRST + i, L"BUTTON", cisLinks[i].caption,
-                     WS_TABSTOP | BS_PUSHBUTTON, 30, y, 146, 26);
+                     WS_TABSTOP | BS_PUSHBUTTON, 22, y, 116, 25);
         cisAboutItem(dlg, CIS_ABOUT_FIRST + 2 + i, L"EDIT",
                      i == 5 ? CIS_EMAIL : cisLinks[i].target,
-                     WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 192, y + 5, 578, 21);
+                     WS_TABSTOP | ES_READONLY | ES_AUTOHSCROLL, 150, y + 5, 384, 20);
     }
 }
 

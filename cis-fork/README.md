@@ -988,8 +988,10 @@ The original 0.8.0 and first RC1 payload hashes are included for
 recovery. RC2 records its inventory under HKLM in the 32-bit
 `SOFTWARE\SQLiteODBC-CIS\Setup` key. Keep user databases elsewhere.
 
-The DSN settings and Windows DBC converter use an 800 by 600 window
-at 96 DPI, limited to the monitor work area. The **About** tab lists
+Starting with **0.9.0-rc.3**, the DSN editor, connection prompt and
+Windows DBC converter target 560 by 420 at 96 DPI. Windows scales the
+layout with DPI and the driver limits it to the monitor work area.
+The DSN checkboxes share two columns. The **About** tab lists
 the upstream project and maintainer, repository, releases, issue
 tracker and pull requests. Select an address to copy it, or use
 the adjacent button to launch the registered browser or mail client.

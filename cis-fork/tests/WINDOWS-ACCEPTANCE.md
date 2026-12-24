@@ -20,7 +20,16 @@ in RC2. Keep the original Program Files folder for DSN continuity.
 Leave all tool shortcut, PATH and x86 preference boxes clear. Expect
 `PASS Windows 0.9.0-rc.1 to 0.9.0-rc.2 upgrade and regression`.
 A retry on a complete RC2 installation skips both wizards and cannot
-by itself prove the upgrade. Native Windows results are pending.
+by itself prove the upgrade.
+
+**Native Windows result, 20261224T154916.525308Z.** The full RC1 to RC2
+transition passed. Both registry views, 15 installed files, eight client
+cases, both DBC converters and all 38 x64 stages passed with the six
+documented Windows ANSI expected failures. The Altium ODBC and MSDASQL
+checks ran successfully. Independent integrity checks passed on copies of
+all 447 databases. All 525 original database and sidecar files were
+unchanged by verification. The operator requested more compact dialogs
+and consistent checkbox columns after reviewing the Compatibility tab.
 
 Local Wine checks used disposable prefixes. An installer rehearsal
 used a path with spaces, public desktop and nested Start menu folders,
