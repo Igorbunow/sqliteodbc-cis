@@ -33,13 +33,16 @@ RC2 = PACKS / 'cis-b1cf2bd'
 RC2_SETUP = RC2 / 'sqliteodbc-cis-windows-0.9.0-rc.2.exe'
 RC3 = PACKS / 'cis-58cbac5'
 RC3_SETUP = RC3 / 'sqliteodbc-cis-windows-0.9.0-rc.3.exe'
+DRAFT09 = PACKS / 'cis-e7eb90c'
+DRAFT09_SETUP = DRAFT09 / 'sqliteodbc-cis-windows-0.9.0.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
-PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2}
+PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2, DRAFT09: RC3}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
-             RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP}
+             RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP, DRAFT09: DRAFT09_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
-         RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3'}
+         RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3', DRAFT09: '0.9.0 draft'}
 REMOVERS = {
+    DRAFT09: 'd2a1efe78fe6cc411a7b6f8e8f3a1f243660495ced946f63577e6fb66e9beea0',
     RC3: '2cc75e978373e976c05d9df9849557c32764727fb1a76d2bb8201792dfead872',
     RC2: '431d8b85ae7ff1e7c478541d379571e10f3989e0c675feb2e596e267fef65e2d',
     RC09: '1bfc0654adf0a5fbcddf46d11a2044e657de32057b73801a7a84fb25afab6d00',
@@ -49,6 +52,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    DRAFT09: ('4fe51be50f15c92894ac02fea20b9c4823a3413d0875cef7f3223d4cb2c8f15d',
+              'e7eb90cc606285454fc05e88aac9a3235a139bf6', '0.9.0', 'release'),
     RC3: ('f3616d1c9296f0369df9d009bf3f15e97d546f0dffe721c18f151a40bb0573e1',
           '58cbac5bf97594551c78031b4bb096bb51529e35', '0.9.0-rc.3', 'local'),
     RC2: ('d72029808898f7c03c281e9a22128540d7461d7ee40ceb58d71a8e5b1da5d124',
@@ -116,7 +121,7 @@ def packages(candidate=NEW):
         info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
         require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
                 <= set(info), f'Unexpected build {folder}')
-        if folder == DRAFT:
+        if folder in (DRAFT, DRAFT09):
             require({'tree=clean', 'target=windows-x86-x64', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
         print('Build', version, commit)
@@ -682,7 +687,7 @@ def combined_x64(root, log, pin, files, *, candidate=NEW):
 
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09, RC2, RC3), 'Expected a combined upgrade target')
+    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09), 'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
     view = reg.KEY_WOW64_64KEY
@@ -721,7 +726,7 @@ def upgrade_pair(root, log, pin, files, candidate):
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
-        if candidate in (RC2, RC3):
+        if candidate in (RC2, RC3, DRAFT09):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
@@ -798,6 +803,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--draft09', action='store_const', const=DRAFT09, dest='upgrade',
+                      help='Replace both RC3 drivers with the verified 0.9.0 draft and run both suites.')
     mode.add_argument('--rc3', action='store_const', const=RC3, dest='upgrade',
                       help='Upgrade both 0.9.0-rc.2 drivers to RC3 and run both suites.')
     mode.add_argument('--rc2', action='store_const', const=RC2, dest='upgrade',

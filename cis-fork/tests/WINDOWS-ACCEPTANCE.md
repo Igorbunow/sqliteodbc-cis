@@ -1,5 +1,34 @@
 # Windows driver acceptance
 
+## GitHub draft v0.9.0
+
+The [release run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51629512189)
+built signed tag v0.9.0 at `e7eb90cc606285454fc05e88aac9a3235a139bf6`.
+Draft 496392428 has six attested files, byte-identical to the Actions
+artifact. The standalone installer matches the ZIP. The Windows test
+signature has a verified RFC 3161 timestamp.
+
+Use [transition_windows.py](transition_windows.py) with `--draft09`
+and the test manifest digest below. Keep both RC3 architectures and
+all tools installed until the script verifies both packages. Close all
+clients. Remove all five components, then install all five in the
+default directory with shortcuts, PATH and x86 preference unchecked.
+Expect `PASS Windows 0.9.0-rc.3 to 0.9.0 draft upgrade and regression`.
+Keep the first log. A retry with an installed draft tests runtime only.
+
+| Verified input | SHA-256 |
+| --- | --- |
+| Release manifest | `298eb4baa2470855488ed054f996e0e9f781e1d0849f133f56fa2df3d7f4151e` |
+| Windows manifest | `4fe51be50f15c92894ac02fea20b9c4823a3413d0875cef7f3223d4cb2c8f15d` |
+| Installer | `4b88be9ba2d81c1cc2779c91708a0c3e280d79e32d726a7130bdcb64dfe828cc` |
+| Uninstaller | `d2a1efe78fe6cc411a7b6f8e8f3a1f243660495ced946f63577e6fb66e9beea0` |
+| Test manifest | `716bd020106c093f7806b7e1516cca4e78cb6f559021788a18963be94b931d04` |
+
+The Wine rehearsal verified both installer wizards, 15 installed files,
+both registry views, Python imports and both DBC converters. All 15
+simulated controller and transition scenarios passed. Native Windows,
+Capture CIS and Altium acceptance are pending.
+
 ## Local 0.9.0-rc.3 acceptance plan
 
 Use [transition_windows.py](transition_windows.py) with `--rc3` and the
