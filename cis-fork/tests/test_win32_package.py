@@ -20,7 +20,7 @@ IMPORTS = {'kernel32.dll', 'msvcrt.dll'}
 DRIVER_IMPORTS = IMPORTS | {'comctl32.dll', 'comdlg32.dll', 'odbccp32.dll', 'user32.dll'}
 
 
-def check_pe(path, driver, x64=False):
+def check_pe(path, driver, x64=False, *, legacy=False):
     data = path.read_bytes()
     offset, = struct.unpack_from('<I', data, 60)
     signature, machine, flags, magic = struct.unpack_from('<4sH16xHH', data, offset)
@@ -33,7 +33,12 @@ def check_pe(path, driver, x64=False):
     pe = subprocess.check_output([prefix + '-w64-mingw32-objdump', '-p', path.name],
                                  cwd=path.parent, text=True, env=dict(os.environ, LC_ALL='C'))
     imports = {name.lower() for name in re.findall(r'DLL Name:\s*(\S+)', pe)}
-    require(imports == (DRIVER_IMPORTS if driver else IMPORTS), f'{path.name} imports {sorted(imports)}')
+    expected_imports = DRIVER_IMPORTS if driver else IMPORTS
+    if driver and not legacy:
+        expected_imports = expected_imports | {'gdi32.dll', 'shell32.dll'}
+        for symbol in ('GetDeviceCaps', 'ShellExecuteW'):
+            require(re.search(r'\b' + symbol + r'\b', pe), f'Missing Windows UI import {symbol}')
+    require(imports == expected_imports, f'{path.name} imports {sorted(imports)}')
     source_id = re.search(rb'^#define SQLITE_SOURCE_ID\s+"([^"]+)"',
                           (SOURCE / 'sqlite3.h').read_bytes(), re.M)[1]
     require(source_id in data, f'SQLite source ID missing from {path.name}')
@@ -86,10 +91,11 @@ def main():
     if args.x64:
         for name, checksum in RELEASE.items():
             require(digest(args.x64 / name) == checksum, f'Expected accepted v0.7.0 {name}')
-        require(names == check_pe(args.x64 / DLL, True, True), 'x64 export differences')
+        require(names == check_pe(args.x64 / DLL, True, True, legacy=True), 'x64 export differences')
         check_pe(args.x64 / CLI, False, True)
-        require(dialogs == resources(args.x64 / DLL, '0.7.0'), 'x64 dialog differences')
-        print('PASS x86 and accepted x64 exports and dialogs match')
+        require(all(old != new for old, new in zip(resources(args.x64 / DLL, '0.7.0'), dialogs)),
+                'Expected redesigned dialogs since 0.7.0')
+        print('PASS matching 0.7.0 exports and redesigned dialogs')
 
 
 if __name__ == '__main__':
