@@ -619,3 +619,64 @@ passed eight pyodbc configurations each. For each run the packaged
 CLI checked all 68 retained database files read-only. Integrity and
 foreign keys passed and file hashes stayed unchanged. All 24 offline
 diagnostic policy tests passed on Debian. There was no driver change.
+
+### unixODBC message conversion
+
+The 42 failures are a driver manager limitation in the tested builds.
+They cover seven errors, three ODBC versions and two StepAPI values.
+The [ODBC field contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17)
+requires the complete byte count excluding the terminator. A short
+character buffer must still have room for the terminator.
+
+On each of the three amd64 managers above, a SQLite-free control
+driver exported SQLGetDiagField, SQLGetDiagFieldA and SQLGetDiagFieldW.
+Only the W export was called. For the same statement and `UNIT TEST`
+message, the control logged these pairs of requests.
+
+| Client field request | Driver receives | Required client result |
+| --- | --- | --- |
+| ANSI, NULL/0 | W, NULL/0 | 9 bytes |
+| W, NULL/0 | W, NULL/0 | 18 bytes |
+| ANSI, 3 bytes | W, 8 bytes | `UN` and NUL |
+| W, 8 bytes | W, 8 bytes | `UNI` and a wide NUL |
+
+In the [unixODBC conversion path](https://github.com/lurcher/unixODBC/blob/master/DriverManager/SQLGetDiagField.c#L540-L575),
+a length query skips conversion and returns the wide byte count.
+For a three-byte destination the manager requests four wide characters
+and copies three converted bytes, leaving no space for NUL. The driver
+sees the same inputs as a real W client. A Linux conditional in the
+driver would change correct W results. Adding ANSI exports cannot
+select the route either.
+
+**Controlled comparison with 0.9.0-alpha.2.** Each architecture used
+the same packaged driver from `e6c4accf1e5eb4992e289e60e151f9b1c5cf3343`
+throughout the comparison. The private unixODBC build used Debian
+2.3.12-2+deb13u1 sources. The only change was in the manager's ANSI
+retrieval of driver-supplied SQL_DIAG_MESSAGE_TEXT. It reads the
+complete W message, converts it to the application encoding, counts
+the converted bytes and reserves one byte for NUL in a positive-size
+output buffer. To compare managers, select each library pair through
+a process-local LD_LIBRARY_PATH and run the strict test.
+
+~~~bash
+LD_LIBRARY_PATH="$manager" python3 -B cis-fork/tests/test_sqlite_errors.py --library "$driver" --unixodbc
+~~~
+
+| Linux environment | Stock strict | Private correction, strict |
+| --- | --- | --- |
+| Debian 13 amd64 | 84 passed, 42 failed | 126 passed, 0 exceptions |
+| Debian 13 arm64 under QEMU | 84 passed, 42 failed | 126 passed, 0 exceptions |
+
+The unmodified source rebuild on amd64 reproduced the stock result.
+All 126 underlying records matched across architectures and runs.
+Both corrected builds passed additional checks of the two ANSI entry
+points with ASCII, Cyrillic, Chinese and a 639-byte message. The amd64
+strict package regression passed all 15 suites, including eight pyodbc
+configurations. The private correction is experimental and is outside
+the CIS packages. Native ARM64 acceptance remains open.
+
+For the affected managers use SQLGetDiagRec or SQLGetDiagRecA for
+the tested ASCII messages and retry with room for NUL. Prefer
+SQLGetDiagRecW for Unicode text. Recheck new manager builds in strict
+mode first. The explicit amd64 exception above stays limited to the
+observed pair of deviations.

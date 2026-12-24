@@ -735,8 +735,11 @@ python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse
 ~~~
 
 The strict regression reports 42 ANSI message field failures on the
-tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. ANSI clients should
-use SQLGetDiagRec for message length and truncated text. For the separate
+tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. The
+[manager conversion test](tests/DIAGNOSTIC-ACCEPTANCE.md#unixodbc-message-conversion)
+isolates the problem to the ANSI handling of SQL_DIAG_MESSAGE_TEXT.
+Use SQLGetDiagRec or SQLGetDiagRecA for the tested ASCII messages.
+Prefer SQLGetDiagRecW for Unicode text. For the separate
 [compatibility check](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision),
 run the same suites with explicit reporting of the known paired result.
 
