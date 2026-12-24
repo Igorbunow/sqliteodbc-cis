@@ -5,6 +5,11 @@ unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
 
+For clients sending UTF-8 through unixODBC ANSI calls, use a UTF-8
+locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
+2.3.12 converted Cyrillic SQL literals incorrectly before SQLite
+evaluated them. Wide calls preserved the text in both locales.
+
 ## Check and try the package
 
 1. Keep the directory together. From that directory run

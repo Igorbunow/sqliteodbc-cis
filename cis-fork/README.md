@@ -708,7 +708,9 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 ### Linux amd64 test build
 
 Use a Git checkout, Bash, GCC, GNU binutils, Python 3, dpkg and
-unixodbc-dev. From the repository root, choose a new output directory.
+unixodbc-dev. The package tests send UTF-8 through unixODBC ANSI calls.
+Run them in a UTF-8 locale (for example, `export LC_ALL=C.UTF-8` in the
+test shell). From the repository root, choose a new output directory.
 
 ~~~bash
 out=dist/cis-linux-amd64-$(cat cis-fork/VERSION)

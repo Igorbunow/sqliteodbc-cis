@@ -19,6 +19,7 @@ def search(api, lib, db, enabled, readonly=False):
     expected = 'Y' if enabled or readonly else 'N'
     require(info_text(api, db, 25) == expected, 'SQL_DATA_SOURCE_READ_ONLY')
     for expression, ordinary, preview in (
+            ("hex('ЁЖ')", 'D081D096', 'D081D096'),
             ("'ЁЖ' LIKE 'ёж'", '0', '1'),
             ("hex(upper('ё'))", 'D191', 'D081'),
             ("hex(lower('Ё'))", 'D081', 'D191'),
