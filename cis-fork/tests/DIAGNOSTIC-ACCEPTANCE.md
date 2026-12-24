@@ -906,3 +906,40 @@ and RV64GC used 5.2.0. No host installation or system DSN was changed.
 This focused follow-up closes the four pending upgrade cases.
 The full manager regression and the other six Linux targets retain
 their alpha.2 results. Native ARM and RISC-V checks remain separate.
+
+### Native Linux acceptance for 0.10.0-alpha.4
+
+The [native jobs](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51681253852)
+built the same [candidate](https://github.com/Igorbunow/sqliteodbc-cis/commit/fd85de5fa653139b7588ea8da7ceaa5acc45d906)
+as Windows. Each disposable host ran Debian 13 and Alpine 3.25 in
+separate containers without QEMU. Both versions were built from clean
+checkouts, with alpha.2 (`239b75d`) as the update and rollback control.
+Each Alpine job consumed the pinned SQLite 3.46.1 fixture produced on
+Debian and built pyodbc 5.2.0 from the checksum-verified source.
+
+| Native target | Bundled strict | System strict | System with explicit ANSI allowance | Upgrade and rollback |
+| --- | --- | --- | --- | --- |
+| amd64 glibc | 15/15 | 14/15 | 15/15 | both |
+| amd64 musl | 15/15 | 14/15 | 15/15 | both |
+| arm64 glibc | 15/15 | 14/15 | 15/15 | both |
+| arm64 musl | 15/15 | 14/15 | 15/15 | both |
+
+The private manager passed all 126 diagnostic cases on every target.
+The system managers (Debian 2.3.12-2+deb13u1 and Alpine 2.3.14-r1)
+failed only the strict `sqlite_errors` suite. Each separate
+`--allow-unixodbc-ansi-field` run measured exactly 42 known differences.
+The job emits a warning and retains the strict result. It accepts no
+other failed suite or partial count. A system that passes strictly
+does not need the allowance. The private manager never uses it.
+
+Each of eight deployment runs covered a clean install, a failed
+update, upgrade, rollback, refusal checks, removal and reinstallation.
+These results cover four of the ten Linux builds. They add no native
+qualification for i386, ARMv7 or RV64GC.
+
+The [workflow](../../.github/workflows/linux-platform-acceptance.yml)
+runs on an approved push touching that file on development/0.10.0
+with `[linux-check]` in the head message. Review both commit pins and
+expected package versions before changing them. All test data stays
+on the disposable runners. See the [local commands](../README.md#linux-amd64-test-build)
+for selecting a manager outside Actions.

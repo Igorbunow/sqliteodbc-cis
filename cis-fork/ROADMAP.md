@@ -1035,15 +1035,24 @@ The first build from `cc4363f` failed to start the DBC CLI on Windows.
 Both managers passed [Linux upgrade and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-upgrade-and-rollback-for-0100-alpha3)
 from alpha.2 on ARMv7 and RV64GC with both libc variants under QEMU.
 
-**0.10.0-alpha.4 scope.** Add ARM64 to the [combined Windows installer](README.md#combined-windows-installer).
-On Windows 11 ARM64 choose native ARM64 by default or x64 for emulated
-clients. Keep x86 independent. Filter the component list by host and
-offer a full view. Check Windows 7 RTM x86/x64 PE imports separately
-from legacy OS execution. Test both registry views, a temporary
-User DSN, selective removal, failed removal and rollback, replacement
-and final cleanup on disposable Windows ARM64 and x64 runners. Continue
-Linux native regression on Debian and Alpine with both managers.
-Qualify both libc variants of ARMv7, ARM64 and RV64GC natively.
+**0.10.0-alpha.4.** The [combined Windows installer](README.md#combined-windows-installer)
+from `fd85de5` passed [Windows 11 ARM64 and Server 2025 x64](tests/WINDOWS-ACCEPTANCE.md#combined-windows-installer-alpha4)
+on the same artifact. The ARM64 host ran 12 registered client cases
+across ARM64, x86 and emulated x64. The x64 host ran eight. Both
+verified the wizard, failed removal, rollback, DSN preservation and
+cleanup. Windows 7 RTM is the x86/x64 target. The installer, CLI
+and ODBC checks passed with Wine reporting Windows 7 in pure 32-bit
+and mixed prefixes. Native legacy OS qualification remains open.
+
+[Native Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#native-linux-acceptance-for-0100-alpha4)
+passed on amd64 and ARM64 with glibc and musl. Each bundled manager
+passed 15/15 strictly. Each system manager passed 14/15 strictly and
+15/15 with the existing 42-case ANSI allowance. All eight deployment
+cycles passed using the alpha.2 rollback control.
+
+**Before RC.** Keep the Windows 7 RTM and Windows 10 ARM64 runtime
+checks separate from the verified hosts. Qualify both libc variants
+of ARMv7 and RV64GC natively. Retain the i386 test coverage.
 Check the available ARMv7 client and
 review system manager acceptance on each new target. Keep Windows
 regression and combined release verification ahead of any RC decision.
