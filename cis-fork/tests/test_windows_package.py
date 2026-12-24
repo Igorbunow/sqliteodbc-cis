@@ -30,8 +30,11 @@ def check(package, commit, *, mode='local', signing='unsigned'):
     expected = {f'package={PACKAGE}', f'mode={mode}', f'commit={commit}', 'tree=clean',
                 'sqlite_source=bundled', f'authenticode={signing}', 'target=windows-x86-x64'}
     require(re.fullmatch('[0-9a-f]{40}', commit) and expected <= set(info), 'Wrong build identity')
-    for name in ('cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
-                 'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c'):
+    inputs = ['cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
+              'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c']
+    inputs.extend('cis-fork/packaging/' + name for name in
+                  ('installer-options.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh'))
+    for name in inputs:
         require(f'{digest(ROOT / name)}  {name}' in info, f'Unexpected input {name}')
     baseline = None
     for arch in ('x86', 'x64'):
@@ -52,7 +55,7 @@ def check(package, commit, *, mode='local', signing='unsigned'):
         subprocess.run(['7z', 'x', '-y', '-o' + tmp, package / SETUP], check=True, stdout=subprocess.DEVNULL)
         files = Path(tmp) / '$PLUGINSDIR'
         extracted = {p.relative_to(files).as_posix() for p in files.rglob('*') if p.is_file()}
-        require(extracted == PAYLOAD | {'modern-wizard.bmp', 'nsDialogs.dll', 'System.dll'},
+        require(extracted == PAYLOAD | {'modern-wizard.bmp', 'nsDialogs.dll', 'System.dll', 'CisSetup.dll'},
                 f'Unexpected installer inventory {sorted(extracted)}')
         for name in sorted(PAYLOAD):
             require(digest(files / name) == digest(package / name), f'Archive mismatch {name}')

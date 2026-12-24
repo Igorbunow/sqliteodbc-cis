@@ -32121,6 +32121,7 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 
 #include <errno.h>
 #include <windowsx.h>
+#include "cis_dialog.h"
 #include <commctrl.h>
 #include <winuser.h>
 
@@ -33223,7 +33224,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_ABOUT, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -33324,8 +33325,12 @@ static const struct {
 static void
 ShowSettingsPage(HWND dialog)
 {
-    int page = TabCtrl_GetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS));
+    HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
+    int page = TabCtrl_GetCurSel(tabs);
     size_t i;
+
+    if (page == TabCtrl_GetItemCount(tabs) - 1) page = PAGE_ABOUT;
+    cisShowAbout(dialog, page == PAGE_ABOUT);
 
     for (i = 0; i < ARRAYSIZE(settingsFields); ++i) {
         HWND field = GetDlgItem(dialog, settingsFields[i].id);
@@ -33372,7 +33377,7 @@ ReadEngineOptions(HWND dialog, EngineOptions *options)
 static void
 InitSettingsPages(HWND dialog, BOOL configure)
 {
-    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics" };
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics", "About" };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
     HWND tips;
     TCITEMA item = { 0 };
@@ -33380,15 +33385,24 @@ InitSettingsPages(HWND dialog, BOOL configure)
     int page;
     size_t i;
 
+    cisFitDialog(dialog);
+    cisBeside(dialog, IDC_DBNAME, IDC_BROWSE, FALSE);
+    cisBeside(dialog, IDC_TONAME, IDC_TIMEOUT_DEFAULT, FALSE);
+    cisBeside(dialog, IDC_TRACEFILE, IDC_TRACE_BROWSE, FALSE);
+    cisBeside(dialog, IDC_TRACE_BROWSE, IDC_TRACE_CHECK, FALSE);
+    cisBeside(dialog, IDCANCEL, IDOK, TRUE);
+    cisInitAbout(dialog);
     item.mask = TCIF_TEXT;
-    for (page = PAGE_GENERAL; page <= (configure ? PAGE_DIAGNOSTICS : PAGE_METRICS); ++page) {
+    for (page = PAGE_GENERAL; page <= PAGE_ABOUT; ++page) {
+        if (!configure && page == PAGE_DIAGNOSTICS) continue;
         item.pszText = (LPSTR) titles[page];
-        if (SendMessageA(tabs, TCM_INSERTITEMA, page, (LPARAM) &item) == -1) {
+        if (SendMessageA(tabs, TCM_INSERTITEMA, TabCtrl_GetItemCount(tabs), (LPARAM) &item) == -1) {
             MessageBoxA(dialog, "Cannot create settings tabs.", "SQLite3 ODBC", MB_ICONERROR);
             EndDialog(dialog, configure ? IDCANCEL : FALSE);
             return;
         }
     }
+    cisSizeTabs(tabs);
     TabCtrl_SetCurSel(tabs, PAGE_GENERAL);
     ShowSettingsPage(dialog);
     tips = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL,
@@ -33421,6 +33435,8 @@ SettingsMessage(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
             ShowSettingsPage(dialog);
             return TRUE;
         }
+    } else if (message == WM_COMMAND && cisAboutCommand(dialog, wparam, lparam)) {
+        return TRUE;
     } else if (message == WM_COMMAND && LOWORD(wparam) == IDC_TIMEOUT_DEFAULT) {
         SetDlgItemTextA(dialog, IDC_TONAME, "100000");
         return TRUE;

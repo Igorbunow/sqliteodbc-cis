@@ -929,7 +929,7 @@ are tracked separately.
 ### Combined Windows installer
 
 Build from a clean checkout on Debian with both MinGW toolchains,
-NSIS, wrestool and 7z. The local build uses bundled SQLite. It checks
+the i686 C++ compiler (g++-mingw-w64-i686-win32), NSIS, wrestool and 7z. The local build uses bundled SQLite. It checks
 the matching driver versions, exports, dialogs, machine types and every
 embedded program and document against the staged files.
 
@@ -950,23 +950,54 @@ digest before use. For the signed release packages see [Start here](#start-here)
    clients or select both. Each optional tool is installed for each
    selected driver. On a 32-bit system only x86 is offered. Native 32-bit
    Windows support remains unverified.
-3. Setup uses `SQLiteODBC-CIS` under native Program Files. The `x86` and
-   `x64` folders have separate DLLs and tools. Both ODBC views retain
-   the name `SQLite3 ODBC Driver (CIS fork)`. System and user DSNs and
-   database files are outside the installer's ownership.
-4. Run the same installer again to add components of the same version.
-   Existing components are checked and locked. To remove components,
-   open **SQLite3 ODBC CIS fork** in Installed apps. Check only the
-   drivers or tools to remove. Removing a tool removes it for every
-   installed architecture. Removing the last driver removes all remaining
-   tools, shared documents and the single uninstall entry.
-5. A different version requires removal first. Setup refuses conflicting
-   registrations or occupied destinations. If cleanup fails, inspect both
-   ODBC views and the product directory before retrying.
+3. Starting with **0.9.0-rc.2**, select an empty, dedicated folder on
+   a fixed local drive. The default is `SQLiteODBC-CIS` under native
+   Program Files. The x86 and x64 subfolders have separate DLLs and
+   tools. To move an installation, uninstall and reinstall. Avoid
+   redirects, network locations, Windows itself and paths over 185
+   characters. The ODBC name remains `SQLite3 ODBC Driver (CIS fork)`.
+4. If any tool is selected, choose shortcuts on the public desktop
+   and/or under the common Start menu. Enter a relative menu folder
+   such as `Development\SQLite ODBC CIS`. Shortcuts include the
+   architecture. Leave the checkboxes clear to skip integration.
+5. PATH is optional for the user running setup and for all users
+   independently. If UAC requests different credentials, the user
+   setting belongs to the elevated account. Use a location protected
+   against writes by other users for machine PATH. With both drivers,
+   x64 is preferred unless **Prefer x86** is checked. Only one tool
+   directory is appended per selected scope. Earlier commands with the
+   same name keep precedence. Open a new terminal and check
+   `where.exe sqlite3` or `where.exe cis-dbc`.
+6. Reopen setup to add components to the same version. To remove them,
+   open **SQLite3 ODBC CIS fork** in Installed apps. Check only what
+   you want to remove. Tools apply to every installed architecture.
+   Removal switches PATH to the remaining architecture and removes
+   shortcuts that still match the installer copy. Use the same account
+   to remove a user PATH entry. Removing the last driver removes all
+   tools and the shared product entry.
+
+If a previous removal stopped midway, close clients and run the
+interactive installer. Select the former folder if necessary. Review
+the location in the removal prompt. **No** cancels cleanup. **Yes**
+removes verified components and registrations before installation.
+Cancelling later does not restore the previous version. Keep the
+recovery installer. A changed file, an unknown registration or a locked
+file can block cleanup. Preserve the files and inspect the reported
+path. Setup never recursively deletes the installation directory.
+The original 0.8.0 and first RC1 payload hashes are included for
+recovery. RC2 records its inventory under HKLM in the 32-bit
+`SOFTWARE\SQLiteODBC-CIS\Setup` key. Keep user databases elsewhere.
+
+The DSN settings and Windows DBC converter use an 800 by 600 window
+at 96 DPI, limited to the monitor work area. The **About** tab lists
+the upstream project and maintainer, repository, releases, issue
+tracker and pull requests. Select an address to copy it, or use
+the adjacent button to launch the registered browser or mail client.
 
 For automated isolated tests, silent setup requires `/CISARCH=x86`,
 `/CISARCH=x64` or `/CISARCH=both`. The optional `/CISCOMPONENTS=N`
 retains the mask for SQLite CLI (1), DBC GUI (2) and DBC CLI (4).
+For a fresh installation pass `/CISDIR="C:\CIS Tools"` to select a folder.
 Silent removal requires `/CISREMOVE=all` or the sum of installed bits
 to remove, including x86 (8) and x64 (16). The standalone x64 upgrade
 scripts do not manage this package.

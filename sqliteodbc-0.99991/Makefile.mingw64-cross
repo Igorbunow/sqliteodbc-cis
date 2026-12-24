@@ -141,7 +141,7 @@ sqlite3a10n.o:	$(SQLITE3_A10N)
 		$(CC) $(CFLAGS) -c -I$(SQLITE3_INC) $(SQLITE3_A10N_FLAGS) \
 		    $(ADD_CFLAGS) -o sqlite3a10n.o $(SQLITE3_A10N)
 
-sqlite3odbc.o:	sqlite3odbc.c sqlite3odbc.h resource3.h
+sqlite3odbc.o:	sqlite3odbc.c sqlite3odbc.h resource3.h cis_dialog.h
 		$(CC) $(CFLAGS) -c -I$(SQLITE3_INC) $(ODBC_FLAGS) \
 		    $(SQLITE3_FLAGS) $(ADD_CFLAGS) sqlite3odbc.c
 

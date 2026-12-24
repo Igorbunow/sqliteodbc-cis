@@ -76,7 +76,7 @@ prepare_combined(){
         done
     done
     cp "$out"/{DBC.md,EXPAT-LICENSE.txt,license.terms,UNICODE-LICENSE.txt,README-upstream.txt,README.md} . &&
-    makensis -NOCD -WX -DCIS_VERSION="$version" "$here/installer-windows.nsi" >setup.log &&
+    bash "$here/build-installer.sh" "$version" >setup.log &&
     mv "$installer" unsigned.exe &&
     sign_one unsigned.exe "$installer"
 }

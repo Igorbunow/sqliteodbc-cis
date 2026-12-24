@@ -11,7 +11,7 @@ out=${1:-"$root/dist/cis-windows-$version"}
 [[ ! -e $out && ! -L $out ]] || { echo "Output already exists: $out" >&2; exit 1; }
 out=$(realpath -m -- "$out")
 cd "$root"
-for tool in makensis 7z wrestool i686-w64-mingw32-gcc x86_64-w64-mingw32-gcc; do
+for tool in i686-w64-mingw32-g++ makensis 7z wrestool i686-w64-mingw32-gcc x86_64-w64-mingw32-gcc; do
     command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done
 commit=$(git rev-parse --verify HEAD)
@@ -43,11 +43,11 @@ cp "$work/amd64"/win32/{cis-dbc.exe,cis-dbc-gui.exe} "$pkg/x86/"
     printf 'sqlite_source=bundled\nauthenticode=unsigned\n'
     makensis -VERSION
     printf '\n'
-    sha256sum cis-fork/packaging/{installer-windows.nsi,sqlite-features.rsp} third_party/sqlite/{sqlite3.c,shell.c}
+    sha256sum cis-fork/packaging/{installer-windows.nsi,installer-options.nsh,installer-shell.cpp,installer-known.h,build-installer.sh,sqlite-features.rsp} third_party/sqlite/{sqlite3.c,shell.c}
 } >"$pkg/build-info.txt"
 (
     cd "$pkg"
-    makensis -NOCD -WX -DCIS_VERSION="$version" "$here/installer-windows.nsi" | tee setup.log
+    bash "$here/build-installer.sh" "$version" | tee setup.log
     sha256sum *.exe *.md *.txt license.terms setup.log x{64,86}/* >SHA256SUMS
 )
 check_inputs

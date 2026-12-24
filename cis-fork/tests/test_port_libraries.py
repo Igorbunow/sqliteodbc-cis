@@ -110,7 +110,7 @@ def linux_amd64(folder):
 def win32(folder):
     prefix = 'i686-w64-mingw32-'
     for name in ('Makefile.mingw64-cross', 'VERSION', 'sqlite3odbc.c', 'sqlite3odbc.h',
-                 'sqlite3odbc.rc', 'sqlite3dialog.rcinc', 'resource.h.in', 'sqliteodbc.ico'):
+                 'sqlite3odbc.rc', 'sqlite3dialog.rcinc', 'cis_dialog.h', 'resource.h.in', 'sqliteodbc.ico'):
         shutil.copyfile(DRIVER / name, folder / name)
     subprocess.run([prefix + 'gcc', '-Wall', '-Wextra', '-Werror', '-Isqlite3',
                     '-c', UNICODE / 'cis_unicode.c', '-o', 'cis_unicode.o'], cwd=folder, check=True)

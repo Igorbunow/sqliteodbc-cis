@@ -50,7 +50,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             ca-certificates git curl python3 build-essential \
             gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 nsis \
-            gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 icoutils 7zip \
+            gcc-mingw-w64-i686-win32 g++-mingw-w64-i686-win32 binutils-mingw-w64-i686 icoutils 7zip \
             unixodbc-dev unixodbc odbcinst python3-pyodbc autoconf automake libtool libltdl-dev patch xz-utils
       - uses: actions/checkout@v7
         with:

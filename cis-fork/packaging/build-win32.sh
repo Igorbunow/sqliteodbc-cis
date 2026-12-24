@@ -30,7 +30,7 @@ for table in casefold case-mapping normalization; do
     python3 -B "$unicode/generate-$table.py" --check
 done
 python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
-cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,resource.h.in,sqliteodbc.ico} "$work/"
+cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,resource.h.in,sqliteodbc.ico} "$work/"
 cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 (
     cd "$work"
@@ -62,7 +62,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         printf 'sqlite_source=bundled\ncompiler_target=%s\nauthenticode=unsigned\n' "$("${prefix}gcc" -dumpmachine)"
         "${prefix}gcc" --version | sed -n '1p'
         "${prefix}objdump" --version | sed -n '1p'
-        sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc resource.h.in sqliteodbc.ico \
+        sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc cis_dialog.h resource.h.in sqliteodbc.ico \
             sqlite-features.rsp cis_*.c *_table.h sqlite3a10n.o cis_unicode.o
         (cd sqlite3 && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
     } >package/build-info.txt

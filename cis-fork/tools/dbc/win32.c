@@ -6,12 +6,13 @@
 #include <shellapi.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include "../../../sqliteodbc-0.99991/cis_dialog.h"
 
 static const wchar_t title[] = L"Capture CIS — BIGINT";
 typedef struct {
     Document doc;
     size_t checked;
-    const wchar_t *source;
+    wchar_t source[MAX_PATH];
 } Window;
 
 static void message(HWND owner, const char *error)
@@ -91,6 +92,44 @@ static void save(HWND hwnd, Window *window)
     EndDialog(hwnd, IDOK);
 }
 
+static void page(HWND hwnd, Window *window)
+{
+    BOOL about = TabCtrl_GetCurSel(GetDlgItem(hwnd, IDC_PAGES)) == 1;
+    const int ids[] = {IDC_PATH, IDC_OPEN, IDC_GUIDE, IDC_TABLE, IDC_ALL, IDC_CLEAR, IDOK};
+    for (size_t i = 0; i < ARRAYSIZE(ids); ++i)
+        ShowWindow(GetDlgItem(hwnd, ids[i]), about ? SW_HIDE : SW_SHOWNA);
+    cisShowAbout(hwnd, about);
+    EnableWindow(GetDlgItem(hwnd, IDOK), !about && window->checked > 0);
+    EnableWindow(GetDlgItem(hwnd, IDC_ALL), window->doc.count > 0);
+    EnableWindow(GetDlgItem(hwnd, IDC_CLEAR), window->doc.count > 0);
+    SetDlgItemTextW(hwnd, IDCANCEL, about ? L"Закрыть" : L"Отмена");
+}
+
+static void load(HWND hwnd, Window *window, const wchar_t *path)
+{
+    Document next = {0};
+    HWND list = GetDlgItem(hwnd, IDC_TABLE);
+    const char *err = dbc_load(&next, path);
+    if (err || !next.count) {
+        if (err) message(hwnd, err);
+        else MessageBoxW(hwnd, L"Полей BIGINT нет. Копия не создана.", title, MB_ICONINFORMATION);
+        dbc_free(&next);
+        return;
+    }
+    ListView_DeleteAllItems(list);
+    while (ListView_DeleteColumn(list, 0)) {}
+    dbc_free(&window->doc);
+    window->doc = next;
+    window->checked = 0;
+    if (window->source != path) wcscpy(window->source, path);
+    SetDlgItemTextW(hwnd, IDC_PATH, path);
+    if (!populate(list, &window->doc)) {
+        EndDialog(hwnd, -1);
+        return;
+    }
+    page(hwnd, window);
+}
+
 static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     Window *window = (Window *)GetWindowLongPtrW(hwnd, DWLP_USER);
@@ -98,15 +137,29 @@ static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_INITDIALOG) {
         window = (Window *)lp;
         SetWindowLongPtrW(hwnd, DWLP_USER, lp);
-        SetDlgItemTextW(hwnd, IDC_PATH, window->source);
-        if (!populate(list, &window->doc)) {
-            EndDialog(hwnd, -1);
-            return TRUE;
-        }
-        EnableWindow(GetDlgItem(hwnd, IDOK), window->doc.count == 1);
+        cisFitDialog(hwnd);
+        cisBeside(hwnd, IDC_ALL, IDC_CLEAR, FALSE);
+        cisBeside(hwnd, IDCANCEL, IDOK, TRUE);
+        HWND tabs = GetDlgItem(hwnd, IDC_PAGES);
+        TCITEMW tab = {0};
+        tab.mask = TCIF_TEXT;
+        tab.pszText = L"Поля DBC";
+        TabCtrl_InsertItem(tabs, 0, &tab);
+        tab.pszText = L"About";
+        TabCtrl_InsertItem(tabs, 1, &tab);
+        cisSizeTabs(tabs);
+        cisInitAbout(hwnd);
+        SetDlgItemTextW(hwnd, IDC_PATH, L"Выберите исходный файл DBC.");
+        page(hwnd, window);
+        if (*window->source) load(hwnd, window, window->source);
         return TRUE;
     }
     if (!window) return FALSE;
+    if (msg == WM_NOTIFY && ((NMHDR *)lp)->idFrom == IDC_PAGES &&
+        ((NMHDR *)lp)->code == TCN_SELCHANGE) {
+        page(hwnd, window);
+        return TRUE;
+    }
     if (msg == WM_NOTIFY && ((NMHDR *)lp)->idFrom == IDC_TABLE &&
         ((NMHDR *)lp)->code == LVN_ITEMCHANGED) {
         NMLISTVIEW *change = (NMLISTVIEW *)lp;
@@ -125,13 +178,20 @@ static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     if (msg == WM_COMMAND) {
+        if (cisAboutCommand(hwnd, wp, lp)) return TRUE;
         switch (LOWORD(wp)) {
+        case IDC_OPEN: {
+            wchar_t path[MAX_PATH] = {0};
+            if (choose(hwnd, path, false)) load(hwnd, window, path);
+            return TRUE;
+        }
         case IDC_ALL:
         case IDC_CLEAR:
             for (int i = 0; i < ListView_GetItemCount(list); ++i)
                 ListView_SetCheckState(list, i, LOWORD(wp) == IDC_ALL);
             return TRUE;
         case IDOK:
+            if (!window->checked || !IsWindowVisible(list)) return TRUE;
             for (size_t i = 0; i < window->doc.count; ++i)
                 window->doc.fields[i].selected = ListView_GetCheckState(list, (int)i) == 1;
             save(hwnd, window);
@@ -147,26 +207,22 @@ static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, LPWSTR cmd, int show)
 {
     (void)prev; (void)cmd; (void)show;
-    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_LISTVIEW_CLASSES};
+    INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES};
     if (!InitCommonControlsEx(&controls)) return 1;
     int argc = 0;
     wchar_t **args = CommandLineToArgvW(GetCommandLineW(), &argc);
-    wchar_t path[MAX_PATH] = {0};
     int rc = 0;
     Window window = {0};
     if (!args || argc > 2) {
         message(NULL, "Open one DBC file at a time.");
         rc = 1;
-    } else if (argc == 2 || choose(NULL, path, false)) {
-        window.source = argc == 2 ? args[1] : path;
-        const char *err = dbc_load(&window.doc, window.source);
-        if (err) {
-            message(NULL, err);
-            rc = 1;
-        } else if (!window.doc.count) {
-            MessageBoxW(NULL, L"Полей BIGINT нет. Копия не создана.", title, MB_OK);
-        } else if (DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_FIELDS), NULL,
-                                   dialog, (LPARAM)&window) == -1) {
+    } else if (argc == 2 && wcslen(args[1]) >= MAX_PATH) {
+        message(NULL, "Check path length.");
+        rc = 1;
+    } else {
+        if (argc == 2) wcscpy(window.source, args[1]);
+        if (DialogBoxParamW(instance, MAKEINTRESOURCEW(IDD_FIELDS), NULL,
+                            dialog, (LPARAM)&window) == -1) {
             message(NULL, "Cannot display fields.");
             rc = 1;
         }

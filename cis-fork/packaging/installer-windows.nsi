@@ -31,6 +31,15 @@ Var Selection
 Var Mutex
 Var Initial
 
+!macro Stop text
+  DetailPrint "${text}"
+  MessageBox MB_ICONSTOP "${text}" /SD IDOK
+  SetErrorLevel 2
+  Abort
+!macroend
+
+!include "${__FILEDIR__}/installer-options.nsh"
+
 !define MUI_COMPONENTSPAGE_NODESC
 
 !insertmacro MUI_PAGE_WELCOME
@@ -38,6 +47,10 @@ Var Initial
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Choose drivers for the applications you use. Tools are installed for each selected driver. Installed components are locked. Use Uninstall to remove them."
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckSelection
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
+!insertmacro MUI_PAGE_DIRECTORY
+Page custom OptionsPage OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Check ONLY components to remove. Removing the last driver also removes all tools. Databases and DSNs are kept. Close ODBC clients and CIS tools first."
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.CheckSelection
@@ -67,13 +80,6 @@ SectionEnd
   ${Else}
     SetRegView 32
   ${EndIf}
-!macroend
-
-!macro Stop text
-  DetailPrint "${text}"
-  MessageBox MB_ICONSTOP "${text}" /SD IDOK
-  SetErrorLevel 2
-  Abort
 !macroend
 
 ; A missing Driver value is not proof that a registry key is free.
@@ -127,10 +133,8 @@ Function ${prefix}ReadState
     ${EndIf}
   ${EndIf}
   ${If} ${IsNativeAMD64}
-    StrCpy $Root "$PROGRAMFILES64\SQLiteODBC-CIS"
     StrCpy $8 0x20119
   ${ElseIf} ${IsNativeIA32}
-    StrCpy $Root "$PROGRAMFILES32\SQLiteODBC-CIS"
     StrCpy $8 0x20219
   ${Else}
     !insertmacro Stop "This local build targets Intel/AMD Windows only."
@@ -141,6 +145,15 @@ Function ${prefix}ReadState
     !insertmacro Stop "Close ODBC clients. Remove the standalone CIS x64 package with its own uninstaller first. Keep your DSNs and databases."
   ${EndIf}
   !insertmacro KeyExists "${PRODUCT}"
+  ${If} $6 = 0
+    !if "${prefix}" == ""
+      !insertmacro ShellCall inspect "$Interactive" "1" "" ""
+    !else
+      !insertmacro ShellCall inspect "0" "0" "" ""
+    !endif
+    !insertmacro RequireShell
+    !insertmacro KeyExists "${PRODUCT}"
+  ${EndIf}
   StrCpy $Old 0
   ${If} $6 = 0
     ClearErrors
@@ -202,15 +215,64 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro FindRoot
+  SetRegView 32
+  ReadRegStr $Root HKLM "${INVENTORY}" "Root"
+  !insertmacro MainView
+  ${If} $Root == ""
+    ReadRegStr $Root HKLM "${PRODUCT}" "InstallLocation"
+  ${EndIf}
+  ${If} $Root == ""
+    ${If} ${RunningX64}
+      StrCpy $Root "$PROGRAMFILES64\SQLiteODBC-CIS"
+    ${Else}
+      StrCpy $Root "$PROGRAMFILES32\SQLiteODBC-CIS"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!macroend
+
+!macro SetupOption option
+  !insertmacro ShellCall option "${option}" "" "" ""
+  ${If} $Result == "OK"
+    SetErrors
+  ${Else}
+    StrCpy $0 $Result 1
+    ${If} $0 != "="
+      !insertmacro Stop "$Result"
+    ${EndIf}
+    StrCpy $0 $Result "" 1
+    ClearErrors
+  ${EndIf}
+!macroend
+
 Function .onInit
+  !insertmacro FindRoot
+  StrCpy $Interactive 1
+  ${If} ${Silent}
+    StrCpy $Interactive 0
+  ${EndIf}
+  StrCpy $StartRoot $INSTDIR
+  ; Acquire the normal setup mutex before offering an interactive recovery.
   Call ReadState
+  !insertmacro InitShell
+  ${If} $Old = 0
+  ${AndIf} $StartRoot != ""
+    StrCpy $INSTDIR $StartRoot
+  ${EndIf}
   StrCpy $Selection $Old
   ${If} $Old = 0
     StrCpy $Selection 1
   ${EndIf}
-  ${GetParameters} $9
-  ClearErrors
-  ${GetOptions} $9 "/CISCOMPONENTS=" $0
+  !insertmacro SetupOption "/CISDIR="
+  ${IfNot} ${Errors}
+    ${If} $Old != 0
+    ${AndIf} $Root != $0
+      !insertmacro Stop "Remove the installed package before changing its folder."
+    ${EndIf}
+    StrCpy $INSTDIR $0
+  ${EndIf}
+  !insertmacro SetupOption "/CISCOMPONENTS="
   ${IfNot} ${Errors}
     IntOp $1 $0 & 7
     ${If} $1 S!= $0
@@ -218,8 +280,7 @@ Function .onInit
     ${EndIf}
     IntOp $Selection $Old | $1
   ${EndIf}
-  ClearErrors
-  ${GetOptions} $9 "/CISARCH=" $0
+  !insertmacro SetupOption "/CISARCH="
   ${If} ${Errors}
     ${If} ${Silent}
       !insertmacro Stop "Silent setup requires an explicit /CISARCH=x86, x64 or both."
@@ -261,7 +322,9 @@ Function .onInit
 FunctionEnd
 
 Function un.onInit
+  !insertmacro FindRoot
   Call un.ReadState
+  !insertmacro InitShell
   StrCpy $Selection 0
   ${GetParameters} $9
   ClearErrors
@@ -453,6 +516,13 @@ FunctionEnd
 !macro Apply prefix
 Section "${prefix}"
   StrCpy $Initial $Old
+  !if "${prefix}" == ""
+    ${If} $Old = 0
+      StrCpy $Root $INSTDIR
+      !insertmacro ShellCall folder "" "" "" ""
+      !insertmacro RequireShell
+    ${EndIf}
+  !endif
   Call ${prefix}ReadState
   ${If} $Old != $Initial
     !insertmacro Stop "The installation changed while setup was open. Please restart setup."
@@ -460,7 +530,9 @@ Section "${prefix}"
   Call ${prefix}CheckSelection
   !insertmacro FileMask $Old $Before
   !insertmacro FileMask $New $After
-  !insertmacro Directory "" 32
+  ${If} $Old != 0
+    !insertmacro Directory "" 32
+  ${EndIf}
   !insertmacro Directory "\x64" 16
   !insertmacro Directory "\x86" 8
   !insertmacro Files Check
@@ -496,6 +568,12 @@ Section "${prefix}"
   !endif
   !insertmacro State $Old $New
   IfErrors undoKeys
+  !insertmacro ShellCall apply "$Old" "$New" "$ShellFlags" "$GroupName"
+  ${If} $Result != "OK"
+    DetailPrint "$Result"
+    MessageBox MB_ICONSTOP "$Result" /SD IDOK
+    Goto undoKeys
+  ${EndIf}
   ClearErrors
   commit:
     Pop $0
@@ -508,6 +586,10 @@ Section "${prefix}"
     !if "${prefix}" == "un."
       IfErrors incomplete
       !insertmacro EmptyDirs $Old $New
+      ${If} $New = 0
+        !insertmacro ShellCall forget "" "" "" ""
+        !insertmacro RequireShell
+      ${EndIf}
     !endif
     SetErrorLevel 0
     Goto done

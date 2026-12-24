@@ -11,12 +11,12 @@ selected by default. Select either or both **OrCAD CIS DBC converter**
 components if needed. Their EXEs run directly from the installation folder.
 For standalone use copy the desired EXE, DBC.md and EXPAT-LICENSE.txt
 from one architecture together. The win32 pair targets XP x86. Runtime testing on XP is still pending.
-The driver installer itself requires x64 and is not an XP installer.
+The combined installer supports architecture selection. Windows XP is unverified.
 
 ## Graphical interface
 
 1. Close Capture. Run `cis-dbc-gui.exe` on Windows or `cis-dbc-gui` on Linux.
-   Select the original .DBC file. A file path may also be passed at startup.
+   On Windows, choose **Открыть DBC…** and select the source .DBC. A file path may also be passed at startup. **About** works without loading a document.
 2. Check the table and column pairs to convert. A single candidate is
    checked automatically. **Выбрать все** and **Снять все** select all
    fields and clear all checks.

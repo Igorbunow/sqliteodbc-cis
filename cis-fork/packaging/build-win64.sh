@@ -27,7 +27,7 @@ case "$mode" in
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
+for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
 python3 "$here/prepare-sqlite.py" "$mode" --profile "$profile" --output "$work/sqlite3" 2>&1 | tee "$work/source.log"
 # Distinguish alternate SQLite builds without claiming an OS compatibility level.
 if [[ $profile != current ]]; then
@@ -50,7 +50,7 @@ cp "$work/source.log" "$out/build.log"
  cat sqlite-features.rsp
  sha256sum sqlite-features.rsp
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
