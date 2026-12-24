@@ -1,8 +1,9 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-24.** [0.7.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
-is the current stable Windows x64 release. Work on `development/0.8.0`
-starts with [Linux amd64 and Windows x86](#08-platform-work).
+**Updated 2026-12-24.** [0.8.0](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+is the stable release for Windows x86 and x64 and Linux amd64.
+The [platform work](#08-platform-work) includes a combined Windows
+installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.7.0.md) and the [0.3.0 review](AUDIT-0.3.0.md).
 Earlier milestone descriptions below record their original scope and results.
 
@@ -700,22 +701,25 @@ passed both wizards, DSN preservation, all eight x86 and x64 clients
 and 38 x64 stages. All 444 test databases passed independent checks.
 The ANSI failures observed in Wine did not reproduce on Windows.
 
-**0.8.0 release preparation approved on 2026-12-24.** Keep the RC1
-driver source unchanged. Use one signed tag for the combined Windows
-installer, Windows ZIP, Linux amd64 archive, build record and SHA256SUMS.
-Verify the new workflow on master before creating the tag. Check all
-five draft assets against the workflow artifact and GitHub attestations.
-Installation of the draft and publication require separate decisions.
-
-**0.8.0 draft on 2026-12-24.** The signed tag points to `f49f79a`.
+**[0.8.0 released on 2026-12-24](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0).** The signed tag points to
+`f49f79a`. Driver code is unchanged from RC1. The release includes
+the combined Windows installer, Windows ZIP, Linux amd64 archive,
+build record and SHA256SUMS. GitHub attestations cover all five files.
 All five downloads matched the [workflow artifact](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542).
 Linux passed 15 suites per manager on unixODBC 2.3.11, 2.3.12 and 2.3.14
 in the agreed compatibility mode. Each strict run retained the same 42
 ANSI field failures. All 408 databases passed independent checks.
 The [native Windows upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-draft-results-and-live-checks)
 from RC1 passed x86 and x64 clients, 38 stages and 444 database checks.
-Next, complete live Capture CIS and Altium checks with the installed
-x64 draft and review the results before authorizing publication.
+The [live client checks](tests/WINDOWS-ACCEPTANCE.md#live-application-results)
+passed in Capture CIS 25.1 and Altium Designer 22.9.1. Both clients
+listed the seven expected tables. All six test databases passed
+integrity and foreign key checks.
+
+After separate approval, `publ.sh` published the accepted draft as
+Stable and Latest without rebuilding. The script now supplies the
+verified tag explicitly on publication. All five public downloads
+retained their asset IDs and matched the accepted bytes.
 
 Record per-platform evidence, versions, provenance,
 upgrade results and limitations. Require distinct asset names and verified
@@ -744,7 +748,7 @@ the current capabilities and original priorities.
 
 1. Freeze the agreed scope. Record the exact commit, bundled source,
    build version and package digests. Run focused regressions first,
-   then the [combined Windows suite](tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+   then the [combined Windows suite](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
    on one candidate. Verify upgrade, DSN preservation, cleanup, recovery,
    independent file contents and rollback. Keep failures and exceptions visible.
 2. Reuse valid results for unchanged bytes. For a changed release DLL,

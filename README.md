@@ -4,31 +4,44 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-**[Download 0.7.0 for Windows x64](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.7.0/sqliteodbc-cis-win64-0.7.0.exe)**
-· [Release notes and checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.7.0)
+## [Stable release 0.8.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0)
 
-Version 0.7.0 bundles SQLite 3.55.0 with FTS3, FTS4, FTS5, STAT4,
-DBSTAT, percentile functions and R-Tree in the driver and CLI.
-This release adds optional query metrics, eight engine settings,
-explicit NFC and NFD functions and opt-in incremental BLOB I/O. For spatial databases use an ordinary
-connection, including ReadOnly=1 for browsing. The experimental
-UnicodeSearch mode blocks R-Tree initialization.
-Review the [upgrade and compatibility options](cis-fork/README.md#start-here)
-before installation. The installer uses a self-signed test certificate.
-Windows may report an unknown publisher.
+| Download | Use |
+| --- | --- |
+| [Windows installer (x86 and x64)](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.exe) | Choose 32-bit, 64-bit or both drivers to match your applications. |
+| [Windows ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.zip) | The same installer, both DLLs, SQLite and DBC tools, documentation and build logs. |
+| [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-linux-amd64-0.8.0.tar.gz) | Driver and CLI for unixODBC, example profile and a private deployment helper. |
+| [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/build-info.txt) | Verify downloads and identify the source revision. |
 
-The [published package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
-passed the upgrade from RC1, the combined regression, Capture CIS 25.1
-and Altium Designer 22.9.1 DbLib browsing. See the
+**Windows.** Close ODBC clients and uninstall the previous CIS version
+before upgrading. One [combined installer](cis-fork/README.md#combined-windows-installer)
+manages both architectures. The Windows programs use a self-signed
+test certificate with verified RFC 3161 timestamps. Windows may report
+an unknown publisher. The x86 checks used 32-bit clients on 64-bit Windows.
+
+**Linux.** Start with the [private installation guide](cis-fork/packaging/LINUX.md).
+Use a UTF-8 locale for UTF-8 text through ANSI calls. Debian 13 amd64
+passed the 15-suite regression on three unixODBC versions with the
+[documented ANSI diagnostic exception](cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
+
+The driver and CLI bundle SQLite 3.55.0 with FTS3, FTS4, FTS5, STAT4,
+DBSTAT, percentile functions and R-Tree. For spatial databases use an
+ordinary connection, including ReadOnly=1 for browsing. Experimental
+UnicodeSearch blocks R-Tree initialization.
+
+The [released Windows package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+passed the upgrade from RC1, eight x86/x64 client cases, all 38 x64 stages,
+Capture CIS 25.1 and Altium Designer 22.9.1 DbLib browsing. See the
+[configuration guide](cis-fork/README.md#start-here),
 [ODBC coverage and limitations](cis-fork/ODBC_API.md#remaining-work)
-and the [development roadmap](cis-fork/ROADMAP.md).
+and [development roadmap](cis-fork/ROADMAP.md).
 
 **Applications that need rollback should leave NoTXN disabled (default).**
 On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.7.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
+On 0.8.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-application-results)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -71,8 +84,8 @@ Enable **Compatibility → Unicode search (read-only)** in the Windows DSN dialo
 
 The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
 
-1. Install the separate CIS fork x64 package. Do not overwrite or uninstall the original Werner driver.
-2. Open `%SystemRoot%\System32\odbcad32.exe` and create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
+1. Install the CIS driver for your application architecture. Keep the original Werner driver if you use it.
+2. On 64-bit Windows, open `%SystemRoot%\System32\odbcad32.exe` for x64 clients or `%SystemRoot%\SysWOW64\odbcad32.exe` for x86 clients. Create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
 3. On **General**, browse to an existing test database. Select **Do not create database** and **Open read-only** for a browsing test. Use **Test database** to check readability.
 4. On **Compatibility**, select the preset for the client. Review its preview and choose **Yes**. Use Standard Unicode for Unicode applications or Legacy ANSI for applications using the Windows ANSI code page. Choose OrCAD CIS only on a dedicated DSN after reviewing the write policy. Altium Designer (DbLib) uses native BIGINT.
 5. Save with **OK**, reopen the DSN and check the individual values. **Custom** is expected on reopening. Restart the client to establish a new connection. For a Capture test, select a DBC matching that DSN and check actual rows.
@@ -128,6 +141,12 @@ Get-ItemPropertyValue -Path $key -Name ForceOEMCP
 For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated PowerShell. `ForceOEMCP` is not recognized by upstream. To restore upstream precedence in the fork, set `ForceOEMCP` to `0` (or remove that value). Do not set the Windows console code page or change SQLite storage. Existing DBC files may retain stale connection attributes: create a fresh DBC when testing.
 
 ## Build on Debian 13
+
+See [combined Windows builds](cis-fork/README.md#combined-windows-installer)
+and [Linux amd64 builds](cis-fork/README.md#linux-amd64-test-build) for
+the two release layouts.
+
+### Windows x64 cross-build
 
 The root layout retains the upstream `sqliteodbc-0.99991/` directory. The `cis-fork/` directory contains our build and test files. From the root:
 
@@ -197,13 +216,12 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v070)
-and a prepared test kit. For a pinned upgrade, pass
-`--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
-`install_cis_acceptance.py`. Both digests identify complete station
-package manifests. The [combined run](cis-fork/tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
-extends the older `--rc` matrix with temporal text, deferred lengths,
-parameter inputs, timestamp conversions, transactions and client bindings.
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+with the matching test kit. The upgrade check from 0.8.0 RC1 uses
+[`transition_windows.py`](cis-fork/tests/transition_windows.py) with `--draft` and
+the SHA-256 of the test manifest. It verifies both packages, runs both
+wizards when required and exercises x86 and x64 clients. The x64 tests
+run the combined regression against the installed driver.
 
 Use [`--installed`](cis-fork/tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
 for the older matrix on a trusted installed DLL. Live Capture, Altium

@@ -6,29 +6,22 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.8.0** packages both Windows driver architectures in a single
-installer and adds Linux amd64 with unixODBC. Driver code is unchanged
-from RC1. Match the Windows driver to the client process. Choose both
-for mixed clients on x64 Windows. Close ODBC clients and uninstall the
-previous version before changing versions. For Linux see the [private
-deployment instructions](packaging/LINUX.md) and the [ANSI diagnostic
-limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
+**[Stable 0.8.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0)** bundles SQLite 3.55.0 for Windows x86
+and x64, and for Linux amd64. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v080).
 
-**0.8.0-alpha.5** adds a [combined Windows installer](#combined-windows-installer)
-for local acceptance. One product manages both driver architectures.
+- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-windows-0.8.0.zip).
+  Match the architecture to your client. Choose both for mixed clients
+  on 64-bit Windows. Close ODBC clients and remove the previous CIS
+  version with its own uninstaller first. The [combined installer](#combined-windows-installer)
+  registers `SQLite3 ODBC Driver (CIS fork)` in the selected ODBC views.
+  Windows may report an unknown publisher for the self-signed test certificate.
+- [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.8.0/sqliteodbc-cis-linux-amd64-0.8.0.tar.gz) for unixODBC. See the [private installation and
+  rollback guide](packaging/LINUX.md) and [ANSI diagnostics limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
+  Keep databases and user DSNs outside the installation. Use a UTF-8 locale
+  for UTF-8 through ANSI calls. Named DSNs with `UnicodeSearch=1` enable
+  experimental read-only search.
 
-**0.8.0-alpha.4** adds a [Windows x86 test package](#windows-x86-test-build)
-with the driver and CLI for direct tests without registration. Keep
-this package separate from the installed x64 driver.
-
-**0.8.0-alpha.3** adds [private installation and rollback](packaging/LINUX.md#private-installation-and-rollback)
-to the [Linux amd64 test build](#linux-amd64-test-build) for Debian 13
-and unixODBC. Keep databases and user DSNs outside the installation.
-Named profiles with UnicodeSearch=1 enable read-only Unicode search
-since alpha.2.
-
-**Stable 0.7.0** targets Windows x64 with SQLite 3.55.0. The installer
-registers `SQLite3 ODBC Driver (CIS fork)` alongside other drivers.
+### Engine features
 
 The driver and CLI can open existing FTS3 and FTS4 tables alongside
 FTS5. No migration or DSN changes are required. Use the original
@@ -553,8 +546,8 @@ available in both modes. CLI behavior is unchanged.
 
 The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
 
-1. Install the separate CIS fork x64 package. Do not overwrite or uninstall the original Werner driver.
-2. Open `%SystemRoot%\System32\odbcad32.exe` and create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
+1. Install the CIS driver for your application architecture. Keep the original Werner driver if you use it.
+2. On 64-bit Windows, open `%SystemRoot%\System32\odbcad32.exe` for x64 clients or `%SystemRoot%\SysWOW64\odbcad32.exe` for x86 clients. Create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
 3. On **General**, browse to an existing test database. Select **Do not create database** and **Open read-only** for a browsing test. Use **Test database** to check readability.
 4. On **Compatibility**, select the preset for the client. Review its preview and choose **Yes**. Use Standard Unicode for Unicode applications or Legacy ANSI for applications using the Windows ANSI code page. Choose OrCAD CIS only on a dedicated DSN after reviewing the write policy. Altium Designer (DbLib) uses native BIGINT.
 5. Save with **OK**, reopen the DSN and check the individual values. **Custom** is expected on reopening. Restart the client to establish a new connection. For a Capture test, select a DBC matching that DSN and check actual rows.
@@ -855,7 +848,7 @@ bash cis-fork/packaging/build-windows.sh
 
 The unsigned local installer is `sqliteodbc-cis-windows-<version>.exe`
 in `dist/cis-windows-<version>`. Check the manifest against a trusted
-digest before use. Keep the x64 release workflow separate.
+digest before use. For the signed release packages see [Start here](#start-here).
 
 1. Close ODBC clients and CIS tools. An existing standalone x64
    installation must be removed with its own uninstaller before the
@@ -887,8 +880,8 @@ Silent removal requires `/CISREMOVE=all` or the sum of installed bits
 to remove, including x86 (8) and x64 (16). The standalone x64 upgrade
 scripts do not manage this package.
 
-The [alpha.5 acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#windows-x64-transition-to-both-alpha5-drivers)
-checks the verified full v0.7.0 installation, preserves a temporary
+The [Windows acceptance workflow](tests/WINDOWS-ACCEPTANCE.md#transition-from-the-complete-rc1-installation)
+checks the RC1 and release installations, preserves a temporary
 User DSN across both wizards and exercises the registered x86 and x64
 drivers. Use the command and test manifest supplied with the handoff.
 
@@ -1071,13 +1064,12 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v040)
-and a prepared test kit. For a pinned upgrade, pass
-`--previous cis-REV:PREVIOUS_SHA256 --combined MANIFEST_SHA256` to
-`install_cis_acceptance.py`. Both digests identify complete station
-package manifests. The [combined run](tests/WINDOWS-ACCEPTANCE.md#030-rc1-windows-x64)
-extends the older `--rc` matrix with temporal text, deferred lengths,
-parameter inputs, timestamp conversions, transactions and client bindings.
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+with the matching test kit. The upgrade check from 0.8.0 RC1 uses
+[`transition_windows.py`](tests/transition_windows.py) with `--draft` and
+the SHA-256 of the test manifest. It verifies both packages, runs both
+wizards when required and exercises x86 and x64 clients. The x64 tests
+run the combined regression against the installed driver.
 
 Use [`--installed`](tests/WINDOWS-ACCEPTANCE.md#full-automated-windows-x64-regression)
 for the older matrix on a trusted installed DLL. Live Capture, Altium

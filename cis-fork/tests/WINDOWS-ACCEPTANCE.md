@@ -1,10 +1,12 @@
 # Windows driver acceptance
 
-## 0.8.0 draft Windows x86 and x64
+## GitHub release v0.8.0
 
-**Native upgrade accepted. Live checks pending.** The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542)
-used tag v0.8.0 at `f49f79a904db3bc76852b2b1f3209bf2b1d87b75`.
-Both downloads matched all five files from artifact 17728225653.
+The [stable release](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0) was published on 2026-12-24 from draft
+`495501265` without rebuilding. The [release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51486953542)
+used signed tag v0.8.0 at `f49f79a904db3bc76852b2b1f3209bf2b1d87b75`.
+All five public downloads retained their draft asset IDs, sizes and
+SHA-256 digests and matched artifact `17728225653` byte for byte.
 The installer matched the copy inside the ZIP. Both DLLs have 384
 matching exports. All eight Windows payload signatures and the installer
 signature verified against the 0.7.0 self-signed test certificate and
@@ -75,14 +77,43 @@ transition and client files and 432 of the 434 runtime files matched
 RC1 byte for byte. Only generated part numbers and the random read
 payload differed.
 
-For live tests, use the new test directory and keep the verified Windows
-package under `packs/cis-f49f79a`. The x64 clients check the pinned
-Windows manifest, registered driver path and hashes of the required
-installed programs. Keep the RC1 installation tests and logs separate.
-Run Capture switch, BIGINT and Unicode search, then Derive with
-`--derive-text`, Altium DbLib with MSDASQL, and both table pickers.
-Check the recorded observations, traces, screenshots and disposable
-database contents before a publication decision.
+### Live application results
+
+All four runs on 2026-12-24 used test revision
+`ea1a5ed07afb8c28f82b71d65e4bbe60ad1f523b`. The installed x64 driver
+and SQLite CLI matched the verified Windows package.
+
+- **Capture CIS 25.1** (`20261224T024508.900256Z`) switched the same
+  temporary DSN from database A to B. Only B received the new part
+  with Cyrillic text, the integer `2147483648` and its TMPPRTS link.
+  The read-only search database passed all six Unicode Contains cases.
+- **Derive New Database Part** (`20261224T025616.717760Z`) used
+  `--derive-text` with BIGINT as text enabled. The operator confirmed
+  `9007199254740993` in the list and form and `9223372036854775807` in
+  the list. The trace showed one committed insert. The database retained
+  the original rows and stored the new integer exactly with its TMPPRTS
+  link. ODBC controls covered rollback and commit. Editing an existing
+  row through the Capture UI remains untested.
+- **Altium Designer 22.9.1** (`20261224T025924.209753Z`) saved and
+  reopened the DbLib through MSDASQL. Both Capacitors and Resistors
+  were available. The operator and provider log agreed on the BIGINT
+  and CodeText value `9007199254740993`. The trace recorded one ADO
+  and four Altium read-only opens. The database stayed unchanged.
+- **Table pickers** (`picker-20261224T030609.971795Z`) showed exactly
+  Board, Boxes, Legacy3, Legacy4, Parts, Parts_data and Search in both
+  applications. Neither list exposed the 19 shadow tables or any
+  `sqlite_*` names. Capture opened the fixture once and Altium twice,
+  all read-only. Capture's missing TMPPRTS warning was expected for
+  this fixture. Recreating Picker.db with the release CLI produced
+  identical bytes.
+
+Screenshots confirmed both table lists and the temporary data sources.
+The Derive and DbLib display values come from logged operator answers.
+No separate screenshots of those values were returned. Database and
+trace checks independently confirmed the stored values and operations.
+The logs recorded removal of all six temporary DSNs. The Linux release
+CLI verified integrity and foreign keys on copies of all six databases.
+All 29 evidence files retained their original hashes during review.
 
 ## 0.8.0-rc.1 Windows x86 and x64
 
