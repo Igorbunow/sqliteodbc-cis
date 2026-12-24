@@ -3,9 +3,11 @@
 This local experiment targets the Debian 13 unixODBC 2.3.12-2+deb13u1
 source package and the SQLite ODBC CIS 0.9.0-alpha.2 tests. It provides
 an experimental manager patch and a minimal Unicode driver that emits
-a constant diagnostic without loading SQLite. No library is shipped.
+a constant diagnostic without loading SQLite. The Linux package builds its own manager from this patch.
 Use this for comparison in a temporary directory only. Keep the
 distribution's driver manager in place.
+
+See the [Linux guide](../../packaging/LINUX.md#choosing-a-driver-manager) for the standalone C probe, older systems and private rollback.
 
 ## Reproduce on Debian 13 amd64
 

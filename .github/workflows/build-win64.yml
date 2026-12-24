@@ -133,7 +133,7 @@ jobs:
             "dist/check/sqliteodbc-cis-windows-$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" \
             --mode "$BUILD_TYPE" --signing "$signing"
           # The unixODBC ANSI client sends UTF-8 literals and parameters.
-          LC_ALL=C.UTF-8 bash "dist/check/sqliteodbc-cis-linux-amd64-$CIS_BUILD_VERSION/cis-odbc" python3 -B cis-fork/tests/test_linux_package.py \
+          LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_linux_package.py --manager bundled \
             "dist/check/sqliteodbc-cis-linux-amd64-$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" \
             --regression
           (cd dist/assets && sha256sum -c SHA256SUMS)

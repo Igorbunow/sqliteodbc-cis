@@ -6,7 +6,7 @@ output=$(realpath "$1")
 mkdir manager
 cd manager
 mkdir sources
-cp "$kit"/{sources.sha256,unixODBC-2.3.12-ansi-message.patch,build-private.sh,both.c} sources/
+cp "$kit"/{sources.sha256,unixODBC-2.3.12-ansi-message.patch,build-private.sh,both.c,client.c} sources/
 while read -r hash name; do
     if [[ -n ${CIS_UNIXODBC_SOURCES:-} ]]; then
         cp "$CIS_UNIXODBC_SOURCES/$name" sources/

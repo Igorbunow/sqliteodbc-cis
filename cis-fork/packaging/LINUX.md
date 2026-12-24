@@ -174,10 +174,123 @@ unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
 checksums, patch and comparison script. Extract the archive and run
 `bash sources/build-private.sh sources` for a local comparison build.
 
-## Diagnostic messages with a stock manager
+## Choosing a driver manager
 
-On Debian 13 with unixODBC 2.3.11, 2.3.12 or 2.3.14, use
-SQLGetDiagRec for ANSI messages. A length-only SQLGetDiagField or
-SQLGetDiagFieldA call can return a wide byte count. A truncated
-message can lack its final NUL. The wide interface and full retries
-returned the expected text in the tested cases.
+The application loads libodbc.so.2 before the CIS driver. Changing the
+DSN, reinstalling the driver or updating the SQLite CLI cannot change
+the manager inside an existing process. Use a new process for each test.
+
+| Need | How to run | Expected behavior |
+| --- | --- | --- |
+| Corrected manager | `./cis-odbc /path/to/client` | Package libodbc.so.2 with the ANSI fix |
+| Distribution manager | Start the client normally in a clean shell | Depends on the distribution build |
+| Older runtime | Build and test a private manager on the target OS | No system library replacement |
+
+### What is affected
+
+With a Unicode driver, the ANSI entry points SQLGetDiagField and
+SQLGetDiagFieldA can mishandle SQL_DIAG_MESSAGE_TEXT. In a control
+returning the nine ASCII characters `UNIT TEST`, a NULL output and
+zero capacity reported 18 bytes instead of 9. A three-byte output
+returned SQL_SUCCESS_WITH_INFO and length 9 but contained `UNI`
+without NUL. The expected bytes are `55 4e 00`. SQLGetDiagFieldW
+correctly reports 18 bytes for this example. The driver cannot tell
+which ANSI requests the manager translated to identical W requests.
+
+We reproduced both symptoms on Debian amd64 with 2.3.11-2+deb12u1,
+2.3.12-2+deb13u1 and 2.3.14-2, and with 2.3.12-2+deb13u1 under
+AArch64 QEMU. Distribution backports may change the outcome. Test
+the actual binary. SQL_DM_VER alone did not distinguish these builds.
+The 42 cases are seven SQLite errors across ODBC 2, 3 and 3.8 and
+two StepAPI settings. All underlying records agreed. The failure
+concerns diagnostic text retrieval, including truncation and sizing.
+
+### Keep the stock library
+
+Prefer SQLGetDiagRecW for Unicode. For the tested ASCII messages use
+SQLGetDiagRec or SQLGetDiagRecA with SQLSTATE and the native code.
+On truncation retry the same record with reported length plus one
+character for NUL, within the API capacity range. Do this before
+another operation replaces the diagnostics. Never treat a truncated
+ANSI field as a terminated string. Do not divide its length by two.
+Converted byte counts depend on the encoding. The private fix also
+copies a byte prefix on truncation, which may split a UTF-8 character.
+Retrieve the complete text before decoding it. See the
+[ODBC field contract](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlgetdiagfield-function?view=sql-server-ver17).
+
+### Check the installed manager without SQLite
+
+Start in the extracted package directory. Use an ordinary account,
+a C compiler, unixODBC development headers and a UTF-8 locale.
+This probe uses a disposable driver with a fixed error and no DSN.
+
+~~~bash
+package=$PWD
+sha256sum -c SHA256SUMS
+dpkg-query -W libodbc2 libodbcinst2
+work=$(mktemp -d)
+cd "$work"
+tar xf "$package/unixODBC-source.tar.gz"
+cc -shared -fPIC -Wl,-Bsymbolic -o both.so sources/both.c
+cc -Wall sources/client.c -lodbc -o client
+env -u LD_LIBRARY_PATH -u LD_PRELOAD ./client "DRIVER={$PWD/both.so};"
+~~~
+
+An affected manager prints `length=18 short_length=9 bytes=55 4e 49`
+and exits 1. Exit 2 indicates a setup error. Compare with the packaged
+manager in the same directory.
+
+~~~bash
+"$package/cis-odbc" ./client "DRIVER={$PWD/both.so};"
+~~~
+
+Expect exit 0, `length=9 short_length=9 bytes=55 4e 00`, an unchanged
+guard byte and W_length=18. For an already running client on Linux,
+inspect `grep 'libodbc\.so' /proc/PID/maps` using the actual PID.
+
+### Apply the fix privately on an older system
+
+The supplied patch was built and tested against the Debian
+2.3.12-2+deb13u1 sources. It has no Linux-specific driver conditional.
+A binary built on Debian 13 may need a newer glibc than an older host
+provides. Rebuild in a matching development environment. Check the
+driver's own dependencies separately. Older distributions and 32-bit
+Linux builds have no release qualification from these tests.
+
+Use the extracted sources above. The build needs Bash, a C toolchain,
+make, autoconf, automake, libtool, libltdl development files, patch,
+tar, gzip, xz and sha256sum. It uses the bundled archives offline,
+verifies both hashes, applies Debian's patches, builds the baseline,
+applies unixODBC-2.3.12-ansi-message.patch with zero fuzz, then rebuilds
+DriverManager. It creates a private directory under /tmp. No make
+install, root access, global loader setting or registry edit is needed.
+
+~~~bash
+(cd sources && sha256sum -c sources.sha256)
+bash sources/build-private.sh sources >build.log 2>&1 && tail -1 build.log
+~~~
+
+Continue only after a successful build ending in a work directory.
+Copy only the fixed manager to a new private directory. Keep the
+distribution's libodbcinst.so.2. Test before starting an application.
+
+~~~bash
+build=$(sed -n 's/^work=//p' build.log)
+test -n "$build" && test -f "$build/patched/libodbc.so.2"
+private=$(mktemp -d "$HOME/cis-unixodbc.XXXXXXXX")
+install -m 755 "$build/patched/libodbc.so.2" "$private/libodbc.so.2"
+LD_LIBRARY_PATH="$private" ./client "DRIVER={$PWD/both.so};"
+~~~
+
+After exit 0 start a single client with
+`LD_LIBRARY_PATH="$private" /path/to/client`. To roll back, close
+that process and restart normally. Keep the temporary build until
+the comparison is complete. Do not copy files over /usr/lib.
+
+If maintaining another distribution revision, first use
+`patch --dry-run --fuzz=0 -p1 < /absolute/path/to/unixODBC-2.3.12-ansi-message.patch`
+in a clean, unpacked source tree after its distribution patches.
+Review any offsets. Stop on rejected hunks or a pre-existing fix.
+Apply the same command without `--dry-run` only after review, rebuild
+with that distribution's options and repeat the control and full
+tests. A clean patch application alone does not establish compatibility.

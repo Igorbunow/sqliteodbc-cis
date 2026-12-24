@@ -12,7 +12,7 @@ import tempfile
 
 from test_cursor_values import DRIVER, require
 from test_engine_features import digest
-from test_linux_package import PACKAGE, manifest, target
+from test_linux_package import PACKAGE, manifest, select_manager, target
 
 BIG = 9007199254740993
 
@@ -197,11 +197,14 @@ def deployment(home, package, previous, old):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
+    parser.add_argument('--manager', choices=('bundled', 'system'), default='bundled',
+                        help='Select the patched package manager (default) or the Debian system manager')
     parser.add_argument('--previous', type=Path, required=True, help='Extracted Linux alpha.2 or newer')
     parser.add_argument('--commit', help='Require this clean source commit for the new package')
     args = parser.parse_args()
     package, previous = (p.resolve(strict=True) for p in (args.package, args.previous))
     manifest(package, args.commit)
+    select_manager(package, args.manager)
     lines = (previous / 'build-info.txt').read_text().splitlines()
     old, = [v[8:] for v in lines if v.startswith('package=')]
     require(old != PACKAGE and 'tree=clean' in lines, 'Expected a distinct clean previous package')

@@ -34,6 +34,32 @@ def target():
     return MACHINES[machine]
 
 
+def select_manager(package, mode):
+    """Start the test interpreter with one manager and verify the actual mapping."""
+    name = 'libodbc.so.2'
+    if mode == 'bundled':
+        directory = package.resolve()
+    else:
+        # Debian multiarch paths, including a private target root under QEMU.
+        triple = {'amd64': 'x86_64-linux-gnu', 'arm64': 'aarch64-linux-gnu'}[target()[0]]
+        directory = Path('/usr/lib') / triple
+        if os.environ.get('QEMU_LD_PREFIX') and os.environ.get('PYTHONHOME'):
+            directory = Path(os.environ['PYTHONHOME']) / 'lib' / triple
+    expected = (directory / name).resolve(strict=True)
+    require(':' not in str(directory) and ';' not in str(directory), 'Invalid loader directory')
+    if not os.environ.pop('CIS_MANAGER_RESTART', None):
+        env = dict(os.environ, CIS_MANAGER_RESTART='1')
+        previous = env.get('LD_LIBRARY_PATH', '')
+        env['LD_LIBRARY_PATH'] = str(directory) + (os.pathsep + previous if previous else '')
+        result = subprocess.run([sys.executable, '-B', *sys.argv], env=env)
+        raise SystemExit(result.returncode)
+    C.CDLL(name)
+    paths = [line.split(None, 5)[-1] for line in Path('/proc/self/maps').read_text().splitlines()]
+    managers = {path for path in paths if Path(path).name.startswith(name)}
+    require(managers == {str(expected)}, f'Expected {expected}, loaded {managers}')
+    print(f'ODBC manager {mode} {expected} SHA256 {digest(expected)}', flush=True)
+
+
 def manifest(folder, commit):
     files = list(folder.iterdir())
     require({p.name for p in files} == FILES | {'SHA256SUMS'} and
@@ -124,6 +150,8 @@ def regression(folder, library, cli, fixture, allow_ansi_field=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('package', type=Path)
+    parser.add_argument('--manager', choices=('bundled', 'system'), default='bundled',
+                        help='Select the patched package manager (default) or the Debian system manager')
     parser.add_argument('--commit', help='Require this exact clean source revision')
     parser.add_argument('--regression', action='store_true', help='Also run driver suites and pyodbc')
     parser.add_argument('--allow-unixodbc-ansi-field', action='store_true',
@@ -134,15 +162,19 @@ def main():
         parser.error('--allow-unixodbc-ansi-field requires --regression')
     if args.fixture and not args.regression:
         parser.error('--fixture requires --regression')
+    if args.allow_unixodbc_ansi_field and args.manager != 'system':
+        parser.error('--allow-unixodbc-ansi-field requires --manager system')
     manifest(args.package, args.commit)
+    select_manager(args.package, args.manager)
     with tempfile.TemporaryDirectory(prefix='cis-package-') as tmp:
         folder = Path(tmp).resolve()
         package = shutil.copytree(args.package, folder / 'moved package')
-        # A separate client must resolve the relocated manager by SONAME.
-        probe = "import ctypes, pathlib, sys; ctypes.CDLL('libodbc.so.2'); " \
-                "sys.exit(sys.argv[1] not in pathlib.Path('/proc/self/maps').read_text())"
-        subprocess.run([package / 'cis-odbc', sys.executable, '-c', probe,
-                        package / 'libodbc.so.2'], check=True)
+        if args.manager == 'bundled':
+            # A separate client must resolve the relocated manager by SONAME.
+            probe = "import ctypes, pathlib, sys; ctypes.CDLL('libodbc.so.2'); " \
+                    "sys.exit(sys.argv[1] not in pathlib.Path('/proc/self/maps').read_text())"
+            subprocess.run([package / 'cis-odbc', sys.executable, '-c', probe,
+                            package / 'libodbc.so.2'], check=True)
         library, cli = package / LIBRARY, package / 'sqlite3'
         elf(library, True)
         elf(cli, False)

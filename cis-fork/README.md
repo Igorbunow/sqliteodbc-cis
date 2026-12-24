@@ -735,11 +735,20 @@ with that same fixture. The runner completes all 15 suites and returns
 a failure if any suite fails.
 
 ~~~bash
-"$out/cis-odbc" python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+python3 -B cis-fork/tests/test_linux_package.py --manager bundled "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
 The strict regression with the packaged manager requires zero exceptions.
-Launching without cis-odbc uses the host manager and reports 42 ANSI message field failures on the
+For the same driver with the distribution manager, run the strict comparison separately.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_package.py "$out" --regression --manager system
+~~~
+
+Both test_linux_package.py and test_linux_deployment.py default to
+`--manager bundled`. Each logs the loaded library path and SHA-256.
+Choose `--manager system` for Debian's libodbc.so.2. The strict
+system regression reports 42 ANSI message field failures on the
 tested unixODBC 2.3.11, 2.3.12 and 2.3.14 libraries. The
 [manager conversion test](tests/DIAGNOSTIC-ACCEPTANCE.md#unixodbc-message-conversion)
 isolates the problem to the ANSI handling of SQL_DIAG_MESSAGE_TEXT.
@@ -749,7 +758,7 @@ Prefer SQLGetDiagRecW for Unicode text. For the separate
 run the same suites with explicit reporting of the known paired result.
 
 ~~~bash
-python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --allow-unixodbc-ansi-field
+python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression --manager system --allow-unixodbc-ansi-field
 ~~~
 
 ### Linux arm64 test build
@@ -763,7 +772,7 @@ driver and CLI must all target arm64. Use separate private prefixes.
 export LC_ALL=C.UTF-8
 out=dist/cis-linux-arm64-$(cat cis-fork/VERSION)
 bash cis-fork/packaging/build-linux.sh arm64 "$out"
-"$out/cis-odbc" python3 -B cis-fork/tests/test_linux_package.py "$out" --commit "$(git rev-parse HEAD)" --regression
+python3 -B cis-fork/tests/test_linux_package.py --manager bundled "$out" --commit "$(git rev-parse HEAD)" --regression
 ~~~
 
 On Debian amd64, use the Debian AArch64 cross compiler, target libc
