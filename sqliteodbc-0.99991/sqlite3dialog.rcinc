@@ -110,6 +110,9 @@ BEGIN
     LTEXT "Use an existing folder. Files start with cis-metrics-. Reports exclude SQL, values and paths. Files remain after disconnect. SQL tracing is a separate setting.",IDC_METRICS_NOTE,CIS_LEFT,81,251,48
 
 #ifdef CONFIGURE_DSN
+    AUTOCHECKBOX "Restrict table access on reconnect",IDC_AC_ENABLE,CIS_LEFT,22,207,12
+    LTEXT "Only the operations listed below are allowed. Views also require SELECT on their sources. File and connection restrictions still apply. Turning this off keeps the rules.",IDC_AC_NOTE,CIS_LEFT,39,251,32
+    EDITTEXT IDC_AC_RULES,CIS_LEFT,74,251,67,ES_MULTILINE | ES_READONLY | WS_VSCROLL | ES_AUTOVSCROLL
     AUTOCHECKBOX "Use multiple files",IDC_MF_ENABLE,CIS_LEFT,22,94,12
     PUSHBUTTON "Add files...",IDC_MF_ADD,111,21,53,15
     PUSHBUTTON "Remove",IDC_MF_REMOVE,168,21,46,15

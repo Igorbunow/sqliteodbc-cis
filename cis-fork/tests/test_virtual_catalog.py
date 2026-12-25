@@ -40,6 +40,120 @@ VIEW_PROFILE = {'ViewCount': '2', 'View1Name': 'PriceBook', 'View1SQL': VIEW_SEL
                 'View2SQL': 'SELECT qty FROM inv.Stock'}
 
 
+# Disposable Access schema shared by the Windows editor and Linux package.
+ACCESS_SCHEMA = """
+CREATE TABLE Private(id INTEGER PRIMARY KEY);
+INSERT INTO Private VALUES(41);
+CREATE TABLE Target(id INTEGER PRIMARY KEY);
+CREATE TABLE Queue(id INTEGER PRIMARY KEY);
+CREATE TRIGGER audit AFTER INSERT ON Queue BEGIN INSERT INTO Private VALUES(new.id); END;
+CREATE VIEW Summary AS SELECT price FROM Parts;
+CREATE VIEW Withheld AS SELECT id FROM Private;
+CREATE TABLE files(id INTEGER PRIMARY KEY, payload BLOB);
+INSERT INTO files VALUES(1,x'ABCD');
+CREATE TABLE Archive(id INTEGER PRIMARY KEY, payload BLOB);
+INSERT INTO Archive VALUES(1,x'ABCD');
+"""
+
+
+def grants(*rules):
+    profile = {'AccessControl': '1', 'AccessCount': str(len(rules))}
+    for i, rule in enumerate(rules, 1):
+        for suffix, value in zip(('Catalog', 'Table', 'Allow'), rule):
+            profile[f'Access{i}{suffix}'] = value
+    return profile
+
+
+ACCESS_PROFILE = grants(('main', 'Parts', 'SELECT, UPDATE'), ('inv', 'Stock', 'SELECT,UPDATE'),
+                        ('temp', 'PriceBook', 'SELECT'), ('main', 'Summary', 'SELECT'),
+                        ('main', 'Withheld', 'SELECT'), ('main', 'Queue', 'INSERT'),
+                        ('main', 'Target', 'INSERT'), ('main', 'files', 'SELECT,UPDATE,DELETE'),
+                        ('main', 'Archive', 'SELECT'))
+
+
+def denied(api, db, sql, prepared=False, state='42501'):
+    with api.handle(3, db) as st:
+        rc = (api.prepare if prepared else api.exec)(st, api.inbuf(sql), -3)
+        if prepared and rc == 0:
+            rc = api.execute(st)
+        if rc == 0 and sql.startswith('SELECT'):
+            rc = api.fetch(st)
+        require(rc == -1, f'Expected refusal for {sql}, got {rc}')
+        api.expect_state(st, rc, state)
+
+
+def table_access(api, lib, db, full):
+    require(scalar(api, db, 'SELECT Total FROM PriceBook') == '22', 'Permitted view join')
+    denied(api, db, 'SELECT * FROM inv.Parts')
+    denied(api, db, 'SELECT * FROM Inventory', True)
+    denied(api, db, 'INSERT INTO Queue VALUES(2)')
+    denied(api, db, 'DELETE FROM main.Parts', True)
+    denied(api, db, 'UPDATE inv.Stock SET qty=0', state='25006')
+    if not full:
+        return
+    from test_blob_read import forward, start
+    from test_blob_write import send, UPDATE
+
+    for sql in ('SELECT count(*) FROM Private', 'SELECT * FROM Withheld',
+                'SELECT count(*) FROM Inventory', 'SELECT id FROM Private WHERE 0',
+                'UPDATE Archive SET id=9', 'SELECT * FROM Target',
+                'DROP TABLE Target', "ATTACH ':memory:' AS x", 'DETACH inv',
+                'PRAGMA query_only=OFF', 'CREATE TEMP VIEW xx AS SELECT 1'):
+        denied(api, db, sql)
+    require(scalar(api, db, 'SELECT price FROM Summary') == '11', 'Permitted main view')
+    expected = {('main', x) for x in ('Parts', 'Summary', 'files', 'Archive')}
+    expected.update({('inv', 'Stock'), ('temp', 'PriceBook')})
+    for fn, width, last in [('Tables', 5, None), ('Columns', 18, '%')]:
+        rows = catalog(api, lib, db, fn, width, (None, '', '%', last))
+        require({(r[0], r[2]) for r in rows} == expected, f'Access {fn} {rows}')
+    rows = catalog(api, lib, db, 'TablePrivileges', 7, (None, '', '%'))
+    rights = {(cat, obj, 'SELECT') for cat, obj in expected}
+    rights.update({('main', 'Parts', 'UPDATE'), ('main', 'Queue', 'INSERT'),
+                   ('main', 'Target', 'INSERT'), ('main', 'files', 'UPDATE'), ('main', 'files', 'DELETE')})
+    require({(r[0], r[2], r[5]) for r in rows} == rights, f'Table grants {rows}')
+    require(not catalog(api, lib, db, 'PrimaryKeys', 6, ('main', '', 'Private')), 'Hidden key')
+    require(not catalog(api, lib, db, 'ColumnPrivileges', 8, ('main', '', 'Private', '%')), 'Hidden grants')
+    with api.handle(3, db) as st:
+        sql = 'UPDATE Archive SET payload=? WHERE id=1'
+        rc = api.prepare(st, api.inbuf(sql), -3)
+        if rc == 0:
+            buf, length, token = C.create_string_buffer(4), L(-104), P()
+            api.ok(api.bindparam(st, 1, 1, -2, -4, 0, 0, buf, 4, C.byref(length)), 'Bind binary')
+            rc = api.execute(st)
+            if rc == 99:
+                rc = api.paramdata(st, C.byref(token))
+            if rc == 99:
+                rc = api.putdata(st, buf, 4)
+                if rc == 0:
+                    rc = api.paramdata(st, C.byref(token))
+        api.expect_state(st, rc, '42501')
+    require(scalar(api, db, 'SELECT hex(payload) FROM Archive') == 'ABCD', 'Denied BLOB write')
+    api.sql(db, 'BEGIN')
+    try:
+        api.sql(db, 'UPDATE Parts SET price=14')
+        require(scalar(api, db, 'SELECT Total FROM PriceBook') == '28', 'Allowed update')
+        api.sql(db, 'INSERT INTO Target VALUES(1)')
+        denied(api, db, 'INSERT OR REPLACE INTO Target VALUES(1)')
+        with api.handle(3, db) as st:
+            api.ok(api.setattr(st, 6, P(3), 0), 'Static cursor')
+            api.ok(api.setattr(st, 7, P(4), 0), 'Value concurrency')
+            api.query(st, 'SELECT * FROM main.Archive')
+            attr = L(-1)
+            api.ok(api.attr3(st, 1, 10, None, 0, None, C.byref(attr)), 'Updatable')
+            require(attr.value == 0, 'Read grant advertised as updatable')
+            api.ok(api.fetch(st), 'Fetch protected row')
+            api.expect_state(st, api.pos(st, 1, 3, 0), '42501')
+        send(api, db, UPDATE, b'abcd')
+        with forward(api, db) as st:
+            start(api, st)
+            api.read(st, 1, -2, (b'abcd', 4))
+        api.sql(db, 'DELETE FROM files WHERE id=1')
+        require(scalar(api, db, 'SELECT count(*) FROM files') == '0', 'Allowed delete')
+    finally:
+        api.sql(db, 'ROLLBACK')
+    require(scalar(api, db, 'SELECT hex(payload) FROM files') == 'ABCD', 'Rollback BLOB')
+
+
 def managed_views(api, lib, db, flat, full):
     def tables(name, kind=None, cat=None):
         return catalog(api, lib, db, 'Tables', 5, (cat, '', name, kind))

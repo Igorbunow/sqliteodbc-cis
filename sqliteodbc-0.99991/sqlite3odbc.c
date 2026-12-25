@@ -63,6 +63,8 @@
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
 extern int cis_unicode_preview(sqlite3 *db);
+extern int cis_preview_authorizer(void *, int, const char *, const char *,
+                                  const char *, const char *);
 #endif
 
 #if (defined(_WIN32) || defined(_WIN64)) && \
@@ -2595,6 +2597,8 @@ setstat(STMT *s, int naterr, char *msg, char *st, ...)
 	return;
     }
     save_fetch_diag(s);
+    if (naterr == SQLITE_AUTH && s->dbc && ((DBC *)s->dbc)->access && *s->ov3)
+        st = "42501";
     s->naterr = naterr;
     s->diag_consumed = 0;
     s->diag_row = SQL_NO_ROW_NUMBER;
@@ -7002,6 +7006,10 @@ journalResult(void *arg, int count, char **values, char **names)
     return 0;
 }
 
+/* Permissions are independent of file modes. Never upgrade a file's
+ * actual open mode based on a table grant. */
+enum { AC_READ = 1, AC_INSERT = 2, AC_UPDATE = 4, AC_DELETE = 8 };
+
 /* Multi-file profiles belong to the named DSN. The ordinary single-file
  * connection path and legacy AttachAs retain their original semantics. */
 #if !defined(WITHOUT_DRIVERMGR) && !defined(SQLITE_DYNLOAD) && \
@@ -7078,6 +7086,8 @@ typedef struct MFViews {
 static void
 mf_clear_views(DBC *d)
 {
+    freep(&d->access);
+    d->access_enabled = 0;
     if (d->views) {
         int i;
         for (i = 0; i < d->views->count; ++i)
@@ -7284,14 +7294,186 @@ mf_uri(const MultiFile *file, char *uri)
     strcpy(uri, file->ro ? "?mode=ro" : "?mode=rw");
 }
 
+/* Policy rules are exact SQLite identifiers, never SQL patterns.
+ * The callback reads memory only, including during automatic reprepare. */
+#define AC_LIMIT 64
+typedef struct {
+    char catalog[64], table[256];
+    int mask, view, unqualified;
+} AccessRule;
+
+typedef struct AccessPolicy {
+    int count;
+    int metadata;  /* Only driver-owned catalog queries may use pragma_* tables. */
+    AccessRule rules[AC_LIMIT];
+} AccessPolicy;
+
+static int
+ac_error(DBC *d, int index, const char *reason)
+{
+    if (d) setstatd(d, -1, "AccessControl (rule %d): %s", "08001", index, reason);
+    return 0;
+}
+
+static int
+ac_switch(const char *dsn, int *enabled)
+{
+    char value[16];
+    if (!mf_read(NULL, dsn, "AccessControl", value, sizeof(value))) return 0;
+    *enabled = multi_enabled(value);
+    return *enabled || !*value || !strcmp(value,"0") ||
+           !strcasecmp(value,"false") || !strcasecmp(value,"no");
+}
+
+static int
+ac_bit(const char *name)
+{
+    if (!sqlite3_stricmp(name, "SELECT")) return AC_READ;
+    if (!sqlite3_stricmp(name, "INSERT")) return AC_INSERT;
+    if (!sqlite3_stricmp(name, "UPDATE")) return AC_UPDATE;
+    if (!sqlite3_stricmp(name, "DELETE")) return AC_DELETE;
+    return 0;
+}
+
+static int
+ac_mask(char *p)
+{
+    int mask = 0;
+    for (;;) {
+        char *end, *next = strchr(p, ',');
+        int bit;
+        if (next) *next++ = 0;
+        p += strspn(p, " \t");
+        end = p + strlen(p);
+        while (end > p && (end[-1] == ' ' || end[-1] == '\t')) *--end = 0;
+        bit = ac_bit(p);
+        if (!bit || (mask & bit)) return 0;
+        mask |= bit;
+        if (!next) return mask;
+        p = next;
+    }
+}
+
+static int
+ac_parse(DBC *d, const char *dsn, AccessPolicy *policy)
+{
+    int i, j;
+    char key[32], value[80];
+    if (!mf_read(d, dsn, "AccessCount", value, sizeof(value)) ||
+        strlen(value) > 2 || strspn(value, "0123456789") != strlen(value) ||
+        (policy->count = atoi(value)) > AC_LIMIT)
+        return ac_error(d, 0, "invalid AccessCount");
+    for (i = 0; i < policy->count; ++i) {
+        AccessRule *r = policy->rules+i;
+        snprintf(key, sizeof(key), "Access%dCatalog", i+1);
+        if (!mf_read(d, dsn, key, r->catalog, sizeof(r->catalog)) ||
+            (!mf_alias(r->catalog) && sqlite3_stricmp(r->catalog, "main") &&
+             sqlite3_stricmp(r->catalog, "temp")))
+            return ac_error(d, i+1, "invalid catalog");
+        snprintf(key, sizeof(key), "Access%dTable", i+1);
+        if (!mf_path(d, dsn, key, r->table, sizeof(r->table)) ||
+            !*r->table || !sqlite3_strnicmp(r->table, "sqlite_", 7) ||
+            strpbrk(r->table, "\r\n") || !strcmp(r->table, "*"))
+            return ac_error(d, i+1, "invalid table");
+        snprintf(key, sizeof(key), "Access%dAllow", i+1);
+        if (!mf_read(d, dsn, key, value, sizeof(value)) || !(r->mask = ac_mask(value)))
+            return ac_error(d, i+1, "expected SELECT, INSERT, UPDATE or DELETE");
+        for (j = 0; j < i; ++j) {
+            AccessRule *other = policy->rules+j;
+            if (!sqlite3_stricmp(r->catalog, other->catalog) && !sqlite3_stricmp(r->table, other->table))
+                return ac_error(d, i+1, "duplicate object");
+        }
+    }
+    return 1;
+}
+
+static const AccessRule *
+ac_rule(const DBC *d, const char *schema, const char *table)
+{
+    int i;
+    if (table) for (i = 0; i < d->access->count; ++i) {
+        const AccessRule *r = d->access->rules+i;
+        if ((schema ? !sqlite3_stricmp(schema, r->catalog) : r->unqualified) &&
+            !sqlite3_stricmp(table, r->table)) return r;
+    }
+    return NULL;
+}
+
+static int
+ac_permits(const DBC *d, const char *schema, const char *table, int bit)
+{
+    const AccessRule *r;
+    if (!d->access) return 1;
+    r = ac_rule(d, schema, table);
+    return r && (r->mask & bit);
+}
+
+static int
+ac_pragma(const char *name, const char *arg)
+{
+    static const char *const schema[] = {
+        "table_info", "table_xinfo", "table_list", "index_list",
+        "index_info", "index_xinfo", "foreign_key_list"
+    };
+    int i;
+    if (!name) return 0;
+    for (i = 0; i < (int)array_size(schema); ++i)
+        if (!sqlite3_stricmp(name, schema[i])) return 1;
+    return !arg && (!sqlite3_stricmp(name, "database_list") ||
+                    !sqlite3_stricmp(name, "query_only") ||
+                    !sqlite3_stricmp(name, "data_version") ||
+                    !sqlite3_stricmp(name, "journal_mode") ||
+                    !sqlite3_stricmp(name, "foreign_keys"));
+}
+
+static int
+ac_action(DBC *d, int op, const char *a, const char *b,
+          const char *catalog, const char *source)
+{
+    int bit;
+    switch (op) {
+    case SQLITE_TRANSACTION:
+    case SQLITE_SAVEPOINT:
+    case SQLITE_RECURSIVE:
+        return SQLITE_OK;
+    case SQLITE_SELECT:
+        /* SQLite can omit a view READ for COUNT(*) and constant projections.
+         * Check the source as well as every underlying READ. */
+        if (source && !d->access->metadata && !ac_permits(d, NULL, source, AC_READ)) return SQLITE_DENY;
+        return SQLITE_OK;
+    case SQLITE_FUNCTION:
+        return b && sqlite3_stricmp(b, "load_extension") &&
+               sqlite3_stricmp(b, "blob_import") && sqlite3_stricmp(b, "blob_export")
+               ? SQLITE_OK : SQLITE_DENY;
+    case SQLITE_PRAGMA:
+        return ac_pragma(a, b) ? SQLITE_OK : SQLITE_DENY;
+    case SQLITE_READ:
+        if (a && (!sqlite3_stricmp(a,"sqlite_master") ||
+                  !sqlite3_stricmp(a,"sqlite_temp_master"))) return SQLITE_OK;
+        if (d->access->metadata && a && !sqlite3_strnicmp(a, "pragma_", 7) &&
+            ac_pragma(a+7, NULL)) return SQLITE_OK;
+        bit = AC_READ;
+        break;
+    case SQLITE_INSERT: bit = AC_INSERT; break;
+    case SQLITE_UPDATE: bit = AC_UPDATE; break;
+    case SQLITE_DELETE: bit = AC_DELETE; break;
+    default: return SQLITE_DENY;
+    }
+    return ac_permits(d, catalog, a, bit) ? SQLITE_OK : SQLITE_DENY;
+}
+
 /* A client must not replace a managed catalog or attach a second handle
  * to a file with a different access mode. */
 static int
-mf_authorize(void *arg, int op, const char *a, const char *b,
+connection_authorize(void *arg, int op, const char *a, const char *b,
              const char *catalog, const char *source)
 {
     DBC *d = (DBC *)arg;
-    (void)catalog; (void)source;
+#if defined(CIS_UNICODE)
+    if (d->unicode_search &&
+        cis_preview_authorizer(NULL, op, a, b, catalog, source) != SQLITE_OK) return SQLITE_DENY;
+#endif
+    if (d->access && ac_action(d, op, a, b, catalog, source) != SQLITE_OK) return SQLITE_DENY;
     if (op == SQLITE_ATTACH || op == SQLITE_DETACH) return SQLITE_DENY;
     if (d->views) {
         if ((op == SQLITE_DROP_TEMP_VIEW && mf_view(d, a)) ||
@@ -7300,6 +7482,75 @@ mf_authorize(void *arg, int op, const char *a, const char *b,
             return SQLITE_DENY;
     }
     return SQLITE_OK;
+}
+
+/* SQLite does not request SQLITE_DELETE for rows removed by a REPLACE
+ * conflict. Enable delete triggers on those conflicts and guard only
+ * writable tables with partial grants. No persistent schema is changed. */
+static int
+ac_guard_replacements(DBC *d)
+{
+    int i, guarded = 0;
+    for (i = 0; i < d->access->count; ++i) {
+        const AccessRule *r = d->access->rules+i;
+        char *sql;
+        int rc;
+        if (!(r->mask & (AC_INSERT | AC_UPDATE)) || (r->mask & AC_DELETE) ||
+            sqlite3_db_readonly(d->sqlite, r->catalog) != 0 || d->unicode_search) continue;
+        if (!guarded && sqlite3_exec(d->sqlite, "PRAGMA recursive_triggers=ON", NULL, NULL, NULL))
+            return ac_error(d, i+1, "cannot enable delete checks");
+        guarded = 1;
+        sql = sqlite3_mprintf("CREATE TEMP TRIGGER cis_access_delete_%d BEFORE DELETE ON "
+                              "\"%w\".\"%w\" BEGIN SELECT RAISE(ABORT,'DELETE permission required'); END",
+                              i, r->catalog, r->table);
+        rc = sql ? sqlite3_exec(d->sqlite, sql, NULL, NULL, NULL) : SQLITE_NOMEM;
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK) return ac_error(d, i+1, "cannot guard REPLACE conflicts");
+    }
+    return 1;
+}
+
+/* Resolve grants against the completed schema, after driver-owned
+ * attachments, views and engine settings and before exposing the DBC. */
+static int
+ac_install(DBC *d, const char *dsn)
+{
+    AccessPolicy *policy;
+    char **rows = NULL;
+    int i, j, n, width, rc;
+    d->poolable = 0;
+    d->access = policy = xmalloc(sizeof(*policy));
+    if (!policy) return ac_error(d, 0, "out of memory");
+    memset(policy, 0, sizeof(*policy));
+    if (!ac_parse(d, dsn, policy)) return 0;
+    rc = sqlite3_get_table(d->sqlite, "PRAGMA table_list", &rows, &n, &width, NULL);
+    if (rc != SQLITE_OK || width < 3) {
+        sqlite3_free_table(rows);
+        return ac_error(d, 0, "cannot read table list");
+    }
+    for (i = 0; i < policy->count; ++i) {
+        AccessRule *r = policy->rules+i;
+        int matches = 0, found = 0;
+        for (j = 1; j <= n; ++j) {
+            char **row = rows + j*width;
+            if (sqlite3_stricmp(row[1], r->table)) continue;
+            ++matches;
+            if (sqlite3_stricmp(row[0], r->catalog)) continue;
+            r->view = !strcmp(row[2], "view");
+            found = r->view || !strcmp(row[2], "table");
+        }
+        if (!found || (r->view && r->mask != AC_READ)) {
+            sqlite3_free_table(rows);
+            return ac_error(d, i+1, !found ? "expected an ordinary table or view" :
+                            "views accept SELECT only");
+        }
+        /* For reads without a column SQLite may omit the catalog. */
+        r->unqualified = matches == 1;
+    }
+    sqlite3_free_table(rows);
+    if (!ac_guard_replacements(d)) return 0;
+    rc = sqlite3_set_authorizer(d->sqlite, connection_authorize, d);
+    return rc == SQLITE_OK || ac_error(d, 0, "cannot install SQLite authorizer");
 }
 
 static int
@@ -7323,7 +7574,7 @@ mf_open_files(DBC *d, MultiFile *files, int count)
     char uri[3 * sizeof(files[0].path) + 24], sql[160];
     int rc, i;
 
-    if (!count) return mf_error(d, -1, -1, "add at least one file");
+    if (!count && !d->access_enabled) return mf_error(d, -1, -1, "add at least one file");
     if (!mf_validate(d, files, count, 1)) return 0;
     for (i = 0; i <= count; ++i) {
         MultiFile effective = files[i];
@@ -7352,7 +7603,9 @@ mf_open_files(DBC *d, MultiFile *files, int count)
         if (rc != SQLITE_OK) return mf_error(d, i, rc, "cannot read database schema");
         if (!file->ro && !d->mf_writable[0]) strcpy(d->mf_writable, alias);
     }
-    rc = sqlite3_set_authorizer(d->sqlite, mf_authorize, d);
+    /* Access installs the combined callback after the session is configured. */
+    if (d->access_enabled) return 1;
+    rc = sqlite3_set_authorizer(d->sqlite, connection_authorize, d);
     if (rc != SQLITE_OK) return mf_error(d, -1, rc, "cannot protect attachment list");
     return 1;
 }
@@ -7361,10 +7614,19 @@ static int
 mf_open(DBC *d, const char *dsn, const char *path)
 {
     MultiFile files[MF_MAX_FILES + 1] = { 0 };
-    int count = mf_files(d, dsn, path, files);
+    int count;
+    if (!d->multi_file) {
+        if (strlen(path) >= sizeof(files[0].path)) return ac_error(d, 0, "path too long");
+        strcpy(files[0].path, path);
+        strcpy(files[0].alias, "main");
+        files[0].ro = d->main_ro;
+        return mf_open_files(d, files, 0);
+    }
+    count = mf_files(d, dsn, path, files);
     return count && mf_load_views(d, dsn, NULL) && mf_open_files(d, files, count);
 }
 #else
+#define ac_permits(d, schema, table, bit) 1
 #define MF_FLAT(d) 0
 #define mf_clear_views(d) ((void)0)
 #endif
@@ -7378,6 +7640,15 @@ mf_profile(DBC *d, const char *dsn, char *path, int size, int option_ro, int inc
 #ifdef CIS_MULTI_FILE
     if (dsn && *dsn) {
         char value[32];
+        if (!ac_switch(dsn, &d->access_enabled))
+            return ac_error(d, 0, "invalid AccessControl");
+        if (d->access_enabled) {
+            if (incompatible) return ac_error(d, 0, "incompatible with AttachAs or LoadExt");
+            if (!mf_path(d, dsn, "Database", path, size) || !*path ||
+                !mf_read(d, dsn, "ReadOnly", value, sizeof(value)))
+                return ac_error(d, 0, "missing database or invalid read mode");
+            d->main_ro = d->main_ro || d->requested_ro || option_ro || getbool(value);
+        }
         if (!mf_read(d, dsn, "MultiFile", value, sizeof(value)))
             return mf_error(d, -1, -1, "invalid MultiFile setting");
         if (!*value || !strcmp(value, "0") || !strcasecmp(value, "no") ||
@@ -7459,7 +7730,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
     }
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
 #ifdef CIS_MULTI_FILE
-    if (d->multi_file) {
+    if (d->multi_file || d->access_enabled) {
         if (!mf_open(d, dsn, name)) {
             if (d->sqlite) sqlite3_close(d->sqlite);
             d->sqlite = NULL;
@@ -7631,6 +7902,9 @@ opened:
     }
     begin_connection_wait(d, d->login_timeout);
     result = busy_stopped(d) ? SQL_ERROR : configure_session(d, spflag, jmode, 0);
+#ifdef CIS_MULTI_FILE
+    if (SQL_SUCCEEDED(result) && d->access_enabled && !ac_install(d, dsn)) result = SQL_ERROR;
+#endif
     if (end_connection_wait(d)) result = connection_interrupted(d, 1);
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
@@ -11732,6 +12006,19 @@ database_readonly(DBC *d, const char *catalog, int *readonly)
 static int
 connection_readonly(DBC *d, int *readonly)
 {
+#ifdef CIS_MULTI_FILE
+    if (d->access) {
+        int i, rc;
+        *readonly = 1;
+        for (i = 0; i < d->access->count; ++i) {
+            const AccessRule *r = d->access->rules+i;
+            if (!(r->mask & (AC_INSERT | AC_UPDATE | AC_DELETE))) continue;
+            rc = database_readonly(d, r->catalog, readonly);
+            if (rc != SQLITE_OK || !*readonly) return rc;
+        }
+        return SQLITE_OK;
+    }
+#endif
     return database_readonly(d, d->mf_writable[0] ? d->mf_writable : "main", readonly);
 }
 
@@ -11809,6 +12096,44 @@ swap_catalog_rows(char **a, char **b, int width)
     }
 }
 
+/* ODBC catalog SQL is constructed by the driver. Only these fixed
+ * queries may read SQLite's table-valued schema pragmas. The ordinary
+ * table checks stay active while SQLite evaluates their arguments. */
+static int
+catalog_get_table(DBC *d, const char *sql, char ***rows, int *n, int *width, char **err)
+{
+    int rc;
+#ifdef CIS_MULTI_FILE
+    if (d->access) ++d->access->metadata;
+#endif
+    rc = sqlite3_get_table(d->sqlite, sql, rows, n, width, err);
+#ifdef CIS_MULTI_FILE
+    if (d->access) --d->access->metadata;
+#endif
+    return rc;
+}
+
+static int
+ac_visible(DBC *d, const char *schema, const char *table, const char *privilege)
+{
+#ifdef CIS_MULTI_FILE
+    const AccessRule *r;
+    if (!d->access) return 1;
+    r = ac_rule(d, schema ? schema : "main", table);
+    if (!r || !(r->mask & (privilege ? ac_bit(privilege) : AC_READ))) return 0;
+    if (r->view) {
+        /* Have SQLite check the view's sources too. No rows are read. */
+        sqlite3_stmt *st = NULL;
+        char *query = sqlite3_mprintf("SELECT * FROM \"%w\".\"%w\"", r->catalog, r->table);
+        int rc = query ? sqlite3_prepare_v2(d->sqlite, query, -1, &st, NULL) : SQLITE_NOMEM;
+        sqlite3_free(query);
+        sqlite3_finalize(st);
+        return rc == SQLITE_OK;
+    }
+#endif
+    return 1;
+}
+
 /* Classify a schema once per listing. The option applies to the table
  * argument only. Privilege rows can retain SELECT on an exact match. */
 static SQLRETURN
@@ -11820,6 +12145,15 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
     int rc, n, cols, i, kept = 0, shadows = 0;
     int allow = exact && d->exact_shadow;
 
+    if (d->access) {
+        for (i = 1; i <= *count; ++i) {
+            char **row = rows + i * width;
+            if (!ac_visible(d, schema, row[column], privileges ? row[width - 2] : NULL)) continue;
+            if (++kept != i) swap_catalog_rows(rows + kept * width, row, width);
+        }
+        *count = kept;
+        kept = 0;
+    }
     if (!*count || d->version < verinfo(3,37,0) || (allow && !privileges))
         return SQL_SUCCESS;
     sql = shadow_query(schema ? schema : "main", exact ? rows[width + column] : NULL);
@@ -11860,6 +12194,8 @@ desc_updatable(STMT *s, const COL *c)
 {
     int readonly;
     if (s->concurrency == SQL_CONCUR_READ_ONLY || !c->table || !*c->table || generated_column(s, c))
+        return SQL_ATTR_READONLY;
+    if (!ac_permits((DBC *)s->dbc, c->db ? c->db : "main", c->table, AC_UPDATE))
         return SQL_ATTR_READONLY;
     if (shadow_table((DBC *)s->dbc, c->db, c->table)) return SQL_ATTR_READONLY;
     if (database_readonly((DBC *) s->dbc, c->db, &readonly) == SQLITE_OK && readonly)
@@ -16050,7 +16386,7 @@ privilege_rows(STMT *s, char *tname, char *field, int npatt, const char *catalog
 	return ret;
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    rc = sqlite3_get_table(d->sqlite, sql, &s->rows, &s->nrows, &ncols, &errp);
+    rc = catalog_get_table(d, sql, &s->rows, &s->nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (rc == SQLITE_OK) {
         s->rowfree = sqlite3_free_table;
@@ -16452,7 +16788,7 @@ foreign_column_spelling(STMT *s, const char *schema, const char *child,
                           "SELECT 7,name FROM %s(%Q,%Q)",
                           info, parent, schema, info, child, schema);
     if (!sql) return nomem(s);
-    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    rc = catalog_get_table(d, sql, &names, &count, &cols, &error);
     sqlite3_free(sql);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "%s", "HY000", error ? error : "column lookup failed");
@@ -16499,7 +16835,7 @@ catalog_spelling(STMT *s, int foreign, const char *schema)
         foreign ? first[2] : NULL, first[foreign ? 6 : 2],
         foreign ? first[2] : NULL, first[foreign ? 6 : 2]);
     if (!sql) return nomem(s);
-    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    rc = catalog_get_table(d, sql, &names, &count, &cols, &error);
     sqlite3_free(sql);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "%s", "HY000", error ? error : "catalog lookup failed");
@@ -16568,7 +16904,7 @@ key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, const char *table, char *
         xfree(filter);
     }
     if (!sql) return nomem(s);
-    rc = sqlite3_get_table(d->sqlite, sql, &rows, &nr, &nc, &error);
+    rc = catalog_get_table(d, sql, &rows, &nr, &nc, &error);
     sqlite3_free(sql);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "%s", "HY000", error ? error : "catalog lookup failed");
@@ -16599,7 +16935,9 @@ static SQLRETURN
 key_visibility(STMT *s, const char *schema, const char *table)
 {
     DBC *d = (DBC *)s->dbc;
-    int shadow = d->exact_shadow ? 0 : shadow_table(d, schema, table);
+    int shadow;
+    if (!ac_visible(d, schema, table, NULL)) return SQL_NO_DATA;
+    shadow = d->exact_shadow ? 0 : shadow_table(d, schema, table);
     if (shadow < 0) {
         setstat(s, -1, "cannot classify key table", "HY000");
         return SQL_ERROR;
@@ -16624,7 +16962,7 @@ primary_key_rows(STMT *s, char *tname, const char *catalog)
     sql = key_pragma(d, "table_info", tname, catalog);
     if (!sql) return nomem(s);
     dbtraceapi(d, "sqlite3_get_table", sql);
-    ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+    ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (ret != SQLITE_OK) {
 	setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -16974,7 +17312,7 @@ best_row_columns(STMT *s, DBC *d, const char *table, int width, const char *cata
     PTRDIFF_T size;
 
     if (!sql) return nomem(s);
-    rc = sqlite3_get_table(d->sqlite, sql, &rows, &count, &cols, &err);
+    rc = catalog_get_table(d, sql, &rows, &count, &cols, &err);
     sqlite3_free(sql);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -17055,6 +17393,8 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
     sret = key_catalog(s, cat, catLen, tname, &catalog);
+    if (sret == SQL_SUCCESS && !ac_visible((DBC *)s->dbc, catalog, tname, NULL))
+        sret = SQL_NO_DATA;
     if (sret == SQL_SUCCESS) sret = special_rows(s, tname, id, nullable, catalog);
     else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
     xfree(catalog);
@@ -17098,7 +17438,7 @@ special_rows(STMT *s, char *tname, SQLUSMALLINT id, SQLUSMALLINT nullable, const
 	return sret;
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+    ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (ret != SQLITE_OK) {
 doerr:
@@ -17123,7 +17463,7 @@ doerr:
 	return nomem(s);
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    ret = sqlite3_get_table(d->sqlite, sql, &rowppp, &nnnrows, &nnncols,
+    ret = catalog_get_table(d, sql, &rowppp, &nnnrows, &nnncols,
 			    &errp);
     sqlite3_free(sql);
     if (ret != SQLITE_OK) {
@@ -17152,7 +17492,7 @@ doerr:
 				  rowp[i * ncols + namec]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 					&nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -17197,7 +17537,7 @@ nodata_but_rowid:
 				  rowp[i * ncols + namec]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 					&nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -17465,7 +17805,7 @@ key_declarations(DBC *d, const char *prefix, const char *table, char **rows, int
                           "main.sqlite_master WHERE type='table' AND name=%Q "
                           "COLLATE NOCASE LIMIT 1", table, table);
     if (!sql) return NULL;
-    rc = sqlite3_get_table(d->sqlite, sql, &ddl, &count, &cols, NULL);
+    rc = catalog_get_table(d, sql, &ddl, &count, &cols, NULL);
     sqlite3_free(sql);
     if (rc != SQLITE_OK || count != 1 || cols != 1 || !ddl[1]) goto done;
     /* Primary-only lookups do not need the foreign key row map. */
@@ -17583,7 +17923,7 @@ fk_pk_name(DBC *d, const char *prefix, const char *table, char **rows, int nr, i
     if (!name || !rows[first*nc+target]) return name;
     while (end <= nr && strcmp(rows[end*nc+seq], "0")) ++end;
     sql = sqlite3_mprintf("PRAGMA %stable_info(%Q)", prefix, table);
-    if (sql && sqlite3_get_table(d->sqlite, sql, &info, &n, &cols, NULL) == SQLITE_OK && n) {
+    if (sql && catalog_get_table(d, sql, &info, &n, &cols, NULL) == SQLITE_OK && n) {
         pk = findcol(info, cols, "pk");
         col = findcol(info, cols, "name");
         if (pk >= 0 && col >= 0) {
@@ -17626,7 +17966,7 @@ fk_parent_column(DBC *d, const char *prefix, const char *table, const char *targ
     if (!table) return NULL;
     sql = sqlite3_mprintf("PRAGMA %stable_info(%Q)", prefix, table);
     if (!sql) return NULL;
-    if (sqlite3_get_table(d->sqlite, sql, &info, &nr, &nc, NULL) == SQLITE_OK &&
+    if (catalog_get_table(d, sql, &info, &nr, &nc, NULL) == SQLITE_OK &&
         nr > 0) {
         pk = findcol(info, nc, "pk");
         col = findcol(info, nc, "name");
@@ -17679,7 +18019,7 @@ schema_foreign_rows(STMT *s, char *pname, char *fname,
         sql = foreign_list_sql(d, schema, prefix, fname);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
-	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
+	    ret = catalog_get_table(d, sql, &rowp,
 				    &nrows, &ncols, &errp);
 	    sqlite3_free(sql);
 	}
@@ -17812,7 +18152,7 @@ nodata:
                               schema ? prefix : "main.");
         if (!sql) return nomem(s);
 	dbtraceapi(d, "sqlite3_get_table", sql);
-	ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+	ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
         sqlite3_free(sql);
 	if (ret != SQLITE_OK) {
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -17842,7 +18182,7 @@ nodata:
 	    sql = foreign_list_sql(d, schema, prefix, rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 				      &nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -17898,7 +18238,7 @@ nodata:
 	    sql = foreign_list_sql(d, schema, prefix, rowp[i]);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 					&nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -18043,7 +18383,7 @@ foreign_key_rows(STMT *s, char *pname, char *fname,
         sql = table_schema_query(d, lookup);
     }
     if (!sql) return nomem(s);
-    rc = sqlite3_get_table(d->sqlite, sql, &names, &count, &cols, &error);
+    rc = catalog_get_table(d, sql, &names, &count, &cols, &error);
     sqlite3_free(sql);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "%s", "HY000", error ? error : "schema lookup failed");
@@ -24608,7 +24948,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     ret = dbopen(d, dbname, isu, buf, sflag, spflag, ntflag,
 		  jmode, busy);
     ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file && !d->access_enabled) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -25174,7 +25514,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     ret = dbopen(d, dbname, 0, dsn, sflag, spflag, ntflag, jmode, busy);
     ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
     memset(pwd, 0, sizeof (pwd));
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file && !d->access_enabled) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -27171,7 +27511,7 @@ table_result(STMT *s, char *sql, int npatt)
 	return ret;
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    rc = sqlite3_get_table(d->sqlite, sql, &s->rows, &s->nrows, &ncols, &errp);
+    rc = catalog_get_table(d, sql, &s->rows, &s->nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (rc == SQLITE_OK) {
         s->rowfree = sqlite3_free_table;
@@ -27640,7 +27980,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 	return sret;
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    ret = sqlite3_get_table(d->sqlite, sql, &trows, &tnrows, &tncols, &errp);
+    ret = catalog_get_table(d, sql, &trows, &tnrows, &tncols, &errp);
     sqlite3_free(sql);
     if (ret != SQLITE_OK) {
 	setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -27674,7 +28014,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 	    return nomem(s);
 	}
 	dbtraceapi(d, "sqlite3_get_table", sql);
-	ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+	ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
 	sqlite3_free(sql);
 	if (ret != SQLITE_OK) {
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -27719,7 +28059,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 	    return nomem(s);
 	}
 	dbtraceapi(d, "sqlite3_get_table", sql);
-	ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+	ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
 	sqlite3_free(sql);
 	if (ret != SQLITE_OK) {
 	    setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -28517,7 +28857,7 @@ statistics_rows(STMT *s, char *tname, SQLUSMALLINT itype, const char *catalog,
         sql = key_pragma(d, "table_info", tname, schema);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
-	    ret = sqlite3_get_table(d->sqlite, sql, &rowp,
+	    ret = catalog_get_table(d, sql, &rowp,
 				    &nrows, &ncols, NULL);
 	    sqlite3_free(sql);
 	}
@@ -28556,7 +28896,7 @@ noipk:
 	return nomem(s);
     }
     dbtraceapi(d, "sqlite3_get_table", sql);
-    ret = sqlite3_get_table(d->sqlite, sql, &rowp, &nrows, &ncols, &errp);
+    ret = catalog_get_table(d, sql, &rowp, &nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (ret != SQLITE_OK) {
 	setstat(s, ret, "%s (%d)", (*s->ov3) ? "HY000" : "S1000",
@@ -28597,7 +28937,7 @@ noipk:
             sql = key_pragma(d, "index_info", rowp[i * ncols + namec], schema);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 					&nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -28634,7 +28974,7 @@ nodata:
         sql = key_pragma(d, "table_info", tname, schema);
 	if (sql) {
 	    dbtraceapi(d, "sqlite3_get_table", sql);
-	    ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+	    ret = catalog_get_table(d, sql, &rowpp,
 				    &nrows2, &ncols2, NULL);
 	    sqlite3_free(sql);
 	}
@@ -28693,7 +29033,7 @@ nodata2:
                              rowp[i * ncols + namec], schema);
 	    if (sql) {
 		dbtraceapi(d, "sqlite3_get_table", sql);
-		ret = sqlite3_get_table(d->sqlite, sql, &rowpp,
+		ret = catalog_get_table(d, sql, &rowpp,
 					&nnrows, &nncols, NULL);
 		sqlite3_free(sql);
 	    }
@@ -28805,7 +29145,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
             int nr, nc;
             if (!sql) sret = nomem(s);
             else {
-                int rc = sqlite3_get_table(d->sqlite, sql, &names, &nr, &nc, NULL);
+                int rc = catalog_get_table(d, sql, &names, &nr, &nc, NULL);
                 sqlite3_free(sql);
                 if (rc != SQLITE_OK) {
                     setstat(s, rc, "schema lookup failed", "HY000");
@@ -31136,6 +31476,9 @@ try_blob_row(STMT *s)
     if (rc != SQLITE_ROW || sqlite3_column_type(q, 0) != SQLITE_INTEGER ||
         !sqlite3_column_text(q, 1) || strcmp((const char *)sqlite3_column_text(q, 1), "blob"))
         goto done;
+#ifdef CIS_MULTI_FILE
+    if (!ac_permits(d, "main", table, AC_READ)) { rc = SQLITE_AUTH; goto done; }
+#endif
     rc = sqlite3_blob_open(d->sqlite, "main", table, column, sqlite3_column_int64(q, 0), 0, &reader);
     if (rc != SQLITE_OK || sqlite3_blob_bytes(reader) > sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1))
         goto done;
@@ -31356,6 +31699,11 @@ start_blob_writer(STMT *s, BLOB_TARGET *t, int size)
     sqlite3_stmt *q = NULL;
     int rc;
 
+#ifdef CIS_MULTI_FILE
+    /* Only a successful prepare of the original INSERT or UPDATE may
+     * authorize a streaming write. Recheck its target before opening it. */
+    if (!ac_permits(d, "main", t->table, AC_INSERT | AC_UPDATE)) return SQL_NO_DATA;
+#endif
     s->blob_auto = sqlite3_get_autocommit(db);
     s->blob_last = sqlite3_last_insert_rowid(db);
     rc = sqlite3_exec(db, "SAVEPOINT cis_blob", NULL, NULL, NULL);
@@ -33023,6 +33371,7 @@ typedef struct {
     MFViews views;
     int storedViews;
     BOOL useFiles, changingFiles, filesReady;
+    BOOL hadAccess, hasRules, badRules;
 #endif
 } SETUPDLG;
 
@@ -33256,6 +33605,8 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     int renamed = strcasecmp(setupdlg->DSN, dsn) != 0;
     int create_entry = setupdlg->newDSN || renamed;
 #ifdef CIS_MULTI_FILE
+    int access = parent && IsDlgButtonChecked(parent, IDC_AC_ENABLE) == BST_CHECKED;
+    int save_access = parent && setupdlg->filesReady && (setupdlg->hadAccess || access);
     int save_files = parent && setupdlg->filesReady &&
         (setupdlg->useFiles || setupdlg->fileCount || setupdlg->storedCount);
 #endif
@@ -33283,6 +33634,17 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if (setupdlg->newDSN && strlen(dsn) == 0) {
 	return FALSE;
     }
+#ifdef CIS_MULTI_FILE
+    if (parent && setupdlg->filesReady && !setupdlg->newDSN && renamed &&
+        (setupdlg->hasRules || setupdlg->badRules || setupdlg->hadAccess)) {
+        MessageBoxA(parent, "Keep the DSN name to preserve the Access profile.", "Access", MB_ICONERROR);
+        return FALSE;
+    }
+    if (access && setupdlg->badRules) {
+        MessageBoxA(parent, "Correct the Access rules in the profile before enabling them.", "Access", MB_ICONERROR);
+        return FALSE;
+    }
+#endif
     /* SQLWriteDSNToIni replaces an existing profile section. Update the
      * current section in place to preserve attributes outside this dialog. */
     entry_ready = create_entry ? SQLWriteDSNToIni(dsn, setupdlg->driver) :
@@ -33304,6 +33666,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     }
 #ifdef CIS_MULTI_FILE
     /* A partial write must not leave a usable profile with mixed modes. */
+    if (save_access && !WriteVerifiedOption(parent, dsn, "AccessControl", "pending")) return FALSE;
     if (save_files && !WriteVerifiedOption(parent, dsn, "MultiFile", "pending")) return FALSE;
 #endif
     if (parent && (setupdlg->traceEdited ||
@@ -33507,6 +33870,8 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr) ? "1" : "0")) return FALSE;
 #ifdef CIS_MULTI_FILE
     if (save_files && !SaveFiles(parent, setupdlg, dsn)) return FALSE;
+    if (save_access && !WriteVerifiedOption(parent, dsn, "AccessControl", access ? "1" : "0"))
+        return FALSE;
 #endif
     if (setupdlg->attr[KEY_DSN].supplied && renamed) {
 	SQLRemoveDSNFromIni(setupdlg->DSN);
@@ -34124,7 +34489,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_FILES, PAGE_ABOUT, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_FILES, PAGE_ACCESS, PAGE_ABOUT, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -34219,6 +34584,9 @@ static const struct {
     { IDC_PLATFORM, PAGE_DIAGNOSTICS, NULL },
     { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS, "Copy build, SQLite version and pending trace status. Paths and SQL are excluded." },
     { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, NULL },
+    { IDC_AC_ENABLE, PAGE_ACCESS, "Apply only the listed grants to this named DSN. An empty list denies all table data." },
+    { IDC_AC_NOTE, PAGE_ACCESS, NULL },
+    { IDC_AC_RULES, PAGE_ACCESS, "Read-only list from this profile. Rules are checked against the database on connect." },
     { IDC_MF_ENABLE, PAGE_FILES, "Open the named files on reconnect. Disable to use only General without losing the list." },
     { IDC_MF_ADD, PAGE_FILES, NULL },
     { IDC_MF_REMOVE, PAGE_FILES, NULL },
@@ -34292,7 +34660,7 @@ ReadEngineOptions(HWND dialog, EngineOptions *options)
 static void
 InitSettingsPages(HWND dialog, BOOL configure)
 {
-    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics", "Files", "About" };
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics", "Files", "Access", "About" };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
     HWND tips;
     TCITEMA item = { 0 };
@@ -34311,9 +34679,9 @@ InitSettingsPages(HWND dialog, BOOL configure)
     SendMessage(tabs, TCM_SETPADDING, 0, MAKELPARAM(5, 3));
     item.mask = TCIF_TEXT;
     for (page = PAGE_GENERAL; page <= PAGE_ABOUT; ++page) {
-        if (!configure && (page == PAGE_DIAGNOSTICS || page == PAGE_FILES)) continue;
+        if (!configure && (page == PAGE_DIAGNOSTICS || page == PAGE_FILES || page == PAGE_ACCESS)) continue;
 #ifndef CIS_MULTI_FILE
-        if (page == PAGE_FILES) continue;
+        if (page == PAGE_FILES || page == PAGE_ACCESS) continue;
 #endif
         item.pszText = (LPSTR) titles[page];
         if (SendMessageA(tabs, TCM_INSERTITEMA, TabCtrl_GetItemCount(tabs), (LPARAM) &item) == -1) {
@@ -34455,6 +34823,40 @@ RefreshFiles(HWND dialog, SETUPDLG *setup, int row)
     ListView_EnsureVisible(list, row, FALSE);
     SelectFile(dialog, setup, row);
     FilesChanged(dialog, setup);
+}
+
+static void
+InitAccess(HWND dialog, SETUPDLG *setup)
+{
+    AccessPolicy policy = { 0 };
+    HWND list = GetDlgItem(dialog, IDC_AC_RULES);
+    int i, active = 0;
+
+    if (!setup->newDSN) {
+        /* A failed save leaves "pending". Require an explicit disable. */
+        if (!ac_switch(setup->DSN, &active)) active = 1;
+        setup->badRules = !ac_parse(NULL, setup->DSN, &policy);
+    }
+    setup->hadAccess = active;
+    setup->hasRules = policy.count != 0;
+    CheckDlgButton(dialog, IDC_AC_ENABLE, active ? BST_CHECKED : BST_UNCHECKED);
+    if (setup->badRules || !policy.count) {
+        SetWindowTextW(list, setup->badRules ? L"Invalid rules. Check the DSN profile." :
+                       L"No grants. Enabling Access denies all table data.");
+        return;
+    }
+    for (i = 0; i < policy.count; ++i) {
+        const AccessRule *r = &policy.rules[i];
+        char row[416];
+        WCHAR text[416];
+        snprintf(row, sizeof(row), "%s.%s  %s%s%s%s\r\n", r->catalog, r->table,
+                 r->mask & AC_READ ? " SELECT" : "", r->mask & AC_INSERT ? " INSERT" : "",
+                 r->mask & AC_UPDATE ? " UPDATE" : "", r->mask & AC_DELETE ? " DELETE" : "");
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, row, -1, text, array_size(text)))
+            SendMessageW(list, EM_REPLACESEL, FALSE, (LPARAM)text);
+    }
+    SendMessageW(list, EM_SETSEL, 0, 0);
+    SendMessageW(list, EM_SCROLLCARET, 0, 0);
 }
 
 static BOOL
@@ -34955,6 +35357,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	}
         InitSettingsPages(hdlg, TRUE);
 #ifdef CIS_MULTI_FILE
+        InitAccess(hdlg, setupdlg);
         if (!InitFiles(hdlg, setupdlg)) {
             MessageBoxA(hdlg, "Cannot load file definitions. Check the DSN profile.",
                         "Files", MB_ICONERROR);
@@ -35660,7 +36063,7 @@ retry:
 	   sizeof (setupdlg->attr[KEY_PASSWD].attr));
     ret = metrics_open(d, ret, multi_enabled(setupdlg->attr[KEY_METRICS].attr),
                        setupdlg->attr[KEY_METRICS_DIR].attr);
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file && !d->access_enabled) {
 	dbloadext(d, setupdlg->attr[KEY_LOADEXT].attr);
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);
     }

@@ -121,4 +121,7 @@
 #define IDC_VIEW_NAME                    528
 #define IDC_VIEW_SQL                     529
 #define IDC_VIEW_TYPES                   530
+#define IDC_AC_ENABLE                    531
+#define IDC_AC_NOTE                      532
+#define IDC_AC_RULES                     533
 #define IDC_STATIC                      -1

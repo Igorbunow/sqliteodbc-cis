@@ -202,6 +202,8 @@ typedef struct dbc {
     int nocreat;		/**< Don't auto create database file */
     int requested_ro;          /**< Pre-connect ODBC access mode */
     struct MFViews *views;     /**< Connection-local TEMP view declarations */
+    struct AccessPolicy *access; /**< Named profile, immutable after connect */
+    int access_enabled;        /**< Enforce the DSN path before opening SQLite */
     int multi_file;            /**< Fixed attachment set from the named DSN */
     char mf_writable[64];      /**< First writable catalog, empty if all are RO */
     int main_ro;               /**< Per-open policy, then effective main access */

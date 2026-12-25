@@ -181,6 +181,60 @@ changes only the list. Disabling MultiFile retains the definitions.
   apply to each file separately. Avoid relying on a single crash-safe
   commit across multiple WAL files. File permissions remain essential.
 
+### Table grants in 0.11.0-alpha.4
+
+Access is optional, independent of MultiFile and off by default. The
+driver reads it from the named DSN on each new connection. With Access
+enabled the profile must name an existing database by absolute path.
+Connection string overrides cannot switch the policy off or redirect
+the database. Close the old connection before testing a changed DSN.
+For a single database, add these keys to its profile.
+
+```ini
+AccessControl=1
+AccessCount=2
+Access1Catalog=main
+Access1Table=Parts
+Access1Allow=SELECT,UPDATE
+Access2Catalog=main
+Access2Table=Suppliers
+Access2Allow=SELECT
+```
+
+Number the grants consecutively from 1 to 64. A missing or zero count
+grants no table access. Each row names one ordinary table or view
+exactly once. Use main, a Files alias or temp for a configured TEMP
+view. Names follow SQLite identifier matching. List one or more of
+SELECT, INSERT, UPDATE and DELETE separated by commas. A view accepts
+only SELECT and requires SELECT on all underlying sources as well.
+A missing object, duplicate rule or invalid operation fails the
+connection. Adjust the rules when removing attachments. To suspend
+the policy set AccessControl=0. Windows DSN setup also provides a
+checkbox and a read-only list on Access. Disabling preserves the rules.
+
+* File modes, global ReadOnly and the UnicodeSearch preview still
+  restrict every applicable operation. UPDATE expressions and WHERE
+  clauses that read data also need SELECT. SQLite checks the operations
+  issued by triggers. A denied operation fails the statement.
+* A writable grant without DELETE installs a temporary delete guard
+  and enables recursive triggers for this connection to protect against
+  implicit deletes on REPLACE conflicts. Check existing triggers before
+  enabling this on a writable library. Use ordinary INSERT or UPDATE
+  for partial grants. Incremental BLOB writes can use the buffered
+  fallback on tables with triggers.
+* Catalog listings filter table and column rows by readable objects.
+  Privilege rows reflect individual grants and read-only limits.
+  Schema definitions, file names and schema pragmas can remain visible.
+  A view with missing source grants cannot return data.
+* DDL, manual attachment changes, extension loading, virtual and shadow
+  table grants and connection pooling are unavailable. Ambiguous
+  catalog-free reads such as COUNT(*) on namesakes can be refused.
+  SQLite can also report a named CTE or a trigger SELECT as a view
+  source without a catalog. These queries may require rewriting.
+* This policy controls operations through this DSN. A user able to
+  edit the profile or open a file directly can use a different policy.
+  Keep operating-system permissions on the files and DSN in place.
+
 ## Check and try the package
 
 1. Keep the directory together. From that directory run

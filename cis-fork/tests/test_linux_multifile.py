@@ -11,7 +11,8 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, I, P, S, require
 from test_engine_options import failure, scalar
 from test_port_libraries import info_text
-from test_virtual_catalog import VIEW_PROFILE, managed_views, multifile_catalogs
+from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, VIEW_PROFILE, catalog, denied, grants,
+                                  managed_views, multifile_catalogs, table_access)
 
 
 def exercise(api, lib, db, login, negative, full):
@@ -148,6 +149,61 @@ def exercise(api, lib, db, login, negative, full):
         api.ok(api.disconnect(db), 'Disconnect')
 
 
+def check_access(api, lib, path, login, full):
+    def opened(name):
+        extra = '' if name == 'Disabled' else 'AccessControl=0;AccessCount=0;Database=:memory:;'
+        return api.opened(name if login else f'DSN={name};{extra}',
+                          login=login)
+
+    with opened('Policy') as db:
+        table_access(api, lib, db, full)
+    if not full:
+        return
+    with opened('PolicyFlat') as db:
+        rows = catalog(api, lib, db, 'Tables', 5, (None, '', '%', None))
+        require([(r[0], r[2], r[3]) for r in rows] == [(None, 'PriceBook', 'TABLE')], 'Flat grants')
+        cols = catalog(api, lib, db, 'Columns', 18, (None, '', '%', '%'))
+        require([r[2] for r in cols] == ['PriceBook'] * 4, 'Flat columns')
+        denied(api, db, 'SELECT qty FROM Inventory')
+    for name in ('Single', 'PreviewAC', 'Empty', 'Disabled'):
+        with opened(name) as db:
+            if name == 'Disabled':
+                require(scalar(api, db, 'SELECT id FROM Private') == '41', 'Access off')
+                continue
+            denied(api, db, 'SELECT id FROM Private', True)
+            denied(api, db, 'SELECT payload FROM files WHERE rowid=1')
+            denied(api, db, 'UPDATE files SET payload=NULL WHERE id=1', True)
+            if name == 'Empty':
+                require(info_text(api, db, 25) == 'Y', 'No writable grant')
+                denied(api, db, 'SELECT price FROM Parts')
+            else:
+                require(scalar(api, db, 'SELECT price FROM Parts') == '11', 'Access single')
+                if name == 'PreviewAC':
+                    denied(api, db, 'UPDATE Parts SET price=5')
+                else:
+                    api.sql(db, 'UPDATE Parts SET price=11')
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
+        with api.handle(2, env) as db:
+            for name in ('BadGrant', 'BadFlag', 'BadObject', 'BadRuleCount', 'Repeated', 'Absent'):
+                if login:
+                    rc = api.login(db, api.inbuf(name), -3, None, 0, None, 0)
+                else:
+                    rc = api.connect(db, None, api.inbuf(f'DSN={name};'), -3, None, 0, None, 0)
+                api.expect_state(db, rc, '08001', 2)
+    with opened('Recompile') as db, api.handle(3, db) as st:
+        api.ok(api.prepare(st, api.inbuf('SELECT price FROM Summary'), -3), 'Prepare view')
+        with closing(sqlite3.connect(path)) as other:
+            try:
+                other.executescript('DROP VIEW Summary; CREATE VIEW Summary AS SELECT id AS price FROM Private')
+                rc = api.execute(st)
+                if rc == 0:
+                    rc = api.fetch(st)
+                api.expect_state(st, rc, '42501')
+            finally:
+                other.executescript('DROP VIEW Summary; CREATE VIEW Summary AS SELECT price FROM Parts')
+
+
 def verify(driver, full=True):
     with tempfile.TemporaryDirectory(prefix='cis-files-') as tmp:
         root = Path(tmp)
@@ -167,6 +223,10 @@ def verify(driver, full=True):
                                 'CREATE TABLE OnlyRef(code TEXT PRIMARY KEY)')]:
             with closing(sqlite3.connect(file)) as db, db:
                 db.executescript(ddl)
+        access = root / 'Access.db'
+        access.write_bytes(parts.read_bytes())
+        with closing(sqlite3.connect(access)) as db, db:
+            db.executescript(ACCESS_SCHEMA)
         before = sha256(parts.read_bytes()).digest()
         link, sym = root / 'link.db', root / 'symbolic.db'
         link.hardlink_to(parts)
@@ -188,6 +248,24 @@ def verify(driver, full=True):
                       f'FileCount={count}\nFile1Alias={alias}\nFile1Path={path}\nFile1Mode={mode}\n'
                       f'File2Alias=ref\nFile2Path={second}\nFile2Mode=RO\n{extra}\n', file=out)
 
+            def policy(name, options, multi=0, base=access):
+                profile(name, enabled=multi, base=base,
+                        extra='\n'.join(f'{k}={v}' for k, v in options.items()))
+
+            policy('PolicyFlat', dict(ACCESS_PROFILE, **VIEW_PROFILE, ViewsOnly=1), 1)
+            policy('Policy', dict(ACCESS_PROFILE, **VIEW_PROFILE, IncrementalBlob=1), 1)
+            one = grants(('main', 'Parts', 'select, update'))
+            policy('Single', one)
+            policy('PreviewAC', dict(one, UnicodeSearch=1))
+            policy('Empty', grants())
+            policy('Disabled', dict(AccessControl=0, AccessCount='broken'))
+            policy('BadGrant', dict(one, Access1Allow='SELECT,SELECT'))
+            policy('BadFlag', dict(one, AccessControl='pending'))
+            policy('BadObject', dict(one, Access1Table='missing'))
+            policy('BadRuleCount', dict(one, AccessCount=65))
+            policy('Repeated', grants(('main', 'Parts', 'SELECT'), ('MAIN', 'parts', 'DELETE')))
+            policy('Absent', one, base=missing)
+            policy('Recompile', grants(('main', 'Parts', 'SELECT'), ('main', 'Summary', 'SELECT')))
             profile('Mixed')
             profile('Reverse', main='RO', mode='RW')
             profile('Write', mode='RW')
@@ -256,6 +334,14 @@ def verify(driver, full=True):
                     for login in (True, False):
                         with api.handle(2, env) as db:
                             exercise(api, lib, db, login, negative, full)
+                        if full or (direct and login):
+                            check_access(api, lib, access, login, full)
+        with closing(sqlite3.connect(access)) as db:
+            for name in ('Queue', 'Target'):
+                require(not db.execute('SELECT * FROM ' + name).fetchall(), 'Unexpected write')
+            require(db.execute('SELECT * FROM Private').fetchall() == [(41,)], 'Protected data changed')
+            require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Access integrity')
+        print('PASS Access grants', 'six routes' if full else 'smoke')
         require(not missing.exists(), 'Created missing file')
         require(before == sha256(parts.read_bytes()).digest(), 'Changed main file')
         for file in (parts, stock, ref):

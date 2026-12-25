@@ -6,7 +6,8 @@ import subprocess
 
 from test_cursor_values import CursorAPI, require
 from test_engine_options import scalar
-from test_virtual_catalog import VIEW_PROFILE, managed_views, multifile_catalogs
+from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, VIEW_PROFILE, managed_views,
+                                  multifile_catalogs, table_access)
 from test_windows_odbc import ODBC_INI, user_dsn
 from test_windows_trace import dialog
 
@@ -49,7 +50,45 @@ def view_editor(reg, name, stock, ref, clients):
         reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
 
 
-def installed(dll, log, views=False):
+def access_editor(reg, name, main, stock, ref, clients):
+    with closing(sqlite3.connect(main)) as db, db:
+        db.executescript(ACCESS_SCHEMA)
+    profile = {'MultiFile': '1', 'MainMode': 'RW', 'FileCount': '2',
+               'File1Path': str(stock), 'File1Alias': 'inv', 'File1Mode': 'RO',
+               'File2Path': str(ref), 'File2Alias': 'ref', 'File2Mode': 'RO',
+               **VIEW_PROFILE, 'View2Types': 'AUTO', 'ViewsOnly': '0',
+               **ACCESS_PROFILE, 'IncrementalBlob': '1'}
+    keypath = ODBC_INI + '\\' + name
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+        for field, value in profile.items():
+            if field != 'AccessControl':
+                reg.SetValueEx(key, field, 0, reg.REG_SZ, value)
+    for active in (True, False):
+        action = 'Check' if active else 'Uncheck'
+        message = (f'{name}\nOpen Access. Verify nine grants, from main.Parts to main.Archive.\n'
+                   f'{action} "Restrict table access on reconnect". Click OK.')
+        dialog(name, message, True, 'Access - temporary User DSN')
+        profile['AccessControl'] = str(int(active))
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath) as key:
+            for field, expected in profile.items():
+                actual = reg.QueryValueEx(key, field)[0]
+                require(actual == expected, f'Access profile {field}: {actual!r}')
+        for lib, mode, direct in clients:
+            api = CursorAPI(lib, mode, direct)
+            for login in (True, False):
+                extra = 'AccessControl=0;Database=:memory:;' if active else 'AccessControl=1;'
+                with api.opened(name if login else f'DSN={name};{extra}', login=login) as db:
+                    if active:
+                        table_access(api, lib, db, True)
+                    else:
+                        require(scalar(api, db, 'SELECT id FROM Private') == '41', 'Disabled grants')
+                print('PASS Windows Access', 'on' if active else 'off',
+                      'direct' if direct else 'manager', mode, 'SQLConnect' if login else 'SQLDriverConnect')
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+        reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
+
+
+def installed(dll, log, views=False, access=False):
     import winreg as reg
 
     folder = log / 'Files'
@@ -69,7 +108,9 @@ def installed(dll, log, views=False):
     manager = C.WinDLL('odbc32.dll')
     with user_dsn(reg, main, dll, 0, 0, 0) as name:
         clients = [(C.WinDLL(str(dll)), 'W', True), (manager, 'W', False), (manager, 'A', False)]
-        if views:
+        if access:
+            access_editor(reg, name, main, stock, ref, clients)
+        elif views:
             view_editor(reg, name, stock, ref, clients)
         else:
             message = (f'{name}\nFiles tab: check "Use multiple files". Click "Add files...".\n'

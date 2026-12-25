@@ -641,7 +641,8 @@ cis_unicode_register(sqlite3 *db)
 
 /* Experimental read-only aliases. Do not change built-in collations or allow
  * persistent schema expressions to acquire different comparison semantics. */
-static int
+/* Also called by the driver's combined connection authorizer. */
+int
 cis_preview_authorizer(void *unused, int action, const char *a,
                        const char *b, const char *db, const char *source)
 {
