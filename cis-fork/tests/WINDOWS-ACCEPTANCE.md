@@ -29,7 +29,7 @@ Local simulations checked cancellation, recovery, partial installs,
 changed inputs, both package manifests and all 38 stage dispatches.
 The signed installer passed Wine checks for both client architectures,
 snapshot publication and rollback, component removal in either order
-and cleanup after a file lock. Native laptop acceptance is pending.
+and cleanup after a file lock. The laptop results follow below.
 
 Run `transition_windows.py --draft11` with the test manifest digest
 above in ordinary 64-bit PowerShell. Confirm elevation and both wizards.
@@ -40,6 +40,37 @@ catalogs and rollback, both client architectures and the combined x64
 suite. Expect `PASS Windows 0.11.0-rc.1 to 0.11.0 upgrade and regression`
 after a complete transition. Keep both logs when resuming. Verify live
 Capture CIS and Altium separately before deciding on publication.
+
+### Draft laptop acceptance and CAD handoff
+
+The operator started the RC1 to 0.11.0 transition on 2026-12-25 at
+22:06:59 UTC using controller `28e48e5`. The transition log SHA-256 was
+`4276058f63575f571f6879f4f6694b16730cbfb1912d4d561a71b54c33fec2fb`.
+All 110 handoff files, the RC1 recovery package and both installed DLL
+hashes matched. Both registry views, one product, mask 31, 17 files
+and uninstaller passed. The temporary user DSN survived and was removed.
+
+Both snapshot utilities passed WAL, open reader, busy retry, rollback
+and changed image checks. Six published joins and six ordinary catalog
+and rollback routes passed. Both clients and DBC converters passed.
+The two logs agreed on 38 distinct stages in order. All 78 runtime
+inputs matched. Review of 135 logs found no unexpected failures.
+Known Windows ANSI length XFAIL counts were 6, 9 and 42.
+
+Read-only checks on copies of 452 database paths including eight empty
+files and 39 WAL companions all returned ok. Two markers had matching
+hashes and retained 9007199254740993. The Linux amd64 draft verified
+the Windows cad snapshot. Independent SHA3-256 checks covered CURRENT,
+the manifest and both images. The join returned 11 times 2 = 22.
+
+For live CAD acceptance run the Capture switching and Unicode checks,
+Derive with BIGINT as text, Altium DbLib, both ordinary pickers and
+`test_live_pickers.py --views`. The latter creates fresh sources and a
+per-run marker. Capture uses the working alpha.3 VARCHAR and ANSI
+settings together. Altium retains its Unicode profile. The Linux amd64
+draft passed 12 read-only opens across the two profiles, both connect
+functions and three interfaces. Both sources stayed unchanged. Live
+Windows client observations remain pending.
 
 ## Windows 0.11.0-rc.1 laptop acceptance
 

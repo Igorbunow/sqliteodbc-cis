@@ -13,7 +13,7 @@ from uuid import uuid4
 from test_altium_dblib import profile
 from test_windows_odbc import require, user_dsn
 from test_windows_trace import verified_live_driver
-from transition_windows import DRAFT10
+from transition_windows import DRAFT11
 
 ROOT = Path(__file__).resolve().parent
 
@@ -64,9 +64,9 @@ def fixture(cli, db):
 
 def collect(folder, note):
     import winreg
-    dll = verified_live_driver(DRAFT10.name, 'sqlite3.exe')
+    dll = verified_live_driver(DRAFT11.name, 'sqlite3.exe')
     cli = dll.with_name('sqlite3.exe')
-    note('Package', DRAFT10.name, 'DLL', digest(dll), 'CLI', digest(cli))
+    note('Package', DRAFT11.name, 'DLL', digest(dll), 'CLI', digest(cli))
     db = folder / 'Picker.db'
     db.with_suffix('.rc').touch(exist_ok=False)
     fixture(cli, db)
@@ -122,14 +122,23 @@ def view_fixture(folder, source, token, *, replay=False):
     return main, stock, settings
 
 
+def draft_settings(settings, client):
+    """Use the accepted Capture profile without changing Altium's Unicode path."""
+    if client == 'Capture':
+        return dict(settings, View1Types=settings['View1Types'].replace(',TEXT,', ',VARCHAR,'),
+                    NoWCHAR=1, OEMCP=1, ForceOEMCP=1)
+    return settings
+
+
 def collect_views(folder, note, retry=None):
     import winreg as reg
     from test_cis_bigint import DBC_HASH, MAPPED_HASH, copy_dbc, fixture_file
     from test_windows_odbc import ODBC_INI
     from transition_windows import ALPHA113
 
-    dll = verified_live_driver(ALPHA113.name, 'cis-dbc.exe')
-    source = ROOT.parents[1] / 'acceptance' / ALPHA113.name
+    package = ALPHA113 if retry else DRAFT11
+    dll = verified_live_driver(package.name, 'cis-dbc.exe')
+    source = ROOT.parents[1] / 'acceptance' / (package.name if retry else ROOT.name)
     token = 'JOIN-101DBE' if retry else 'JOIN-' + uuid4().hex[:6].upper()
     main, stock, settings = view_fixture(folder, source, token, replay=bool(retry))
     if retry:
@@ -138,7 +147,7 @@ def collect_views(folder, note, retry=None):
         if retry == '--capture-ansi':
             settings.update(NoWCHAR=1, OEMCP=1, ForceOEMCP=1)
         note('Capture repeat', retry)
-    note('Installed DLL', digest(dll), 'marker', token, 'profile', settings)
+    note('Package', package.name, 'Installed DLL', digest(dll), 'marker', token)
     original = fixture_file(source / 'CIS_TYPES.DBC', DBC_HASH)
     mapped = folder / 'Mapped.DBC'
     subprocess.run([dll.with_name('cis-dbc.exe'), source / 'CIS_TYPES.DBC', '--field',
@@ -153,7 +162,9 @@ def collect_views(folder, note, retry=None):
             profile(reg, name, main, trace)
             with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
                              reg.KEY_READ | reg.KEY_SET_VALUE) as key:
-                for field, value in settings.items():
+                options = settings if retry else draft_settings(settings, client)
+                note(client, 'profile', options)
+                for field, value in options.items():
                     reg.SetValueEx(key, field, 0, reg.REG_SZ, str(value))
                     require(reg.QueryValueEx(key, field)[0] == str(value), field)
             if client == 'Capture':
@@ -166,7 +177,13 @@ def collect_views(folder, note, retry=None):
             if retry:
                 note('Откройте готовый Views.DBC и EdgeTypes → Resistor. Мастер New не нужен.')
                 note('При ошибке сохраните снимок и текст ошибки из Session Log. Введите код вместо значения.')
+            elif client == 'Capture':
+                note('Проверьте список через New и нажмите Cancel. Затем откройте Views.DBC и EdgeTypes → Resistor.')
+            else:
+                note('Проверьте список, строку CIS-N-005 в EdgeTypes и qty в Inventory.')
             fields = ('Description', 'Integer64') if retry else ('tables', 'Description', 'Integer64')
+            if client == 'Altium':
+                fields += ('qty',)
             for label in fields:
                 answer = input(label + ' (фактическое значение или ?): ')
                 note(client, label, answer)
