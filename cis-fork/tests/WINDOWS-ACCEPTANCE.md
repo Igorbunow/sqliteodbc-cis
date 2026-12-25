@@ -95,7 +95,7 @@ ARM64 acceptance, and no CAD application run in this cycle.
 
 ### Windows x64 upgrade procedure for alpha.4
 
-The laptop check is pending. Use the local installer in the table
+Use the local installer in the table
 above and the unchanged 0.9.0 release from `e7eb90c` for recovery.
 The local package includes the full build record. Its manifest and
 uninstaller differ from the Actions package. Do not mix the two.
@@ -123,6 +123,41 @@ uninstaller differ from the Actions package. Do not mix the two.
    A retry with a complete target skips both wizards. A verified empty
    installation resumes setup only. Neither proves a full transition.
    Retain the original log. Stop on a partial or unexpected installation.
+
+### Windows x64 laptop result for alpha.4
+
+The [transition controller](https://github.com/Igorbunow/sqliteodbc-cis/blob/92cfee1004ecace0ae3ed9d2798b7ccc32c3de29/cis-fork/tests/transition_windows.py)
+completed the full 0.9.0 to 0.10.0-alpha.4 upgrade on Windows build
+22622 with x64 Python 3.14.11 at `20261225T002847.501459Z`. The log
+shows both wizards in order. Both registry views, one product with
+component mask 31, both DLLs and the installed uninstaller matched
+the expected packages. The x64 User DSN connected before and after
+the transition. All three transition profiles were removed. Both
+marker databases held the exact integer 9007199254740993.
+
+Both architectures passed ANSI and wide installed client calls with
+StepAPI 0 and 1. Independent reads of the eight databases confirmed
+BIGINT, BLOB and trigger results. The eight CSV files contained all
+72 expected records including interruption and retry. Both DBC
+command-line converters passed.
+
+The installed x64 combined suite passed all 38 stages with 76 unchanged
+inputs. The stage order and Windows manager ANSI diagnostic length
+exceptions matched the [0.9.0 run](#github-release-v090) exactly.
+The client checks reported six cases, the descriptor and retry suite
+nine, and SQLite diagnostics 42. These counts describe Windows ODBC.
+Linux unixODBC is assessed [separately](DIAGNOSTIC-ACCEPTANCE.md#linux-i386-armv7-and-risc-v64-for-0100-alpha4).
+
+The 801 returned files matched the local evidence copy. SQLite 3.55.0
+from the released 0.8.0 amd64 package passed integrity and foreign key
+checks on disposable copies of all 447 databases. All 525 original
+database and sidecar files remained unchanged. Live Capture CIS and
+Altium sessions remain part of draft acceptance.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `1037c5fb286e7802312e2ac75e3cfb8a852f5aa76831e7137f4698d851172d5a` |
+| Combined upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
 
 ## Windows ARM64 alpha.3
 

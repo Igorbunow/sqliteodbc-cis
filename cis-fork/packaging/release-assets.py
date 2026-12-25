@@ -1,6 +1,7 @@
-"""Create or verify release files using the Python standard library."""
+"""List, create or verify release files using the Python standard library."""
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import shutil
@@ -42,6 +43,13 @@ def linux_targets(version):
     if version == '0.10.0-alpha.1' or version.startswith('0.10.0-alpha.1.test.'):
         return ALPHA1
     return PLATFORMS
+
+
+def asset_names(version):
+    """Return the complete public layout independently of the files on disk."""
+    win = 'sqliteodbc-cis-windows-' + version
+    return sorted([INFO, SUMS, win + '.exe', win + '.zip'] +
+                  [f'sqliteodbc-cis-linux-{target}-{version}.tar.gz' for target in linux_targets(version)])
 
 
 def linux_files_for(version):
@@ -126,13 +134,15 @@ def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('create', 'verify'))
-    parser.add_argument('assets', type=Path)
+    parser.add_argument('action', choices=('list', 'create', 'verify'))
+    parser.add_argument('assets', type=Path, nargs='?')
+    parser.add_argument('--architectures', action='store_true', help='List Linux build jobs as JSON')
     parser.add_argument('--version', required=True)
-    parser.add_argument('--commit', required=True)
+    parser.add_argument('--commit')
     parser.add_argument('--mode', choices=('test', 'release'), default='release')
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
+    parser.add_argument('--linux-root', type=Path, help='Parent of one build directory per Linux target')
     parser.add_argument('--linux', type=Path)
     for platform in PLATFORMS[1:]:
         parser.add_argument('--' + platform, type=Path)
@@ -140,13 +150,28 @@ def main():
     args = parser.parse_args()
     require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?', args.version),
             'Invalid version')
-    require(re.fullmatch('[0-9a-f]{40}', args.commit), 'Invalid commit')
+    targets = linux_targets(args.version)
+    if args.action == 'list':
+        if args.architectures:
+            print(json.dumps([t for t in targets if not t.endswith('-musl')]))
+        else:
+            print(*asset_names(args.version), sep='\n')
+        return
+    require(not args.architectures and args.assets, 'Creation and verification need an asset directory')
+    require(args.commit and re.fullmatch('[0-9a-f]{40}', args.commit), 'Invalid commit')
     win = 'sqliteodbc-cis-windows-' + args.version
     linux_packages = {}
-    targets = linux_targets(args.version)
+    if args.linux_root:
+        require(args.action == 'create' and {p.name for p in args.linux_root.iterdir()} == set(targets),
+                'Expected exactly the selected Linux targets')
     for platform in PLATFORMS:
         source = args.linux if platform == 'amd64' else getattr(args, platform.replace('-', '_'))
+        if args.linux_root:
+            require(not source, 'Select either --linux-root or individual build paths')
         if platform in targets:
+            if args.linux_root:
+                source = args.linux_root / platform
+                require(source.is_dir() and not source.is_symlink(), 'Expected a Linux package directory')
             target = 'linux-' + platform
             linux_packages[f'sqliteodbc-cis-{target}-{args.version}'] = target, source
         else:
@@ -155,12 +180,12 @@ def main():
     windows_target, payload = windows_layout(args.version)
     windows_files = payload | {setup}
     linux_files = linux_files_for(args.version)
-    outer = {INFO, setup, win + '.zip'} | {name + '.tar.gz' for name in linux_packages}
+    outer = set(asset_names(args.version)) - {SUMS}
     assets = args.assets
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         if args.action == 'create':
-            require(args.windows and args.linux and args.run and re.fullmatch('[1-9][0-9]*', args.run),
+            require(args.windows and args.run and re.fullmatch('[1-9][0-9]*', args.run),
                     'Creation needs all builds and a run ID')
             sources = [(args.windows, windows_target, win, windows_files)]
             for name, (target, source) in linux_packages.items():

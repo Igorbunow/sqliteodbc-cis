@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo=Igorbunow/sqliteodbc-cis
-source_branch=development/0.9.0
+source_branch=development/0.10.0
 workflow=build-win64.yml
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 confirm(){ local answer; while true; do read -r -p "$1 [YES/NO]: " answer || fail 'Input closed'; case "${answer^^}" in YES) return;; NO) exit 0;; esac; done; }
@@ -31,8 +31,8 @@ Options:
   --plan         Show local VERSION or a local tag's version and exit offline.
   -h, --help     Print this help and exit.
 
-Verify all six assets (five for v0.8.0) for combined packages. Earlier tags keep the win64 layout.
-Without a tag, use origin/development/0.9.0 or resume its version tag.
+Verify all 14 assets for 0.10.0. Older versions retain their original layouts.
+Without a tag, use origin/development/0.10.0 or resume its version tag.
 With a tag, resume that published Git tag. Existing assets are never replaced.
 A real run can promote master, push a signed tag and dispatch a GitHub build.
 Confirm each action and test the exact downloaded binaries before publication.
@@ -231,9 +231,9 @@ gh release download "$tag" -R "$repo" --dir "$out"
 # Select the layout by the signed source revision, never by missing download files.
 if git cat-file -e "$target:cis-fork/packaging/release-assets.py" 2>/dev/null; then
     layout=combined
-    assets=("sqliteodbc-cis-windows-$version.exe" "sqliteodbc-cis-windows-$version.zip"
-            "sqliteodbc-cis-linux-amd64-$version.tar.gz" build-info.txt SHA256SUMS)
-    if [[ $version != 0.8.0 ]]; then assets+=("sqliteodbc-cis-linux-arm64-$version.tar.gz"); fi
+    names=$(python3 -B cis-fork/packaging/release-assets.py list --version "$version")
+    [[ -n $names ]] || fail 'Missing release file list'
+    mapfile -t assets <<< "$names"
 else
     layout=win64
     assets=(SHA256SUMS sqlite3odbc-cis.dll sqlite3.exe "sqliteodbc-cis-win64-$version.exe")

@@ -1,6 +1,8 @@
 """Offline release layout checks with synthetic inputs and no signing or network access."""
 from contextlib import redirect_stdout
 import io
+import json
+import shutil
 from pathlib import Path
 import runpy
 import sys
@@ -74,6 +76,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
+
+    def test_list_for_download_and_attestation(self):
+        for version, count in [('0.8.0', 5), ('0.9.0', 6), ('0.10.0-alpha.1', 10),
+                               ('0.10.0-alpha.4.test.1234.1', 14), (VERSION, 14)]:
+            argv = ['release-assets.py', 'list', '--version', version]
+            with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()) as out:
+                assets['main']()
+            files = out.getvalue().splitlines()
+            self.assertEqual(len(files), count)
+            self.assertEqual(files, sorted(set(files)))
+            self.assertIn('SHA256SUMS', files)
+            with patch.object(sys, 'argv', argv + ['--architectures']), redirect_stdout(io.StringIO()) as out:
+                assets['main']()
+            arches = json.loads(out.getvalue())
+            self.assertEqual(arches, [a for a in assets['linux_targets'](version) if not a.endswith('-musl')])
+            if version == VERSION:
+                self.invoke('create')
+                self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
+
+    def test_ci_linux_root(self):
+        root = self.root / 'transfer'
+        root.mkdir()
+        for arch, source in dict(amd64=self.linux, arm64=self.arm, **self.extra).items():
+            shutil.copytree(source, root / arch)
+        args = ['release-assets.py', 'create', str(self.output), '--version', VERSION, '--commit', COMMIT,
+                '--windows', str(self.win), '--linux-root', str(root), '--run', '1234']
+        with patch.object(sys, 'argv', args), redirect_stdout(io.StringIO()):
+            (root / 'riscv64-musl').rename(root / 'other')
+            with self.assertRaisesRegex(ValueError, 'exactly the selected'):
+                assets['main']()
+            (root / 'other').rename(root / 'riscv64-musl')
+            assets['main']()
+        self.invoke('verify')
 
     def test_previous_targets(self):
         for version in ('0.9.0', '0.9.0-rc.3', '0.9.0-test.42'):

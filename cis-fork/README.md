@@ -1372,10 +1372,26 @@ installer, CLI and ODBC tests on that OS. The combined installer requires Window
 
 ## GitHub Actions builds
 
-The workflow in `.github/workflows/build-win64.yml` builds Windows x86
-and x64 plus Linux amd64 and arm64 on GitHub-hosted Debian 13 containers.
-The ARM64 job runs the strict suite on its native package. The packaging
-job checks the transferred manifest against the native job output.
+The [packaging workflow](../.github/workflows/build-win64.yml) builds
+Windows x86, x64 and ARM64 on Debian 13. Linux has one [build job](packaging/ci-linux.sh)
+per CPU. The five jobs stage separate glibc and musl packages and
+report a digest of both manifests. Packaging checks all five digests
+before restoring executable permissions and extracting the final archives.
+The [asset list](packaging/release-assets.py) is shared by packaging,
+attestation, draft creation and `publ.sh`. Inspect it offline with
+`python3 -B cis-fork/packaging/release-assets.py list --version 0.10.0`.
+
+- Debian 13 and Alpine 3.25 on amd64 and arm64 run the strict bundled
+  regression suite. The amd64 job also checks the extracted glibc archive.
+- i386 uses Debian multilib and an Alpine 32-bit userspace on an amd64
+  kernel. Alpine runs the bundled suite.
+- **Experimental ARMv7-A hard float and RV64GC LP64D** use Debian cross
+  compilers and QEMU user mode for both libc variants. These targets
+  await native qualification. See the [ARMv7 pyodbc requirement](#armv7-pyodbc-client).
+- The Debian i386 and four cross-built packages run a target `isql`
+  client with the bundled manager and verify the exact BIGINT value
+  and database integrity with the matching CLI.
+
 Pull requests and pushes to `master` and `release/**` produce test
 artifacts. Their filenames, driver dialogs, Windows DisplayVersion
 and Linux library name include the run ID and attempt. The optional
@@ -1384,7 +1400,7 @@ copies. Builds use the verified bundled engine.
 
 A release requires manual dispatch on a matching signed version tag.
 Use `./publ.sh --release --draft` only after reviewing the source commit.
-The workflow signs both Windows payloads with the test certificate,
+The workflow signs all three Windows payloads with the test certificate,
 rebuilds the installer from them and signs it. Check the timestamp
 status in `build-info.txt`. Windows may report an unknown publisher.
 A missing test signature stops release packaging. Pull requests receive
@@ -1392,18 +1408,18 @@ no signing material.
 
 | File | Contents |
 | --- | --- |
-| `sqliteodbc-cis-windows-<version>.exe` | One installer with separate x64 and x86 driver choices. |
-| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, both driver DLLs, both sets of CLI and DBC tools, licenses, documentation, build logs and internal checksums. |
-| `sqliteodbc-cis-linux-amd64-<version>.tar.gz` | Driver, CLI, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
-| `sqliteodbc-cis-linux-arm64-<version>.tar.gz` | The same Linux components built for ARM64. |
+| `sqliteodbc-cis-windows-<version>.exe` | One [installer](#combined-windows-installer) for x86, x64 and ARM64. |
+| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, three driver DLLs, three sets of CLI and DBC tools, licenses, documentation, build logs and internal checksums. |
+| `sqliteodbc-cis-linux-<cpu>-<version>.tar.gz` | Five glibc archives. Each has the driver, CLI, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
+| `sqliteodbc-cis-linux-<cpu>-musl-<version>.tar.gz` | Five musl archives for the same CPUs. Use the [target table](packaging/LINUX.md). |
 | `build-info.txt` | Commit, run, engine version and Windows signing status. |
-| `SHA256SUMS` | SHA-256 of the other five files. |
+| `SHA256SUMS` | SHA-256 of the other 13 files. |
 
-Both Linux architectures must pass with the bundled manager without
+All Linux builds must pass with the bundled manager without
 exceptions. Only the system manager has a documented ANSI diagnostic
-limitation. GitHub attestations cover all six files. `./publ.sh --release --download
-v0.9.0` verifies the draft against the tag, commit and workflow. Keep the
-download and its adjacent `.publ` receipt intact. Use `--verify v0.9.0
+limitation. GitHub attestations cover all 14 files. `./publ.sh --release --download
+v0.10.0` verifies the draft against the tag, commit and workflow. Keep the
+download and its adjacent `.publ` receipt intact. Use `--verify v0.10.0
 --from DIR` to compare the tested copy with a fresh download. Extract
 archives outside that directory. Check the actual Windows installation,
 Capture CIS and Altium and verify Linux deployment before publishing.

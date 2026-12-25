@@ -1058,15 +1058,23 @@ i386 ran on an amd64 kernel. ARMv7 and RV64GC used QEMU. Both ARMv7
 packages passed with the fixed array client and with ordinary binding
 on pyodbc 5.2.0.
 
-**Next.** Run the [Windows x64 laptop upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-x64-upgrade-procedure-for-alpha4)
-from 0.9.0. Verify the preserved User DSN, x86 and x64 clients, DBC
-converters and all 38 x64 stages before accepting the transition.
+The [Windows x64 laptop upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-x64-laptop-result-for-alpha4)
+from 0.9.0 passed on 2026-12-25 UTC. The temporary User DSN survived
+the transition. Both DBC converters, all eight installed x86/x64
+client cases and 38 x64 stages passed with the same Windows ANSI
+exceptions as 0.9.0. Independent checks passed on 447 databases.
 
-**Before RC.** Keep Windows 7 RTM and Windows 10 ARM64 runtime checks
-separate from the verified hosts. Qualify both libc variants of ARMv7
-and RV64GC natively. Retain i386 coverage. Review the ARMv7 client
-requirement, system manager acceptance on each new target and the
-combined release checks before deciding on RC.
+**0.10.0 packaging decision, 2026-12-25 UTC.** Keep all ten Linux
+packages. Label both libc builds of ARMv7 and RV64GC experimental
+until they pass native qualification. For ARMv7 document the
+[pyodbc requirement](README.md#armv7-pyodbc-client). Keep i386
+coverage on an amd64 kernel. Keep Windows 7 RTM and Windows 10 ARM64
+separate from the verified Windows hosts.
+
+**Before RC.** Verify the [complete set](README.md#github-actions-builds)
+of 14 files on the development branch. Review the bundled and system
+manager results separately. Obtain a new decision for a release candidate.
+Master, tags and release dispatch remain separate steps.
 
 ## Later work
 

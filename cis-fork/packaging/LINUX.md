@@ -14,6 +14,11 @@ private prefix per target. A musl package requires a musl process.
 | 32-bit ARMv7-A hard float | linux-armhf | linux-armhf-musl |
 | 64-bit RISC-V RV64GC, LP64D | linux-riscv64 | linux-riscv64-musl |
 
+The armhf and riscv64 builds are **experimental in 0.10.0** for
+both glibc and musl. Tests for these targets use QEMU user mode. Verify the
+package on native hardware with copies of your data before deployment.
+The i386 checks use 32-bit processes on a 64-bit x86 kernel.
+
 For armhf use a little-endian ARMv7-A client with VFPv3-D16 and the
 hard-float calling convention (Debian armhf or Alpine armv7). ARMv6
 and soft float are outside this build. For riscv64 use little-endian
