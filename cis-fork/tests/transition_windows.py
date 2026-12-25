@@ -37,16 +37,19 @@ DRAFT09 = PACKS / 'cis-e7eb90c'
 DRAFT09_SETUP = DRAFT09 / 'sqliteodbc-cis-windows-0.9.0.exe'
 ALPHA4 = PACKS / 'cis-fd85de5'
 ALPHA4_SETUP = ALPHA4 / 'sqliteodbc-cis-windows-0.10.0-alpha.4.exe'
+RC10 = PACKS / 'cis-70afec5'
+RC10_SETUP = RC10 / 'sqliteodbc-cis-windows-0.10.0-rc.1.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
-            DRAFT09: RC3, ALPHA4: DRAFT09}
+            DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
-             DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP}
+             DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
-         DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4'}
+         DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1'}
 REMOVERS = {
+    RC10: '12234704630e2371fff3a551d1bc48af0acf10566efb3c7f60e32f2e55b9619b',
     ALPHA4: '3eb7f254d8fb86dd6b0a867f3794aca1048986c6a57cc9b06d1f08e8014c6809',
     DRAFT09: 'd2a1efe78fe6cc411a7b6f8e8f3a1f243660495ced946f63577e6fb66e9beea0',
     RC3: '2cc75e978373e976c05d9df9849557c32764727fb1a76d2bb8201792dfead872',
@@ -58,6 +61,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    RC10: ('d9cf1059300dcb75e7e27ea174cc6eb131a9625b1fd192bf3526a1328e1d3dd7',
+           '70afec5aab868caa324e846528ceac121b5faaae', '0.10.0-rc.1', 'local'),
     ALPHA4: ('f437c37d6a73fd05df1843664fe48a1422c1866a37aede6f803d4c5947ed9fe7',
              'fd85de5fa653139b7588ea8da7ceaa5acc45d906', '0.10.0-alpha.4', 'local'),
     DRAFT09: ('4fe51be50f15c92894ac02fea20b9c4823a3413d0875cef7f3223d4cb2c8f15d',
@@ -132,9 +137,9 @@ def packages(candidate=NEW):
         if folder in (DRAFT, DRAFT09):
             require({'tree=clean', 'target=windows-x86-x64', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
-        if folder == ALPHA4:
+        if folder in (ALPHA4, RC10):
             require({'tree=clean', 'target=windows-x86-x64-arm64', 'authenticode=unsigned'} <= set(info),
-                    'Unexpected alpha.4 provenance')
+                    f'Unexpected {version} provenance')
         print('Build', version, commit)
 
 
@@ -704,7 +709,7 @@ def source_label(candidate):
 
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4),
+    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10),
             'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
@@ -744,7 +749,7 @@ def upgrade_pair(root, log, pin, files, candidate):
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
-        if candidate in (RC2, RC3, DRAFT09, ALPHA4):
+        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
@@ -821,6 +826,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--rc10', action='store_const', const=RC10, dest='upgrade',
+                      help='Upgrade both 0.10.0-alpha.4 drivers to 0.10.0-rc.1 and run both suites.')
     mode.add_argument('--alpha4', action='store_const', const=ALPHA4, dest='upgrade',
                       help='Upgrade both 0.9.0 drivers to 0.10.0-alpha.4 and run both suites.')
     mode.add_argument('--draft09', action='store_const', const=DRAFT09, dest='upgrade',
@@ -874,7 +881,7 @@ def main():
                             'Altium clients disagree on package verification')
                     candidate = args.upgrade
                     source, target = source_label(candidate), LABEL[candidate]
-                    if candidate == ALPHA4:
+                    if candidate in (ALPHA4, RC10):
                         from test_pyodbc import checked_wheel
                         wheels = HERE.parents[1] / 'acceptance' / HERE.name / 'wheels'
                         checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')

@@ -1057,3 +1057,39 @@ i386 processes and used QEMU for the other CPUs. The full strict
 results and the separate system diagnostic exceptions for the earlier
 [local trials](#linux-i386-armv7-and-risc-v64-for-0100-alpha4) remain
 recorded separately.
+
+### Complete package check for 0.10.0-rc.1
+
+On 2026-12-25 UTC [Actions run 51699129970](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51699129970)
+built `0.10.0-rc.1.test.51699129970.1` from
+`70afec5aab868caa324e846528ceac121b5faaae`. The test dispatch used
+bundled SQLite 3.55.0 and one-day retention. The draft job was skipped.
+
+Native amd64 and arm64 jobs passed strict bundled regression with
+both glibc and musl. The i386 musl job passed strict regression in
+32-bit userspace on amd64. The i386 glibc job and the four experimental
+ARMv7 and RV64GC jobs checked ODBC BIGINT and CLI readback, using QEMU
+for ARMv7 and RV64GC. The combined job verified the unsigned Windows
+package and all 14 assets.
+
+| Download | SHA-256 |
+| --- | --- |
+| Actions artifact 17815131318 | `dd2d6212662d63fd09503ac3cf3ba080e61099ec7b1c57aed662f1145aaf65ef` |
+| SHA256SUMS | `14954f1cce0b5505f6dd41f5d6008c12198139d28ba08f7b5f064e86acc650a6` |
+| Test installer | `6015f16cd53f8ac40df533367184bb0bc93b0987bdae4c2e506a36f355bd6836` |
+
+After download, [release-assets.py](../packaging/release-assets.py)
+`verify` passed with the version and commit above and
+`--mode test --run 51699129970`. The exact names, all manifests, the
+installer in the ZIP, the 30 ELF identities, bundled sources and
+patch matched. Each of 14 GitHub CLI attestation checks required
+the packaging workflow, development/0.10.0, the exact source digest
+and GitHub-hosted runners. All statements identified this run and
+the same 14 files and SHA-256 digests.
+
+All 20 [relocation checks](test_linux_package.py) passed with each
+archive under both managers. These covered 86 exports, manager
+selection, DSNs, BIGINT, Unicode, read-only access and transactions.
+Local tests used an amd64 kernel and QEMU for arm64, ARMv7 and RV64GC.
+See the [local Windows package](WINDOWS-ACCEPTANCE.md#windows-0100-rc1)
+for the separate laptop inputs.

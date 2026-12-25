@@ -1,5 +1,54 @@
 # Windows driver acceptance
 
+## Windows 0.10.0-rc.1
+
+The local package was built with bundled SQLite 3.55.0 from
+[70afec5](https://github.com/Igorbunow/sqliteodbc-cis/commit/70afec5aab868caa324e846528ceac121b5faaae).
+The driver and installer sources are unchanged from alpha.4. The version
+and binary digests changed. Use this local package for the laptop and
+keep the [local alpha.4 pair](#windows-x64-upgrade-procedure-for-alpha4)
+available for recovery. Both packages are unsigned.
+
+| Local RC1 input | SHA-256 |
+| --- | --- |
+| SHA256SUMS | `d9cf1059300dcb75e7e27ea174cc6eb131a9625b1fd192bf3526a1328e1d3dd7` |
+| sqliteodbc-cis-windows-0.10.0-rc.1.exe | `572996b8b12bd8d2b4aa9ea5a5bb9f7c56c0ca2b495edd6b2eb1ecf8f30e84fa` |
+| x64 driver | `1b91cbf3d96b01137915d63be4953bbffede361cae7ecafd76eb72cd82fd1e90` |
+| x86 driver | `e38ed7ecc0aff714510774e0fbb58c423aff9a1011eee779709f9680abb530f9` |
+| ARM64 driver | `87d864fbbff46a2495e7a07d7384c34f049d5d6438adde1bc679ae60da33e5be` |
+| Installed uninstaller under Wine | `12234704630e2371fff3a551d1bc48af0acf10566efb3c7f60e32f2e55b9619b` |
+| TEST-SHA256SUMS | `16487b7107d606bad51912c030eaacbd90fe55c927ddc999fef23f2e76a0d9bc` |
+
+On 2026-12-25 UTC [test_windows_package.py](test_windows_package.py)
+verified the 12 programs, dialogs, exports and PE imports. Two private
+[test_wine_installer.py](test_wine_installer.py) runs covered x86 only
+and x86 with x64. The CLI, ODBC clients, component changes, architecture
+refusals, rollback on a locked file and both removal orders passed.
+The uninstaller digest agreed in all 13 observations. Wine checks do
+not qualify a native Windows 7 host or Windows on ARM. The separate
+[Actions package](DIAGNOSTIC-ACCEPTANCE.md#complete-package-check-for-0100-rc1)
+passed static inspection. It has a different version and hashes.
+
+### Windows x64 upgrade procedure for RC1
+
+1. Close ODBC clients. In ordinary x64 PowerShell run
+   [transition_windows.py](transition_windows.py) with `--rc10` and the
+   TEST-SHA256SUMS digest above. The controller checks both manifests,
+   the installed pair, the test inputs and the matching pyodbc wheel.
+2. Approve the two wizards separately. Remove both drivers and the
+   three tools. Install x64, x86 and all three tools in the default
+   folder. Leave **Show all architectures**, shortcuts and PATH off.
+3. Verify the temporary User DSN and marker across removal and setup,
+   all eight installed client cases, both DBC converters and the 38
+   x64 stages selected by `--installed --combined`. Require
+   `PASS Windows 0.10.0-alpha.4 to 0.10.0-rc.1 upgrade and regression`.
+   Retain every log. A retry with RC1 installed tests the runtime only.
+   An empty installation permits resuming setup. Stop on partial state.
+
+The controller passed simulations of full, resumed and rejected runs,
+including changed inputs and cancelled wizards. The actual laptop
+upgrade and installed-client results are pending.
+
 ## Combined Windows installer alpha.4
 
 Candidate `fd85de5fa653139b7588ea8da7ceaa5acc45d906` is an unsigned
