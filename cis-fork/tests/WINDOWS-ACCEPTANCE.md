@@ -1,5 +1,54 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.2 local build
+
+`bash cis-fork/packaging/build-windows.sh "$package"` built the
+unsigned x86, x64 and ARM64 installer from `4ee35c7` using bundled
+SQLite 3.55.0. The combined package passed the archive, imports,
+exports and resource checks. All tests below used temporary Wine
+prefixes on Debian. Native acceptance is pending.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `29d099b2a67c1726942af2503706e11ec545fa03e4f6aaa648d039a81e365298` |
+| Installer | `c5b0ede268677d08e5f56f6e477cd44a949530dfa1e42cc09bfd7027fd48542d` |
+| x64 driver | `7e5988d4eb9fb076da8d8ada7d75542a5850f15b7a3c1e1050964e7758807810` |
+| x86 driver | `e89d52a3ffbd6bd753ad7dd905c098e35146c77ef63d0833dc66fd9bb7084a76` |
+| arm64 driver | `759cb48084706d6803aa13f5493913f2e08bb21ff85719eef94e7a585a258dbc` |
+| Uninstaller | `a249c41314ed0d3727049c6c4ed26f2fc1c3f44ab83a205e290dc08ad5a2fbcc` |
+| Test manifest | `f8f7c021885413ed47c5777689f498b9dac2c98de196c5d944d59d3847380336` |
+
+The x64 express test passed the CLI, direct Unicode ODBC and metrics
+checks. An additional x64 probe opened a named DSN eight times using
+SQLConnectW and SQLDriverConnectW and all four RO/RW pairs. It checked
+JOIN, write outcomes, catalog support, SQLTablesW patterns and separate
+SQLColumnsW results for two identically named tables.
+
+The full Wine installer command reached its external 210-second
+timeout after mask 14. The x86-first removal sequence had already
+passed through mask 0. A fresh Windows 7 Wine prefix ran the remaining
+sequence from the same installer test with no outer time limit.
+Masks 10, 30, 14, 0, 31, 31 and 0 passed, including x64-first removal,
+rollback with the x86 DLL locked and complete removal after release.
+This was a split run. All reported uninstaller hashes agreed.
+
+A separate x64 development DLL exercised ConfigDSN on a virtual
+desktop. Selecting two files in Open, Test all, global read-only,
+removing entries, Cancel, saving an alias and toggling the profile
+off and back on passed. The automation had to wait for the visible
+dialog and select files in the list after a text-only attempt timed
+out in Wine.
+
+The [transition](transition_windows.py) from 0.10.0 targets both
+installed drivers, all tools and a temporary User DSN. The
+[Files check](test_windows_multifile.py) asks the operator to select
+Reference.db and Stock.db together, verify main RW and both attachments
+RO, and save. It then checks the saved list, six ODBC catalog paths,
+read-only rejection and rollback. Both client architectures and all
+38 x64 stages follow. The local transition simulations cover normal
+launch, resuming an installed pair and preflight refusal on changed
+inputs. No laptop or live application result is inferred from them.
+
 ## Windows 0.11.0-alpha.1 local build
 
 The combined unsigned package from `3f5712d` used bundled SQLite 3.55.0.

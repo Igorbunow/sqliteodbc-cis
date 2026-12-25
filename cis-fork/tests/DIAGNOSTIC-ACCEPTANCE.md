@@ -1215,3 +1215,37 @@ timeout -k 2s 58s python3 -B cis-fork/tests/test_linux_package.py \
 
 Use the first command on glibc amd64 and i386 and the second on the
 other eight targets with their matching Python interpreter.
+
+## 0.11.0-alpha.2 multi-file catalogs on Linux
+
+All ten local packages from `4ee35c7` passed with bundled SQLite 3.55.0
+and the private unixODBC 2.3.12-cis1 manager. Archive contents, source
+revision and package checksums matched. Run `test_linux_package.py`
+with `--manager bundled` and the package commit. The two full runs
+also used `--regression --fixture` with the unchanged 3.46.1 database.
+Both passed pyodbc and all 126 diagnostics with zero ANSI exceptions.
+The system manager was outside this run.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 26 s | Express, 3 s |
+| i386 | 15/15 strict, 39 s | Express, 2 s |
+| arm64 | Express, 43 s | Express, 20 s |
+| armhf | Express, 32 s | Express, 22 s |
+| riscv64 | Express, 37 s | Express, 18 s |
+
+The express limit was 58 seconds per built package. ARM and RISC-V
+used QEMU. ARMv7 and RV64GC remain experimental. The shared
+[catalog checks](test_virtual_catalog.py) covered SQLConnect and
+SQLDriverConnect with direct Unicode, manager Unicode and manager
+ANSI calls. The short checks resolve three Parts tables and five
+columns by catalog. The full runs add a TEMP view, ordering, row
+limits, schema and catalog filters, quoted identifiers, generated
+columns, shadow collisions, primary keys, indexes and privileges.
+
+The original alpha.1 failed the new SQL_CATALOG_NAME assertion.
+A development build on amd64 passed the multi-file test with
+ASan and UBSan on the driver (leak detection disabled). A separate
+package check covered ODBC 2 and 3, escaped underscores, a 62-byte
+alias, repeated key names, cross-catalog foreign key filters and
+mixed RO/RW privileges in all three interfaces.

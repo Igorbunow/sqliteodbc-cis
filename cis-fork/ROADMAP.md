@@ -1152,11 +1152,15 @@ BIGINT columns already retained their type.
 
 **Alpha.1 local results.** [All ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha1-multi-file-profiles-on-linux)
 passed the routine profile. The [combined Windows package](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha1-local-build)
-passed static checks and Wine x64 tests. Native Windows and live
-application verification remain open. Alpha.2 adds the Files editor and
-catalog discovery. Verify a two-file selection in Windows Setup,
-then reconnect and check catalogs and transactions on the laptop
-before moving to the selected TEMP views in alpha.3.
+passed static checks and Wine x64 tests.
+
+**Alpha.2 local results.** MF-2 and MF-5 passed the
+[Linux matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha2-multi-file-catalogs-on-linux)
+and [Windows build and Wine checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha2-local-build).
+Next verify the Files tab, catalogs, transactions and single-file
+regression on native Windows after upgrading from 0.10.0. Keep live
+Capture CIS and Altium verification with the selected TEMP views in
+alpha.3.
 
 The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
 applies within a connection. Users with file access can open another
