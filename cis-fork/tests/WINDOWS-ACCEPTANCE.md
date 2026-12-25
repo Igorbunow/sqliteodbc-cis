@@ -1,5 +1,45 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-rc.1 local build
+
+The operator approved the alpha.6 to RC1 transition with both drivers
+and all utilities. Kit `cis-c23af91` uses signed source `c23af91`
+and bundled SQLite 3.55.0. The local binaries have no Authenticode
+signature. Recovery uses the accepted alpha.6 kit `cis-0767402`.
+
+Run `bash cis-fork/packaging/build-windows.sh "$package"` directly in
+a clean checkout dedicated to Windows. The first attempt stopped on
+a nested make jobserver warning. The next attempt shared a working
+tree with Linux tests whose logs triggered the ARM64 clean tree check.
+The independent build passed all three PE targets, the 15 native
+programs, six shared documents, resources, exports and manifest.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `49e1a1da98dec4b0743528f557dab4f9f41950bcc4857587f0299754e9f4d631` |
+| Installer | `8a63d4948b9e914c5f38c6f6d48f04bc170497bb99d07bc810c040147e405c33` |
+| Test manifest | `862c25bd6ee6ffdb13c0a88adb205e33b27b2e4fb02004166989e23065430cbe` |
+| x64 sqlite3odbc-cis.dll | `10fabf0a1c36fc75bd9818f572d280d6c0725b8d8c463025cb6f5f8ea2159d18` |
+| x64 cis-snapshot.exe | `12e829ff4ec6f2f4df72d8dbecdec2d60f49a7e5955b2f2464be57fd8dd1c910` |
+| x86 sqlite3odbc-cis.dll | `6ce4522f30f4222e36f21bb93e285adc200078295186b925be3b3a2df299e98a` |
+| x86 cis-snapshot.exe | `bcf7eddd8ec08baee506727133bd8e1dbc78f00770a82b166fd264d0c3166c78` |
+| arm64 sqlite3odbc-cis.dll | `86e7113e3e98815fba8a1598b85455caef90a1a46e52c91ea8e5f0b79aa79050` |
+| arm64 cis-snapshot.exe | `6635b3f9a3065846b242fc05de393834c87377b3e1730ae9c2ec90f35ff1217f` |
+| Installed uninstaller | `c3bfa4a7d1f9628c887220dc6067a7d418feda8e3a633f4c1447fdc532379e6e` |
+
+The private Wine prefix passed component changes, both removal orders,
+locked file recovery and snapshot checks. ARM64 had static checks
+only. Local transition simulations verified both manifests, cancellation,
+resume, modified inputs and dispatch of all 38 combined stages.
+
+Use `transition_windows.py --rc11` with the test manifest digest
+above. The operator confirms UAC and both wizards. Keep x86, x64,
+the CLI with cis-snapshot and both DBC converters. The controller
+checks the temporary user DSN, both snapshot binaries, six published
+read-only connections, ordinary catalogs and rollback, both installed
+client architectures and the combined x64 regression. Native laptop
+acceptance is pending.
+
 ## Windows 0.11.0-alpha.6 laptop acceptance
 
 The operator started the alpha.5 to alpha.6 transition on 2026-12-25

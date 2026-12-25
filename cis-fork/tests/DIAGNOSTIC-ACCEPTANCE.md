@@ -1463,3 +1463,32 @@ ran again on disposable writable fixtures using the same package
 and bundled manager. All six routes passed table and column grants,
 four file access pairs, namesakes and 34 invalid profiles per route.
 All ten local Linux archive hashes still matched the alpha.6 record.
+
+## 0.11.0-rc.1 Linux packages
+
+All ten archives from signed commit `c23af91` passed content and
+mode comparisons against the local package directories. Each used
+bundled SQLite 3.55.0 and unixODBC 2.3.12-cis1. Run
+`test_linux_package.py "$package" --commit "$commit" --manager bundled`
+and add `--regression --fixture "$legacy"` for the two full runs.
+The system manager was outside the agreed matrix.
+
+| Target | glibc | musl |
+| --- | --- | --- |
+| amd64 | Strict 15/15, 80 s | Express, 7 s |
+| i386 | Strict 15/15, 55 s | Express, 7 s |
+| arm64 | Express, 46 s on retry | Express, 53 s |
+| armhf | Express, 54 s | Express, 55 s |
+| riscv64 | Express, 56 s | Express, 37 s |
+
+Both full runs passed pyodbc, six grant routes and 126 diagnostics
+with zero ANSI exceptions. ARM and RISC-V ran under QEMU. The initial
+glibc arm64 run stopped at the 60-second limit under parallel load.
+The same package passed separately with the same timeout. The build
+host sandbox blocked 32-bit execution and Alpine namespace setup.
+Rebuilding glibc i386 and both x86 musl targets outside that sandbox
+succeeded. ARMv7 and RISC-V64 remain experimental.
+
+On glibc amd64, RC1 verified the Windows alpha.6 `cad` snapshot and
+repeated the [24 opens](#alpha6-windows-snapshots-on-linux) on the
+same set. All passed and every file retained its original hash.

@@ -1247,7 +1247,11 @@ ownership, key coverage and conflict rules for every writer. Defer both
 to separate decisions. Retain the 0.10 target matrix and routine test
 selection.
 
-**Next decisions.** The scope review supports a separate RC decision.
+**RC1.** The operator approved 0.11.0-rc.1. Signed commit `c23af91`
+changes the version and README only. The [ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-rc1-linux-packages)
+passed the routine matrix. See the [Windows handoff](tests/WINDOWS-ACCEPTANCE.md#windows-0110-rc1-local-build).
+
+**Alpha.6 platform coverage.**
 The laptop ran x86 and x64 on Windows x64. Windows ARM64 had static
 checks only for alpha.6. Linux glibc amd64 and i386 passed strict
 regression with bundled unixODBC. Eight other packages passed express
