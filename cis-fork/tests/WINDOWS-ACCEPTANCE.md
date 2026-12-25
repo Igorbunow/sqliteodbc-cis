@@ -1,5 +1,42 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-rc.1 laptop acceptance
+
+The operator ran `transition_windows.py --rc11` from `c99ed92` on
+2026-12-25 at 20:55:20 UTC. All 110 transferred files, the alpha.6
+recovery package and the [RC1 kit](#windows-0110-rc1-local-build)
+from `c23af91` matched. The installed x86 and x64 DLL digests, both
+registry views, uninstaller, single product, component mask 31 and
+17 installed files passed. The temporary user DSN survived the
+transition and was removed.
+
+| Record | SHA-256 |
+| --- | --- |
+| Transition log | `51fb2556326338b828e2ca86e7ed44c1ad59417dd504c586ccf3d4959ef9ad04` |
+| Combined log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
+
+Both installed snapshot utilities passed the WAL, old reader,
+rollback, busy retry, invalid input and changed image checks.
+Six published read-only joins and six ordinary catalog and rollback
+checks passed. Both client architectures and DBC converters passed.
+Both logs showed the same 38 distinct x64 stages in order. All 78
+runtime inputs still matched. Review of 135 logs found no unexpected
+failures. Known Windows ANSI field length XFAIL counts were 6, 9 and 42.
+
+Bundled SQLite 3.55.0 returned `ok` for all 452 copied database paths,
+including eight empty files, with 39 WAL companions. Both markers
+retained 9007199254740993. The RC1 Linux amd64 tool verified the
+Windows set cad. Independent SHA3-256 checks matched CURRENT, the
+manifest and both files. The join still returned 11 times 2 = 22.
+
+The release rehearsal used the real RC1 packages with signing off on
+a disposable copy. After simulating transfer without execute bits,
+the updated workflow step verified all five receipts and restored
+the three commands in each Linux package. The test layout produced
+14 files. Checksums, archive extraction and Windows package checks
+passed. The extracted Linux amd64 utility verified cad. Authenticode,
+attestations and live CAD acceptance of the final draft remain open.
+
 ## Windows 0.11.0-rc.1 local build
 
 The operator approved the alpha.6 to RC1 transition with both drivers
@@ -37,8 +74,7 @@ above. The operator confirms UAC and both wizards. Keep x86, x64,
 the CLI with cis-snapshot and both DBC converters. The controller
 checks the temporary user DSN, both snapshot binaries, six published
 read-only connections, ordinary catalogs and rollback, both installed
-client architectures and the combined x64 regression. Native laptop
-acceptance is pending.
+client architectures and the combined x64 regression. See the [laptop result](#windows-0110-rc1-laptop-acceptance).
 
 ## Windows 0.11.0-alpha.6 laptop acceptance
 

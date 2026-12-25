@@ -6,7 +6,12 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.11.0-rc.1 release candidate.** The combined Windows installer pairs
+**0.11.0.** Use Files in Windows DSN setup to attach existing databases
+with individual RO or RW modes and define typed, read-only TEMP views.
+Access applies independent table and column grants. Both switches
+default off. See the [named DSN options](packaging/LINUX.md#multi-file-profiles-in-0110-alpha1).
+
+The combined Windows installer pairs
 `cis-snapshot` with SQLite CLI. All ten Linux packages include the
 same tool. See [publishing read-only snapshots](tools/snapshot/README.md)
 before using it. A snapshot includes all data, even columns hidden
@@ -758,9 +763,10 @@ timeout -k 2s 58s python3 -B cis-fork/tests/test_wine_installer.py "$out" \
 
 The express budget per built target is 60 seconds including two
 seconds for termination. A timeout fails the check. Builds and
-downloads are timed separately. For 0.10.0 only, reuse the full
+downloads are timed separately. For 0.11.0 the release profile is
+`full`. The 0.10.0 exception reused the full
 [RC1 results](tests/DIAGNOSTIC-ACCEPTANCE.md#local-linux-acceptance-for-0100-rc1)
-for unchanged code and exercise the final Linux packages with
+for unchanged code and exercised the final Linux packages with
 `express`. Keep the installed Windows draft acceptance.
 
 ### Linux amd64 test build

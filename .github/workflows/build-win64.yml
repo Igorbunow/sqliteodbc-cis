@@ -209,7 +209,7 @@ jobs:
               print('Verified', arch, receipts[arch])
           PY
           for dir in */; do
-            (cd "$dir" && sha256sum --quiet -c SHA256SUMS && chmod 755 sqlite3 cis-odbc)
+            (cd "$dir" && sha256sum --quiet -c SHA256SUMS && chmod 755 sqlite3 cis-odbc cis-snapshot)
           done
       - name: Pack and test the exact archives
         env:
@@ -235,7 +235,7 @@ jobs:
           name: ${{ needs.prepare.outputs.artifact }}
           path: dist/assets/
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/development/0.10.0' && 1 || 30 }}
+          retention-days: ${{ github.ref == 'refs/heads/development/0.11.0' && 1 || 30 }}
       - name: Upload failed build diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -339,5 +339,5 @@ jobs:
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
+            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Includes multi-file DSNs, access rules and cis-snapshot for whole databases, including data hidden by access rules. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
             "${assets[@]}"

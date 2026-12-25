@@ -1257,9 +1257,15 @@ checks only for alpha.6. Linux glibc amd64 and i386 passed strict
 regression with bundled unixODBC. Eight other packages passed express
 tests. ARMv7 and RISC-V64 remain experimental under QEMU.
 
-Before a release build, update the 0.10.0 source branch in `publ.sh`
-and review workflow branch filters and retention for 0.11.0. Verify
-cis-snapshot in the signed Windows payload and ten Linux packages.
+**0.11.0 preparation.** The [RC1 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-rc1-laptop-acceptance)
+passed both drivers and 38 stages. Keep the accepted driver source.
+The publisher and main workflow retention now reference development/0.11.0.
+Historical platform probes stay on their original branches. The main
+workflow restores cis-snapshot execute permissions after transfer.
+Use the full Linux release profile with bundled unixODBC. Verify the
+14 draft files, attestations, Windows test signatures and ten Linux
+archives before installation. Master integration, Actions, tagging,
+draft installation and publication still require operator decisions.
 Repeat the [live CAD checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-laptop-acceptance)
 on the actual draft, including the working Capture character settings.
 Follow the [release checks](#release-checks) below.

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import zipfile
 
 assets = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'packaging/release-assets.py'))
-VERSION = '0.10.0'
+VERSION = '0.11.0'
 COMMIT = 'a' * 40
 SETUP = f'sqliteodbc-cis-windows-{VERSION}.exe'
 LIBRARY = f'sqlite3odbc-cis-{VERSION}.so'
@@ -26,9 +26,11 @@ class ReleaseTests(unittest.TestCase):
         self.output = self.root / 'assets'
         self.win = self.root / 'windows'
         self.linux = self.root / 'linux'
-        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64-arm64',
+        self.windows_files = assets['WINDOWS'] | {SETUP, 'x86/cis-snapshot.exe',
+                                                   'x64/cis-snapshot.exe', 'arm64/cis-snapshot.exe'}
+        self.fixture(self.win, self.windows_files, 'windows-x86-x64-arm64',
                      'authenticode=test-signed\nauthenticode_timestamp=none')
-        self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-odbc', 'libodbc.so.2',
+        self.linux_files = assets['LINUX'] | {LIBRARY, 'cis-snapshot', 'cis-odbc', 'libodbc.so.2',
                                                'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
         self.arm = self.root / 'arm64'
         extra = ('i386', 'amd64-musl', 'arm64-musl', 'i386-musl',
@@ -39,6 +41,7 @@ class ReleaseTests(unittest.TestCase):
             self.fixture(folder, self.linux_files, 'linux-' + key, f'sqlite_version=3.55.0\nlibc={libc}')
             (folder / 'cis-odbc').chmod(0o755)
             (folder / 'sqlite3').chmod(0o755)
+            (folder / 'cis-snapshot').chmod(0o755)
 
     def fixture(self, folder, names, target, status):
         for name in names:
@@ -73,13 +76,18 @@ class ReleaseTests(unittest.TestCase):
                 name = f'sqliteodbc-cis-linux-{arch}{suffix}-{VERSION}.tar.gz'
                 self.assertTrue((self.output / name).is_file(), name)
         self.assertEqual(next(extracted.rglob(SETUP)).read_bytes(), (self.output / SETUP).read_bytes())
+        tools = list(extracted.rglob('cis-snapshot'))
+        self.assertEqual(len(tools), 10)
+        self.assertTrue(all(tool.stat().st_mode & 0o111 for tool in tools))
+        self.assertEqual(len(list(extracted.rglob('cis-snapshot.exe'))), 3)
         self.assertTrue(next(extracted.rglob('sqlite3')).stat().st_mode & 0o111)
         self.assertTrue(next(extracted.rglob('cis-odbc')).stat().st_mode & 0o111)
         self.assertIn('mode=local', (self.win / 'build-info.txt').read_text())
 
     def test_list_for_download_and_attestation(self):
         for version, count in [('0.8.0', 5), ('0.9.0', 6), ('0.10.0-alpha.1', 10),
-                               ('0.10.0-alpha.4.test.1234.1', 14), (VERSION, 14)]:
+                               ('0.10.0-alpha.4.test.1234.1', 14), ('0.10.0', 14),
+                               ('0.11.0-test.1234.1', 14), (VERSION, 14)]:
             argv = ['release-assets.py', 'list', '--version', version]
             with patch.object(sys, 'argv', argv), redirect_stdout(io.StringIO()) as out:
                 assets['main']()
@@ -94,6 +102,11 @@ class ReleaseTests(unittest.TestCase):
             if version == VERSION:
                 self.invoke('create')
                 self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
+
+    def test_snapshot_requires_execute_permission(self):
+        (self.extra['riscv64-musl'] / 'cis-snapshot').chmod(0o644)
+        with self.assertRaisesRegex(ValueError, 'cis-snapshot lacks execute permission'):
+            self.invoke('create')
 
     def test_ci_linux_root(self):
         root = self.root / 'transfer'
@@ -194,7 +207,7 @@ class ReleaseTests(unittest.TestCase):
             self.invoke('create')
 
     def test_unsigned_requires_test_mode(self):
-        self.fixture(self.win, assets['WINDOWS'] | {SETUP}, 'windows-x86-x64-arm64',
+        self.fixture(self.win, self.windows_files, 'windows-x86-x64-arm64',
                      'authenticode=unsigned\nauthenticode_timestamp=not-applicable')
         with self.assertRaisesRegex(ValueError, 'signed Windows'):
             self.invoke('create')
