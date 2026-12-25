@@ -1,5 +1,27 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.4 laptop acceptance
+
+The complete alpha.3 to alpha.4 transition on the x64 laptop
+started at 2026-12-25 17:53:30 UTC. Windows build 22622 used
+64-bit Python 3.14.11. The transition log SHA-256 was
+`7742f34a4474b8f8bf3af6f397106bfd125ce6474d4f6429a0b2daa2e56eca88`.
+All 107 transferred files, the recovery package and both installed
+DLLs matched. Both registry views, one product, mask 31, all 15
+files and the uninstaller matched. The temporary DSN survived the
+upgrade and was removed. Both markers retained 9007199254740993.
+
+- The Access dialog retained nine grants after enabling and disabling.
+  All six direct and manager routes passed with each state. Six more
+  catalog and rollback checks passed with Access off.
+- Both architectures, both DBC converters and all 38 combined stages
+  passed. The existing Windows ANSI field length XFAIL counts stayed
+  at 6, 9 and 42. Review of the 135 logs found no unexpected failures.
+- The bundled SQLite CLI checked read-only copies of all 450 database
+  paths with 39 WAL files. Every integrity check returned ok. The
+  private row remained 41, Queue and Target remained empty, both BLOBs
+  retained ABCD and the join still returned 11 times 2.
+
 ## Windows 0.11.0-alpha.4 local build
 
 The local kit `cis-edc1eeb` uses the signed source commit `edc1eeb`,
@@ -41,7 +63,7 @@ Expect nine grants to survive both saves. The script checks all six
 connection routes in each state and then the regular catalog suite,
 both installed clients and the 38-stage combined x64 regression.
 Local simulations exercised upgrade, already-installed and absent
-states, manifest refusals and dispatch. Laptop acceptance is pending.
+states, manifest refusals and dispatch. See the laptop results above.
 
 ## Windows 0.11.0-alpha.3 laptop acceptance
 

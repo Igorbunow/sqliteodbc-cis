@@ -1176,9 +1176,9 @@ grant and remains subject to file, connection and UnicodeSearch limits.
 Views require their own SELECT grant and access to sources. The switch
 and grant list are available on Windows. See the [Linux tests](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha4-table-grants-on-linux)
 and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha4-local-build).
-The next gate is the laptop transition from alpha.3, including both
-states of the switch and the combined regression. Review those results
-before starting AC-3 and AC-4.
+The [alpha.4 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha4-laptop-acceptance)
+passed both Access states, catalog rollback, both architectures and
+all 38 combined stages. Next are AC-3 and AC-4.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types
