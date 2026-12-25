@@ -1071,10 +1071,17 @@ until they pass native qualification. For ARMv7 document the
 coverage on an amd64 kernel. Keep Windows 7 RTM and Windows 10 ARM64
 separate from the verified Windows hosts.
 
-**Before RC.** Verify the [complete set](README.md#github-actions-builds)
-of 14 files on the development branch. Review the bundled and system
-manager results separately. Obtain a new decision for a release candidate.
-Master, tags and release dispatch remain separate steps.
+**Packaging verified, 2026-12-25 UTC.** The
+[14-file test build](tests/DIAGNOSTIC-ACCEPTANCE.md#complete-package-check-for-0100-alpha4)
+from `4145cc6` passed. All 14 provenance checks and 20 Linux relocation
+checks passed after download. The Windows test package was unsigned.
+The laptop still runs the previously accepted local alpha.4 pair.
+
+**Next decision.** Review the 42 known system-only ANSI differences
+on the additional Linux targets and decide on 0.10.0-rc.1. Retain
+strict bundled checks, experimental ARMv7 and RV64GC labels and the
+ARMv7 pyodbc requirement. An RC, laptop transition, master integration,
+tags and release operations remain separate decisions.
 
 ## Later work
 

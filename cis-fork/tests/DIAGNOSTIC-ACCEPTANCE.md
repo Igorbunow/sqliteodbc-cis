@@ -998,3 +998,62 @@ accepted its own package and rejected the other five. Replacing just
 the driver, CLI or private manager with the opposite libc build of
 the same architecture was rejected in all 18 cases even after the
 checksums were updated. No system installation or DSN was changed.
+
+### Complete package check for 0.10.0-alpha.4
+
+On 2026-12-25 UTC the [development workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51696941041)
+built `0.10.0-alpha.4.test.51696941041.1` from
+`4145cc6995837d02e84cd7bfed00800f4fdd56cb` with bundled SQLite 3.55.0.
+This was a test dispatch. The draft job was skipped. Artifacts had a
+one-day retention period.
+
+| Linux builds | GitHub checks before packing |
+| --- | --- |
+| amd64 and arm64, glibc and musl | Native strict bundled regression on all four builds |
+| i386 with musl | Strict bundled regression in 32-bit Alpine on an amd64 host |
+| i386 with glibc | Debian multilib, target isql and CLI |
+| Experimental ARMv7 and RV64GC, both libc variants | Cross-built, target isql and CLI under QEMU user mode |
+
+Each strict run passed all 15 suites with zero diagnostic allowances.
+The five isql checks used the packaged manager, wrote and retrieved
+9007199254740993 and verified the value and database integrity with
+the target CLI. Packaging verified both manifests against the receipt
+from each CPU job. The extracted amd64 glibc archive passed the strict
+bundled suite again. The [Windows payload](WINDOWS-ACCEPTANCE.md#development-package-check-for-alpha4)
+passed the static package checks.
+
+After download, each of the 14 files passed GitHub CLI attestation
+verification against the packaging workflow, source branch and exact
+commit with `--deny-self-hosted-runners`. Each verified statement
+listed the same 14 names and digests for attempt 1. The downloaded
+artifact digest, outer manifest, inner manifests, SQLite source hashes,
+30 Linux ELF identities and the packaged unixODBC sources and patch
+matched. The versioned asset list is independent of the download.
+
+| Item | SHA-256 |
+| --- | --- |
+| Actions artifact 17813472113 | `c1bb4c19fe34d57c9c72fd033cf22e4a8d1904a5f2dd1ac27fa64ad792c2e050` |
+| SHA256SUMS | `1ca9cfcda5a114bbaa12174d9e112577ad0a60e502c4aae47ffafb8beb9dfed6` |
+
+Run the offline checks from the matching source revision. Set
+`assets` to the directory containing the 14 downloaded files and
+`new_directory` to a new extraction path outside it.
+
+~~~bash
+export CIS_BUILD_VERSION=0.10.0-alpha.4.test.51696941041.1
+commit=4145cc6995837d02e84cd7bfed00800f4fdd56cb
+tool=cis-fork/packaging/release-assets.py
+python3 -B "$tool" list --version "$CIS_BUILD_VERSION"
+python3 -B "$tool" verify "$assets" --version "$CIS_BUILD_VERSION" --commit "$commit" \
+  --mode test --run 51696941041 --extract "$new_directory"
+~~~
+
+For each extracted Linux archive, run `test_linux_package.py` with
+`--commit` and each of `--manager bundled` and `--manager system` in
+the matching userspace. All 20 local relocation checks passed. These
+checked 86 exports, mapped manager, named DSNs, BIGINT, Unicode,
+read-only access, commit and rollback. The local host ran amd64 and
+i386 processes and used QEMU for the other CPUs. The full strict
+results and the separate system diagnostic exceptions for the earlier
+[local trials](#linux-i386-armv7-and-risc-v64-for-0100-alpha4) remain
+recorded separately.

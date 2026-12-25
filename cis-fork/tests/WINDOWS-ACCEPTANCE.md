@@ -159,6 +159,20 @@ Altium sessions remain part of draft acceptance.
 | transition.log | `1037c5fb286e7802312e2ac75e3cfb8a852f5aa76831e7137f4698d851172d5a` |
 | Combined upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
 
+### Development package check for alpha.4
+
+The [14-file test build](DIAGNOSTIC-ACCEPTANCE.md#complete-package-check-for-0100-alpha4)
+used the development branch and unsigned Windows binaries. GitHub
+and the independent download check both verified the 12 programs,
+six shared documents, dialog resources, ODBC exports and Windows 7
+import checks. The installer inside the ZIP matched the standalone
+EXE. Both were covered by GitHub build provenance. Installer SHA-256
+was `36cdf29c966f7d6d69ea18c23ad7bdc6a03e315a6ba6256a716e08d641ae3766`.
+
+This test build has its own version and hashes. The laptop retained
+the [local alpha.4 installation](#windows-x64-laptop-result-for-alpha4).
+Windows test signing and live CAD acceptance remain release checks.
+
 ## Windows ARM64 alpha.3
 
 The [native run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51673596675)
