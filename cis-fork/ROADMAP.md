@@ -1153,8 +1153,10 @@ BIGINT columns already retained their type.
 **Alpha.1 local results.** [All ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha1-multi-file-profiles-on-linux)
 passed the routine profile. The [combined Windows package](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha1-local-build)
 passed static checks and Wine x64 tests. Native Windows and live
-application verification remain open. Next, implement the Files tab
-and catalog discovery for alpha.2.
+application verification remain open. Alpha.2 adds the Files editor and
+catalog discovery. Verify a two-file selection in Windows Setup,
+then reconnect and check catalogs and transactions on the laptop
+before moving to the selected TEMP views in alpha.3.
 
 The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
 applies within a connection. Users with file access can open another

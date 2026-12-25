@@ -50,7 +50,7 @@ Replace the driver and database paths with your absolute paths.
 
 ~~~ini
 [Library]
-Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.1.so
+Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.2.so
 MultiFile=1
 Database=/data/library.db
 MainMode=RW
@@ -63,10 +63,34 @@ File2Path=/data/stock.db
 File2Mode=RW
 ~~~
 
-Use the same keys in a registered Windows DSN. The Files editor and
-combined catalog listing are planned for alpha.2. In alpha.1 use
-qualified SQL such as `SELECT * FROM stock.Parts`. The driver attaches
-existing files without creating tables or views. No migrations run.
+Use qualified SQL such as `SELECT * FROM stock.Parts`. The driver
+attaches existing files without creating tables or views. No migrations run.
+
+**Windows Setup, starting with alpha.2.** Choose the primary file on
+General. In Files select **Use multiple files** and **Add files...**.
+Use Ctrl or Shift to select multiple databases. Each new attachment
+starts in RO with a unique alias such as db1. Select a row to change
+its alias, file or requested access. The main alias is fixed and its
+path is shared with General. Remove drops a definition only. Test all
+opens the pending list and shows actual SQLite modes. Test database in
+the footer still checks the General file alone. OK rechecks the active
+list and saves it. Cancel discards unsaved edits. Turning off the switch
+keeps the list even when its files are offline. If saving is interrupted,
+`MultiFile=pending` blocks new connections. Verify the entire profile
+and restore the intended switch value before reconnecting.
+
+**Catalogs, starting with alpha.2.** On managed connections the driver
+exposes main and each attachment as catalogs even with the Standard
+preset. SQLite temp also appears when present. Request all catalog
+names with SQLTables using `%` and empty schema and table names.
+For object listings, pass a null catalog to search across files.
+An empty catalog matches none. ODBC 3
+[SQLTables](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqltables-function?view=sql-server-ver17)
+accepts catalog patterns in pattern mode.
+[SQLColumns](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlcolumns-function?view=sql-server-ver17)
+takes a literal catalog. Use the returned catalog with the table name
+for keys, indexes and privileges. Identical names in other files can
+have different columns and access. Shadow visibility remains per file.
 
 - `MultiFile` defaults to 0. Set it back to 0 to ignore the additional
   entries. Reconnect after editing the DSN. Connection strings cannot

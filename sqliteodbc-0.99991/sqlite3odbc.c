@@ -7113,7 +7113,7 @@ static int
 mf_files(DBC *d, const char *dsn, const char *main_path, MultiFile *files)
 {
     char key[32], value[32];
-    int i, j, count;
+    int i, count;
 
     if (!mf_read(d, dsn, "FileCount", value, sizeof(value)) ||
         !*value || strlen(value) > 2 || strspn(value, "0123456789") != strlen(value) ||
@@ -7140,17 +7140,33 @@ mf_files(DBC *d, const char *dsn, const char *main_path, MultiFile *files)
         if (!mf_read(d, dsn, key, value, sizeof(value)) ||
             (strcasecmp(value, "RO") && strcasecmp(value, "RW")))
             return mf_error(d, i, -1, i ? "expected RO or RW" : "invalid MainMode");
-        file->ro = d->main_ro || !strcasecmp(value, "RO");
-        if (!mf_identity(file, file->path))
+        file->ro = !strcasecmp(value, "RO");
+    }
+    return count;
+}
+
+/* Check pending edits and stored definitions with identical rules.
+ * Disabling the profile must also work when a disk is offline. */
+static int
+mf_validate(DBC *d, MultiFile *files, int count, int check_disk)
+{
+    int i, j;
+    for (i = 0; i <= count; ++i) {
+        MultiFile *file = files + i;
+        if (i && !mf_alias(file->alias))
+            return mf_error(d, i, -1, "invalid or reserved alias");
+        if (i && !*file->path)
+            return mf_error(d, i, -1, "missing or invalid path");
+        if (check_disk && !mf_identity(file, file->path))
             return mf_error(d, i, SQLITE_CANTOPEN, "expected an existing database at an absolute path");
         for (j = 0; j < i; ++j) {
             if (!strcasecmp(file->alias, files[j].alias))
                 return mf_error(d, i, -1, "duplicate alias");
-            if (mf_same(file, &files[j]))
+            if (check_disk && mf_same(file, &files[j]))
                 return mf_error(d, i, -1, "duplicate database file");
         }
     }
-    return count;
+    return 1;
 }
 
 /* Encode literal filenames. Only the driver supplies URI options. */
@@ -7204,17 +7220,19 @@ mf_attach(sqlite3 *db, const char *uri, const char *alias)
 /* The caller closes the whole handle on failure. No partial profile can
  * reach the client. No file is opened with SQLITE_OPEN_CREATE. */
 static int
-mf_open(DBC *d, const char *dsn, const char *path)
+mf_open_files(DBC *d, MultiFile *files, int count)
 {
-    MultiFile files[MF_MAX_FILES + 1], actual;
+    MultiFile actual;
     char uri[3 * sizeof(files[0].path) + 24], sql[160];
-    int count = mf_files(d, dsn, path, files);
     int rc, i;
 
-    if (!count) return 0;
+    if (!count) return mf_error(d, -1, -1, "add at least one file");
+    if (!mf_validate(d, files, count, 1)) return 0;
     for (i = 0; i <= count; ++i) {
-        const MultiFile *file = &files[i];
+        MultiFile effective = files[i];
+        const MultiFile *file = &effective;
         const char *alias = file->alias;
+        if (d->main_ro) effective.ro = 1;
         mf_uri(file, uri);
         if (!i) {
             /* SQLite caps ATTACH by the connection flags. URI mode restricts
@@ -7240,6 +7258,14 @@ mf_open(DBC *d, const char *dsn, const char *path)
     rc = sqlite3_set_authorizer(d->sqlite, mf_authorize, NULL);
     if (rc != SQLITE_OK) return mf_error(d, -1, rc, "cannot protect attachment list");
     return 1;
+}
+
+static int
+mf_open(DBC *d, const char *dsn, const char *path)
+{
+    MultiFile files[MF_MAX_FILES + 1] = { 0 };
+    int count = mf_files(d, dsn, path, files);
+    return count && mf_open_files(d, files, count);
 }
 #endif
 
@@ -7591,6 +7617,8 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
 	fflush(d->trace);
     }
 #if defined(_WIN32) || defined(_WIN64)
+    /* Managed catalogs always need qualifiers, even with the Standard preset. */
+    if (d->multi_file) d->xcelqrx = 1;
     if (d->xcelqrx < 0) {
 	char pname[MAX_PATH];
 	HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
@@ -15381,7 +15409,8 @@ static COL tablePrivSpec3[] = {
     { "SYSTEM", "TABLEPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 50 }
 };
 
-static SQLRETURN key_catalog(STMT *, SQLCHAR *, SQLSMALLINT, char **);
+static char *table_schema_query(DBC *, const char *);
+static SQLRETURN key_catalog(STMT *, SQLCHAR *, SQLSMALLINT, const char *, char **);
 
 static int
 all_catalog_request(STMT *s, SQLCHAR *cat, SQLSMALLINT length)
@@ -15398,7 +15427,7 @@ listing_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, char **name)
         *name = NULL;
         return SQL_SUCCESS;
     }
-    return key_catalog(s, cat, length, name);
+    return key_catalog(s, cat, length, NULL, name);
 }
 
 static SQLRETURN catalog_argument(STMT *, SQLCHAR *, SQLSMALLINT, char **);
@@ -15410,7 +15439,7 @@ missing_identifier(STMT *s, const void *cat, const void *schema, const void *nam
 #if defined(_WIN32) || defined(_WIN64)
     if (!cat && ((DBC *) s->dbc)->xcelqrx) goto missing;
 #endif
-    if (schema && name) return 0;
+    if (schema && name && (cat || !((DBC *)s->dbc)->multi_file)) return 0;
 #if defined(_WIN32) || defined(_WIN64)
 missing:
 #endif
@@ -15523,61 +15552,123 @@ static COL colPrivSpec3[] = {
     { "SYSTEM", "COLPRIV", "IS_GRANTABLE", SCOL_VARCHAR, 3 }
 };
 
-/**
- * Retrieve privileges on tables and/or views.
- * @param stmt statement handle
- * @param cat catalog name/pattern or NULL
- * @param catLen length of catalog name/pattern or SQL_NTS
- * @param schema schema name/pattern or NULL
- * @param schemaLen length of schema name/pattern or SQL_NTS
- * @param table table name/pattern or NULL
- * @param tableLen length of table name/pattern or SQL_NTS
- * @result ODBC error code
- */
+/* All managed files have a catalog, including main. Use each catalog's
+ * existing reader so shadow tables, column types and access checks are
+ * resolved against that file even when names collide. */
+typedef SQLRETURN (*CatalogReader)(STMT *, char *, char *, int, const char *);
+
+static int
+table_order(const void *a, const void *b)
+{
+    const char *const *x = a, *const *y = b;
+    int order = strcmp(x[3], y[3]);
+    if (!order) order = strcmp(x[0], y[0]);
+    return order ? order : strcmp(x[2], y[2]);
+}
 
 static SQLRETURN
-drvprivileges(SQLHSTMT stmt,
-		   SQLCHAR *cat, SQLSMALLINT catLen,
-		   SQLCHAR *schema, SQLSMALLINT schemaLen,
-		   SQLCHAR *table, SQLSMALLINT tableLen, int columns,
-                   SQLCHAR *column, SQLSMALLINT columnLen)
+collect_catalogs(STMT *s, SQLCHAR *cat, SQLSMALLINT catLen,
+                 SQLCHAR *schema, SQLSMALLINT schemaLen, int tables,
+                 CatalogReader read_rows, char *table, char *extra, int pattern)
 {
+    DBC *d = (DBC *)s->dbc;
+    char *filter = NULL, **list = NULL, **all = NULL;
+    int i, n, width, rc, total = 0, cols = s->ncols;
+    int wild = tables && *s->ov3 && !s->metadata_id;
     SQLRETURN ret;
-    STMT *s;
-    DBC *d;
-    int ncols, rc, npatt, readonly, exact;
-    char *errp = NULL, *sql, *tname, *catalog;
-    const char *qualifier;
 
-    if (columns) {
-        ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
-                          colPrivSpec3, array_size(colPrivSpec3), NULL);
-    } else {
-        ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
-                          tablePrivSpec3, array_size(tablePrivSpec3), NULL);
-    }
-    if (ret != SQL_SUCCESS) {
-	return ret;
-    }
-    s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
-    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
-    if (columns && !table) {
-        setstat(s, -1, "missing table name", *s->ov3 ? "HY009" : "S1009");
-        return SQL_ERROR;
-    }
-    if (columns && missing_identifier(s, cat, schema, column)) return SQL_ERROR;
-    if (columns && d->version < verinfo(3,16,0)) return SQL_SUCCESS;
-    ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
-                           table ? tableLen : SQL_NTS, &tname);
-    if (ret != SQL_SUCCESS) return ret;
-    npatt = (columns || s->metadata_id) ? 0 : catalog_pattern(&tname);
-    if (npatt < 0) { xfree(tname); return nomem(s); }
-    ret = listing_catalog(s, cat, catLen, &catalog);
-    if (ret != SQL_SUCCESS) {
-        xfree(tname);
+    if (!d->multi_file) {
+        ret = listing_catalog(s, cat, catLen, &filter);
+        if (ret == SQL_SUCCESS) ret = read_rows(s, table, extra, pattern, filter);
+        xfree(filter);
         return ret == SQL_NO_DATA ? SQL_SUCCESS : ret;
     }
+    if (schema) {
+        char *owner = NULL;
+        ret = catalog_argument(s, schema, schemaLen, &owner);
+        if (ret != SQL_SUCCESS) return ret;
+        rc = s->metadata_id ? !*owner : namematch("", owner);
+        xfree(owner);
+        if (!rc) return SQL_SUCCESS;
+    }
+    ret = catalog_argument(s, cat, catLen, &filter);
+    if (ret != SQL_SUCCESS) return ret;
+    ret = starttran(s);
+    if (ret != SQL_SUCCESS) goto done;
+    rc = sqlite3_get_table(d->sqlite, "PRAGMA database_list", &list, &n, &width, NULL);
+    if (rc != SQLITE_OK || width != 3) {
+        setstat(s, rc, "cannot list SQLite catalogs", "HY000");
+        ret = SQL_ERROR;
+        goto done;
+    }
+    /* Sort complete rows so sqlite3_free_table retains its allocation. */
+    for (i = 2; i <= n; ++i) {
+        int j;
+        for (j = i; j > 1 && strcmp(list[j*3+1], list[j*3-2]) < 0; --j)
+            swap_catalog_rows(list + j*3, list + j*3-3, 3);
+    }
+    for (i = 1; i <= n; ++i) {
+        const char *name = list[i*3+1];
+        int count, offset, j;
+        char **tmp;
+        if (cat && !(wild ? namematch(name, filter) : !strcasecmp(name, filter))) continue;
+        ret = read_rows(s, table, extra, pattern, name);
+        if (ret != SQL_SUCCESS) goto done;
+        if (s->nrows > 0) {
+            /* xmalloc takes an int. The header owns all cells, including
+             * those beyond a later SQL_ATTR_MAX_ROWS cutoff. */
+            if (s->nrows > (INT_MAX / (int)sizeof(*all) - 1) / cols - total - 1) {
+                ret = nomem(s);
+                goto done;
+            }
+            offset = (total + 1) * cols;
+            count = s->nrows * cols;
+            tmp = xrealloc(all ? all - 1 : NULL, (1 + offset + count) * sizeof(*all));
+            if (!tmp) { ret = nomem(s); goto done; }
+            all = tmp + 1;
+            tmp[0] = (char *)(PTRDIFF_T)(offset + count);
+            if (!total) memset(all, 0, cols * sizeof(*all));
+            memset(all + offset, 0, count * sizeof(*all));
+            for (j = 0; j < count; ++j) {
+                char **cell = &s->rows[cols + j];
+                if (s->rowfree == freerows) {
+                    all[offset + j] = *cell;
+                    *cell = NULL;
+                } else if (*cell && !(all[offset + j] = xstrdup(*cell))) {
+                    ret = nomem(s);
+                    goto done;
+                }
+            }
+            total += s->nrows;
+        }
+        if (s->rows && s->rowfree) s->rowfree(s->rows);
+        s->rows = NULL;
+        s->rowfree = NULL;
+        s->nrows = 0;
+    }
+    if (tables && total > 1) qsort(all + cols, total, cols * sizeof(*all), table_order);
+    s->rows = all;
+    all = NULL;
+    s->rowfree = freerows;
+    s->nrows = total;
+    ret = catalog_name_widths(s);
+done:
+    if (ret != SQL_SUCCESS) freeresult(s, 0);
+    freerows(all);
+    sqlite3_free_table(list);
+    xfree(filter);
+    return ret;
+}
+
+static SQLRETURN
+privilege_rows(STMT *s, char *tname, char *field, int npatt, const char *catalog)
+{
+    DBC *d = (DBC *)s->dbc;
+    int ncols, rc, readonly, exact, columns = field != NULL;
+    char *errp = NULL, *sql;
+    const char *qualifier;
+    SQLRETURN ret;
+
     qualifier = catalog;
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx && !qualifier) qualifier = "main";
@@ -15586,22 +15677,13 @@ drvprivileges(SQLHSTMT stmt,
     rc = database_readonly(d, catalog, &readonly);
     if (rc != SQLITE_OK) {
         setstat(s, rc, "cannot read query_only (%d)", *s->ov3 ? "HY000" : "S1000", rc);
-        xfree(catalog);
-        xfree(tname);
         return SQL_ERROR;
     }
     if (columns) {
         const char *db = catalog ? catalog : "main";
         int extended = d->version >= verinfo(3,31,0);
-        char *pattern = NULL;
-
-        ret = catalog_argument(s, column ? column : (SQLCHAR *) "%",
-                               column ? columnLen : SQL_NTS, &pattern);
-        if (ret != SQL_SUCCESS) {
-            xfree(catalog);
-            xfree(tname);
-            return ret;
-        }
+        char *pattern = xstrdup(field);
+        if (!pattern) return nomem(s);
         npatt = s->metadata_id ? 0 : catalog_pattern(&pattern);
         sql = npatt < 0 ? NULL : sqlite3_mprintf(
             "SELECT %Q, %Q, m.tbl_name, c.name, m.type, '', p.privilege, NULL"
@@ -15631,8 +15713,6 @@ drvprivileges(SQLHSTMT stmt,
             npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
             tname, npatt ? " ESCAPE '\\'" : ")");
     }
-    xfree(catalog);
-    xfree(tname);
     if (!sql) {
 	return nomem(s);
     }
@@ -15645,11 +15725,11 @@ drvprivileges(SQLHSTMT stmt,
     rc = sqlite3_get_table(d->sqlite, sql, &s->rows, &s->nrows, &ncols, &errp);
     sqlite3_free(sql);
     if (rc == SQLITE_OK) {
+        s->rowfree = sqlite3_free_table;
 	if (ncols != s->ncols) {
 	    freeresult(s, 0);
 	    s->nrows = 0;
 	} else {
-            s->rowfree = sqlite3_free_table;
             if (s->nrows) {
                 ret = filter_shadows(s, s->rows[s->ncols], s->rows, &s->nrows,
                                      s->ncols, 2, exact, 1);
@@ -15672,7 +15752,68 @@ drvprivileges(SQLHSTMT stmt,
 	errp = NULL;
     }
     s->rowp = s->rowprs = -1;
-    return catalog_name_widths(s);
+    return d->multi_file ? SQL_SUCCESS : catalog_name_widths(s);
+}
+
+/**
+ * Retrieve privileges on tables and/or views.
+ * @param stmt statement handle
+ * @param cat catalog name/pattern or NULL
+ * @param catLen length of catalog name/pattern or SQL_NTS
+ * @param schema schema name/pattern or NULL
+ * @param schemaLen length of schema name/pattern or SQL_NTS
+ * @param table table name/pattern or NULL
+ * @param tableLen length of table name/pattern or SQL_NTS
+ * @result ODBC error code
+ */
+
+static SQLRETURN
+drvprivileges(SQLHSTMT stmt,
+		   SQLCHAR *cat, SQLSMALLINT catLen,
+		   SQLCHAR *schema, SQLSMALLINT schemaLen,
+		   SQLCHAR *table, SQLSMALLINT tableLen, int columns,
+                   SQLCHAR *column, SQLSMALLINT columnLen)
+{
+    SQLRETURN ret;
+    STMT *s;
+    DBC *d;
+    int npatt;
+    char *tname, *field = NULL;
+
+    if (columns) {
+        ret = mkresultset(stmt, colPrivSpec2, array_size(colPrivSpec2),
+                          colPrivSpec3, array_size(colPrivSpec3), NULL);
+    } else {
+        ret = mkresultset(stmt, tablePrivSpec2, array_size(tablePrivSpec2),
+                          tablePrivSpec3, array_size(tablePrivSpec3), NULL);
+    }
+    if (ret != SQL_SUCCESS) {
+	return ret;
+    }
+    s = (STMT *) stmt;
+    d = (DBC *) s->dbc;
+    if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
+    if (columns && !table) {
+        setstat(s, -1, "missing table name", *s->ov3 ? "HY009" : "S1009");
+        return SQL_ERROR;
+    }
+    if (columns && missing_identifier(s, cat, schema, column)) return SQL_ERROR;
+    if (columns && d->version < verinfo(3,16,0)) return SQL_SUCCESS;
+    ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
+                           table ? tableLen : SQL_NTS, &tname);
+    if (ret != SQL_SUCCESS) return ret;
+    npatt = (columns || s->metadata_id) ? 0 : catalog_pattern(&tname);
+    if (npatt < 0) { xfree(tname); return nomem(s); }
+    if (columns) {
+        ret = catalog_argument(s, column ? column : (SQLCHAR *) "%",
+                               column ? columnLen : SQL_NTS, &field);
+    }
+    if (ret == SQL_SUCCESS)
+        ret = collect_catalogs(s, cat, catLen, schema, schemaLen, 0,
+                               privilege_rows, tname, field, npatt);
+    xfree(field);
+    xfree(tname);
+    return ret;
 }
 
 static SQLRETURN
@@ -16063,10 +16204,10 @@ catalog_spelling(STMT *s, int foreign, const char *schema)
     return SQL_SUCCESS;
 }
 
-/* NULL selects legacy lookup. SQL_NO_DATA denotes a missing explicit
- * catalog and must never fall back to a different database. */
+/* Resolve an unqualified key in SQLite lookup order for managed files.
+ * An absent explicit catalog must never fall back to a different file. */
 static SQLRETURN
-key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, char **name)
+key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, const char *table, char **name)
 {
     DBC *d = (DBC *) s->dbc;
     char *filter, *sql, *error = NULL, **rows = NULL;
@@ -16077,20 +16218,26 @@ key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, char **name)
 #if defined(_WIN32) || defined(_WIN64)
     if (!d->xcelqrx) return SQL_SUCCESS;
 #endif
-    if (!cat || !length) return SQL_SUCCESS;
-    ret = catalog_argument(s, cat, length, &filter);
-    if (ret != SQL_SUCCESS) return ret;
-    if (!*filter) {
+    if (!cat && d->multi_file && table) {
+        ret = starttran(s);
+        if (ret != SQL_SUCCESS) return ret;
+        sql = table_schema_query(d, table);
+    } else {
+        if (!cat) return SQL_SUCCESS;
+        ret = catalog_argument(s, cat, length, &filter);
+        if (ret != SQL_SUCCESS) return ret;
+        if (!*filter) {
+            xfree(filter);
+            return d->multi_file ? SQL_NO_DATA : SQL_SUCCESS;
+        }
+        if (d->version < verinfo(3,16,0)) {
+            xfree(filter);
+            setstat(s, -1, "catalog selection requires SQLite 3.16", "HYC00");
+            return SQL_ERROR;
+        }
+        sql = sqlite3_mprintf("SELECT name FROM pragma_database_list WHERE name=%Q COLLATE NOCASE", filter);
         xfree(filter);
-        return SQL_SUCCESS;
     }
-    if (d->version < verinfo(3,16,0)) {
-        xfree(filter);
-        setstat(s, -1, "catalog selection requires SQLite 3.16", "HYC00");
-        return SQL_ERROR;
-    }
-    sql = sqlite3_mprintf("SELECT name FROM pragma_database_list WHERE name=%Q COLLATE NOCASE", filter);
-    xfree(filter);
     if (!sql) return nomem(s);
     rc = sqlite3_get_table(d->sqlite, sql, &rows, &nr, &nc, &error);
     sqlite3_free(sql);
@@ -16262,7 +16409,7 @@ drvprimarykeys(SQLHSTMT stmt,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = key_catalog(s, cat, catLen, &catalog);
+    sret = key_catalog(s, cat, catLen, tname, &catalog);
     if (sret == SQL_SUCCESS) {
         sret = primary_key_rows(s, tname, catalog);
         if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, catalog);
@@ -16578,7 +16725,7 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = key_catalog(s, cat, catLen, &catalog);
+    sret = key_catalog(s, cat, catLen, tname, &catalog);
     if (sret == SQL_SUCCESS) sret = special_rows(s, tname, id, nullable, catalog);
     else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
     xfree(catalog);
@@ -17584,7 +17731,7 @@ foreign_key_rows(STMT *s, char *pname, char *fname,
         prefix = schema ? sqlite3_mprintf("%Q.", schema) : sqlite3_mprintf("");
         if (!prefix) result = nomem(s);
         else {
-            result = schema_foreign_rows(s, pname, fname, schema, prefix, qualified ? schema : NULL);
+            result = schema_foreign_rows(s, pname, fname, schema, prefix, (qualified || d->multi_file) ? schema : NULL);
             if (result == SQL_SUCCESS)
                 result = filter_shadows(s, schema, s->rows, &s->nrows, s->ncols, 2, *pname != 0, 0);
             if (result == SQL_SUCCESS)
@@ -17659,7 +17806,8 @@ drvforeignkeys(SQLHSTMT stmt,
             if (sret == SQL_SUCCESS)
                 sret = catalog_argument(s, FKcatalog, FKcatalogLen, &fcat);
         }
-        if (sret == SQL_SUCCESS)
+        if (sret == SQL_SUCCESS && !(((DBC *)s->dbc)->multi_file &&
+            ((PKcatalog && !*pcat) || (FKcatalog && !*fcat))))
             sret = foreign_key_rows(s, pname, fname, pcat ? pcat : "", fcat ? fcat : "");
         xfree(fcat);
         xfree(pcat);
@@ -21716,6 +21864,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         return info_text(d, dest, valMax, valLen, wide, d->multi_sql ? "Y" : "N");
 #ifdef SQL_CATALOG_NAME
     case SQL_CATALOG_NAME:
+        if (d->multi_file) return info_text(d, dest, valMax, valLen, wide, "Y");
 #if defined(_WIN32) || defined(_WIN64)
         return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "Y" : "N");
 #else
@@ -21811,6 +21960,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_QUALIFIER_NAME_SEPARATOR:
         return info_text(d, dest, valMax, valLen, wide, ".");
     case SQL_QUALIFIER_TERM:
+        if (d->multi_file) return info_text(d, dest, valMax, valLen, wide, "catalog");
 #if defined(_WIN32) || defined(_WIN64)
         return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "catalog" : "");
 #else
@@ -21823,7 +21973,8 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	    (SQL_CU_DML_STATEMENTS | SQL_CU_INDEX_DEFINITION |
 	     SQL_CU_TABLE_DEFINITION) : 0;
 #else
-	*((SQLUINTEGER *) val) = 0;
+        *((SQLUINTEGER *)val) = d->multi_file ? (SQL_CU_DML_STATEMENTS |
+            SQL_CU_INDEX_DEFINITION | SQL_CU_TABLE_DEFINITION) : 0;
 #endif
 	*valLen = sizeof (SQLUINTEGER);
 	break;
@@ -22143,7 +22294,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLSMALLINT *) val) =
 	    d->xcelqrx ? SQL_FILE_CATALOG : SQL_FILE_NOT_SUPPORTED;
 #else
-	*((SQLSMALLINT *) val) = SQL_FILE_NOT_SUPPORTED;
+	*((SQLSMALLINT *) val) = d->multi_file ? SQL_FILE_CATALOG : SQL_FILE_NOT_SUPPORTED;
 #endif
 	*valLen = sizeof (SQLSMALLINT);
 	break;
@@ -22788,6 +22939,7 @@ SQLFreeConnect(SQLHDBC dbc)
 static const char *
 connection_catalog(DBC *d)
 {
+    if (d->multi_file) return "main";
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx > 0) return "main";
 #else
@@ -26670,6 +26822,76 @@ tables_type_mask(const char *p, SQLSMALLINT len)
     return mask;
 }
 
+static SQLRETURN
+table_result(STMT *s, char *sql, int npatt)
+{
+    DBC *d = (DBC *)s->dbc;
+    char *errp = NULL;
+    int rc, ncols;
+    SQLRETURN ret;
+
+    if (!sql) {
+	return nomem(s);
+    }
+    ret = starttran(s);
+    if (ret != SQL_SUCCESS) {
+	sqlite3_free(sql);
+	return ret;
+    }
+    dbtraceapi(d, "sqlite3_get_table", sql);
+    rc = sqlite3_get_table(d->sqlite, sql, &s->rows, &s->nrows, &ncols, &errp);
+    sqlite3_free(sql);
+    if (rc == SQLITE_OK) {
+        s->rowfree = sqlite3_free_table;
+	if (ncols != s->ncols) {
+	    freeresult(s, 0);
+	    s->nrows = 0;
+	} else {
+            if (npatt >= 0 && s->nrows) {
+                ret = filter_shadows(s, s->rows[s->ncols], s->rows, &s->nrows,
+                                     s->ncols, 2, !npatt, 0);
+                if (ret != SQL_SUCCESS) return ret;
+            }
+	}
+    } else {
+	s->nrows = 0;
+	s->rows = NULL;
+	s->rowfree = NULL;
+        setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
+                errp ? errp : sqlite3_errmsg(d->sqlite), rc);
+        sqlite3_free(errp);
+        return SQL_ERROR;
+    }
+    if (errp) {
+	sqlite3_free(errp);
+	errp = NULL;
+    }
+    s->rowp = s->rowprs = -1;
+    return d->multi_file && npatt >= 0 ? SQL_SUCCESS : catalog_name_widths(s);
+}
+
+static SQLRETURN
+table_rows(STMT *s, char *tname, char *where, int npatt, const char *catalog)
+{
+    char *sql;
+    const char *qualifier;
+#if defined(_WIN32) || defined(_WIN64)
+    DBC *d = (DBC *)s->dbc;
+#endif
+    qualifier = catalog;
+#if defined(_WIN32) || defined(_WIN64)
+    if (d->xcelqrx && !qualifier) qualifier = "main";
+#endif
+    sql = sqlite3_mprintf(
+        "SELECT %Q AS TABLE_CAT, %Q AS TABLE_SCHEM, tbl_name AS TABLE_NAME,"
+        " upper(type) AS TABLE_TYPE, NULL AS REMARKS FROM %Q.sqlite_master"
+        " WHERE %s AND %s%Q%s ORDER BY 4, 1, 2, 3",
+        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", where,
+        npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
+        tname, npatt ? " ESCAPE '\\'" : ")");
+    return table_result(s, sql, npatt);
+}
+
 /**
  * Retrieve information on tables and/or views.
  * @param stmt statement handle
@@ -26693,11 +26915,8 @@ drvtables(SQLHSTMT stmt,
 {
     SQLRETURN ret;
     STMT *s;
-    DBC *d;
-    int ncols, asize, rc, npatt = -1;
-    char *errp = NULL, *sql, *tname;
-    char *catalog;
-    const char *qualifier;
+    int asize, npatt;
+    char *sql, *tname;
     char *where = "(type = 'table' or type = 'view')";
 
     ret = mkresultset(stmt, tableSpec2, array_size(tableSpec2),
@@ -26706,7 +26925,6 @@ drvtables(SQLHSTMT stmt,
 	return ret;
     }
     s = (STMT *) stmt;
-    d = (DBC *) s->dbc;
     if (missing_identifier(s, cat, schema, table)) return SQL_ERROR;
     if (tables_empty(cat, catLen) && tables_empty(table, tableLen)) {
         /* SQLite exposes attached databases as catalogs and has no schemas. */
@@ -26716,19 +26934,19 @@ drvtables(SQLHSTMT stmt,
             (typeLen == 1 || !type[1])) {
             sql = sqlite3_mprintf("SELECT NULL, NULL, NULL, 'TABLE', NULL"
                                   " UNION ALL SELECT NULL, NULL, NULL, 'VIEW', NULL");
-            goto query;
+            return table_result(s, sql, -1);
         }
     }
     if (all_catalog_request(s, cat, catLen)) {
         /* SQL_ALL_CATALOGS requires two empty strings, not NULL pointers. */
         if (tables_empty(schema, schemaLen) && tables_empty(table, tableLen)
 #if defined(_WIN32) || defined(_WIN64)
-            && d->xcelqrx
+            && ((DBC *)s->dbc)->xcelqrx
 #endif
             ) {
             sql = sqlite3_mprintf("SELECT name, NULL, NULL, NULL, NULL"
                                   " FROM pragma_database_list ORDER BY name");
-            goto query;
+            return table_result(s, sql, -1);
         }
     }
     if (type && (typeLen > 0 || typeLen == SQL_NTS) && type[0] != '\0') {
@@ -26743,63 +26961,10 @@ drvtables(SQLHSTMT stmt,
     if (ret != SQL_SUCCESS) return ret;
     npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
     if (npatt < 0) { xfree(tname); return nomem(s); }
-    ret = listing_catalog(s, cat, catLen, &catalog);
-    if (ret != SQL_SUCCESS) {
-        xfree(tname);
-        return ret == SQL_NO_DATA ? SQL_SUCCESS : ret;
-    }
-    qualifier = catalog;
-#if defined(_WIN32) || defined(_WIN64)
-    if (d->xcelqrx && !qualifier) qualifier = "main";
-#endif
-    sql = sqlite3_mprintf(
-        "SELECT %Q AS TABLE_CAT, %Q AS TABLE_SCHEM, tbl_name AS TABLE_NAME,"
-        " upper(type) AS TABLE_TYPE, NULL AS REMARKS FROM %Q.sqlite_master"
-        " WHERE %s AND %s%Q%s ORDER BY 4, 1, 2, 3",
-        qualifier, qualifier ? "" : NULL, catalog ? catalog : "main", where,
-        npatt ? "tbl_name LIKE " : "lower(tbl_name) = lower(",
-        tname, npatt ? " ESCAPE '\\'" : ")");
-    xfree(catalog);
+    ret = collect_catalogs(s, cat, catLen, schema, schemaLen, 1,
+                           table_rows, tname, where, npatt);
     xfree(tname);
-query:
-    if (!sql) {
-	return nomem(s);
-    }
-    ret = starttran(s);
-    if (ret != SQL_SUCCESS) {
-	sqlite3_free(sql);
-	return ret;
-    }
-    dbtraceapi(d, "sqlite3_get_table", sql);
-    rc = sqlite3_get_table(d->sqlite, sql, &s->rows, &s->nrows, &ncols, &errp);
-    sqlite3_free(sql);
-    if (rc == SQLITE_OK) {
-	if (ncols != s->ncols) {
-	    freeresult(s, 0);
-	    s->nrows = 0;
-	} else {
-	    s->rowfree = sqlite3_free_table;
-            if (npatt >= 0 && s->nrows) {
-                ret = filter_shadows(s, s->rows[s->ncols], s->rows, &s->nrows,
-                                     s->ncols, 2, !npatt, 0);
-                if (ret != SQL_SUCCESS) return ret;
-            }
-	}
-    } else {
-	s->nrows = 0;
-	s->rows = NULL;
-	s->rowfree = NULL;
-        setstat(s, rc, "%s (%d)", execution_state(rc, *s->ov3 ? "HY000" : "S1000"),
-                errp ? errp : sqlite3_errmsg(d->sqlite), rc);
-        sqlite3_free(errp);
-        return SQL_ERROR;
-    }
-    if (errp) {
-	sqlite3_free(errp);
-	errp = NULL;
-    }
-    s->rowp = s->rowprs = -1;
-    return catalog_name_widths(s);
+    return ret;
 }
 
 #ifndef WINTERFACE
@@ -27095,11 +27260,9 @@ drvcolumns(SQLHSTMT stmt,
     sret = catalog_argument(s, col, colLen, &cname);
     if (sret == SQL_SUCCESS) {
         int npatt = s->metadata_id ? 0 : catalog_pattern(&tname);
-        char *catalog = NULL;
-        sret = npatt < 0 ? nomem(s) : listing_catalog(s, cat, catLen, &catalog);
-        if (sret == SQL_SUCCESS) sret = column_rows(s, tname, cname, npatt, catalog);
-        else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
-        xfree(catalog);
+        sret = npatt < 0 ? nomem(s) :
+            collect_catalogs(s, cat, catLen, schema, schemaLen, 0,
+                             column_rows, tname, cname, npatt);
         xfree(cname);
     }
     xfree(tname);
@@ -27374,7 +27537,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
         setstat(s, -1, "schema changed during SQLColumns", "HY000");
         return SQL_ERROR;
     }
-    return catalog_name_widths(s);
+    return d->multi_file ? SQL_SUCCESS : catalog_name_widths(s);
 }
 
 #ifndef WINTERFACE
@@ -28282,7 +28445,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
     }
     sret = catalog_argument(s, table, tableLen, &tname);
     if (sret != SQL_SUCCESS) return sret;
-    sret = key_catalog(s, cat, catLen, &catalog);
+    sret = key_catalog(s, cat, catLen, tname, &catalog);
     if (sret == SQL_SUCCESS) {
         DBC *d = (DBC *)s->dbc;
         const char *schema = catalog;
@@ -32497,6 +32660,11 @@ typedef struct {
     BOOL    traceEdited;
     BOOL    lockReadOnly;
     int     preset;
+#ifdef CIS_MULTI_FILE
+    MultiFile files[MF_MAX_FILES + 1];
+    int fileCount, storedCount, fileRow;
+    BOOL useFiles, changingFiles, filesReady;
+#endif
 } SETUPDLG;
 
 static struct {
@@ -32638,7 +32806,7 @@ static BOOL
 WriteVerifiedOption(HWND parent, const char *dsn, const char *key,
                     const char *expected)
 {
-    char actual[32] = { 0 };
+    char actual[64] = { 0 };
 
     if (SQLWritePrivateProfileString(dsn, key, expected, ODBC_INI) &&
         (SQLGetPrivateProfileString(dsn, key, "", actual,
@@ -32662,6 +32830,46 @@ WriteEncodingOption(HWND parent, const char *dsn, const char *key,
     return WriteVerifiedOption(parent, dsn, key, getbool(value) ? "1" : "0");
 }
 
+#ifdef CIS_MULTI_FILE
+static BOOL
+SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
+{
+    char key[32], value[16];
+    WCHAR wide[32];
+    int i;
+
+    for (i = 0; i <= setup->fileCount; ++i) {
+        MultiFile *file = &setup->files[i];
+        if (i) {
+            snprintf(key, sizeof(key), "File%dAlias", i);
+            if (!WriteVerifiedOption(dialog, dsn, key, file->alias)) return FALSE;
+            snprintf(key, sizeof(key), "File%dPath", i);
+            if (!MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) ||
+                !write_profile_path(dsn, wide, file->path)) {
+                MessageBoxA(dialog, "Cannot save the file path.", "Files", MB_ICONERROR);
+                return FALSE;
+            }
+            snprintf(key, sizeof(key), "File%dMode", i);
+        } else strcpy(key, "MainMode");
+        if (!WriteVerifiedOption(dialog, dsn, key, file->ro ? "RO" : "RW")) return FALSE;
+    }
+    for (; i <= setup->storedCount; ++i) {
+        static const char *suffix[] = { "Path", "Alias", "Mode" };
+        int j;
+        for (j = 0; j < 3; ++j) {
+            snprintf(key, sizeof(key), "File%d%s", i, suffix[j]);
+            if (!SQLWritePrivateProfileString(dsn, key, NULL, ODBC_INI)) {
+                MessageBoxA(dialog, "Cannot clear the removed file.", "Files", MB_ICONERROR);
+                return FALSE;
+            }
+        }
+    }
+    snprintf(value, sizeof(value), "%d", setup->fileCount);
+    return WriteVerifiedOption(dialog, dsn, "FileCount", value) &&
+           WriteVerifiedOption(dialog, dsn, "MultiFile", setup->useFiles ? "1" : "0");
+}
+#endif
+
 static BOOL
 SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 {
@@ -32670,6 +32878,10 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     int entry_ready;
     int renamed = strcasecmp(setupdlg->DSN, dsn) != 0;
     int create_entry = setupdlg->newDSN || renamed;
+#ifdef CIS_MULTI_FILE
+    int save_files = parent && setupdlg->filesReady &&
+        (setupdlg->useFiles || setupdlg->fileCount || setupdlg->storedCount);
+#endif
     int save_catalog = parent || setupdlg->newDSN ||
                        setupdlg->attr[KEY_CATALOGMODE].supplied;
     int catalog_index = 0, i;
@@ -32713,6 +32925,10 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 	}
 	return FALSE;
     }
+#ifdef CIS_MULTI_FILE
+    /* A partial write must not leave a usable profile with mixed modes. */
+    if (save_files && !WriteVerifiedOption(parent, dsn, "MultiFile", "pending")) return FALSE;
+#endif
     if (parent && (setupdlg->traceEdited ||
                    (renamed && setupdlg->tracefile[0]))) {
         char saved[SQL_MAX_MESSAGE_LENGTH];
@@ -32912,6 +33128,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     if ((parent || setupdlg->attr[KEY_IGNORE_CONNECTION_RO].supplied) &&
         !WriteVerifiedOption(parent, dsn, "IgnoreConnectionReadOnly",
                              multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr) ? "1" : "0")) return FALSE;
+#ifdef CIS_MULTI_FILE
+    if (save_files && !SaveFiles(parent, setupdlg, dsn)) return FALSE;
+#endif
     if (setupdlg->attr[KEY_DSN].supplied && renamed) {
 	SQLRemoveDSNFromIni(setupdlg->DSN);
     }
@@ -33528,7 +33747,7 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
 
 /* Keep all fields alive in their original dialog so switching pages never
  * commits values, resets edit flags or changes connection-string precedence. */
-enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_ABOUT, PAGE_COMMON };
+enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_METRICS, PAGE_DIAGNOSTICS, PAGE_FILES, PAGE_ABOUT, PAGE_COMMON };
 
 static const struct {
     int id;
@@ -33623,6 +33842,19 @@ static const struct {
     { IDC_PLATFORM, PAGE_DIAGNOSTICS, NULL },
     { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS, "Copy build, SQLite version and pending trace status. Paths and SQL are excluded." },
     { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, NULL },
+    { IDC_MF_ENABLE, PAGE_FILES, "Open the named files on reconnect. Disable to use only General without losing the list." },
+    { IDC_MF_ADD, PAGE_FILES, NULL },
+    { IDC_MF_REMOVE, PAGE_FILES, NULL },
+    { IDC_MF_TEST, PAGE_FILES, "Check pending files and actual SQLite access without saving or creating databases." },
+    { IDC_MF_LIST, PAGE_FILES, NULL },
+    { IDC_MF_ALIAS_LABEL, PAGE_FILES, NULL },
+    { IDC_MF_ALIAS, PAGE_FILES, "Unique ASCII letters, digits and underscores. Start with a letter or underscore. main and temp are reserved." },
+    { IDC_MF_MODE_LABEL, PAGE_FILES, NULL },
+    { IDC_MF_MODE, PAGE_FILES, "New attachments request read-only access. General read-only restricts all files." },
+    { IDC_MF_PATH_LABEL, PAGE_FILES, NULL },
+    { IDC_MF_PATH, PAGE_FILES, NULL },
+    { IDC_MF_BROWSE, PAGE_FILES, NULL },
+    { IDC_MF_STATUS, PAGE_FILES, NULL },
     { IDC_TEST_CONNECTION, PAGE_COMMON, "Read the SQLite schema without saving settings or creating a database. Does not test ODBC options." }
 };
 
@@ -33681,7 +33913,7 @@ ReadEngineOptions(HWND dialog, EngineOptions *options)
 static void
 InitSettingsPages(HWND dialog, BOOL configure)
 {
-    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics", "About" };
+    static const char *titles[] = { "General", "Compatibility", "Advanced", "SQLite Engine", "Metrics", "Diagnostics", "Files", "About" };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
     HWND tips;
     TCITEMA item = { 0 };
@@ -33690,15 +33922,20 @@ InitSettingsPages(HWND dialog, BOOL configure)
     size_t i;
 
     cisFitDialog(dialog);
+    cisBeside(dialog, IDC_MF_PATH, IDC_MF_BROWSE, FALSE);
     cisBeside(dialog, IDC_DBNAME, IDC_BROWSE, FALSE);
     cisBeside(dialog, IDC_TONAME, IDC_TIMEOUT_DEFAULT, FALSE);
     cisBeside(dialog, IDC_TRACEFILE, IDC_TRACE_BROWSE, FALSE);
     cisBeside(dialog, IDC_TRACE_BROWSE, IDC_TRACE_CHECK, FALSE);
     cisBeside(dialog, IDCANCEL, IDOK, TRUE);
     cisInitAbout(dialog);
+    SendMessage(tabs, TCM_SETPADDING, 0, MAKELPARAM(5, 3));
     item.mask = TCIF_TEXT;
     for (page = PAGE_GENERAL; page <= PAGE_ABOUT; ++page) {
-        if (!configure && page == PAGE_DIAGNOSTICS) continue;
+        if (!configure && (page == PAGE_DIAGNOSTICS || page == PAGE_FILES)) continue;
+#ifndef CIS_MULTI_FILE
+        if (page == PAGE_FILES) continue;
+#endif
         item.pszText = (LPSTR) titles[page];
         if (SendMessageA(tabs, TCM_INSERTITEMA, TabCtrl_GetItemCount(tabs), (LPARAM) &item) == -1) {
             MessageBoxA(dialog, "Cannot create settings tabs.", "SQLite3 ODBC", MB_ICONERROR);
@@ -33759,7 +33996,7 @@ SettingsMessage(HWND dialog, UINT message, WPARAM wparam, LPARAM lparam)
 static INT_PTR
 SettingsDialog(int resource, HWND parent, DLGPROC proc, SETUPDLG *setup)
 {
-    INITCOMMONCONTROLSEX controls = { sizeof (controls), ICC_TAB_CLASSES };
+    INITCOMMONCONTROLSEX controls = { sizeof (controls), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES };
 
     if (!InitCommonControlsEx(&controls)) {
         MessageBoxA(parent, "Cannot initialize Windows tab controls.", "SQLite3 ODBC", MB_ICONERROR);
@@ -33767,6 +34004,287 @@ SettingsDialog(int resource, HWND parent, DLGPROC proc, SETUPDLG *setup)
     }
     return DialogBoxParamW(hModule, MAKEINTRESOURCEW(resource), parent, proc, (LPARAM) setup);
 }
+
+#ifdef CIS_MULTI_FILE
+/* All changes stay in the dialog until OK. Actual access is a snapshot
+ * from a separate SQLite connection and is never written to the DSN. */
+static void
+FileCell(HWND dialog, int row, int column, const WCHAR *value)
+{
+    LVITEMW item = { 0 };
+    item.iSubItem = column;
+    item.pszText = (WCHAR *)value;
+    SendDlgItemMessageW(dialog, IDC_MF_LIST, LVM_SETITEMTEXTW, row, (LPARAM)&item);
+}
+
+static void
+FileRow(HWND dialog, SETUPDLG *setup, int row)
+{
+    MultiFile *file = &setup->files[row];
+    WCHAR text[1040];
+
+    MultiByteToWideChar(CP_UTF8, 0, file->alias, -1, text, array_size(text));
+    FileCell(dialog, row, 0, text);
+    FileCell(dialog, row, 1, file->ro ? L"RO" : L"RW");
+    MultiByteToWideChar(CP_UTF8, 0, file->path, -1, text, array_size(text));
+    FileCell(dialog, row, 3, text);
+}
+
+static void
+FilesChanged(HWND dialog, SETUPDLG *setup)
+{
+    int i;
+    for (i = 0; i <= setup->fileCount; ++i) FileCell(dialog, i, 2, L"-");
+    SetDlgItemTextA(dialog, IDC_MF_STATUS, setup->useFiles ?
+        "Test all checks access now. General read-only applies to every file." :
+        "Off. Only the General database will open. The list is retained.");
+}
+
+static void
+SelectFile(HWND dialog, SETUPDLG *setup, int row)
+{
+    MultiFile *file = &setup->files[row];
+    WCHAR path[1040];
+    int id;
+
+    setup->changingFiles = TRUE;
+    setup->fileRow = row;
+    MultiByteToWideChar(CP_UTF8, 0, file->path, -1, path, array_size(path));
+    SetDlgItemTextW(dialog, IDC_MF_PATH, path);
+    SetDlgItemTextA(dialog, IDC_MF_ALIAS, file->alias);
+    SendDlgItemMessage(dialog, IDC_MF_MODE, CB_SETCURSEL, file->ro, 0);
+    for (id = IDC_MF_ADD; id <= IDC_MF_BROWSE; ++id)
+        EnableWindow(GetDlgItem(dialog, id), setup->useFiles &&
+            (row || (id != IDC_MF_REMOVE && id != IDC_MF_ALIAS)) &&
+            (id != IDC_MF_ADD || setup->fileCount < MF_MAX_FILES));
+    setup->changingFiles = FALSE;
+}
+
+static void
+RefreshFiles(HWND dialog, SETUPDLG *setup, int row)
+{
+    HWND list = GetDlgItem(dialog, IDC_MF_LIST);
+    LVITEMW item = { 0 };
+    setup->changingFiles = TRUE;
+    ListView_DeleteAllItems(list);
+    for (item.iItem = 0; item.iItem <= setup->fileCount; ++item.iItem) {
+        SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item);
+        FileRow(dialog, setup, item.iItem);
+    }
+    ListView_SetItemState(list, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    ListView_EnsureVisible(list, row, FALSE);
+    SelectFile(dialog, setup, row);
+    FilesChanged(dialog, setup);
+}
+
+static BOOL
+InitFiles(HWND dialog, SETUPDLG *setup)
+{
+    static const WCHAR *names[] = { L"Alias", L"Request", L"Actual", L"File" };
+    static const int widths[] = { 22, 16, 14, 48 };
+    HWND list = GetDlgItem(dialog, IDC_MF_LIST);
+    RECT area;
+    int i;
+    char value[32];
+    const char *mainPath = setup->attr[KEY_DBNAME].attr;
+    const char *dsn = setup->DSN;
+
+    strcpy(setup->files[0].alias, "main");
+    if (strlen(mainPath) < sizeof(setup->files[0].path))
+        strcpy(setup->files[0].path, mainPath);
+    if (!setup->newDSN) {
+        if (!mf_read(NULL, dsn, "MultiFile", value, sizeof(value))) return FALSE;
+        setup->useFiles = multi_enabled(value);
+        if (*value && !setup->useFiles && strcmp(value, "0") &&
+            strcasecmp(value, "no") && strcasecmp(value, "false")) return FALSE;
+        if (!mf_read(NULL, dsn, "FileCount", value, sizeof(value))) return FALSE;
+        if (setup->useFiles || (*value && strcmp(value, "0"))) {
+            setup->fileCount = mf_files(NULL, dsn, mainPath, setup->files);
+            if (!setup->fileCount) return FALSE;
+            setup->storedCount = setup->fileCount;
+        }
+    }
+    CheckDlgButton(dialog, IDC_MF_ENABLE, setup->useFiles);
+    SendDlgItemMessage(dialog, IDC_MF_ALIAS, EM_LIMITTEXT, 62, 0);
+    SendDlgItemMessage(dialog, IDC_MF_PATH, EM_LIMITTEXT, 1039, 0);
+    SendDlgItemMessageA(dialog, IDC_MF_MODE, CB_ADDSTRING, 0, (LPARAM)"RW");
+    SendDlgItemMessageA(dialog, IDC_MF_MODE, CB_ADDSTRING, 0, (LPARAM)"RO");
+    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_LABELTIP);
+    GetClientRect(list, &area);
+    for (i = 0; i < 4; ++i) {
+        LVCOLUMNW col = { 0 };
+        col.mask = LVCF_WIDTH | LVCF_TEXT;
+        col.cx = MulDiv(area.right - GetSystemMetrics(SM_CXVSCROLL), widths[i], 100);
+        col.pszText = (WCHAR *)names[i];
+        if (SendMessageW(list, LVM_INSERTCOLUMNW, i, (LPARAM)&col) < 0) return FALSE;
+    }
+    RefreshFiles(dialog, setup, 0);
+    setup->filesReady = TRUE;
+    return TRUE;
+}
+
+static BOOL
+CheckFiles(HWND dialog, SETUPDLG *setup)
+{
+    DBC probe = { 0 };
+    int i, ok;
+    if (!setup->useFiles && !setup->fileCount && !setup->storedCount) return TRUE;
+    FilesChanged(dialog, setup);
+    probe.main_ro = IsDlgButtonChecked(dialog, IDC_MAIN_RO) == BST_CHECKED;
+    if (!setup->useFiles) {
+        ok = mf_validate(&probe, setup->files, setup->fileCount, 0);
+    } else if (IsDlgButtonChecked(dialog, IDC_UNICODESEARCH) ||
+               GetWindowTextLengthW(GetDlgItem(dialog, IDC_ATTAS)) ||
+               GetWindowTextLengthW(GetDlgItem(dialog, IDC_LOADEXT))) {
+        ok = mf_error(&probe, -1, -1, "incompatible with UnicodeSearch, AttachAs or LoadExt");
+    } else {
+        ok = mf_open_files(&probe, setup->files, setup->fileCount);
+        if (ok) {
+            for (i = 0; i <= setup->fileCount; ++i)
+                FileCell(dialog, i, 2, sqlite3_db_readonly(probe.sqlite, setup->files[i].alias) ?
+                         L"RO" : L"RW");
+            SetDlgItemTextA(dialog, IDC_MF_STATUS, "All files opened. Actual modes verified.");
+        }
+        if (probe.sqlite) sqlite3_close(probe.sqlite);
+    }
+    if (!ok) {
+        TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), PAGE_FILES);
+        ShowSettingsPage(dialog);
+        MessageBoxA(dialog, (char *)probe.logmsg, "Files", MB_ICONERROR);
+    }
+    return ok;
+}
+
+/* Do not change the visible selection until the entire batch fits. */
+static void
+BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
+{
+    OPENFILENAMEW ofn = { 0 };
+    WCHAR *buf = xmalloc(32768 * sizeof(WCHAR)), *next, initial[1040];
+    int count = setup->fileCount, n, row, i;
+    BOOL many;
+    if (!buf) {
+        MessageBoxA(dialog, "Out of memory.", "Files", MB_ICONERROR);
+        return;
+    }
+    buf[0] = 0;
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = dialog;
+    ofn.lpstrFilter = L"SQLite databases\0*.db;*.db3;*.sqlite;*.sqlite3\0All files\0*.*\0";
+    ofn.lpstrFile = buf;
+    ofn.nMaxFile = 32768;
+    if (MultiByteToWideChar(CP_UTF8, 0, setup->files[add ? 0 : setup->fileRow].path,
+                            -1, initial, array_size(initial))) {
+        int end = lstrlenW(initial);
+        while (end && initial[end-1] != L'\\' && initial[end-1] != L'/') --end;
+        initial[end] = 0;
+        if (end) ofn.lpstrInitialDir = initial;
+    }
+    ofn.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
+                OFN_NOCHANGEDIR | (add ? OFN_ALLOWMULTISELECT : 0);
+    if (!GetOpenFileNameW(&ofn)) {
+        if (CommDlgExtendedError())
+            MessageBoxA(dialog, "Cannot read the selection. Try fewer files.", "Files", MB_ICONERROR);
+        goto done;
+    }
+    many = ofn.nFileOffset > lstrlenW(buf);
+    next = many ? buf + ofn.nFileOffset : buf;
+    do {
+        WCHAR path[1040];
+        char utf8[1040];
+        MultiFile *file;
+        row = add ? ++count : setup->fileRow;
+        if (row > MF_MAX_FILES) {
+            MessageBoxA(dialog, "Choose up to ten additional files.", "Files", MB_ICONERROR);
+            goto done;
+        }
+        if (many && lstrlenW(buf) + 1 + lstrlenW(next) < (int)array_size(path)) {
+            lstrcpyW(path, buf);
+            if (path[lstrlenW(path) - 1] != L'\\') lstrcatW(path, L"\\");
+            lstrcatW(path, next);
+        } else if (!many && lstrlenW(next) < (int)array_size(path)) {
+            lstrcpyW(path, next);
+        } else path[0] = 0;
+        if (!*path || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1,
+                                            utf8, sizeof(utf8), NULL, NULL)) {
+            MessageBoxA(dialog, "The file path is too long.", "Files", MB_ICONERROR);
+            goto done;
+        }
+        file = &setup->files[row];
+        strcpy(file->path, utf8);
+        if (add) {
+            file->ro = 1;
+            n = row;
+            do {
+                snprintf(file->alias, sizeof(file->alias), "db%d", n++);
+                for (i = 1; i < row && strcasecmp(file->alias, setup->files[i].alias); ++i) {}
+            } while (i < row);
+        } else if (!row) SetDlgItemTextW(dialog, IDC_DBNAME, path);
+        next += lstrlenW(next) + 1;
+    } while (many && *next);
+    setup->fileCount = count;
+    RefreshFiles(dialog, setup, row);
+done:
+    xfree(buf);
+}
+
+static BOOL
+FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
+{
+    SETUPDLG *setup = (SETUPDLG *)GetWindowLongPtr(dialog, DWLP_USER);
+    int row, id = LOWORD(wp), event = HIWORD(wp);
+    WCHAR text[1040];
+    char *dest;
+
+    if (!setup || !setup->filesReady || setup->changingFiles) return FALSE;
+    if (msg == WM_NOTIFY) {
+        NMLISTVIEW *item = (NMLISTVIEW *)lp;
+        if (item->hdr.idFrom == IDC_MF_LIST && item->hdr.code == LVN_ITEMCHANGED &&
+            item->iItem >= 0 && item->iItem <= setup->fileCount &&
+            (item->uNewState & LVIS_SELECTED) && !(item->uOldState & LVIS_SELECTED))
+            SelectFile(dialog, setup, item->iItem);
+        return FALSE;
+    }
+    row = setup->fileRow;
+    if (id == IDC_MF_ENABLE && event == BN_CLICKED) {
+        setup->useFiles = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
+        SelectFile(dialog, setup, row);
+    } else if (id == IDC_MF_TEST && event == BN_CLICKED) {
+        CheckFiles(dialog, setup);
+        return TRUE;
+    } else if ((id == IDC_MF_BROWSE || id == IDC_MF_ADD) && event == BN_CLICKED) {
+        BrowseFiles(dialog, setup, id == IDC_MF_ADD);
+        return TRUE;
+    } else if (id == IDC_MF_REMOVE && event == BN_CLICKED && row) {
+        memmove(&setup->files[row], &setup->files[row+1],
+                (setup->fileCount - row) * sizeof(MultiFile));
+        --setup->fileCount;
+        RefreshFiles(dialog, setup, min(row, setup->fileCount));
+        return TRUE;
+    } else if (id == IDC_MF_MODE && event == CBN_SELCHANGE) {
+        setup->files[row].ro = SendDlgItemMessage(dialog, id, CB_GETCURSEL, 0, 0) == 1;
+    } else if (event == EN_CHANGE && (id == IDC_DBNAME || id == IDC_MF_PATH ||
+                                     (id == IDC_MF_ALIAS && row))) {
+        int alias = id == IDC_MF_ALIAS;
+        if (id == IDC_DBNAME) row = 0;
+        GetDlgItemTextW(dialog, id, text, array_size(text));
+        dest = alias ? setup->files[row].alias : setup->files[row].path;
+        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, dest,
+                                 alias ? 63 : 1040, NULL, NULL)) dest[0] = 0;
+        if (!row && !setup->fileRow) {
+            setup->changingFiles = TRUE;
+            SetDlgItemTextW(dialog, id == IDC_DBNAME ? IDC_MF_PATH : IDC_DBNAME, text);
+            setup->changingFiles = FALSE;
+        }
+    } else if ((id == IDC_MAIN_RO || id == IDC_UNICODESEARCH) && event == BN_CLICKED) {
+        FilesChanged(dialog, setup);
+        return FALSE;
+    } else return FALSE;
+    FileRow(dialog, setup, row);
+    FilesChanged(dialog, setup);
+    return TRUE;
+}
+#endif
 
 /**
  * Dialog procedure for ConfigDSN().
@@ -33783,6 +34301,10 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
     SETUPDLG *setupdlg = NULL;
     WORD index;
 
+#ifdef CIS_MULTI_FILE
+    if ((wmsg == WM_COMMAND || wmsg == WM_NOTIFY) &&
+        FileMessage(hdlg, wmsg, wparam, lparam)) return TRUE;
+#endif
     if (SettingsMessage(hdlg, wmsg, wparam, lparam)) return TRUE;
     switch (wmsg) {
     case WM_INITDIALOG:
@@ -33908,6 +34430,13 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    EnableWindow(GetDlgItem(hdlg, IDC_DSNAMETEXT), FALSE);
 	}
         InitSettingsPages(hdlg, TRUE);
+#ifdef CIS_MULTI_FILE
+        if (!InitFiles(hdlg, setupdlg)) {
+            MessageBoxA(hdlg, "Cannot load file definitions. Check the DSN profile.",
+                        "Files", MB_ICONERROR);
+            EndDialog(hdlg, IDCANCEL);
+        }
+#endif
 	return TRUE;
     case WM_COMMAND:
 	switch (GET_WM_COMMAND_ID(wparam, lparam)) {
@@ -34067,6 +34596,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_ILIKE].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_ILIKE) == BST_CHECKED) ?
 		   "1" : "0");
+#ifdef CIS_MULTI_FILE
+            if (!CheckFiles(hdlg, setupdlg)) return TRUE;
+#endif
 	    if (!SetDSNAttributes(hdlg, setupdlg)) {
 		return TRUE; /* Keep the dialog open on save failure. */
 	    }

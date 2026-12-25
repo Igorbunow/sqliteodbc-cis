@@ -11,9 +11,10 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, I, P, S, require
 from test_engine_options import failure, scalar
 from test_port_libraries import info_text
+from test_virtual_catalog import multifile_catalogs
 
 
-def exercise(api, db, login, negative, full):
+def exercise(api, lib, db, login, negative, full):
     def connect(name, extra=''):
         if login:
             return api.login(db, api.inbuf(name), -3, None, 0, None, 0)
@@ -79,6 +80,12 @@ def exercise(api, db, login, negative, full):
                 api.sql(db, 'UPDATE inv.Stock SET qty=2')
             finally:
                 api.ok(api.disconnect(db), 'Disconnect replay')
+    api.ok(connect('Triple'), 'Catalog profile')
+    try:
+        require(info_text(api, db, 10003) == 'Y', 'Missing catalog support')
+        multifile_catalogs(api, lib, db, full)
+    finally:
+        api.ok(api.disconnect(db), 'Disconnect catalog profile')
     if not full:
         return
     api.ok(api.setdb(db, 101, P(1), 0), 'Require read-only before open')
@@ -144,6 +151,13 @@ def verify(driver, full=True):
                 db.execute('CREATE TABLE ' + table)
                 name = table.split('(')[0]
                 db.execute(f'INSERT INTO {name} VALUES(?,1)', ({parts: 11, stock: 2, ref: 7}[path],))
+        for file, ddl in [(parts, 'CREATE TABLE Search_data(n)'),
+                          (stock, 'CREATE TABLE Parts(item TEXT, extended AS (length(item)));' +
+                                  ('CREATE VIRTUAL TABLE Search USING fts5(body)' if full else '')),
+                          (ref, 'CREATE TABLE Parts(code TEXT PRIMARY KEY);'
+                                'CREATE TABLE OnlyRef(code TEXT PRIMARY KEY)')]:
+            with closing(sqlite3.connect(file)) as db, db:
+                db.executescript(ddl)
         before = sha256(parts.read_bytes()).digest()
         link, sym = root / 'link.db', root / 'symbolic.db'
         link.hardlink_to(parts)
@@ -209,11 +223,11 @@ def verify(driver, full=True):
                     api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
                     for login in (True, False):
                         with api.handle(2, env) as db:
-                            exercise(api, db, login, negative, full)
+                            exercise(api, lib, db, login, negative, full)
         require(not missing.exists(), 'Created missing file')
         require(before == sha256(parts.read_bytes()).digest(), 'Changed main file')
         for file in (parts, stock, ref):
             with closing(sqlite3.connect(file)) as check:
                 require(check.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
         details = f', {len(negative)} refusals per path' if full else ''
-        print('PASS multi-file DSNs, 6 paths, four access pairs' + details)
+        print('PASS multi-file DSNs, 6 paths, four access pairs, catalog namesakes' + details)

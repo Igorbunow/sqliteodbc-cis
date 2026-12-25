@@ -99,4 +99,17 @@
 #define IDS_EXTERR			503
 #define IDS_DRVTITLE			504
 #define IDS_DLLERR			505 
+#define IDC_MF_ENABLE                    510
+#define IDC_MF_ADD                       511
+#define IDC_MF_REMOVE                    512
+#define IDC_MF_TEST                      513
+#define IDC_MF_LIST                      514
+#define IDC_MF_ALIAS_LABEL               515
+#define IDC_MF_ALIAS                     516
+#define IDC_MF_MODE_LABEL                517
+#define IDC_MF_MODE                      518
+#define IDC_MF_PATH_LABEL                519
+#define IDC_MF_PATH                      520
+#define IDC_MF_BROWSE                    521
+#define IDC_MF_STATUS                    522
 #define IDC_STATIC                      -1

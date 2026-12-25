@@ -13,8 +13,10 @@ OPTION = 'ExactShadowTables'
 SHADOWS = {'Search_' + suffix for suffix in ('data', 'idx', 'content', 'docsize', 'config')}
 
 
-def catalog(api, lib, db, name, width, fields, extra=(), identifiers=False):
+def catalog(api, lib, db, name, width, fields, extra=(), identifiers=False, maximum=0):
     with api.handle(3, db) as st:
+        if maximum:
+            api.ok(api.setattr(st, 1, P(maximum), 0), "SQL_ATTR_MAX_ROWS")
         if identifiers:
             api.ok(api.setattr(st, 10014, P(1), 0), 'SQL_ATTR_METADATA_ID')
         pairs = [arg for value in fields for arg in
@@ -26,6 +28,60 @@ def catalog(api, lib, db, name, width, fields, extra=(), identifiers=False):
             rc = fn(st, *pairs, *extra)
         api.ok(rc, f'{name} {fields}')
         return api.rows(st, width)
+
+
+def multifile_catalogs(api, lib, db, full):
+    def rows(kind, cat, name='%', arg=None, schema='', identifiers=False, maximum=0):
+        width = {'Tables': 5, 'Columns': 18, 'TablePrivileges': 7, 'ColumnPrivileges': 8,
+                 'PrimaryKeys': 6, 'Statistics': 13}[kind]
+        fields = (cat, schema, name)
+        if kind in ('Tables', 'Columns', 'ColumnPrivileges'):
+            fields += (arg,)
+        return catalog(api, lib, db, kind, width, fields, extra=(1, 1) if kind == 'Statistics' else (),
+                       identifiers=identifiers, maximum=maximum)
+
+    names = [r[0] for r in rows('Tables', '%', '')]
+    require(names == ['inv', 'main', 'ref'], f'Catalog names {names}')
+    expected = [('inv', 'Parts'), ('main', 'Parts'), ('ref', 'Parts')]
+    data = rows('Tables', None, 'Parts')
+    require([(r[0], r[2]) for r in data] == expected, f'Missing namesakes {data}')
+    cols = rows('Columns', None, 'Parts', '%')
+    require([(r[0], r[3], r[16]) for r in cols] ==
+            [('inv', 'item', '1'), ('inv', 'extended', '2'), ('main', 'price', '1'),
+             ('main', 'id', '2'), ('ref', 'code', '1')], f'Mixed columns {cols}')
+    if not full:
+        return
+    api.sql(db, 'CREATE TEMP VIEW Parts AS SELECT qty FROM inv.Stock')
+    require([r[0] for r in rows('Tables', None, 'Parts')] == ['inv', 'main', 'ref', 'temp'],
+            'TEMP namesake or type order')
+    require([(r[0], r[3]) for r in rows('Columns', 'temp', 'Parts', None)] == [('temp', 'qty')],
+            'Wrong TEMP columns')
+    require([r[0] for r in rows('Tables', 'i_v', 'Parts')] == ['inv'], 'Catalog pattern')
+    require([r[0] for r in rows('Tables', 'r%', 'Parts')] == ['ref'], 'Catalog prefix')
+    require([r[0] for r in rows('Tables', '%', 'Parts', "'VIEW'")] == ['temp'], 'View filter')
+    require([r[0] for r in rows('Tables', '%', 'Parts', 'TABLE', maximum=2)] == ['inv', 'main'],
+            'Limit after sorting')
+    require(rows('Tables', None, 'Parts', schema='other') == [], 'Unexpected schema')
+    for none in ('', 'missing'):
+        require(not rows('Tables', none, 'Parts') and not rows('Columns', none, 'Parts', '%'),
+                'Empty or unknown catalog')
+    require(not rows('Columns', 'i_v', 'Parts', '%'), 'SQLColumns takes an exact catalog')
+    require([r[3] for r in rows('Columns', '"INV"', '"Parts"', '"extended"', identifiers=True)]
+            == ['extended'], 'Identifier lookup')
+    require(not rows('Tables', 'i_v', 'Parts', identifiers=True), 'Literal catalog identifier')
+    require([r[3] for r in rows('PrimaryKeys', 'ref', 'Parts')] == ['code'], 'Qualified primary key')
+    require(not rows('PrimaryKeys', '', 'Parts'), 'Empty key catalog')
+    require([r[0] for r in rows('PrimaryKeys', None, 'OnlyRef')] == ['ref'], 'Unqualified key')
+    require([r[8] for r in rows('Statistics', 'ref', 'Parts')] == ['code'], 'Qualified index')
+    require([r[5] for r in rows('TablePrivileges', 'inv', 'Parts')] == ['SELECT'], 'RO privileges')
+    require('UPDATE' in [r[5] for r in rows('TablePrivileges', None, 'Parts') if r[0] == 'main'],
+            'Missing main privilege')
+    require([(r[3], r[6]) for r in rows('ColumnPrivileges', 'ref', 'Parts', '%')] ==
+            [('code', 'SELECT')], 'Column privileges')
+    for kind in ('Tables', 'Columns', 'TablePrivileges'):
+        data = rows(kind, None, 'Search%', '%' if kind == 'Columns' else None)
+        found = {(r[0], r[2]) for r in data}
+        require(found == {('inv', 'Search'), ('main', 'Search_data')}, f'{kind} shadows: {found}')
 
 
 def check_schema(api, lib, db, schema, enabled):
