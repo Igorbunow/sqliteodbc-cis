@@ -1166,3 +1166,52 @@ Separately, each target accepted its own package and rejected the
 other nine. All 30 attempts to mix the two libc builds by exchanging
 the driver, CLI or manager were rejected even with updated checksums.
 No system driver manager was replaced.
+
+## 0.11.0-alpha.1 multi-file profiles on Linux
+
+Local packages from `3f5712d` used bundled SQLite 3.55.0 and the private
+unixODBC 2.3.12-cis1 manager. All ten archives matched their package
+directories, source revision and checksums. The i386 configure probe
+could not execute under the restricted build environment. Running the
+same build under the host's 32-bit compatibility support succeeded.
+No driver or manager was installed.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 34 s | Express, 3 s |
+| i386 | 15/15 strict, 36 s | Express, 2 s |
+| arm64 | Express, 45 s | Express, 20 s |
+| armhf | Express, 32 s | Express, 18 s |
+| riscv64 | Express, 36 s | Express, 18 s |
+
+Times cover checks on already built packages. ARM and RISC-V used QEMU.
+ARMv7 and RV64GC remain experimental. The glibc x86 runs covered
+pyodbc, the pinned 3.46.1 fixture and 126 diagnostics each with zero
+ANSI exceptions. The system manager was outside the test plan.
+
+The [multi-file checks](test_linux_multifile.py) run through
+[test_linux_package.py](test_linux_package.py). Each target passed
+SQLConnect and SQLDriverConnect through the direct Unicode driver
+and both manager interfaces. Checks covered all four combinations
+of main and attached RO/RW, a global read-only DSN, qualified joins,
+rollback, a committed update with a read-only main, fixed attachment
+lists, query_only, replay and file integrity.
+
+Both full runs additionally covered pre-connect and connection-string
+restrictions, three files, all ten attachment slots, rejected reset,
+disabled mode and reuse after errors. Each of the six paths rejected
+19 invalid profiles including hard links, symlinks, unavailable RW
+access, duplicate names, invalid files and a failure on the last
+attachment. The missing file stayed absent. Separate amd64 checks
+instrumented the driver with address and undefined behavior sanitizers.
+The Python host run excluded leak detection.
+
+~~~bash
+python3 -B cis-fork/tests/test_linux_package.py "$package" \
+  --commit "$commit" --manager bundled --regression --fixture "$legacy"
+timeout -k 2s 58s python3 -B cis-fork/tests/test_linux_package.py \
+  "$package" --commit "$commit" --manager bundled
+~~~
+
+Use the first command on glibc amd64 and i386 and the second on the
+other eight targets with their matching Python interpreter.

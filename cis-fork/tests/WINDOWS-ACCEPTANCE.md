@@ -1,5 +1,36 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.1 local build
+
+The combined unsigned package from `3f5712d` used bundled SQLite 3.55.0.
+An outer parallel make invocation caused nested jobserver warnings and
+the Windows warning check stopped the first build. A shared checkout
+with transient test output also failed the clean-tree check. Running
+`bash cis-fork/packaging/build-windows.sh "$package"` independently in
+a clean checkout of the same commit passed. Keep both checks enabled.
+
+| Input | SHA-256 |
+| --- | --- |
+| SHA256SUMS | `997b77891f97117ed18a2fb15311140068089e88112175c05e5f657c9f1cd195` |
+| Installer | `0748ddf9665ef5645c8ef4475840c65f82ed4bf8965a4c0f908d46f96327401d` |
+| x64 driver | `b91998d1115df9b5f1858dc2007edb22194cc502c4d89e2b41c748b221b7f2ed` |
+
+Package checks covered the x86 installer, all 12 programs for x86,
+x64 and ARM64, shared documents, resource versions, dialogs and ODBC
+exports. The x64 Wine express check passed in 34 seconds with the CLI,
+direct Unicode client, independent readback and nine metrics records.
+
+A separate x64 test used a disposable Wine prefix, a named profile and
+two temporary databases. Direct SQLConnectW and SQLDriverConnectW each
+passed all four pairs of RO and RW. Both update results, the source
+read-only flag and a join returning 22 matched expectations. The
+connection string specified MultiFile=0 and Database=:memory: to check
+that the active profile still selected both files.
+
+No installation, native Windows execution, GUI interaction or live
+CAD check was performed for this build. The Windows station remains
+on 0.10.0. See the [Linux results](DIAGNOSTIC-ACCEPTANCE.md#0110-alpha1-multi-file-profiles-on-linux).
+
 ## Windows 0.10.0 draft
 
 [Release run 51766587121](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51766587121)

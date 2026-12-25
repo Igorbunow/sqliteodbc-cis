@@ -1150,6 +1150,12 @@ BIGINT columns already retained their type.
 | alpha.5 | AC-3, AC-4. Column permissions and policy editor | Limit reads and UPDATE by column. INSERT and DELETE remain table decisions. Show effective permissions and their causes. Check metadata consistency, COUNT, expressions, wildcard projection, editing and reconnects. |
 | alpha.6 | SYNC-1, SYNC-2. Separate snapshot and publication tool | Use Online Backup, handle busy writers and cancellation, verify each file, publish a versioned read-only set and preserve rollback and existing readers. Document that separate copies can reflect different commit times. |
 
+**Alpha.1 local results.** [All ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha1-multi-file-profiles-on-linux)
+passed the routine profile. The [combined Windows package](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha1-local-build)
+passed static checks and Wine x64 tests. Native Windows and live
+application verification remain open. Next, implement the Files tab
+and catalog discovery for alpha.2.
+
 The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
 applies within a connection. Users with file access can open another
 connection outside this DSN. Protect files and policy configuration
