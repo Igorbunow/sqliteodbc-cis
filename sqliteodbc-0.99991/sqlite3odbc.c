@@ -7299,6 +7299,8 @@ mf_uri(const MultiFile *file, char *uri)
 #define AC_LIMIT 64
 typedef struct {
     char catalog[64], table[256];
+    /* Empty in memory means all columns for an already granted operation. */
+    char select_columns[1024], update_columns[1024];
     int mask, view, unqualified;
 } AccessRule;
 
@@ -7320,7 +7322,9 @@ ac_switch(const char *dsn, int *enabled)
 {
     char value[16];
     if (!mf_read(NULL, dsn, "AccessControl", value, sizeof(value))) return 0;
-    *enabled = multi_enabled(value);
+    /* Older table-only drivers reject version 2 instead of granting
+     * the whole table when the profile contains partial permissions. */
+    *enabled = !strcmp(value, "2") ? 2 : multi_enabled(value);
     return *enabled || !*value || !strcmp(value,"0") ||
            !strcasecmp(value,"false") || !strcasecmp(value,"no");
 }
@@ -7354,8 +7358,61 @@ ac_mask(char *p)
     }
 }
 
+/* Column lists use commas. Brackets quote one exact identifier and
+ * a doubled closing bracket represents a literal closing bracket. */
 static int
-ac_parse(DBC *d, const char *dsn, AccessPolicy *policy)
+ac_next_column(const char **list, char *name)
+{
+    const char *p = *list;
+    char *out = name;
+    int quoted;
+    p += strspn(p, " \t");
+    quoted = *p == '[';
+    if (quoted) {
+        ++p;
+        for (;;) {
+            if (!*p) return 0;
+            if (*p == ']') {
+                ++p;
+                if (*p != ']') break;
+            }
+            *out++ = *p++;
+        }
+        p += strspn(p, " \t");
+    } else {
+        while (*p && *p != ',') *out++ = *p++;
+        while (out > name && (out[-1] == ' ' || out[-1] == '\t')) --out;
+    }
+    *out = 0;
+    if (!*name || strpbrk(name, "\r\n") || (*p && (*p != ',' || !p[1]))) return 0;
+    *list = *p ? p+1 : p;
+    return 1;
+}
+
+static int
+ac_column_list(DBC *d, const char *dsn, int index, const char *op,
+               int version, int granted, char *list, int size)
+{
+    char key[32];
+    snprintf(key, sizeof(key), "Access%d%sColumns", index, op);
+#if defined(_WIN32) || defined(_WIN64)
+    {
+        WCHAR wide[32];
+        if (!MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) ||
+            !read_profile_path(dsn, wide, list, size)) return 0;
+    }
+#else
+    if (!mf_read(d, dsn, key, list, size)) return 0;
+#endif
+    if ((int)strlen(list) >= size-1) return 0;
+    if (!*list) return !granted || version != 2;
+    if (!granted) return 0;
+    if (!strcmp(list, "*")) *list = 0;
+    return 1;
+}
+
+static int
+ac_parse(DBC *d, const char *dsn, int version, AccessPolicy *policy)
 {
     int i, j;
     char key[32], value[80];
@@ -7378,6 +7435,11 @@ ac_parse(DBC *d, const char *dsn, AccessPolicy *policy)
         snprintf(key, sizeof(key), "Access%dAllow", i+1);
         if (!mf_read(d, dsn, key, value, sizeof(value)) || !(r->mask = ac_mask(value)))
             return ac_error(d, i+1, "expected SELECT, INSERT, UPDATE or DELETE");
+        if (!ac_column_list(d, dsn, i+1, "Select", version, r->mask & AC_READ,
+                            r->select_columns, sizeof(r->select_columns)) ||
+            !ac_column_list(d, dsn, i+1, "Update", version, r->mask & AC_UPDATE,
+                            r->update_columns, sizeof(r->update_columns)))
+            return ac_error(d, i+1, "missing or incompatible column list");
         for (j = 0; j < i; ++j) {
             AccessRule *other = policy->rules+j;
             if (!sqlite3_stricmp(r->catalog, other->catalog) && !sqlite3_stricmp(r->table, other->table))
@@ -7406,6 +7468,71 @@ ac_permits(const DBC *d, const char *schema, const char *table, int bit)
     if (!d->access) return 1;
     r = ac_rule(d, schema, table);
     return r && (r->mask & bit);
+}
+
+static int
+ac_in_list(const char *list, const char *column)
+{
+    char name[1024];
+    while (*list) {
+        if (!ac_next_column(&list, name)) return 0;
+        if (!sqlite3_stricmp(name, column)) return 1;
+    }
+    return 0;
+}
+
+static int
+ac_column(const DBC *d, const char *schema, const char *table, const char *column, int bit)
+{
+    const AccessRule *r;
+    const char *list;
+    if (!d->access) return 1;
+    r = ac_rule(d, schema, table);
+    if (!r || !(r->mask & bit)) return 0;
+    if (bit != AC_READ && bit != AC_UPDATE) return 1;
+    list = bit == AC_READ ? r->select_columns : r->update_columns;
+    if (!*list) return 1;
+    /* SQLite uses an empty column for COUNT(*) and SELECT 1 FROM t.
+     * A real read of an empty-named column carries its schema. */
+    if (bit == AC_READ && !schema && column && !*column) return 1;
+    return column && ac_in_list(list, column);
+}
+
+static int
+ac_check_columns(sqlite3 *db, const AccessRule *r)
+{
+    int n, width, i, op, rc, ok = 0;
+    char **rows = NULL;
+    char *sql;
+    if (!*r->select_columns && !*r->update_columns) return 1;
+    sql = sqlite3_mprintf("PRAGMA \"%w\".table_xinfo(%Q)", r->catalog, r->table);
+    if (!sql) return 0;
+    rc = sqlite3_get_table(db, sql, &rows, &n, &width, NULL);
+    sqlite3_free(sql);
+    if (rc != SQLITE_OK || width < 7) goto done;
+    for (op = 0; op < 2; ++op) {
+        const char *start = op ? r->update_columns : r->select_columns;
+        const char *p = start;
+        while (*p) {
+            char name[1024], prior[1024];
+            const char *prev = start, *current = p;
+            if (!ac_next_column(&p, name)) goto done;
+            while (prev < current) {
+                if (!ac_next_column(&prev, prior) || !sqlite3_stricmp(name, prior)) goto done;
+            }
+            for (i = 1; i <= n; ++i) {
+                char **row = rows + i*width;
+                if (sqlite3_stricmp(name, row[1])) continue;
+                if (!strcmp(row[6], "1") || (op && strcmp(row[6], "0"))) goto done;
+                break;
+            }
+            if (i > n) goto done;
+        }
+    }
+    ok = 1;
+done:
+    sqlite3_free_table(rows);
+    return ok;
 }
 
 static int
@@ -7450,6 +7577,10 @@ ac_action(DBC *d, int op, const char *a, const char *b,
     case SQLITE_READ:
         if (a && (!sqlite3_stricmp(a,"sqlite_master") ||
                   !sqlite3_stricmp(a,"sqlite_temp_master"))) return SQLITE_OK;
+        /* SQLSpecialColumns uses EXISTS on internal CTEs. SQLite
+         * reports these as catalog-free reads with no column name. */
+        if (d->access->metadata && !catalog && b && !*b && a &&
+            (!sqlite3_stricmp(a, "chosen") || !sqlite3_stricmp(a, "ipk"))) return SQLITE_OK;
         if (d->access->metadata && a && !sqlite3_strnicmp(a, "pragma_", 7) &&
             ac_pragma(a+7, NULL)) return SQLITE_OK;
         bit = AC_READ;
@@ -7459,7 +7590,7 @@ ac_action(DBC *d, int op, const char *a, const char *b,
     case SQLITE_DELETE: bit = AC_DELETE; break;
     default: return SQLITE_DENY;
     }
-    return ac_permits(d, catalog, a, bit) ? SQLITE_OK : SQLITE_DENY;
+    return ac_column(d, catalog, a, b, bit) ? SQLITE_OK : SQLITE_DENY;
 }
 
 /* A client must not replace a managed catalog or attach a second handle
@@ -7513,16 +7644,10 @@ ac_guard_replacements(DBC *d)
 /* Resolve grants against the completed schema, after driver-owned
  * attachments, views and engine settings and before exposing the DBC. */
 static int
-ac_install(DBC *d, const char *dsn)
+ac_resolve(DBC *d, AccessPolicy *policy)
 {
-    AccessPolicy *policy;
     char **rows = NULL;
     int i, j, n, width, rc;
-    d->poolable = 0;
-    d->access = policy = xmalloc(sizeof(*policy));
-    if (!policy) return ac_error(d, 0, "out of memory");
-    memset(policy, 0, sizeof(*policy));
-    if (!ac_parse(d, dsn, policy)) return 0;
     rc = sqlite3_get_table(d->sqlite, "PRAGMA table_list", &rows, &n, &width, NULL);
     if (rc != SQLITE_OK || width < 3) {
         sqlite3_free_table(rows);
@@ -7544,11 +7669,28 @@ ac_install(DBC *d, const char *dsn)
             return ac_error(d, i+1, !found ? "expected an ordinary table or view" :
                             "views accept SELECT only");
         }
+        if (!ac_check_columns(d->sqlite, r)) {
+            sqlite3_free_table(rows);
+            return ac_error(d, i+1, "invalid, duplicate or unavailable column");
+        }
         /* For reads without a column SQLite may omit the catalog. */
         r->unqualified = matches == 1;
     }
     sqlite3_free_table(rows);
-    if (!ac_guard_replacements(d)) return 0;
+    return 1;
+}
+
+static int
+ac_install(DBC *d, const char *dsn)
+{
+    AccessPolicy *policy;
+    int rc;
+    d->poolable = 0;
+    d->access = policy = xmalloc(sizeof(*policy));
+    if (!policy) return ac_error(d, 0, "out of memory");
+    memset(policy, 0, sizeof(*policy));
+    if (!ac_parse(d, dsn, d->access_enabled, policy)) return 0;
+    if (!ac_resolve(d, policy) || !ac_guard_replacements(d)) return 0;
     rc = sqlite3_set_authorizer(d->sqlite, connection_authorize, d);
     return rc == SQLITE_OK || ac_error(d, 0, "cannot install SQLite authorizer");
 }
@@ -7627,6 +7769,7 @@ mf_open(DBC *d, const char *dsn, const char *path)
 }
 #else
 #define ac_permits(d, schema, table, bit) 1
+#define ac_column(d, schema, table, column, bit) 1
 #define MF_FLAT(d) 0
 #define mf_clear_views(d) ((void)0)
 #endif
@@ -12124,7 +12267,7 @@ ac_visible(DBC *d, const char *schema, const char *table, const char *privilege)
     if (r->view) {
         /* Have SQLite check the view's sources too. No rows are read. */
         sqlite3_stmt *st = NULL;
-        char *query = sqlite3_mprintf("SELECT * FROM \"%w\".\"%w\"", r->catalog, r->table);
+        char *query = sqlite3_mprintf("SELECT 1 FROM \"%w\".\"%w\" LIMIT 0", r->catalog, r->table);
         int rc = query ? sqlite3_prepare_v2(d->sqlite, query, -1, &st, NULL) : SQLITE_NOMEM;
         sqlite3_free(query);
         sqlite3_finalize(st);
@@ -12149,6 +12292,16 @@ filter_shadows(STMT *s, const char *schema, char **rows, int *count, int width,
         for (i = 1; i <= *count; ++i) {
             char **row = rows + i * width;
             if (!ac_visible(d, schema, row[column], privileges ? row[width - 2] : NULL)) continue;
+#ifdef CIS_MULTI_FILE
+            if (privileges && width == 8 &&
+                !ac_column(d, schema ? schema : "main", row[column], row[3], ac_bit(row[6]))) continue;
+            if (!privileges && width == 14 &&
+                !ac_column(d, schema ? schema : "main", row[column], row[column+1], AC_READ)) {
+                /* A partial foreign key is not a usable relationship. */
+                *count = 0;
+                return SQL_SUCCESS;
+            }
+#endif
             if (++kept != i) swap_catalog_rows(rows + kept * width, row, width);
         }
         *count = kept;
@@ -12195,7 +12348,7 @@ desc_updatable(STMT *s, const COL *c)
     int readonly;
     if (s->concurrency == SQL_CONCUR_READ_ONLY || !c->table || !*c->table || generated_column(s, c))
         return SQL_ATTR_READONLY;
-    if (!ac_permits((DBC *)s->dbc, c->db ? c->db : "main", c->table, AC_UPDATE))
+    if (!ac_column((DBC *)s->dbc, c->db ? c->db : "main", c->table, c->column, AC_UPDATE))
         return SQL_ATTR_READONLY;
     if (shadow_table((DBC *)s->dbc, c->db, c->table)) return SQL_ATTR_READONLY;
     if (database_readonly((DBC *) s->dbc, c->db, &readonly) == SQLITE_OK && readonly)
@@ -16931,6 +17084,24 @@ key_pragma(DBC *d, const char *pragma, const char *object, const char *catalog)
     return sqlite3_mprintf("PRAGMA %s(%Q)", pragma, object);
 }
 
+/* Do not expose a partial composite key as a usable row identifier.
+ * Keep the allocated row array intact for its normal release path. */
+static void
+ac_key_rows(STMT *s, const char *schema, const char *table, int column)
+{
+#ifdef CIS_MULTI_FILE
+    DBC *d = (DBC *)s->dbc;
+    int i;
+    if (!d->access) return;
+    for (i = 1; i <= s->nrows; ++i) {
+        if (!ac_column(d, schema ? schema : "main", table, s->rows[i*s->ncols+column], AC_READ)) {
+            s->nrows = 0;
+            break;
+        }
+    }
+#endif
+}
+
 static SQLRETURN
 key_visibility(STMT *s, const char *schema, const char *table)
 {
@@ -17079,6 +17250,7 @@ drvprimarykeys(SQLHSTMT stmt,
     sret = key_catalog(s, cat, catLen, tname, &catalog);
     if (sret == SQL_SUCCESS) {
         sret = primary_key_rows(s, tname, catalog);
+        if (sret == SQL_SUCCESS) ac_key_rows(s, catalog, tname, 3);
         if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, catalog);
     } else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
     xfree(catalog);
@@ -17395,7 +17567,10 @@ drvspecialcolumns(SQLHSTMT stmt, SQLUSMALLINT id,
     sret = key_catalog(s, cat, catLen, tname, &catalog);
     if (sret == SQL_SUCCESS && !ac_visible((DBC *)s->dbc, catalog, tname, NULL))
         sret = SQL_NO_DATA;
-    if (sret == SQL_SUCCESS) sret = special_rows(s, tname, id, nullable, catalog);
+    if (sret == SQL_SUCCESS) {
+        sret = special_rows(s, tname, id, nullable, catalog);
+        if (sret == SQL_SUCCESS) ac_key_rows(s, catalog, tname, 1);
+    }
     else if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
     xfree(catalog);
     xfree(tname);
@@ -27871,7 +28046,8 @@ catalog_datetime(int type)
  * (hidden 1). Filter identically in the sizing and materialization passes.
  * Swap complete rows so sqlite3_free_table still owns every cell once. */
 static int
-catalog_columns(char **rows, int count, int width, char *pattern, int *name, int literal)
+catalog_columns(DBC *d, const char *catalog, const char *table, char **rows, int count,
+                int width, char *pattern, int *name, int literal)
 {
     int i, k, hidden = -1, kept = 0;
 
@@ -27883,6 +28059,7 @@ catalog_columns(char **rows, int count, int width, char *pattern, int *name, int
     for (i = 1; i <= count; ++i) {
         char **row = rows + i * width;
         if (hidden >= 0 && row[hidden] && !strcmp(row[hidden], "1")) continue;
+        if (!ac_column(d, catalog ? catalog : "main", table, row[*name], AC_READ)) continue;
         if (literal ? strcasecmp(row[*name], pattern) != 0 : (*pattern && !namematch(row[*name], pattern))) continue;
         if (++kept != i) {
             char **dest = rows + kept * width;
@@ -28030,7 +28207,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-        size += catalog_columns(rowp, nrows, ncols, cname, &namec, s->metadata_id);
+        size += catalog_columns(d, catalog, trows[i], rowp, nrows, ncols, cname, &namec, s->metadata_id);
 	sqlite3_free_table(rowp);
     }
     /* pass 2: fill result set */
@@ -28075,7 +28252,7 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 	    sqlite3_free(errp);
 	    errp = NULL;
 	}
-        nrows = catalog_columns(rowp, nrows, ncols, cname, &namec, s->metadata_id);
+        nrows = catalog_columns(d, catalog, trows[i], rowp, nrows, ncols, cname, &namec, s->metadata_id);
         if (nrows > 0) {
             int m, mr, nr = nrows;
             if (nr > s->nrows - roffs + 1) {
@@ -29155,6 +29332,7 @@ drvstatistics(SQLHSTMT stmt, SQLCHAR *cat, SQLSMALLINT catLen,
         }
         if (sret == SQL_SUCCESS) sret = key_visibility(s, schema, tname);
         if (sret == SQL_SUCCESS) sret = statistics_rows(s, tname, itype, catalog, schema);
+        if (sret == SQL_SUCCESS) ac_key_rows(s, schema, tname, 8);
         if (sret == SQL_NO_DATA) sret = SQL_SUCCESS;
         if (sret == SQL_SUCCESS) sret = catalog_spelling(s, 0, schema);
         sqlite3_free_table(names);
@@ -31477,7 +31655,7 @@ try_blob_row(STMT *s)
         !sqlite3_column_text(q, 1) || strcmp((const char *)sqlite3_column_text(q, 1), "blob"))
         goto done;
 #ifdef CIS_MULTI_FILE
-    if (!ac_permits(d, "main", table, AC_READ)) { rc = SQLITE_AUTH; goto done; }
+    if (!ac_column(d, "main", table, column, AC_READ)) { rc = SQLITE_AUTH; goto done; }
 #endif
     rc = sqlite3_blob_open(d->sqlite, "main", table, column, sqlite3_column_int64(q, 0), 0, &reader);
     if (rc != SQLITE_OK || sqlite3_blob_bytes(reader) > sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1))
@@ -31526,7 +31704,7 @@ done:
 typedef struct {
     char table[256], column[256], key[256];
     sqlite3_int64 rowid;
-    int qualified, param;
+    int qualified, param, insert;
 } BLOB_TARGET;
 
 static int
@@ -31535,6 +31713,7 @@ blob_target(STMT *s, BLOB_TARGET *t)
     const char *p = (const char *)s->query;
     int insert = pos_word(&p, "insert");
 
+    t->insert = insert;
     if (insert ? !pos_word(&p, "into") : !pos_word(&p, "update")) return 0;
     if (!pos_name(&p, t->table, sizeof(t->table))) return 0;
     t->qualified = *p == '.';
@@ -31702,7 +31881,8 @@ start_blob_writer(STMT *s, BLOB_TARGET *t, int size)
 #ifdef CIS_MULTI_FILE
     /* Only a successful prepare of the original INSERT or UPDATE may
      * authorize a streaming write. Recheck its target before opening it. */
-    if (!ac_permits(d, "main", t->table, AC_INSERT | AC_UPDATE)) return SQL_NO_DATA;
+    if (!ac_column(d, "main", t->table, t->column, t->insert ? AC_INSERT : AC_UPDATE))
+        return SQL_NO_DATA;
 #endif
     s->blob_auto = sqlite3_get_autocommit(db);
     s->blob_last = sqlite3_last_insert_rowid(db);
@@ -33371,7 +33551,9 @@ typedef struct {
     MFViews views;
     int storedViews;
     BOOL useFiles, changingFiles, filesReady;
-    BOOL hadAccess, hasRules, badRules;
+    BOOL hadAccess, hasRules, badRules, rulesEdited;
+    int storedRules;
+    AccessPolicy *rules;
 #endif
 } SETUPDLG;
 
@@ -33539,6 +33721,59 @@ WriteEncodingOption(HWND parent, const char *dsn, const char *key,
 }
 
 #ifdef CIS_MULTI_FILE
+static int
+AccessVersion(const AccessPolicy *policy)
+{
+    int i;
+    for (i = 0; i < policy->count; ++i) {
+        const AccessRule *r = policy->rules+i;
+        if (*r->select_columns || *r->update_columns) return 2;
+    }
+    return 1;
+}
+
+static BOOL
+SaveRules(HWND dialog, SETUPDLG *setup, const char *dsn)
+{
+    static const char *suffix[] = { "Catalog", "Table", "Allow", "SelectColumns", "UpdateColumns" };
+    char key[32], number[16];
+    WCHAR wide[32];
+    int i, j;
+    AccessPolicy *policy = setup->rules;
+
+    for (i = 0; i < policy->count || i < setup->storedRules; ++i) {
+        AccessRule *r = policy->rules+i;
+        char allow[40] = "";
+        const char *fields[] = { r->catalog, r->table, allow,
+            !(r->mask & AC_READ) ? "" : *r->select_columns ? r->select_columns : "*",
+            !(r->mask & AC_UPDATE) ? "" : *r->update_columns ? r->update_columns : "*" };
+        if (r->mask & AC_READ) strcat(allow, "SELECT,");
+        if (r->mask & AC_INSERT) strcat(allow, "INSERT,");
+        if (r->mask & AC_UPDATE) strcat(allow, "UPDATE,");
+        if (r->mask & AC_DELETE) strcat(allow, "DELETE,");
+        if (*allow) allow[strlen(allow)-1] = 0;
+        for (j = 0; j < (int)array_size(suffix); ++j) {
+            snprintf(key, sizeof(key), "Access%d%s", i+1, suffix[j]);
+            if (i >= policy->count || !*fields[j]) {
+                /* A short ANSI buffer can report zero for a nonempty
+                 * value. Use the same wide readback as for saved lists. */
+                char previous[1040];
+                if (MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) &&
+                    read_profile_path(dsn, wide, previous, sizeof(previous)) &&
+                    (!*previous || (SQLWritePrivateProfileString(dsn, key, NULL, ODBC_INI) &&
+                     read_profile_path(dsn, wide, previous, sizeof(previous)) && !*previous)))
+                    continue;
+            } else if (MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) &&
+                       write_profile_path(dsn, wide, fields[j])) continue;
+            MessageBoxA(dialog, "Cannot save a rule. Correct the profile before reconnecting.",
+                        "Access", MB_ICONERROR);
+            return FALSE;
+        }
+    }
+    snprintf(number, sizeof(number), "%d", policy->count);
+    return WriteVerifiedOption(dialog, dsn, "AccessCount", number);
+}
+
 static BOOL
 SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
 {
@@ -33606,7 +33841,8 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     int create_entry = setupdlg->newDSN || renamed;
 #ifdef CIS_MULTI_FILE
     int access = parent && IsDlgButtonChecked(parent, IDC_AC_ENABLE) == BST_CHECKED;
-    int save_access = parent && setupdlg->filesReady && (setupdlg->hadAccess || access);
+    int save_access = parent && setupdlg->filesReady &&
+        (setupdlg->hadAccess || access || setupdlg->rulesEdited);
     int save_files = parent && setupdlg->filesReady &&
         (setupdlg->useFiles || setupdlg->fileCount || setupdlg->storedCount);
 #endif
@@ -33870,7 +34106,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr) ? "1" : "0")) return FALSE;
 #ifdef CIS_MULTI_FILE
     if (save_files && !SaveFiles(parent, setupdlg, dsn)) return FALSE;
-    if (save_access && !WriteVerifiedOption(parent, dsn, "AccessControl", access ? "1" : "0"))
+    if (save_access && (setupdlg->rulesEdited ||
+        (access && setupdlg->hadAccess != 2 && AccessVersion(setupdlg->rules) == 2)) &&
+        !SaveRules(parent, setupdlg, dsn)) return FALSE;
+    if (save_access && !WriteVerifiedOption(parent, dsn, "AccessControl",
+            !access ? "0" : AccessVersion(setupdlg->rules) == 2 ? "2" : "1"))
         return FALSE;
 #endif
     if (setupdlg->attr[KEY_DSN].supplied && renamed) {
@@ -34584,9 +34824,10 @@ static const struct {
     { IDC_PLATFORM, PAGE_DIAGNOSTICS, NULL },
     { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS, "Copy build, SQLite version and pending trace status. Paths and SQL are excluded." },
     { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, NULL },
+    { IDC_AC_EDIT, PAGE_ACCESS, "Choose a table or view, then select the operations and columns to grant." },
     { IDC_AC_ENABLE, PAGE_ACCESS, "Apply only the listed grants to this named DSN. An empty list denies all table data." },
     { IDC_AC_NOTE, PAGE_ACCESS, NULL },
-    { IDC_AC_RULES, PAGE_ACCESS, "Read-only list from this profile. Rules are checked against the database on connect." },
+    { IDC_AC_RULES, PAGE_ACCESS, "Edit rules to change this list. An asterisk means all columns. Rules are checked on reconnect." },
     { IDC_MF_ENABLE, PAGE_FILES, "Open the named files on reconnect. Disable to use only General without losing the list." },
     { IDC_MF_ADD, PAGE_FILES, NULL },
     { IDC_MF_REMOVE, PAGE_FILES, NULL },
@@ -34826,37 +35067,54 @@ RefreshFiles(HWND dialog, SETUPDLG *setup, int row)
 }
 
 static void
-InitAccess(HWND dialog, SETUPDLG *setup)
+ShowAccess(HWND dialog, SETUPDLG *setup)
 {
-    AccessPolicy policy = { 0 };
     HWND list = GetDlgItem(dialog, IDC_AC_RULES);
-    int i, active = 0;
+    const AccessPolicy *policy = setup->rules;
+    int i;
 
-    if (!setup->newDSN) {
-        /* A failed save leaves "pending". Require an explicit disable. */
-        if (!ac_switch(setup->DSN, &active)) active = 1;
-        setup->badRules = !ac_parse(NULL, setup->DSN, &policy);
-    }
-    setup->hadAccess = active;
-    setup->hasRules = policy.count != 0;
-    CheckDlgButton(dialog, IDC_AC_ENABLE, active ? BST_CHECKED : BST_UNCHECKED);
-    if (setup->badRules || !policy.count) {
+    SetWindowTextW(list, L"");
+    SendMessageW(list, EM_SETLIMITTEXT, 180000, 0);
+    EnableWindow(GetDlgItem(dialog, IDC_AC_EDIT), !setup->badRules);
+    if (setup->badRules || !policy->count) {
         SetWindowTextW(list, setup->badRules ? L"Invalid rules. Check the DSN profile." :
                        L"No grants. Enabling Access denies all table data.");
         return;
     }
-    for (i = 0; i < policy.count; ++i) {
-        const AccessRule *r = &policy.rules[i];
-        char row[416];
-        WCHAR text[416];
-        snprintf(row, sizeof(row), "%s.%s  %s%s%s%s\r\n", r->catalog, r->table,
-                 r->mask & AC_READ ? " SELECT" : "", r->mask & AC_INSERT ? " INSERT" : "",
-                 r->mask & AC_UPDATE ? " UPDATE" : "", r->mask & AC_DELETE ? " DELETE" : "");
+    for (i = 0; i < policy->count; ++i) {
+        const AccessRule *r = policy->rules+i;
+        char row[2500];
+        WCHAR text[2500];
+        snprintf(row, sizeof(row), "%s.%s  %s%s%s%s%s%s\r\n", r->catalog, r->table,
+                 r->mask & AC_READ ? " SELECT " : "",
+                 r->mask & AC_READ ? (*r->select_columns ? r->select_columns : "*") : "",
+                 r->mask & AC_INSERT ? " INSERT" : "", r->mask & AC_UPDATE ? " UPDATE " : "",
+                 r->mask & AC_UPDATE ? (*r->update_columns ? r->update_columns : "*") : "",
+                 r->mask & AC_DELETE ? " DELETE" : "");
         if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, row, -1, text, array_size(text)))
             SendMessageW(list, EM_REPLACESEL, FALSE, (LPARAM)text);
     }
     SendMessageW(list, EM_SETSEL, 0, 0);
     SendMessageW(list, EM_SCROLLCARET, 0, 0);
+}
+
+static BOOL
+InitAccess(HWND dialog, SETUPDLG *setup)
+{
+    int active = 0;
+    setup->rules = xmalloc(sizeof(*setup->rules));
+    if (!setup->rules) return FALSE;
+    memset(setup->rules, 0, sizeof(*setup->rules));
+    if (!setup->newDSN) {
+        if (!ac_switch(setup->DSN, &active)) active = 1;
+        setup->badRules = !ac_parse(NULL, setup->DSN, active, setup->rules);
+    }
+    setup->hadAccess = active;
+    setup->storedRules = setup->rules->count;
+    setup->hasRules = setup->storedRules != 0;
+    CheckDlgButton(dialog, IDC_AC_ENABLE, active ? BST_CHECKED : BST_UNCHECKED);
+    ShowAccess(dialog, setup);
+    return TRUE;
 }
 
 static BOOL
@@ -35134,6 +35392,364 @@ ViewsProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
     return TRUE;
 }
 
+typedef struct {
+    DBC probe;
+    AccessPolicy policy;
+    SETUPDLG *setup;
+    int file_count, catalog, object, width, count, col_width, dirty, active, ro, preview;
+    char **tables, **cols;
+} AccessEditor;
+
+static const char *
+RuleCatalog(const AccessEditor *e)
+{
+    return e->catalog > e->file_count ? "temp" : e->setup->files[e->catalog].alias;
+}
+
+static int
+RuleIndex(const AccessEditor *e)
+{
+    int i;
+    for (i = 0; e->object && i < e->policy.count; ++i) {
+        const AccessRule *r = &e->policy.rules[i];
+        if (!sqlite3_stricmp(r->catalog, RuleCatalog(e)) &&
+            !sqlite3_stricmp(r->table, e->tables[e->object+1])) return i;
+    }
+    return -1;
+}
+
+static int
+RuleMask(HWND dlg)
+{
+    return (IsDlgButtonChecked(dlg, IDC_AC_READ) ? AC_READ : 0) |
+           (IsDlgButtonChecked(dlg, IDC_AC_UPDATE) ? AC_UPDATE : 0) |
+           (IsDlgButtonChecked(dlg, IDC_AC_INSERT) ? AC_INSERT : 0) |
+           (IsDlgButtonChecked(dlg, IDC_AC_DELETE) ? AC_DELETE : 0);
+}
+
+/* Ask the same authorizer about a pending view. Only prepare the
+ * query on the private, read-only editor connection. */
+static int
+RuleViewReadable(AccessEditor *e)
+{
+    DBC *probe = &e->probe;
+    int i = RuleIndex(e), readable = 0;
+    AccessRule *r;
+    if (i < 0) {
+        if (e->policy.count == AC_LIMIT) return 0;
+        r = e->policy.rules + e->policy.count++;
+        memset(r, 0, sizeof(*r));
+        strcpy(r->catalog, RuleCatalog(e));
+        strcpy(r->table, e->tables[e->object+1]);
+        r->mask = AC_READ;
+    } else r = e->policy.rules+i;
+    if (ac_resolve(probe, &e->policy)) {
+        probe->access = &e->policy;
+        if (sqlite3_set_authorizer(probe->sqlite, connection_authorize, probe) == SQLITE_OK)
+            readable = ac_visible(probe, r->catalog, r->table, NULL);
+        sqlite3_set_authorizer(probe->sqlite, NULL, NULL);
+        probe->access = NULL;
+    }
+    if (i < 0) --e->policy.count;
+    return readable;
+}
+
+static void
+RuleStatus(HWND dlg, AccessEditor *e)
+{
+    int op, mask = RuleMask(dlg), view = e->object && !strcmp(e->tables[e->object+2], "view");
+    const char *why = "";
+    char text[360];
+    EnableWindow(GetDlgItem(dlg, IDC_AC_READ), e->object != 0);
+    EnableWindow(GetDlgItem(dlg, IDC_AC_INSERT), e->object && !view);
+    EnableWindow(GetDlgItem(dlg, IDC_AC_DELETE), e->object && !view);
+    EnableWindow(GetDlgItem(dlg, IDC_AC_UPDATE), e->object && !view);
+    EnableWindow(GetDlgItem(dlg, IDC_AC_REMOVE), mask != 0);
+    for (op = 0; op < 2; ++op) {
+        int id = op ? IDC_AC_UPDATE : IDC_AC_READ;
+        int allow = IsDlgButtonChecked(dlg, id) && e->object;
+        EnableWindow(GetDlgItem(dlg, id+1), allow);
+        EnableWindow(GetDlgItem(dlg, id+2), allow && !IsDlgButtonChecked(dlg, id+1));
+    }
+    if (!e->object) why = "No ordinary tables or views in this catalog.";
+    else if (((mask & AC_READ) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_READ) &&
+              !SendDlgItemMessage(dlg, IDC_AC_READ_LIST, LB_GETSELCOUNT, 0, 0)) ||
+             ((mask & AC_UPDATE) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_UPDATE) &&
+              !SendDlgItemMessage(dlg, IDC_AC_UPDATE_LIST, LB_GETSELCOUNT, 0, 0)))
+        why = "Select one or more columns in each enabled list.";
+    else if (!mask) why = "No grant for this object.";
+    else if (view) why = RuleViewReadable(e) ?
+        "Read-only view. Source grants allow this view." :
+        "View blocked. Check SELECT grants on source tables and columns.";
+    else if (e->preview) why = "UnicodeSearch prevents all writes.";
+    else if (e->ro) why = "ReadOnly prevents all writes.";
+    else if (e->setup->useFiles && e->setup->files[e->catalog].ro)
+        why = "File mode RO prevents writes in this catalog.";
+    else why = "Click column names to toggle them. WHERE and expressions also need SELECT.";
+    snprintf(text, sizeof(text), "%s %s", e->active ? "Access on after reconnect." :
+             "Access off. Rules are retained.", why);
+    SetDlgItemTextA(dlg, IDC_AC_STATUS, text);
+}
+
+/* Encode names containing separators, spaces at the edges or a literal
+ * star. Check the encoded byte count before touching the stored rule. */
+static int
+RuleList(HWND dlg, AccessEditor *e, int id, char *dest, int size)
+{
+    int i, n = (int)SendDlgItemMessageW(dlg, id, LB_GETCOUNT, 0, 0);
+    int used = 0;
+    for (i = 0; i < n; ++i) {
+        const char *name;
+        int quote;
+        if (SendDlgItemMessageW(dlg, id, LB_GETSEL, i, 0) != 1) continue;
+        name = e->cols[SendDlgItemMessageW(dlg, id, LB_GETITEMDATA, i, 0)];
+        if (!*name || strpbrk(name, "\r\n")) return 0;
+        quote = strpbrk(name, "[], \t*") != NULL;
+        if (used + 4 >= size) return 0;
+        if (used) dest[used++] = ',';
+        if (quote) dest[used++] = '[';
+        while (*name) {
+            if (used+4 >= size) return 0;
+            if (*name == ']') dest[used++] = ']';
+            dest[used++] = *name++;
+        }
+        if (quote) dest[used++] = ']';
+    }
+    dest[used] = 0;
+    return used > 0;
+}
+
+static BOOL
+StoreRule(HWND dlg, AccessEditor *e)
+{
+    AccessRule rule = { 0 };
+    int i = RuleIndex(e);
+    if (!e->object || !e->dirty) return TRUE;
+    rule.mask = RuleMask(dlg);
+    if (!rule.mask) {
+        if (i >= 0) {
+            --e->policy.count;
+            memmove(e->policy.rules+i, e->policy.rules+i+1,
+                    (e->policy.count-i)*sizeof(rule));
+        }
+    } else {
+        if (i < 0 && e->policy.count >= AC_LIMIT) {
+            MessageBoxA(dlg, "Remove a rule before adding another. The limit is 64.", "Access", MB_ICONERROR);
+            return FALSE;
+        }
+        if (((rule.mask & AC_READ) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_READ) &&
+             !RuleList(dlg, e, IDC_AC_READ_LIST, rule.select_columns, sizeof(rule.select_columns))) ||
+            ((rule.mask & AC_UPDATE) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_UPDATE) &&
+             !RuleList(dlg, e, IDC_AC_UPDATE_LIST, rule.update_columns, sizeof(rule.update_columns)))) {
+            MessageBoxA(dlg, "Select at least one column per enabled operation. Each list must fit in 1022 UTF-8 bytes.",
+                        "Access", MB_ICONERROR);
+            return FALSE;
+        }
+        strcpy(rule.catalog, RuleCatalog(e));
+        strcpy(rule.table, e->tables[e->object+1]);
+        if (i < 0) i = e->policy.count++;
+        e->policy.rules[i] = rule;
+    }
+    e->dirty = 0;
+    return TRUE;
+}
+
+static BOOL
+ShowRule(HWND dlg, AccessEditor *e, int object)
+{
+    int i, op, n = 0, mask;
+    const AccessRule *r;
+    sqlite3_free_table(e->cols);
+    e->cols = NULL;
+    e->dirty = 0;
+    e->object = object;
+    i = RuleIndex(e);
+    r = i < 0 ? NULL : e->policy.rules+i;
+    mask = r ? r->mask : 0;
+    CheckDlgButton(dlg, IDC_AC_INSERT, !!(mask & AC_INSERT));
+    CheckDlgButton(dlg, IDC_AC_DELETE, !!(mask & AC_DELETE));
+    if (object) {
+        char *sql = sqlite3_mprintf("PRAGMA \"%w\".table_xinfo(%Q)", RuleCatalog(e), e->tables[object+1]);
+        int rc = sql ? sqlite3_get_table(e->probe.sqlite, sql, &e->cols, &n, &e->col_width, NULL) : SQLITE_NOMEM;
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK || e->col_width < 7) return FALSE;
+    }
+    for (op = 0; op < 2; ++op) {
+        int id = op ? IDC_AC_UPDATE : IDC_AC_READ;
+        const char *list = !r ? "" : op ? r->update_columns : r->select_columns;
+        HWND box = GetDlgItem(dlg, id+2);
+        int widest = 0;
+        CheckDlgButton(dlg, id, !!(mask & (op ? AC_UPDATE : AC_READ)));
+        CheckDlgButton(dlg, id+1, !*list);
+        SendMessageW(box, LB_RESETCONTENT, 0, 0);
+        for (i = 1; i <= n; ++i) {
+            int pos = i*e->col_width, index;
+            const char *name = e->cols[pos+1];
+            WCHAR label[1024];
+            if (!strcmp(e->cols[pos+6], "1") || (op && strcmp(e->cols[pos+6], "0"))) continue;
+            if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, label, array_size(label)))
+                return FALSE;
+            {
+                HDC dc = GetDC(box);
+                if (dc) {
+                    HGDIOBJ old = SelectObject(dc, (HFONT)SendMessage(box, WM_GETFONT, 0, 0));
+                    SIZE extent;
+                    if (GetTextExtentPoint32W(dc, label, lstrlenW(label), &extent))
+                        widest = max(widest, extent.cx+8);
+                    SelectObject(dc, old);
+                    ReleaseDC(box, dc);
+                }
+            }
+            index = (int)SendMessageW(box, LB_ADDSTRING, 0, (LPARAM)label);
+            if (index < 0 || SendMessageW(box, LB_SETITEMDATA, index, pos+1) == LB_ERR) return FALSE;
+            if (*list && ac_in_list(list, name)) SendMessageW(box, LB_SETSEL, TRUE, index);
+        }
+        SendMessageW(box, LB_SETHORIZONTALEXTENT, widest, 0);
+    }
+    RuleStatus(dlg, e);
+    return TRUE;
+}
+
+static BOOL
+ShowCatalog(HWND dlg, AccessEditor *e, int index)
+{
+    int i, first = 0;
+    HWND box = GetDlgItem(dlg, IDC_AC_OBJECT);
+    e->catalog = index;
+    SendMessageW(box, CB_RESETCONTENT, 0, 0);
+    for (i = 1; i <= e->count; ++i) {
+        char **row = e->tables+i*e->width;
+        WCHAR label[256];
+        int pos;
+        if (sqlite3_stricmp(row[0], RuleCatalog(e)) ||
+            (strcmp(row[2], "table") && strcmp(row[2], "view")) ||
+            !sqlite3_strnicmp(row[1], "sqlite_", 7) || strlen(row[1]) >= 255 ||
+            !strcmp(row[1], "*") || !*row[1] || strpbrk(row[1], "\r\n")) continue;
+        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, row[1], -1, label, array_size(label)))
+            return FALSE;
+        pos = (int)SendMessageW(box, CB_ADDSTRING, 0, (LPARAM)label);
+        if (pos < 0 || SendMessageW(box, CB_SETITEMDATA, pos, i*e->width) == CB_ERR) return FALSE;
+        if (!first) first = i*e->width;
+    }
+    SendMessageW(box, CB_SETCURSEL, 0, 0);
+    return ShowRule(dlg, e, first);
+}
+
+static INT_PTR CALLBACK
+AccessProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+{
+    AccessEditor *e = (AccessEditor *)GetWindowLongPtr(dlg, DWLP_USER);
+    int id = LOWORD(wp), event = HIWORD(wp), i;
+    if (msg == WM_INITDIALOG) {
+        e = (AccessEditor *)lp;
+        SetWindowLongPtr(dlg, DWLP_USER, lp);
+        cisFitDialog(dlg);
+        for (i = 0; i <= e->file_count; ++i)
+            SendDlgItemMessageA(dlg, IDC_AC_CATALOG, CB_ADDSTRING, 0, (LPARAM)e->setup->files[i].alias);
+        if (e->probe.views)
+            SendDlgItemMessageW(dlg, IDC_AC_CATALOG, CB_ADDSTRING, 0, (LPARAM)L"temp");
+        SendDlgItemMessage(dlg, IDC_AC_CATALOG, CB_SETCURSEL, 0, 0);
+        if (!ShowCatalog(dlg, e, 0)) goto failed;
+        return TRUE;
+    }
+    if (msg != WM_COMMAND || !e) return FALSE;
+    if (id == IDCANCEL) EndDialog(dlg, IDCANCEL);
+    else if (id == IDOK) {
+        if (!StoreRule(dlg, e)) return TRUE;
+        if (!ac_resolve(&e->probe, &e->policy)) {
+            MessageBoxA(dlg, (char *)e->probe.logmsg, "Access", MB_ICONERROR);
+            return TRUE;
+        }
+        EndDialog(dlg, IDOK);
+    } else if ((id == IDC_AC_CATALOG || id == IDC_AC_OBJECT) && event == CBN_SELCHANGE) {
+        i = (int)SendDlgItemMessage(dlg, id, CB_GETCURSEL, 0, 0);
+        if (i < 0) return TRUE;
+        if (!StoreRule(dlg, e)) {
+            if (id == IDC_AC_CATALOG) i = e->catalog;
+            else for (i = (int)SendDlgItemMessage(dlg, id, CB_GETCOUNT, 0, 0)-1; i >= 0; --i)
+                if (SendDlgItemMessage(dlg, id, CB_GETITEMDATA, i, 0) == e->object) break;
+            SendDlgItemMessage(dlg, id, CB_SETCURSEL, i, 0);
+        } else if (id == IDC_AC_CATALOG) {
+            if (!ShowCatalog(dlg, e, i)) goto failed;
+        } else if (!ShowRule(dlg, e, (int)SendDlgItemMessage(dlg, id, CB_GETITEMDATA, i, 0))) goto failed;
+    } else if (id == IDC_AC_RESET) {
+        if (MessageBoxA(dlg, "Clear all grants from this profile? Cancel the editor to undo.",
+                        "Access", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
+            e->policy.count = 0;
+            if (!ShowRule(dlg, e, e->object)) goto failed;
+        }
+    } else if (id >= IDC_AC_READ && id <= IDC_AC_REMOVE &&
+               (event == BN_CLICKED || event == LBN_SELCHANGE)) {
+        if (id == IDC_AC_REMOVE) {
+            CheckDlgButton(dlg, IDC_AC_READ, 0);
+            CheckDlgButton(dlg, IDC_AC_UPDATE, 0);
+            CheckDlgButton(dlg, IDC_AC_INSERT, 0);
+            CheckDlgButton(dlg, IDC_AC_DELETE, 0);
+        }
+        e->dirty = 1;
+        RuleStatus(dlg, e);
+    } else return FALSE;
+    return TRUE;
+failed:
+    MessageBoxA(dlg, "Cannot load the selected object or its columns.", "Access", MB_ICONERROR);
+    EndDialog(dlg, IDCANCEL);
+    return TRUE;
+}
+
+static void
+EditRules(HWND dlg, SETUPDLG *setup)
+{
+    AccessEditor *e = xmalloc(sizeof(*e));
+    DBC *d;
+    INT_PTR result;
+    if (!e) {
+        MessageBoxA(dlg, "Cannot allocate the rule editor.", "Access", MB_ICONERROR);
+        return;
+    }
+    memset(e, 0, sizeof(*e));
+    e->setup = setup;
+    e->policy = *setup->rules;
+    e->active = IsDlgButtonChecked(dlg, IDC_AC_ENABLE);
+    e->ro = IsDlgButtonChecked(dlg, IDC_MAIN_RO);
+    e->preview = IsDlgButtonChecked(dlg, IDC_UNICODESEARCH);
+    e->file_count = setup->useFiles ? setup->fileCount : 0;
+    d = &e->probe;
+    /* Inspect pending paths without creating files or taking write access. */
+    d->main_ro = 1;
+    d->access_enabled = 1;
+    d->multi_file = setup->useFiles;
+    if (!mf_open_files(d, setup->files, e->file_count)) goto failed;
+#ifdef CIS_UNICODE
+    if (cis_unicode_register(d->sqlite) != SQLITE_OK) goto failed;
+#endif
+    if (setup->useFiles && setup->views.count) {
+        d->views = xmalloc(sizeof(*d->views));
+        if (!d->views) goto failed;
+        *d->views = setup->views;
+        if (!mf_install_views(d)) goto failed;
+    }
+    if (sqlite3_get_table(d->sqlite, "PRAGMA table_list", &e->tables,
+                          &e->count, &e->width, NULL) != SQLITE_OK || e->width < 3) goto failed;
+    result = DialogBoxParamW(hModule, MAKEINTRESOURCEW(IDD_AC_EDITOR), dlg, AccessProc, (LPARAM)e);
+    if (result == -1) goto failed;
+    if (result == IDOK) {
+        *setup->rules = e->policy;
+        setup->rulesEdited = TRUE;
+        ShowAccess(dlg, setup);
+    }
+    goto done;
+failed:
+    MessageBoxA(dlg, d->logmsg[0] ? (char *)d->logmsg :
+                "Cannot inspect the selected database. Check the file and view definitions.",
+                "Access", MB_ICONERROR);
+done:
+    sqlite3_free_table(e->tables);
+    sqlite3_free_table(e->cols);
+    if (d->sqlite) sqlite3_close(d->sqlite);
+    mf_clear_views(d);
+    xfree(e);
+}
+
 static BOOL
 FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -35152,6 +35768,10 @@ FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
         return FALSE;
     }
     row = setup->fileRow;
+    if (id == IDC_AC_EDIT && event == BN_CLICKED) {
+        EditRules(dialog, setup);
+        return TRUE;
+    }
     if (id == IDC_MF_ENABLE && event == BN_CLICKED) {
         setup->useFiles = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
         SelectFile(dialog, setup, row);
@@ -35357,8 +35977,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	}
         InitSettingsPages(hdlg, TRUE);
 #ifdef CIS_MULTI_FILE
-        InitAccess(hdlg, setupdlg);
-        if (!InitFiles(hdlg, setupdlg)) {
+        if (!InitAccess(hdlg, setupdlg) || !InitFiles(hdlg, setupdlg)) {
             MessageBoxA(hdlg, "Cannot load file definitions. Check the DSN profile.",
                         "Files", MB_ICONERROR);
             EndDialog(hdlg, IDCANCEL);
@@ -35581,6 +36200,9 @@ ConfigDSN(HWND hwnd, WORD request, LPCSTR driver, LPCSTR attribs)
 				      "Default") == 0;
 	if (hwnd) {
             success = SettingsDialog(CONFIGDSN, hwnd, ConfigDlgProc, setupdlg) == IDOK;
+#ifdef CIS_MULTI_FILE
+            freep(&setupdlg->rules);
+#endif
 	} else if (setupdlg->attr[KEY_DSN].supplied) {
 	    success = SetDSNAttributes(hwnd, setupdlg);
 	} else {

@@ -6,7 +6,8 @@ import subprocess
 
 from test_cursor_values import CursorAPI, require
 from test_engine_options import scalar
-from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, VIEW_PROFILE, managed_views,
+from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, COLUMN_PROFILE, COLUMN_SCHEMA,
+                                  VIEW_PROFILE, column_access, denied, managed_views,
                                   multifile_catalogs, table_access)
 from test_windows_odbc import ODBC_INI, user_dsn
 from test_windows_trace import dialog
@@ -88,7 +89,65 @@ def access_editor(reg, name, main, stock, ref, clients):
         reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
 
 
-def installed(dll, log, views=False, access=False):
+def column_editor(reg, name, main, stock, ref, clients):
+    with closing(sqlite3.connect(main)) as db, db:
+        db.executescript(ACCESS_SCHEMA + COLUMN_SCHEMA)
+    profile = {'MultiFile': '1', 'MainMode': 'RW', 'FileCount': '2',
+               'File1Path': str(stock), 'File1Alias': 'inv', 'File1Mode': 'RO',
+               'File2Path': str(ref), 'File2Alias': 'ref', 'File2Mode': 'RO',
+               **VIEW_PROFILE, 'View2Types': 'AUTO', 'ViewsOnly': '0',
+               **COLUMN_PROFILE, 'IncrementalBlob': '1'}
+    keypath = ODBC_INI + '\\' + name
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+        for field, value in profile.items():
+            if not field.startswith('Access8'):
+                reg.SetValueEx(key, field, 0, reg.REG_SZ, '7' if field == 'AccessCount' else value)
+    for adding in (True, False):
+        message = (f'{name}\nAccess: leave "Restrict table access on reconnect" checked.\n'
+                   'Click "Edit rules...". Choose catalog main, table Items.\n')
+        if adding:
+            message += ('Check SELECT and UPDATE. Uncheck both "All columns" boxes.\n'
+                        'On the left click id, title and price. On the right click only price.\n'
+                        'Leave INSERT and DELETE off. Click OK in both windows.')
+        else:
+            message += ('Check that id, title, price are selected on the left and only price on the right.\n'
+                        'Click "Clear rule" for Items. Keep other rules. Click OK in both windows.')
+        dialog(name, message, True, 'Column rules - temporary User DSN')
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath) as key:
+            for field, expected in profile.items():
+                if not adding and field.startswith('Access8'):
+                    try:
+                        remaining = reg.QueryValueEx(key, field)[0]
+                    except FileNotFoundError:
+                        continue
+                    # Some ODBC installers clear the value instead of removing its name.
+                    require(remaining == '', f'Removed rule retained {field}')
+                    continue
+                actual = reg.QueryValueEx(key, field)[0]
+                if not adding and field == 'AccessCount':
+                    expected = '7'
+                require(actual == expected, f'Column rule {field}: {actual!r}')
+        for lib, mode, direct in clients:
+            api = CursorAPI(lib, mode, direct)
+            for login in (True, False):
+                route = name if login else f'DSN={name};AccessControl=0;Access8SelectColumns=*;'
+                with api.opened(route, login=login) as db:
+                    if adding:
+                        column_access(api, lib, db, True)
+                    else:
+                        denied(api, db, 'SELECT price FROM Items')
+                        require(scalar(api, db, 'SELECT Total FROM PriceBook') == '22', 'Other grants changed')
+                print('PASS Windows column rule', 'saved' if adding else 'removed',
+                      'direct' if direct else 'manager', mode, 'SQLConnect' if login else 'SQLDriverConnect')
+    with closing(sqlite3.connect(main)) as db:
+        require(db.execute('SELECT * FROM Items').fetchall() == [(1, 'R1', 11, 7, bytes.fromhex('ABCD'))],
+                'Unexpected Items changes')
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+        reg.SetValueEx(key, 'AccessControl', 0, reg.REG_SZ, '0')
+        reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
+
+
+def installed(dll, log, views=False, access=False, columns=False):
     import winreg as reg
 
     folder = log / 'Files'
@@ -108,7 +167,9 @@ def installed(dll, log, views=False, access=False):
     manager = C.WinDLL('odbc32.dll')
     with user_dsn(reg, main, dll, 0, 0, 0) as name:
         clients = [(C.WinDLL(str(dll)), 'W', True), (manager, 'W', False), (manager, 'A', False)]
-        if access:
+        if columns:
+            column_editor(reg, name, main, stock, ref, clients)
+        elif access:
             access_editor(reg, name, main, stock, ref, clients)
         elif views:
             view_editor(reg, name, stock, ref, clients)

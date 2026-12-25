@@ -11,7 +11,8 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, I, P, S, require
 from test_engine_options import failure, scalar
 from test_port_libraries import info_text
-from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, VIEW_PROFILE, catalog, denied, grants,
+from test_virtual_catalog import (ACCESS_PROFILE, ACCESS_SCHEMA, COLUMN_PROFILE, COLUMN_SCHEMA,
+                                  VIEW_PROFILE, catalog, column_access, denied, grants,
                                   managed_views, multifile_catalogs, table_access)
 
 
@@ -155,6 +156,8 @@ def check_access(api, lib, path, login, full):
         return api.opened(name if login else f'DSN={name};{extra}',
                           login=login)
 
+    with opened('ColumnPolicy') as db:
+        column_access(api, lib, db, full)
     with opened('Policy') as db:
         table_access(api, lib, db, full)
     if not full:
@@ -185,7 +188,8 @@ def check_access(api, lib, path, login, full):
     with api.handle(1) as env:
         api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
         with api.handle(2, env) as db:
-            for name in ('BadGrant', 'BadFlag', 'BadObject', 'BadRuleCount', 'Repeated', 'Absent'):
+            for name in ('BadGrant', 'BadFlag', 'BadObject', 'BadRuleCount', 'Repeated', 'Absent',
+                         'NoList', 'BadColumn', 'DuplicateColumn', 'BadList', 'NoUpdate'):
                 if login:
                     rc = api.login(db, api.inbuf(name), -3, None, 0, None, 0)
                 else:
@@ -226,7 +230,7 @@ def verify(driver, full=True):
         access = root / 'Access.db'
         access.write_bytes(parts.read_bytes())
         with closing(sqlite3.connect(access)) as db, db:
-            db.executescript(ACCESS_SCHEMA)
+            db.executescript(ACCESS_SCHEMA + COLUMN_SCHEMA)
         before = sha256(parts.read_bytes()).digest()
         link, sym = root / 'link.db', root / 'symbolic.db'
         link.hardlink_to(parts)
@@ -252,6 +256,7 @@ def verify(driver, full=True):
                 profile(name, enabled=multi, base=base,
                         extra='\n'.join(f'{k}={v}' for k, v in options.items()))
 
+            policy('ColumnPolicy', dict(COLUMN_PROFILE, **VIEW_PROFILE, IncrementalBlob=1), 1)
             policy('PolicyFlat', dict(ACCESS_PROFILE, **VIEW_PROFILE, ViewsOnly=1), 1)
             policy('Policy', dict(ACCESS_PROFILE, **VIEW_PROFILE, IncrementalBlob=1), 1)
             one = grants(('main', 'Parts', 'select, update'))
@@ -259,6 +264,11 @@ def verify(driver, full=True):
             policy('PreviewAC', dict(one, UnicodeSearch=1))
             policy('Empty', grants())
             policy('Disabled', dict(AccessControl=0, AccessCount='broken'))
+            policy('NoList', dict(one, AccessControl=2))
+            policy('BadColumn', dict(one, Access1SelectColumns='id,absent'))
+            policy('DuplicateColumn', dict(one, Access1UpdateColumns='price,Price'))
+            policy('BadList', dict(one, Access1SelectColumns='[id'))
+            policy('NoUpdate', dict(grants(('main', 'Parts', 'SELECT')), Access1UpdateColumns='id'))
             policy('BadGrant', dict(one, Access1Allow='SELECT,SELECT'))
             policy('BadFlag', dict(one, AccessControl='pending'))
             policy('BadObject', dict(one, Access1Table='missing'))
@@ -339,9 +349,11 @@ def verify(driver, full=True):
         with closing(sqlite3.connect(access)) as db:
             for name in ('Queue', 'Target'):
                 require(not db.execute('SELECT * FROM ' + name).fetchall(), 'Unexpected write')
+            require(db.execute('SELECT * FROM Items').fetchall() == [(1, 'R1', 11, 7, bytes.fromhex('ABCD'))],
+                    'Column data changed')
             require(db.execute('SELECT * FROM Private').fetchall() == [(41,)], 'Protected data changed')
             require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Access integrity')
-        print('PASS Access grants', 'six routes' if full else 'smoke')
+        print('PASS Access table and column grants', 'six routes' if full else 'smoke')
         require(not missing.exists(), 'Created missing file')
         require(before == sha256(parts.read_bytes()).digest(), 'Changed main file')
         for file in (parts, stock, ref):

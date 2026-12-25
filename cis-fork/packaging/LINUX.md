@@ -210,7 +210,7 @@ only SELECT and requires SELECT on all underlying sources as well.
 A missing object, duplicate rule or invalid operation fails the
 connection. Adjust the rules when removing attachments. To suspend
 the policy set AccessControl=0. Windows DSN setup also provides a
-checkbox and a read-only list on Access. Disabling preserves the rules.
+checkbox and a grant list on Access. Disabling preserves the rules.
 
 * File modes, global ReadOnly and the UnicodeSearch preview still
   restrict every applicable operation. UPDATE expressions and WHERE
@@ -234,6 +234,61 @@ checkbox and a read-only list on Access. Disabling preserves the rules.
 * This policy controls operations through this DSN. A user able to
   edit the profile or open a file directly can use a different policy.
   Keep operating-system permissions on the files and DSN in place.
+
+### Column grants in 0.11.0-alpha.5
+
+Use **Access → Edit rules...** in Windows DSN setup. Choose a catalog
+and table, check SELECT or UPDATE, clear **All columns** for that
+operation and click the allowed names. Each click toggles one name.
+You can switch tables during editing. **Clear rule** removes the
+current grant. **Clear all...** asks before clearing the whole list.
+Press **OK** in the editor and in setup to save. Cancel either dialog
+to discard its pending edits. The editor reads the schema using
+read-only handles. Viewing the list does not enable the policy.
+Reconnect after saving. On Linux restart the client after external
+profile edits to avoid a cached profile.
+
+The following profile allows a price change for a known item while
+withholding cost and payload. The database must already contain Items.
+
+```ini
+AccessControl=2
+AccessCount=1
+Access1Catalog=main
+Access1Table=Items
+Access1Allow=SELECT,UPDATE
+Access1SelectColumns=id,title,price
+Access1UpdateColumns=price
+```
+
+* Use AccessControl=2 for restricted columns. The alpha.4 driver rejects
+  this value. In version 2 every SELECT and UPDATE grant needs its own
+  list. A single star means all columns, including future columns.
+  An explicit list excludes new columns. The old AccessControl=1
+  profiles without lists retain their table-wide grants. AccessControl=0
+  disables the policy. A driver predating Access can ignore the whole
+  policy. Keep the appropriate OS permissions on profiles and files.
+* Each list may use up to 1022 UTF-8 bytes. Brackets quote one name.
+  Use `[Unit,code],[Part]]ID]` for two names containing a comma and a
+  closing bracket respectively. Unknown, duplicate or malformed entries
+  and generated UPDATE columns fail the connection. SELECT on a
+  generated column grants its computed value.
+* SELECT covers projections, filters, joins, sorting, expressions and
+  trigger reads including NEW and OLD. An unauthorized column rejects
+  the statement, including SELECT *. SQLColumns lists readable fields
+  with their original ordinals. SQLColumnPrivileges reports individual
+  grants. Key metadata can be withheld to avoid returning a partial key.
+  Schema definitions and schema pragmas may still reveal field names.
+* COUNT(*) and constant projections need table SELECT but no column
+  grant beyond that. COUNT(column) checks the column. SQLite can omit
+  the catalog for a count. An ambiguous name across catalogs still
+  fails closed. Row identifiers follow the names SQLite reports.
+* Views also need all source reads checked by SQLite, which can include
+  unprojected source fields. Define a narrower view when necessary.
+  File modes, global ReadOnly and UnicodeSearch take precedence.
+  INSERT and DELETE apply to whole rows. Do not grant INSERT if a
+  client must never provide values for some fields. Partial UPDATE
+  rights do not constrain values supplied by INSERT.
 
 ## Check and try the package
 

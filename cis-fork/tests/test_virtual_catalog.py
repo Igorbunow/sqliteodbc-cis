@@ -82,6 +82,23 @@ def denied(api, db, sql, prepared=False, state='42501'):
         api.expect_state(st, rc, state)
 
 
+def denied_blob(api, db, table):
+    with api.handle(3, db) as st:
+        sql = f'UPDATE {table} SET payload=? WHERE id=1'
+        rc = api.prepare(st, api.inbuf(sql), -3)
+        if rc == 0:
+            buf, length, token = C.create_string_buffer(4), L(-104), P()
+            api.ok(api.bindparam(st, 1, 1, -2, -4, 0, 0, buf, 4, C.byref(length)), 'Bind binary')
+            rc = api.execute(st)
+            if rc == 99:
+                rc = api.paramdata(st, C.byref(token))
+            if rc == 99:
+                rc = api.putdata(st, buf, 4)
+                if rc == 0:
+                    rc = api.paramdata(st, C.byref(token))
+        api.expect_state(st, rc, '42501')
+
+
 def table_access(api, lib, db, full):
     require(scalar(api, db, 'SELECT Total FROM PriceBook') == '22', 'Permitted view join')
     denied(api, db, 'SELECT * FROM inv.Parts')
@@ -113,20 +130,7 @@ def table_access(api, lib, db, full):
     require({(r[0], r[2], r[5]) for r in rows} == rights, f'Table grants {rows}')
     require(not catalog(api, lib, db, 'PrimaryKeys', 6, ('main', '', 'Private')), 'Hidden key')
     require(not catalog(api, lib, db, 'ColumnPrivileges', 8, ('main', '', 'Private', '%')), 'Hidden grants')
-    with api.handle(3, db) as st:
-        sql = 'UPDATE Archive SET payload=? WHERE id=1'
-        rc = api.prepare(st, api.inbuf(sql), -3)
-        if rc == 0:
-            buf, length, token = C.create_string_buffer(4), L(-104), P()
-            api.ok(api.bindparam(st, 1, 1, -2, -4, 0, 0, buf, 4, C.byref(length)), 'Bind binary')
-            rc = api.execute(st)
-            if rc == 99:
-                rc = api.paramdata(st, C.byref(token))
-            if rc == 99:
-                rc = api.putdata(st, buf, 4)
-                if rc == 0:
-                    rc = api.paramdata(st, C.byref(token))
-        api.expect_state(st, rc, '42501')
+    denied_blob(api, db, 'Archive')
     require(scalar(api, db, 'SELECT hex(payload) FROM Archive') == 'ABCD', 'Denied BLOB write')
     api.sql(db, 'BEGIN')
     try:
@@ -152,6 +156,81 @@ def table_access(api, lib, db, full):
     finally:
         api.sql(db, 'ROLLBACK')
     require(scalar(api, db, 'SELECT hex(payload) FROM files') == 'ABCD', 'Rollback BLOB')
+
+
+COLUMN_SCHEMA = """
+CREATE TABLE Items(id INTEGER PRIMARY KEY, title TEXT, price INTEGER, cost INTEGER, payload BLOB);
+INSERT INTO Items VALUES(1,'R1',11,7,x'ABCD');
+CREATE INDEX HiddenPrice ON Items(cost,price);
+CREATE TABLE Names("Unit,code" INTEGER, "Part]ID" INTEGER, private INTEGER);
+INSERT INTO Names VALUES(12,14,16);
+CREATE VIEW Totals AS SELECT price+cost AS total FROM Items;
+"""
+COLUMN_PROFILE = dict(grants(('main', 'Parts', 'SELECT'), ('inv', 'Stock', 'SELECT'),
+                             ('temp', 'PriceBook', 'SELECT'), ('main', 'Archive', 'SELECT'),
+                             ('main', 'Names', 'SELECT'), ('main', 'Totals', 'SELECT'),
+                             ('main', 'files', 'SELECT,UPDATE,DELETE'),
+                             ('main', 'Items', 'SELECT,UPDATE')),
+                      AccessControl='2', Access1SelectColumns='*', Access2SelectColumns='*',
+                      Access3SelectColumns='Total', Access4SelectColumns='payload',
+                      Access5SelectColumns='[Unit,code],[Part]]ID]', Access6SelectColumns='*',
+                      Access7SelectColumns='id,payload', Access7UpdateColumns='payload',
+                      Access8SelectColumns='id,title,price', Access8UpdateColumns='price')
+
+
+def column_access(api, lib, db, full):
+    require(scalar(api, db, 'SELECT count(*) FROM Items') == '1', 'COUNT grant')
+    require(scalar(api, db, 'SELECT title FROM Items WHERE price=11') == 'R1', 'Allowed projection')
+    denied(api, db, 'SELECT * FROM Items')
+    denied(api, db, 'SELECT price FROM Items WHERE cost>0', True)
+    denied(api, db, "UPDATE Items SET title='other'")
+    api.sql(db, 'BEGIN')
+    try:
+        api.sql(db, 'UPDATE Items SET price=price+1 WHERE id=1')
+        require(scalar(api, db, 'SELECT price FROM Items') == '12', 'Column update')
+    finally:
+        api.sql(db, 'ROLLBACK')
+    if not full:
+        return
+    denied_blob(api, db, 'Items')
+    require(scalar(api, db, 'SELECT Total FROM PriceBook') == '22', 'Partial view grant')
+    require(scalar(api, db, 'SELECT "Unit,code"+"Part]ID" FROM Names') == '26', 'Quoted list')
+    for sql in ('SELECT count(cost) FROM Items', 'SELECT 42 FROM Items ORDER BY cost',
+                'SELECT cost+price FROM Items', 'UPDATE Items SET price=cost',
+                'UPDATE Items SET cost=2', 'DELETE FROM Items', 'INSERT INTO Items(id) VALUES(2)',
+                'SELECT rowid FROM Archive', 'SELECT private FROM Names', 'SELECT total FROM Totals',
+                'SELECT * FROM PriceBook', 'SELECT Exact FROM PriceBook',
+                'SELECT payload FROM Items WHERE rowid=1'):
+        denied(api, db, sql)
+    for name, names in [('Items', ['id', 'title', 'price']), ('Archive', ['payload']),
+                        ('PriceBook', ['Total']), ('Totals', [])]:
+        cat = 'temp' if name == 'PriceBook' else 'main'
+        rows = catalog(api, lib, db, 'Columns', 18, (cat, '', name, '%'))
+        require([r[3] for r in rows] == names, f'Column metadata {name} {rows}')
+        if name == 'PriceBook':
+            require(rows[0][16] == '2' and rows[0][4] == '4', 'View ordinal and type')
+    rows = catalog(api, lib, db, 'ColumnPrivileges', 8, ('main', '', 'Items', '%'))
+    require({(r[3], r[6]) for r in rows} ==
+            {('id','SELECT'), ('title','SELECT'), ('price','SELECT'), ('price','UPDATE')}, f'Grants {rows}')
+    require(not catalog(api, lib, db, 'PrimaryKeys', 6, ('main', '', 'Archive')), 'Denied key')
+    require(not catalog(api, lib, db, 'SpecialColumns', 8, ('main', '', 'Archive')), 'Denied identity')
+    require(not catalog(api, lib, db, 'Statistics', 13, ('main', '', 'Items'), (1, 1)), 'Partial index')
+    with api.handle(3, db) as st:
+        api.ok(api.setattr(st, 6, P(3), 0), 'Static cursor')
+        api.ok(api.setattr(st, 7, P(4), 0), 'Value concurrency')
+        api.query(st, 'SELECT id,title,price FROM Items')
+        for index, value in enumerate((0, 0, 2), 1):
+            attr = L(-1)
+            api.ok(api.attr3(st, index, 10, None, 0, None, C.byref(attr)), 'Updatable')
+            require(attr.value == value, f'Column {index} updatable {attr.value}')
+    from test_blob_write import send, UPDATE
+    api.sql(db, 'BEGIN')
+    try:
+        send(api, db, UPDATE, b'abcd')
+        require(scalar(api, db, 'SELECT hex(payload) FROM files') == '61626364', 'Allowed BLOB')
+    finally:
+        api.sql(db, 'ROLLBACK')
+    require(scalar(api, db, 'SELECT price FROM Items') == '11', 'Rollback')
 
 
 def managed_views(api, lib, db, flat, full):
