@@ -6,7 +6,7 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.11.0-alpha.6 preview.** The combined Windows installer pairs
+**0.11.0-rc.1 release candidate.** The combined Windows installer pairs
 `cis-snapshot` with SQLite CLI. All ten Linux packages include the
 same tool. See [publishing read-only snapshots](tools/snapshot/README.md)
 before using it. A snapshot includes all data, even columns hidden
