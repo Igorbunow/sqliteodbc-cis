@@ -22,6 +22,9 @@ static const wchar_t odbc[] = LR"(SOFTWARE\ODBC\ODBCINST.INI\)";
 struct File { const wchar_t *name, *stable, *rc1, *release10; };
 static const File inventory[] = {
 #include "installer-known.h"
+    { LR"(x86\cis-snapshot.exe)", L"", L"", L"" },
+    { LR"(x64\cis-snapshot.exe)", L"", L"", L"" },
+    { LR"(arm64\cis-snapshot.exe)", L"", L"", L"" },
     // No pre-inventory ARM64 package exists. Require the recorded file digests.
     { LR"(arm64\sqlite3odbc-cis.dll)", L"", L"", L"" },
     { LR"(arm64\sqlite3.exe)", L"", L"", L"" },
@@ -300,6 +303,7 @@ static const wchar_t *folder(int arch)
 enum { Desktop = 1, Menu = 2, Machine = 4, User = 8, Prefer32 = 16 };
 struct Tool { int bit; const wchar_t *exe, *label; };
 static const Tool tools[] = {{1,L"sqlite3.exe",L"SQLite console"},
+    {1,L"cis-snapshot.exe",L"SQLite snapshots"},
     {2,L"cis-dbc-gui.exe",L"DBC converter"}, {4,L"cis-dbc.exe",L"DBC command line"}};
 
 static void integrate(const Key &config, const Str &root, int selected, int flags, const Str &menu)
@@ -326,6 +330,7 @@ static void integrate(const Key &config, const Str &root, int selected, int flag
         for (int arch : {ARM64Driver,X64,X86}) for (auto &tool : tools) {
             Str bits = folder(arch);
             Str name = std::to_wstring(location*100+arch+tool.bit);
+            if (same(tool.exe,L"cis-snapshot.exe")) name += L"Snapshot";
             Str link = config.get(name);
             Str wanted = dir.empty() || !(selected & arch) || !(selected & tool.bit) ?
                 L"" : dir + L"\\" + tool.label + L" (CIS " + bits + L").lnk";

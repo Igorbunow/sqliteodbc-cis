@@ -99,6 +99,10 @@ def verify(folder, installed=False):
         key = field.split('=')[0] + '='
         check([line for line in lines if line.startswith(key)] == [field], f'Expected {field}')
     files = COMMON | {library(version)}
+    if tuple(map(int, version.split('-')[0].split('.'))) >= (0, 11, 0) and not re.fullmatch(
+            r'0\.11\.0-alpha\.[1-5](?:\.test\..+)?', version):
+        files.add('cis-snapshot')
+        check(os.access(folder / 'cis-snapshot', os.X_OK), 'Missing executable snapshot tool')
     managers = [line for line in lines if line.startswith('manager=')]
     if managers:
         check(managers == ['manager=unixODBC-2.3.12-cis1'], 'Unexpected manager')
@@ -115,7 +119,7 @@ def verify(folder, installed=False):
     expected = []
     for name in files:
         data = regular(folder / name)
-        if name in ('sqlite3', library(version), 'libodbc.so.2'):
+        if name in ('sqlite3', 'cis-snapshot', library(version), 'libodbc.so.2'):
             check(elf_target(data, name) == arch,
                   f'Expected a Linux {arch} ELF file for {name}')
         expected.append(f'{sha256(data).hexdigest()}  {name}')

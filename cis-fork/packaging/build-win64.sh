@@ -66,6 +66,9 @@ cp "$work/source.log" "$out/build.log"
      -c sqlite3/shell.c -o shell.o
  "${prefix}gcc" -o sqlite3.exe shell.o sqlite3a10n.o cis_cli_init.o cis_unicode.o
  "${prefix}strip" sqlite3.exe
+ if [[ -n ${CIS_SNAPSHOT_STAGE:-} ]]; then
+     bash "$here/../tools/snapshot/link.sh" "${prefix}gcc" "$version" "$CIS_SNAPSHOT_STAGE/x64/cis-snapshot.exe"
+ fi
  "${prefix}objdump" -f sqlite3odbc-cis.dll
  "${prefix}objdump" -p sqlite3odbc-cis.dll > "$out/pe-info.txt"
  grep -q 'file format pei-x86-64' <("${prefix}objdump" -f sqlite3odbc-cis.dll)

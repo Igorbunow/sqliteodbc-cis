@@ -85,7 +85,7 @@ Function ComponentsPage
   Pop $ArchNote
   ${NSD_CreateLabel} 0 84u 100% 11u "Optional tools for each selected driver"
   Pop $0
-  !insertmacro Component $CliBox 1 98 "SQLite command line"
+  !insertmacro Component $CliBox 1 98 "SQLite CLI and cis-snapshot"
   !insertmacro Component $GuiBox 2 112 "OrCAD CIS DBC converter (GUI)"
   !insertmacro Component $DbcBox 4 126 "OrCAD CIS DBC converter (command line)"
   Call UpdateList

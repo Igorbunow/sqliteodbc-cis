@@ -99,6 +99,9 @@ def deployment(home, package, previous, old, manager, bundled):
             require(target == active / driver.name, 'Wrong driver alias')
             cli = active / 'sqlite3'
             require(digest(cli) == digest(source / 'sqlite3'), 'Wrong CLI')
+            if (source / 'cis-snapshot').exists():
+                require(digest(active / 'cis-snapshot') == digest(source / 'cis-snapshot'), 'Wrong snapshot tool')
+                subprocess.run([active / 'cis-snapshot', '--version'], check=True)
             sql = 'SELECT id,hex(label) FROM Parts; PRAGMA integrity_check; PRAGMA foreign_key_check;'
             result = subprocess.check_output([cli, '-batch', '-bail', '-readonly', '-init',
                                               '/dev/null', database, sql], env=env, text=True)
@@ -132,7 +135,7 @@ def deployment(home, package, previous, old, manager, bundled):
     # Recompute receipts so architecture errors are independent of checksum errors.
     arch, machine = target()
     other, foreign = ('arm64', b'\xb7\x00') if arch.startswith('amd64') else ('amd64', b'\x3e\x00')
-    for name in ('build-info.txt', 'sqlite3', 'libodbc.so.2', f'sqlite3odbc-cis-{PACKAGE}.so'):
+    for name in ('build-info.txt', 'sqlite3', 'cis-snapshot', 'libodbc.so.2', f'sqlite3odbc-cis-{PACKAGE}.so'):
         mixed = shutil.copytree(package, home / ('mixed-' + name))
         file = mixed / name
         original_bytes = file.read_bytes()

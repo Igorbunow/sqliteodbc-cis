@@ -65,7 +65,7 @@ Section /o "un.Remove 32-bit ODBC driver (x86)" un.Driver32
 SectionEnd
 Section /o "un.Remove 64-bit ODBC driver (ARM64)" un.DriverARM
 SectionEnd
-Section /o "un.Remove SQLite command line" un.SQLiteCLI
+Section /o "un.Remove SQLite CLI and cis-snapshot" un.SQLiteCLI
 SectionEnd
 Section /o "un.Remove OrCAD CIS DBC converter (GUI)" un.DbcGUI
 SectionEnd
@@ -448,14 +448,17 @@ FunctionEnd
   !insertmacro Item ${action} 64 "EXPAT-LICENSE.txt"
   !insertmacro Item ${action} 128 "arm64\sqlite3odbc-cis.dll"
   !insertmacro Item ${action} 129 "arm64\sqlite3.exe"
+  !insertmacro Item ${action} 129 "arm64\cis-snapshot.exe"
   !insertmacro Item ${action} 130 "arm64\cis-dbc-gui.exe"
   !insertmacro Item ${action} 132 "arm64\cis-dbc.exe"
   !insertmacro Item ${action} 16 "x64\sqlite3odbc-cis.dll"
   !insertmacro Item ${action} 17 "x64\sqlite3.exe"
+  !insertmacro Item ${action} 17 "x64\cis-snapshot.exe"
   !insertmacro Item ${action} 18 "x64\cis-dbc-gui.exe"
   !insertmacro Item ${action} 20 "x64\cis-dbc.exe"
   !insertmacro Item ${action} 8 "x86\sqlite3odbc-cis.dll"
   !insertmacro Item ${action} 9 "x86\sqlite3.exe"
+  !insertmacro Item ${action} 9 "x86\cis-snapshot.exe"
   !insertmacro Item ${action} 10 "x86\cis-dbc-gui.exe"
   !insertmacro Item ${action} 12 "x86\cis-dbc.exe"
   !insertmacro Item ${action} 32 "uninstall.exe"
@@ -613,11 +616,11 @@ Section "${prefix}"
     File "DBC.md" "EXPAT-LICENSE.txt"
     WriteUninstaller "$PLUGINSDIR\uninstall.exe"
     SetOutPath "$PLUGINSDIR\arm64"
-    File "arm64\sqlite3odbc-cis.dll" "arm64\sqlite3.exe" "arm64\cis-dbc.exe" "arm64\cis-dbc-gui.exe"
+    File "arm64\sqlite3odbc-cis.dll" "arm64\sqlite3.exe" "arm64\cis-snapshot.exe" "arm64\cis-dbc.exe" "arm64\cis-dbc-gui.exe"
     SetOutPath "$PLUGINSDIR\x64"
-    File "x64\sqlite3odbc-cis.dll" "x64\sqlite3.exe" "x64\cis-dbc.exe" "x64\cis-dbc-gui.exe"
+    File "x64\sqlite3odbc-cis.dll" "x64\sqlite3.exe" "x64\cis-snapshot.exe" "x64\cis-dbc.exe" "x64\cis-dbc-gui.exe"
     SetOutPath "$PLUGINSDIR\x86"
-    File "x86\sqlite3odbc-cis.dll" "x86\sqlite3.exe" "x86\cis-dbc.exe" "x86\cis-dbc-gui.exe"
+    File "x86\sqlite3odbc-cis.dll" "x86\sqlite3.exe" "x86\cis-snapshot.exe" "x86\cis-dbc.exe" "x86\cis-dbc-gui.exe"
   !endif
   SetOutPath "$TEMP"
   ; Stack holds only completed operations. Never delete an entire directory tree.

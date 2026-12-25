@@ -290,6 +290,12 @@ Access1UpdateColumns=price
   client must never provide values for some fields. Partial UPDATE
   rights do not constrain values supplied by INSERT.
 
+## Snapshot utility
+
+All architectures include cis-snapshot alongside sqlite3 starting with
+0.11.0-alpha.6. See [publishing read-only snapshots](../tools/snapshot/README.md).
+Only publish whole databases to readers allowed to access all data.
+
 ## Check and try the package
 
 1. Keep the directory together. From that directory run

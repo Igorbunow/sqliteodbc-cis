@@ -118,6 +118,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.1')), 6)
         self.assertEqual(len(assets['linux_targets']('0.10.0-alpha.2')), 10)
 
+    def test_snapshot_boundary(self):
+        for version, included in [('0.10.0', False), ('0.11.0-alpha.5.test.1', False),
+                                  ('0.11.0-alpha.6', True), ('0.11.0-alpha.10', True),
+                                  ('0.11.0-rc.1', True), ('0.11.0', True)]:
+            _, files = assets['windows_layout'](version)
+            for arch in ('x86', 'x64', 'arm64'):
+                self.assertEqual(f'{arch}/cis-snapshot.exe' in files, included)
+            self.assertEqual('cis-snapshot' in assets['linux_files_for'](version), included)
+
     def test_windows_arm64_boundary(self):
         for version in ('0.8.0', '0.9.0', '0.10.0-alpha.3', '0.10.0-alpha.2.test.9'):
             target, files = assets['windows_layout'](version)

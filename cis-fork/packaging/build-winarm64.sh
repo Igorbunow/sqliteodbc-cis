@@ -52,6 +52,9 @@ pkg="$work/result/package"
         -lodbccp32 -lgdi32 -lcomdlg32 -lcomctl32 -ladvapi32 -lshell32 -luser32 -lkernel32
     "$cc" -O2 -s -Wl,--no-insert-timestamp @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
         -o "$pkg/sqlite3.exe" sqlite3/shell.c sqlite3a10n.o cis_cli_init.o cis_unicode.o
+    if [[ -n ${CIS_SNAPSHOT_STAGE:-} ]]; then
+        bash "$here/../tools/snapshot/link.sh" "$cc" "$version" "$CIS_SNAPSHOT_STAGE/arm64/cis-snapshot.exe"
+    fi
     make -C "$root/cis-fork/tools/dbc" OUT="$work/dbc" MINGW="$prefix" CIS_BUILD_VERSION="$version"
     cp dbc/cis-dbc{,-gui}.exe "$pkg/"
     "$cc" -O2 -Wall -Wextra -Werror -Wl,--no-insert-timestamp -o result/win32-abi.exe "$root/cis-fork/tests/win32_abi.c" -ladvapi32

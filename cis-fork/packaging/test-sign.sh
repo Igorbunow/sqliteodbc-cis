@@ -71,7 +71,7 @@ prepare_combined(){
     local arch name
     mkdir x64 x86 arm64 || return 1
     for arch in x64 x86 arm64; do
-        for name in sqlite3odbc-cis.dll sqlite3.exe cis-dbc.exe cis-dbc-gui.exe; do
+        for name in sqlite3odbc-cis.dll sqlite3.exe cis-snapshot.exe cis-dbc.exe cis-dbc-gui.exe; do
             sign_one "$out/$arch/$name" "$arch/$name" || return 1
         done
     done
@@ -127,7 +127,7 @@ case "$mode" in
             # Output I/O failures must stop the build, never publish a partial copy.
             if [[ $layout == combined ]]; then
                 for arch in x64 x86 arm64; do
-                    cp "$stage/$arch"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-gui.exe} "$arch/"
+                    cp "$stage/$arch"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-snapshot.exe,cis-dbc.exe,cis-dbc-gui.exe} "$arch/"
                 done
                 cp "$stage"/{"$installer",setup.log} .
             else

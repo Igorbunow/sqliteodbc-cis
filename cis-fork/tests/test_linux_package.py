@@ -26,7 +26,7 @@ MACHINES = {(1, 3): ('i386', 'i386', 'x86'), (2, 62): ('amd64', 'x86_64', 'x86_6
 PACKAGE = os.environ.get('CIS_BUILD_VERSION') or (ROOT / 'cis-fork/VERSION').read_text().strip()
 LIBRARY = f'sqlite3odbc-cis-{PACKAGE}.so'
 UPSTREAM = (DRIVER / 'VERSION').read_text().strip()
-FILES = {LIBRARY, 'sqlite3', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
+FILES = {LIBRARY, 'sqlite3', 'cis-snapshot', 'README.md', 'license.terms', 'UNICODE-LICENSE.txt',
          'odbc.ini.example', 'build-info.txt', 'deploy-linux.py',
          'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'}
 UNIX_EXPORTS = {'SQLColumnPrivileges', 'SQLGetDiagRec', 'SQLGetInfo',
@@ -210,6 +210,9 @@ def main():
         library, cli = package / LIBRARY, package / 'sqlite3'
         elf(library, True)
         elf(cli, False)
+        elf(package / 'cis-snapshot', False)
+        from test_snapshot import verify as verify_snapshot
+        verify_snapshot(package / 'cis-snapshot', PACKAGE, full=args.regression)
         with patch.dict(os.environ, dict(HOME=tmp, ODBCSYSINI=tmp, ODBCINI=str(folder / '.odbc.ini'),
                                          ODBCINSTINI='odbcinst.ini')):
             compare_engines(argparse.Namespace(library=library, cli=cli, baseline=False), folder)

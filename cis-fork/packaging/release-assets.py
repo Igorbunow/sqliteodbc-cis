@@ -26,12 +26,18 @@ ALPHA1 = ('amd64', 'arm64', 'i386', 'amd64-musl', 'arm64-musl', 'i386-musl')
 PLATFORMS = ALPHA1 + ('armhf', 'riscv64', 'armhf-musl', 'riscv64-musl')
 
 
+def has_snapshots(version):
+    return tuple(map(int, version.split('-')[0].split('.'))) >= (0, 11, 0) and not re.fullmatch(
+        r'0\.11\.0-alpha\.[1-5](?:\.test\..+)?', version)
+
+
 def windows_layout(version):
     # The first three 0.10 development versions still shipped a two-CPU setup.
     core = tuple(map(int, version.split('-')[0].split('.')))
     if core < (0, 10, 0) or re.fullmatch(r'0\.10\.0-alpha\.[123](?:\.test\..+)?', version):
         return 'windows-x86-x64', WINDOWS_LEGACY
-    return 'windows-x86-x64-arm64', WINDOWS
+    extra = {f'{arch}/cis-snapshot.exe' for arch in ('arm64', 'x64', 'x86')} if has_snapshots(version) else set()
+    return 'windows-x86-x64-arm64', WINDOWS | extra
 
 
 def linux_targets(version):
@@ -55,6 +61,8 @@ def asset_names(version):
 def linux_files_for(version):
     # Select the exact layout by the requested version, never by missing archive members.
     files = LINUX | {f'sqlite3odbc-cis-{version}.so'}
+    if has_snapshots(version):
+        files.add('cis-snapshot')
     return files if version == '0.8.0' else files | MANAGER
 
 
@@ -127,7 +135,7 @@ def unpack(assets, folder, win, linux_packages, windows_files, linux_files):
                 path = folder / entry.name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(archive.extractfile(entry).read())
-                if path.name in ('sqlite3', 'cis-odbc'):
+                if path.name in ('sqlite3', 'cis-odbc', 'cis-snapshot'):
                     require(entry.mode & 0o111, f'{path.name} lacks execute permission')
                     path.chmod(0o755)
 

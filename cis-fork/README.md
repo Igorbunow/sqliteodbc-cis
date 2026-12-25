@@ -6,7 +6,13 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.11.0-alpha.5 preview.** Open **Access → Edit rules...** in Windows
+**0.11.0-alpha.6 preview.** The combined Windows installer pairs
+`cis-snapshot` with SQLite CLI. All ten Linux packages include the
+same tool. See [publishing read-only snapshots](tools/snapshot/README.md)
+before using it. A snapshot includes all data, even columns hidden
+by an Access policy.
+
+**Column grants since alpha.5.** Open **Access → Edit rules...** in Windows
 DSN setup to choose [table and column grants](packaging/LINUX.md#column-grants-in-0110-alpha5).
 SELECT and UPDATE have separate column lists. INSERT and DELETE apply
 to the whole table. Reconnect after saving. Access defaults to off.

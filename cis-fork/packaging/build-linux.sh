@@ -149,8 +149,9 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
     "$cc" "${abi[@]}" -shared -Wl,-Bsymbolic,--no-undefined,--version-script=driver.map -Wl,-soname,"$driver" \
         -o "package/$driver" sqlite3odbc.o sqlite3.o cis_unicode.o "${libraries[@]}" -lodbcinst -ldl -lm -pthread
     "$cc" "${abi[@]}" -o package/sqlite3 shell.o sqlite3.o cis_cli_init.o cis_unicode.o -ldl -lm -pthread
+    bash "$here/../tools/snapshot/link.sh" "$cc" "$version" package/cis-snapshot "${abi[@]}"
     # Reject a foreign manager or a compiler silently targeting a different ABI.
-    for file in "$driver" sqlite3 libodbc.so.2; do
+    for file in "$driver" sqlite3 cis-snapshot libodbc.so.2; do
         header=$(readelf -h "package/$file")
         case "$arch:$header" in
             amd64:*ELF64*"Advanced Micro Devices X86-64"*|i386:*ELF32*"Intel 80386"*|arm64:*ELF64*AArch64*) ;;
@@ -163,7 +164,9 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
             { echo "Expected $needed in $file" >&2; exit 1; }
     done
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" package/
-    cp "$here/LINUX.md" package/README.md
+    sed 's|../tools/snapshot/README.md|#publishing-read-only-snapshots|' "$here/LINUX.md" >package/README.md
+    printf '\n' >>package/README.md
+    cat "$here/../tools/snapshot/README.md" >>package/README.md
     cp "$here/deploy-linux.py" package/
     printf '[CISExample]\nDriver=/absolute/path/%s\nDatabase=/absolute/path/example.db\nNoCreat=1\nReadOnly=1\n' \
         "$driver" >package/odbc.ini.example
@@ -199,15 +202,16 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         fi
         echo 'manager=unixODBC-2.3.12-cis1'
         (cd "$root/cis-fork/tools/unixodbc" && sha256sum unixODBC-2.3.12-ansi-message.patch)
+        (cd "$here/../tools/snapshot" && sha256sum link.sh snapshot.c storage.c storage.h)
         sha256sum linux-odbc.rsp sqlite-features.rsp sqlite3/sqlite3.c sqlite3/shell.c \
             sqlite3odbc.c sqlite3odbc.h cis_unicode.c cis_cli_init.c *_table.h
-        for file in "$driver" sqlite3 libodbc.so.2; do
+        for file in "$driver" sqlite3 cis-snapshot libodbc.so.2; do
             echo "Dependencies of $file"
             readelf -d "package/$file" | awk '/NEEDED/ {print $NF}'
         done
     } >package/build-info.txt
     cd package
-    sha256sum "$driver" sqlite3 license.terms UNICODE-LICENSE.txt README.md odbc.ini.example build-info.txt \
+    sha256sum "$driver" sqlite3 cis-snapshot license.terms UNICODE-LICENSE.txt README.md odbc.ini.example build-info.txt \
         deploy-linux.py cis-odbc libodbc.so.2 unixODBC-LICENSE.txt unixODBC-source.tar.gz >SHA256SUMS
 )
 mkdir -p -- "$(dirname -- "$out")"

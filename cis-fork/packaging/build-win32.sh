@@ -52,6 +52,9 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         "${prefix}gcc" -O2 -static-libgcc @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
             -o package/sqlite3.exe sqlite3/shell.c sqlite3a10n.o cis_cli_init.o cis_unicode.o
         "${prefix}strip" package/sqlite3.exe
+        if [[ -n ${CIS_SNAPSHOT_STAGE:-} ]]; then
+            bash "$here/../tools/snapshot/link.sh" "${prefix}gcc" "$version" "$CIS_SNAPSHOT_STAGE/x86/cis-snapshot.exe"
+        fi
     } 2>&1 | tee package/build.log
     if grep -Eiq '(^|[[:space:]])warning([[:space:]:]|$)' package/build.log; then
         echo 'Compiler warnings in x86 build' >&2

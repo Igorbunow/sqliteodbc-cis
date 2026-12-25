@@ -12,7 +12,7 @@ from test_win32_package import PACKAGE, ROOT, check_pe, resources
 
 SETUP = f'sqliteodbc-cis-windows-{PACKAGE}.exe'
 TOOLS = ('cis-dbc.exe', 'cis-dbc-gui.exe')
-PROGRAMS = ('sqlite3odbc-cis.dll', 'sqlite3.exe', *TOOLS)
+PROGRAMS = ('sqlite3odbc-cis.dll', 'sqlite3.exe', 'cis-snapshot.exe', *TOOLS)
 DOCS = {'license.terms', 'UNICODE-LICENSE.txt', 'README.md', 'README-upstream.txt',
         'DBC.md', 'EXPAT-LICENSE.txt'}
 ARCHES = ('x86', 'x64', 'arm64')
@@ -29,7 +29,7 @@ def win7_image(path, machine=0x14c):
     require(struct.unpack_from('<HH', data, pe + 24 + 48) <= (6, 1), f'Newer subsystem: {path}')
     prefix = 'i686' if machine == 0x14c else 'x86_64'
     table = subprocess.check_output([prefix + '-w64-mingw32-objdump', '-p', path], text=True)
-    if path.name in PROGRAMS[:2]:
+    if path.name in PROGRAMS[:3]:
         require('TryAcquireSRWLockExclusive' in table, f'{path} missing native SQLite try-lock')
     for symbol in ('GetSystemTimePreciseAsFileTime',
                    'IsWow64Process2', 'GetMachineTypeAttributes', 'GetDpiForWindow'):
@@ -52,6 +52,8 @@ def check(package, commit, *, mode='local', signing='unsigned'):
               'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c']
     inputs.extend('cis-fork/packaging/' + name for name in
                   ('installer-options.nsh', 'installer-components.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh', 'sqlite-cli-clock.h'))
+    inputs.extend('cis-fork/tools/snapshot/' + name for name in
+                  ('link.sh', 'snapshot.c', 'storage.c', 'storage.h'))
     for name in inputs:
         require(f'{digest(ROOT / name)}  {name}' in info, f'Unexpected input {name}')
     win7_image(package / SETUP)
@@ -62,6 +64,7 @@ def check(package, commit, *, mode='local', signing='unsigned'):
         driver = package / arch / 'sqlite3odbc-cis.dll'
         names = check_pe(driver, True, arch == 'x64')
         check_pe(package / arch / 'sqlite3.exe', False, arch == 'x64')
+        check_pe(package / arch / 'cis-snapshot.exe', False, arch == 'x64')
         signature = names, resources(driver, PACKAGE)
         require(baseline is None or signature == baseline, 'Dialog or export differences')
         baseline = signature
@@ -74,7 +77,7 @@ def check(package, commit, *, mode='local', signing='unsigned'):
                     machine == (0x8664 if arch == 'x64' else 0x14c), f'Unexpected {arch}/{tool}')
     for name in PROGRAMS:
         test_winarm64.machine(package / 'arm64' / name)
-    test_winarm64.inspect(package / 'arm64', PACKAGE)
+    test_winarm64.inspect(package / 'arm64', PACKAGE, ('cis-snapshot.exe',))
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['7z', 'x', '-y', '-o' + tmp, package / SETUP], check=True, stdout=subprocess.DEVNULL)
         files = Path(tmp) / '$PLUGINSDIR'
@@ -86,7 +89,7 @@ def check(package, commit, *, mode='local', signing='unsigned'):
         print('PASS x86 installer, plug-ins and x86/x64 Windows 7 PE import checks')
         for name in sorted(PAYLOAD):
             require(digest(files / name) == digest(package / name), f'Archive mismatch {name}')
-    print('PASS combined package, 12 native programs, 6 shared documents, dialogs and ODBC exports')
+    print('PASS combined package, 15 native programs, 6 shared documents, dialogs and ODBC exports')
 
 
 if __name__ == '__main__':

@@ -34,7 +34,7 @@ def machine(path):
         # Keep the pinned UCRT toolchain's subsystem version on both DBC programs.
         require(struct.unpack_from('<HH', data, offset + 24 + 48) == (6, 0),
                 'Unexpected DBC subsystem version')
-    if path.name in (DLL, CLI):
+    if path.name in (DLL, CLI, 'cis-snapshot.exe'):
         source_id = re.search(rb'^#define SQLITE_SOURCE_ID\s+"([^"]+)"',
                               (ROOT / 'third_party/sqlite/sqlite3.h').read_bytes(), re.M)[1]
         require(source_id in data, 'SQLite source ID mismatch')
@@ -64,10 +64,10 @@ def manifest(package, commit):
     return version
 
 
-def inspect(package, version):
+def inspect(package, version, extra=()):
     from test_win32_package import resource, resources
     ui = {'comctl32.dll', 'comdlg32.dll', 'gdi32.dll', 'shell32.dll', 'user32.dll'}
-    for name in (DLL, CLI, DBC, GUI):
+    for name in (DLL, CLI, DBC, GUI, *extra):
         text = subprocess.check_output(['llvm-readobj', '--coff-imports', package / name], text=True)
         deps = {x.lower() for x in re.findall(r'^  Name: (\S+)', text, re.M)}
         expected = {'kernel32.dll'}

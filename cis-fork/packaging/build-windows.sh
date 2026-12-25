@@ -29,7 +29,7 @@ trap 'rm -rf -- "$work"' EXIT
 pkg="$work/package"
 mkdir -p "$pkg"/{x64,x86,arm64}
 unset MINGW_PREFIX
-export CIS_BUILD_VERSION="$version"
+export CIS_BUILD_VERSION="$version" CIS_SNAPSHOT_STAGE="$pkg"
 export SQLITE_SOURCE=bundled SQLITE_PROFILE=current DBC_WIN32=1
 # The x64 build supplies the x86 DBC tools as well. Never nest its installer.
 bash "$here/build-win64.sh" "$work/amd64"
@@ -40,6 +40,9 @@ check_inputs
     cd win32 && sha256sum --quiet -c SHA256SUMS)
 python3 -B cis-fork/tests/test_win32_package.py "$work/i686" --commit "$commit"
 cp "$work/amd64"/{license.terms,README-upstream.txt,README.md,UNICODE-LICENSE.txt,DBC.md,EXPAT-LICENSE.txt} "$pkg/"
+sed -i 's|tools/snapshot/README.md|#publishing-read-only-snapshots|' "$pkg/README.md"
+printf '\n' >>"$pkg/README.md"
+cat "$here/../tools/snapshot/README.md" >>"$pkg/README.md"
 cp "$work/amd64"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-gui.exe,build.log} "$pkg/x64/"
 cp "$work/i686"/{sqlite3odbc-cis.dll,sqlite3.exe,build.log} "$pkg/x86/"
 cp "$work/amd64"/win32/{cis-dbc.exe,cis-dbc-gui.exe} "$pkg/x86/"
@@ -47,6 +50,7 @@ cp "$work/aarch64/package"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-
 {
     printf 'package=%s\nmode=local\ncommit=%s\ntree=clean\ntarget=windows-x86-x64-arm64\n' "$version" "$commit"
     printf 'sqlite_source=bundled\nauthenticode=unsigned\n'
+    sha256sum cis-fork/tools/snapshot/{link.sh,snapshot.c,storage.c,storage.h}
     makensis -VERSION
     printf '\n'
     sha256sum cis-fork/packaging/{installer-windows.nsi,installer-options.nsh,installer-components.nsh,installer-shell.cpp,installer-known.h,build-installer.sh,sqlite-cli-clock.h,sqlite-features.rsp} third_party/sqlite/{sqlite3.c,shell.c}

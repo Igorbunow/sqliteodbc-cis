@@ -19,7 +19,7 @@ ENTRY = r'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\SQLiteODBC-CI
 DSN = r'HKCU\Software\ODBC\ODBC.INI\CIS_Disposable_Test'
 WINROOT = r'C:\Program Files\SQLiteODBC-CIS'
 TARGETS = (('x86', 8, 'i686', 32), ('x64', 16, 'x86_64', 64))
-OPTIONS = ((1, 'sqlite3.exe'), (2, 'cis-dbc-gui.exe'), (4, 'cis-dbc.exe'))
+OPTIONS = ((1, 'sqlite3.exe'), (1, 'cis-snapshot.exe'), (2, 'cis-dbc-gui.exe'), (4, 'cis-dbc.exe'))
 
 
 def exercise(package, work, wine, wine64, server, x86_only=False, express=False):
