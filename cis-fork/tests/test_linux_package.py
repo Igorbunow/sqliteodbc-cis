@@ -14,6 +14,7 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, require
 from test_engine_features import VERSION, digest, run as compare_engines
 from test_engine_options import scalar
+from test_linux_multifile import verify as verify_multifile
 from test_linux_preview import verify as verify_preview
 from test_odbc_inventory import EXPORTS
 from test_port_libraries import DRIVER, ROOT, check_connect, info_text, profiles
@@ -216,6 +217,7 @@ def main():
             example(folder, package)
             profiles(folder, library, UPSTREAM)
             verify_preview(library)
+            verify_multifile(library, full=args.regression)
             if args.regression:
                 failed = regression(folder, library, cli, args.fixture, args.allow_unixodbc_ansi_field)
         manifest(package, args.commit)

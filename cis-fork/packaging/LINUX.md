@@ -42,6 +42,62 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 2.3.12 converted Cyrillic SQL literals incorrectly before SQLite
 evaluated them. Wide calls preserved the text in both locales.
 
+## Multi-file profiles in 0.11.0-alpha.1
+
+This opt-in feature belongs to a named DSN. For example, a working
+library can join a read-only reference file and a writable stock file.
+Replace the driver and database paths with your absolute paths.
+
+~~~ini
+[Library]
+Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.1.so
+MultiFile=1
+Database=/data/library.db
+MainMode=RW
+FileCount=2
+File1Alias=ref
+File1Path=/data/reference.db
+File1Mode=RO
+File2Alias=stock
+File2Path=/data/stock.db
+File2Mode=RW
+~~~
+
+Use the same keys in a registered Windows DSN. The Files editor and
+combined catalog listing are planned for alpha.2. In alpha.1 use
+qualified SQL such as `SELECT * FROM stock.Parts`. The driver attaches
+existing files without creating tables or views. No migrations run.
+
+- `MultiFile` defaults to 0. Set it back to 0 to ignore the additional
+  entries. Reconnect after editing the DSN. Connection strings cannot
+  turn this mode on or off, replace the main path or change the list.
+- Use 1 through 10 additional files, numbered from 1 without gaps.
+  Give every file including main a mode. Use distinct ASCII aliases
+  with letters, digits and underscores, starting with a letter or
+  underscore. Avoid the reserved names main and temp. Paths are literal
+  absolute filenames. URI parameters, relative paths, environment
+  expansion and in-memory databases are outside this profile.
+- RO permits reading only. RW requires SQLite to open the file for
+  writing. Stored or requested ReadOnly and a pre-connect ODBC read-only
+  mode limit **all** files to RO, including in compatibility presets.
+  A per-file RO main can coexist with writable attachments. The ODBC
+  source reports read-only when all files are RO or query_only is on.
+  The [open mode](https://www.sqlite.org/c3ref/db_readonly.html) cannot
+  predict later locks, free space or journal permissions.
+- Missing, empty, invalid or duplicate files, repeated aliases and
+  unexpected fallback from RW to RO fail the entire connection with
+  SQLSTATE 08001. Check the main or FileN entry in the diagnostic.
+  File identity checks compare device and inode on Linux or volume
+  and file index on Windows at open time. Avoid moving or replacing
+  databases while clients are connected.
+- The active list is fixed. Client ATTACH and DETACH are denied.
+  Use a separate DSN for legacy AttachAs, LoadExt or the experimental
+  UnicodeSearch mode. A pool reset requiring physical reuse is refused.
+  Ordinary single-file DSNs keep their existing behavior.
+- In [WAL mode](https://sqlite.org/wal.html), crash recovery guarantees
+  apply to each file separately. Avoid relying on a single crash-safe
+  commit across multiple WAL files. File permissions remain essential.
+
 ## Check and try the package
 
 1. Keep the directory together. From that directory run

@@ -26,7 +26,8 @@ Earlier milestone descriptions below record their original scope and results.
 | 13 · 0.10 | Linux i386 with glibc | Exercise the complete 32-bit ODBC path. |
 | 14 · 0.10 | Linux amd64, i386 and arm64 with musl | Match the target libc throughout the client stack. |
 | 15 · 0.10 | Linux ARMv7 hard float and RV64GC | Package the two remaining direct-test targets with both glibc and musl. |
-| 16 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
+| 16 · 0.11 | [Multi-file libraries, access control and snapshots](#011-multi-file-libraries-and-access-control) | Keep reference catalogs read-only while editing working data. |
+| 17 · Later | Additional architectures and optional interfaces | Select by workload and available test platforms. |
 
 Keep the driver general-purpose. Preserve ordinary SQL, ANSI and Unicode
 clients, existing DSNs, transaction semantics and side-by-side installation.
@@ -1122,6 +1123,44 @@ manager. System manager comparisons require a specific reason.
 **Released 2026-12-25 UTC.** The [installed draft and live applications](tests/WINDOWS-ACCEPTANCE.md#live-applications-v0100)
 passed acceptance. All 14 assets matched after publication as Stable
 and Latest. Native ARMv7 and RV64GC qualification remains open.
+
+## 0.11 Multi-file libraries and access control
+
+**Agreed scope.** Keep MultiFile and access control independent. Both
+default off. Saving a disabled feature retains its definitions for the
+next connection. Test all four combinations, including each feature on
+a single DSN without the other one. A restriction at any applicable
+level wins. Never silently discard an invalid active profile.
+
+The 0.10.0 Linux amd64 baseline with bundled unixODBC could join files
+after manual ATTACH. With a read-only main and writable attachment the
+driver reported a read-only source even after committing a write to the
+attachment. Unqualified listings returned main only. SQLite accepted
+a second name for the same file through a hard link. A view expression
+casting 9007199254740993 to BIGINT reported INT through SQLColumns,
+WVARCHAR for an empty SELECT and BIGINT with rows. Declared generated
+BIGINT columns already retained their type.
+
+| Step | Scope | Acceptance |
+| --- | --- | --- |
+| alpha.1 | MF-1, MF-3, MF-4. [Named file profiles](packaging/LINUX.md#multi-file-profiles-in-0110-alpha1) | Exercise separate RO and RW modes, file identity, connection-wide limits, commit, rollback, failure cleanup, profile replay and the ordinary single-file path. |
+| alpha.2 | MF-2, MF-5. File list and catalog discovery | Compact Files tab in Windows Setup with multi-select, alias, location, requested and actual mode, remove and test actions. Check SQLTables and SQLColumns across catalogs, including namesakes, literal names, patterns where applicable and shadow filtering. Align keys and privileges. |
+| alpha.3 | MF-6, MF-7. Selected TEMP views and expression metadata | Use unique, explicit names and qualified sources. Support flat read-only views for clients with no catalog selection. Check declared output types, including empty, NULL and BIGINT results through SQLColumns, SQLDescribeCol and descriptors. Test actual visibility and reading in Capture CIS and Altium. |
+| alpha.4 | AC-1, AC-2. One SQLite authorizer and table permissions | Add a separate Access switch. Enforce per-catalog table permissions on reads, INSERT, UPDATE and DELETE. Preserve file and Unicode preview restrictions. Check direct, prepared and recompiled SQL, views, triggers, catalog access, BLOB I/O and cursor writes. |
+| alpha.5 | AC-3, AC-4. Column permissions and policy editor | Limit reads and UPDATE by column. INSERT and DELETE remain table decisions. Show effective permissions and their causes. Check metadata consistency, COUNT, expressions, wildcard projection, editing and reconnects. |
+| alpha.6 | SYNC-1, SYNC-2. Separate snapshot and publication tool | Use Online Backup, handle busy writers and cancellation, verify each file, publish a versioned read-only set and preserve rollback and existing readers. Document that separate copies can reflect different commit times. |
+
+The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
+applies within a connection. Users with file access can open another
+connection outside this DSN. Protect files and policy configuration
+with OS permissions. A [backup](https://www.sqlite.org/backup.html)
+includes the entire source, including data hidden from an ODBC client.
+Keep snapshots separate from any filtered export.
+
+AC-5 needs an OS identity and group membership contract. SYNC-3 needs
+ownership, key coverage and conflict rules for every writer. Defer both
+to separate decisions. Retain the 0.10 target matrix and routine test
+selection. Require an explicit RC decision after reviewing the evidence.
 
 ## Later work
 

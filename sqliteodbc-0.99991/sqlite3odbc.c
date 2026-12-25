@@ -7002,6 +7002,282 @@ journalResult(void *arg, int count, char **values, char **names)
     return 0;
 }
 
+/* Multi-file profiles belong to the named DSN. The ordinary single-file
+ * connection path and legacy AttachAs retain their original semantics. */
+#if !defined(WITHOUT_DRIVERMGR) && !defined(SQLITE_DYNLOAD) && \
+    defined(HAVE_SQLITE3VFS) && HAVE_SQLITE3VFS && SQLITE_VERSION_NUMBER >= 3037000
+#define CIS_MULTI_FILE 1
+#define MF_MAX_FILES 10
+#if defined(_WIN32) || defined(_WIN64)
+static int read_profile_path(const char *, const WCHAR *, char *, int);
+#else
+#include <sys/stat.h>
+#endif
+
+typedef struct {
+    char path[1040];
+    char alias[64];
+    int ro;
+    sqlite3_uint64 volume, id;
+} MultiFile;
+
+static int
+mf_error(DBC *d, int slot, int rc, const char *reason)
+{
+    char key[24];
+
+    if (slot > 0) snprintf(key, sizeof(key), "File%d", slot);
+    else strcpy(key, slot == 0 ? "main" : "profile");
+    setstatd(d, rc, "MultiFile %s: %s", "08001", key, reason);
+    return 0;
+}
+
+static int
+mf_read(DBC *d, const char *dsn, const char *key, char *value, int size)
+{
+    int n;
+    (void)d;
+    value[0] = 0;
+    n = SQLGetPrivateProfileString(dsn, key, "", value, size, ODBC_INI);
+    return n >= 0 && n < size - 1;
+}
+
+static int
+mf_path(DBC *d, const char *dsn, const char *key, char *path, int size)
+{
+#if defined(_WIN32) || defined(_WIN64)
+    WCHAR wide[32];
+    (void)d;
+    return MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) &&
+           read_profile_path(dsn, wide, path, size) && *path;
+#else
+    return mf_read(d, dsn, key, path, size) && *path;
+#endif
+}
+
+/* Compare file identities before opening any schema and verify them again
+ * against SQLite's resolved filenames. Paths alone miss hard links. */
+static int
+mf_identity(MultiFile *file, const char *path)
+{
+    if (!path || !*path) return 0;
+#if defined(_WIN32) || defined(_WIN64)
+    WCHAR wide[1040];
+    BY_HANDLE_FILE_INFORMATION info;
+    HANDLE handle;
+    int ok;
+    if (!((path[1] == ':' && (path[2] == '/' || path[2] == '\\')) ||
+          (path[0] == '\\' && path[1] == '\\' && path[2] != '.' && path[2] != '?')))
+        return 0;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, array_size(wide)))
+        return 0;
+    handle = CreateFileW(wide, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                         FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    ok = GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info);
+    CloseHandle(handle);
+    if (!ok || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (!info.nFileSizeHigh && info.nFileSizeLow < 100)) return 0;
+    file->volume = info.dwVolumeSerialNumber;
+    file->id = ((sqlite3_uint64)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+#else
+    struct stat info;
+    if (*path != '/' || stat(path, &info) || !S_ISREG(info.st_mode) ||
+        info.st_size < 100) return 0;
+    file->volume = info.st_dev;
+    file->id = info.st_ino;
+#endif
+    return file->id != 0;
+}
+
+static int
+mf_same(const MultiFile *a, const MultiFile *b)
+{
+    return a->volume == b->volume && a->id == b->id;
+}
+
+static int
+mf_alias(const char *name)
+{
+    const char *p = name;
+    if (!*name || (*name >= '0' && *name <= '9') ||
+        !strcasecmp(name, "main") || !strcasecmp(name, "temp")) return 0;
+    for (; *p; ++p) {
+        if ((*p < 'A' || *p > 'Z') && (*p < 'a' || *p > 'z') &&
+            (*p < '0' || *p > '9') && *p != '_') return 0;
+    }
+    return 1;
+}
+
+static int
+mf_files(DBC *d, const char *dsn, const char *main_path, MultiFile *files)
+{
+    char key[32], value[32];
+    int i, j, count;
+
+    if (!mf_read(d, dsn, "FileCount", value, sizeof(value)) ||
+        !*value || strlen(value) > 2 || strspn(value, "0123456789") != strlen(value) ||
+        (count = atoi(value)) < 1 || count > MF_MAX_FILES)
+        return mf_error(d, -1, -1, "invalid FileCount");
+    for (i = 0; i <= count; ++i) {
+        MultiFile *file = &files[i];
+        if (i == 0) {
+            if (strlen(main_path) >= sizeof(file->path))
+                return mf_error(d, i, -1, "Database path too long");
+            strcpy(file->path, main_path);
+            strcpy(file->alias, "main");
+            strcpy(key, "MainMode");
+        } else {
+            snprintf(key, sizeof(key), "File%dAlias", i);
+            if (!mf_read(d, dsn, key, file->alias, sizeof(file->alias)) ||
+                !mf_alias(file->alias))
+                return mf_error(d, i, -1, "invalid or reserved alias");
+            snprintf(key, sizeof(key), "File%dPath", i);
+            if (!mf_path(d, dsn, key, file->path, sizeof(file->path)))
+                return mf_error(d, i, -1, "missing or invalid path");
+            snprintf(key, sizeof(key), "File%dMode", i);
+        }
+        if (!mf_read(d, dsn, key, value, sizeof(value)) ||
+            (strcasecmp(value, "RO") && strcasecmp(value, "RW")))
+            return mf_error(d, i, -1, i ? "expected RO or RW" : "invalid MainMode");
+        file->ro = d->main_ro || !strcasecmp(value, "RO");
+        if (!mf_identity(file, file->path))
+            return mf_error(d, i, SQLITE_CANTOPEN, "expected an existing database at an absolute path");
+        for (j = 0; j < i; ++j) {
+            if (!strcasecmp(file->alias, files[j].alias))
+                return mf_error(d, i, -1, "duplicate alias");
+            if (mf_same(file, &files[j]))
+                return mf_error(d, i, -1, "duplicate database file");
+        }
+    }
+    return count;
+}
+
+/* Encode literal filenames. Only the driver supplies URI options. */
+static void
+mf_uri(const MultiFile *file, char *uri)
+{
+    const unsigned char *p = (const unsigned char *)file->path;
+    static const char hex[] = "0123456789ABCDEF";
+    strcpy(uri, "file:");
+    uri += 5;
+#if defined(_WIN32) || defined(_WIN64)
+    if (p[1] == ':') *uri++ = '/';
+    else { *uri++ = '/'; *uri++ = '/'; }
+#endif
+    for (; *p; ++p) {
+        unsigned char c = *p;
+#if defined(_WIN32) || defined(_WIN64)
+        if (c == '\\') c = '/';
+#endif
+        if (c == '?' || c == '#' || c == '%' || c == '\\') {
+            *uri++ = '%';
+            *uri++ = hex[c >> 4];
+            *uri++ = hex[c & 15];
+        } else *uri++ = (char)c;
+    }
+    strcpy(uri, file->ro ? "?mode=ro" : "?mode=rw");
+}
+
+/* A client must not replace a managed catalog or attach a second handle
+ * to a file with a different access mode. */
+static int
+mf_authorize(void *arg, int op, const char *a, const char *b,
+             const char *catalog, const char *source)
+{
+    (void)arg; (void)a; (void)b; (void)catalog; (void)source;
+    return op == SQLITE_ATTACH || op == SQLITE_DETACH ? SQLITE_DENY : SQLITE_OK;
+}
+
+static int
+mf_attach(sqlite3 *db, const char *uri, const char *alias)
+{
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(db, "ATTACH DATABASE ?1 AS ?2", -1, &stmt, NULL);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 1, uri, -1, SQLITE_STATIC);
+    if (rc == SQLITE_OK) rc = sqlite3_bind_text(stmt, 2, alias, -1, SQLITE_STATIC);
+    if (rc == SQLITE_OK) rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
+/* The caller closes the whole handle on failure. No partial profile can
+ * reach the client. No file is opened with SQLITE_OPEN_CREATE. */
+static int
+mf_open(DBC *d, const char *dsn, const char *path)
+{
+    MultiFile files[MF_MAX_FILES + 1], actual;
+    char uri[3 * sizeof(files[0].path) + 24], sql[160];
+    int count = mf_files(d, dsn, path, files);
+    int rc, i;
+
+    if (!count) return 0;
+    for (i = 0; i <= count; ++i) {
+        const MultiFile *file = &files[i];
+        const char *alias = file->alias;
+        mf_uri(file, uri);
+        if (!i) {
+            /* SQLite caps ATTACH by the connection flags. URI mode restricts
+             * main independently, including a read-only main with RW peers. */
+            int flags = d->main_ro ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE;
+            rc = sqlite3_open_v2(uri, &d->sqlite, flags | SQLITE_OPEN_URI, NULL);
+            if (rc == SQLITE_OK && count > sqlite3_limit(d->sqlite, SQLITE_LIMIT_ATTACHED, -1))
+                return mf_error(d, -1, -1, "FileCount exceeds SQLite attachment limit");
+        } else {
+            rc = mf_attach(d->sqlite, uri, alias);
+        }
+        if (rc != SQLITE_OK)
+            return mf_error(d, i, rc, file->ro ? "cannot open RO database" : "cannot open RW database");
+        if (sqlite3_db_readonly(d->sqlite, alias) != file->ro)
+            return mf_error(d, i, SQLITE_READONLY, file->ro ? "RO mode unavailable" : "RW mode unavailable");
+        if (!mf_identity(&actual, sqlite3_db_filename(d->sqlite, alias)) || !mf_same(file, &actual))
+            return mf_error(d, i, SQLITE_CANTOPEN, "database identity changed");
+        sqlite3_snprintf(sizeof(sql), sql, "SELECT 1 FROM \"%w\".sqlite_master LIMIT 1", alias);
+        rc = sqlite3_exec(d->sqlite, sql, NULL, NULL, NULL);
+        if (rc != SQLITE_OK) return mf_error(d, i, rc, "cannot read database schema");
+        if (!file->ro && !d->mf_writable[0]) strcpy(d->mf_writable, alias);
+    }
+    rc = sqlite3_set_authorizer(d->sqlite, mf_authorize, NULL);
+    if (rc != SQLITE_OK) return mf_error(d, -1, rc, "cannot protect attachment list");
+    return 1;
+}
+#endif
+
+static int
+mf_profile(DBC *d, const char *dsn, char *path, int size, int option_ro, int incompatible)
+{
+    d->multi_file = 0;
+    d->mf_writable[0] = 0;
+#ifdef CIS_MULTI_FILE
+    if (dsn && *dsn) {
+        char value[32];
+        if (!mf_read(d, dsn, "MultiFile", value, sizeof(value)))
+            return mf_error(d, -1, -1, "invalid MultiFile setting");
+        if (!*value || !strcmp(value, "0") || !strcasecmp(value, "no") ||
+            !strcasecmp(value, "false")) return 1;
+        if (!multi_enabled(value))
+            return mf_error(d, -1, -1, "invalid MultiFile setting");
+        if (d->unicode_search || incompatible)
+            return mf_error(d, -1, -1, "incompatible with UnicodeSearch, AttachAs or LoadExt");
+        if (!mf_path(d, dsn, "Database", path, size))
+            return mf_error(d, 0, -1, "missing or invalid Database path");
+        if (!mf_read(d, dsn, "ReadOnly", value, sizeof(value)))
+            return mf_error(d, -1, -1, "invalid ReadOnly setting");
+        d->main_ro = d->main_ro || d->requested_ro || option_ro || getbool(value);
+        d->multi_file = 1;
+    }
+#else
+    (void)dsn; (void)path; (void)size; (void)option_ro; (void)incompatible;
+#endif
+    return 1;
+}
+
+static int
+connection_ro(DBC *d)
+{
+    return d->multi_file ? !d->mf_writable[0] : d->main_ro;
+}
+
 /**
  * Open SQLite database file given file name and flags.
  * @param d DBC pointer
@@ -7055,6 +7331,19 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 	d->sqlite = NULL;
     }
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
+#ifdef CIS_MULTI_FILE
+    if (d->multi_file) {
+        if (!mf_open(d, dsn, name)) {
+            if (d->sqlite) sqlite3_close(d->sqlite);
+            d->sqlite = NULL;
+            d->pwd = NULL;
+            d->pwdLen = 0;
+            return SQL_ERROR;
+        }
+        rc = SQLITE_OK;
+        goto opened;
+    }
+#endif
     if (d->nocreat) {
 	flags &= ~ SQLITE_OPEN_CREATE;
     }
@@ -7149,6 +7438,9 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 #endif
     rc = sqlite3_open(name, &d->sqlite);
 #endif /* !HAVE_SQLITE3VFS */
+#ifdef CIS_MULTI_FILE
+opened:
+#endif
     failure.code = 0;
     if (rc != SQLITE_OK) capture_failure(&failure, d->sqlite, rc, 0);
 #if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3007011
@@ -11298,6 +11590,14 @@ database_readonly(DBC *d, const char *catalog, int *readonly)
     sqlite3_finalize(stmt);
     /* Older SQLite versions ignore unknown pragmas. */
     return rc == SQLITE_ROW || rc == SQLITE_DONE ? SQLITE_OK : rc;
+}
+
+/* A mixed connection is writable if any managed file is writable.
+ * database_readonly also accounts for live PRAGMA query_only. */
+static int
+connection_readonly(DBC *d, int *readonly)
+{
+    return database_readonly(d, d->mf_writable[0] ? d->mf_writable : "main", readonly);
 }
 
 /* Use the schema-qualified PRAGMA directly. A user table can itself be
@@ -21431,7 +21731,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         else
 #endif
         if (d->sqlite) {
-            int rc = database_readonly(d, "main", &readonly);
+            int rc = connection_readonly(d, &readonly);
             if (rc != SQLITE_OK) {
                 setstatd(d, rc, "cannot read query_only", *d->ov3 ? "HY000" : "S1000");
                 return SQL_ERROR;
@@ -22576,7 +22876,7 @@ drvgetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         break;
     }
     case SQL_ATTR_ACCESS_MODE:
-	*((SQLINTEGER *) val) = (d->sqlite ? d->main_ro : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) val) = (d->sqlite ? connection_ro(d) : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	*buflen = sizeof (SQLINTEGER);
 	break;
     case SQL_ATTR_AUTOCOMMIT:
@@ -22739,12 +23039,12 @@ drvsetaccess(DBC *d, SQLULEN mode)
     }
     if (d->sqlite && d->trace) {
         fprintf(d->trace, "-- access post_connect_ro=%d actual_ro=%d\n",
-                mode == SQL_MODE_READ_ONLY, !!d->main_ro);
+                mode == SQL_MODE_READ_ONLY, !!connection_ro(d));
         fflush(d->trace);
     }
     if (!d->sqlite) {
         d->requested_ro = mode == SQL_MODE_READ_ONLY;
-    } else if (d->main_ro != (mode == SQL_MODE_READ_ONLY)) {
+    } else if (connection_ro(d) != (mode == SQL_MODE_READ_ONLY)) {
         setstatd(d, -1, "access mode fixed at open", "01S02");
         return SQL_SUCCESS_WITH_INFO;
     }
@@ -23181,7 +23481,7 @@ drvgetconnectoption(SQLHDBC dbc, SQLUSMALLINT opt, SQLPOINTER param, int wide)
     }
     switch (opt) {
     case SQL_ACCESS_MODE:
-	*((SQLINTEGER *) param) = (d->sqlite ? d->main_ro : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
+	*((SQLINTEGER *) param) = (d->sqlite ? connection_ro(d) : d->requested_ro) ? SQL_MODE_READ_ONLY : SQL_MODE_READ_WRITE;
 	break;
     case SQL_AUTOCOMMIT:
 	*((SQLINTEGER *) param) =
@@ -23805,6 +24105,8 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     if (dsn_policy(buf, "AdvisoryAccessMode")) d->main_ro = 0;
 #endif
     d->main_ro = d->main_ro || d->unicode_search || getbool(roflag);
+    if (!mf_profile(d, buf, dbname, sizeof(dbname), 0, loadext[0] || attas[0]))
+        return SQL_ERROR;
     if (d->trace) fprintf(d->trace, "-- SQLConnect database=profile stored_ro=%d\n", !!getbool(roflag));
     d->fksupport = getbool(fkflag);
     d->jdconv = getbool(jdflag);
@@ -23823,7 +24125,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     ret = dbopen(d, dbname, isu, buf, sflag, spflag, ntflag,
 		  jmode, busy);
     ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -24020,7 +24322,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     DBC *d;
     int len;
     SQLRETURN ret, output = SQL_SUCCESS;
-    char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[SQL_MAX_MESSAGE_LENGTH];
+    char buf[SQL_MAX_MESSAGE_LENGTH * 8], dbname[1040];
     char seconds[32];
     char exactdec[32] = "";
     char bigtext[32] = "";
@@ -24305,6 +24607,8 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
         return SQL_ERROR;
     }
     d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
+    if (!mf_profile(d, dsn, dbname, sizeof(dbname), 0, loadext[0] || attas[0]))
+        return SQL_ERROR;
     if (!dbname[0] && !dsn[0]) {
 	strcpy(dsn, "SQLite");
 	strncpy(dbname, buf, sizeof (dbname));
@@ -24386,7 +24690,7 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     ret = dbopen(d, dbname, 0, dsn, sflag, spflag, ntflag, jmode, busy);
     ret = metrics_open(d, ret, multi_enabled(metrics), metrics_dir);
     memset(pwd, 0, sizeof (pwd));
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
 	dbloadext(d, loadext);
 	dbattas(d, attas);
     }
@@ -31941,8 +32245,8 @@ dbc_launch(DBC *d, DBC_CALL kind, SQLSMALLINT action, const char *input,
     if (!d->sqlite) {
         view->dbname = view->dsn = NULL;
     } else {
-        if (database_readonly(d, "main", &job->readonly) != SQLITE_OK)
-            job->readonly = d->main_ro;
+        if (connection_readonly(d, &job->readonly) != SQLITE_OK)
+            job->readonly = connection_ro(d);
         job->columns = sqlite3_limit(d->sqlite, SQLITE_LIMIT_COLUMN, -1);
         job->row_size = sqlite3_limit(d->sqlite, SQLITE_LIMIT_LENGTH, -1);
         job->sql_length = sqlite3_limit(d->sqlite, SQLITE_LIMIT_SQL_LENGTH, -1);
@@ -34172,6 +34476,12 @@ retry:
                            multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr);
     d->main_ro = stored_ro || d->unicode_search || (d->requested_ro && !advisory) ||
                  (option_ro && !ignore_connection_ro);
+    if (!mf_profile(d, defaultdsn ? NULL : dsn, dbname,
+                    sizeof(setupdlg->attr[KEY_DBNAME].attr), option_ro,
+                    setupdlg->attr[KEY_LOADEXT].attr[0] || setupdlg->attr[KEY_ATTAS].attr[0])) {
+        xfree(setupdlg);
+        return SQL_ERROR;
+    }
     if (connOut || connOutLen) {
         char buf[SQL_MAX_MESSAGE_LENGTH * 8];
         char timeout[32];
@@ -34294,7 +34604,7 @@ retry:
 	   sizeof (setupdlg->attr[KEY_PASSWD].attr));
     ret = metrics_open(d, ret, multi_enabled(setupdlg->attr[KEY_METRICS].attr),
                        setupdlg->attr[KEY_METRICS_DIR].attr);
-    if (SQL_SUCCEEDED(ret) && !d->unicode_search) {
+    if (SQL_SUCCEEDED(ret) && !d->unicode_search && !d->multi_file) {
 	dbloadext(d, setupdlg->attr[KEY_LOADEXT].attr);
 	dbattas(d, setupdlg->attr[KEY_ATTAS].attr);
     }

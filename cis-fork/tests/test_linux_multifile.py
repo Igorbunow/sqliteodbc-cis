@@ -1,0 +1,219 @@
+"""Exercise named multi-file profiles without registering a system DSN."""
+from contextlib import closing
+import ctypes as C
+from hashlib import sha256
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+from unittest.mock import patch
+
+from test_cursor_values import CursorAPI, I, P, S, require
+from test_engine_options import failure, scalar
+from test_port_libraries import info_text
+
+
+def exercise(api, db, login, negative, full):
+    def connect(name, extra=''):
+        if login:
+            return api.login(db, api.inbuf(name), -3, None, 0, None, 0)
+        return api.connect(db, None, api.inbuf(f'DSN={name};' + extra), -3,
+                           output, 4096, C.byref(S()), 0)
+
+    output = C.create_string_buffer(4096 * api.unit)
+    for name, main, inv in [('Mixed', True, False), ('Reverse', False, True),
+                            ('Read', False, False), ('Write', True, True),
+                            ('Global', False, False)]:
+        extra = 'MultiFile=0;File1Mode=RW;Database=:memory:;ReadOnly=0;'
+        api.ok(connect(name, extra), 'Open ' + name)
+        try:
+            require(scalar(api, db, 'SELECT qty FROM inv.Stock JOIN main.Parts USING(id)') == '2',
+                    'Wrong attached data')
+            require(info_text(api, db, 25) == ('N' if main or inv else 'Y'), 'Access summary')
+            if api.direct:
+                access, length = I(-1), I()
+                api.ok(api.getdb(db, 101, C.byref(access), C.sizeof(access), C.byref(length)), 'Read mode')
+                require(access.value == int(not main and not inv), 'SQL_ATTR_ACCESS_MODE mismatch')
+            if not login:
+                replay = output.raw.decode(api.encoding).split('\0', 1)[0]
+                require('File1' not in replay and 'MultiFile' not in replay and ':memory:' not in replay,
+                        'Unexpected connection string')
+            api.sql(db, 'BEGIN')
+            for allowed, sql in [(main, 'UPDATE main.Parts SET price=3'),
+                                 (inv, 'UPDATE inv.Stock SET qty=4')]:
+                if allowed:
+                    api.sql(db, sql)
+                else:
+                    with api.handle(3, db) as st:
+                        api.expect_state(st, api.exec(st, api.inbuf(sql), -3), '25006')
+            api.sql(db, 'ROLLBACK')
+            require(scalar(api, db, 'SELECT price*qty FROM main.Parts JOIN inv.Stock USING(id)') == '22',
+                    'Rollback failed')
+            if name == 'Reverse':
+                api.sql(db, 'BEGIN')
+                api.sql(db, 'UPDATE inv.Stock SET qty=4')
+                api.sql(db, 'COMMIT')
+                require(scalar(api, db, 'SELECT qty FROM inv.Stock') == '4', 'Commit failed')
+                api.sql(db, 'UPDATE inv.Stock SET qty=2')
+            if name == 'Mixed':
+                failure(api, db, "ATTACH ':memory:' AS extra", 23)
+                with api.handle(3, db) as st:
+                    rc = api.prepare(st, api.inbuf('DETACH inv'), -3)
+                    if rc == 0:
+                        rc = api.execute(st)
+                    require(rc == -1, 'Prepared DETACH was allowed')
+                    code = I()
+                    api.ok(api.rec(3, st, 1, C.create_string_buffer(6 * api.unit), C.byref(code),
+                                   C.create_string_buffer(1024), 512, C.byref(S())), 'DETACH diagnostic')
+                    require(code.value == 23, 'Expected SQLITE_AUTH')
+                api.sql(db, 'PRAGMA query_only=ON')
+                require(info_text(api, db, 25) == 'Y', 'Live query_only ignored')
+        finally:
+            api.ok(api.disconnect(db), 'Disconnect')
+
+        if not login and name == 'Reverse':
+            api.ok(api.connect(db, None, api.inbuf(replay), -3, output, 4096, C.byref(S()), 0),
+                   'Reopen completed connection string')
+            try:
+                failure(api, db, 'UPDATE main.Parts SET price=8', 8)
+                api.sql(db, 'UPDATE inv.Stock SET qty=2')
+            finally:
+                api.ok(api.disconnect(db), 'Disconnect replay')
+    if not full:
+        return
+    api.ok(api.setdb(db, 101, P(1), 0), 'Require read-only before open')
+    api.ok(connect('Write'), 'Connect with read-only requested')
+    try:
+        require(info_text(api, db, 25) == 'Y', 'Pre-connect mode ignored')
+        failure(api, db, 'UPDATE inv.Stock SET qty=4', 8)
+    finally:
+        api.ok(api.disconnect(db), 'Disconnect')
+    api.ok(api.setdb(db, 101, P(0), 0), 'Restore connection mode')
+    for name, reason in negative.items():
+        rc = connect(name)
+        if rc >= 0:
+            api.disconnect(db)
+        require(rc == -1, 'Expected refusal for ' + name)
+        if api.direct:
+            msg = C.create_string_buffer(1024)
+            state = C.create_string_buffer(6 * api.unit)
+            api.ok(api.rec(2, db, 1, state, C.byref(I()), msg, 512, C.byref(S())), 'Read refusal')
+            require(state.raw.decode(api.encoding).rstrip('\0') == '08001' and
+                    reason in msg.raw.decode(api.encoding), f'{name}: {msg.raw.decode(api.encoding)!r}')
+    if not login:
+        api.ok(connect('Write', 'ReadOnly=1;'), 'Connection read-only')
+        try:
+            require(info_text(api, db, 25) == 'Y', 'ReadOnly ignored')
+            failure(api, db, 'UPDATE inv.Stock SET qty=4', 8)
+        finally:
+            api.ok(api.disconnect(db), 'Disconnect')
+    api.ok(connect('Triple'), 'Reconnect after failure')
+    try:
+        require(scalar(api, db, 'SELECT qty+value FROM inv.Stock JOIN ref.Lookup USING(id)') == '9',
+                'Third database')
+        failure(api, db, 'DELETE FROM ref.Lookup', 8)
+    finally:
+        api.ok(api.disconnect(db), 'Disconnect')
+    api.ok(connect('Ten'), 'Maximum attachments')
+    try:
+        require(scalar(api, db, 'SELECT count(*) FROM pragma_database_list WHERE name<>\'temp\'') == '11',
+                'Attachment count')
+        if api.direct:
+            api.expect_state(db, api.setdb(db, 116, P(1), 0), 'HYC00', 2)
+    finally:
+        api.ok(api.disconnect(db), 'Disconnect')
+    api.ok(connect('Off', 'MultiFile=1;'), 'Ordinary connection')
+    try:
+        require(scalar(api, db, 'SELECT count(*) FROM pragma_database_list WHERE name IN (\'inv\',\'ref\')')
+                == '0', 'Files survived disconnect')
+        api.sql(db, "ATTACH ':memory:' AS extra")
+        api.sql(db, 'DETACH extra')
+    finally:
+        api.ok(api.disconnect(db), 'Disconnect')
+
+
+def verify(driver, full=True):
+    with tempfile.TemporaryDirectory(prefix='cis-files-') as tmp:
+        root = Path(tmp)
+        parts = root / 'Детали %23.db'
+        stock = root / "Склад ' #?mode=ro.db"
+        ref = root / 'Ref.db'
+        for path, table in [(parts, 'Parts(price INTEGER, id INTEGER)'),
+                            (stock, 'Stock(qty INTEGER, id INTEGER)'), (ref, 'Lookup(value INTEGER, id INTEGER)')]:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE ' + table)
+                name = table.split('(')[0]
+                db.execute(f'INSERT INTO {name} VALUES(?,1)', ({parts: 11, stock: 2, ref: 7}[path],))
+        before = sha256(parts.read_bytes()).digest()
+        link, sym = root / 'link.db', root / 'symbolic.db'
+        link.hardlink_to(parts)
+        sym.symlink_to(stock)
+        missing = root / 'Missing.db'
+        bad = root / 'NotSQLite.db'
+        bad.write_bytes(b'x' * 1024)
+        locked = root / 'ReadOnly.db'
+        locked.write_bytes(stock.read_bytes())
+        locked.chmod(0o444)
+        ini = root / '.odbc.ini'
+        negative = {}
+        with ini.open('w', encoding='utf-8') as out:
+            def profile(name, reason='', main='RW', mode='RO', path=stock, alias='inv',
+                        base=parts, enabled=1, count=1, second=ref, extra=''):
+                if reason:
+                    negative[name] = reason
+                print(f'[{name}]\nDriver={driver}\nDatabase={base}\nMultiFile={enabled}\nMainMode={main}\n'
+                      f'FileCount={count}\nFile1Alias={alias}\nFile1Path={path}\nFile1Mode={mode}\n'
+                      f'File2Alias=ref\nFile2Path={second}\nFile2Mode=RO\n{extra}\n', file=out)
+
+            profile('Mixed')
+            profile('Reverse', main='RO', mode='RW')
+            profile('Write', mode='RW')
+            profile('Read', main='RO')
+            profile('Global', mode='RW', extra='ReadOnly=1')
+            profile('Off', path=missing, enabled=0)
+            profile('Triple', count=2)
+            profiles = []
+            for i in range(3, 11):
+                other = root / f'File{i}.db'
+                other.write_bytes(ref.read_bytes())
+                profiles.extend([f'File{i}Alias=f{i}', f'File{i}Path={other}', f'File{i}Mode=RO'])
+            profile('Ten', count=10, extra='\n'.join(profiles))
+            profile('BadSwitch', 'MultiFile', enabled='maybe')
+            profile('BadCount', 'FileCount', count=11)
+            profile('BadMain', 'MainMode', main='auto')
+            profile('Missing', 'File1', path=missing, mode='RW')
+            profile('MissingMain', 'main', base=missing)
+            profile('Duplicate', 'File1', path=parts)
+            profile('HardLink', 'File1', path=link)
+            profile('SymLink', 'File2', count=2, second=sym)
+            profile('BadAlias', 'File1', alias='a b')
+            profile('SameAlias', 'File2', alias='REF', count=2)
+            profile('MainAlias', 'File1', alias='MaIn')
+            profile('TempAlias', 'File1', alias='TEMP')
+            profile('BadMode', 'File1', mode='unknown')
+            profile('Relative', 'File1', path='stock.db')
+            profile('BadDB', 'File2', count=2, second=bad)
+            profile('Preview', 'UnicodeSearch', extra='UnicodeSearch=1')
+            profile('OldAlias', 'AttachAs', extra='AttachAs=old')
+            if not os.access(locked, os.W_OK):
+                profile('Unavailable', 'RW', mode='RW', path=locked)
+                profile('UnavailableMain', 'RW', base=locked)
+
+        with patch.dict(os.environ, HOME=tmp, ODBCSYSINI=tmp, ODBCINI=str(ini), ODBCINSTINI='odbcinst.ini'):
+            for direct, mode in ((True, 'W'), (False, 'W'), (False, 'A')):
+                lib = C.CDLL(str(driver) if direct else 'libodbc.so.2')
+                api = CursorAPI(lib, mode, direct)
+                if mode == 'A':
+                    api.encoding = 'utf-8'
+                with api.handle(1) as env:
+                    api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
+                    for login in (True, False):
+                        with api.handle(2, env) as db:
+                            exercise(api, db, login, negative, full)
+        require(not missing.exists(), 'Created missing file')
+        require(before == sha256(parts.read_bytes()).digest(), 'Changed main file')
+        for file in (parts, stock, ref):
+            with closing(sqlite3.connect(file)) as check:
+                require(check.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Integrity')
+        details = f', {len(negative)} refusals per path' if full else ''
+        print('PASS multi-file DSNs, 6 paths, four access pairs' + details)
