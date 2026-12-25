@@ -22,7 +22,7 @@ timestamps. The certificate is not publicly trusted.
 The first Wine check reached both installed clients before timing
 out during removal. A fresh isolated run completed setup and removal
 in 65 seconds with the same uninstaller hash. The separate x64
-express check took 25 seconds. Laptop acceptance is pending.
+express check took 25 seconds. The installed results follow below.
 
 1. Keep the [local RC1](#windows-0100-rc1) for recovery. Close ODBC
    clients. Run [transition_windows.py](transition_windows.py) from
@@ -35,6 +35,34 @@ express check took 25 seconds. Laptop acceptance is pending.
    Require `PASS Windows 0.10.0-rc.1 to 0.10.0 upgrade and regression`.
    Keep earlier logs on retry. Stop on partial installation.
    Live CAD checks and publication are separate.
+
+### Windows x64 laptop result for the 0.10.0 draft
+
+The [signed controller](https://github.com/Igorbunow/sqliteodbc-cis/blob/ed6869708606cbf16098e6044470c16318a9a1b3/cis-fork/tests/transition_windows.py)
+completed both wizards in run `20261225T102158.341240Z` on Windows
+22622 with Python 3.14.11 x64. Both DLLs, registry views, all tools,
+the single uninstall entry and both uninstaller hashes matched.
+The User DSN survived the upgrade. All three temporary profiles
+were removed. Both databases retained the integer 9007199254740993.
+
+All eight ANSI and wide client cases passed across both architectures
+and StepAPI settings. Independent checks verified BIGINT and BLOB
+values, trigger results and 72 metrics records. Both DBC converters
+passed. All 38 combined x64 stages ran with 76 unchanged inputs.
+Windows ANSI exceptions matched RC1 (6 client, 9 retry and descriptor,
+42 SQLite diagnostics). All 801 returned files matched the local copy.
+The draft amd64 CLI passed integrity and foreign key checks on copies
+of all 447 databases. The original 525 database and sidecar files
+retained their hashes.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `0da98b00f0353321cbebbc37016ad57598bfb2b9d8d3f1a56115ebb21d01f256` |
+| Combined upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
+
+Live Capture CIS, Derive with BigIntAsText, Altium DbLib and both
+table pickers are pending. Use the installed x64 programs from
+`cis-6013680` and restore the original DBC after each Capture test.
 
 ## Windows 0.10.0-rc.1
 

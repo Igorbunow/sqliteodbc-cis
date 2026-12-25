@@ -127,9 +127,9 @@ def verified_driver(package=None, *, tools=()):
 def verified_live_driver(package, *tools):
     """Require the pinned combined package and its installed x64 programs for live checks."""
     import os
-    from transition_windows import DRAFT, DRAFT09, PACKAGES, digest, verify
+    from transition_windows import DRAFT, DRAFT09, DRAFT10, PACKAGES, digest, verify
 
-    draft = {DRAFT.name: DRAFT, DRAFT09.name: DRAFT09}.get(package)
+    draft = {item.name: item for item in (DRAFT, DRAFT09, DRAFT10)}.get(package)
     if draft is None:
         return verified_driver(package, tools=tools)
     files = verify(draft, 'SHA256SUMS', PACKAGES[draft][0])
