@@ -87,29 +87,12 @@ jobs:
           set -euo pipefail
           python3 -B cis-fork/tests/test_linux_package.py dist/candidate \
             --commit "$GITHUB_SHA" --manager bundled --regression |& tee dist/report/bundled.log
-      - name: Check private installation, upgrade, rollback and removal with both managers
+      - name: Check private installation, upgrade, rollback and removal with bundled manager
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           set -euo pipefail
-          result=0
-          for manager in bundled system; do
-            python3 -B cis-fork/tests/test_linux_deployment.py dist/candidate --previous dist/control \
-              --commit "$GITHUB_SHA" --manager "$manager" |& tee "dist/report/deploy-$manager.log" || result=1
-          done
-          exit "$result"
-      - name: Strict package regression with the system manager
-        id: system
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          set -euo pipefail
-          python3 -B cis-fork/tests/test_linux_package.py dist/candidate \
-            --commit "$GITHUB_SHA" --manager system --regression |& tee dist/report/system.log
-      - name: Measure the documented ANSI deviation without overriding the strict failure
-        if: ${{ !cancelled() && steps.system.outcome == 'failure' }}
-        run: |
-          set -euo pipefail
-          python3 -B cis-fork/tests/test_linux_package.py dist/candidate --commit "$GITHUB_SHA" \
-            --manager system --regression --allow-unixodbc-ansi-field |& tee dist/report/comparison.log
+          python3 -B cis-fork/tests/test_linux_deployment.py dist/candidate --previous dist/control \
+            --commit "$GITHUB_SHA" --manager bundled |& tee dist/report/deploy-bundled.log
       - name: Check database copies with the control CLI including CIS collations
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |

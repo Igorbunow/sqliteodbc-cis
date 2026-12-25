@@ -1,6 +1,24 @@
 #!/usr/bin/env bash
 # Build a glibc/musl pair on a disposable Actions host. The host needs only Docker.
 set -euo pipefail
+# Use the same selection locally and on the disposable build hosts.
+if [[ $1 == --check ]]; then
+    profile=$2 target=$3 package=$4 commit=$5
+    shift 5
+    grep -Fxq "target=linux-$target" "$package/build-info.txt"
+    if (( $# )) && [[ $# != 2 || $1 != --fixture ]]; then
+        echo 'Expected optional --fixture PATH' >&2
+        exit 2
+    fi
+    args=(python3 -B cis-fork/tests/test_linux_package.py "$package" --commit "$commit" --manager bundled)
+    case "$profile:$target" in
+        full:*|routine:amd64|routine:i386)
+            exec "${args[@]}" --regression "$@" ;;
+        express:*|routine:*)
+            exec timeout -k 2s 58s "${args[@]}" ;;
+        *) echo "Unknown test profile: $profile" >&2; exit 2 ;;
+    esac
+fi
 arch=$1
 case "$arch" in
     amd64|arm64) ;;
@@ -13,9 +31,16 @@ esac
 if [[ $# == 1 ]]; then
     : "${GITHUB_SHA:?}" "${CIS_BUILD_VERSION:?}" "${RUNNER_TEMP:?}"
     test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+    export CIS_TEST_PROFILE
+    case "$CIS_BUILD_VERSION" in
+        0.10.0|0.10.0-test.*) CIS_TEST_PROFILE=express ;;
+        *.test.*|*-test.*) CIS_TEST_PROFILE=routine ;;
+        *) CIS_TEST_PROFILE=full ;;
+    esac
+    echo "Linux test profile $CIS_TEST_PROFILE"
     out="$RUNNER_TEMP/packages"
     mkdir "$out"
-    run=(docker run --rm -e CIS_BUILD_VERSION -e GITHUB_SHA -v "$PWD:/input:ro" -v "$out:/output")
+    run=(docker run --rm -e CIS_TEST_PROFILE -e CIS_BUILD_VERSION -e GITHUB_SHA -v "$PWD:/input:ro" -v "$out:/output")
     script=/input/cis-fork/packaging/ci-linux.sh
     if [[ -n ${emulator:-} ]]; then
         # Use the target's official Alpine keys. Never run foreign post-install scripts.
@@ -66,13 +91,15 @@ if [[ $2 == debian ]]; then
         unixodbc-dev unixodbc odbcinst "${deps[@]}"
 else
     [[ $2 == alpine && -f /etc/alpine-release ]]
-    mkdir /tmp/client
-    cd /tmp/client
-    curl -fsSL --retry 3 https://deb.debian.org/debian/pool/main/p/pyodbc/pyodbc_5.2.0.orig.tar.gz -o source.tar.gz
-    echo "de8be39809c8ddeeee26a4b876a6463529cd487a60d1393eb2a93e9bcd44a8f5  source.tar.gz" | sha256sum -c -
-    tar xf source.tar.gz --strip-components=1
-    python3 setup.py build_ext --build-lib /tmp/client/lib
-    export PYTHONPATH=/tmp/client/lib
+    if [[ $CIS_TEST_PROFILE == full ]]; then
+        mkdir /tmp/client
+        cd /tmp/client
+        curl -fsSL --retry 3 https://deb.debian.org/debian/pool/main/p/pyodbc/pyodbc_5.2.0.orig.tar.gz -o source.tar.gz
+        echo "de8be39809c8ddeeee26a4b876a6463529cd487a60d1393eb2a93e9bcd44a8f5  source.tar.gz" | sha256sum -c -
+        tar xf source.tar.gz --strip-components=1
+        python3 setup.py build_ext --build-lib /tmp/client/lib
+        export PYTHONPATH=/tmp/client/lib
+    fi
 fi
 cp -R /input /tmp/source
 cd /tmp/source
@@ -92,7 +119,7 @@ build() {
      sha256sum --quiet -c SHA256SUMS)
 }
 
-smoke() {
+smoke_client() {
     # Invoke QEMU explicitly. No binfmt registration or privileged container.
     local target=$1 root=$2 libs=$3 prefix=$4 pkg="/output/$1"
     local work
@@ -113,7 +140,13 @@ smoke() {
     echo "PASS $target ODBC BIGINT and CLI readback"
 }
 
-if [[ $2 == debian ]]; then
+smoke() {
+    export -f smoke_client
+    export emulator
+    timeout -k 2s 58s bash -euo pipefail -c 'smoke_client "$@"' smoke "$@"
+}
+
+if [[ $2 == debian && $CIS_TEST_PROFILE != express && -z ${emulator:-} ]]; then
     (cd cis-fork/tests && python3 -B -c 'from pathlib import Path; from test_legacy_fts import make_fixture; make_fixture(Path("/output/legacy.db"))')
 fi
 if [[ $2 == debian && -n ${triple:-} ]]; then
@@ -123,7 +156,20 @@ if [[ $2 == debian && -n ${triple:-} ]]; then
         libltdl-dev:"$arch" libltdl7:"$arch" libreadline8t64:"$arch" libtinfo6:"$arch"
      for file in *.deb; do dpkg-deb -x "$file" /tmp/target; done)
     CIS_LINUX_ROOT=/tmp/target build "$arch"
-    smoke "$arch" /tmp/target "/tmp/target/usr/lib/$triple" "/usr/$triple"
+    if [[ $arch == i386 && $CIS_TEST_PROFILE != express ]]; then
+        (cd /tmp/debs
+         for dep in python3.13-minimal libpython3.13-minimal libpython3.13-stdlib python3-pyodbc \
+             libexpat1 zlib1g libffi8 libbz2-1.0 liblzma5 libsqlite3-0 libssl3t64 libstdc++6 libgcc-s1; do
+             apt-get download "$dep:i386"
+             dpkg-deb -x "$dep"_*.deb /tmp/target
+         done)
+        PATH="/tmp/target/usr/bin:$PATH" PYTHONHOME=/tmp/target/usr \
+            PYTHONPATH=/tmp/target/usr/lib/python3/dist-packages LD_LIBRARY_PATH="/tmp/target/usr/lib/$triple" \
+            /tmp/target/usr/bin/python3.13 -B cis-fork/tests/test_linux_package.py "/output/$arch" \
+            --manager bundled --commit "$GITHUB_SHA" --regression --fixture /output/legacy.db
+    else
+        smoke "$arch" /tmp/target "/tmp/target/usr/lib/$triple" "/usr/$triple"
+    fi
     if [[ -n ${emulator:-} ]]; then
         CIS_LINUX_ROOT=/musl build "$arch-musl"
         smoke "$arch-musl" /musl /musl/usr/lib:/musl/lib /musl
@@ -132,6 +178,6 @@ else
     target=$arch
     if [[ $2 == alpine ]]; then target+=-musl; fi
     build "$target"
-    python3 -B cis-fork/tests/test_linux_package.py "/output/$target" --commit "$GITHUB_SHA" \
-        --manager bundled --regression --fixture /output/legacy.db
+    bash cis-fork/packaging/ci-linux.sh --check "$CIS_TEST_PROFILE" "$target" "/output/$target" \
+        "$GITHUB_SHA" --fixture /output/legacy.db
 fi

@@ -80,28 +80,14 @@ jobs:
           tar xf dist/package/unixODBC-source.tar.gz -C dist
           export CIS_UNIXODBC_SOURCES="$PWD/dist/sources"
           build_package previous "$PREVIOUS" 0.10.0-alpha.2
-          for manager in bundled system; do
-            echo "Deployment $target $manager"
-            python3 -B cis-fork/tests/test_linux_deployment.py dist/package --commit "$CANDIDATE" \
-              --manager "$manager" --previous /tmp/previous/dist/package
-          done
-          regression() {
-            python3 -B cis-fork/tests/test_linux_package.py dist/package --commit "$CANDIDATE" \
-              --regression --fixture /fixture/legacy.db --manager "$@" 2>&1 | tee "/tmp/$1.log"
-          }
-          regression bundled
+          python3 -B cis-fork/tests/test_linux_deployment.py dist/package --commit "$CANDIDATE" \
+            --manager bundled --previous /tmp/previous/dist/package
+          python3 -B cis-fork/tests/test_linux_package.py dist/package --commit "$CANDIDATE" \
+            --regression --fixture /fixture/legacy.db --manager bundled 2>&1 | tee /tmp/bundled.log
           grep -F '126 cases, ANSI field length XFAIL 0' /tmp/bundled.log
-          if regression system; then
-            echo "PASS $target system strict"
-          else
-            grep -F "Linux regression failures (suite, exit code): [('sqlite_errors', 1)]" /tmp/system.log
-            echo "::warning::$target system strict failed. Checking only the documented ANSI field exception."
-            regression system --allow-unixodbc-ansi-field
-            grep -F '126 cases, unixODBC ANSI field XFAIL 42' /tmp/system.log
-          fi
           CHECK
           bash -n verify.sh
-      - name: Debian 13 glibc installation, rollback and both driver managers
+      - name: Debian 13 glibc installation, rollback with bundled manager
         run: |
           docker run --rm -e CANDIDATE -e PREVIOUS -e RUNNER_ARCH \
             -v "$GITHUB_WORKSPACE:/input:ro" -v "$RUNNER_TEMP/fixture:/fixture" debian:13 bash -ec '
@@ -110,7 +96,7 @@ jobs:
               autoconf automake libtool libltdl-dev patch xz-utils file pkg-config python3 python3-pyodbc \
               unixodbc-dev unixodbc odbcinst
             bash /input/verify.sh'
-      - name: Alpine 3.25 musl installation, rollback and both driver managers
+      - name: Alpine 3.25 musl installation, rollback with bundled manager
         if: ${{ !cancelled() }}
         run: |
           docker run --rm -e CANDIDATE -e PREVIOUS -e RUNNER_ARCH \

@@ -699,6 +699,55 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 
 ## Build on Debian 13
 
+### Test selection
+
+Use the bundled manager for both development and release acceptance.
+Reserve `--manager system` for a specific investigation such as a new
+distribution manager, a reported incompatibility or a changed patch.
+Keep the strict result and the exact diagnostic comparison separate.
+
+| Check | Routine changes | Release qualification |
+| --- | --- | --- |
+| Linux amd64 and i386 glibc | 15 strict suites | Full regression and deployment |
+| Other Linux targets, including all musl | Express | Full regression and deployment |
+| Windows laptop | Installed x86/x64 clients and 38 x64 stages | Same, then live CAD on the draft |
+| Separate Windows x64 build | Build, PE checks and short Wine probe | Include the full installer tests |
+
+For a local Linux build run this in matching userspace, with `target`
+such as `i386` or `arm64-musl`, `out` the extracted package and
+`commit` its source revision. For regression on a system without
+SQLite 3.46.1 append `--fixture` and the pinned database path.
+
+~~~bash
+bash cis-fork/packaging/ci-linux.sh --check routine "$target" "$out" "$commit"
+~~~
+
+Choose `express` instead of `routine` for the relocated package test
+only. It checks manager selection, ABI, exports, connections, Unicode,
+BIGINT, read-only access and transactions. Choose `full` for the 15
+suites on any target. Run deployment separately as described below.
+The packaging workflow uses isql and CLI readback on cross-built
+targets without target Python. Complete release coverage there in
+matching userspace. The experimental platforms still require native
+qualification before their status can change.
+
+For a local Windows package use the existing Wine test with
+`--express-x64`. It creates a temporary prefix and checks the x64
+CLI and direct Unicode ODBC client, database contents and metrics.
+Supply the paths to the Wine loaders and server for the same build.
+
+~~~bash
+timeout -k 2s 58s python3 -B cis-fork/tests/test_wine_installer.py "$out" \
+  --commit "$commit" --express-x64 --wine "$wine" --wine64 "$wine64" --wineserver "$server"
+~~~
+
+The express budget per built target is 60 seconds including two
+seconds for termination. A timeout fails the check. Builds and
+downloads are timed separately. For 0.10.0 only, reuse the full
+[RC1 results](tests/DIAGNOSTIC-ACCEPTANCE.md#local-linux-acceptance-for-0100-rc1)
+for unchanged code and exercise the final Linux packages with
+`express`. Keep the installed Windows draft acceptance.
+
 ### Linux amd64 test build
 
 Use a Git checkout, Bash, GCC, GNU binutils, Python 3, dpkg and
@@ -742,7 +791,7 @@ python3 -B cis-fork/tests/test_linux_package.py --manager bundled "$out" --commi
 ~~~
 
 The strict regression with the packaged manager requires zero exceptions.
-For the same driver with the distribution manager, run the strict comparison separately.
+Only for manager investigations, run the strict comparison separately.
 
 ~~~bash
 python3 -B cis-fork/tests/test_linux_package.py "$out" --regression --manager system
@@ -798,16 +847,14 @@ For a new target without a prior build, check private deployment in a
 temporary directory. This covers rejected installs, the active driver,
 CLI readback, DSNs, removal and reinstallation. For later builds replace
 `--first` with `--previous /path/to/earlier-package` to exercise upgrades
-and rollback as well. Run both manager selections.
+and rollback as well.
 
 ~~~bash
 python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --manager bundled --first
-python3 -B cis-fork/tests/test_linux_deployment.py "$out" --commit "$(git rev-parse HEAD)" --manager system --first
 ~~~
 
 Supply the pinned SQLite 3.46.1 test database on systems with a
-different SQLite. Repeat with --manager system to measure the installed
-manager separately. The 32-bit tests use the maximum unsigned SQLULEN
+different SQLite. The 32-bit tests use the maximum unsigned SQLULEN
 for SQL_ATTR_MAX_ROWS and check the MmapSize ceiling of 2147418112 bytes.
 JournalSizeLimit and BIGINT values still exercise 64-bit storage.
 

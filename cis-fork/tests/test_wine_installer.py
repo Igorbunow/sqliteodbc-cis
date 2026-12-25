@@ -22,7 +22,7 @@ TARGETS = (('x86', 8, 'i686', 32), ('x64', 16, 'x86_64', 64))
 OPTIONS = ((1, 'sqlite3.exe'), (2, 'cis-dbc-gui.exe'), (4, 'cis-dbc.exe'))
 
 
-def exercise(package, work, wine, wine64, server, x86_only=False):
+def exercise(package, work, wine, wine64, server, x86_only=False, express=False):
     targets = TARGETS[:1] if x86_only else TARGETS
     view = 32 if x86_only else 64
     if x86_only:
@@ -36,6 +36,14 @@ def exercise(package, work, wine, wine64, server, x86_only=False):
     for variable in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'):
         env.pop(variable, None)
     root = prefix / 'drive_c/Program Files/SQLiteODBC-CIS'
+    if express:
+        from test_win32_abi import fixture, metrics, readback
+        fixture(work / "abi.db")
+        shutil.copyfile(package / 'x64/sqlite3odbc-cis.dll', work / 'sqlite3odbc-cis.dll')
+        subprocess.run(['x86_64-w64-mingw32-gcc', '-O2', '-Wall', '-Wextra', '-Werror',
+                        '-static-libgcc', HERE / 'win32_abi.c', '-ladvapi32',
+                        '-o', work / 'probe.exe'], check=True)
+        targets = ()
     for arch, _, compiler, _ in targets:
         subprocess.run([compiler + '-w64-mingw32-gcc', '-municode', '-static-libgcc', '-Wall',
                         '-Wextra', '-Werror', '-o', work / (arch + '.exe'),
@@ -148,6 +156,17 @@ def exercise(package, work, wine, wine64, server, x86_only=False):
     try:
         run('cmd', '/c', 'ver', loader=wine64)
         print('PASS private Wine prefix ready', env['WINEARCH'], flush=True)
+        if express:
+            sql = 'SELECT 9007199254740993;'
+            output = run(package / 'x64/sqlite3.exe', '-batch', ':memory:', sql, loader=wine64)[1]
+            require(output.strip() == '9007199254740993', 'x64 CLI lost integer precision')
+            output = run(work / 'probe.exe', 'direct-W', '0', loader=wine64)[1]
+            require('PASS direct-W StepAPI=0' in output, 'Missing x64 ODBC result')
+            readback(work / 'abi.db')
+            report, = work.glob('cis-metrics-*.csv')
+            metrics(report)
+            print('PASS x64 CLI and direct Unicode ODBC probe')
+            return
         # This profile belongs only to the disposable prefix. It exercises
         # the version gate, not a genuine Windows 7 or Vista kernel.
         profile = r'HKCU\Software\Wine'
@@ -225,7 +244,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('package', type=Path)
     parser.add_argument('--commit', required=True)
-    parser.add_argument('--x86-only', action='store_true', help='Use a pure 32-bit Wine prefix')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--express-x64', action='store_true', help='Run the x64 CLI and DLL without setup')
+    modes.add_argument('--x86-only', action='store_true', help='Use a pure 32-bit Wine prefix')
     parser.add_argument('--wine64', type=Path, help='Required for a Win64 prefix')
     for name in ('wine', 'wineserver'):
         parser.add_argument('--' + name, required=True, type=Path)
@@ -237,4 +258,4 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='cis-wine-') as tmp:
         exercise(package, Path(tmp).resolve(), *(str(p.resolve(strict=True))
                  for p in (args.wine, args.wine64 or args.wine, args.wineserver)),
-                 x86_only=args.x86_only)
+                 x86_only=args.x86_only, express=args.express_x64)

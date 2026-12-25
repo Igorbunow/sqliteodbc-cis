@@ -1107,11 +1107,17 @@ accepted differences on each target. All 20 update and rollback
 runs passed. ARMv7 and RV64GC remain experimental with both libc
 variants. Keep the ARMv7 pyodbc requirement visible.
 
-**Next decision.** Review final 0.10.0 preparation from RC1. Preserve
-the package layout and platform qualifications. Master integration,
-the signed tag and draft build require separate approval. Verify the
-downloaded draft and its attestations before installed and live CAD
-acceptance. Publication is a later decision.
+**0.10.0 release decision, 2026-12-25 UTC.** Reuse the full RC1
+qualification for unchanged driver, SQLite and installer code.
+Verify all 14 draft assets and their provenance. Use the
+[express checks](README.md#test-selection) on each final Linux
+package with the bundled manager. Keep the full Windows laptop
+upgrade and live CAD checks for the draft before publication.
+
+For subsequent changes run strict regression on glibc amd64 and
+i386 and short checks on other Linux packages. Limit each express
+check to one minute. Keep full release coverage with the bundled
+manager. System manager comparisons require a specific reason.
 
 ## Later work
 
