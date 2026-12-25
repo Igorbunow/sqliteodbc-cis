@@ -1,6 +1,50 @@
 # Windows driver acceptance
 
-## GitHub draft v0.11.0
+## GitHub release v0.11.0
+
+[Stable 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
+was promoted from draft 497747752 without rebuilding. GitHub Latest
+returned the same release ID and all 14 original names, sizes and
+SHA-256 digests. The private Linux glibc amd64 test with bundled
+unixODBC passed clean install, upgrade from 0.10.0, failed update,
+rollback, removal and reinstall. The first local invocation inherited
+the RC1 version and stopped at the manifest check. The successful run
+used CIS_BUILD_VERSION=0.11.0.
+
+### Live applications v0.11.0
+
+All five scenarios ran on the installed x64 release driver with kit
+`f477402`. The five completed sessions removed eight temporary user
+DSNs. An earlier empty folder had no result. The packaged SQLite CLI
+checked eight databases for integrity and foreign key violations.
+
+- Capture CIS switched from A to B, created a temporary part in B
+  with integer 2147483648 and passed all six Unicode searches.
+- Derive with BigIntAsText=1 preserved integer 9007199254740993
+  in the new row. The operator recorded exact digits in the list
+  and dialog. There was no separate screenshot of the prefilled form.
+  Only the two intended creation transactions committed. Existing-row
+  editing was outside these tests.
+- Altium DbLib and MSDASQL read both component tables. The saved
+  library enabled both tables. Screenshots confirmed Cyrillic text
+  and the exact BIGINT alongside its text equivalent.
+- Both ordinary pickers showed Board, Boxes, Legacy3, Legacy4,
+  Parts, Parts_data and Search. All 19 shadow tables were hidden.
+  Capture reported the expected absence of TMPPRTS in this list fixture.
+- Both applications reported EdgeTypes and Inventory in the flat
+  profile. Both row screenshots showed CIS-N-005, JOIN-76CD48-21
+  and 9007199254740993. Capture used VARCHAR with NoWCHAR, OEMCP
+  and ForceOEMCP enabled together. Altium retained Unicode. Capture
+  displayed DecimalValue to two places. Altium and SQLite returned
+  1234.125. The Altium Inventory query, operator response and Stock
+  row confirmed quantity 7. Both input hashes were unchanged.
+
+The Unicode and Derive traces contained three and nine opens respectively,
+compared with two and seven in the previous release check. Each open
+used the expected database and access mode. All eight connections
+for the two-file scenario were read-only.
+
+### Release build and installation
 
 The [master build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51848938795)
 and [release build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51850314549)
@@ -38,8 +82,7 @@ folder and leave shortcuts and PATH off. The controller checks a temporary
 user DSN, both snapshot tools, six read-only published joins, ordinary
 catalogs and rollback, both client architectures and the combined x64
 suite. Expect `PASS Windows 0.11.0-rc.1 to 0.11.0 upgrade and regression`
-after a complete transition. Keep both logs when resuming. Verify live
-Capture CIS and Altium separately before deciding on publication.
+after a complete transition. Keep both logs when resuming. The live checks used separate temporary profiles.
 
 ### Draft laptop acceptance and CAD handoff
 
@@ -70,7 +113,7 @@ per-run marker. Capture uses the working alpha.3 VARCHAR and ANSI
 settings together. Altium retains its Unicode profile. The Linux amd64
 draft passed 12 read-only opens across the two profiles, both connect
 functions and three interfaces. Both sources stayed unchanged. Live
-Windows client observations remain pending.
+Windows results are [recorded above](#live-applications-v0110).
 
 ## Windows 0.11.0-rc.1 laptop acceptance
 

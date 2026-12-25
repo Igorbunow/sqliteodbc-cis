@@ -4,18 +4,26 @@
 Original project: <http://www.ch-werner.de/sqliteodbc/>.
 Original authors retain their copyright. The upstream license is reproduced verbatim in `LICENSE` at the repository root and `license.terms` in binary distributions. This project is independent of Christian Werner and Cadence; neither endorses it.
 
-## [Stable release 0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)
+## [Stable release 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
+
+Use [named file profiles](cis-fork/packaging/LINUX.md#multi-file-profiles-in-0110-alpha1)
+to join SQLite libraries, set read-only or read-write access per file
+and expose typed views to CAD clients. The separate Access switch
+controls table and column grants. Both features default off.
+The [snapshot utility](cis-fork/tools/snapshot/README.md) copies whole
+databases, including data hidden by Access. Protect the copies with OS
+permissions.
 
 | Download | Use |
 | --- | --- |
-| [Windows installer (x86, x64 and ARM64)](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.exe) | Match the driver to the application. On Windows 11 ARM64 choose ARM64 or x64, with optional x86. |
-| [Windows ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.zip) | The same installer, all three DLLs, SQLite and DBC tools, documentation and build logs. |
-| Linux amd64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-amd64-0.10.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-amd64-musl-0.10.0.tar.gz) | x86-64. |
-| Linux i386 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-i386-0.10.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-i386-musl-0.10.0.tar.gz) | 32-bit x86. |
-| Linux arm64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-arm64-0.10.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-arm64-musl-0.10.0.tar.gz) | ARM64. |
-| Linux armhf · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-armhf-0.10.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-armhf-musl-0.10.0.tar.gz) | Experimental ARMv7 hard float. |
-| Linux riscv64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-riscv64-0.10.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-riscv64-musl-0.10.0.tar.gz) | Experimental RV64GC LP64D. |
-| [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/build-info.txt) | Verify downloads and identify the source revision. |
+| [Windows installer (x86, x64 and ARM64)](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-windows-0.11.0.exe) | Match the driver to the application. On Windows 11 ARM64 choose ARM64 or x64, with optional x86. |
+| [Windows ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-windows-0.11.0.zip) | The same installer, all three DLLs, SQLite CLI, cis-snapshot, DBC tools, documentation and build logs. |
+| Linux amd64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-amd64-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-amd64-musl-0.11.0.tar.gz) | x86-64. |
+| Linux i386 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-i386-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-i386-musl-0.11.0.tar.gz) | 32-bit x86. |
+| Linux arm64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-arm64-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-arm64-musl-0.11.0.tar.gz) | ARM64. |
+| Linux armhf · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-armhf-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-armhf-musl-0.11.0.tar.gz) | Experimental ARMv7 hard float. |
+| Linux riscv64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-riscv64-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-riscv64-musl-0.11.0.tar.gz) | Experimental RV64GC LP64D. |
+| [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/build-info.txt) | Verify downloads and identify the source revision. |
 
 **Windows.** Close ODBC clients and uninstall the previous CIS version
 before upgrading. One [combined installer](cis-fork/README.md#combined-windows-installer)
@@ -35,7 +43,7 @@ DBSTAT, percentile functions and R-Tree. For spatial databases use an
 ordinary connection, including ReadOnly=1 for browsing. Experimental
 UnicodeSearch blocks R-Tree initialization.
 
-The [released Windows package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v0100)
+The [released Windows package](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v0110)
 passed the upgrade from RC1, eight x86/x64 client cases, all 38 x64 stages,
 Capture CIS 25.1 and Altium Designer 22.9.1 DbLib browsing. See the
 [configuration guide](cis-fork/README.md#start-here),
@@ -47,7 +55,7 @@ On 0.2.0 with NoTXN enabled, the driver can report a successful rollback
 after committing an insert. Starting with [0.3.0-alpha.1](cis-fork/ODBC_API.md#transactions-first),
 the driver rejects requests for manual commit when NoTXN is enabled.
 
-On 0.10.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-applications-v0100)
+On 0.11.0 [Capture CIS 25.1](cis-fork/tests/WINDOWS-ACCEPTANCE.md#live-applications-v0110)
 passed a database switch, creation of a temporary part with a BIGINT and
 Cyrillic text, and six read-only Unicode searches. Review the
 [dedicated DSN settings](cis-fork/README.md#capture-cis-251-on-windows-x64)
@@ -206,8 +214,8 @@ no signing material.
 | File | Contents |
 | --- | --- |
 | `sqliteodbc-cis-windows-<version>.exe` | One [installer](cis-fork/README.md#combined-windows-installer) for x86, x64 and ARM64. |
-| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, three driver DLLs, three sets of CLI and DBC tools, licenses, documentation, build logs and internal checksums. |
-| `sqliteodbc-cis-linux-<cpu>-<version>.tar.gz` | Five glibc archives. Each has the driver, CLI, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
+| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, three driver DLLs, three sets of SQLite CLI, cis-snapshot and DBC tools, licenses, documentation, build logs and internal checksums. |
+| `sqliteodbc-cis-linux-<cpu>-<version>.tar.gz` | Five glibc archives. Each has the driver, CLI, cis-snapshot, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
 | `sqliteodbc-cis-linux-<cpu>-musl-<version>.tar.gz` | Five musl archives for the same CPUs. Use the [target table](cis-fork/packaging/LINUX.md). |
 | `build-info.txt` | Commit, run, engine version and Windows signing status. |
 | `SHA256SUMS` | SHA-256 of the other 13 files. |
@@ -215,8 +223,8 @@ no signing material.
 All Linux builds must pass with the bundled manager without
 exceptions. Only the system manager has a documented ANSI diagnostic
 limitation. GitHub attestations cover all 14 files. `./publ.sh --release --download
-v0.10.0` verifies the draft against the tag, commit and workflow. Keep the
-download and its adjacent `.publ` receipt intact. Use `--verify v0.10.0
+v0.11.0` verifies the draft against the tag, commit and workflow. Keep the
+download and its adjacent `.publ` receipt intact. Use `--verify v0.11.0
 --from DIR` to compare the tested copy with a fresh download. Extract
 archives outside that directory. Check the actual Windows installation,
 Capture CIS and Altium and verify Linux deployment before publishing.
@@ -224,9 +232,9 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v0100)
-with the matching test kit. The upgrade check from 0.10.0 RC1 uses
-[`transition_windows.py`](cis-fork/tests/transition_windows.py) with `--draft10` and
+Use the [Windows acceptance guide](cis-fork/tests/WINDOWS-ACCEPTANCE.md#github-release-v0110)
+with the matching test kit. The upgrade check from 0.11.0 RC1 uses
+[`transition_windows.py`](cis-fork/tests/transition_windows.py) with `--draft11` and
 the SHA-256 of the test manifest. It verifies both packages, runs both
 wizards when required and exercises x86 and x64 clients. The x64 tests
 run the combined regression against the installed driver.

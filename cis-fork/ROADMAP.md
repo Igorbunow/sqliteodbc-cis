@@ -1257,18 +1257,13 @@ checks only for alpha.6. Linux glibc amd64 and i386 passed strict
 regression with bundled unixODBC. Eight other packages passed express
 tests. ARMv7 and RISC-V64 remain experimental under QEMU.
 
-**0.11.0 preparation.** The [RC1 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-rc1-laptop-acceptance)
-passed both drivers and 38 stages. Keep the accepted driver source.
-The publisher and main workflow retention now reference development/0.11.0.
-Historical platform probes stay on their original branches. The main
-workflow restores cis-snapshot execute permissions after transfer.
-Use the full Linux release profile with bundled unixODBC. Verify the
-14 draft files, attestations, Windows test signatures and ten Linux
-archives before installation. Master integration, Actions, tagging,
-draft installation and publication still require operator decisions.
-Repeat the [live CAD checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-laptop-acceptance)
-on the actual draft, including the working Capture character settings.
-Follow the [release checks](#release-checks) below.
+**0.11.0 released.** The [RC1 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-rc1-laptop-acceptance)
+and [release acceptance](tests/WINDOWS-ACCEPTANCE.md#github-release-v0110)
+passed both installed Windows client architectures and 38 x64 stages.
+The five [CAD scenarios](tests/WINDOWS-ACCEPTANCE.md#live-applications-v0110)
+included a two-file join in Capture CIS and Altium. The tested draft
+became [Stable 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
+without rebuilding. All 14 published files matched.
 
 ## Later work
 

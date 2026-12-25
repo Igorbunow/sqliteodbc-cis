@@ -26,17 +26,17 @@ denies all table data. Keep OS permissions in place. Access works with
 one file or several. The [Files and Views guide](packaging/LINUX.md#selected-temp-views-in-0110-alpha3)
 covers the independent flat listing option for CAD clients.
 
-**[Stable 0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)** bundles SQLite 3.55.0 for Windows x86, x64 and ARM64, plus five Linux architectures with glibc and musl. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100).
+**[Stable 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)** bundles SQLite 3.55.0 for Windows x86, x64 and ARM64, plus five Linux architectures with glibc and musl. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v0110).
 
-- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.zip).
+- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-windows-0.11.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-windows-0.11.0.zip).
   Match the architecture to your client. On Windows 11 ARM64 choose ARM64 or emulated x64.
   Add x86 independently. Close ODBC clients and remove the previous CIS
   version with its own uninstaller first. The [combined installer](#combined-windows-installer)
   registers `SQLite3 ODBC Driver (CIS fork)` in the selected ODBC views.
   Windows may report an unknown publisher for the self-signed test certificate.
-- [All ten Linux downloads](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0) include glibc and musl. ARMv7 and RV64GC are experimental.
-  For 64-bit glibc use the [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-amd64-0.10.0.tar.gz) or
-  [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-arm64-0.10.0.tar.gz) for unixODBC. See the [private installation and
+- [All ten Linux downloads](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0) include glibc and musl. ARMv7 and RV64GC are experimental.
+  For 64-bit glibc use the [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-amd64-0.11.0.tar.gz) or
+  [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-arm64-0.11.0.tar.gz) for unixODBC. See the [private installation and
   rollback guide](packaging/LINUX.md) and [ANSI diagnostics limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
   Keep databases and user DSNs outside the installation. Use a UTF-8 locale
   for UTF-8 through ANSI calls. Named DSNs with `UnicodeSearch=1` enable
@@ -1175,7 +1175,7 @@ are tracked separately.
 
 ### Combined Windows installer
 
-The 0.10.0 installer contains x86, x64 and
+The 0.11.0 installer contains x86, x64 and
 ARM64. Use a clean checkout on Debian with the two MinGW GCC toolchains,
 the i686 C++ compiler (g++-mingw-w64-i686-win32), NSIS, wrestool, zip and 7z.
 Prepare the [LLVM-MinGW compiler](#windows-arm64-test-build) for ARM64.
@@ -1459,7 +1459,7 @@ report a digest of both manifests. Packaging checks all five digests
 before restoring executable permissions and extracting the final archives.
 The [asset list](packaging/release-assets.py) is shared by packaging,
 attestation, draft creation and `publ.sh`. Inspect it offline with
-`python3 -B cis-fork/packaging/release-assets.py list --version 0.10.0`.
+`python3 -B cis-fork/packaging/release-assets.py list --version 0.11.0`.
 
 See [test selection](#test-selection) for routine and release coverage.
 The 0.10.0 builds used express checks. Debian i386 and the four
@@ -1484,8 +1484,8 @@ no signing material.
 | File | Contents |
 | --- | --- |
 | `sqliteodbc-cis-windows-<version>.exe` | One [installer](#combined-windows-installer) for x86, x64 and ARM64. |
-| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, three driver DLLs, three sets of CLI and DBC tools, licenses, documentation, build logs and internal checksums. |
-| `sqliteodbc-cis-linux-<cpu>-<version>.tar.gz` | Five glibc archives. Each has the driver, CLI, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
+| `sqliteodbc-cis-windows-<version>.zip` | The identical installer, three driver DLLs, three sets of SQLite CLI, cis-snapshot and DBC tools, licenses, documentation, build logs and internal checksums. |
+| `sqliteodbc-cis-linux-<cpu>-<version>.tar.gz` | Five glibc archives. Each has the driver, CLI, cis-snapshot, deployment helper, profile, patched unixODBC manager, launcher, manager sources, licenses and checksums. |
 | `sqliteodbc-cis-linux-<cpu>-musl-<version>.tar.gz` | Five musl archives for the same CPUs. Use the [target table](packaging/LINUX.md). |
 | `build-info.txt` | Commit, run, engine version and Windows signing status. |
 | `SHA256SUMS` | SHA-256 of the other 13 files. |
@@ -1493,8 +1493,8 @@ no signing material.
 All Linux builds must pass with the bundled manager without
 exceptions. Only the system manager has a documented ANSI diagnostic
 limitation. GitHub attestations cover all 14 files. `./publ.sh --release --download
-v0.10.0` verifies the draft against the tag, commit and workflow. Keep the
-download and its adjacent `.publ` receipt intact. Use `--verify v0.10.0
+v0.11.0` verifies the draft against the tag, commit and workflow. Keep the
+download and its adjacent `.publ` receipt intact. Use `--verify v0.11.0
 --from DIR` to compare the tested copy with a fresh download. Extract
 archives outside that directory. Check the actual Windows installation,
 Capture CIS and Altium and verify Linux deployment before publishing.
@@ -1502,9 +1502,9 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100)
-with the matching test kit. The upgrade check from 0.10.0 RC1 uses
-[`transition_windows.py`](tests/transition_windows.py) with `--draft10` and
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v0110)
+with the matching test kit. The upgrade check from 0.11.0 RC1 uses
+[`transition_windows.py`](tests/transition_windows.py) with `--draft11` and
 the SHA-256 of the test manifest. It verifies both packages, runs both
 wizards when required and exercises x86 and x64 clients. The x64 tests
 run the combined regression against the installed driver.
