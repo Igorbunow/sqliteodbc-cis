@@ -1157,8 +1157,10 @@ passed static checks and Wine x64 tests.
 **Alpha.2 local results.** MF-2 and MF-5 passed the
 [Linux matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha2-multi-file-catalogs-on-linux)
 and [Windows build and Wine checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha2-local-build).
-Next verify the Files tab, catalogs, transactions and single-file
-regression on native Windows after upgrading from 0.10.0. Keep live
+The 0.10.0 registrations are gone on the laptop. The original script
+blocked on a remaining directory. [Resume setup](tests/WINDOWS-ACCEPTANCE.md#alpha2-windows-cleanup-and-resume)
+with the corrected installer, then verify the Files tab, catalogs,
+transactions and single-file regression on native Windows. Keep live
 Capture CIS and Altium verification with the selected TEMP views in
 alpha.3.
 

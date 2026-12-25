@@ -1237,17 +1237,29 @@ digest before use. For the signed release packages see [Start here](#start-here)
    to remove a user PATH entry. Removing the last driver removes all
    tools and the shared product entry.
 
-If a previous removal stopped midway, close clients and run the
-interactive installer. Select the former folder if necessary. Review
-the location in the removal prompt. **No** cancels cleanup. **Yes**
-removes verified components and registrations before installation.
-Cancelling later does not restore the previous version. Keep the
-recovery installer. A changed file, an unknown registration or a locked
-file can block cleanup. Preserve the files and inspect the reported
-path. Setup never recursively deletes the installation directory.
-The original 0.8.0 and first RC1 payload hashes are included for
-recovery. RC2 records its inventory under HKLM in the 32-bit
-`SOFTWARE\SQLiteODBC-CIS\Setup` key. Keep user databases elsewhere.
+During interactive setup or removal, **file in use** shows the path
+and Windows error. Save your work and close clients using the driver,
+including the ODBC administrator and tools. For a busy folder, close
+Explorer windows and move terminal sessions out of it. Click **Retry**
+in the same dialog. Repeat if another process still holds the path.
+The wizard never terminates applications. Silent runs fail on a lock.
+
+If a previous removal stopped midway, use the interactive installer
+and select the former folder. The new uninstaller also offers cleanup
+when its inventory survives an interrupted removal. Check the path.
+**No** declines cleanup. **Yes** removes all verified components and
+matching registrations, including any remaining architecture. Keep a
+recovery installer. Cancelling after deletion starts may leave a partial
+installation and cannot restore removed components.
+
+Setup can reuse an empty folder. It never recursively deletes a tree.
+Preserve changed or unknown files and investigate any conflicting
+registration. Move unrelated data to a safe location before reusing
+the folder or choose a different empty directory. Keep databases
+elsewhere. The 32-bit HKLM key `SOFTWARE\SQLiteODBC-CIS\Setup`
+holds the inventory since 0.9.0-rc.2. Without an inventory, recovery
+recognizes specific file hashes from 0.8.0, 0.9.0-rc.1 and the signed
+x86/x64 release of 0.10.0.
 
 Starting with **0.9.0-rc.3**, the DSN editor, connection prompt and
 Windows DBC converter target 560 by 420 at 96 DPI. Windows scales the

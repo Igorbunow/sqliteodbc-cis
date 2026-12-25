@@ -1,5 +1,64 @@
 # Windows driver acceptance
 
+## Alpha.2 Windows cleanup and resume
+
+Three laptop attempts with the original alpha.2 kit stopped before
+setup. The first passed the installed 0.10.0 checks and the temporary
+DSN connection, ran removal and cleaned up the DSN. All three found
+neither a product nor a driver registration in either registry view.
+The old script rejected the remaining directory without listing it.
+The first upgrade marker passed `PRAGMA integrity_check` and retained
+9007199254740993. No alpha.2 installation was observed.
+
+Use the `cis-332ad1e` kit with `transition_windows.py --alpha112`.
+The test manifest pins the scripts, which in turn pin both packages.
+The version stays 0.11.0-alpha.2. The installer was rebuilt locally
+with `bash cis-fork/packaging/build-installer.sh 0.11.0-alpha.2` from
+`332ad1e`. All 12 programs and DLLs match the verified `4ee35c7`
+payload below. The installer remains unsigned.
+
+| Corrected input | SHA-256 |
+| --- | --- |
+| Package manifest | `fe51d8fc5d2befbe1db583afdc1766bc0b4afa1f356df50ec066e6ffe786eaa1` |
+| Installer | `95cf43def0592b840a18ab08721345018fdff96f8ca0a45d2f03593ab18a6b28` |
+| Installed uninstaller | `f2a25a5cfa44b2295515e9e49306c8e6d8fcdd352abbb6d23399fb7dfdd748f8` |
+| Test manifest | `5f660cbaf3f34cc575079776b94d8c50feb0b8d5a27c1a11777c27bc906bb765` |
+
+The transition opens the uninstaller from outside the installation
+directory. After seeing the setup mutex it waits for the wizard to
+close. Only the pre-install checkpoint allows a leftover directory.
+It checks both registry views and rejects redirected roots. Setup
+verifies ownership and asks before cleanup. The script never executes
+a leftover uninstaller on a resume. Strict checks still apply after
+setup and to independent removal tests.
+
+Local results on Debian with temporary Wine prefixes and test data
+
+- `test_windows_package.py` passed with the original driver and tool
+  hashes. The x86 installer still passed the Windows 7 import checks.
+- A local GUI harness in Xvfb held a 0.10.0 x86 DLL renamed with the
+  `.cis-remove` suffix, with no product entry. Setup asked for approval,
+  stayed open on the first Retry and installed both drivers after the
+  harness released the lock before the second Retry. The same sequence worked for removal.
+  Cancelling before staging preserved the installed files. The harness
+  initially tried to reopen removal before closing the cancelled page.
+  The rerun waited for exit code 2. With a missing document and a
+  staged DLL, the uninstaller offered full cleanup, retried the lock
+  and preserved an unrelated `keep.db`.
+- The full `test_wine_installer.py` run passed both component removal
+  orders, safe reuse of an empty directory, silent refusal on unknown
+  and staged files, rollback with a locked DLL and final removal.
+  `test_installer_shell.cpp` passed the PATH, menu and 24 mask checks.
+- `python3 -B cis-fork/tests/test_transition_windows.py` passed all
+  three offline tests. Local simulations reproduced the original refusal,
+  allowed resume, retained strict registry and path checks and verified
+  the startup timeout no longer cuts off a running wizard. Both real
+  package manifests, 67 test entries and 10 fixture entries passed.
+  Dispatch checks used simulated Windows clients.
+
+Native Windows setup, the Files editor and the combined suite remain
+pending. A resumed run records setup separately from the earlier removal.
+
 ## Windows 0.11.0-alpha.2 local build
 
 `bash cis-fork/packaging/build-windows.sh "$package"` built the

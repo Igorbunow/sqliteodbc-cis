@@ -41,7 +41,7 @@ RC10 = PACKS / 'cis-70afec5'
 RC10_SETUP = RC10 / 'sqliteodbc-cis-windows-0.10.0-rc.1.exe'
 DRAFT10 = PACKS / 'cis-6013680'
 DRAFT10_SETUP = DRAFT10 / 'sqliteodbc-cis-windows-0.10.0.exe'
-ALPHA112 = PACKS / 'cis-4ee35c7'
+ALPHA112 = PACKS / 'cis-332ad1e'
 ALPHA112_SETUP = ALPHA112 / 'sqliteodbc-cis-windows-0.11.0-alpha.2.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
@@ -55,7 +55,7 @@ LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2'}
 REMOVERS = {
-    ALPHA112: 'a249c41314ed0d3727049c6c4ed26f2fc1c3f44ab83a205e290dc08ad5a2fbcc',
+    ALPHA112: 'f2a25a5cfa44b2295515e9e49306c8e6d8fcdd352abbb6d23399fb7dfdd748f8',
     DRAFT10: 'a23c21938941537c954ca08e740c05d393e342dec33de6adb3948311eaadf169',
     RC10: '12234704630e2371fff3a551d1bc48af0acf10566efb3c7f60e32f2e55b9619b',
     ALPHA4: '3eb7f254d8fb86dd6b0a867f3794aca1048986c6a57cc9b06d1f08e8014c6809',
@@ -69,8 +69,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
-    ALPHA112: ('29d099b2a67c1726942af2503706e11ec545fa03e4f6aaa648d039a81e365298',
-               '4ee35c7684af1073e49161d6f25651b86f52e18d', '0.11.0-alpha.2', 'local'),
+    ALPHA112: ('fe51d8fc5d2befbe1db583afdc1766bc0b4afa1f356df50ec066e6ffe786eaa1',
+               '332ad1e0cfae9355a8e0f361de7b6c5132563d42', '0.11.0-alpha.2', 'local'),
     DRAFT10: ('b172225304eaeeda18c8e6755dcc4a4313111bfc48bb03f3f798a747205ad76f',
               '60136800b51f86d186f0c3adafabf39066ff169a', '0.10.0', 'release'),
     RC10: ('d9cf1059300dcb75e7e27ea174cc6eb131a9625b1fd192bf3526a1328e1d3dd7',
@@ -153,6 +153,10 @@ def packages(candidate=NEW):
         if folder in (ALPHA4, RC10, ALPHA112):
             require({'tree=clean', 'target=windows-x86-x64-arm64', 'authenticode=unsigned'} <= set(info),
                     f'Unexpected {version} provenance')
+        if folder == ALPHA112:
+            require({'payload_commit=4ee35c7684af1073e49161d6f25651b86f52e18d',
+                     'payload_manifest=29d099b2a67c1726942af2503706e11ec545fa03e4f6aaa648d039a81e365298'}
+                    <= set(info), 'Unexpected alpha.2 payload')
         print('Build', version, commit)
 
 
@@ -178,8 +182,8 @@ def expect(key, view, fields):
         require(value(key, name, view) == (expected, kind), f'Unexpected {key} / {name} (view {view})')
 
 
-def state(root, package, *, x64_only=False):
-    """Accept one exact installation, or complete absence between the wizards."""
+def state(root, package, *, x64_only=False, before_setup=False):
+    """Keep strict installed checks. Only interactive setup may review remnants."""
     combined = package in PREVIOUS
     require(not x64_only or combined, 'Only the combined package can retain just x64')
     product = PRODUCT if combined else {OLD: LEGACY, None: None}[package]
@@ -201,7 +205,15 @@ def state(root, package, *, x64_only=False):
         expect(key, view, {'Driver': str(dll), 'Setup': str(dll), 'UsageCount': 1, 'DriverODBCVer': '03.80'})
         files.update(subdir / name for name in (abi.DLL, *TOOLS.values()))
     if package is None:
-        require(not root.exists(), 'Previous installation directory still present')
+        # Both uninstall entries and both ODBC registry views were checked
+        # above. A directory alone does not mean a driver is installed.
+        try:
+            root.lstat()
+        except FileNotFoundError:
+            return
+        check_path(root, True)
+        require(before_setup, 'Previous installation directory still present')
+        print('Previous folder remains. Setup will check it before installing.', root, flush=True)
         return
 
     # The accepted laptop has all three tools (mask 7). Stop on a changed selection.
@@ -250,7 +262,9 @@ def elevated(path, arguments, during=None, *, expected_exit=0):
     kernel.CloseHandle.argtypes = [W.HANDLE]
     info = ShellExecuteInfo(cbSize=C.sizeof(ShellExecuteInfo), fMask=0x40 | 0x100,
                             lpVerb='runas', lpFile=str(path), lpParameters=arguments,
-                            lpDirectory=str(path.parent), nShow=1)
+                            # A working directory inside the installation can prevent RMDir.
+                            lpDirectory=str(path.parent.parent if path.name.lower() == 'uninstall.exe'
+                                            else path.parent), nShow=1)
     if not shell.ShellExecuteExW(C.byref(info)):
         raise C.WinError(C.get_last_error())
     require(info.hProcess, 'No elevated process handle')
@@ -358,8 +372,10 @@ def wait_combined_removal():
     kernel.OpenMutexW.restype = W.HANDLE
     kernel.CloseHandle.argtypes = [W.HANDLE]
     deadline = time.monotonic() + 240
+    # Bound startup only. A running interactive wizard can wait for the
+    # operator to close clients and retry without losing the transition.
     seen = False
-    while time.monotonic() < deadline:
+    while seen or time.monotonic() < deadline:
         handle = kernel.OpenMutexW(0x100000, False, r'Global\SQLiteODBC-CIS-Setup')
         if handle:
             kernel.CloseHandle(handle)
@@ -732,7 +748,12 @@ def upgrade_pair(root, log, pin, files, candidate):
         verify(HERE, 'TEST-SHA256SUMS', pin)
         verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
         packages(candidate)
-        state(root, package)
+        if package is None:
+            # Setup validates its inventory under the setup mutex. Never remove
+            # a path here or trust a leftover executable just because it exists.
+            state(root, None, before_setup=True)
+        else:
+            state(root, package)
 
     if not exists(PRODUCT, view):
         start = None
@@ -745,7 +766,7 @@ def upgrade_pair(root, log, pin, files, candidate):
         print(f'{LABEL[candidate]} already installed. Runtime checks only.')
         return False
     if start is None:
-        print('Installation absent. Resume setup only. No removal or upgrade claim.')
+        print('No registered installation. Resume setup only. No removal or upgrade claim.')
 
     marker = create_marker(log, 'upgrade.db')
     original = digest(marker)
@@ -764,6 +785,9 @@ def upgrade_pair(root, log, pin, files, candidate):
         checkpoint(None)
         if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
+        if candidate == ALPHA112:
+            print('Setup may offer to remove verified remnants. If a file is in use, close its '
+                  'applications and click Retry in the same wizard.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
         print(f'2/2 Install {LABEL[candidate]}. Keep all five components selected.', flush=True)
@@ -773,7 +797,7 @@ def upgrade_pair(root, log, pin, files, candidate):
         connect('x64', name, log)
     require(digest(marker) == original, 'Upgrade marker changed')
     print('PASS unchanged upgrade marker', original)
-    return start == previous
+    return True if start == previous else None
 
 
 def run(root, log, pin, files, apply, *, candidate=NEW):
@@ -911,8 +935,12 @@ def main():
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')
                     combined_x64(root, log, args.manifest, files, candidate=candidate)
-                    print(f'PASS Windows {source} to {target} upgrade and regression' if upgraded
-                          else f'PASS Windows {target} runtime only. Upgrade was not repeated.')
+                    if upgraded is None:
+                        print(f'PASS Windows {target} resumed setup and regression. No removal was repeated.')
+                    elif upgraded:
+                        print(f'PASS Windows {source} to {target} upgrade and regression')
+                    else:
+                        print(f'PASS Windows {target} runtime only. Upgrade was not repeated.')
                     return 0
                 if args.combined_x64:
                     combined_x64(root, log, args.manifest, files)
