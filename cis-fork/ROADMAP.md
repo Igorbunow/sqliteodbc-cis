@@ -1164,16 +1164,17 @@ The operator completed setup without removing the drivers a second time.
 **Alpha.3 implementation.** The [ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha3-managed-views-on-linux)
 passed the routine checks. The [Windows laptop](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-laptop-acceptance)
 passed both listing modes, the six underlying catalog routes and
-all 38 combined stages. Verify listing and reading in both CAD
-clients before AC-1.
+all 38 combined stages. MF-6 and MF-7 passed listing and reading
+in both CAD clients. Capture required a separate successful repeat
+with the historical character settings. See the laptop report for
+the exact profiles and display precision limits. Next is AC-1/AC-2.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types
 for expressions. Recreate them per connection. An independent,
 default-off list option exposes only these views as tables without a
 catalog for clients that need a flat list. It does not restrict direct
-SQL access. Keep the full alpha.2 catalogs by default. Verify actual
-listing and reading in Capture CIS and Altium.
+SQL access. Keep the full alpha.2 catalogs by default.
 
 A six-route Linux amd64 probe on alpha.2 joined two read-only catalogs.
 For a BIGINT cast, SQLColumns reported INT. SQLDescribeCol and the IRD

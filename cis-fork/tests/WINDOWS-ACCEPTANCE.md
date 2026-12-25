@@ -30,11 +30,25 @@ client's fetch status or C bindings.
 The DBC declares Description as VARCHAR(255). Replaying the captured
 SQL on Linux amd64 with copies of the files reported WLONGVARCHAR
 of size 65536 for TEXT and WVARCHAR of size 255 for VARCHAR.
-Both fetched successfully in the browser replay. The cause remains
-open. Repeat Capture only with `--capture-varchar` to change that one
-output declaration. Reserve `--capture-ansi` for a separate comparison
-using the historical Capture character settings. Do not edit the
-original databases or replace the installed driver for these tests.
+Both fetched successfully in the browser replay.
+
+**Capture repeats on the same installed alpha.3 DLL, 2026-12-25 UTC.**
+At 16:55 `--capture-varchar` still produced ORCIS-6245 followed by
+ORCIS-6020. At 17:09 `--capture-ansi` succeeded with the same VARCHAR
+declaration and NoWCHAR=1, OEMCP=1 and ForceOEMCP=1 together.
+Both copies of each database matched the original by SHA-256 and
+the DBC files matched after normalizing the temporary DSN name.
+This comparison establishes a working profile. It does not identify
+which switch was necessary or whether TEXT would work with it.
+
+The screenshot and session log confirm CIS-N-005, JOIN-101DBE-21
+and 9007199254740993 with BigIntAsText=1. The screenshot also shows
+Ёж. DecimalValue displays 1 234,12 while replay of the captured SELECT
+returns 1234.125. Display precision alone does not establish the value
+bound by Capture. All four connections reported actual_ro=1, both
+integrity checks passed and the temporary DSN was removed. This test
+covered reading only. The successful session log SHA-256 is
+`8e9198eb45d8b322b6fc198aff6d3ecc6bc7be9b2b177f15437ad94b293f6cac`.
 
 **Original CAD procedure.** Run `test_live_pickers.py --views` on this
 installation. Check the actual table lists in Capture CIS and Altium
