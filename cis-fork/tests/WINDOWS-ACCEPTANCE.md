@@ -1,5 +1,41 @@
 # Windows driver acceptance
 
+## Windows 0.10.0 draft
+
+[Release run 51766587121](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51766587121)
+built draft 497187740 from signed tag v0.10.0 at
+`60136800b51f86d186f0c3adafabf39066ff169a`. All 14 downloaded assets matched
+the Actions artifact and passed attestation checks. All 13 Windows
+signatures used the prior test certificate with verified RFC 3161
+timestamps. The certificate is not publicly trusted.
+
+| Input | SHA-256 |
+| --- | --- |
+| Windows SHA256SUMS | `b172225304eaeeda18c8e6755dcc4a4313111bfc48bb03f3f798a747205ad76f` |
+| Installer | `57a14cc0e3725b7e23c741e2c7e9b051e87cb731a784ba57e25f36c50af59a23` |
+| x64 driver | `556b803e707e789ec70cf6ba20bec6db7c1d6853898fea39a90a5bf4c9a51ee6` |
+| x86 driver | `846b50285e51a2121aceab577585e44e5dd805492a6356db67383786d3dab355` |
+| ARM64 driver | `691114df3cf6125cbdecd7fd09843b684e40491e8089b9bbfdd329ccfb67806d` |
+| Installed uninstaller | `a23c21938941537c954ca08e740c05d393e342dec33de6adb3948311eaadf169` |
+| TEST-SHA256SUMS | `02e6013abdda15ab3f3a7b0573967f63647d03cbe1f6aab1b7ddb64920667b7c` |
+
+The first Wine check reached both installed clients before timing
+out during removal. A fresh isolated run completed setup and removal
+in 65 seconds with the same uninstaller hash. The separate x64
+express check took 25 seconds. Laptop acceptance is pending.
+
+1. Keep the [local RC1](#windows-0100-rc1) for recovery. Close ODBC
+   clients. Run [transition_windows.py](transition_windows.py) from
+   ordinary PowerShell with `--draft10` and the test digest above.
+2. Approve UAC for each wizard. Remove both RC1 drivers and all tools.
+   Select x86, x64 and the three tools for the draft. Keep the default
+   folder. Leave Show all architectures, shortcuts and PATH off.
+3. Expect the temporary User DSN and marker to survive. Check eight
+   installed client cases, two converters and 38 combined stages.
+   Require `PASS Windows 0.10.0-rc.1 to 0.10.0 upgrade and regression`.
+   Keep earlier logs on retry. Stop on partial installation.
+   Live CAD checks and publication are separate.
+
 ## Windows 0.10.0-rc.1
 
 The local package was built with bundled SQLite 3.55.0 from
