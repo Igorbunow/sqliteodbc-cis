@@ -1333,3 +1333,44 @@ All test data was disposable. The amd64 driver also passed the
 multi-file suite under ASan and UBSan with leak detection disabled
 in the Python host. On Debian, allow the profile cache described
 above to expire or restart the client after external edits.
+
+## 0.11.0-alpha.5 column grants on Linux
+
+The ten local archives at `2a1dba8` use bundled SQLite 3.55.0 and
+unixODBC 2.3.12-cis1. Each tar entry matched the verified package
+contents and modes. Use `test_linux_package.py "$package" --manager bundled --commit "$commit"`
+and add `--regression --fixture "$legacy"` on glibc amd64 and i386.
+Both strict runs passed all 15 suites including pyodbc and 126 error
+cases each with zero exceptions. The remaining targets used the
+60-second express profile. ARM and RISC-V ran under QEMU. System
+libodbc was outside this run.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 42 s | Express, 3 s |
+| i386 | 15/15 strict, 42 s | Express, 4 s |
+| arm64 | Express, 30 s | Express, 23 s |
+| armhf | Express, 32 s | Express, 24 s |
+| riscv64 | Express, 31 s | Express, 21 s |
+
+The short Access test covers table grants and restricted Items
+columns. It checks COUNT(*), a permitted projection, a rejected
+wildcard, a filter on cost, an unauthorized title change and a
+price change in a transaction that rolls back. Full runs use both
+connect functions through direct wide and manager ANSI and wide
+calls. They check explicit lists, quoted names, partial view grants,
+expressions, keys, column privileges, updatability, BLOB transfers,
+malformed profiles, reconnects and retained table grants.
+
+A separate glibc amd64 check used the same three DSN formats with
+the alpha.4 and alpha.5 packages on all six routes. With one new
+field added to Items, both drivers read that field under the
+original table grant. Alpha.4 rejected both AccessControl=2 profiles
+with 08001. Alpha.5 allowed the field with an explicit star and
+denied it with an id,title list. The restricted profile still
+allowed COUNT(*).
+
+An initial build stopped with SIGTERM before packaging. The repeat
+used eight parallel Linux targets. The amd64 driver and Unicode
+code also passed the multi-file test under ASan and UBSan with
+leak detection disabled in the Python host.

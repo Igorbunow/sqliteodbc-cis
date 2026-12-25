@@ -1178,7 +1178,17 @@ and grant list are available on Windows. See the [Linux tests](tests/DIAGNOSTIC-
 and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha4-local-build).
 The [alpha.4 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha4-laptop-acceptance)
 passed both Access states, catalog rollback, both architectures and
-all 38 combined stages. Next are AC-3 and AC-4.
+all 38 combined stages.
+
+**Alpha.5 implementation.** AC-3 and AC-4 add [column grants](packaging/LINUX.md#column-grants-in-0110-alpha5)
+and a Windows policy editor. Table grants from alpha.4 still work.
+SELECT and UPDATE can each specify a list. A restricted SELECT filters
+SQLColumns and rejects a wildcard that would read a hidden field.
+COUNT(*) requires SELECT. INSERT and DELETE remain table operations.
+See the [Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha5-column-grants-on-linux)
+and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha5-local-build).
+Laptop acceptance is pending. Next are snapshots and read-only
+publication in alpha.6.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types

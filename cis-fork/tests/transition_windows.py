@@ -47,21 +47,25 @@ ALPHA113 = PACKS / 'cis-d0b21dc'
 ALPHA113_SETUP = ALPHA113 / 'sqliteodbc-cis-windows-0.11.0-alpha.3.exe'
 ALPHA114 = PACKS / 'cis-edc1eeb'
 ALPHA114_SETUP = ALPHA114 / 'sqliteodbc-cis-windows-0.11.0-alpha.4.exe'
+ALPHA115 = PACKS / 'cis-2a1dba8'
+ALPHA115_SETUP = ALPHA115 / 'sqliteodbc-cis-windows-0.11.0-alpha.5.exe'
+PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
-            ALPHA114: ALPHA113}
+            ALPHA114: ALPHA113, ALPHA115: ALPHA114}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
              DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP,
-             ALPHA114: ALPHA114_SETUP}
+             ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3',
-         ALPHA114: '0.11.0-alpha.4'}
+         ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5'}
 REMOVERS = {
+    ALPHA115: '7d04e2a8de929f62105c9c2288a133268d2183e19ba99edb867bd01a2afea2b3',
     ALPHA114: 'e9515ec14df14a86227fc0f1ed5c9c3f89fa8c5f740eae61ed77a61570f51092',
     ALPHA113: 'f969b7be740cd7666c48fdf94e7e5a6a041767dc121b18aef3fb3335a24828aa',
     ALPHA112: 'f2a25a5cfa44b2295515e9e49306c8e6d8fcdd352abbb6d23399fb7dfdd748f8',
@@ -78,6 +82,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA115: ('2449e2f25b52e0c7a9c890007a499bd2fd569c7abd35a8b1da216ec743087ca2',
+               '2a1dba87cdb231f024a88acf626a3871f6d4542f', '0.11.0-alpha.5', 'local'),
     ALPHA114: ('0989fb1bcbc6f5496f45af7b1f6986dd82dc883c072eeef3d1a2313bc2065697',
                'edc1eeb52b53e2800ad5d367fc859e2727a5241d', '0.11.0-alpha.4', 'local'),
     ALPHA113: ('66180e41139e5ef8b0c50d73529fd7975b7072f297e3789909f9e17ada339340',
@@ -163,7 +169,7 @@ def packages(candidate=NEW):
             target = 'windows-x86-x64-arm64' if folder == DRAFT10 else 'windows-x86-x64'
             require({'tree=clean', f'target={target}', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
-        if folder in (ALPHA4, RC10, ALPHA112, ALPHA113, ALPHA114):
+        if folder in (ALPHA4, RC10, *PROFILE_KITS):
             require({'tree=clean', 'target=windows-x86-x64-arm64', 'authenticode=unsigned'} <= set(info),
                     f'Unexpected {version} provenance')
         if folder == ALPHA112:
@@ -751,7 +757,7 @@ def source_label(candidate):
 
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113, ALPHA114),
+    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS),
             'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
@@ -796,9 +802,9 @@ def upgrade_pair(root, log, pin, files, candidate):
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
-        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113, ALPHA114):
+        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, *PROFILE_KITS):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
-        if candidate in (ALPHA112, ALPHA113, ALPHA114):
+        if candidate in PROFILE_KITS:
             print('Setup may offer to remove verified remnants. If a file is in use, close its '
                   'applications and click Retry in the same wizard.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
@@ -876,6 +882,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--alpha115', action='store_const', const=ALPHA115, dest='upgrade',
+                      help='Upgrade alpha.4 to alpha.5, check the column rule editor and run both suites.')
     mode.add_argument('--alpha114', action='store_const', const=ALPHA114, dest='upgrade',
                       help='Upgrade alpha.3 to alpha.4, check table grants and run both suites.')
     mode.add_argument('--alpha113', action='store_const', const=ALPHA113, dest='upgrade',
@@ -939,16 +947,16 @@ def main():
                             'Altium clients disagree on package verification')
                     candidate = args.upgrade
                     source, target = source_label(candidate), LABEL[candidate]
-                    if candidate in (ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113, ALPHA114):
+                    if candidate in (ALPHA4, RC10, DRAFT10, *PROFILE_KITS):
                         from test_pyodbc import checked_wheel
                         wheels = HERE.parents[1] / 'acceptance' / HERE.name / 'wheels'
                         checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
-                    if candidate in (ALPHA112, ALPHA113, ALPHA114):
+                    if candidate in PROFILE_KITS:
                         from test_windows_multifile import installed as check_files
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
-                    if candidate in (ALPHA112, ALPHA113, ALPHA114):
+                    if candidate in PROFILE_KITS:
                         check_files(root / 'x64' / abi.DLL, log, views=candidate == ALPHA113,
-                                    access=candidate == ALPHA114)
+                                    access=candidate == ALPHA114, columns=candidate == ALPHA115)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')

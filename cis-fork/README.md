@@ -6,13 +6,13 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**0.11.0-alpha.4 preview.** [Table grants](packaging/LINUX.md#table-grants-in-0110-alpha4)
-work with one file or several. Windows DSN setup shows the rules on
-**Access**. Turn the checkbox on to permit only listed operations
-after reconnecting. An empty list then denies all table data. Leave it
-off to retain ordinary behavior. Configure grants in the named DSN
-until the planned policy editor is available. Keep file permissions in
-place. The [Files and Views guide](packaging/LINUX.md#selected-temp-views-in-0110-alpha3)
+**0.11.0-alpha.5 preview.** Open **Access → Edit rules...** in Windows
+DSN setup to choose [table and column grants](packaging/LINUX.md#column-grants-in-0110-alpha5).
+SELECT and UPDATE have separate column lists. INSERT and DELETE apply
+to the whole table. Reconnect after saving. Access defaults to off.
+When enabled, only granted operations are allowed. An empty policy
+denies all table data. Keep OS permissions in place. Access works with
+one file or several. The [Files and Views guide](packaging/LINUX.md#selected-temp-views-in-0110-alpha3)
 covers the independent flat listing option for CAD clients.
 
 **[Stable 0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)** bundles SQLite 3.55.0 for Windows x86, x64 and ARM64, plus five Linux architectures with glibc and musl. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100).

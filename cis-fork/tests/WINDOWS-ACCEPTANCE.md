@@ -1,5 +1,48 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.5 local build
+
+The local kit `cis-2a1dba8` uses the signed source commit `2a1dba8`,
+bundled SQLite 3.55.0 and the previous alpha.4 kit `cis-edc1eeb`.
+The installer and binaries are unsigned. Run
+`bash cis-fork/packaging/build-windows.sh "$package"` from a clean
+checkout, followed by `test_windows_package.py "$package" --commit "$commit"`.
+All three PE targets, archive contents and manifest checks passed.
+The x86 and x64 DSN resources matched. ARM64 differed only in the
+existing class casing and status label group flag.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `2449e2f25b52e0c7a9c890007a499bd2fd569c7abd35a8b1da216ec743087ca2` |
+| Installer | `15428f23a7ac00ea7e9cdb8194ec2f9f5a1dcc4c04398101e5b2849cc52a5f6a` |
+| x64 driver | `885a40b7c17fc6633e26b0f7bd1a58e9c0c234b726ed75ea76150698e146787b` |
+| x86 driver | `3a71d2685fa8b4986666862751b14cfa31396aba4f64d237c5c08ebc230a75e6` |
+| arm64 driver | `96f36ab6cb804af4a0bf5baf6458a5124f3a7fc16faf480f2e3cd8f25bcba180` |
+| Test manifest | `b076a594f10dff5679f7a05d559e0be88eb8b824193c3a40ef2cf12a73502ed0` |
+| Installed uninstaller | `7d04e2a8de929f62105c9c2288a133268d2183e19ba99edb867bd01a2afea2b3` |
+
+A Wine x64 ConfigDSN test used the packaged driver and a disposable
+profile. It exercised inner cancel, adding a column rule, outer
+cancel, switching Access off and back on, and clearing the rule.
+SQL reconnects checked the effect of each change. In an earlier
+run a four-byte probe for an existing profile entry returned zero
+on truncation. This left a removed grant in the profile. The editor
+now reads the complete entry and verifies removal. All six scenarios
+passed on the final package. The x64 CLI and direct wide probe passed
+in Wine, as did recovery after interrupted removal and locked files.
+These results cover emulation only.
+
+Run `transition_windows.py --alpha115` with the test manifest digest
+above. The first temporary profile prompt adds a rule for main.Items.
+Leave Access enabled. Choose SELECT on id, title and price and UPDATE
+on price alone. Leave INSERT and DELETE unchecked. Save in both
+windows. At the next prompt verify the saved choices and clear only
+that rule. The test checks both states over six routes, preservation
+of the seven other grants, the original data, ordinary catalog
+behavior, both installed clients and the combined x64 regression.
+Local simulations checked manifests, transition states and dispatch
+of all 38 stages. Native laptop acceptance is pending.
+
 ## Windows 0.11.0-alpha.4 laptop acceptance
 
 The complete alpha.3 to alpha.4 transition on the x64 laptop
