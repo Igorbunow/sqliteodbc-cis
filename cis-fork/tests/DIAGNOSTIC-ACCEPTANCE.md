@@ -1425,3 +1425,41 @@ removal and reinstall. A separate build of the tool code passed the
 full snapshot test under ASan, UBSan and leak detection. LeakSanitizer
 could not run under sandbox tracing, so this test ran outside that
 sandbox with temporary data.
+
+### Alpha.6 Windows snapshots on Linux
+
+On 2026-12-25 the glibc amd64 tools from `0767402` read a copy of the
+[Windows laptop set](WINDOWS-ACCEPTANCE.md#windows-0110-alpha6-laptop-acceptance).
+Both `cis-snapshot verify ROOT cad` and `cis-snapshot current ROOT`
+passed. Independent SHA3-256 checks matched CURRENT to MANIFEST
+(`a268fc40c4fa08c269bc6b65768107942bdffa4697af90403d0b5fc36a6749c3`)
+and the manifest to both files. The images used DELETE journaling.
+Parts.price 11 and Stock.qty 2 joined to 22.
+
+A one-off check resolved CURRENT once and wrote four named profiles
+to a temporary INI before opening any connections. Each used
+ReadOnly=1 and the same db-main.db, with db-inv.db configured as inv.
+The profiles retained the two [test views](test_virtual_catalog.py)
+and ViewsOnly=1 even with MultiFile off. For restricted profiles use
+AccessControl=2 with the SELECT lists below and grant UPDATE on
+Parts.price and, when attached, Stock.qty.
+
+| MultiFile | AccessControl | Expected result on each route |
+| --- | --- | --- |
+| 0 | 0 | Main only. Read price and id. |
+| 0 | 2 | Allow price only. SQLColumns lists price and reading id fails with 42501. |
+| 1 | 0 | List PriceBook and Inventory. Inventory returns 2. |
+| 1 | 2 | Allow Parts.id and price, Stock.id and qty, and all of PriceBook. Only PriceBook appears. Reading Inventory fails with 42501. |
+
+All 24 connections passed with SQLConnect and SQLDriverConnect across
+direct Unicode and bundled manager Unicode and ANSI. Each connected
+file rejected a zero-row UPDATE with 25006. Both multi-file profiles
+passed the managed view checks for empty results, NULL, exact BIGINT
+9007199254740993 and matching column, result and descriptor types.
+The file list and hashes were unchanged afterwards.
+
+The separate [full multi-file regression](test_linux_multifile.py)
+ran again on disposable writable fixtures using the same package
+and bundled manager. All six routes passed table and column grants,
+four file access pairs, namesakes and 34 invalid profiles per route.
+All ten local Linux archive hashes still matched the alpha.6 record.

@@ -1199,21 +1199,41 @@ a verified version. Readers resolve one directory per session. A DSN
 with fixed paths needs explicit reconfiguration. See the
 [Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha6-online-snapshots-on-linux)
 and [Windows checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha6-local-build).
-Native Windows laptop acceptance and review of the release candidate
-remain open.
+The [alpha.6 laptop transition](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha6-laptop-acceptance)
+passed both installed architectures, both snapshot tools and all 38
+combined x64 stages.
 
-Define named TEMP views on Files with one
-validated SELECT, qualified sources, joins and explicit result types
-for expressions. Recreate them per connection. An independent,
-default-off list option exposes only these views as tables without a
-catalog for clients that need a flat list. It does not restrict direct
-SQL access. Keep the full alpha.2 catalogs by default.
+### 0.11.0 scope review after alpha.6
 
-A six-route Linux amd64 probe on alpha.2 joined two read-only catalogs.
-For a BIGINT cast, SQLColumns reported INT. SQLDescribeCol and the IRD
-reported WVARCHAR on empty and NULL results. With a value they reported
-BIGINT only with StepAPI off. Require the same declared BIGINT across
-all three paths, including the exact value 9007199254740993.
+As of 2026-12-25 all 13 agreed items are implemented. The evidence
+above covers six development builds. The [cross-platform check](tests/DIAGNOSTIC-ACCEPTANCE.md#alpha6-windows-snapshots-on-linux)
+used the Windows snapshot set on Linux amd64. It passed all 24 opens
+across four combinations of MultiFile and Access and six ODBC routes.
+Both switches default off. Inactive definitions persist in the named
+DSN. Reconnect after a change. An active restriction always wins.
+
+| Item | Delivered behavior | Acceptance evidence |
+| --- | --- | --- |
+| MF-1 | Connect main and up to ten named files automatically. | Single-file fallback, reconnect and cross-file joins. |
+| MF-2 | Windows Files editor with multi-select, alias, path, mode, remove and Test all. | Saved a main RW file and two RO attachments on the laptop and reopened the profile. |
+| MF-3 | Check each SQLite open mode. Reject an unexpected RW downgrade. | All four RO/RW pairs, global ReadOnly, unavailable RW, commit and rollback. |
+| MF-4 | Require existing, distinct files before exposing the connection. | Missing paths, duplicate identities including links, cleanup and reuse after errors. |
+| MF-5 | Report SQLTables and SQLColumns by catalog, including temp. | Namesakes, literal catalog names, patterns in SQLTables, keys, privileges and shadow filtering. |
+| MF-6 | Recreate validated read-only TEMP views at connect. Optional ViewsOnly presents a flat table list. | Qualified JOIN and both list modes. Live reads in both CAD clients on alpha.3. |
+| MF-7 | Declare types for computed view columns and direct projections of a single managed view. | SQLColumns, SQLDescribeCol and IRD agree on empty, NULL and exact BIGINT 9007199254740993. |
+| AC-1 | Combine connection limits and grants in one SQLite authorizer. | Direct, prepared and recompiled SQL, UnicodeSearch, BLOB and cursor operations. |
+| AC-2 | Require explicit grants by catalog and table when enabled. Views need source access too. | Same-name tables, denied views and trigger writes, plus rollback. |
+| AC-3 | Limit SELECT and UPDATE separately by column. INSERT and DELETE apply to the table. | Filtered metadata, expressions, wildcard refusal, COUNT(*) with SELECT and rolled-back updates. |
+| AC-4 | Separate Windows Access switch and editor for rules, effective rights and restrictions. | Retained grants after disabling, edited and removed a column grant, then reconnected. |
+| SYNC-1 | Use Online Backup in cis-snapshot, paired with SQLite CLI on Windows and in all ten Linux archives. | Committed WAL, busy retry, cancellation, incomplete inputs and integrity checks. |
+| SYNC-2 | Publish verified versions by explicitly switching CURRENT on a local filesystem. | Old readers, new readers, rollback and unchanged pointer after rejecting a damaged image. |
+
+**Boundaries.** ViewsOnly changes discovery. Direct SQL still needs
+the appropriate file modes and grants. Further expressions or joins
+written by a client use normal SQLite type inference. A snapshot set
+can contain different commit times. Resolve CURRENT once per session
+and update fixed DSN paths explicitly. Publication has no network
+filesystem or power-loss guarantee.
 
 The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
 applies within a connection. Users with file access can open another
@@ -1225,7 +1245,20 @@ Keep snapshots separate from any filtered export.
 AC-5 needs an OS identity and group membership contract. SYNC-3 needs
 ownership, key coverage and conflict rules for every writer. Defer both
 to separate decisions. Retain the 0.10 target matrix and routine test
-selection. Require an explicit RC decision after reviewing the evidence.
+selection.
+
+**Next decisions.** The scope review supports a separate RC decision.
+The laptop ran x86 and x64 on Windows x64. Windows ARM64 had static
+checks only for alpha.6. Linux glibc amd64 and i386 passed strict
+regression with bundled unixODBC. Eight other packages passed express
+tests. ARMv7 and RISC-V64 remain experimental under QEMU.
+
+Before a release build, update the 0.10.0 source branch in `publ.sh`
+and review workflow branch filters and retention for 0.11.0. Verify
+cis-snapshot in the signed Windows payload and ten Linux packages.
+Repeat the [live CAD checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-laptop-acceptance)
+on the actual draft, including the working Capture character settings.
+Follow the [release checks](#release-checks) below.
 
 ## Later work
 

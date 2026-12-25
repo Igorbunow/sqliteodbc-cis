@@ -1,5 +1,45 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.6 laptop acceptance
+
+The operator started the alpha.5 to alpha.6 transition on 2026-12-25
+at 19:17:25 UTC. The local build used source `0767402` and the
+acceptance scripts at `8058f8b`. All 110 handoff files matched,
+including the candidate and the recovery kit. Both installed driver
+digests matched the [build record](#windows-0110-alpha6-local-build).
+The installer checks confirmed both registry views, one product,
+mask 31, 17 files and the expected uninstaller. The temporary user
+DSN survived the upgrade and was removed.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Transfer manifest | `19ffd055d820a9be93c5f296622376c12e4ee633f9169364ff13035ed4b698ec` |
+| Transition log | `b82c165196c15d3eaacd21a3686d655b0b19fb8d8bdcdfe5a5fc9d57af9673be` |
+| Combined upgrade log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
+
+- Both installed cis-snapshot programs passed committed WAL, old
+  reader, rollback, busy and retry tests. Invalid inputs and changed
+  images left the published pointer intact.
+- The published read-only pair returned 22 and refused UPDATE on
+  each file. SQLConnect and SQLDriverConnect passed with direct
+  wide, manager wide and manager ANSI calls. All six ordinary
+  catalog and rollback checks also passed after restoring the
+  source paths. Temporary profiles were removed.
+- Both installed client architectures and DBC converters passed.
+  Both logs list the same 38 distinct x64 stages in order. All 68
+  test inputs and 10 fixtures still matched. Review of 135 logs
+  found no unexpected failures. The existing Windows ANSI field
+  length XFAIL counts remained 6, 9 and 42.
+- The bundled SQLite 3.55.0 CLI ran read-only integrity checks on
+  copies of 452 database paths including eight empty files, with
+  39 WAL companions. All returned `ok`. The two markers had equal
+  hashes and retained 9007199254740993. The published files matched
+  the source schemas and sample values. See the [Linux cross-check](DIAGNOSTIC-ACCEPTANCE.md#alpha6-windows-snapshots-on-linux)
+  for pointer verification and the four combinations of Files and Access.
+
+The latest live [Capture CIS and Altium results](#windows-0110-alpha3-laptop-acceptance)
+are from alpha.3. The alpha.6 regression used automated clients.
+
 ## Windows 0.11.0-alpha.6 local build
 
 The local kit `cis-0767402` uses the signed source commit `0767402`,
@@ -51,7 +91,7 @@ of UPDATE on each. The script then restores the ordinary test files
 and runs catalog rollback, both installed clients and the combined
 x64 suite. Local simulations verified both package inventories,
 input changes, cancellation, resume and dispatch of all 38 stages.
-Native laptop acceptance is pending.
+See the [completed laptop run](#windows-0110-alpha6-laptop-acceptance).
 
 ## Windows 0.11.0-alpha.5 laptop acceptance
 
