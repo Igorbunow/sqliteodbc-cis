@@ -1167,7 +1167,18 @@ passed both listing modes, the six underlying catalog routes and
 all 38 combined stages. MF-6 and MF-7 passed listing and reading
 in both CAD clients. Capture required a separate successful repeat
 with the historical character settings. See the laptop report for
-the exact profiles and display precision limits. Next is AC-1/AC-2.
+the exact profiles and display precision limits.
+
+**Alpha.4 implementation.** AC-1 and AC-2 use explicit
+[table grants](packaging/LINUX.md#table-grants-in-0110-alpha4) in a named
+profile. Access defaults to off. With it on, each operation requires a
+grant and remains subject to file, connection and UnicodeSearch limits.
+Views require their own SELECT grant and access to sources. The switch
+and grant list are available on Windows. See the [Linux tests](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha4-table-grants-on-linux)
+and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha4-local-build).
+The next gate is the laptop transition from alpha.3, including both
+states of the switch and the combined regression. Review those results
+before starting AC-3 and AC-4.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types

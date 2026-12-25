@@ -1295,3 +1295,41 @@ The 20-second process cache in odbcinst/SQLGetPrivateProfileString.c
 is independent of the bundled libodbc. A repeat allowing the cache
 to expire passed all twelve mode and route combinations. Restart the
 client or allow the cache to expire before reconnecting after an edit.
+
+## 0.11.0-alpha.4 table grants on Linux
+
+The ten local archives at `edc1eeb` use bundled SQLite 3.55.0 and
+unixODBC 2.3.12-cis1. Each tar entry matched the verified package
+contents and modes. Use `test_linux_package.py "$package" --manager bundled --commit "$commit"`
+and add `--regression --fixture "$legacy"` on glibc amd64 and i386.
+Both strict runs passed all 15 suites including pyodbc and 126 error
+cases each with zero exceptions. The remaining targets used the
+60-second express profile. ARM and RISC-V ran under QEMU. System
+libodbc was outside this run.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 41 s | Express, 2 s |
+| i386 | 15/15 strict, 37 s | Express, 2 s |
+| arm64 | Express, 35 s | Express, 20 s |
+| armhf | Express, 25 s | Express, 19 s |
+| riscv64 | Express, 29 s | Express, 19 s |
+
+The short Access check reads a permitted cross-file view and rejects
+a namesake in another catalog, a view without a grant, a trigger write,
+a prepared DELETE and an UPDATE on a read-only attachment. Full runs
+cover both connect functions with direct wide and manager ANSI and
+wide calls. They also check flat listings, filtered privileges and
+keys, BLOB transfers, cursor deletes, rollback, malformed profiles,
+UnicodeSearch, reconnect and a prepared view query after replacing
+its source with an ungranted table on a second SQLite connection.
+
+A separate six-route test on each x86 package with glibc exercised
+64 Cyrillic table names, DSN ReadOnly with a writable grant and a
+trigger copying NEW.id. SQLite requested SELECT on the original
+table as well as INSERT on both targets. With those grants the
+trigger succeeded, and withholding the log grant failed the insert.
+All test data was disposable. The amd64 driver also passed the
+multi-file suite under ASan and UBSan with leak detection disabled
+in the Python host. On Debian, allow the profile cache described
+above to expire or restart the client after external edits.

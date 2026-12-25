@@ -1,5 +1,48 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.4 local build
+
+The local kit `cis-edc1eeb` uses the signed source commit `edc1eeb`,
+bundled SQLite 3.55.0 and the previous alpha.3 kit `cis-d0b21dc`.
+The installer and binaries are unsigned. Run
+`bash cis-fork/packaging/build-windows.sh "$package"` from a clean
+checkout, followed by `test_windows_package.py "$package" --commit "$commit"`.
+All three PE targets, archive contents and manifest checks passed.
+The x86 and x64 DSN resources matched. ARM64 differed only in the
+existing class casing and status label group flag.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `0989fb1bcbc6f5496f45af7b1f6986dd82dc883c072eeef3d1a2313bc2065697` |
+| Installer | `e6a7e839c99e01c43c14786b2bdd5bbc576026db6b2cb83ba4b734893474623c` |
+| x64 driver | `f09311dd4da308a97c6f5a23950bdd2a4dad57baff975609a7dea9ce6acd8643` |
+| x86 driver | `b2409c7a705e61d78e2e9f034e0f0c3975e90f1c629fae9b241ea6e7fb0605e4` |
+| arm64 driver | `08ac39727f0d8578fee67a0dfa95d03877aa699cfcd52ecdb41c944ff3820e54` |
+| Test manifest | `c4d36f47247baeda4ae128f369b9737d190883a6d2c0d5b197157ca181881da5` |
+| Installed uninstaller | `e9515ec14df14a86227fc0f1ed5c9c3f89fa8c5f740eae61ed77a61570f51092` |
+
+The Wine x64 probe used the same DLL as the final package. It
+exercised ConfigDSN, cancel, enable and disable, checked the stored
+grants and reconnected through SQLConnectW. It also checked flat
+and qualified TEMP view metadata. An early probe expected SQL_SUCCESS
+on an unrestricted DELETE matching no rows. Allowing SQL_NO_DATA
+for that case corrected the test. Restricted deletes had to fail.
+A separate nine-rule check initially wrote inconsistent whitespace
+in the second input and its expectation. With the actual fixture
+values the stored rules matched exactly before and after both saves.
+The CLI and direct wide probe and the isolated installer recovery
+test passed in Wine. These checks do not establish native Windows
+or ARM64 runtime results.
+
+The `--alpha114` controller verifies both packages and the script
+and fixture manifests. In the disposable Access profile it first
+prompts to turn **Restrict table access on reconnect** on, then off.
+Expect nine grants to survive both saves. The script checks all six
+connection routes in each state and then the regular catalog suite,
+both installed clients and the 38-stage combined x64 regression.
+Local simulations exercised upgrade, already-installed and absent
+states, manifest refusals and dispatch. Laptop acceptance is pending.
+
 ## Windows 0.11.0-alpha.3 laptop acceptance
 
 The full upgrade from corrected alpha.2 completed on the Windows
