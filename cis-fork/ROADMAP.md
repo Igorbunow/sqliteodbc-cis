@@ -1187,8 +1187,10 @@ SQLColumns and rejects a wildcard that would read a hidden field.
 COUNT(*) requires SELECT. INSERT and DELETE remain table operations.
 See the [Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha5-column-grants-on-linux)
 and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha5-local-build).
-Laptop acceptance is pending. Next are snapshots and read-only
-publication in alpha.6.
+The [alpha.5 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha5-laptop-acceptance)
+passed saving and removing a column grant on all six routes, both
+installed clients and all 38 combined stages. Next are snapshots
+and read-only publication in alpha.6.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types

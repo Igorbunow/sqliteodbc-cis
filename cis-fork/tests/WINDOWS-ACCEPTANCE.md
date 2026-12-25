@@ -1,5 +1,28 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.5 laptop acceptance
+
+The alpha.4 to alpha.5 transition began on 2026-12-25 at 18:36:18 UTC.
+The transition log SHA-256 was
+`a5cb4ca9da6fe4cf528010710064b205d0bbb5c09578e89271f4e7007ccca626`.
+All 107 handoff files, the recovery kit and the installed x86 and x64
+driver hashes matched. Both registry views, the single product, component
+mask 31, 15 files and uninstaller passed. The temporary DSN survived the
+upgrade and was removed.
+
+- The operator saved SELECT on id, title and price and UPDATE on price
+  for main.Items and then removed that grant. All six routes passed in
+  each state, including the retained grants and the denial after removal.
+  Six ordinary catalog and rollback checks passed.
+- Both installed clients, both DBC converters and all 38 combined stages
+  passed. The existing Windows ANSI length XFAIL counts were 6, 9 and 42.
+  Review of 135 logs found no unexpected failures.
+- The bundled SQLite CLI checked copies of 450 database paths, including
+  eight empty files and 39 WAL companions. Every integrity check returned
+  ok. Both markers retained 9007199254740993. Items retained its only row
+  with price 11, cost 7 and payload ABCD in hex. The private value was
+  41, the other BLOB remained ABCD and the join still returned 22.
+
 ## Windows 0.11.0-alpha.5 local build
 
 The local kit `cis-2a1dba8` uses the signed source commit `2a1dba8`,
@@ -41,7 +64,7 @@ that rule. The test checks both states over six routes, preservation
 of the seven other grants, the original data, ordinary catalog
 behavior, both installed clients and the combined x64 regression.
 Local simulations checked manifests, transition states and dispatch
-of all 38 stages. Native laptop acceptance is pending.
+of all 38 stages. See the laptop acceptance above for the native result.
 
 ## Windows 0.11.0-alpha.4 laptop acceptance
 
