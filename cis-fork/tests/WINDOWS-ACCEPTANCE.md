@@ -1,5 +1,46 @@
 # Windows driver acceptance
 
+## GitHub draft v0.11.0
+
+The [master build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51848938795)
+and [release build](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51850314549)
+passed at signed tag v0.11.0, commit `13382cc`. All 14 files in draft
+497747752 matched the Actions artifact byte for byte. Verification
+with `publ.sh --release --verify v0.11.0 --from DIR` matched the
+original download receipt and GitHub attestations. All 16 Windows
+signatures used the development test certificate with verified RFC 3161
+timestamps. Windows may show an unknown publisher.
+
+The 28 files in kit `cis-13382cc` matched the downloaded ZIP, including
+the identical standalone installer. The Windows payload is unchanged.
+The controller runs from a separate test directory. Recovery uses
+`cis-c23af91`, the [accepted RC1](#windows-0110-rc1-laptop-acceptance).
+
+| Input | SHA-256 |
+| --- | --- |
+| Installer | `8dd951c21e5dc9fa5c692dbbd2cd0623350fa9c5f90e9c9688900a3567720268` |
+| Windows manifest | `d9b30d0307a8d81480ef422255cf6bc49b7b82aa58cb32a0d3ff5c3113a01336` |
+| Installed uninstaller | `eb9ae36e8f3bca7a79fb2543ed521a2a96e9fb0181dc0feea961f88af770d61b` |
+| x86 driver | `74becedc280ba0080d2617b0cfad0863f9298dcce928828f00a9cf03f8c3a1a6` |
+| x64 driver | `bc055af8be89f4f651452d6471ae015728930ddba00c5f2c33d7644a34aff0cc` |
+| Test manifest | `3636b19ff9b38a5d3ebffd428eafbfe21427159dd1cda20829fe3819bdaa6d96` |
+
+Local simulations checked cancellation, recovery, partial installs,
+changed inputs, both package manifests and all 38 stage dispatches.
+The signed installer passed Wine checks for both client architectures,
+snapshot publication and rollback, component removal in either order
+and cleanup after a file lock. Native laptop acceptance is pending.
+
+Run `transition_windows.py --draft11` with the test manifest digest
+above in ordinary 64-bit PowerShell. Confirm elevation and both wizards.
+Select all five components for removal and installation. Keep the default
+folder and leave shortcuts and PATH off. The controller checks a temporary
+user DSN, both snapshot tools, six read-only published joins, ordinary
+catalogs and rollback, both client architectures and the combined x64
+suite. Expect `PASS Windows 0.11.0-rc.1 to 0.11.0 upgrade and regression`
+after a complete transition. Keep both logs when resuming. Verify live
+Capture CIS and Altium separately before deciding on publication.
+
 ## Windows 0.11.0-rc.1 laptop acceptance
 
 The operator ran `transition_windows.py --rc11` from `c99ed92` on
