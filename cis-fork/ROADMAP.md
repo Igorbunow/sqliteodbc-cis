@@ -1077,11 +1077,20 @@ from `4145cc6` passed. All 14 provenance checks and 20 Linux relocation
 checks passed after download. The Windows test package was unsigned.
 The laptop still runs the previously accepted local alpha.4 pair.
 
-**Next decision.** Review the 42 known system-only ANSI differences
-on the additional Linux targets and decide on 0.10.0-rc.1. Retain
-strict bundled checks, experimental ARMv7 and RV64GC labels and the
-ARMv7 pyodbc requirement. An RC, laptop transition, master integration,
-tags and release operations remain separate decisions.
+**0.10.0-rc.1 decision, 2026-12-25 UTC.** Freeze the driver, engine,
+installer and 14-file layout from the verified development build.
+Keep all ten Linux packages, including the four experimental builds.
+On every target require all 15 suites to pass with the bundled manager.
+Keep the strict system result visible. If only `sqlite_errors` fails,
+accept only the [documented ANSI diagnostic exception](README.md#linux-amd64-test-build)
+after a separate check confirms exactly 42 affected cases. A fully
+conforming system needs no allowance.
+
+Repeat the local builds and the development Actions check. Verify
+downloaded assets independently and run the Windows x64 transition
+from the accepted local alpha.4 to both RC1 drivers with all tools.
+Keep live CAD acceptance for the actual draft. Master, tags and
+release operations remain separate decisions.
 
 ## Later work
 
