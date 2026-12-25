@@ -1162,9 +1162,10 @@ passed after the original transition stopped on a remaining folder.
 The operator completed setup without removing the drivers a second time.
 
 **Alpha.3 implementation.** The [ten Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha3-managed-views-on-linux)
-passed the routine checks. The [Windows package](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-local-build)
-is ready for laptop acceptance. Verify the saved profile and both
-list modes on Windows, then use the actual CAD clients before AC-1.
+passed the routine checks. The [Windows laptop](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha3-laptop-acceptance)
+passed both listing modes, the six underlying catalog routes and
+all 38 combined stages. Verify listing and reading in both CAD
+clients before AC-1.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types

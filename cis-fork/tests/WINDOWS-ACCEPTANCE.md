@@ -1,5 +1,32 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.3 laptop acceptance
+
+The full upgrade from corrected alpha.2 completed on the Windows
+x64 laptop. All 106 transferred inputs matched. The transition log
+SHA-256 was `d24fd387b4f5b0fa9955da948c5d979eec0083592571bce53baabd544b9bca71`.
+Both DLLs and all 15 installed files matched with one product and
+component mask 31. The upgrade marker survived, the Files editor
+saved both views and the temporary profiles were cleaned up.
+
+- Both view modes passed six routes each. The six underlying catalog
+  and rollback checks passed separately.
+- Both client architectures, both DBC converters and all 38 combined
+  stages passed. The known Windows ANSI diagnostic field length
+  XFAIL counts remained 6, 9 and 42.
+- An independent read-only integrity check on copies of all 450
+  database paths with their 39 WAL files returned ok for every path.
+
+**Pending CAD checks.** Run `test_live_pickers.py --views` on this
+installation. Check the actual table lists in Capture CIS and Altium
+DbLib, then read the one EdgeTypes row. Both files must stay unchanged.
+The description joins a per-run marker from the attachment with
+three times the quantity. Integer64 uses the existing BIGINT-as-text
+compatibility mode for the CAD clients. The typed BIGINT metadata
+checks above run separately. On Linux amd64 all six routes listed
+only EdgeTypes and Inventory and returned CIS-N-005, Resistor, the
+expected marker and 9007199254740993.
+
 ## Windows 0.11.0-alpha.3 local build
 
 The `cis-d0b21dc` kit pairs the corrected alpha.2 installer

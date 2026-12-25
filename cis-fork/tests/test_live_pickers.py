@@ -5,6 +5,10 @@ from pathlib import Path
 import re
 import subprocess
 import traceback
+import sys
+import sqlite3
+from contextlib import closing
+from uuid import uuid4
 
 from test_altium_dblib import profile
 from test_windows_odbc import require, user_dsn
@@ -89,6 +93,73 @@ def collect(folder, note):
     note('COLLECTED picker observations. Review both traces and screenshots.')
 
 
+def view_fixture(folder, source, token):
+    from test_cis_bigint import DB_HASH, fixture_file
+    main, stock = folder / 'Library.db', folder / 'Stock.db'
+    main.write_bytes(fixture_file(source / 'orcad_cis_types.db', DB_HASH))
+    with closing(sqlite3.connect(main)) as db, db:
+        db.execute('ALTER TABLE EdgeTypes RENAME TO SourceParts')
+    with closing(sqlite3.connect(stock)) as db, db:
+        db.execute('CREATE TABLE Stock(code TEXT PRIMARY KEY, qty INTEGER, label TEXT)')
+        db.execute('INSERT INTO Stock VALUES(?,?,?)', ('CIS-N-005', 7, token))
+    settings = dict(MultiFile=1, MainMode='RO', FileCount=1, File1Path=stock, File1Mode='RO',
+                    File1Alias='inv', ViewsOnly=1, ViewCount=2, View1Name='EdgeTypes',
+                    View1SQL=('SELECT p.PartNumber,p.PartType,p.SchematicPart,p.PCBFootprint,p.Value,'
+                              "s.label || '-' || (s.qty*3) AS Description,p.Integer32,"
+                              '9007199254740993 AS Integer64,p.RealValue,p.DecimalValue,p."Текст64" '
+                              'FROM main.SourceParts p JOIN inv.Stock s ON p.PartNumber=s.code'),
+                    View1Types='AUTO,AUTO,AUTO,AUTO,AUTO,TEXT,AUTO,BIGINT,AUTO,AUTO,AUTO',
+                    View2Name='Inventory', View2SQL='SELECT code, qty FROM inv.Stock',
+                    View2Types='AUTO,AUTO', ForceDSNDatabase=1, BigIntAsText=1, DecimalTypes=0)
+    return main, stock, settings
+
+
+def collect_views(folder, note):
+    import winreg as reg
+    from test_cis_bigint import DBC_HASH, MAPPED_HASH, copy_dbc, fixture_file
+    from test_windows_odbc import ODBC_INI
+    from transition_windows import ALPHA113
+
+    dll = verified_live_driver(ALPHA113.name, 'cis-dbc.exe')
+    source = ROOT.parents[1] / 'acceptance' / ALPHA113.name
+    token = 'JOIN-' + uuid4().hex[:6].upper()
+    main, stock, settings = view_fixture(folder, source, token)
+    note('Installed DLL', digest(dll), 'marker', token, 'profile', settings)
+    original = fixture_file(source / 'CIS_TYPES.DBC', DBC_HASH)
+    mapped = folder / 'Mapped.DBC'
+    subprocess.run([dll.with_name('cis-dbc.exe'), source / 'CIS_TYPES.DBC', '--field',
+                    'EdgeTypes', 'Integer64', '--output', mapped], check=True, timeout=30)
+    template = original, fixture_file(mapped, MAPPED_HASH)
+    before = digest(main), digest(stock)
+    note('Original hashes', before)
+    for client in ('Capture', 'Altium'):
+        trace = folder / (client + '.log')
+        with user_dsn(reg, main, dll, 0, 0, 0) as name:
+            profile(reg, name, main, trace)
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0,
+                             reg.KEY_READ | reg.KEY_SET_VALUE) as key:
+                for field, value in settings.items():
+                    reg.SetValueEx(key, field, 0, reg.REG_SZ, str(value))
+                    require(reg.QueryValueEx(key, field)[0] == str(value), field)
+            if client == 'Capture':
+                dbc = folder / 'Views.DBC'
+                copy_dbc(template, name, dbc)
+                note('DBC', dbc)
+            else:
+                note('Provider=MSDASQL;DSN=' + name + ';')
+            note('READY', client, name, 'screenshots', folder)
+            for label in ('tables', 'Description', 'Integer64'):
+                answer = input(label + ' (фактическое значение или ?): ')
+                note(client, label, answer)
+            input('Верните исходный DBC или закройте тестовый DbLib. Закройте приложение и нажмите Enter. ')
+        note('Removed temporary DSN', name)
+        require(before == (digest(main), digest(stock)), 'Source file changed')
+        data = trace.read_text(encoding='utf-8', errors='replace') if trace.exists() else ''
+        note(client, 'trace bytes', len(data), 'table_list', data.lower().count('table_list'))
+        require('actual_ro=0' not in data, 'Unexpected writable connection')
+    note('COLLECTED view observations. Review both traces and screenshots.')
+
+
 if __name__ == '__main__':
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('picker-%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
@@ -98,7 +169,11 @@ if __name__ == '__main__':
             print(*args)
         try:
             report('Log', log.name)
-            collect(folder, report)
+            if sys.argv[1:] == ['--views']:
+                collect_views(folder, report)
+            else:
+                require(len(sys.argv) == 1, 'Expected no arguments or --views')
+                collect(folder, report)
         except BaseException:
             traceback.print_exc(file=log)
             raise
