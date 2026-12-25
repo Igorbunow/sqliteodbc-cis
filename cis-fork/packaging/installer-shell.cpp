@@ -19,14 +19,14 @@ static const wchar_t product[] = LR"(SOFTWARE\Microsoft\Windows\CurrentVersion\U
 static const wchar_t state[] = LR"(SOFTWARE\SQLiteODBC-CIS\Setup)";
 static const wchar_t driver[] = L"SQLite3 ODBC Driver (CIS fork)";
 static const wchar_t odbc[] = LR"(SOFTWARE\ODBC\ODBCINST.INI\)";
-struct File { const wchar_t *name, *stable, *rc1; };
+struct File { const wchar_t *name, *stable, *rc1, *release10; };
 static const File inventory[] = {
 #include "installer-known.h"
     // No pre-inventory ARM64 package exists. Require the recorded file digests.
-    { LR"(arm64\sqlite3odbc-cis.dll)", L"", L"" },
-    { LR"(arm64\sqlite3.exe)", L"", L"" },
-    { LR"(arm64\cis-dbc.exe)", L"", L"" },
-    { LR"(arm64\cis-dbc-gui.exe)", L"", L"" },
+    { LR"(arm64\sqlite3odbc-cis.dll)", L"", L"", L"" },
+    { LR"(arm64\sqlite3.exe)", L"", L"", L"" },
+    { LR"(arm64\cis-dbc.exe)", L"", L"", L"" },
+    { LR"(arm64\cis-dbc-gui.exe)", L"", L"", L"" },
 };
 
 static void check(bool ok, const Str &message)
@@ -128,12 +128,35 @@ static void safeFolder(const Str &path)
     check(path.back() != '\\', L"Choose a subfolder.");
 }
 
-static Str hashFile(const Str &name)
+// A retry stays in the same wizard with its setup mutex held. Silent
+// invocations fail immediately. Never stop processes or schedule a reboot.
+struct Retry {
+    HWND owner;
+    bool interactive;
+
+    void busy(const Str &path, DWORD error) const
+    {
+        Str msg=L"Cannot access:\n"+path+L"\n\nWindows error "+std::to_wstring(error)+
+            L". Close the applications using this file or folder, then click Retry.";
+        if (!interactive || (error!=ERROR_SHARING_VIOLATION && error!=ERROR_LOCK_VIOLATION &&
+            error!=ERROR_ACCESS_DENIED && error!=ERROR_BUSY && error!=ERROR_CURRENT_DIRECTORY))
+            throw msg;
+        if (MessageBoxW(owner,msg.c_str(),L"SQLite ODBC CIS - file in use",
+                        MB_ICONWARNING|MB_RETRYCANCEL)!=IDRETRY)
+            throw Str(L"Operation cancelled for ")+path;
+    }
+};
+
+static Str hashFile(const Str &name, Retry retry={nullptr,false})
 {
-    check(!(attr(name) & FILE_ATTRIBUTE_DIRECTORY), L"Unexpected file type: " + name);
-    HANDLE file = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    check(file != INVALID_HANDLE_VALUE, L"Close applications using " + name);
+    HANDLE file;
+    for (;;) {
+        check(!(attr(name) & FILE_ATTRIBUTE_DIRECTORY), L"Unexpected file type: " + name);
+        file = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file!=INVALID_HANDLE_VALUE) break;
+        retry.busy(name,GetLastError());
+    }
     BYTE buf[16384], hash[32];
     HCRYPTPROV provider = 0;
     HCRYPTHASH h = 0;
@@ -344,7 +367,7 @@ static bool required(const Str &file,int mask)
     for (auto &tool:tools) if (file.substr(sep+1)==tool.exe) return mask & tool.bit;
     return true;
 }
-static bool emptyDir(const Str &name)
+static bool emptyDir(const Str &name, bool allowArch=false)
 {
     if (attr(name)==INVALID_FILE_ATTRIBUTES) return true;
     WIN32_FIND_DATAW data;
@@ -353,13 +376,72 @@ static bool emptyDir(const Str &name)
     bool empty = true;
     do {
         if (wcscmp(data.cFileName,L".") && wcscmp(data.cFileName,L"..")) {
+            Str part=data.cFileName;
+            if (allowArch && (part==L"x86" || part==L"x64" || part==L"arm64") &&
+                (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))
+                    ==FILE_ATTRIBUTE_DIRECTORY && emptyDir(name+L"\\"+part)) continue;
             empty=false;
             break;
         }
     } while (FindNextFileW(h,&data));
+    DWORD last=GetLastError();
     FindClose(h);
-    return empty;
+    return empty && last==ERROR_NO_MORE_FILES;
 }
+// Only remove empty, known directories. Unknown contents always survive.
+static void tidy(const Str &root, int before, int after, Retry retry)
+{
+    safeFolder(root);
+    for (int bit : {int(X86),int(X64),int(ARM64Driver),0}) {
+        if (bit ? !(before & bit) || (after & bit) : after!=0) continue;
+        Str path=bit ? root+L"\\"+folder(bit) : root;
+        while (attr(path)!=INVALID_FILE_ATTRIBUTES && emptyDir(path)) {
+            if (RemoveDirectoryW(path.c_str())) break;
+            DWORD error=GetLastError();
+            if (error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND ||
+                error==ERROR_DIR_NOT_EMPTY) break;
+            retry.busy(path,error);
+        }
+    }
+}
+
+static void unlocked(const Str &path, Retry retry)
+{
+    for (;;) {
+        check(!(attr(path)&FILE_ATTRIBUTE_DIRECTORY),L"Unexpected file type: "+path);
+        HANDLE h=CreateFileW(path.c_str(),DELETE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if (h!=INVALID_HANDLE_VALUE) { CloseHandle(h); return; }
+        retry.busy(path,GetLastError());
+    }
+}
+
+// A process can open a file after preflight. Recheck identity on every
+// retry, including the final deletion after the registration has gone.
+static void changeFile(const Str &root, const Str &path, const Str &digest,
+                       bool stage, Retry retry)
+{
+    for (;;) {
+        safeFolder(root);
+        attr(path.substr(0,path.rfind(L'\\')));
+        check(!digest.empty() && hashFile(path,retry)==digest,L"Changed file preserved: "+path);
+        const Str pending=path+L".cis-remove";
+        if (stage ? MoveFileW(path.c_str(),pending.c_str())
+                  : DeleteFileW(path.c_str())) return;
+        retry.busy(path,GetLastError());
+    }
+}
+
+static void stagedFile(const Str &root, const Str &name, bool stage, Retry retry)
+{
+    Key config(HKEY_LOCAL_MACHINE,state,0);
+    check(same(config.get(L"Root"),root),L"Missing setup inventory.");
+    for (const auto &f:inventory) if (name==f.name) {
+        changeFile(root,root+L"\\"+name+(stage ? L"" : L".cis-remove"),config.get(name),stage,retry);
+        return;
+    }
+    throw Str(L"Unknown installation file.");
+}
+
 static void forget()
 {
     LONG result = RegDeleteKeyW(HKEY_LOCAL_MACHINE,state);
@@ -372,7 +454,7 @@ static void removeKey(const Str &path, REGSAM view)
 }
 static int number(const Str &text) { return _wtoi(text.c_str()); }
 
-static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
+static bool inspect(const Str &root, Retry retry, bool setup, bool initial, int selected)
 {
     safeFolder(root);
     Key config(HKEY_LOCAL_MACHINE,state,0);
@@ -408,21 +490,35 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
                 if (expected && !pending) repair=true;
                 continue;
             }
-            Str digest = hashFile(file);
+            Str digest = hashFile(file,retry);
             bool recognized = !location.empty() && config.get(f.name)==digest;
             if (!recognized && location.empty())
-                recognized = digest==f.stable || digest==f.rc1;
+                recognized = digest==f.stable || digest==f.rc1 || digest==f.release10;
             check(recognized, L"Unverified file. Nothing will be removed: " + file);
             files.emplace_back(file,digest);
             if (pending || !expected) repair=true;
         }
     }
-    if (!repair) return;
-    check(!app.key || oldVersion==CIS_VERSION || oldVersion==L"0.8.0" ||
-          oldVersion==L"0.9.0-rc.1",L"Use the installed version to run its own uninstaller.");
-    check(setup && interactive,L"Run interactive setup to review the existing installation.");
-    check(!files.empty() || app.key || !location.empty(),L"Choose an empty directory. Unrelated files are preserved.");
-    check(app.key || !location.empty() || std::any_of(files.begin(), files.end(),
+    if (!repair) {
+        // Check only the files selected for removal, before the first rename.
+        if (!setup && !initial && retry.interactive) {
+            for (const auto &f:inventory)
+                if (required(f.name,components) && !required(f.name,selected))
+                    unlocked(root+L"\\"+f.name,retry);
+        }
+        return false;
+    }
+    check(!app.key || oldVersion==CIS_VERSION || (setup && (oldVersion==L"0.8.0" ||
+          oldVersion==L"0.9.0-rc.1" || oldVersion==L"0.10.0")),
+          L"Use the installed version to run its own uninstaller.");
+    check(retry.interactive && (setup || (initial && !location.empty())),
+          L"Run interactive setup to review the existing installation.");
+    bool emptyFolders=!app.key && location.empty() && files.empty() && emptyDir(root,true);
+    check(emptyFolders || !files.empty() || app.key || !location.empty(),
+          L"Other files are preserved. Choose an empty directory or move your files and click Next.");
+    check(emptyFolders || app.key || !location.empty() ||
+          same(root.substr(root.rfind(L'\\')+1),L"SQLiteODBC-CIS") ||
+          std::any_of(files.begin(), files.end(),
         [](const auto &f){return f.first.find(L"sqlite3odbc-cis.dll")!=Str::npos ||
                                   f.first.find(L"uninstall.exe")!=Str::npos ||
                                   f.first.find(L".cis-remove")!=Str::npos;}),
@@ -442,20 +538,24 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
         check((key.key && same(key.get(L"Driver"),dll) && same(key.get(L"Setup"),dll)
                && (entry.empty() || entry==L"Installed")) || (!key.key && entry.empty()),
               L"Unexpected ODBC registration. No cleanup performed.");
-        if (key.key) views.push_back(view);
+        if (key.key) {
+            check(app.key || !location.empty() || std::any_of(files.begin(),files.end(),
+                [&](const auto &f){return same(f.first,dll) || same(f.first,dll+L".cis-remove");}),
+                L"Cannot verify ownership of the ODBC registration.");
+            views.push_back(view);
+        }
     }
-    Str prompt=L"An older or incomplete SQLite ODBC CIS installation was found in:\n\n"+root+
+    Str prompt=emptyFolders ? L"Remove empty CIS architecture folders in:\n\n"+root+L"?" :
+        L"An older or incomplete SQLite ODBC CIS installation was found in:\n\n"+root+
         L"\n\nCompletely remove its verified components and ODBC registrations now? "
         L"Close all clients first. Drivers will be unavailable until setup completes. "
         L"DSNs, databases and unrelated files are kept. Cancelling the next wizard will not restore the old version.";
-    check(MessageBoxW(owner,prompt.c_str(),L"Remove existing SQLite ODBC CIS components?",
+    check(MessageBoxW(retry.owner,prompt.c_str(),L"Remove existing SQLite ODBC CIS components?",
             MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES,L"Cleanup cancelled. No files changed.");
     // Check for locked files before removing any registration.
-    for (const auto &f:files) {
-        HANDLE h=CreateFileW(f.first.c_str(),DELETE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        check(h!=INVALID_HANDLE_VALUE,L"Close clients using " + f.first);
-        CloseHandle(h);
-    }
+    for (const auto &f:files) unlocked(f.first,retry);
+    for (const auto &f:files)
+        check(hashFile(f.first,retry)==f.second,L"Changed file preserved: "+f.first);
     if (config.key) {
         Key write(HKEY_LOCAL_MACHINE,state,0,true);
         integrate(write,root,0,0,L"");
@@ -466,11 +566,11 @@ static void inspect(const Str &root, HWND owner, bool interactive, bool setup)
         removeKey(Str(odbc)+driver,view);
     }
     for (const auto &f:files)
-        check(hashFile(f.first)==f.second && DeleteFileW(f.first.c_str()),L"Cannot remove " + f.first);
+        changeFile(root,f.first,f.second,false,retry);
     if (app.key) removeKey(product,native());
+    tidy(root,X86|X64|ARM64Driver,0,retry);
     if (config.key) forget();
-    for (auto sub:{L"\\x86",L"\\x64",L"\\arm64",L""}) RemoveDirectoryW((root+sub).c_str());
-    check(emptyDir(root),L"Verified components removed. Other files remain. Choose an empty folder.");
+    return true;
 }
 
 // The inventory remains available until the last staged file is deleted.
@@ -531,10 +631,15 @@ extern "C" __declspec(dllexport) void __cdecl Run(HWND owner, int capacity, wcha
             LocalFree(argv);
             check(result.size()<size_t(capacity), L"Setup argument too long.");
             if (a==L"/CISDIR=" && result!=L"OK") safeFolder(result.substr(1));
-        } else if (action==L"inspect") inspect(root,owner,a==L"1",b==L"1");
-        else if (action==L"folder") {
+        } else if (action==L"inspect") {
+            if (inspect(root,{owner,a==L"1"},b==L"1",c.empty(),number(d)) && b!=L"1") result=L"Removed";
+        } else if (action==L"stage" || action==L"purge") {
+            stagedFile(root,b,action==L"stage",{owner,a==L"1"});
+        } else if (action==L"tidy") {
+            tidy(root,number(b),number(c),{owner,a==L"1"});
+        } else if (action==L"folder") {
             safeFolder(root);
-            check(emptyDir(root),L"Choose an empty directory.");
+            check(emptyDir(root),L"Other files remain. Choose an empty folder or move your files and click Next.");
         } else if (action==L"menu") validateMenu(d);
         else if (action==L"apply") apply(root,number(a),number(b),number(c),d);
         else if (action==L"forget") forget();

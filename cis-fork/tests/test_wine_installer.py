@@ -209,6 +209,14 @@ def exercise(package, work, wine, wine64, server, x86_only=False, express=False)
         require('foreign.dll' in query(KEY, 32), 'Changed partial registration')
         run('reg', 'delete', KEY, '/reg:32', '/f')
         require(not root.exists(), 'Refusal left an installation directory')
+        # Registry entries may have gone away before the last directory
+        # could be removed. Silent setup can reuse an empty directory only.
+        root.mkdir()
+        pending = root / 'uninstall.exe.cis-remove'
+        pending.write_bytes(b'preserve')
+        refuse('/CISARCH=x64', '/CISCOMPONENTS=0')
+        require(pending.read_bytes() == b'preserve', 'Removed an unknown remnant')
+        pending.unlink()
         install('x64', 0, 16)
         refuse('/CISARCH=x64', '/CISCOMPONENTS=0')
         foreign = root / 'x64/sqlite3.exe'
@@ -232,6 +240,12 @@ def exercise(package, work, wine, wine64, server, x86_only=False, express=False)
         remove(16, 14)
         remove('all', 0)
         install('both', 7, 31)
+        dll = root / 'x86/sqlite3odbc-cis.dll'
+        staged = dll.with_name(dll.name + '.cis-remove')
+        dll.rename(staged)
+        refuse('/CISARCH=both', '/CISCOMPONENTS=7')
+        require(staged.exists() and not dll.exists(), 'Silent setup changed an interrupted removal')
+        staged.rename(dll)
         locked_removal()
         print('PASS combined setup, component changes, both removal orders and architecture refusal paths')
     finally:

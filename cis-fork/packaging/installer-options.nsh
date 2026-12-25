@@ -62,6 +62,9 @@ FunctionEnd
 Function DirectoryLeave
   StrCpy $Root $INSTDIR
   !insertmacro ShellCall inspect "$Interactive" "1" "" ""
+  ${If} $Result == "OK"
+    !insertmacro ShellCall folder "" "" "" ""
+  ${EndIf}
   ${If} $Result != "OK"
     MessageBox MB_ICONEXCLAMATION "$Result"
     Abort

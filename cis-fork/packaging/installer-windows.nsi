@@ -140,12 +140,24 @@ Function ${prefix}ReadState
   ${If} $6 = 0
     !insertmacro Stop "Close ODBC clients. Remove the standalone CIS x64 package with its own uninstaller first. Keep your DSNs and databases."
   ${EndIf}
+  ; After an interrupted commit only the 32-bit inventory may remain.
+  SetRegView 32
+  ReadRegStr $5 HKLM "${INVENTORY}" "Root"
+  !insertmacro MainView
   !insertmacro KeyExists "${PRODUCT}"
   ${If} $6 = 0
+  ${OrIf} $5 != ""
     !if "${prefix}" == ""
-      !insertmacro ShellCall inspect "$Interactive" "1" "" ""
+      !insertmacro ShellCall inspect "$Interactive" "1" "$Initial" ""
     !else
-      !insertmacro ShellCall inspect "0" "0" "" ""
+      ${If} $INSTDIR != $Root
+        !insertmacro Stop "This uninstaller does not own the current installation."
+      ${EndIf}
+      !insertmacro ShellCall inspect "$Interactive" "0" "$Initial" "$New"
+      ${If} $Result == "Removed"
+        SetErrorLevel 0
+        Quit
+      ${EndIf}
     !endif
     !insertmacro RequireShell
     !insertmacro KeyExists "${PRODUCT}"
@@ -214,6 +226,8 @@ FunctionEnd
 !macroend
 
 !macro FindRoot
+  ; Recovery can run before the pages, even when launched from the product folder.
+  SetOutPath "$TEMP"
   ${IfNot} ${AtLeastWin7}
     !insertmacro Stop "This package requires Windows 7 or later."
   ${EndIf}
@@ -359,6 +373,10 @@ FunctionEnd
 
 Function un.onInit
   !insertmacro FindRoot
+  StrCpy $Interactive 1
+  ${If} ${Silent}
+    StrCpy $Interactive 0
+  ${EndIf}
   Call un.ReadState
   !insertmacro InitShell
   StrCpy $Selection 0
@@ -482,9 +500,11 @@ FunctionEnd
   !else if "${action}" == "Move"
     ${If} $1 = ${mask}
     ${AndIf} $2 != ${mask}
-      ClearErrors
-      Rename "$Root\${path}" "$Root\${path}.cis-remove"
-      IfErrors undoFiles
+      !insertmacro ShellCall stage "$Interactive" "${path}" "" ""
+      ${If} $Result != "OK"
+        DetailPrint "$Result"
+        Goto undoFiles
+      ${EndIf}
       Push "${path}"
     ${EndIf}
   !endif
@@ -634,13 +654,14 @@ Section "${prefix}"
     Pop $0
     StrCmp $0 "" committed
     !if "${prefix}" == "un."
-      Delete "$Root\$0.cis-remove"
+      !insertmacro ShellCall purge "$Interactive" "$0" "" ""
+      !insertmacro RequireShell
     !endif
     Goto commit
   committed:
     !if "${prefix}" == "un."
-      IfErrors incomplete
-      !insertmacro EmptyDirs $Old $New
+      !insertmacro ShellCall tidy "$Interactive" "$Old" "$New" ""
+      !insertmacro RequireShell
       ${If} $New = 0
         !insertmacro ShellCall forget "" "" "" ""
         !insertmacro RequireShell
