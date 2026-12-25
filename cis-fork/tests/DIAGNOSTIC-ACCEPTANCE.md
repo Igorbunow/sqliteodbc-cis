@@ -943,3 +943,58 @@ with `[linux-check]` in the head message. Review both commit pins and
 expected package versions before changing them. All test data stays
 on the disposable runners. See the [local commands](../README.md#linux-amd64-test-build)
 for selecting a manager outside Actions.
+
+### Linux i386 ARMv7 and RISC-V64 for 0.10.0-alpha.4
+
+On 2026-12-24 and 25 UTC the remaining six local packages from
+`fd85de5fa653139b7588ea8da7ceaa5acc45d906` ran against both managers.
+All contain bundled SQLite 3.55.0. The i386 tests used 32-bit processes
+on an amd64 kernel. ARMv7-A hard float and RV64GC LP64D used QEMU
+user mode. Native ARMv7 and RISC-V hardware and a 32-bit x86 kernel
+remain untested. For the other four packages see the
+[native runs](#native-linux-acceptance-for-0100-alpha4).
+
+| Target | Bundled strict | System strict | Local archive SHA-256 |
+| --- | --- | --- | --- |
+| i386 | 15/15 | 14/15 | `80fd04de7962a573fbf53da60a7080bfb7ec12073a7f881aabc6ea9433d1484c` |
+| i386-musl | 15/15 | 14/15 | `f1255d1ae8f363c5ce363a2f46225adaeab8b3bff8b35efeaac618f10b224dcd` |
+| armhf | 15/15 | 14/15 | `36fca0ab0ece7eb32eee43a2ce2fbebd7893373256797ab9e6cf9e2f42c0f66c` |
+| armhf-musl | 15/15 | 14/15 | `00c4f9eaf170862e267d0019889aae7af72342718e2e0ec0fb48a11ac9ad4010` |
+| riscv64 | 15/15 | 14/15 | `3227cfeab8cb75fd7669be90e5873862c438ea5b0036ef3b56b8a9b5b3fa7457` |
+| riscv64-musl | 15/15 | 14/15 | `2eb570d3bf6ae98df6a03c311afc597f4e45488ab7ae1a44c0e724ad58851c8a` |
+
+For each extracted package run [test_linux_package.py](test_linux_package.py)
+with `--commit` set to the full revision above, `--regression`,
+`--fixture` pointing to the SQLite 3.46.1 FTS database and
+`--manager bundled` or `--manager system`. Both runs checked the loaded
+manager, 86 exports, FTS3/4 fixture integrity, 19,965 NFC/NFD vectors
+in each of six modes, incremental BLOB reads and writes and all eight
+pyodbc configurations. Independent SQLite reads and integrity checks
+passed for all 96 client configurations.
+
+Each bundled run passed all 126 diagnostics without exceptions. Each
+strict system run failed only `sqlite_errors`. Only that suite was
+repeated with `test_sqlite_errors.py --library <driver> --unixodbc
+--allow-unixodbc-ansi-field`. The detailed logs showed the same 42
+ANSI SQLGetDiagField deviations on all six targets across ODBC 2, 3
+and 3.8 and both StepAPI settings. The strict failures remain visible.
+
+ARMv7 used the [fixed pyodbc revision](../README.md#armv7-pyodbc-client)
+`3c3d53793bbe29837b20a8008fab0b3488dcc27c` for array binding. With
+pyodbc 5.2.0 and `fast_executemany=False` all 16 additional ARMv7
+cases passed across both libc and manager choices. The other targets
+used 5.2.0 for the entire suite.
+
+All 12 private [deployment runs](test_linux_deployment.py) used the
+matching [alpha.2 package](#ten-linux-packages-for-0100-alpha2) as
+`--previous` with the same commit and manager options as regression.
+Clients verified that a failed update kept alpha.2 active, loaded
+alpha.4 after upgrade, returned to alpha.2 after rollback and loaded
+alpha.4 again. Removal and reinstallation passed. All 300 refusal
+checks passed, 23 per i386 run and 26 per ARMv7 or RV64GC run.
+
+Separately, the package verifier in each of the six environments
+accepted its own package and rejected the other five. Replacing just
+the driver, CLI or private manager with the opposite libc build of
+the same architecture was rejected in all 18 cases even after the
+checksums were updated. No system installation or DSN was changed.

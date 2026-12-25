@@ -1050,12 +1050,23 @@ passed 15/15 strictly. Each system manager passed 14/15 strictly and
 15/15 with the existing 42-case ANSI allowance. All eight deployment
 cycles passed using the alpha.2 rollback control.
 
-**Before RC.** Keep the Windows 7 RTM and Windows 10 ARM64 runtime
-checks separate from the verified hosts. Qualify both libc variants
-of ARMv7 and RV64GC natively. Retain the i386 test coverage.
-Check the available ARMv7 client and
-review system manager acceptance on each new target. Keep Windows
-regression and combined release verification ahead of any RC decision.
+The [remaining six Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-i386-armv7-and-risc-v64-for-0100-alpha4)
+passed 15/15 with bundled unixODBC and 14/15 with the system manager
+in strict mode. Separate diagnostic runs confirmed the same 42 ANSI
+differences on each. All 12 private upgrade and rollback cycles passed.
+i386 ran on an amd64 kernel. ARMv7 and RV64GC used QEMU. Both ARMv7
+packages passed with the fixed array client and with ordinary binding
+on pyodbc 5.2.0.
+
+**Next.** Run the [Windows x64 laptop upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-x64-upgrade-procedure-for-alpha4)
+from 0.9.0. Verify the preserved User DSN, x86 and x64 clients, DBC
+converters and all 38 x64 stages before accepting the transition.
+
+**Before RC.** Keep Windows 7 RTM and Windows 10 ARM64 runtime checks
+separate from the verified hosts. Qualify both libc variants of ARMv7
+and RV64GC natively. Retain i386 coverage. Review the ARMv7 client
+requirement, system manager acceptance on each new target and the
+combined release checks before deciding on RC.
 
 ## Later work
 

@@ -93,6 +93,37 @@ Wine reports a Windows version but provides its own system DLLs.
 There was no physical Windows 7 RTM, 32-bit Windows or Windows 10
 ARM64 acceptance, and no CAD application run in this cycle.
 
+### Windows x64 upgrade procedure for alpha.4
+
+The laptop check is pending. Use the local installer in the table
+above and the unchanged 0.9.0 release from `e7eb90c` for recovery.
+The local package includes the full build record. Its manifest and
+uninstaller differ from the Actions package. Do not mix the two.
+
+| Local input | SHA-256 |
+| --- | --- |
+| SHA256SUMS | `f437c37d6a73fd05df1843664fe48a1422c1866a37aede6f803d4c5947ed9fe7` |
+| x64 driver | `21eb923d9ee76d903512f1088edff89496c5e2e903dc17d0c1db40f790dac404` |
+| x86 driver | `f966ef85dad9b6e31e823d1c681d860535364b75a88ea7c8e8ab36d321a5ea56` |
+| Installed uninstaller recorded under Wine | `3eb7f254d8fb86dd6b0a867f3794aca1048986c6a57cc9b06d1f08e8014c6809` |
+| TEST-SHA256SUMS including the two clients from the Actions receipt | `9cfc6e2ca7eca06d861f7cf0ffea01cf53b9347bdfa876fe74394a34658b1c4c` |
+
+1. Close all driver clients. Run [transition_windows.py](transition_windows.py)
+   with `--alpha4` and the test manifest digest in an ordinary x64
+   PowerShell session. The controller checks both packages, the test
+   inputs, the Python wheel and the existing installation before removal.
+2. Approve the two interactive wizards separately. Remove both drivers
+   and all three tools. On **Drivers and tools** keep x86, x64 and
+   all three tools checked. Leave **Show all architectures** off.
+   Keep the default location and leave shortcuts and PATH unchecked.
+3. Check the temporary User DSN and database across the transition,
+   eight installed ANSI and wide client cases, both DBC converters
+   and `--installed --combined` with all 38 x64 stages. Require the
+   final line `PASS Windows 0.9.0 to 0.10.0-alpha.4 upgrade and regression`.
+   A retry with a complete target skips both wizards. A verified empty
+   installation resumes setup only. Neither proves a full transition.
+   Retain the original log. Stop on a partial or unexpected installation.
+
 ## Windows ARM64 alpha.3
 
 The [native run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/51673596675)

@@ -35,13 +35,19 @@ RC3 = PACKS / 'cis-58cbac5'
 RC3_SETUP = RC3 / 'sqliteodbc-cis-windows-0.9.0-rc.3.exe'
 DRAFT09 = PACKS / 'cis-e7eb90c'
 DRAFT09_SETUP = DRAFT09 / 'sqliteodbc-cis-windows-0.9.0.exe'
+ALPHA4 = PACKS / 'cis-fd85de5'
+ALPHA4_SETUP = ALPHA4 / 'sqliteodbc-cis-windows-0.10.0-alpha.4.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
-PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2, DRAFT09: RC3}
+PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
+            DRAFT09: RC3, ALPHA4: DRAFT09}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
-             RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP, DRAFT09: DRAFT09_SETUP}
+             RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
+             DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
-         RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3', DRAFT09: '0.9.0 draft'}
+         RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
+         DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4'}
 REMOVERS = {
+    ALPHA4: '3eb7f254d8fb86dd6b0a867f3794aca1048986c6a57cc9b06d1f08e8014c6809',
     DRAFT09: 'd2a1efe78fe6cc411a7b6f8e8f3a1f243660495ced946f63577e6fb66e9beea0',
     RC3: '2cc75e978373e976c05d9df9849557c32764727fb1a76d2bb8201792dfead872',
     RC2: '431d8b85ae7ff1e7c478541d379571e10f3989e0c675feb2e596e267fef65e2d',
@@ -52,6 +58,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA4: ('f437c37d6a73fd05df1843664fe48a1422c1866a37aede6f803d4c5947ed9fe7',
+             'fd85de5fa653139b7588ea8da7ceaa5acc45d906', '0.10.0-alpha.4', 'local'),
     DRAFT09: ('4fe51be50f15c92894ac02fea20b9c4823a3413d0875cef7f3223d4cb2c8f15d',
               'e7eb90cc606285454fc05e88aac9a3235a139bf6', '0.9.0', 'release'),
     RC3: ('f3616d1c9296f0369df9d009bf3f15e97d546f0dffe721c18f151a40bb0573e1',
@@ -124,6 +132,9 @@ def packages(candidate=NEW):
         if folder in (DRAFT, DRAFT09):
             require({'tree=clean', 'target=windows-x86-x64', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
+        if folder == ALPHA4:
+            require({'tree=clean', 'target=windows-x86-x64-arm64', 'authenticode=unsigned'} <= set(info),
+                    'Unexpected alpha.4 provenance')
         print('Build', version, commit)
 
 
@@ -685,9 +696,16 @@ def combined_x64(root, log, pin, files, *, candidate=NEW):
     print('PASS Windows combined x64 runtime regression')
 
 
+def source_label(candidate):
+    previous = PREVIOUS[candidate]
+    # The accepted drafts were published without rebuilding the installers.
+    return PACKAGES[previous][2] if previous in (DRAFT, DRAFT09) else LABEL[previous]
+
+
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09), 'Expected a combined upgrade target')
+    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4),
+            'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
     view = reg.KEY_WOW64_64KEY
@@ -721,12 +739,12 @@ def upgrade_pair(root, log, pin, files, candidate):
             checkpoint(previous)
             require(profile_snapshot(name) == before and digest(marker) == original,
                     'User DSN or marker changed before removal')
-            label = '0.8.0' if candidate == RC09 else LABEL[previous]
+            label = source_label(candidate)
             print(f'1/2 Remove {label}. Close clients and select all five removal boxes.', flush=True)
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
-        if candidate in (RC2, RC3, DRAFT09):
+        if candidate in (RC2, RC3, DRAFT09, ALPHA4):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
                 'User DSN or marker changed before setup')
@@ -803,6 +821,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--alpha4', action='store_const', const=ALPHA4, dest='upgrade',
+                      help='Upgrade both 0.9.0 drivers to 0.10.0-alpha.4 and run both suites.')
     mode.add_argument('--draft09', action='store_const', const=DRAFT09, dest='upgrade',
                       help='Replace both RC3 drivers with the verified 0.9.0 draft and run both suites.')
     mode.add_argument('--rc3', action='store_const', const=RC3, dest='upgrade',
@@ -853,9 +873,11 @@ def main():
                     require(test_altium_plain.verified_driver is test_altium_edit.verified_driver,
                             'Altium clients disagree on package verification')
                     candidate = args.upgrade
-                    source, target = LABEL[PREVIOUS[candidate]], LABEL[candidate]
-                    if candidate == RC09:
-                        source = '0.8.0'
+                    source, target = source_label(candidate), LABEL[candidate]
+                    if candidate == ALPHA4:
+                        from test_pyodbc import checked_wheel
+                        wheels = HERE.parents[1] / 'acceptance' / HERE.name / 'wheels'
+                        checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')
@@ -890,7 +912,7 @@ def main():
                 if args.upgrade:
                     previous, target = PREVIOUS[args.upgrade], LABEL[args.upgrade]
                     print(f'FAIL Windows {target}. Keep this log. Never install over a partial installation.')
-                    print(f'With no installation, rerun for {target} setup or restore both {LABEL[previous]}'
+                    print(f'With no installation, rerun for {target} setup or restore both {source_label(args.upgrade)}'
                           ' drivers from', INSTALLER[previous])
                     print(f'With full {target}, rerun for runtime checks only.')
                     return 1
