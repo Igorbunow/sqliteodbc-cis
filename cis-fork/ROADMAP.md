@@ -1157,12 +1157,23 @@ passed static checks and Wine x64 tests.
 **Alpha.2 local results.** MF-2 and MF-5 passed the
 [Linux matrix](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha2-multi-file-catalogs-on-linux)
 and [Windows build and Wine checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha2-local-build).
-The 0.10.0 registrations are gone on the laptop. The original script
-blocked on a remaining directory. [Resume setup](tests/WINDOWS-ACCEPTANCE.md#alpha2-windows-cleanup-and-resume)
-with the corrected installer, then verify the Files tab, catalogs,
-transactions and single-file regression on native Windows. Keep live
-Capture CIS and Altium verification with the selected TEMP views in
-alpha.3.
+The [corrected installer and laptop tests](tests/WINDOWS-ACCEPTANCE.md#alpha2-windows-laptop-result)
+passed after the original transition stopped on a remaining folder.
+The operator completed setup without removing the drivers a second time.
+
+**Alpha.3 contract.** Define named TEMP views on Files with one
+validated SELECT, qualified sources, joins and explicit result types
+for expressions. Recreate them per connection. An independent,
+default-off list option exposes only these views as tables without a
+catalog for clients that need a flat list. It does not restrict direct
+SQL access. Keep the full alpha.2 catalogs by default. Verify actual
+listing and reading in Capture CIS and Altium.
+
+A six-route Linux amd64 probe on alpha.2 joined two read-only catalogs.
+For a BIGINT cast, SQLColumns reported INT. SQLDescribeCol and the IRD
+reported WVARCHAR on empty and NULL results. With a value they reported
+BIGINT only with StepAPI off. Require the same declared BIGINT across
+all three paths, including the exact value 9007199254740993.
 
 The [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html)
 applies within a connection. Users with file access can open another

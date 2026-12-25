@@ -1,5 +1,35 @@
 # Windows driver acceptance
 
+## Alpha.2 Windows laptop result
+
+Windows build 22622, Python 3.14.11 x64 and pyodbc 5.5.0 passed
+the resumed installation and runtime tests. The corrected script at
+`712e738` ran once on the laptop with the `cis-332ad1e` kit. The
+remaining folder was present, the old registrations were absent and
+only the installation wizard ran. The log does not identify the
+remaining files or say whether Retry was needed. The earlier removal
+and this setup are separate runs. All 106 transferred inputs still
+matched. The transition log SHA-256 is
+`a0af6566c7891526b6612d7d261c12a78d4538d16223c676c884e2edb7ecdcb0`.
+
+- Both registry views, installed DLLs, uninstaller and all 15 files
+  matched. One product had component mask 31. Three temporary profile
+  checks passed and the Files editor's separate User DSN was removed.
+- The saved file selection reconnected with main RW and two RO files.
+  Direct W, manager W and manager A each passed SQLConnect and
+  SQLDriverConnect. All six checked catalogs, rejected the stock write
+  with 25006, rolled back the main update and returned 22 from the join.
+- Both architectures passed ANSI and wide clients with StepAPI off
+  and on, plus both DBC conversions. BIGINT and CIS replay passed.
+  The outer and inner logs agreed on all 38 combined x64 stages.
+  The Windows manager's ANSI diagnostic field length XFAIL counts
+  matched 0.10.0 (6 client, 9 diagnostics and ARD, 42 SQLite errors).
+- A separate read-only SQLite 3.55.0 check on copies with their 39 WALs
+  returned `ok` for all 450 database paths, including eight empty files.
+  The two markers retained 9007199254740993 and equal hashes. The
+  main price 11 and stock quantity 2 still produced 22. No live
+  Capture CIS or Altium run is claimed here.
+
 ## Alpha.2 Windows cleanup and resume
 
 Three laptop attempts with the original alpha.2 kit stopped before
@@ -56,8 +86,7 @@ Local results on Debian with temporary Wine prefixes and test data
   package manifests, 67 test entries and 10 fixture entries passed.
   Dispatch checks used simulated Windows clients.
 
-Native Windows setup, the Files editor and the combined suite remain
-pending. A resumed run records setup separately from the earlier removal.
+See the [resumed installation](#alpha2-windows-laptop-result) above.
 
 ## Windows 0.11.0-alpha.2 local build
 
@@ -65,7 +94,7 @@ pending. A resumed run records setup separately from the earlier removal.
 unsigned x86, x64 and ARM64 installer from `4ee35c7` using bundled
 SQLite 3.55.0. The combined package passed the archive, imports,
 exports and resource checks. All tests below used temporary Wine
-prefixes on Debian. Native acceptance is pending.
+prefixes on Debian. The laptop used the corrected installer above.
 
 | Input | SHA-256 |
 | --- | --- |
