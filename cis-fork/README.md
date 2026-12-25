@@ -6,17 +6,17 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
-**[Stable 0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)** bundles SQLite 3.55.0 for Windows x86
-and x64, and for Linux amd64 and arm64. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v090).
+**[Stable 0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)** bundles SQLite 3.55.0 for Windows x86, x64 and ARM64, plus five Linux architectures with glibc and musl. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100).
 
-- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-windows-0.9.0.zip).
-  Match the architecture to your client. Choose both for mixed clients
-  on 64-bit Windows. Close ODBC clients and remove the previous CIS
+- [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.zip).
+  Match the architecture to your client. On Windows 11 ARM64 choose ARM64 or emulated x64.
+  Add x86 independently. Close ODBC clients and remove the previous CIS
   version with its own uninstaller first. The [combined installer](#combined-windows-installer)
   registers `SQLite3 ODBC Driver (CIS fork)` in the selected ODBC views.
   Windows may report an unknown publisher for the self-signed test certificate.
-- [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-amd64-0.9.0.tar.gz) or
-  [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.9.0/sqliteodbc-cis-linux-arm64-0.9.0.tar.gz) for unixODBC. See the [private installation and
+- [All ten Linux downloads](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0) include glibc and musl. ARMv7 and RV64GC are experimental.
+  For 64-bit glibc use the [Linux amd64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-amd64-0.10.0.tar.gz) or
+  [Linux arm64 archive](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-linux-arm64-0.10.0.tar.gz) for unixODBC. See the [private installation and
   rollback guide](packaging/LINUX.md) and [ANSI diagnostics limitation](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision).
   Keep databases and user DSNs outside the installation. Use a UTF-8 locale
   for UTF-8 through ANSI calls. Named DSNs with `UnicodeSearch=1` enable
@@ -1154,7 +1154,7 @@ are tracked separately.
 
 ### Combined Windows installer
 
-From 0.10.0-alpha.4 the development installer contains x86, x64 and
+The 0.10.0 installer contains x86, x64 and
 ARM64. Use a clean checkout on Debian with the two MinGW GCC toolchains,
 the i686 C++ compiler (g++-mingw-w64-i686-win32), NSIS, wrestool, zip and 7z.
 Prepare the [LLVM-MinGW compiler](#windows-arm64-test-build) for ARM64.
@@ -1428,16 +1428,11 @@ The [asset list](packaging/release-assets.py) is shared by packaging,
 attestation, draft creation and `publ.sh`. Inspect it offline with
 `python3 -B cis-fork/packaging/release-assets.py list --version 0.10.0`.
 
-- Debian 13 and Alpine 3.25 on amd64 and arm64 run the strict bundled
-  regression suite. The amd64 job also checks the extracted glibc archive.
-- i386 uses Debian multilib and an Alpine 32-bit userspace on an amd64
-  kernel. Alpine runs the bundled suite.
-- **Experimental ARMv7-A hard float and RV64GC LP64D** use Debian cross
-  compilers and QEMU user mode for both libc variants. These targets
-  await native qualification. See the [ARMv7 pyodbc requirement](#armv7-pyodbc-client).
-- The Debian i386 and four cross-built packages run a target `isql`
-  client with the bundled manager and verify the exact BIGINT value
-  and database integrity with the matching CLI.
+See [test selection](#test-selection) for routine and release coverage.
+The 0.10.0 builds used express checks. Debian i386 and the four
+experimental cross-builds verified BIGINT via isql and CLI readback.
+The other five targets used the relocated package test. The extracted
+amd64 archive was checked again after assembly.
 
 Pull requests and pushes to `master` and `release/**` produce test
 artifacts. Their filenames, driver dialogs, Windows DisplayVersion
@@ -1474,9 +1469,9 @@ See `./publ.sh --help` for the separate publication step.
 
 ## Acceptance tests
 
-Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v090)
-with the matching test kit. The upgrade check from 0.9.0 RC3 uses
-[`transition_windows.py`](tests/transition_windows.py) with `--draft09` and
+Use the [Windows acceptance guide](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100)
+with the matching test kit. The upgrade check from 0.10.0 RC1 uses
+[`transition_windows.py`](tests/transition_windows.py) with `--draft10` and
 the SHA-256 of the test manifest. It verifies both packages, runs both
 wizards when required and exercises x86 and x64 clients. The x64 tests
 run the combined regression against the installed driver.

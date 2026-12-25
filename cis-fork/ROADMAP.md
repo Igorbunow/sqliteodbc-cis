@@ -1,9 +1,9 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-25.** [0.9.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.9.0)
-is the stable release for Windows x86 and x64 and Linux amd64 and arm64.
-Current development covers the [Linux target matrix](#010-linux-target-matrix)
-and a [Windows ARM64 test package](README.md#windows-arm64-test-build).
+**Updated 2026-12-25.** [0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)
+is the stable release for Windows x86, x64 and ARM64 and the
+[Linux target matrix](#010-linux-target-matrix). Both libc variants
+of ARMv7 and RV64GC remain experimental.
 The [platform work](#08-platform-work) includes a combined Windows
 installer and a private installation and rollback helper for unixODBC.
 See the [current audit](AUDIT-0.8.0.md), the [0.9 plan](#09-unicode-and-linux-arm64) and the [0.3.0 review](AUDIT-0.3.0.md).
@@ -1118,6 +1118,10 @@ For subsequent changes run strict regression on glibc amd64 and
 i386 and short checks on other Linux packages. Limit each express
 check to one minute. Keep full release coverage with the bundled
 manager. System manager comparisons require a specific reason.
+
+**Released 2026-12-25 UTC.** The [installed draft and live applications](tests/WINDOWS-ACCEPTANCE.md#live-applications-v0100)
+passed acceptance. All 14 assets matched after publication as Stable
+and Latest. Native ARMv7 and RV64GC qualification remains open.
 
 ## Later work
 

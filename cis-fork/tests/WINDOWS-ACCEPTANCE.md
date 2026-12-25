@@ -60,9 +60,43 @@ retained their hashes.
 | transition.log | `0da98b00f0353321cbebbc37016ad57598bfb2b9d8d3f1a56115ebb21d01f256` |
 | Combined upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
 
-Live Capture CIS, Derive with BigIntAsText, Altium DbLib and both
-table pickers are pending. Use the installed x64 programs from
-`cis-6013680` and restore the original DBC after each Capture test.
+### Live applications v0.10.0
+
+On 2026-12-25 UTC the [live scripts](https://github.com/Igorbunow/sqliteodbc-cis/commit/aec66c8297bc1b6659bc04ca9be6fd11b88a786b)
+checked the installed x64 DLL and required tools against the signed
+draft package manifest. All six temporary User DSNs were removed.
+The four completed sessions returned 33 files. An earlier empty
+directory contained no evidence and was excluded.
+
+| Session UTC | Observed result |
+| --- | --- |
+| 11:52:06 | Capture switched A to B, committed one temporary part with 2147483648 in B and passed six read-only Unicode searches. |
+| 12:00:07 | Derive with BigIntAsText preserved 9007199254740993 in the new part. The operator confirmed the list and form digits in the log. No separate form screenshot was provided. |
+| 12:05:26 | MSDASQL and Altium read Capacitors and Resistors. The saved DbLib enabled both. Screenshots confirmed Cyrillic text and matching Integer64 and CodeText values. |
+| 12:17:42 | Both picker screenshots and logs showed Board, Boxes, Legacy3, Legacy4, Parts, Parts_data and Search. All 19 shadow tables and SQLite statistics tables were hidden. |
+
+The Capture picker reported missing TMPPRTS as expected for the
+read-only fixture. The traces recorded 2, 3, 2 and 7 opens for A, B,
+Search and Derive respectively. Every open used the expected file
+and access mode. Only B and Derive showed inserts into TMPPRTS and
+EdgeTypes followed by commit. Existing-row editing in the Capture UI
+was outside this check. The draft amd64 CLI verified integrity and
+foreign keys on copies of all six databases. Both inserted values were
+SQLite integers. The Altium and picker databases matched their fixtures.
+
+### GitHub release v0.10.0
+
+[Stable v0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)
+was published as Latest from draft 497187740 without rebuilding.
+The signed tag points to `60136800b51f86d186f0c3adafabf39066ff169a`.
+All 14 asset IDs, sizes and hashes matched after publication.
+The SHA-256 of SHA256SUMS is
+`d27329e550076d437c0d5f9b8b48cb9a4b0b9263f0b67d82917e3ed2318302fd`.
+All ten Linux packages passed the bundled-manager express checks
+in 1 to 22 seconds each. The [full RC1 results](DIAGNOSTIC-ACCEPTANCE.md#local-linux-acceptance-for-0100-rc1)
+apply to the unchanged driver code. The Wine x64 CLI and direct
+ODBC probe took 25 seconds. Windows ARM64 was checked statically
+in this release run. See the earlier native installer checks below.
 
 ## Windows 0.10.0-rc.1
 
