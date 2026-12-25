@@ -46,8 +46,42 @@ passed static inspection. It has a different version and hashes.
    An empty installation permits resuming setup. Stop on partial state.
 
 The controller passed simulations of full, resumed and rejected runs,
-including changed inputs and cancelled wizards. The actual laptop
-upgrade and installed-client results are pending.
+including changed inputs and cancelled wizards.
+
+### Windows x64 laptop result for RC1
+
+The [signed controller](https://github.com/Igorbunow/sqliteodbc-cis/blob/0469577768463b84448197cf28b7fdeda058c7ee/cis-fork/tests/transition_windows.py)
+completed both wizards in run `20261225T012536.228441Z` on Windows
+build 22622 with x64 Python 3.14.11. The alpha.4 and RC1 checks
+matched both DLLs, both registry views, the three tools for each
+architecture, the uninstaller and the single product with component
+mask 31. The temporary User DSN connected before and after replacement.
+All three temporary profiles were removed. Both marker databases
+retained the exact integer 9007199254740993.
+
+All eight x86 and x64 installed client cases passed with ANSI and
+wide calls and both StepAPI settings. Independent reads confirmed
+BIGINT, BLOB and trigger results. The CSV files contained all 72
+expected records, including interruption and retry. Both DBC
+command-line converters passed.
+
+The 38 x64 stages used 76 unchanged inputs. The stage summary matched
+[alpha.4](#windows-x64-laptop-result-for-alpha4) byte for byte.
+The RC1 x64 digest appeared in 54 nested logs. None of the 134
+nested logs contained an alpha.4 driver digest. Windows ANSI
+diagnostic length exceptions matched alpha.4 at six client cases,
+nine descriptor and retry cases and 42 SQLite diagnostics.
+
+All 801 returned files matched the local copy. The local RC1 amd64
+SQLite 3.55.0 CLI ran `integrity_check` and `foreign_key_check` on
+disposable copies of all 447 databases. All passed. All 525 original
+database and sidecar files retained their hashes. Live Capture CIS
+and Altium sessions remain pending on the eventual draft.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `b0d9993243c269cb621435ad4eb4a70fb7060de96d8fc3e24579c6bdb691ddc8` |
+| Combined upgrade.log | `2495a4cc6cafe7fca35221a6782dfdea2941130c4b4b3505274ff81530fc6025` |
 
 ## Combined Windows installer alpha.4
 

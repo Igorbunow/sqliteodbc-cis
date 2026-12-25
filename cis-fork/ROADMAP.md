@@ -1095,7 +1095,23 @@ release operations remain separate decisions.
 **RC1 package check, 2026-12-25 UTC.** [Actions and download verification](tests/DIAGNOSTIC-ACCEPTANCE.md#complete-package-check-for-0100-rc1)
 passed for all 14 files from `70afec5`. The 20 Linux relocation
 checks passed. The [local Windows installer](tests/WINDOWS-ACCEPTANCE.md#windows-0100-rc1)
-passed static and Wine checks. The laptop upgrade remains pending.
+passed static and Wine checks. The [full laptop upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-x64-laptop-result-for-rc1)
+from alpha.4 passed all eight installed client cases, both DBC
+converters and 38 x64 stages. Independent SQLite checks passed
+on copies of all 447 databases.
+
+The [ten local Linux packages](tests/DIAGNOSTIC-ACCEPTANCE.md#local-linux-acceptance-for-0100-rc1)
+passed all 15 suites with the bundled manager. Each system manager
+passed 14/15 strictly. Separate diagnostics confirmed the same 42
+accepted differences on each target. All 20 update and rollback
+runs passed. ARMv7 and RV64GC remain experimental with both libc
+variants. Keep the ARMv7 pyodbc requirement visible.
+
+**Next decision.** Review final 0.10.0 preparation from RC1. Preserve
+the package layout and platform qualifications. Master integration,
+the signed tag and draft build require separate approval. Verify the
+downloaded draft and its attestations before installed and live CAD
+acceptance. Publication is a later decision.
 
 ## Later work
 

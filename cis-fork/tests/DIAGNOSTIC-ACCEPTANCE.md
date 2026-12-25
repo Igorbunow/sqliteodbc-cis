@@ -1093,3 +1093,76 @@ selection, DSNs, BIGINT, Unicode, read-only access and transactions.
 Local tests used an amd64 kernel and QEMU for arm64, ARMv7 and RV64GC.
 See the [local Windows package](WINDOWS-ACCEPTANCE.md#windows-0100-rc1)
 for the separate laptop inputs.
+
+### Local Linux acceptance for 0.10.0-rc.1
+
+On 2026-12-25 UTC all ten local packages used bundled SQLite 3.55.0
+from `70afec5aab868caa324e846528ceac121b5faaae`. Each archive and its
+manifest matched the extracted files, including the CPU, ELF class,
+float ABI where applicable and libc of the driver, CLI and private
+manager. These are local artifacts. The [Actions build](#complete-package-check-for-0100-rc1)
+has its own version and digests.
+
+| Target | Bundled strict | System strict | Local archive SHA-256 |
+| --- | --- | --- | --- |
+| amd64 | 15/15 | 14/15 | `3701ef119c503d1c65e22647b6fd20a9ac0477ebd4ca5e0a179eee9a06e5cbcd` |
+| amd64-musl | 15/15 | 14/15 | `e851f79478b415a58bbb9d6fe928c9f476e7d6763741da92b90cc8ff63b34beb` |
+| i386 | 15/15 | 14/15 | `3efc432c55210a104a6ca160755a4874c461842725b3eab91a289a1f14031641` |
+| i386-musl | 15/15 | 14/15 | `5abe689f66ba3116b470d825c36c4fc84c6ce84b450ee4f2d7538aac52a08ef4` |
+| arm64 | 15/15 | 14/15 | `837bd631254435a87bcddf8264fcd5848673a39e1d26b0b60b2bd2e98c037e2d` |
+| arm64-musl | 15/15 | 14/15 | `034dcac47823f91deeb9da1d2efe52b803ce38ef0a4e02d1f85e6d783ad3f4dc` |
+| armhf | 15/15 | 14/15 | `509d2946e036155a9555510caeb61d6c151a4d157622c4898942f3c5d1a5e168` |
+| armhf-musl | 15/15 | 14/15 | `fe5a0524c4f934bc5d18cb54371df90e4288a5b5ef1472ffa698f2f1b820e25e` |
+| riscv64 | 15/15 | 14/15 | `44b083c21c427f12d3e263e85f0a0a6c469ea8a9bf47e19fa8cd404819e49365` |
+| riscv64-musl | 15/15 | 14/15 | `351435f3e222a3783b7c43f9c2928ea0f2e714096b792a06b069aa50323e624d` |
+
+The amd64 host ran native amd64 and 32-bit i386 processes. Local
+arm64, ARMv7-A hard float and RV64GC LP64D runs used QEMU user mode.
+The two ARMv7 and two RV64GC packages remain experimental pending
+native qualification. A native i386 kernel remains untested.
+
+For each target set `package` and `previous` to the extracted RC1 and
+local alpha.4 directories for the same architecture and libc. The
+alpha.4 source was `fd85de5fa653139b7588ea8da7ceaa5acc45d906`.
+Set `fixture` to the SQLite 3.46.1 FTS fixture. Run each command
+separately with `manager=bundled` and `manager=system` using the
+matching Python and [client](../README.md#armv7-pyodbc-client).
+
+~~~bash
+commit=70afec5aab868caa324e846528ceac121b5faaae
+python3 -B cis-fork/tests/test_linux_package.py "$package" --commit "$commit" \
+  --regression --fixture "$fixture" --manager "$manager"
+python3 -B cis-fork/tests/test_linux_deployment.py "$package" --commit "$commit" \
+  --manager "$manager" --previous "$previous"
+~~~
+
+Every bundled run passed all 126 diagnostic cases without exceptions.
+Each strict system run failed only `sqlite_errors`. For those failures
+only, repeat that suite against the system manager and retain the
+strict failure. The other 14 suites are not rerun by this command.
+
+~~~bash
+python3 -B cis-fork/tests/test_sqlite_errors.py \
+  --library "$package/sqlite3odbc-cis-0.10.0-rc.1.so" \
+  --unixodbc --allow-unixodbc-ansi-field
+~~~
+
+Each repeat checked 126 cases. The same 42 ANSI SQLGetDiagField
+differences appeared on every target. All 290 detailed logs across
+the strict and diagnostic runs were checked. All 20 strict runs
+verified 86 exports, the loaded manager, the unchanged FTS fixture,
+19,965 normalization vectors per mode in six modes, incremental BLOB
+reads and writes, and eight pyodbc configurations. Independent SQLite
+reads and integrity checks passed for the 160 client configurations.
+
+ARMv7 used the [pyodbc alignment fix](../README.md#armv7-pyodbc-client)
+for array binding. With pyodbc 5.2.0 and `fast_executemany=False`
+all 16 additional ARMv7 configurations passed with independent reads.
+
+All 20 private deployment runs verified installation, a failed
+update with alpha.4 still active, the RC1 upgrade, rollback to alpha.4,
+removal and reinstallation. All 484 expected rejections passed.
+Separately, each target accepted its own package and rejected the
+other nine. All 30 attempts to mix the two libc builds by exchanging
+the driver, CLI or manager were rejected even with updated checksums.
+No system driver manager was replaced.
