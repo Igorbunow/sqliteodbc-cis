@@ -212,7 +212,9 @@ def exercise(folder, work, host):
         result = subprocess.check_output([root / arch / 'sqlite3.exe', '-batch', '-init', 'NUL',
                                           ':memory:', 'select 6*7;'], cwd=directory, timeout=30)
         require(result.strip() == b'42', 'Unexpected SQLite client result')
-        print('PASS four registered ABI cases and CLI', arch)
+        from test_snapshot import verify as verify_snapshot
+        verify_snapshot(root / arch / 'cis-snapshot.exe', PACKAGE)
+        print('PASS four registered ABI cases, CLI and snapshots', arch)
 
     state(0)
     wizard(setup, host)

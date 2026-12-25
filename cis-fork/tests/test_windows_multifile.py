@@ -147,7 +147,52 @@ def column_editor(reg, name, main, stock, ref, clients):
         reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
 
 
-def installed(dll, log, views=False, access=False, columns=False):
+def published(reg, name, dll, main, stock, ref, clients, version):
+    from test_snapshot import verify
+
+    for arch in ('x86', 'x64'):
+        tool = dll.parents[1] / arch / 'cis-snapshot.exe'
+        verify(tool, version, full=True)
+        print('PASS installed cis-snapshot', arch, flush=True)
+
+    root = main.parent / 'Snapshots'
+    root.mkdir()
+
+    def snapshot(*args):
+        result = subprocess.run([tool, *args], capture_output=True, timeout=30)
+        require(result.returncode == 0, (args, result.returncode, result.stderr))
+        return result.stdout.decode('utf-8').strip()
+
+    snapshot('create', root, 'cad', f'main={main}', f'inv={stock}')
+    snapshot('publish', root, 'cad')
+    active = root / 'set-cad'
+    require(snapshot('current', root).replace('\\', '/') == active.as_posix(), 'Unexpected published path')
+    path = ODBC_INI + '\\' + name
+
+    def save(fields):
+        with reg.OpenKey(reg.HKEY_CURRENT_USER, path, 0, reg.KEY_SET_VALUE) as key:
+            for key_name, value in fields.items():
+                reg.SetValueEx(key, key_name, 0, reg.REG_SZ, str(value))
+
+    save({'MultiFile': 1, 'MainMode': 'RO', 'Database': active / 'db-main.db',
+          'FileCount': 1, 'File1Alias': 'inv', 'File1Mode': 'RO', 'File1Path': active / 'db-inv.db'})
+    for lib, mode, direct in clients:
+        api = CursorAPI(lib, mode, direct)
+        for login in (True, False):
+            with api.opened(name if login else f'DSN={name};', login=login) as db:
+                require(scalar(api, db, 'SELECT price*qty FROM main.Parts JOIN inv.Stock USING(id)') == '22',
+                        'Wrong snapshot join')
+                for sql in ('UPDATE main.Parts SET price=23', 'UPDATE inv.Stock SET qty=7'):
+                    with api.handle(3, db) as st:
+                        api.expect_state(st, api.exec(st, api.inbuf(sql), -3), '25006')
+            print('PASS published RO join', 'direct' if direct else 'manager', mode,
+                  'SQLConnect' if login else 'SQLDriverConnect')
+    snapshot('verify', root, 'cad')
+    save({'Database': main, 'MainMode': 'RW', 'File1Path': stock, 'FileCount': 2,
+          'File2Alias': 'ref', 'File2Path': ref, 'File2Mode': 'RO'})
+
+
+def installed(dll, log, views=False, access=False, columns=False, snapshots=None):
     import winreg as reg
 
     folder = log / 'Files'
@@ -167,7 +212,9 @@ def installed(dll, log, views=False, access=False, columns=False):
     manager = C.WinDLL('odbc32.dll')
     with user_dsn(reg, main, dll, 0, 0, 0) as name:
         clients = [(C.WinDLL(str(dll)), 'W', True), (manager, 'W', False), (manager, 'A', False)]
-        if columns:
+        if snapshots:
+            published(reg, name, dll, main, stock, ref, clients, snapshots)
+        elif columns:
             column_editor(reg, name, main, stock, ref, clients)
         elif access:
             access_editor(reg, name, main, stock, ref, clients)
@@ -219,4 +266,7 @@ def installed(dll, log, views=False, access=False, columns=False):
     for path in (main, stock, ref):
         with closing(sqlite3.connect(path)) as db:
             require(db.execute('PRAGMA integrity_check').fetchall() == [('ok',)], 'Database integrity')
-    print('PASS Windows Files editor, six catalog paths and temporary User DSN cleanup')
+    if snapshots:
+        print('PASS Windows snapshots, six catalog paths and temporary User DSN cleanup')
+    else:
+        print('PASS Windows Files editor, six catalog paths and temporary User DSN cleanup')

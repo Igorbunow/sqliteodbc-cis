@@ -1374,3 +1374,54 @@ An initial build stopped with SIGTERM before packaging. The repeat
 used eight parallel Linux targets. The amd64 driver and Unicode
 code also passed the multi-file test under ASan and UBSan with
 leak detection disabled in the Python host.
+
+## 0.11.0-alpha.6 online snapshots on Linux
+
+The ten local archives at `0767402` use bundled SQLite 3.55.0 and
+unixODBC 2.3.12-cis1. Each tar entry matched the verified package
+contents and modes. Use `test_linux_package.py "$package" --manager bundled --commit "$commit"`
+and add `--regression --fixture "$legacy"` on glibc amd64 and i386.
+Both strict runs passed all 15 suites including pyodbc and 126 error
+cases each with zero exceptions. The remaining targets used the
+60-second express profile. ARM and RISC-V ran under QEMU. System
+libodbc was outside this run.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 41 s | Express, 3 s |
+| i386 | 15/15 strict, 45 s | Express, 3 s |
+| arm64 | Express, 38 s | Express, 28 s |
+| armhf | Express, 32 s | Express, 28 s |
+| riscv64 | Express, 41 s | Express, 28 s |
+
+All ten runs used the packaged cis-snapshot to copy two databases
+with a write in progress. Each included the committed WAL record
+9007199254740993 and excluded the uncommitted update. A second set
+reflected the commit. The test checked independent SHA3-256 hashes,
+DELETE journal mode, a join, open readers and pointer rollback.
+The two full runs also checked busy timeout and retry, cancellation,
+invalid and duplicate inputs, incomplete copies, stale sidecars,
+changed content and refusal to overwrite a pending pointer.
+
+On glibc amd64 a separate run used 8192-byte pages and a 6 MiB BLOB.
+A concurrent writer committed 980 transactions. Four copies contained
+47, 260, 443 and 625 rows. Each tally matched the row count. Two readers
+checked 839 pointer reads against the referenced manifest hashes.
+A competing publication failed while the lock was held. An eleven-file
+set passed creation and verification.
+
+The planned laptop profile was also exercised with the packaged amd64
+driver, utility and bundled manager. A temporary INI stood in for the
+Windows registry. Both files denied UPDATE on six routes and the
+join returned 22. When restoring the original catalogs in an earlier
+probe with the alpha.5 driver, a two-second pause left the process
+reading its cached profile. Allowing 22 seconds passed on both builds.
+Restart the client or allow for the unixODBC profile cache after editing
+a DSN. The published files themselves do not refresh a DSN.
+
+A private deployment with test_linux_deployment.py --manager bundled
+--previous set to alpha.5 passed upgrade, failed update, rollback,
+removal and reinstall. A separate build of the tool code passed the
+full snapshot test under ASan, UBSan and leak detection. LeakSanitizer
+could not run under sandbox tracing, so this test ran outside that
+sandbox with temporary data.

@@ -230,6 +230,21 @@ def exercise(package, work, wine, wine64, server, x86_only=False, express=False)
                         ':memory:', 'SELECT 6*7;', loader=wine64)
         require('42' in result.splitlines(), f'Wrong x64 CLI result {result!r}')
         print('PASS installed x64 CLI under Wine Windows 7 emulation')
+        (work / 'images').mkdir()
+        for arch, loader in (('x86', wine), ('x64', wine64)):
+            run(root / arch / 'sqlite3.exe', '-batch', '-init', 'NUL', 'parts.db',
+                'CREATE TABLE IF NOT EXISTS parts(id);INSERT INTO parts VALUES(1);', loader=loader)
+            tool = root / arch / 'cis-snapshot.exe'
+            run(tool, 'create', 'images', arch, 'parts=parts.db', loader=loader)
+            run(tool, 'verify', 'images', arch, loader=loader)
+            run(tool, 'publish', 'images', arch, loader=loader)
+        run(root / 'x86/cis-snapshot.exe', 'rollback', 'images')
+        _, active = run(root / 'x64/cis-snapshot.exe', 'current', 'images', loader=wine64)
+        require(active.strip() == 'images/set-x86', 'Cross-architecture rollback')
+        _, result = run(root / 'x64/sqlite3.exe', '-batch', '-init', 'NUL', '-readonly',
+                        'images/set-x86/db-parts.db', 'SELECT count(*) FROM parts;', loader=wine64)
+        require(result.strip() == '1', 'Unexpected rolled back snapshot')
+        print('PASS installed snapshot creation, publication and rollback across x86 and x64')
         remove(2, 29)
         remove(4, 25)
         remove(1, 24)

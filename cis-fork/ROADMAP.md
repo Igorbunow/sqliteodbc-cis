@@ -1189,8 +1189,18 @@ See the [Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha5-column-grants-
 and [Windows build](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha5-local-build).
 The [alpha.5 laptop run](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha5-laptop-acceptance)
 passed saving and removing a column grant on all six routes, both
-installed clients and all 38 combined stages. Next are snapshots
-and read-only publication in alpha.6.
+installed clients and all 38 combined stages.
+
+**Alpha.6 implementation.** SYNC-1 and SYNC-2 ship
+[cis-snapshot](tools/snapshot/README.md) with SQLite CLI on Windows
+and in all ten Linux packages. The tool copies whole databases, including
+data hidden by Access. A separate publish command switches CURRENT to
+a verified version. Readers resolve one directory per session. A DSN
+with fixed paths needs explicit reconfiguration. See the
+[Linux checks](tests/DIAGNOSTIC-ACCEPTANCE.md#0110-alpha6-online-snapshots-on-linux)
+and [Windows checks](tests/WINDOWS-ACCEPTANCE.md#windows-0110-alpha6-local-build).
+Native Windows laptop acceptance and review of the release candidate
+remain open.
 
 Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types

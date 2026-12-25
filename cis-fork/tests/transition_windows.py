@@ -49,22 +49,27 @@ ALPHA114 = PACKS / 'cis-edc1eeb'
 ALPHA114_SETUP = ALPHA114 / 'sqliteodbc-cis-windows-0.11.0-alpha.4.exe'
 ALPHA115 = PACKS / 'cis-2a1dba8'
 ALPHA115_SETUP = ALPHA115 / 'sqliteodbc-cis-windows-0.11.0-alpha.5.exe'
-PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115)
+ALPHA116 = PACKS / 'cis-0767402'
+ALPHA116_SETUP = ALPHA116 / 'sqliteodbc-cis-windows-0.11.0-alpha.6.exe'
+PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
-            ALPHA114: ALPHA113, ALPHA115: ALPHA114}
+            ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
              DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP,
-             ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP}
+             ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
+             ALPHA116: ALPHA116_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3',
-         ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5'}
+         ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
+         ALPHA116: '0.11.0-alpha.6'}
 REMOVERS = {
+    ALPHA116: 'e7f8ebba37550a91f2eda6e97d467247c97be40fec9c234d2a97b7d5cbf8589b',
     ALPHA115: '7d04e2a8de929f62105c9c2288a133268d2183e19ba99edb867bd01a2afea2b3',
     ALPHA114: 'e9515ec14df14a86227fc0f1ed5c9c3f89fa8c5f740eae61ed77a61570f51092',
     ALPHA113: 'f969b7be740cd7666c48fdf94e7e5a6a041767dc121b18aef3fb3335a24828aa',
@@ -82,6 +87,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA116: ('271a342b406a665831e32ff8c9014f1458fea7a8bf5fdc00157b654413626d0f',
+               '07674027414a13d5fd9beead93ae3d8c7eef3813', '0.11.0-alpha.6', 'local'),
     ALPHA115: ('2449e2f25b52e0c7a9c890007a499bd2fd569c7abd35a8b1da216ec743087ca2',
                '2a1dba87cdb231f024a88acf626a3871f6d4542f', '0.11.0-alpha.5', 'local'),
     ALPHA114: ('0989fb1bcbc6f5496f45af7b1f6986dd82dc883c072eeef3d1a2313bc2065697',
@@ -223,6 +230,8 @@ def state(root, package, *, x64_only=False, before_setup=False):
         expect(listing, view, {odbc.DRIVER: 'Installed'})
         expect(key, view, {'Driver': str(dll), 'Setup': str(dll), 'UsageCount': 1, 'DriverODBCVer': '03.80'})
         files.update(subdir / name for name in (abi.DLL, *TOOLS.values()))
+        if package == ALPHA116:
+            files.add(subdir / 'cis-snapshot.exe')
     if package is None:
         # Both uninstall entries and both ODBC registry views were checked
         # above. A directory alone does not mean a driver is installed.
@@ -882,6 +891,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--alpha116', action='store_const', const=ALPHA116, dest='upgrade',
+                      help='Upgrade alpha.5 to alpha.6, check snapshots and run both suites.')
     mode.add_argument('--alpha115', action='store_const', const=ALPHA115, dest='upgrade',
                       help='Upgrade alpha.4 to alpha.5, check the column rule editor and run both suites.')
     mode.add_argument('--alpha114', action='store_const', const=ALPHA114, dest='upgrade',
@@ -953,10 +964,14 @@ def main():
                         checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
                     if candidate in PROFILE_KITS:
                         from test_windows_multifile import installed as check_files
+                        if candidate == ALPHA116:
+                            require('test_snapshot.py' in files, 'Snapshot checks are missing')
+                            import test_snapshot
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:
                         check_files(root / 'x64' / abi.DLL, log, views=candidate == ALPHA113,
-                                    access=candidate == ALPHA114, columns=candidate == ALPHA115)
+                                    access=candidate == ALPHA114, columns=candidate == ALPHA115,
+                                    snapshots=target if candidate == ALPHA116 else None)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')

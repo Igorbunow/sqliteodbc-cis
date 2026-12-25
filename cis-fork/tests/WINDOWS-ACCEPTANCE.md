@@ -1,5 +1,58 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.6 local build
+
+The local kit `cis-0767402` uses the signed source commit `0767402`,
+bundled SQLite 3.55.0 and the previous alpha.5 kit `cis-2a1dba8`.
+The installer and binaries are unsigned. Run
+`bash cis-fork/packaging/build-windows.sh "$package"` from a clean
+checkout, followed by `test_windows_package.py "$package" --commit "$commit"`.
+All three PE targets, archive contents and manifest checks passed.
+The x86 and x64 DSN resources matched. ARM64 differed only in the
+existing class casing and status label group flag.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `271a342b406a665831e32ff8c9014f1458fea7a8bf5fdc00157b654413626d0f` |
+| Installer | `c4b8746a0a43fea694e847b2afc453f504c70bc7b8c8bfad5a10b0316975a123` |
+| x64 driver | `fdc0fb6a26375ff2060941e341c6a84b7a9077023bb9628f16e0d340cf722710` |
+| x86 driver | `f9de27b62d258bfa8c23d3fbc7b622f6e392da64c4546536e464cc7c1c582fae` |
+| arm64 driver | `6b71c4f05b2cc905f751157af104e02806eb8e1c54c2ab4635f0e24ac5799fd8` |
+| x64 snapshots | `7d7f58ff87f1b0ca3a7c70fe223d40c1c0343b0d36708833b3ed78d635d477f1` |
+| x86 snapshots | `a1cc66c601dac2386ca80df66b6daf00d26a8369e99f0a9fb11875b0db572b27` |
+| arm64 snapshots | `ae29d95f840c0cc81a564bc5dec0a87177e1a782835a658da26fdb7403eeacf6` |
+| Test manifest | `6496431070c588394ad00336909d7dd5369c56b623ba52e3a431ce0cf48f23a7` |
+| Installed uninstaller | `e7f8ebba37550a91f2eda6e97d467247c97be40fec9c234d2a97b7d5cbf8589b` |
+
+The combined installer pairs cis-snapshot.exe with the SQLite CLI
+selection, including removal. Both tools have distinct shortcut
+records. The three snapshot programs use the SQLite and Unicode
+objects from their respective CLI builds. The complete installer
+contains 15 native programs and six shared documents.
+
+In a disposable Wine prefix the installed x86 and x64 programs
+created two versions. The x86 tool switched back, the x64 tool
+resolved the earlier version and the CLI saw the single original
+row. Removing the CLI removed both programs. The interrupted removal
+and locked-file checks also passed. The separate x64 CLI and
+direct Unicode ODBC probe passed. The packaged x64 snapshot tool
+also created, verified and switched two versions with Cyrillic
+directory and file names using a UTF-8 environment. An earlier
+fixture run through the previous Windows SQLite CLI under the C
+locale could not create the Cyrillic filename. The repeat used
+pre-created SQLite inputs. These are emulation results. No native
+Windows ARM64 runtime was exercised.
+
+Run `transition_windows.py --alpha116` with the test manifest digest
+above. The operator confirms UAC and the two wizards, keeping all
+five components. Both installed snapshot tools are checked. A
+temporary user profile joins two published files and checks refusal
+of UPDATE on each. The script then restores the ordinary test files
+and runs catalog rollback, both installed clients and the combined
+x64 suite. Local simulations verified both package inventories,
+input changes, cancellation, resume and dispatch of all 38 stages.
+Native laptop acceptance is pending.
+
 ## Windows 0.11.0-alpha.5 laptop acceptance
 
 The alpha.4 to alpha.5 transition began on 2026-12-25 at 18:36:18 UTC.
