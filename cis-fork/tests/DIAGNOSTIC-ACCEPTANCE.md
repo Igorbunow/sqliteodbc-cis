@@ -1249,3 +1249,49 @@ ASan and UBSan on the driver (leak detection disabled). A separate
 package check covered ODBC 2 and 3, escaped underscores, a 62-byte
 alias, repeated key names, cross-catalog foreign key filters and
 mixed RO/RW privileges in all three interfaces.
+
+## 0.11.0-alpha.3 managed views on Linux
+
+All ten local archives were built from the signed commit `d0b21dc`
+using bundled SQLite 3.55.0 and the private unixODBC 2.3.12-cis1
+manager. The tar entries matched the verified package files. Use
+`test_linux_package.py "$package" --manager bundled --commit "$commit"`
+on each relocated package. Add `--regression --fixture "$legacy"` on
+glibc amd64 and i386 with the existing SQLite 3.46.1 fixture. Both
+passed all 15 suites and pyodbc, including 126 diagnostic cases per
+architecture with zero exceptions. No system driver manager run.
+
+| Linux target | glibc | musl |
+| --- | --- | --- |
+| amd64 | 15/15 strict, 35 s | Express, 3 s |
+| i386 | 15/15 strict, 34 s | Express, 3 s |
+| arm64 | Express, 31 s | Express, 22 s |
+| armhf | Express, 26 s | Express, 20 s |
+| riscv64 | Express, 30 s | Express, 19 s |
+
+The express budget was 60 seconds per package. ARM and RISC-V ran
+in QEMU. ARMv7 and RV64GC remain experimental. The express test
+covers a flat view on direct SQLConnectW. The full tests exercise
+direct Unicode, manager Unicode and manager ANSI with SQLConnect
+and SQLDriverConnect, regular and flat listings, StepAPI, aliasing,
+prepared projections and write refusals. Each route rejected 34 bad
+file or view profiles. The same multi-file suite passed on a development
+amd64 driver with ASan and UBSan, leak detection off.
+
+On alpha.2, an expression cast to BIGINT could describe as INT or
+WVARCHAR depending on the API and data. The [shared checks](test_virtual_catalog.py)
+now require BIGINT in SQLColumns, SQLDescribeCol and the implementation
+row descriptor for configured columns, including empty results, NULL
+and 9007199254740993. A separate amd64 probe exercised ten views
+over main and ten attachments with ReadOnly=1, spaces in names and
+Cyrillic output. Both listing modes passed on each of the six routes.
+All eleven source file digests matched after attempted writes.
+
+**External DSN edits.** On Debian 13 with libodbcinst2
+2.3.12-2+deb13u1 an immediate reconnect in one process still used
+the previous ViewsOnly value after an external file edit. A separate
+SQLGetPrivateProfileString call observed the new value after 21 seconds.
+The 20-second process cache in odbcinst/SQLGetPrivateProfileString.c
+is independent of the bundled libodbc. A repeat allowing the cache
+to expire passed all twelve mode and route combinations. Restart the
+client or allow the cache to expire before reconnecting after an edit.

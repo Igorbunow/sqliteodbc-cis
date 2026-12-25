@@ -43,18 +43,21 @@ DRAFT10 = PACKS / 'cis-6013680'
 DRAFT10_SETUP = DRAFT10 / 'sqliteodbc-cis-windows-0.10.0.exe'
 ALPHA112 = PACKS / 'cis-332ad1e'
 ALPHA112_SETUP = ALPHA112 / 'sqliteodbc-cis-windows-0.11.0-alpha.2.exe'
+ALPHA113 = PACKS / 'cis-d0b21dc'
+ALPHA113_SETUP = ALPHA113 / 'sqliteodbc-cis-windows-0.11.0-alpha.3.exe'
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
-            DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10}
+            DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
-             DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP}
+             DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
-         DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2'}
+         DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3'}
 REMOVERS = {
+    ALPHA113: 'f969b7be740cd7666c48fdf94e7e5a6a041767dc121b18aef3fb3335a24828aa',
     ALPHA112: 'f2a25a5cfa44b2295515e9e49306c8e6d8fcdd352abbb6d23399fb7dfdd748f8',
     DRAFT10: 'a23c21938941537c954ca08e740c05d393e342dec33de6adb3948311eaadf169',
     RC10: '12234704630e2371fff3a551d1bc48af0acf10566efb3c7f60e32f2e55b9619b',
@@ -69,6 +72,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA113: ('66180e41139e5ef8b0c50d73529fd7975b7072f297e3789909f9e17ada339340',
+               'd0b21dc4e1d9b9ca747410018af500cab778dde6', '0.11.0-alpha.3', 'local'),
     ALPHA112: ('fe51d8fc5d2befbe1db583afdc1766bc0b4afa1f356df50ec066e6ffe786eaa1',
                '332ad1e0cfae9355a8e0f361de7b6c5132563d42', '0.11.0-alpha.2', 'local'),
     DRAFT10: ('b172225304eaeeda18c8e6755dcc4a4313111bfc48bb03f3f798a747205ad76f',
@@ -150,7 +155,7 @@ def packages(candidate=NEW):
             target = 'windows-x86-x64-arm64' if folder == DRAFT10 else 'windows-x86-x64'
             require({'tree=clean', f'target={target}', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
-        if folder in (ALPHA4, RC10, ALPHA112):
+        if folder in (ALPHA4, RC10, ALPHA112, ALPHA113):
             require({'tree=clean', 'target=windows-x86-x64-arm64', 'authenticode=unsigned'} <= set(info),
                     f'Unexpected {version} provenance')
         if folder == ALPHA112:
@@ -738,7 +743,7 @@ def source_label(candidate):
 
 def upgrade_pair(root, log, pin, files, candidate):
     """Upgrade one verified pair. Never remove an installed target on a retry."""
-    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112),
+    require(candidate in (RC1, DRAFT, RC09, RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113),
             'Expected a combined upgrade target')
     previous = PREVIOUS[candidate]
     data = HERE.parents[1] / 'acceptance' / HERE.name
@@ -783,9 +788,9 @@ def upgrade_pair(root, log, pin, files, candidate):
             wizard(root / 'uninstall.exe', '/CISREMOVE=all')
             wait_combined_removal()
         checkpoint(None)
-        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112):
+        if candidate in (RC2, RC3, DRAFT09, ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113):
             print('Use the default installation folder. Leave all shortcuts and PATH options off.', flush=True)
-        if candidate == ALPHA112:
+        if candidate in (ALPHA112, ALPHA113):
             print('Setup may offer to remove verified remnants. If a file is in use, close its '
                   'applications and click Retry in the same wizard.', flush=True)
         require(profile_snapshot(name) == before and digest(marker) == original,
@@ -863,6 +868,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--alpha113', action='store_const', const=ALPHA113, dest='upgrade',
+                      help='Upgrade corrected alpha.2 to alpha.3, check the Views editor and run both suites.')
     mode.add_argument('--alpha112', action='store_const', const=ALPHA112, dest='upgrade',
                       help='Upgrade 0.10.0 to 0.11.0-alpha.2, check the Files editor and run both suites.')
     mode.add_argument('--draft10', action='store_const', const=DRAFT10, dest='upgrade',
@@ -922,15 +929,15 @@ def main():
                             'Altium clients disagree on package verification')
                     candidate = args.upgrade
                     source, target = source_label(candidate), LABEL[candidate]
-                    if candidate in (ALPHA4, RC10, DRAFT10, ALPHA112):
+                    if candidate in (ALPHA4, RC10, DRAFT10, ALPHA112, ALPHA113):
                         from test_pyodbc import checked_wheel
                         wheels = HERE.parents[1] / 'acceptance' / HERE.name / 'wheels'
                         checked_wheel(wheels, f'cp{sys.version_info.major}{sys.version_info.minor}')
-                    if candidate == ALPHA112:
+                    if candidate in (ALPHA112, ALPHA113):
                         from test_windows_multifile import installed as check_files
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
-                    if candidate == ALPHA112:
-                        check_files(root / 'x64' / abi.DLL, log)
+                    if candidate in (ALPHA112, ALPHA113):
+                        check_files(root / 'x64' / abi.DLL, log, views=candidate == ALPHA113)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')

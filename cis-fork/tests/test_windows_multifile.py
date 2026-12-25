@@ -6,12 +6,50 @@ import subprocess
 
 from test_cursor_values import CursorAPI, require
 from test_engine_options import scalar
-from test_virtual_catalog import multifile_catalogs
+from test_virtual_catalog import VIEW_PROFILE, managed_views, multifile_catalogs
 from test_windows_odbc import ODBC_INI, user_dsn
 from test_windows_trace import dialog
 
 
-def installed(dll, log):
+def view_editor(reg, name, stock, ref, clients):
+    profile = {'MultiFile': '1', 'MainMode': 'RW', 'FileCount': '2',
+               'File1Path': str(stock), 'File1Alias': 'inv', 'File1Mode': 'RO',
+               'File2Path': str(ref), 'File2Alias': 'ref', 'File2Mode': 'RO',
+               **VIEW_PROFILE, 'View2Types': 'AUTO', 'ViewsOnly': '1'}
+    keypath = ODBC_INI + '\\' + name
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_SET_VALUE) as key:
+        for field, value in profile.items():
+            if not field.startswith('View2') and field != 'ViewsOnly':
+                reg.SetValueEx(key, field, 0, reg.REG_SZ, '1' if field == 'ViewCount' else value)
+    message = (f'{name}\nFiles: "List selected views only" should be off. Click "Views...".\n'
+               'Keep PriceBook unchanged. Click Add, then enter the following three fields:\n'
+               'Inventory\nSELECT qty FROM inv.Stock\nAUTO\n'
+               'Click OK. Check "List selected views only", then click "Test all".\n'
+               'Check Actual shows RW for main and RO for inv and ref. Click OK.')
+    dialog(name, message, True, 'Views - temporary User DSN')
+    with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_READ | reg.KEY_SET_VALUE) as key:
+        for field, expected in profile.items():
+            actual = reg.QueryValueEx(key, field)[0]
+            if field in ('View2SQL', 'View2Types'):
+                actual = ' '.join(actual.split()).upper()
+                expected = expected.upper()
+            require(actual == expected, f'Unexpected saved {field}: {actual!r}')
+        print('PASS Files editor saved both views and flat listing', name)
+        for flat in (True, False):
+            if not flat:
+                reg.SetValueEx(key, 'ViewsOnly', 0, reg.REG_SZ, '0')
+            for lib, mode, direct in clients:
+                api = CursorAPI(lib, mode, direct)
+                for login in (True, False):
+                    with api.opened(name if login else f'DSN={name};DecimalTypes=0;', login=login) as db:
+                        managed_views(api, lib, db, flat, True)
+                        require(scalar(api, db, 'SELECT qty FROM Inventory') == '2', 'Editor view result')
+                    print('PASS Windows views', 'flat' if flat else 'catalogs',
+                          'direct' if direct else 'manager', mode, 'SQLConnect' if login else 'SQLDriverConnect')
+        reg.SetValueEx(key, 'ViewCount', 0, reg.REG_SZ, '0')
+
+
+def installed(dll, log, views=False):
     import winreg as reg
 
     folder = log / 'Files'
@@ -30,35 +68,38 @@ def installed(dll, log):
                     'CREATE VIRTUAL TABLE Search USING fts5(body)'], check=True, timeout=20)
     manager = C.WinDLL('odbc32.dll')
     with user_dsn(reg, main, dll, 0, 0, 0) as name:
-        message = (f'{name}\nFiles tab: check "Use multiple files". Click "Add files...".\n'
-                   f'In {folder}\nselect Reference.db and Stock.db together. Leave Main.db alone.\n'
-                   'Keep the default aliases and modes. Click "Test all".\n'
-                   'Check Actual shows RW for main and RO for both other files. Click OK.')
-        dialog(name, message, True, 'Files - temporary User DSN')
-        keypath = ODBC_INI + '\\' + name
-        with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_READ | reg.KEY_SET_VALUE) as key:
-            def read(field):
-                return reg.QueryValueEx(key, field)[0]
+        clients = [(C.WinDLL(str(dll)), 'W', True), (manager, 'W', False), (manager, 'A', False)]
+        if views:
+            view_editor(reg, name, stock, ref, clients)
+        else:
+            message = (f'{name}\nFiles tab: check "Use multiple files". Click "Add files...".\n'
+                       f'In {folder}\nselect Reference.db and Stock.db together. Leave Main.db alone.\n'
+                       'Keep the default aliases and modes. Click "Test all".\n'
+                       'Check Actual shows RW for main and RO for both other files. Click OK.')
+            dialog(name, message, True, 'Files - temporary User DSN')
+            keypath = ODBC_INI + '\\' + name
+            with reg.OpenKey(reg.HKEY_CURRENT_USER, keypath, 0, reg.KEY_READ | reg.KEY_SET_VALUE) as key:
+                def read(field):
+                    return reg.QueryValueEx(key, field)[0]
 
-            require((read('MultiFile'), read('FileCount'), read('MainMode')) == ('1', '2', 'RW'),
-                    'Expected two attachments and writable main')
-            aliases = {}
-            for slot in ('File1', 'File2'):
-                path = read(slot + 'Path')
-                require(read(slot + 'Mode') == 'RO', f'Expected RO for {slot}')
-                aliases[path] = read(slot + 'Alias')
-            require(set(aliases) == {str(stock), str(ref)} and set(aliases.values()) == {'db1', 'db2'},
-                    'Wrong file selection or aliases')
-            print('PASS Files editor', name, 'main RW, two RO files')
-            api = CursorAPI(manager, 'W', False)
-            with api.opened(name, login=True) as db:
-                require(scalar(api, db, f'SELECT qty FROM "{aliases[str(stock)]}".Stock') == '2',
-                        'Saved selection did not reconnect')
-            for slot in ('File1', 'File2'):
-                alias = 'inv' if read(slot + 'Path') == str(stock) else 'ref'
-                reg.SetValueEx(key, slot + 'Alias', 0, reg.REG_SZ, alias)
-        for lib, mode, direct in [(C.WinDLL(str(dll)), 'W', True), (manager, 'W', False),
-                                  (manager, 'A', False)]:
+                require((read('MultiFile'), read('FileCount'), read('MainMode')) == ('1', '2', 'RW'),
+                        'Expected two attachments and writable main')
+                aliases = {}
+                for slot in ('File1', 'File2'):
+                    path = read(slot + 'Path')
+                    require(read(slot + 'Mode') == 'RO', f'Expected RO for {slot}')
+                    aliases[path] = read(slot + 'Alias')
+                require(set(aliases) == {str(stock), str(ref)} and set(aliases.values()) == {'db1', 'db2'},
+                        'Wrong file selection or aliases')
+                print('PASS Files editor', name, 'main RW, two RO files')
+                api = CursorAPI(manager, 'W', False)
+                with api.opened(name, login=True) as db:
+                    require(scalar(api, db, f'SELECT qty FROM "{aliases[str(stock)]}".Stock') == '2',
+                            'Saved selection did not reconnect')
+                for slot in ('File1', 'File2'):
+                    alias = 'inv' if read(slot + 'Path') == str(stock) else 'ref'
+                    reg.SetValueEx(key, slot + 'Alias', 0, reg.REG_SZ, alias)
+        for lib, mode, direct in clients:
             api = CursorAPI(lib, mode, direct)
             for login in (True, False):
                 with api.opened(name if login else f'DSN={name};DecimalTypes=0;', login=login) as db:

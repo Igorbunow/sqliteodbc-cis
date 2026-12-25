@@ -118,7 +118,12 @@ changes only the list. Disabling MultiFile retains the definitions.
   without dots, leading or trailing spaces, or the SQLite prefix
   `sqlite_`. They cannot shadow existing tables or views in any file.
   Each connection creates its own read-only TEMP views. Reconnect
-  after editing the DSN. Missing sources or invalid definitions
+  after editing the DSN. On Debian 13, unixODBC 2.3.12's
+  `libodbcinst.so.2` can cache profile entries in the client process
+  for about 20 seconds. After an external edit to `.odbc.ini`, restart
+  the client or wait for the cache to expire and reconnect. Avoid
+  changing the profile during a connection attempt. This also applies
+  with the packaged driver manager. Missing sources or invalid definitions
   prevent connection. Keep SQL free of secrets. The profile stores it
   as text and SQL tracing can record it.
 - Use one SELECT with explicitly qualified sources, including joins.

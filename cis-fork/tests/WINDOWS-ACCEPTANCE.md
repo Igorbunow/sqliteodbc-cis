@@ -1,5 +1,57 @@
 # Windows driver acceptance
 
+## Windows 0.11.0-alpha.3 local build
+
+The `cis-d0b21dc` kit pairs the corrected alpha.2 installer
+(`cis-332ad1e`) with the local x86, x64 and ARM64 build at
+`d0b21dc`. Both are unsigned. The first Windows build was rejected
+when GNU make reported nested jobserver warnings. A fresh clean
+checkout passed `bash cis-fork/packaging/build-windows.sh "$package"`
+directly with bundled SQLite 3.55.0. Manifest, architecture,
+imports, exports and installer archive checks passed. The new Views
+dialog (106) matched byte for byte across all three DLLs. The DSN
+dialog (105) matched exactly on x86 and x64. ARM64 retained the same
+differences as alpha.2 in class name casing and WS_GROUP on the
+non-interactive file status label. No native ARM64 run in this step.
+
+| Input | SHA-256 |
+| --- | --- |
+| Package manifest | `66180e41139e5ef8b0c50d73529fd7975b7072f297e3789909f9e17ada339340` |
+| Installer | `d1f78abd3a48e4a9762145b3dc307c9a143ce7354eb27dfddcebe70222ddfeca` |
+| x64 driver | `f342504b76b48a22024770ff40035365e209ee689f4d8a25ca2752e66834035f` |
+| x86 driver | `a4aff5fee109b1a5296fbe3724db6caf1ac5f03d1424c7f35a303de9bde8f233` |
+| arm64 driver | `118b7d329f7ed095adf958e6f7c8fa8f28b2b2b75d71c3f04f79bdfd6d1fed67` |
+| Uninstaller | `f969b7be740cd7666c48fdf94e7e5a6a041767dc121b18aef3fb3335a24828aa` |
+| Test manifest | `8d6c29470995968f5b6337a9eeece33c4abe6714b0e49cb066829297f1d56e06` |
+
+The following local tests used disposable Wine prefixes on Debian.
+
+- The x64 express CLI and direct Unicode ODBC probe passed. A separate
+  x64 dialog probe checked cancel, add, save, disable, reopen and
+  remove, then added Inventory alongside PriceBook. The profile
+  reconnected with SQLConnectW in both listing modes. SQLTables,
+  SQLColumns, SQLDescribeCol and the IRD agreed on the view identity
+  and result types. The test covered no rows, NULL, 22 and 9007199254740993.
+- A focused installer test on this package installed both architectures
+  and all tools. Silent setup refused to overwrite a staged removal.
+  A locked x86 DLL caused removal to roll back. Releasing the lock
+  allowed complete removal in the disposable prefix.
+- The controller simulations used real manifests and mock Windows
+  operations. They checked normal upgrade, absent and already-installed
+  states, incorrect manifest and wheel, the view editor dispatch and
+  the 38-stage combined suite selection.
+
+**Pending on Windows.** Run `transition_windows.py --alpha113` with
+the test manifest digest above from 64-bit Python. Use the normal
+folder, both drivers, all tools, no shortcuts or PATH changes. In
+the temporary User DSN leave PriceBook unchanged. On Files open
+Views, add Inventory with `SELECT qty FROM inv.Stock` and `AUTO`.
+Enable **List selected views only**, click **Test all** and save.
+Expect main RW and inv and ref RO. The script verifies the saved
+profile, six paths in each view mode and six catalog and rollback
+checks before client and x64 regression tests. Capture CIS and
+Altium require separate checks after laptop acceptance.
+
 ## Alpha.2 Windows laptop result
 
 Windows build 22622, Python 3.14.11 x64 and pyodbc 5.5.0 passed
