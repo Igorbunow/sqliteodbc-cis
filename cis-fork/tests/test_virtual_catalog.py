@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 
+from test_engine_options import scalar
 from test_catalog_state import CursorAPI, DRIVER, L, P, ROOT, S, U, WIN, function, require
 
 OPTION = 'ExactShadowTables'
@@ -28,6 +29,66 @@ def catalog(api, lib, db, name, width, fields, extra=(), identifiers=False, maxi
             rc = fn(st, *pairs, *extra)
         api.ok(rc, f'{name} {fields}')
         return api.rows(st, width)
+
+
+# Both platform suites use the same view definitions and result contract.
+VIEW_SELECT = ('SELECT p.id AS PartID, p.price*s.qty AS Total, '
+               'CAST(CASE WHEN p.id=1 THEN 9007199254740993 END AS BIGINT) AS Exact, '
+               'CAST(NULL AS BIGINT) AS Missing FROM main.Parts p JOIN inv.Stock s USING(id)')
+VIEW_PROFILE = {'ViewCount': '2', 'View1Name': 'PriceBook', 'View1SQL': VIEW_SELECT,
+                'View1Types': 'AUTO,INTEGER,BIGINT,BIGINT', 'View2Name': 'Inventory',
+                'View2SQL': 'SELECT qty FROM inv.Stock'}
+
+
+def managed_views(api, lib, db, flat, full):
+    def tables(name, kind=None, cat=None):
+        return catalog(api, lib, db, 'Tables', 5, (cat, '', name, kind))
+
+    def columns(cat, table, col='%'):
+        return catalog(api, lib, db, 'Columns', 18, (cat, '', table, col))
+
+    cat = None if flat else 'temp'
+    kind = 'TABLE' if flat else 'VIEW'
+    rows = tables('PriceBook', "'" + kind + "'")
+    require([(r[0], r[2], r[3]) for r in rows] == [(cat, 'PriceBook', kind)], f'View listing {rows}')
+    cols = columns(cat, 'PriceBook')
+    require([(r[0], r[3], r[4]) for r in cols] ==
+            [(cat, 'PartID', '4'), (cat, 'Total', '4'), (cat, 'Exact', '-5'), (cat, 'Missing', '-5')],
+            f'View column types {cols}')
+    require(columns(cat, 'PriceBook', 'Exact')[0][4] == '-5', 'Filtered column ordinal')
+    for match, expected in [(0, []), (1, [('9007199254740993', None, '22')])]:
+        with api.handle(3, db) as st:
+            api.query(st, f'SELECT p.Exact AS n, p.Missing, p.Total FROM PriceBook p WHERE PartID={match}')
+            for i, typ in enumerate((-5, -5, 4), 1):
+                require(api.result_type(st, i)[0] == api.descriptor(st, i)[0] == typ,
+                        f'View result and IRD mismatch at {i}')
+            require(api.rows(st, 3) == expected, 'Empty, BIGINT or NULL view result')
+    if not full:
+        return
+    api.sql(db, 'CREATE TEMP VIEW Other AS SELECT 1 AS n')
+    require(not tables('PriceBook', 'VIEW' if flat else 'TABLE'), 'Wrong table type')
+    if flat:
+        require([r[2] for r in tables('%')] == ['Inventory', 'PriceBook'], 'Not a flat list')
+        require([r[2] for r in tables('%', 'TABLE', '')] == ['Inventory', 'PriceBook'], 'Empty catalog')
+        require(not tables('', cat='%') and not tables('%', cat='main'), 'Catalog leak')
+        require(not columns('temp', 'PriceBook') and not columns(None, 'Parts'), 'Source columns')
+        require(not catalog(api, lib, db, 'PrimaryKeys', 6, (None, '', 'Parts')), 'Source key')
+        require(scalar(api, db, 'SELECT qty FROM inv.Stock') == '2', 'List changed SQL access')
+    else:
+        require(tables('Parts', 'TABLE', 'main') and tables('Other', 'VIEW', 'temp'), 'Catalogs hidden')
+    privileges = catalog(api, lib, db, 'TablePrivileges', 7, (cat, '', 'PriceBook'))
+    require([(r[0], r[5]) for r in privileges] == [(cat, 'SELECT')], f'View privileges {privileges}')
+    with api.handle(3, db) as st:
+        api.ok(api.prepare(st, api.inbuf('SELECT * FROM temp.PriceBook WHERE PartID=?'), -3), 'Prepare')
+        require([api.result_type(st, i)[0] for i in range(1, 5)] == [4, 4, -5, -5], 'Prepared star')
+    with api.handle(3, db) as st:
+        api.query(st, "SELECT 'text' AS Exact FROM PriceBook")
+        require(api.result_type(st, 1)[0] != -5, 'Inferred by label')
+    for sql in ['UPDATE PriceBook SET PartID=4', 'DROP VIEW temp.PriceBook',
+                'CREATE TEMP TRIGGER change INSTEAD OF UPDATE ON PriceBook BEGIN SELECT 1; END']:
+        with api.handle(3, db) as st:
+            require(api.exec(st, api.inbuf(sql), -3) == -1, f'Unexpected change: {sql}')
+    require(scalar(api, db, 'SELECT Total FROM PriceBook') == '22', 'View changed')
 
 
 def multifile_catalogs(api, lib, db, full):

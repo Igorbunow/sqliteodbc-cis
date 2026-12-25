@@ -7055,6 +7055,95 @@ mf_path(DBC *d, const char *dsn, const char *key, char *path, int size)
 #endif
 }
 
+/* Definitions are kept in the named profile, never in the connection
+ * string. Only a live connection owns the resolved output columns. */
+#define MF_MAX_VIEWS 10
+typedef struct {
+    char name[128], decl[128];
+} MFColumn;
+
+typedef struct {
+    char name[128], sql[1024], types[512];
+    int count;
+    MFColumn *columns;
+} MFView;
+
+typedef struct MFViews {
+    int count, flat;
+    MFView items[MF_MAX_VIEWS];
+} MFViews;
+
+#define MF_FLAT(d) ((d)->views && (d)->views->flat)
+
+static void
+mf_clear_views(DBC *d)
+{
+    if (d->views) {
+        int i;
+        for (i = 0; i < d->views->count; ++i)
+            freep(&d->views->items[i].columns);
+        freep(&d->views);
+    }
+}
+
+static MFView *
+mf_view(DBC *d, const char *name)
+{
+    int i;
+    if (name && d->views) {
+        for (i = 0; i < d->views->count; ++i) {
+            MFView *v = d->views->items + i;
+            if (!sqlite3_stricmp(name, v->name)) return v;
+        }
+    }
+    return NULL;
+}
+
+static int
+mf_load_views(DBC *d, const char *dsn, MFViews *out)
+{
+    char value[16], key[32];
+    int i, count, flat;
+    if (!mf_read(d, dsn, "ViewsOnly", value, sizeof(value)) ||
+        (*value && strcmp(value,"0") && strcmp(value,"1")))
+        return mf_error(d, -1, -1, "ViewsOnly must be 0 or 1");
+    flat = *value == '1';
+    if (!mf_read(d, dsn, "ViewCount", value, sizeof(value)) ||
+        strlen(value) > 2 || strspn(value,"0123456789") != strlen(value) ||
+        (count = atoi(value)) > MF_MAX_VIEWS || (flat && !count))
+        return mf_error(d, -1, -1, "invalid ViewCount or no views selected");
+    if (!count) return 1;
+    if (!out) {
+        d->views = out = xmalloc(sizeof(*out));
+        if (!out) return mf_error(d, -1, SQLITE_NOMEM, "cannot allocate view list");
+        memset(out, 0, sizeof(*out));
+    }
+    out->count = count;
+    out->flat = flat;
+    for (i = 0; i < count; ++i) {
+        MFView *v = out->items + i;
+        snprintf(key, sizeof(key), "View%dName", i+1);
+        if (!mf_path(d, dsn, key, v->name, sizeof(v->name))) goto bad;
+        snprintf(key, sizeof(key), "View%dSQL", i+1);
+        if (!mf_path(d, dsn, key, v->sql, sizeof(v->sql))) goto bad;
+        snprintf(key, sizeof(key), "View%dTypes", i+1);
+        if (!mf_read(d, dsn, key, v->types, sizeof(v->types))) goto bad;
+    }
+    return 1;
+bad:
+    return mf_error(d, -1, -1, key);
+}
+
+#ifdef FULL_METADATA
+static int mf_install_views(DBC *d);
+#else
+static int
+mf_install_views(DBC *d)
+{
+    return mf_error(d, -1, -1, "views need SQLite column metadata support");
+}
+#endif
+
 /* Compare file identities before opening any schema and verify them again
  * against SQLite's resolved filenames. Paths alone miss hard links. */
 static int
@@ -7201,8 +7290,16 @@ static int
 mf_authorize(void *arg, int op, const char *a, const char *b,
              const char *catalog, const char *source)
 {
-    (void)arg; (void)a; (void)b; (void)catalog; (void)source;
-    return op == SQLITE_ATTACH || op == SQLITE_DETACH ? SQLITE_DENY : SQLITE_OK;
+    DBC *d = (DBC *)arg;
+    (void)catalog; (void)source;
+    if (op == SQLITE_ATTACH || op == SQLITE_DETACH) return SQLITE_DENY;
+    if (d->views) {
+        if ((op == SQLITE_DROP_TEMP_VIEW && mf_view(d, a)) ||
+            (op == SQLITE_CREATE_TEMP_TRIGGER && mf_view(d, b)) ||
+            (op == SQLITE_PRAGMA && a && !strcasecmp(a, "writable_schema") && b))
+            return SQLITE_DENY;
+    }
+    return SQLITE_OK;
 }
 
 static int
@@ -7255,7 +7352,7 @@ mf_open_files(DBC *d, MultiFile *files, int count)
         if (rc != SQLITE_OK) return mf_error(d, i, rc, "cannot read database schema");
         if (!file->ro && !d->mf_writable[0]) strcpy(d->mf_writable, alias);
     }
-    rc = sqlite3_set_authorizer(d->sqlite, mf_authorize, NULL);
+    rc = sqlite3_set_authorizer(d->sqlite, mf_authorize, d);
     if (rc != SQLITE_OK) return mf_error(d, -1, rc, "cannot protect attachment list");
     return 1;
 }
@@ -7265,13 +7362,17 @@ mf_open(DBC *d, const char *dsn, const char *path)
 {
     MultiFile files[MF_MAX_FILES + 1] = { 0 };
     int count = mf_files(d, dsn, path, files);
-    return count && mf_open_files(d, files, count);
+    return count && mf_load_views(d, dsn, NULL) && mf_open_files(d, files, count);
 }
+#else
+#define MF_FLAT(d) 0
+#define mf_clear_views(d) ((void)0)
 #endif
 
 static int
 mf_profile(DBC *d, const char *dsn, char *path, int size, int option_ro, int incompatible)
 {
+    mf_clear_views(d);
     d->multi_file = 0;
     d->mf_writable[0] = 0;
 #ifdef CIS_MULTI_FILE
@@ -7362,6 +7463,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
         if (!mf_open(d, dsn, name)) {
             if (d->sqlite) sqlite3_close(d->sqlite);
             d->sqlite = NULL;
+            mf_clear_views(d);
             d->pwd = NULL;
             d->pwdLen = 0;
             return SQL_ERROR;
@@ -7521,6 +7623,7 @@ opened:
     if (!d->dbname || (dsn && !d->dsn)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
+        mf_clear_views(d);
         freep(&d->dbname);
         freep(&d->dsn);
         setstatd(d, -1, "out of memory", "HY001");
@@ -7532,6 +7635,7 @@ opened:
     if (!SQL_SUCCEEDED(result)) {
         sqlite3_close(d->sqlite);
         d->sqlite = NULL;
+        mf_clear_views(d);
         freep(&d->dbname);
         freep(&d->dsn);
     } else {
@@ -7563,6 +7667,9 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
         sqlite3_trace(d->sqlite, dbtrace, d);
 #endif
     }
+#ifdef CIS_MULTI_FILE
+    if (d->views && !mf_install_views(d)) return SQL_ERROR;
+#endif
     rc = setsqliteopts(d->sqlite, d);
     if (rc != SQLITE_OK) goto failed;
     if (!engine_apply(d, 0)) return SQL_ERROR;
@@ -7618,7 +7725,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
     }
 #if defined(_WIN32) || defined(_WIN64)
     /* Managed catalogs always need qualifiers, even with the Standard preset. */
-    if (d->multi_file) d->xcelqrx = 1;
+    if (d->multi_file) d->xcelqrx = !MF_FLAT(d);
     if (d->xcelqrx < 0) {
 	char pname[MAX_PATH];
 	HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
@@ -14055,6 +14162,205 @@ read_sql_token(char *sql, char *p, ParamToken *token, int *markers)
     return p;
 }
 
+#ifdef CIS_MULTI_FILE
+/* Use the same bounded lexer for definition validation and client result
+ * metadata. Let SQLite resolve the names. Never step a profile's SELECT
+ * during connection or Test all. */
+static ParamToken *
+mf_tokens(char *sql, int *count, int *from)
+{
+    int n = 0, markers = 0, depth = 0, cap;
+    ParamToken *t;
+    char *p;
+    if (!sql) return NULL;
+    cap = (int)min(strlen(sql), PARAM_TOKEN_LIMIT);
+    t = xmalloc((cap+8)*sizeof(*t));
+    if (!t) return NULL;
+    memset(t, 0, (cap+8)*sizeof(*t));
+    *from = 0;
+    for (p = sql_skip_trivia(sql); *p; p = sql_skip_trivia(p)) {
+        if (n == cap || !(p = read_sql_token(sql, p, t+n, &markers))) goto failed;
+        if (PW(n,";")) {
+            if (*sql_skip_trivia(p)) goto failed;
+            break;
+        }
+        if (PW(n,"(")) ++depth;
+        if (PW(n,")")) --depth;
+        if ((n && PW(n,"select")) || PW(n,"union") || PW(n,"intersect") ||
+            PW(n,"except") || PW(n,"values")) goto failed;
+        if (!depth && !*from && PW(n,"from")) *from = n;
+        ++n;
+    }
+    if (!PW(0,"select") || !*from || depth) goto failed;
+    *count = n;
+    return t;
+failed:
+    xfree(t);
+    return NULL;
+}
+
+static int
+mf_qualified(char *sql)
+{
+    int n, from, i, count;
+    ParamSource sources[MF_MAX_FILES+1] = { 0 };
+    ParamToken *t = mf_tokens(sql, &n, &from);
+    if (!t) return 0;
+    count = param_sources(t, from+1, n, sources, array_size(sources));
+    for (i = 0; i < count; ++i) {
+        if (!sources[i].schema || !strcasecmp(sources[i].schema, "temp") ||
+            !strcasecmp(sources[i].schema, "sqlite_temp_schema")) break;
+    }
+    xfree(t);
+    return count && i == count;
+}
+
+/* Types are positional. AUTO requires a real SQLite declaration. Use
+ * names from the driver's type map, never splice type text into SQL. */
+static int
+mf_output_types(MFView *v, sqlite3_stmt *st)
+{
+    static const char *const allowed[] = {
+        "BIGINT", "INTEGER", "SMALLINT", "DOUBLE", "REAL", "TEXT", "VARCHAR",
+        "BLOB", "DATE", "TIME", "TIMESTAMP", "BIT", "NUMERIC", "DECIMAL"
+    };
+    int i, j, n = sqlite3_column_count(st);
+    const char *p = v->types;
+    if (!n || n > PARAM_TOKEN_LIMIT) return 0;
+    v->columns = xmalloc(n * sizeof(MFColumn));
+    if (!v->columns) return 0;
+    v->count = n;
+    for (i = 0; i < n; ++i) {
+        const char *name = sqlite3_column_name(st, i);
+        const char *decl = sqlite3_column_decltype(st, i);
+        MFColumn *col = v->columns + i;
+        if (!name || !*name || strlen(name) >= sizeof(col->name)) return 0;
+        for (j = 0; j < i; ++j)
+            if (!sqlite3_stricmp(v->columns[j].name, name)) return 0;
+        if (*v->types) {
+            const char *start;
+            int len;
+            while ((*p == ' ' || *p == '\t')) ++p;
+            start = p;
+            while (*p && *p != ',' && !(*p == ' ' || *p == '\t')) ++p;
+            len = (int)(p - start);
+            while ((*p == ' ' || *p == '\t')) ++p;
+            if (!len || (i+1 < n ? *p++ != ',' : *p != 0)) return 0;
+            if (len != 4 || strncasecmp(start, "AUTO", 4)) {
+                for (j = 0; j < (int)array_size(allowed); ++j)
+                    if ((int)strlen(allowed[j]) == len && !strncasecmp(start,allowed[j],len)) break;
+                if (j == (int)array_size(allowed)) return 0;
+                decl = allowed[j];
+            }
+        }
+        if (!decl || !*decl || strlen(decl) >= sizeof(col->decl)) return 0;
+        strcpy(col->name, name);
+        strcpy(col->decl, decl);
+    }
+    return 1;
+}
+
+static int
+mf_install_views(DBC *d)
+{
+    int i, rc;
+    const char *why;
+    sqlite3_stmt *st = NULL;
+    sqlite3 *db = d->sqlite;
+    for (i = 0; i < d->views->count; ++i) {
+        MFView *v = d->views->items + i;
+        const char *tail;
+        char *sql;
+        st = NULL;
+        why = "invalid, reserved or duplicate name";
+        rc = SQLITE_ERROR;
+        if (!*v->name || v->name[0] == ' ' || v->name[strlen(v->name)-1] == ' ' ||
+            !strncasecmp(v->name, "sqlite_", 7) ||
+            strpbrk(v->name, ".\r\n\t") || mf_view(d, v->name) != v) goto failed;
+        /* A TEMP object must not redirect existing unqualified queries. */
+        sql = shadow_query(NULL, v->name);
+        if (!sql) { rc = SQLITE_NOMEM; goto failed; }
+        rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+        sqlite3_free(sql);
+        if (rc != SQLITE_OK || !st || sqlite3_step(st) != SQLITE_DONE) goto failed;
+        sqlite3_finalize(st);
+        st = NULL;
+        why = "expected one SELECT with qualified sources and no parameters";
+        if (!mf_qualified(v->sql)) goto failed;
+        rc = sqlite3_prepare_v2(db, v->sql, -1, &st, &tail);
+        if (rc != SQLITE_OK || !st || *sql_skip_trivia((char *)tail) ||
+            !sqlite3_stmt_readonly(st) || sqlite3_bind_parameter_count(st)) goto failed;
+        why = "check unique output names and one type per column (AUTO needs a declaration)";
+        if (!mf_output_types(v, st)) goto failed;
+        sqlite3_finalize(st);
+        st = NULL;
+        why = "cannot create temporary view";
+        sql = sqlite3_mprintf("CREATE TEMP VIEW \"%w\" AS %s", v->name, v->sql);
+        if (!sql) { rc = SQLITE_NOMEM; goto failed; }
+        rc = sqlite3_prepare_v2(db, sql, -1, &st, &tail);
+        if (rc == SQLITE_OK && st && !*sql_skip_trivia((char *)tail)) rc = sqlite3_step(st);
+        sqlite3_free(sql);
+        if (rc != SQLITE_DONE) goto failed;
+        sqlite3_finalize(st);
+    }
+    return 1;
+failed:
+    sqlite3_finalize(st);
+    setstatd(d, rc == SQLITE_OK ? -1 : rc, "MultiFile View%d: %s", "08001", i+1, why);
+    return 0;
+}
+
+/* Resolve direct projections of one managed view. Never infer from a
+ * matching label alone, including aliases of unrelated expressions. */
+static const char **
+mf_projection(DBC *d, char *sql, int ncols)
+{
+    int n, from, i, first, col = 0;
+    ParamSource src = { 0 };
+    MFView *v;
+    const char **types = NULL;
+    ParamToken *t = mf_tokens(sql, &n, &from);
+    if (!t) return NULL;
+    if (param_sources(t, from+1, n, &src, 1) != 1 ||
+        (src.schema && strcasecmp(src.schema,"temp")) || !(v = mf_view(d, src.table))) goto done;
+    types = xmalloc(ncols * sizeof(*types));
+    if (!types) goto done;
+    memset(types, 0, ncols * sizeof(*types));
+    first = PW(1,"all") || PW(1,"distinct") ? 2 : 1;
+    for (i = first; i <= from; ++i) {
+        int end = i, j;
+        if (PW(i,"(")) {
+            int next = param_after_list(t, i, n);
+            if (!next) goto mismatch;
+            i = next-1;
+            continue;
+        }
+        if (i != from && !PW(i,",")) continue;
+        if (col >= ncols) goto mismatch;
+        if (end >= first+3 && PW(end-2,"as")) end -= 2;
+        while (first+2 < end && PW(first+1,".")) first += 2;
+        if (end == first+1 && PW(first,"*")) {
+            if (v->count > ncols-col) goto mismatch;
+            for (j = 0; j < v->count; ++j) types[col++] = v->columns[j].decl;
+        } else {
+            if (end == first+1 || (end == first+2 && param_row_name(t+end-1))) {
+                for (j = 0; j < v->count; ++j)
+                    if (!sqlite3_stricmp(t[first].text, v->columns[j].name))
+                        types[col] = v->columns[j].decl;
+            }
+            ++col;
+        }
+        first = i+1;
+    }
+    if (col == ncols) goto done;
+mismatch:
+    freep(&types);
+done:
+    xfree(t);
+    return types;
+}
+#endif
+
 /* Accept one complete operand and an optional alias. Do not infer the
  * result of a larger expression from its first operand or column label. */
 static const char *
@@ -15439,7 +15745,7 @@ missing_identifier(STMT *s, const void *cat, const void *schema, const void *nam
 #if defined(_WIN32) || defined(_WIN64)
     if (!cat && ((DBC *) s->dbc)->xcelqrx) goto missing;
 #endif
-    if (schema && name && (cat || !((DBC *)s->dbc)->multi_file)) return 0;
+    if (schema && name && (cat || !((DBC *)s->dbc)->multi_file || MF_FLAT((DBC *)s->dbc))) return 0;
 #if defined(_WIN32) || defined(_WIN64)
 missing:
 #endif
@@ -15611,7 +15917,10 @@ collect_catalogs(STMT *s, SQLCHAR *cat, SQLSMALLINT catLen,
         const char *name = list[i*3+1];
         int count, offset, j;
         char **tmp;
-        if (cat && !(wild ? namematch(name, filter) : !strcasecmp(name, filter))) continue;
+        if (MF_FLAT(d)) {
+            if (strcmp(name, "temp") || (cat && *filter && !(wild && namematch("", filter))))
+                continue;
+        } else if (cat && !(wild ? namematch(name, filter) : !strcasecmp(name, filter))) continue;
         ret = read_rows(s, table, extra, pattern, name);
         if (ret != SQL_SUCCESS) goto done;
         if (s->nrows > 0) {
@@ -15647,6 +15956,25 @@ collect_catalogs(STMT *s, SQLCHAR *cat, SQLSMALLINT catLen,
         s->nrows = 0;
     }
     if (tables && total > 1) qsort(all + cols, total, cols * sizeof(*all), table_order);
+#ifdef CIS_MULTI_FILE
+    if (MF_FLAT(d)) {
+        int kept = 0;
+        /* SQLTables, SQLColumns and both privilege sets share the first
+         * three fields. Filter before applying SQL_ATTR_MAX_ROWS. */
+        for (i = 1; i <= total; ++i) {
+            char **row = all + i*cols;
+            if (!mf_view(d, row[2])) continue;
+            freep(row);
+            freep(row+1);
+            if (tables) {
+                freep(row+3);
+                if (!(row[3] = xstrdup("TABLE"))) { ret = nomem(s); goto done; }
+            }
+            if (++kept != i) swap_catalog_rows(all + kept*cols, row, cols);
+        }
+        total = kept;
+    }
+#endif
     s->rows = all;
     all = NULL;
     s->rowfree = freerows;
@@ -16215,6 +16543,7 @@ key_catalog(STMT *s, SQLCHAR *cat, SQLSMALLINT length, const char *table, char *
     SQLRETURN ret;
 
     *name = NULL;
+    if (MF_FLAT(d)) return SQL_NO_DATA;
 #if defined(_WIN32) || defined(_WIN64)
     if (!d->xcelqrx) return SQL_SUCCESS;
 #endif
@@ -17698,6 +18027,7 @@ foreign_key_rows(STMT *s, char *pname, char *fname,
     int rc, count = 0, cols = 0;
     SQLRETURN result;
     int qualified = *pcat || *fcat;
+    if (MF_FLAT(d)) return SQL_SUCCESS;
 
     if (qualified) {
         /* SQLite foreign keys cannot cross database boundaries. Resolve
@@ -21864,7 +22194,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
         return info_text(d, dest, valMax, valLen, wide, d->multi_sql ? "Y" : "N");
 #ifdef SQL_CATALOG_NAME
     case SQL_CATALOG_NAME:
-        if (d->multi_file) return info_text(d, dest, valMax, valLen, wide, "Y");
+        if (d->multi_file && !MF_FLAT(d)) return info_text(d, dest, valMax, valLen, wide, "Y");
 #if defined(_WIN32) || defined(_WIN64)
         return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "Y" : "N");
 #else
@@ -21958,9 +22288,9 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
     case SQL_PROCEDURE_TERM:
         return info_text(d, dest, valMax, valLen, wide, "PROCEDURE");
     case SQL_QUALIFIER_NAME_SEPARATOR:
-        return info_text(d, dest, valMax, valLen, wide, ".");
+        return info_text(d, dest, valMax, valLen, wide, MF_FLAT(d) ? "" : ".");
     case SQL_QUALIFIER_TERM:
-        if (d->multi_file) return info_text(d, dest, valMax, valLen, wide, "catalog");
+        if (d->multi_file && !MF_FLAT(d)) return info_text(d, dest, valMax, valLen, wide, "catalog");
 #if defined(_WIN32) || defined(_WIN64)
         return info_text(d, dest, valMax, valLen, wide, d->xcelqrx ? "catalog" : "");
 #else
@@ -21973,7 +22303,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	    (SQL_CU_DML_STATEMENTS | SQL_CU_INDEX_DEFINITION |
 	     SQL_CU_TABLE_DEFINITION) : 0;
 #else
-        *((SQLUINTEGER *)val) = d->multi_file ? (SQL_CU_DML_STATEMENTS |
+        *((SQLUINTEGER *)val) = d->multi_file && !MF_FLAT(d) ? (SQL_CU_DML_STATEMENTS |
             SQL_CU_INDEX_DEFINITION | SQL_CU_TABLE_DEFINITION) : 0;
 #endif
 	*valLen = sizeof (SQLUINTEGER);
@@ -22294,7 +22624,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 	*((SQLSMALLINT *) val) =
 	    d->xcelqrx ? SQL_FILE_CATALOG : SQL_FILE_NOT_SUPPORTED;
 #else
-	*((SQLSMALLINT *) val) = d->multi_file ? SQL_FILE_CATALOG : SQL_FILE_NOT_SUPPORTED;
+	*((SQLSMALLINT *) val) = d->multi_file && !MF_FLAT(d) ? SQL_FILE_CATALOG : SQL_FILE_NOT_SUPPORTED;
 #endif
 	*valLen = sizeof (SQLSMALLINT);
 	break;
@@ -22903,6 +23233,7 @@ drvfreeconnect(SQLHDBC dbc)
 	}
     }
     drvrelgpps(d);
+    mf_clear_views(d);
     metrics_close(d);
     d->magic = DEAD_MAGIC;
     if (d->trace) {
@@ -22939,7 +23270,7 @@ SQLFreeConnect(SQLHDBC dbc)
 static const char *
 connection_catalog(DBC *d)
 {
-    if (d->multi_file) return "main";
+    if (d->multi_file && !MF_FLAT(d)) return "main";
 #if defined(_WIN32) || defined(_WIN64)
     if (d->xcelqrx > 0) return "main";
 #else
@@ -24424,6 +24755,7 @@ drvdisconnect(SQLHDBC dbc)
 	d->sqlite = NULL;
         d->intrans = d->commit_interrupted = 0;
     }
+    mf_clear_views(d);
     desc_clear(d);
     SetTraceFile(d, NULL);
     metrics_close(d);
@@ -26932,12 +27264,14 @@ drvtables(SQLHSTMT stmt,
         if (tables_empty(schema, schemaLen) && type &&
             (typeLen == 1 || typeLen == SQL_NTS) && *type == '%' &&
             (typeLen == 1 || !type[1])) {
-            sql = sqlite3_mprintf("SELECT NULL, NULL, NULL, 'TABLE', NULL"
-                                  " UNION ALL SELECT NULL, NULL, NULL, 'VIEW', NULL");
+            sql = sqlite3_mprintf("SELECT NULL, NULL, NULL, 'TABLE', NULL%s",
+                MF_FLAT((DBC *)s->dbc) ? "" : " UNION ALL SELECT NULL, NULL, NULL, 'VIEW', NULL");
             return table_result(s, sql, -1);
         }
     }
     if (all_catalog_request(s, cat, catLen)) {
+        if (MF_FLAT((DBC *)s->dbc) && tables_empty(schema, schemaLen) &&
+            tables_empty(table, tableLen)) return SQL_SUCCESS;
         /* SQL_ALL_CATALOGS requires two empty strings, not NULL pointers. */
         if (tables_empty(schema, schemaLen) && tables_empty(table, tableLen)
 #if defined(_WIN32) || defined(_WIN64)
@@ -26953,9 +27287,13 @@ drvtables(SQLHSTMT stmt,
         switch (tables_type_mask((const char *) type, typeLen)) {
         case 0: return SQL_SUCCESS;
         case 1: where = "type = 'table'"; break;
-        case 2: where = "type = 'view'"; break;
+        case 2:
+            if (MF_FLAT((DBC *)s->dbc)) return SQL_SUCCESS;
+            where = "type = 'view'";
+            break;
         }
     }
+    if (MF_FLAT((DBC *)s->dbc)) where = "type = 'view'";
     ret = catalog_argument(s, table ? table : (SQLCHAR *) "%",
                            table ? tableLen : SQL_NTS, &tname);
     if (ret != SQL_SUCCESS) return ret;
@@ -27471,7 +27809,16 @@ column_rows(STMT *s, char *tname, char *cname, int npatt, const char *catalog)
 		    }
 		} else if (strcmp(field, "type") == 0) {
 		    for (mr = 0, m = 1; m <= nrows; m++) {
-			const char *typename = reported_column_decl(d, rowp[m * ncols + k]);
+                        const char *decl = rowp[m * ncols + k], *typename;
+#ifdef CIS_MULTI_FILE
+                        MFView *view = catalog && !strcasecmp(catalog, "temp") ? mf_view(d, trows[i]) : NULL;
+                        if (view) {
+                            int ordinal = atoi(rowp[m * ncols]);
+                            if (ordinal >= 0 && ordinal < view->count)
+                                decl = view->columns[ordinal].decl;
+                        }
+#endif
+                        typename = reported_column_decl(d, decl);
 			int sqltype, mm, dd, ir, nosign = 0;
 			char buf[256];
 
@@ -30271,7 +30618,11 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp, enum column_source sour
 	    *ncolsp = 0;
 	    ret = SQL_ERROR;
 	} else {
-            const char **types = NULL;
+            const char **types = NULL, **managed = NULL;
+#if defined(CIS_MULTI_FILE) && defined(FULL_METADATA)
+            if (d->views)
+                managed = mf_projection(d, (char *)sqlite3_sql(s3stmt), ncols);
+#endif
 #ifdef FULL_METADATA
             if (source == META_STREAM) {
                 for (i = 0; i < ncols; ++i) {
@@ -30324,8 +30675,8 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp, enum column_source sour
 #else
 		dyncols[i].db = ((DBC *) (s->dbc))->dbname;
 #endif
-                typename = s3stmt_coltype(s3stmt, i, d, &guessed_types, source,
-                                          types ? types[i] : NULL);
+                typename = managed && managed[i] ? reported_column_decl(d, managed[i]) :
+                    s3stmt_coltype(s3stmt, i, d, &guessed_types, source, types ? types[i] : NULL);
                 p = result_column_name(dyncols + i, p, colname, s->longnames);
 #ifdef SQL_LONGVARCHAR
 		dyncols[i].type = SQL_LONGVARCHAR;
@@ -30346,10 +30697,16 @@ setupdyncols(STMT *s, sqlite3_stmt *s3stmt, int *ncolsp, enum column_source sour
                 dyncols[i].origin = NULL;
                 dyncols[i].generated = 0;
 #ifdef FULL_METADATA
-		s3stmt_addmeta(s3stmt, i, d, &dyncols[i]);
+                if (managed) {
+                    /* A view projection is not an update target, even if
+                     * SQLite reports an underlying RW source column. */
+                    if (dyncols[i].table) dyncols[i].table[0] = 0;
+                    if (dyncols[i].db) dyncols[i].db[0] = 0;
+                } else s3stmt_addmeta(s3stmt, i, d, &dyncols[i]);
 #endif
 		dyncols[i].typename = xstrdup(typename);
 	    }
+            if (managed) xfree(managed);
             if (types) xfree(types);
 	    freedyncols(s);
 	    s->dyncols = s->cols = dyncols;
@@ -32663,6 +33020,8 @@ typedef struct {
 #ifdef CIS_MULTI_FILE
     MultiFile files[MF_MAX_FILES + 1];
     int fileCount, storedCount, fileRow;
+    MFViews views;
+    int storedViews;
     BOOL useFiles, changingFiles, filesReady;
 #endif
 } SETUPDLG;
@@ -32864,6 +33223,24 @@ SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
             }
         }
     }
+    for (i = 0; i < setup->views.count || i < setup->storedViews; ++i) {
+        MFView *v = setup->views.items+i;
+        static const char *suffix[] = { "Name", "SQL", "Types" };
+        const char *fields[] = { v->name, v->sql, v->types };
+        int j;
+        for (j = 0; j < 3; ++j) {
+            snprintf(key, sizeof(key), "View%d%s", i+1, suffix[j]);
+            if (!MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) ||
+                (i < setup->views.count ? !write_profile_path(dsn, wide, fields[j]) :
+                 !SQLWritePrivateProfileString(dsn, key, NULL, ODBC_INI))) {
+                MessageBoxA(dialog, "Cannot save the view definition.", "Files", MB_ICONERROR);
+                return FALSE;
+            }
+        }
+    }
+    snprintf(value, sizeof(value), "%d", setup->views.count);
+    if (!WriteVerifiedOption(dialog, dsn, "ViewCount", value) ||
+        !WriteVerifiedOption(dialog, dsn, "ViewsOnly", setup->views.flat ? "1" : "0")) return FALSE;
     snprintf(value, sizeof(value), "%d", setup->fileCount);
     return WriteVerifiedOption(dialog, dsn, "FileCount", value) &&
            WriteVerifiedOption(dialog, dsn, "MultiFile", setup->useFiles ? "1" : "0");
@@ -33855,6 +34232,8 @@ static const struct {
     { IDC_MF_PATH, PAGE_FILES, NULL },
     { IDC_MF_BROWSE, PAGE_FILES, NULL },
     { IDC_MF_STATUS, PAGE_FILES, NULL },
+    { IDC_MF_VIEWS, PAGE_FILES, "Define read-only TEMP views recreated on each connection." },
+    { IDC_MF_FLAT, PAGE_FILES, "Show only the selected views as tables without catalogs. Direct SQL still has access to the files." },
     { IDC_TEST_CONNECTION, PAGE_COMMON, "Read the SQLite schema without saving settings or creating a database. Does not test ODBC options." }
 };
 
@@ -34036,8 +34415,7 @@ FilesChanged(HWND dialog, SETUPDLG *setup)
     int i;
     for (i = 0; i <= setup->fileCount; ++i) FileCell(dialog, i, 2, L"-");
     SetDlgItemTextA(dialog, IDC_MF_STATUS, setup->useFiles ?
-        "Test all checks access now. General read-only applies to every file." :
-        "Off. Only the General database will open. The list is retained.");
+        "Not tested" : "Off. List retained.");
 }
 
 static void
@@ -34049,6 +34427,8 @@ SelectFile(HWND dialog, SETUPDLG *setup, int row)
 
     setup->changingFiles = TRUE;
     setup->fileRow = row;
+    EnableWindow(GetDlgItem(dialog, IDC_MF_VIEWS), setup->useFiles);
+    EnableWindow(GetDlgItem(dialog, IDC_MF_FLAT), setup->useFiles && setup->views.count);
     MultiByteToWideChar(CP_UTF8, 0, file->path, -1, path, array_size(path));
     SetDlgItemTextW(dialog, IDC_MF_PATH, path);
     SetDlgItemTextA(dialog, IDC_MF_ALIAS, file->alias);
@@ -34102,9 +34482,12 @@ InitFiles(HWND dialog, SETUPDLG *setup)
             setup->fileCount = mf_files(NULL, dsn, mainPath, setup->files);
             if (!setup->fileCount) return FALSE;
             setup->storedCount = setup->fileCount;
+            if (!mf_load_views(NULL, dsn, &setup->views)) return FALSE;
+            setup->storedViews = setup->views.count;
         }
     }
     CheckDlgButton(dialog, IDC_MF_ENABLE, setup->useFiles);
+    CheckDlgButton(dialog, IDC_MF_FLAT, setup->views.flat);
     SendDlgItemMessage(dialog, IDC_MF_ALIAS, EM_LIMITTEXT, 62, 0);
     SendDlgItemMessage(dialog, IDC_MF_PATH, EM_LIMITTEXT, 1039, 0);
     SendDlgItemMessageA(dialog, IDC_MF_MODE, CB_ADDSTRING, 0, (LPARAM)"RW");
@@ -34139,13 +34522,26 @@ CheckFiles(HWND dialog, SETUPDLG *setup)
         ok = mf_error(&probe, -1, -1, "incompatible with UnicodeSearch, AttachAs or LoadExt");
     } else {
         ok = mf_open_files(&probe, setup->files, setup->fileCount);
+        if (ok && setup->views.count) {
+            probe.views = xmalloc(sizeof(*probe.views));
+            if (!probe.views) ok = mf_error(&probe, -1, SQLITE_NOMEM, "cannot check views");
+            else {
+                *probe.views = setup->views;
+#ifdef CIS_UNICODE
+                if (cis_unicode_register(probe.sqlite) != SQLITE_OK)
+                    ok = mf_error(&probe, -1, -1, "cannot register Unicode functions");
+#endif
+                if (ok) ok = mf_install_views(&probe);
+            }
+        }
         if (ok) {
             for (i = 0; i <= setup->fileCount; ++i)
                 FileCell(dialog, i, 2, sqlite3_db_readonly(probe.sqlite, setup->files[i].alias) ?
                          L"RO" : L"RW");
-            SetDlgItemTextA(dialog, IDC_MF_STATUS, "All files opened. Actual modes verified.");
+            SetDlgItemTextA(dialog, IDC_MF_STATUS, setup->views.count ? "Files + views OK" : "Files OK");
         }
         if (probe.sqlite) sqlite3_close(probe.sqlite);
+        mf_clear_views(&probe);
     }
     if (!ok) {
         TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), PAGE_FILES);
@@ -34228,6 +34624,114 @@ done:
     xfree(buf);
 }
 
+/* Edit a private copy. Neither this dialog nor Test all writes the DSN. */
+typedef struct {
+    MFViews views;
+    int selected;
+} ViewEditor;
+
+static void
+SelectView(HWND dialog, ViewEditor *edit, int index)
+{
+    WCHAR text[1024];
+    int i;
+    MFView *v;
+    HWND list = GetDlgItem(dialog, IDC_VIEW_LIST);
+
+    edit->selected = index;
+    SendMessageW(list, CB_RESETCONTENT, 0, 0);
+    for (i = 0; i < edit->views.count; ++i) {
+        v = edit->views.items + i;
+        if (!*v->name) lstrcpyW(text, L"(new view)");
+        else MultiByteToWideChar(CP_UTF8, 0, v->name, -1, text, array_size(text));
+        SendMessageW(list, CB_ADDSTRING, 0, (LPARAM)text);
+    }
+    SendMessageW(list, CB_SETCURSEL, index, 0);
+    EnableWindow(GetDlgItem(dialog, IDC_VIEW_ADD), edit->views.count < MF_MAX_VIEWS);
+    EnableWindow(GetDlgItem(dialog, IDC_VIEW_REMOVE), index >= 0);
+    v = index < 0 ? NULL : edit->views.items + index;
+    for (i = IDC_VIEW_NAME; i <= IDC_VIEW_TYPES; ++i) {
+        const char *src = !v ? "" : i == IDC_VIEW_NAME ? v->name :
+                          i == IDC_VIEW_SQL ? v->sql : v->types;
+        EnableWindow(GetDlgItem(dialog, i), v != NULL);
+        MultiByteToWideChar(CP_UTF8, 0, src, -1, text, array_size(text));
+        SetDlgItemTextW(dialog, i, text);
+    }
+}
+
+static BOOL
+ReadView(HWND dialog, ViewEditor *edit)
+{
+    WCHAR text[1024];
+    int i;
+    MFView *v;
+    if (edit->selected < 0) return TRUE;
+    v = edit->views.items + edit->selected;
+    for (i = IDC_VIEW_NAME; i <= IDC_VIEW_TYPES; ++i) {
+        char *out = i == IDC_VIEW_NAME ? v->name : i == IDC_VIEW_SQL ? v->sql : v->types;
+        int limit = i == IDC_VIEW_NAME ? sizeof(v->name) : i == IDC_VIEW_SQL ?
+                    sizeof(v->sql) : sizeof(v->types);
+        if (GetWindowTextLengthW(GetDlgItem(dialog, i)) >= (int)array_size(text)) goto bad;
+        GetDlgItemTextW(dialog, i, text, array_size(text));
+        if ((i != IDC_VIEW_TYPES && !*text) || wcspbrk(text, L"\r\n") ||
+            !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1,
+                                 out, limit-1, NULL, NULL)) goto bad;
+    }
+    return TRUE;
+bad:
+    MessageBoxA(dialog, "Enter a name and one SELECT. Use a single line per field. "
+                "Limits in UTF-8 bytes: name 126, SQL 1022, types 510.", "Views", MB_ICONERROR);
+    SetFocus(GetDlgItem(dialog, i));
+    return FALSE;
+}
+
+static INT_PTR CALLBACK
+ViewsProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
+{
+    ViewEditor *edit = (ViewEditor *)GetWindowLongPtr(dialog, DWLP_USER);
+    int i;
+    if (msg == WM_INITDIALOG) {
+        edit = (ViewEditor *)lp;
+        SetWindowLongPtr(dialog, DWLP_USER, lp);
+        cisFitDialog(dialog);
+        SelectView(dialog, edit, edit->views.count ? 0 : -1);
+        return TRUE;
+    }
+    if (msg != WM_COMMAND || !edit) return FALSE;
+    switch (LOWORD(wp)) {
+    case IDC_VIEW_LIST:
+        if (HIWORD(wp) != CBN_SELCHANGE) return FALSE;
+        i = (int)SendDlgItemMessage(dialog, IDC_VIEW_LIST, CB_GETCURSEL, 0, 0);
+        if (ReadView(dialog, edit)) SelectView(dialog, edit, i);
+        else SendDlgItemMessage(dialog, IDC_VIEW_LIST, CB_SETCURSEL, edit->selected, 0);
+        break;
+    case IDC_VIEW_ADD:
+        if (edit->views.count < MF_MAX_VIEWS && ReadView(dialog, edit)) {
+            i = edit->views.count++;
+            memset(edit->views.items+i, 0, sizeof(MFView));
+            SelectView(dialog, edit, i);
+            SetFocus(GetDlgItem(dialog, IDC_VIEW_NAME));
+        }
+        break;
+    case IDC_VIEW_REMOVE:
+        i = edit->selected;
+        if (i < 0) break;
+        --edit->views.count;
+        memmove(edit->views.items+i, edit->views.items+i+1, (edit->views.count-i)*sizeof(MFView));
+        SelectView(dialog, edit, min(i, edit->views.count-1));
+        break;
+    case IDOK:
+        if (ReadView(dialog, edit)) EndDialog(dialog, IDOK);
+        break;
+    case IDCANCEL:
+        EndDialog(dialog, IDCANCEL);
+        break;
+    default:
+        return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL
 FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -34249,6 +34753,26 @@ FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
     if (id == IDC_MF_ENABLE && event == BN_CLICKED) {
         setup->useFiles = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
         SelectFile(dialog, setup, row);
+    } else if (id == IDC_MF_FLAT && event == BN_CLICKED) {
+        setup->views.flat = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
+    } else if (id == IDC_MF_VIEWS && event == BN_CLICKED) {
+        ViewEditor *edit = xmalloc(sizeof(*edit));
+        if (edit) {
+            INT_PTR result;
+            edit->views = setup->views;
+            result = DialogBoxParamW(hModule, MAKEINTRESOURCEW(IDD_MF_VIEWS), dialog,
+                                     ViewsProc, (LPARAM)edit);
+            if (result == -1) MessageBoxA(dialog, "Cannot open the view editor.", "Files", MB_ICONERROR);
+            if (result == IDOK) {
+                setup->views = edit->views;
+                if (!setup->views.count) setup->views.flat = 0;
+                CheckDlgButton(dialog, IDC_MF_FLAT, setup->views.flat);
+                SelectFile(dialog, setup, row);
+                FilesChanged(dialog, setup);
+            }
+            xfree(edit);
+        } else MessageBoxA(dialog, "Cannot allocate the view editor.", "Files", MB_ICONERROR);
+        return TRUE;
     } else if (id == IDC_MF_TEST && event == BN_CLICKED) {
         CheckFiles(dialog, setup);
         return TRUE;

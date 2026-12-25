@@ -1161,7 +1161,7 @@ The [corrected installer and laptop tests](tests/WINDOWS-ACCEPTANCE.md#alpha2-wi
 passed after the original transition stopped on a remaining folder.
 The operator completed setup without removing the drivers a second time.
 
-**Alpha.3 contract.** Define named TEMP views on Files with one
+**Alpha.3 implementation.** Define named TEMP views on Files with one
 validated SELECT, qualified sources, joins and explicit result types
 for expressions. Recreate them per connection. An independent,
 default-off list option exposes only these views as tables without a

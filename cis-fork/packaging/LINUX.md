@@ -50,7 +50,7 @@ Replace the driver and database paths with your absolute paths.
 
 ~~~ini
 [Library]
-Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.2.so
+Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.3.so
 MultiFile=1
 Database=/data/library.db
 MainMode=RW
@@ -64,7 +64,7 @@ File2Mode=RW
 ~~~
 
 Use qualified SQL such as `SELECT * FROM stock.Parts`. The driver
-attaches existing files without creating tables or views. No migrations run.
+attaches existing files. It creates no permanent objects and runs no migrations.
 
 **Windows Setup, starting with alpha.2.** Choose the primary file on
 General. In Files select **Use multiple files** and **Add files...**.
@@ -91,6 +91,60 @@ accepts catalog patterns in pattern mode.
 takes a literal catalog. Use the returned catalog with the table name
 for keys, indexes and privileges. Identical names in other files can
 have different columns and access. Shadow visibility remains per file.
+
+### Selected TEMP views in 0.11.0-alpha.3
+
+For a client that cannot choose a catalog, add a view to the multi-file
+DSN above. This example requires Parts(id, price) in main and Stock(id,
+qty) in the file with alias stock. Store each option on one line.
+
+~~~ini
+ViewCount=1
+View1Name=PriceBook
+View1SQL=SELECT p.id AS PartID, CAST(p.price*s.qty AS BIGINT) AS Total FROM main.Parts p JOIN stock.Stock s USING(id)
+View1Types=AUTO,BIGINT
+ViewsOnly=1
+~~~
+
+On Windows use **Files → Views... → Add**. Enter the name, SELECT
+and output types. Use the aliases on Files. Click **OK** in the
+editor, optionally select **List selected views only**, and click
+**Test all** on Files. This checks file modes and prepares the
+definitions without fetching data. **OK** on the DSN dialog saves
+the profile. **Cancel** discards pending changes. Removing an entry
+changes only the list. Disabling MultiFile retains the definitions.
+
+- Define 0 to 10 views with consecutive numbers. Use distinct names
+  without dots, leading or trailing spaces, or the SQLite prefix
+  `sqlite_`. They cannot shadow existing tables or views in any file.
+  Each connection creates its own read-only TEMP views. Reconnect
+  after editing the DSN. Missing sources or invalid definitions
+  prevent connection. Keep SQL free of secrets. The profile stores it
+  as text and SQL tracing can record it.
+- Use one SELECT with explicitly qualified sources, including joins.
+  Do not use parameters, nested SELECTs, compound queries or CTEs.
+  Use unique column names. Prefer explicit projections to a star if the
+  schema can change. The portable limits in UTF-8 bytes are 126 for
+  a view name, 1022 for SQL and 510 for the type list. The driver
+  checks up to 512 tokens and 11 sources per definition.
+- Give one comma-separated output type per column in SELECT order.
+  `AUTO` inherits a declared source type. Omit the list to use AUTO
+  throughout. Computed outputs need explicit types. Supported names
+  are BIGINT, INTEGER, SMALLINT, DOUBLE, REAL, TEXT, VARCHAR, BLOB,
+  DATE, TIME, TIMESTAMP, BIT, NUMERIC and DECIMAL. Choose expressions
+  that return compatible values. A declaration describes the result to
+  ODBC. Use SQL CAST to convert data. SQLColumns and direct projections
+  of a single managed view use the declared metadata even with empty or
+  NULL results. Further client expressions and joins retain normal
+  SQLite inference.
+- `ViewsOnly=0` (default) keeps the regular catalogs and lists views
+  under temp. `ViewsOnly=1` requires at least one view. It lists only
+  the configured views as TABLE without a catalog and limits column
+  and privilege listings accordingly. Use `SELECT * FROM PriceBook`.
+  **This is a presentation option.** Direct SQL still has the original
+  access to main and each attachment. Continue to set RO where needed.
+
+**General file rules**
 
 - `MultiFile` defaults to 0. Set it back to 0 to ignore the additional
   entries. Reconnect after editing the DSN. Connection strings cannot

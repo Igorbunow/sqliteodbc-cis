@@ -112,4 +112,13 @@
 #define IDC_MF_PATH                      520
 #define IDC_MF_BROWSE                    521
 #define IDC_MF_STATUS                    522
+#define IDD_MF_VIEWS                     106
+#define IDC_MF_VIEWS                     523
+#define IDC_MF_FLAT                      524
+#define IDC_VIEW_LIST                    525
+#define IDC_VIEW_ADD                     526
+#define IDC_VIEW_REMOVE                  527
+#define IDC_VIEW_NAME                    528
+#define IDC_VIEW_SQL                     529
+#define IDC_VIEW_TYPES                   530
 #define IDC_STATIC                      -1

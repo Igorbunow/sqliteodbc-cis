@@ -6,6 +6,11 @@ Original authors retain their copyright. The upstream license is reproduced verb
 
 ## Start here
 
+**0.11.0-alpha.3 preview.** The [multi-file DSN guide](packaging/LINUX.md#selected-temp-views-in-0110-alpha3)
+covers **Files → Views...**, SELECT definitions, declared output
+types and the optional flat table list on Windows and Linux. Direct
+SQL retains the file access configured in the DSN.
+
 **[Stable 0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)** bundles SQLite 3.55.0 for Windows x86, x64 and ARM64, plus five Linux architectures with glibc and musl. See the [acceptance results](tests/WINDOWS-ACCEPTANCE.md#github-release-v0100).
 
 - [Windows installer](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.exe) or [ZIP](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.10.0/sqliteodbc-cis-windows-0.10.0.zip).

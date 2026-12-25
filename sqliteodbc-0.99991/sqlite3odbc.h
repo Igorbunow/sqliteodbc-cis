@@ -201,6 +201,7 @@ typedef struct dbc {
     int longnames;		/**< Don't shorten column names */
     int nocreat;		/**< Don't auto create database file */
     int requested_ro;          /**< Pre-connect ODBC access mode */
+    struct MFViews *views;     /**< Connection-local TEMP view declarations */
     int multi_file;            /**< Fixed attachment set from the named DSN */
     char mf_writable[64];      /**< First writable catalog, empty if all are RO */
     int main_ro;               /**< Per-open policy, then effective main access */

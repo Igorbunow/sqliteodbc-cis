@@ -11,7 +11,7 @@ from unittest.mock import patch
 from test_cursor_values import CursorAPI, I, P, S, require
 from test_engine_options import failure, scalar
 from test_port_libraries import info_text
-from test_virtual_catalog import multifile_catalogs
+from test_virtual_catalog import VIEW_PROFILE, managed_views, multifile_catalogs
 
 
 def exercise(api, lib, db, login, negative, full):
@@ -86,6 +86,14 @@ def exercise(api, lib, db, login, negative, full):
         multifile_catalogs(api, lib, db, full)
     finally:
         api.ok(api.disconnect(db), 'Disconnect catalog profile')
+    if full or (login and api.direct):
+        for name in (('Original', 'Flat', 'Stream') if full else ('Flat',)):
+            api.ok(connect(name, 'ViewsOnly=0;ViewCount=0;'), 'Open ' + name)
+            try:
+                managed_views(api, lib, db, name != 'Original', full)
+                require(info_text(api, db, 10003) == ('Y' if name == 'Original' else 'N'), 'Catalog info')
+            finally:
+                api.ok(api.disconnect(db), 'Disconnect views')
     if not full:
         return
     api.ok(api.setdb(db, 101, P(1), 0), 'Require read-only before open')
@@ -133,6 +141,7 @@ def exercise(api, lib, db, login, negative, full):
     try:
         require(scalar(api, db, 'SELECT count(*) FROM pragma_database_list WHERE name IN (\'inv\',\'ref\')')
                 == '0', 'Files survived disconnect')
+        require(scalar(api, db, 'SELECT count(*) FROM sqlite_temp_master') == '0', 'View replayed on Off')
         api.sql(db, "ATTACH ':memory:' AS extra")
         api.sql(db, 'DETACH extra')
     finally:
@@ -184,7 +193,30 @@ def verify(driver, full=True):
             profile('Write', mode='RW')
             profile('Read', main='RO')
             profile('Global', mode='RW', extra='ReadOnly=1')
-            profile('Off', path=missing, enabled=0)
+            profile('Off', path=missing, enabled=0, extra='ViewCount=bogus')
+            def views(name, reason='', **changes):
+                settings = dict(VIEW_PROFILE, **changes)
+                profile(name, reason, main='RO' if name == 'Stream' else 'RW',
+                        extra='\n'.join(f'{k}={v}' for k, v in settings.items()))
+
+            views('Original')
+            views('Flat', ViewsOnly=1)
+            views('Stream', ViewsOnly=1, StepAPI=1)
+            views('BadFlat', 'ViewsOnly', ViewsOnly=2)
+            views('NoViews', 'ViewCount', ViewsOnly=1, ViewCount=0)
+            views('BadViewCount', 'ViewCount', ViewCount=11)
+            views('DuplicateView', 'View2', View2Name='pricebook')
+            views('NameCollision', 'View1', View1Name='pArTs')
+            views('NoSource', 'View2', View2SQL='SELECT * FROM Stock')
+            views('BadJoin', 'View2', View2SQL='SELECT qty FROM main.Parts JOIN Stock USING(id)')
+            views('MissingTable', 'View2', View2SQL='SELECT * FROM inv.NoSuchTable')
+            views('MultipleSQL', 'View2', View2SQL='SELECT qty FROM inv.Stock; DELETE FROM main.Parts')
+            views('WriteSQL', 'View2', View2SQL='DELETE FROM main.Parts RETURNING price')
+            views('Parameter', 'View2', View2SQL='SELECT ? FROM main.Parts')
+            views('WrongWidth', 'View1', View1Types='TEXT')
+            views('SecondCollision', 'View2', View2Name='STOCK')
+            views('BadType', 'View1', View1Types='AUTO,BOGUS,BIGINT,BIGINT')
+            views('MissingType', 'View1', View1Types='AUTO,AUTO,BIGINT,BIGINT')
             profile('Triple', count=2)
             profiles = []
             for i in range(3, 11):
