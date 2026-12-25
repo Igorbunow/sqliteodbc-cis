@@ -17,7 +17,26 @@ saved both views and the temporary profiles were cleaned up.
 - An independent read-only integrity check on copies of all 450
   database paths with their 39 WAL files returned ok for every path.
 
-**Pending CAD checks.** Run `test_live_pickers.py --views` on this
+**CAD observations, 2026-12-25 16:17 UTC.** Both screenshots show
+EdgeTypes and Inventory. The Capture screenshot resolves the extra
+underscore in the console response. Altium displayed CIS-N-005,
+JOIN-101DBE-21 and 9007199254740993, with quantity 7 in Inventory.
+Both source hashes matched and both test DSNs were removed.
+Capture listed Resistor but failed with ORCIS-6245. The picker also
+reported hidden TMPPRTS. The trace shows three executions of the
+filtered projection with no SQLite error. It does not record the
+client's fetch status or C bindings.
+
+The DBC declares Description as VARCHAR(255). Replaying the captured
+SQL on Linux amd64 with copies of the files reported WLONGVARCHAR
+of size 65536 for TEXT and WVARCHAR of size 255 for VARCHAR.
+Both fetched successfully in the browser replay. The cause remains
+open. Repeat Capture only with `--capture-varchar` to change that one
+output declaration. Reserve `--capture-ansi` for a separate comparison
+using the historical Capture character settings. Do not edit the
+original databases or replace the installed driver for these tests.
+
+**Original CAD procedure.** Run `test_live_pickers.py --views` on this
 installation. Check the actual table lists in Capture CIS and Altium
 DbLib, then read the one EdgeTypes row. Both files must stay unchanged.
 The description joins a per-run marker from the attachment with

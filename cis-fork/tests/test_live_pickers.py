@@ -93,15 +93,23 @@ def collect(folder, note):
     note('COLLECTED picker observations. Review both traces and screenshots.')
 
 
-def view_fixture(folder, source, token):
+def view_fixture(folder, source, token, *, replay=False):
     from test_cis_bigint import DB_HASH, fixture_file
     main, stock = folder / 'Library.db', folder / 'Stock.db'
-    main.write_bytes(fixture_file(source / 'orcad_cis_types.db', DB_HASH))
-    with closing(sqlite3.connect(main)) as db, db:
-        db.execute('ALTER TABLE EdgeTypes RENAME TO SourceParts')
-    with closing(sqlite3.connect(stock)) as db, db:
-        db.execute('CREATE TABLE Stock(code TEXT PRIMARY KEY, qty INTEGER, label TEXT)')
-        db.execute('INSERT INTO Stock VALUES(?,?,?)', ('CIS-N-005', 7, token))
+    if replay:
+        saved = ROOT.parent / 'cis-c7972cc' / 'logs' / 'picker-20261225T161759.806916Z'
+        for path, pin in (
+            (main, 'd2ab6b06e0dcc7e241bd19cbc24dbdaf9421b6a5ca3abe45624a6d39626651c1'),
+            (stock, 'be96488c6d7a97cc0abbe0d693e23a3fcf9e906a9a9cb3400af9024c4267e6a1'),
+        ):
+            path.write_bytes(fixture_file(saved / path.name, pin))
+    else:
+        main.write_bytes(fixture_file(source / 'orcad_cis_types.db', DB_HASH))
+        with closing(sqlite3.connect(main)) as db, db:
+            db.execute('ALTER TABLE EdgeTypes RENAME TO SourceParts')
+        with closing(sqlite3.connect(stock)) as db, db:
+            db.execute('CREATE TABLE Stock(code TEXT PRIMARY KEY, qty INTEGER, label TEXT)')
+            db.execute('INSERT INTO Stock VALUES(?,?,?)', ('CIS-N-005', 7, token))
     settings = dict(MultiFile=1, MainMode='RO', FileCount=1, File1Path=stock, File1Mode='RO',
                     File1Alias='inv', ViewsOnly=1, ViewCount=2, View1Name='EdgeTypes',
                     View1SQL=('SELECT p.PartNumber,p.PartType,p.SchematicPart,p.PCBFootprint,p.Value,'
@@ -114,7 +122,7 @@ def view_fixture(folder, source, token):
     return main, stock, settings
 
 
-def collect_views(folder, note):
+def collect_views(folder, note, retry=None):
     import winreg as reg
     from test_cis_bigint import DBC_HASH, MAPPED_HASH, copy_dbc, fixture_file
     from test_windows_odbc import ODBC_INI
@@ -122,8 +130,14 @@ def collect_views(folder, note):
 
     dll = verified_live_driver(ALPHA113.name, 'cis-dbc.exe')
     source = ROOT.parents[1] / 'acceptance' / ALPHA113.name
-    token = 'JOIN-' + uuid4().hex[:6].upper()
-    main, stock, settings = view_fixture(folder, source, token)
+    token = 'JOIN-101DBE' if retry else 'JOIN-' + uuid4().hex[:6].upper()
+    main, stock, settings = view_fixture(folder, source, token, replay=bool(retry))
+    if retry:
+        # Match the mapped DBC's VARCHAR(255) without changing the view SQL.
+        settings['View1Types'] = settings['View1Types'].replace(',TEXT,', ',VARCHAR,')
+        if retry == '--capture-ansi':
+            settings.update(NoWCHAR=1, OEMCP=1, ForceOEMCP=1)
+        note('Capture repeat', retry)
     note('Installed DLL', digest(dll), 'marker', token, 'profile', settings)
     original = fixture_file(source / 'CIS_TYPES.DBC', DBC_HASH)
     mapped = folder / 'Mapped.DBC'
@@ -132,7 +146,8 @@ def collect_views(folder, note):
     template = original, fixture_file(mapped, MAPPED_HASH)
     before = digest(main), digest(stock)
     note('Original hashes', before)
-    for client in ('Capture', 'Altium'):
+    clients = ('Capture',) if retry else ('Capture', 'Altium')
+    for client in clients:
         trace = folder / (client + '.log')
         with user_dsn(reg, main, dll, 0, 0, 0) as name:
             profile(reg, name, main, trace)
@@ -148,7 +163,11 @@ def collect_views(folder, note):
             else:
                 note('Provider=MSDASQL;DSN=' + name + ';')
             note('READY', client, name, 'screenshots', folder)
-            for label in ('tables', 'Description', 'Integer64'):
+            if retry:
+                note('Откройте готовый Views.DBC и EdgeTypes → Resistor. Мастер New не нужен.')
+                note('При ошибке сохраните снимок и текст ошибки из Session Log. Введите код вместо значения.')
+            fields = ('Description', 'Integer64') if retry else ('tables', 'Description', 'Integer64')
+            for label in fields:
                 answer = input(label + ' (фактическое значение или ?): ')
                 note(client, label, answer)
             input('Верните исходный DBC или закройте тестовый DbLib. Закройте приложение и нажмите Enter. ')
@@ -157,7 +176,7 @@ def collect_views(folder, note):
         data = trace.read_text(encoding='utf-8', errors='replace') if trace.exists() else ''
         note(client, 'trace bytes', len(data), 'table_list', data.lower().count('table_list'))
         require('actual_ro=0' not in data, 'Unexpected writable connection')
-    note('COLLECTED view observations. Review both traces and screenshots.')
+    note('COLLECTED view observations. Review traces and screenshots.')
 
 
 if __name__ == '__main__':
@@ -169,10 +188,12 @@ if __name__ == '__main__':
             print(*args)
         try:
             report('Log', log.name)
-            if sys.argv[1:] == ['--views']:
+            if len(sys.argv) == 2 and sys.argv[1] in ('--capture-varchar', '--capture-ansi'):
+                collect_views(folder, report, sys.argv[1])
+            elif sys.argv[1:] == ['--views']:
                 collect_views(folder, report)
             else:
-                require(len(sys.argv) == 1, 'Expected no arguments or --views')
+                require(len(sys.argv) == 1, 'Expected --views, --capture-varchar, --capture-ansi or no arguments')
                 collect(folder, report)
         except BaseException:
             traceback.print_exc(file=log)
