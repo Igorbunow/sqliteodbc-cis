@@ -1,5 +1,33 @@
 # Windows driver acceptance
 
+## International catalogues on 0.12.0-alpha.1
+
+Windows build 22622, x64 Python 3.14.11, ACP 1251, OEM 866 and LCID
+0x0419. The local combined build came from `308a535` and the controller
+from `2cbedf0`. All 115 original kit files matched the transfer manifest.
+
+Run `20261227T150337.823307Z` upgraded both architectures from 0.11.0,
+preserved the temporary User DSN and marker, and passed the snapshot,
+installed client and 38-stage regression checks. The known Windows ANSI
+diagnostic field length XFAIL counts remained 6, 9 and 42 in the three
+suites. Both installed C clients passed StepAPI 0 and 1, with strict
+conversion off and on, on 14 thread code pages and the OEM page
+(120 checks). This covers thread locales on a single system profile.
+
+Run `20261227T150409.331679Z` passed all six international routes with
+70 strings and 26 comparison pairs each. The native manager handled
+SQLPrimaryKeysW with the NULL schema and SQLConnectA. The separate
+OEMCP=1 path preserved all eight representable samples. All seven
+temporary User DSNs were removed. Independent SQLite checks on each
+returned file confirmed the logged digest, integrity, UTF-8 bytes,
+storage class and binary order. Each of the four W databases retained
+65 Unicode table and column pairs.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `8f3d1c5f429496039c6f4e05dc230307b57351e3e1e0cdcc4c0220a6c33a0905` |
+| international.log | `4acd95d564040cf4ae72d851a4c1f05dafe4d904abfb29ecee2fb99a1b6b739f` |
+
 ## International catalogues on 0.11.0
 
 Run `20261227T054742.076908Z` used [kit fb9847e](test_windows_international.py)

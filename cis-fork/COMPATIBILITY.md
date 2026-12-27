@@ -153,6 +153,7 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | Timeout | General. SQLite lock wait in milliseconds. The Default button selects 100000. | Execution |
 | QueryTimeout | General, seconds (0 disables). New statements inherit the connection string value or the DSN default (0 if absent). Statement attributes override it, including explicit zero. Independent of Timeout in ms. | Execution |
 | OEMCP | Existing upstream behavior and DSN/connection-string option; leave unchecked for a UTF-8 CHAR client | Encoding compatibility |
+| StrictOEMCP | Off by default. Reject lossy SQL_C_CHAR conversions with 22018 when OEMCP is active. The connection prompt can override the saved setting. | Windows DSN or connection |
 | ForceOEMCP | Off by default; registered DSN wins over a cached OEMCP=0; not a connection-string policy | Opt-in |
 | NoWCHAR | Existing upstream option, off for ordinary newly created DSNs | Legacy ANSI metadata compatibility |
 | UnicodeSearch | Off; registered DSN only; experimental read-only preview | Opt-in, changes LIKE/LOWER/UPPER |
@@ -2088,8 +2089,13 @@ shows Custom with the saved choices. Reconnect after saving changes.
   SQL_MODE_READ_ONLY as advisory at open. A later mode change does
   not reopen the database.
 * **Ignore ReadOnly=1 in connection string** (`IgnoreConnectionReadOnly`)
-  requires both switches above. Clearing either one in Setup clears
-  and disables this checkbox. Set these policies in a registered DSN
+  requires both switches above to take effect. Starting with 0.12.0-alpha.2
+  Setup lets you check the three boxes in any order. Clearing a prerequisite
+  leaves the saved choice inactive. Clear the override itself to remove it.
+  Setup asks before first saving an inactive override and before enabling
+  one that may allow writes. The OrCAD CIS preview already includes this
+  warning. Programmatic profile changes can activate a stored choice
+  without a dialog. Set these policies in a registered DSN
   through Setup or ConfigDSN. A connection string cannot enable them.
 
 Capture can replay a completed string containing ReadOnly=1 even if the

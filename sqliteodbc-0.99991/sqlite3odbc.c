@@ -34135,7 +34135,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              setupdlg->attr[KEY_OEMCP].attr)) {
         return FALSE;
     }
-    if (setupdlg->attr[KEY_STRICT_OEMCP].supplied &&
+    if ((parent || setupdlg->attr[KEY_STRICT_OEMCP].supplied) &&
         !WriteVerifiedOption(parent, dsn, "StrictOEMCP",
                              getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_FORCEOEMCP].supplied) &&
@@ -34725,13 +34725,53 @@ InitDsnChoices(HWND dlg, SETUPDLG *setup)
     SendDlgItemMessageA(dlg, IDC_JOURNAL, CB_SETCURSEL, selected, 0);
 }
 
+/* The editor keeps the user's choice independent of the order of clicks.
+ * The actual override still requires the saved policies at connect time. */
+enum ReadOnlyChoice { RO_HONOR, RO_PENDING, RO_PROTECTED, RO_OVERRIDE };
+
+static enum ReadOnlyChoice
+ConnectionReadOnlyChoice(HWND dlg)
+{
+    if (!IsDlgButtonChecked(dlg, IDC_IGNORE_CONNECTION_RO)) return RO_HONOR;
+    if (!IsDlgButtonChecked(dlg, IDC_DSN_DATABASE) ||
+        !IsDlgButtonChecked(dlg, IDC_ADVISORY_RO)) return RO_PENDING;
+    if (IsDlgButtonChecked(dlg, IDC_MAIN_RO) ||
+        IsDlgButtonChecked(dlg, IDC_UNICODESEARCH)) return RO_PROTECTED;
+    return RO_OVERRIDE;
+}
+
 static void
 UpdateConnectionReadOnlyControl(HWND dlg)
 {
-    BOOL enabled = IsDlgButtonChecked(dlg, IDC_DSN_DATABASE) == BST_CHECKED &&
-                   IsDlgButtonChecked(dlg, IDC_ADVISORY_RO) == BST_CHECKED;
-    if (!enabled) CheckDlgButton(dlg, IDC_IGNORE_CONNECTION_RO, BST_UNCHECKED);
-    EnableWindow(GetDlgItem(dlg, IDC_IGNORE_CONNECTION_RO), enabled);
+    static const char *const notes[] = {
+        "", "Needs both options above", "Read-only still applies", "May allow writes"
+    };
+    SetDlgItemTextA(dlg, IDC_CONNECTION_RO_NOTE, notes[ConnectionReadOnlyChoice(dlg)]);
+}
+
+static BOOL
+ConfirmConnectionReadOnly(HWND dlg, SETUPDLG *setup)
+{
+    const char *dsn = setup->attr[KEY_DSN].attr;
+    enum ReadOnlyChoice choice = ConnectionReadOnlyChoice(dlg);
+    const char *message;
+
+    /* The OrCAD CIS preset has its own explicit preview and confirmation. */
+    if (choice == RO_HONOR || presets[setup->preset].cis) return TRUE;
+    if (!setup->newDSN && !strcasecmp(dsn, setup->DSN) &&
+        dsn_policy(dsn, "IgnoreConnectionReadOnly") &&
+        (choice != RO_OVERRIDE ||
+         (dsn_policy(dsn, "ForceDSNDatabase") && dsn_policy(dsn, "AdvisoryAccessMode") &&
+          !dsn_policy(dsn, "ReadOnly") && !dsn_policy(dsn, "UnicodeSearch")))) return TRUE;
+
+    message = choice == RO_OVERRIDE ?
+        "Any application using this DSN may write despite ReadOnly=1 in its connection string. "
+        "Use a dedicated DSN.\n\nSave this override?" :
+        "Ignore ReadOnly=1 is currently inactive. It can allow writes later when Use DSN database only "
+        "and Ignore app read-only hint are both enabled and read-only protections are off."
+        "\n\nSave this inactive option?";
+    return MessageBoxA(dlg, message, "Confirm ReadOnly override",
+                       MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
 }
 
 static void
@@ -34842,6 +34882,7 @@ static const struct {
     { IDC_TEXT_GROUP, PAGE_COMPAT, NULL },
     { IDC_OEMCP, PAGE_COMPAT, "Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16." },
     { IDC_FORCEOEMCP, PAGE_COMPAT, "Always enable Windows conversion for this DSN, even if a client sends OEMCP=0." },
+    { IDC_STRICT_OEMCP, PAGE_COMPAT, "When OEMCP or ForceOEMCP is active, reject CHAR data that cannot round-trip exactly (SQLSTATE 22018). Off allows substitutions. Wide and binary data are unchanged." },
     { IDC_NOWCHAR, PAGE_COMPAT, "Report ANSI SQL text types to legacy clients. This can change default buffers and does not select a code page." },
     { IDC_BIGINT_TEXT, PAGE_COMPAT, "Report declared BIGINT columns as 20-character text for clients that read integers into 32 bits. INTEGER columns and stored values stay unchanged." },
     { IDC_DECIMAL_TYPES, PAGE_COMPAT, "Report DECIMAL(p,s) and NUMERIC(p,s) with declared precision and scale. SQL_C_DEFAULT returns narrow text. SQLite storage and rounding stay unchanged." },
@@ -34852,7 +34893,8 @@ static const struct {
     { IDC_UNICODESEARCH, PAGE_COMPAT, "Read-only Unicode LIKE, LOWER and UPPER. Incompatible with LoadExt, AttachAs and JournalMode." },
     { IDC_DSN_DATABASE, PAGE_COMPAT, "Always use the saved database for this DSN, even when the application sends a different path. This can redirect writes." },
     { IDC_ADVISORY_RO, PAGE_COMPAT, "Treat SQL_MODE_READ_ONLY as a hint. A connection string with ReadOnly=1 has a separate setting below." },
-    { IDC_IGNORE_CONNECTION_RO, PAGE_COMPAT, "For a dedicated DSN only. With both switches above, any app can write despite ReadOnly=1 in its connection string. Open read-only, Unicode search and file permissions still apply." },
+    { IDC_CONNECTION_RO_NOTE, PAGE_COMPAT, NULL },
+    { IDC_IGNORE_CONNECTION_RO, PAGE_COMPAT, "Requires Use DSN database only and Ignore app read-only hint. The choice is saved even when inactive. Any client may then write despite ReadOnly=1. Open read-only and Unicode search still apply." },
     { IDC_JOURNAL_LABEL, PAGE_ADVANCED, NULL },
     { IDC_JOURNAL, PAGE_ADVANCED, "Requested at writable connect. WAL can persist in the database. Leave unchanged sends no request. OFF and MEMORY risk data loss." },
     { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL },
@@ -36018,13 +36060,13 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_FKSUPPORT,
 		       getbool(setupdlg->attr[KEY_FKSUPPORT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_STRICT_OEMCP, !!getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr));
 	CheckDlgButton(hdlg, IDC_OEMCP,
 		       getbool(setupdlg->attr[KEY_OEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_DSN_DATABASE, !!getbool(setupdlg->attr[KEY_DSN_DATABASE].attr));
         CheckDlgButton(hdlg, IDC_ADVISORY_RO, !!getbool(setupdlg->attr[KEY_ADVISORY_RO].attr));
         CheckDlgButton(hdlg, IDC_IGNORE_CONNECTION_RO, multi_enabled(setupdlg->attr[KEY_IGNORE_CONNECTION_RO].attr));
-        UpdateConnectionReadOnlyControl(hdlg);
 	CheckDlgButton(hdlg, IDC_FORCEOEMCP,
 		       getbool(setupdlg->attr[KEY_FORCEOEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -36060,6 +36102,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    EnableWindow(GetDlgItem(hdlg, IDC_DSNAME), FALSE);
 	    EnableWindow(GetDlgItem(hdlg, IDC_DSNAMETEXT), FALSE);
 	}
+        UpdateConnectionReadOnlyControl(hdlg);
         InitSettingsPages(hdlg, TRUE);
 #ifdef CIS_MULTI_FILE
         if (!InitAccess(hdlg, setupdlg) || !InitFiles(hdlg, setupdlg)) {
@@ -36081,12 +36124,17 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		return TRUE;
 	    }
 	    break;
+        case IDC_MAIN_RO:
+        case IDC_UNICODESEARCH:
+            if (HIWORD(wparam) == BN_CLICKED) UpdateConnectionReadOnlyControl(hdlg);
+            return TRUE;
         case IDC_NOCREAT:
         case IDC_BIGINT:
         case IDC_BIGINT_TEXT:
         case IDC_PRESET:
         case IDC_DECIMAL_TYPES:
         case IDC_OEMCP:
+        case IDC_STRICT_OEMCP:
         case IDC_DSN_DATABASE:
         case IDC_ADVISORY_RO:
         case IDC_IGNORE_CONNECTION_RO:
@@ -36102,7 +36150,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
                     (LOWORD(wparam) == IDC_NOCREAT || LOWORD(wparam) == IDC_BIGINT ||
                      LOWORD(wparam) == IDC_BIGINT_TEXT)) return TRUE;
                 if (LOWORD(wparam) == IDC_OEMCP) setupdlg->attr[KEY_OEMCP].supplied = TRUE;
-                if (LOWORD(wparam) == IDC_DSN_DATABASE || LOWORD(wparam) == IDC_ADVISORY_RO)
+                if (LOWORD(wparam) == IDC_DSN_DATABASE || LOWORD(wparam) == IDC_ADVISORY_RO ||
+                    LOWORD(wparam) == IDC_IGNORE_CONNECTION_RO)
                     UpdateConnectionReadOnlyControl(hdlg);
                 setupdlg->preset = 0;
                 SendDlgItemMessageA(hdlg, IDC_PRESET, CB_SETCURSEL, 0, 0);
@@ -36200,6 +36249,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_FKSUPPORT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_FKSUPPORT) == BST_CHECKED) ?
 		   "1" : "0");
+            strcpy(setupdlg->attr[KEY_STRICT_OEMCP].attr,
+                   IsDlgButtonChecked(hdlg, IDC_STRICT_OEMCP) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_OEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_OEMCP) == BST_CHECKED) ?
 		   "1" : "0");
@@ -36230,6 +36281,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 #ifdef CIS_MULTI_FILE
             if (!CheckFiles(hdlg, setupdlg)) return TRUE;
 #endif
+            if (!ConfirmConnectionReadOnly(hdlg, setupdlg)) return TRUE;
 	    if (!SetDSNAttributes(hdlg, setupdlg)) {
 		return TRUE; /* Keep the dialog open on save failure. */
 	    }
@@ -36379,6 +36431,7 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	CheckDlgButton(hdlg, IDC_FKSUPPORT,
 		       getbool(setupdlg->attr[KEY_FKSUPPORT].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_STRICT_OEMCP, !!getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr));
 	CheckDlgButton(hdlg, IDC_OEMCP,
 		       getbool(setupdlg->attr[KEY_OEMCP].attr) ?
 		       BST_CHECKED : BST_UNCHECKED);
@@ -36479,6 +36532,8 @@ DriverConnectProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 	    strcpy(setupdlg->attr[KEY_FKSUPPORT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_FKSUPPORT) == BST_CHECKED) ?
 		   "1" : "0");
+            strcpy(setupdlg->attr[KEY_STRICT_OEMCP].attr,
+                   IsDlgButtonChecked(hdlg, IDC_STRICT_OEMCP) == BST_CHECKED ? "1" : "0");
 	    strcpy(setupdlg->attr[KEY_OEMCP].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_OEMCP) == BST_CHECKED) ?
 		   "1" : "0");
@@ -36699,7 +36754,7 @@ retry:
             {"ILike", setupdlg->attr[KEY_ILIKE].attr},
             {"OEMCP", setupdlg->attr[KEY_OEMCP].attr},
             {"StrictOEMCP", getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr) ? "1" :
-                (setupdlg->attr[KEY_STRICT_OEMCP].supplied ? "0" : NULL)},
+                (prompt || setupdlg->attr[KEY_STRICT_OEMCP].supplied ? "0" : NULL)},
             {"CatalogMode", catalog_modes[d->xcelqrx + 1]},
             {NULL, NULL}
         };

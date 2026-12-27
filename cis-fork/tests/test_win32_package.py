@@ -64,6 +64,12 @@ def resources(path, version):
         require((field + '\0').encode('utf-16-le') in data, f'Missing version value {field}')
     dialogs = [resource(path, 5, n) for n in (104, 105)]
     require(dialogs[0] != dialogs[1], 'Identical connection and setup dialogs')
+    if version == PACKAGE:
+        strict = 'Reject lossy conversion (StrictOEMCP)'.encode('utf-16-le')
+        override = 'Ignore ReadOnly=1 in connection string'.encode('utf-16-le')
+        require(all(page.count(strict) == 1 for page in dialogs), 'Missing StrictOEMCP checkbox')
+        require(override not in dialogs[0] and dialogs[1].count(override) == 1,
+                'ReadOnly override belongs only in the DSN editor')
     print('PASS version and both dialog resources', version)
     return dialogs
 

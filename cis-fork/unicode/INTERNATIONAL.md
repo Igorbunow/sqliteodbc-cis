@@ -232,7 +232,10 @@ terminator. A smaller buffer may make no progress.
 `StrictOEMCP=1` applies when OEMCP is effective, including ForceOEMCP.
 Specify it in the Windows connection string, ConfigDSN attributes or as a
 DSN string. An explicit value overrides the profile. The default is zero.
-No new GUI control is required. SQLConnect reads the profile. The completed
+The alpha.2 Compatibility tab provides **Reject lossy conversion
+(StrictOEMCP)**. Setup saves it in the DSN. The connection prompt changes
+only this connection. Presets leave this independent choice unchanged.
+SQLConnect reads the profile. The completed
 SQLDriverConnect string preserves an enabled setting.
 
 The opt-in path converts and reverses the entire sized text span before
@@ -315,5 +318,5 @@ forwards the schema length as the table length in SQLPrimaryKeysW.
 With a NULL schema and length zero this produced HY000. An isolated
 control with an empty SQL_NTS schema passed both manager W paths, then
 hit an unimplemented SQLConnectA in Wine. Keep the original arguments
-and A entry points in native Windows acceptance. Native Windows results
-for this candidate are pending.
+and A entry points in native Windows acceptance. [Native Windows alpha.1 acceptance](../tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0120-alpha1)
+passed the original six paths on build 22622, including SQLPrimaryKeysW and SQLConnectA.
