@@ -1199,3 +1199,57 @@ the manager on a Japanese test thread. A simulated client verified
 the E mapping, both expected values and read-only access. Control-only
 and simulated rejection runs verified temporary DSN cleanup. Native
 placement and persistence in a saved design still require Capture.
+
+#### Native Placement results and Property Editor on alpha.4
+
+In types-20261227T224515.782717Z the installed driver matched 0ee7773.
+ACP and OEM were 932 and LCID and Windows UI were 0x0411. The DBC
+mapped PartNumber and Description with Ignore=0. Both controls verified
+all 56 values per binding. The database matched D and E, passed the
+integrity check and retained both original descriptions. The DBC was
+unchanged. All six traced connections were read-only and closed. The
+temporary DSN was removed.
+
+Placed.png shows the CIS grid. In p11.png and p12.png the grid and
+Visibility show the expected words for ML-02 and ML-04. The narrow
+Visibility cell clips the end of ML-02. In p1.png and p2.png the
+Property Editor buttons and tabs are readable but the Description cells
+look like the same bytes interpreted using Windows-1252.
+
+| Description | CP932 bytes before the suffix | Western reading before the suffix |
+| --- | --- | --- |
+| 電子 10k | 93 64 8E 71 | “dŽq |
+| Резистор 10k | 84 51 84 75 84 78 84 79 84 83 84 84 84 80 84 82 | „Q„u„x„y„ƒ„„„€„‚ |
+
+This matches the earlier garbling in the CIS grid. It does not establish
+which font or decoder the Property Editor used. Visibility previews the
+database. No reopened design or exported values were captured in this
+run. The SQL trace cannot establish what the schematic stored.
+
+#### Check the saved properties independently
+
+Reopen the saved disposable design without a database update. Select
+each Description cell and compare the edit line above the grid with the
+cell. Leave the values and the working MS UI Gothic profile unchanged.
+The [Capture user guide](https://www.i-t.com/wp-content/uploads/2019/05/cap_ug.pdf#page=219)
+describes **Tools > Export Properties** from the project manager.
+In the Japanese 25.1 screenshot t1.png, **ツール(T) > 属性をエクスポート(E)**
+is disabled just below Live BOM with the drawing active. Select the
+schematic folder or page in the project tree before opening Tools.
+Export parts on the test page to a fresh local EXP file. Use instance
+properties first. Keep the design, export and INI off the share.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-export-0ee7773\capture_property_export.py"
+~~~
+
+Enter the local EXP path. The [checker](capture_property_export.py)
+reads only that file and logs categories for ML-04 and ML-02 under
+tests/cis-0ee7773/logs/properties-*/session.log. MATCH requires one row
+per ID and both exact descriptions in the same representation. For an
+unmarked file, matching CP932 bytes demonstrates recoverability in that
+export. The same bytes can still display incorrectly in a Western font
+or decoder. A Unicode export containing the Western readings warrants
+investigating the property transfer and export conversion paths. REVIEW
+also covers missing mappings, duplicate IDs and unsupported formats.
+Do not import the file or rewrite catalogue data based on this test.
