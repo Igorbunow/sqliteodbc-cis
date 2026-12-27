@@ -105,7 +105,8 @@ def verify(folder, installed=False):
         check(os.access(folder / 'cis-snapshot', os.X_OK), 'Missing executable snapshot tool')
     managers = [line for line in lines if line.startswith('manager=')]
     if managers:
-        check(managers == ['manager=unixODBC-2.3.12-cis1'], 'Unexpected manager')
+        check(managers in (['manager=unixODBC-2.3.12-cis1'], ['manager=unixODBC-2.3.12-cis2']),
+              'Unexpected manager')
         files.update({'cis-odbc', 'libodbc.so.2', 'unixODBC-LICENSE.txt', 'unixODBC-source.tar.gz'})
         check(os.access(folder / 'cis-odbc', os.X_OK), 'Missing executable launcher')
     # The first two Linux packages predate this helper.

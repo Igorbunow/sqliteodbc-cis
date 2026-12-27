@@ -42,12 +42,19 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 2.3.12 converted Cyrillic SQL literals incorrectly before SQLite
 evaluated them. Wide calls preserved the text in both locales.
 
-In C.UTF-8, unixODBC 2.3.12 also changed SQLExecDirectA literals with
-supplementary characters and returned a damaged SQLDriverConnectA
-string for a path containing one. This affected both managers on
-Debian 13 amd64. Use SQLDriverConnectW and SQLExecDirectW for multilingual
-text or an ASCII DSN name and ASCII SQL with bound SQL_C_WCHAR values.
-See the [strict reproducer](../unicode/INTERNATIONAL.md#linux-ansi-findings).
+For UTF-8 clients, use the packaged `cis-odbc` launcher and verify
+`manager=unixODBC-2.3.12-cis2` in build-info.txt. The earlier cis1
+and Debian 13 system managers could corrupt supplementary characters
+in ANSI SQL and completed connection strings even in C.UTF-8.
+
+The cis2 manager uses UTF-16 for two-byte SQLWCHAR. With a UTF-8
+application encoding it rejects invalid SQLExecDirectA, SQLPrepareA
+and ordinary SQLDriverConnectA input with 22018 before driver dispatch.
+The completed connection length counts bytes excluding the terminator.
+A short buffer gets a whole UTF-8 prefix and 01004. Use a regular
+connection or named DSN. Pool hits, FILEDSN, SAVEFILE and legacy
+encodings are outside this output correction. SQL_C_CHAR parameter
+handling remains a separate driver contract.
 
 ## Multi-file profiles in 0.11.0-alpha.1
 
@@ -463,7 +470,7 @@ The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
 ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
 Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
 unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
-checksums, patch and comparison script. Extract the archive and run
+checksums, both patches and comparison script. Extract the archive and run
 `bash sources/build-private.sh sources` for a local comparison build.
 
 ## Choosing a driver manager
@@ -542,9 +549,9 @@ inspect `grep 'libodbc\.so' /proc/PID/maps` using the actual PID.
 
 ### Apply the fix privately on an older system
 
-The supplied patch was built and tested against the Debian
-2.3.12-2+deb13u1 sources. It has no Linux-specific driver conditional.
-A binary built on Debian 13 may need a newer glibc than an older host
+Both patches target the Debian 2.3.12-2+deb13u1 source with iconv
+and two-byte SQLWCHAR. The private package supports the Linux targets
+listed above. A binary built on Debian 13 may need a newer glibc than an older host
 provides. Rebuild in a matching development environment. Check the
 driver's own dependencies separately. Older distributions and 32-bit
 Linux builds have no release qualification from these tests.
@@ -553,7 +560,8 @@ Use the extracted sources above. The build needs Bash, a C toolchain,
 make, autoconf, automake, libtool, libltdl development files, patch,
 tar, gzip, xz and sha256sum. It uses the bundled archives offline,
 verifies both hashes, applies Debian's patches, builds the baseline,
-applies unixODBC-2.3.12-ansi-message.patch with zero fuzz, then rebuilds
+applies unixODBC-2.3.12-ansi-message.patch and
+unixODBC-2.3.12-utf8.patch with zero fuzz, then rebuilds
 DriverManager. It creates a private directory under /tmp. No make
 install, root access, global loader setting or registry edit is needed.
 
@@ -582,6 +590,7 @@ the comparison is complete. Do not copy files over /usr/lib.
 If maintaining another distribution revision, first use
 `patch --dry-run --fuzz=0 -p1 < /absolute/path/to/unixODBC-2.3.12-ansi-message.patch`
 in a clean, unpacked source tree after its distribution patches.
+Repeat for unixODBC-2.3.12-utf8.patch before applying both in order.
 Review any offsets. Stop on rejected hunks or a pre-existing fix.
 Apply the same command without `--dry-run` only after review, rebuild
 with that distribution's options and repeat the control and full

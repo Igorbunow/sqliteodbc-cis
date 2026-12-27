@@ -1303,10 +1303,11 @@ paths and length discrepancies in both unixODBC managers. Keep it strict.
 passed all six routes with ACP 1251. Native DBCS and UTF-8 system
 profiles remain open.
 
-Before changing a manager, require byte-exact round trips, correct
-reported lengths, no loss on invalid input, existing diagnostics coverage
-and a cross-architecture check. Preserve default SQLite semantics and
-all existing versioned collation names.
+The Linux cis2 manager addresses UTF-8 statement conversion, invalid
+input and completed connection byte counts in the private package.
+The strict ANSI probe now runs in the bundled package checks.
+Keep the distribution manager as an independent comparison. No changes
+to the driver, SQL defaults or versioned collation names are needed.
 
 ## Later work
 

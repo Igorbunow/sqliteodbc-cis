@@ -1,0 +1,248 @@
+--- a/DriverManager/drivermanager.h
++++ b/DriverManager/drivermanager.h
+@@ -397,4 +397,5 @@
+     struct save_attr    *save_attr;         /* SQLConnectAttr before connect */
+ #ifdef HAVE_ICONV
++    int             cis_utf8;               /* Application encoding at iconv setup */
+     iconv_t         iconv_cd_uc_to_ascii;   /* in and out conversion descriptor */
+     iconv_t         iconv_cd_ascii_to_uc;
+--- a/DriverManager/__info.c
++++ b/DriverManager/__info.c
+@@ -524,6 +524,7 @@
+ #ifdef HAVE_ICONV
+     char ascii[ 256 ], unicode[ 256 ];
+-    char *be_ucode[] = { "UCS-2-INTERNAL", "UCS-2BE", "UCS-2", "ucs2", NULL };
+-    char *le_ucode[] = { "UCS-2-INTERNAL", "UCS-2LE", NULL };
++    /* Preserve supplementary scalars for two-byte SQLWCHAR. */
++    char *be_ucode[] = { "UTF-16BE", "UCS-2-INTERNAL", "UCS-2BE", "UCS-2", "ucs2", NULL };
++    char *le_ucode[] = { "UTF-16LE", "UCS-2-INTERNAL", "UCS-2LE", NULL };
+     char *asc[] = { "char", "char", "ISO8859-1", "ISO-8859-1", "8859-1", "iso8859_1", "ASCII", NULL };
+     union { long l; char c[sizeof (long)]; } u;
+@@ -669,4 +670,5 @@
+     }
+
++    connection -> cis_utf8 = !strcasecmp( ascii, "UTF-8" ) || !strcasecmp( ascii, "UTF8" );
+     connection -> iconv_cd_uc_to_ascii = iconv_open( ascii, unicode );
+     connection -> iconv_cd_ascii_to_uc = iconv_open( unicode, ascii );
+--- a/DriverManager/cis_utf8.h
++++ b/DriverManager/cis_utf8.h
+@@ -0,0 +1,54 @@
++/* Private Linux manager. SQLWCHAR is UTF-16LE on the supported targets. */
++#include <limits.h>
++#include <string.h>
++
++#ifndef HAVE_ICONV
++#error "The CIS manager requires iconv"
++#endif
++typedef char cis_sqlwchar_is_16_bit[sizeof( SQLWCHAR ) == 2 ? 1 : -1];
++
++static int cis_convert( iconv_t cd, char *src, size_t n, char *dst, size_t *space )
++{
++    size_t rc;
++    mutex_iconv_entry();
++    rc = iconv( cd, (ICONV_CONST char **)&src, &n, &dst, space );
++    mutex_iconv_exit();
++    return rc == 0 && !n;
++}
++
++/* The upstream byte-wise fallback can turn invalid SQL into a different,
++ * executable statement. Fail before dispatch on a UTF-8 connection. */
++static SQLWCHAR *cis_wide_input( DMHDBC dbc, EHEAD *head, SQLCHAR *text,
++        SQLINTEGER length, int *units )
++{
++    SQLWCHAR *wide;
++    if ( dbc -> cis_utf8 )
++    {
++        size_t n = length == SQL_NTS ? strlen( (char *)text ) : (size_t)length;
++        size_t space;
++        if ( n > INT_MAX || n >= (size_t)-1 / sizeof( SQLWCHAR ) )
++        {
++            __post_internal_error( head, ERROR_HY090, NULL, dbc -> environment -> requested_version );
++            return NULL;
++        }
++        space = n * sizeof( SQLWCHAR );
++        wide = malloc( space + sizeof( SQLWCHAR ) );
++        if ( wide )
++        {
++            if ( !cis_convert( dbc -> iconv_cd_ascii_to_uc, (char *)text, n, (char *)wide, &space ) )
++            {
++                free( wide );
++                __post_internal_error_ex( head, (SQLCHAR *)"22018", 0,
++                        (SQLCHAR *)"Invalid UTF-8 input", SUBCLASS_ISO, SUBCLASS_ISO );
++                return NULL;
++            }
++            *units = n - space / sizeof( SQLWCHAR );
++            wide[*units] = 0;
++        }
++    }
++    else
++        wide = ansi_to_unicode_alloc( text, length, dbc, units );
++    if ( !wide )
++        __post_internal_error( head, ERROR_HY001, NULL, dbc -> environment -> requested_version );
++    return wide;
++}
+--- a/DriverManager/SQLExecDirect.c
++++ b/DriverManager/SQLExecDirect.c
+@@ -172,4 +172,5 @@
+ #include <config.h>
+ #include "drivermanager.h"
++#include "cis_utf8.h"
+
+ static char const rcsid[]= "$RCSfile: SQLExecDirect.c,v $ $Revision: 1.11 $";
+@@ -378,5 +379,8 @@
+ #endif
+
+-        s1 = ansi_to_unicode_alloc( statement_text, text_length, statement -> connection, &wlen );
++        s1 = cis_wide_input( statement -> connection, &statement -> error,
++                statement_text, text_length, &wlen );
++        if ( !s1 )
++            return function_return_nodrv( SQL_HANDLE_STMT, statement, SQL_ERROR );
+
+         text_length = wlen;
+--- a/DriverManager/SQLPrepare.c
++++ b/DriverManager/SQLPrepare.c
+@@ -128,4 +128,5 @@
+ #include <config.h>
+ #include "drivermanager.h"
++#include "cis_utf8.h"
+
+ static char const rcsid[]= "$RCSfile: SQLPrepare.c,v $ $Revision: 1.7 $";
+@@ -315,5 +316,8 @@
+         }
+
+-        s1 = ansi_to_unicode_alloc( statement_text, text_length, statement -> connection, &wlen );
++        s1 = cis_wide_input( statement -> connection, &statement -> error,
++                statement_text, text_length, &wlen );
++        if ( !s1 )
++            return function_return_nodrv( SQL_HANDLE_STMT, statement, SQL_ERROR );
+
+         text_length = wlen;
+--- a/DriverManager/SQLDriverConnect.c
++++ b/DriverManager/SQLDriverConnect.c
+@@ -310,4 +310,5 @@
+ #include <string.h>
+ #include "drivermanager.h"
++#include "cis_utf8.h"
+
+ static char const rcsid[]= "$RCSfile: SQLDriverConnect.c,v $ $Revision: 1.28 $";
+@@ -696,4 +697,5 @@
+     SQLCHAR local_conn_str_in[ 2048 ];
+     SQLCHAR local_out_conection[ 2048 ];
++    int length_only = !conn_str_out;
+     char *save_filedsn;
+     int warnings = 0;
+@@ -758,3 +760,3 @@
+
+-    if ( len_conn_str_in < 0 && len_conn_str_in != SQL_NTS )
++    if ( (len_conn_str_in < 0 && len_conn_str_in != SQL_NTS) || conn_str_out_max < 0 )
+     {
+@@ -1577,5 +1579,19 @@
+         int wlen;
+
+-        uc_conn_str_in = ansi_to_unicode_alloc( conn_str_in, len_conn_str_in, connection, &wlen );
++        SQLSMALLINT wide_length = 0;
++        /* File DSNs have separate manager-side string processing below. */
++        int utf8 = connection -> cis_utf8 && !savefile[0] && !save_filedsn;
++        SQLSMALLINT capacity = utf8 ? SHRT_MAX : conn_str_out_max;
++
++        ret_from_connect = SQL_ERROR;
++        uc_conn_str_in = cis_wide_input( connection, &connection -> error,
++                conn_str_in, len_conn_str_in, &wlen );
++        if ( !uc_conn_str_in || wlen > SHRT_MAX )
++        {
++            if ( uc_conn_str_in )
++                __post_internal_error( &connection -> error, ERROR_HY090, NULL,
++                        connection -> environment -> requested_version );
++            goto cis_connect_failed;
++        }
+         len_conn_str_in = wlen;
+
+@@ -1589,7 +1605,16 @@
+         }
+
+-        if ( conn_str_out && conn_str_out_max > 0 )
++        /* Connecting twice can repeat side effects. Get the full W result
++         * once, even for a length query. Reserve at most three UTF-8 bytes
++         * per 16-bit unit and allocate before opening the connection. */
++        if ( capacity > 0 )
+         {
+-            s1 = malloc( sizeof( SQLWCHAR ) * ( conn_str_out_max + 1 ));
++            s1 = calloc( capacity + 1, sizeof( SQLWCHAR ) + (utf8 ? 3 : 0) );
++            if ( !s1 )
++            {
++                __post_internal_error( &connection -> error, ERROR_HY001, NULL,
++                        connection -> environment -> requested_version );
++                goto cis_connect_failed;
++            }
+         }
+
+@@ -1600,10 +1625,10 @@
+                 len_conn_str_in,
+                 s1 ? s1 : (SQLWCHAR*)conn_str_out,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
++                capacity,
++                utf8 ? &wide_length : ptr_conn_str_out,
+                 driver_completion );
+
+-        if ( uc_conn_str_in )
+-            free( uc_conn_str_in );
++        free( uc_conn_str_in );
++        uc_conn_str_in = NULL;
+
+         if ( ret_from_connect != SQL_SUCCESS )
+@@ -1708,4 +1733,6 @@
+         if ( !SQL_SUCCEEDED( ret_from_connect ))
+         {
++cis_connect_failed:
++            free( uc_conn_str_in );
+             __disconnect_part_one( connection );
+             __disconnect_part_four( connection );
+@@ -1736,5 +1763,46 @@
+         else
+         {
+-            if ( conn_str_out && s1 )
++            if ( utf8 )
++            {
++                char *bytes = (char *)(s1 + capacity + 1);
++                size_t space = 3 * capacity;
++                size_t n, copy;
++                int incomplete = wide_length < 0 || wide_length >= capacity;
++
++                if ( incomplete || !cis_convert( connection -> iconv_cd_uc_to_ascii,
++                        (char *)s1, wide_length * sizeof( SQLWCHAR ), bytes, &space ) )
++                {
++                    n = 0;
++                    incomplete = 1;
++                }
++                else
++                    n = 3 * capacity - space;
++                if ( ptr_conn_str_out )
++                    *ptr_conn_str_out = incomplete || n > SHRT_MAX ? SQL_NO_TOTAL : (SQLSMALLINT)n;
++                copy = n;
++                if ( conn_str_out_max > 0 )
++                {
++                    if ( copy >= conn_str_out_max )
++                    {
++                        copy = conn_str_out_max - 1;
++                        while ( copy && (bytes[copy] & 0xc0) == 0x80 )
++                            --copy;
++                    }
++                    memcpy( conn_str_out, bytes, copy );
++                    conn_str_out[copy] = 0;
++                }
++                else
++                {
++                    copy = 0;
++                    conn_str_out = NULL; /* Never read a zero-capacity buffer for logging. */
++                }
++                if ( incomplete || n > SHRT_MAX || (!length_only && copy < n) )
++                {
++                    __post_internal_error( &connection -> error, ERROR_01004, NULL,
++                            connection -> environment -> requested_version );
++                    ret_from_connect = SQL_SUCCESS_WITH_INFO;
++                }
++            }
++            else if ( conn_str_out && s1 )
+             {
+                 unicode_to_ansi_copy((char*) conn_str_out, conn_str_out_max, s1, SQL_NTS, connection, NULL );

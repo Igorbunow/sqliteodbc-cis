@@ -26,8 +26,9 @@ permissions.
 | [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/build-info.txt) | Verify downloads and identify the source revision. |
 
 **Multilingual data.** Prefer wide ODBC calls and bind text as SQL_C_WCHAR.
-On Linux, unixODBC 2.3.12 can silently change supplementary characters
-in ANSI SQL literals even in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
+On Linux, the bundled cis2 manager uses UTF-16 for wide conversion.
+Older managers can corrupt supplementary characters in ANSI SQL even
+in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
 includes examples, a demo database generator and tested client settings.
 [Share a compatibility result](CONTRIBUTING.md) for a working or failing client.
 

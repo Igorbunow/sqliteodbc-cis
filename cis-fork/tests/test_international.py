@@ -290,6 +290,55 @@ def run(folder, dll, manager, evidence=None):
             print('PASS', label, len(SAMPLES), 'samples', len(PAIRS), 'comparison pairs', flush=True)
 
 
+def ansi_boundaries(api, name, filename, full):
+    """Byte counts exclude the terminator. Short calls must end on a complete scalar."""
+    text = f'DSN={name};'.encode()
+    start = full.index(filename.encode())
+    cuts = {0, 1, len(full), len(full) + 1}
+    for marker in ('К', '電', '🔌'):
+        first = full.index(marker.encode(), start)
+        cuts.update(first + 1 + i for i in range(len(marker.encode()) + 1))
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
+        with api.handle(2, env) as db:
+            size = S(-1)
+            api.expect_state(db, api.connect(db, None, text + b'Description=\x80;', -3,
+                                             None, 0, C.byref(size), 0), '22018', kind=2)
+            for capacity in [None, *sorted(cuts)]:
+                n = capacity or 0
+                buf = C.create_string_buffer(b'\xa5' * (n + 8), n + 8)
+                size.value = -1
+                rc = api.connect(db, None, text, len(text), None if capacity is None else buf,
+                                 n, C.byref(size), 0)
+                try:
+                    if capacity is not None and capacity <= len(full):
+                        api.expect_state(db, rc, '01004', kind=2)
+                    else:
+                        api.ok(rc, 'Complete or length-only connection')
+                    require(size.value == len(full), f'Length {size.value} at capacity {capacity}')
+                    prefix = full[:max(0, n-1)].decode('utf-8', 'ignore').encode()
+                    require(buf.raw[n:] == GUARD and (not n or buf.raw.startswith(prefix + b'\0')),
+                            f'Connection output at capacity {capacity}')
+                finally:
+                    if rc in (0, 1):
+                        api.ok(api.disconnect(db), 'Disconnect')
+
+
+def ansi_statements(api, db):
+    value = '🔌 Кітап 𠀀'
+    query = f"SELECT hex('{value}')".encode()
+    for prepared in (False, True):
+        with api.handle(3, db) as st:
+            call = api.prepare if prepared else api.exec
+            for invalid in (b'\x80', b'\xc0\xaf', b'\xed\xa0\x80', b'\xf4\x90\x80\x80', b'\xf0\x90'):
+                sql = b"SELECT '" + invalid + b"'"
+                api.expect_state(st, call(st, sql, len(sql)), '22018')
+            api.ok(call(st, query + b' ignored', len(query)), 'Exact UTF-8 byte count')
+            if prepared:
+                api.ok(api.execute(st), 'Execute prepared UTF-8')
+            require(api.rows(st, 1) == [(value.encode().hex().upper(),)], 'Wrong explicit length or recovery')
+
+
 def ansi_probe(folder, dll, manager):
     """Strict Linux probes. Report every mismatch even if a prior input was corrupted."""
     api = CursorAPI(C.CDLL(str(manager)), 'A', False)
@@ -321,6 +370,11 @@ def ansi_probe(folder, dll, manager):
                                 failures.append('literal ' + ascii(value))
                 finally:
                     api.ok(api.disconnect(db), 'Disconnect')
+                if index == 2 and not failures:
+                    ansi_boundaries(api, name, filename, out.value)
+        if index == 0 and not failures:
+            with api.opened(name, login=True) as db:
+                ansi_statements(api, db)
     require(not failures, 'ANSI mismatches ' + ', '.join(failures))
 
 

@@ -1,4 +1,23 @@
-# Private reproduction of the unixODBC ANSI message field issue
+# Private unixODBC manager
+
+The cis2 build applies the original diagnostic patch followed by
+`unixODBC-2.3.12-utf8.patch` to the same verified Debian sources.
+The second patch prefers UTF-16 over UCS-2, retains locale selection
+and rejects invalid UTF-8 commands before calling a Unicode driver.
+Completed ANSI connection strings require one driver call, even when
+only the length is requested. Temporary space is bounded by the
+SQLSMALLINT limit, two bytes per wide unit and at most three UTF-8
+bytes per unit (160 KiB total). A short output returns 01004 and a
+terminated prefix when space permits. No prefix splits a UTF-8 scalar.
+An unrepresentable length reports SQL_NO_TOTAL with a warning.
+Pool hits and FILEDSN/SAVEFILE keep separate manager processing.
+
+See the [international probe](../../unicode/INTERNATIONAL.md#linux-ansi-findings)
+for tests on a verified package. Run the private comparison below from
+the same checkout for both patches. The original 0.9 experiment used
+only the diagnostic patch.
+
+## Original diagnostic experiment
 
 This local experiment targets the Debian 13 unixODBC 2.3.12-2+deb13u1
 source package and the SQLite ODBC CIS 0.9.0-alpha.2 tests. It provides

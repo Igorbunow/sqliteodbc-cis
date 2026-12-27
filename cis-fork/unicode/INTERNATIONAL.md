@@ -13,7 +13,7 @@ use SQLColumnsW and still ask for SQL_C_CHAR.
 | --- | --- | --- |
 | Windows Unicode | Standard Unicode preset, OEMCP=0, ForceOEMCP=0, NoWCHAR=0 | A Unicode database path can be stored under an ASCII User DSN. Other setup fields can still depend on the active code page. |
 | Windows legacy application | Test a dedicated DSN with OEMCP=1 and compare known bytes | The setting does not select a numeric code page. A substituted character can be written successfully. Keep ForceOEMCP off unless required by a tested application. |
-| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) still detects loss under C.UTF-8. Bind data separately from SQL text. |
+| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) distinguishes cis2 from the affected 0.11.0 manager. Bind data separately from SQL text. |
 | Part numbers | Preserve original text and use BINARY for exact keys | Greek mu and the micro sign can compare equal under full folding. Latin A, Greek alpha and Cyrillic A remain distinct. |
 | User search | Use explicit versioned functions on both operands | Locale-sensitive sorting, accent stripping, width conversion and grapheme segmentation are separate requirements. |
 
@@ -102,18 +102,18 @@ text. Coverage is limited to the listed cases.
 
 ## Linux ANSI findings
 
-Run both strict probes separately. The current baseline returns a
-nonzero exit status for each. Keep these failures visible when assessing
-an upgrade. The system comparison uses the system loader search path.
-Run it outside the package wrapper.
+Use a new process for each manager. The first command must pass on
+the bundled cis2 manager. The second is a comparison with the system
+manager using the system loader search path outside the package wrapper.
+A mismatch exits nonzero. Both probes fail on the 0.11.0 baseline.
 
 ~~~sh
 LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe
 LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe --system-manager
 ~~~
 
-Both bundled and Debian unixODBC 2.3.12 reproduced the same five
-mismatches in C.UTF-8. In C, two more literals failed (Ё and 日本).
+Both the 0.11.0 bundled manager (cis1) and Debian unixODBC 2.3.12
+reproduced the same five mismatches in C.UTF-8. In C, two more literals failed (Ё and 日本).
 
 - SQLExecDirectA returned success but changed literals containing 𠀀,
   🔌 or a mixed joiner sequence. For 🔌 the expected UTF-8 was
@@ -128,10 +128,16 @@ mismatches in C.UTF-8. In C, two more literals failed (Ё and 日本).
   replay a damaged string. Use SQLDriverConnectW or connect by an ASCII
   DSN name with a stored Unicode database path.
 
-These findings concern manager conversions. The existing private
-SQLGetDiagFieldA patch addresses a different diagnostic. Keep W calls
-and bound parameters as positive controls before considering manager
-changes. Never try to guess and undo a conversion inside the driver.
+The cis2 manager prefers native-endian UTF-16 over UCS-2 and keeps
+the application encoding selected by the locale. For UTF-8 clients
+it checks SQLExecDirectA, SQLPrepareA and SQLDriverConnectA input before
+calling a Unicode driver. Ordinary completed connection strings are
+converted once before computing byte lengths and scalar-safe prefixes.
+The probe includes invalid input, reuse, length-only output, zero
+capacity and splits inside two-, three- and four-byte characters.
+It runs during bundled Linux package checks. This correction does not
+cover legacy locales, pooled returns, FILEDSN or SAVEFILE. Continue to
+use W calls for portable applications.
 
 ## Windows and remaining checks
 

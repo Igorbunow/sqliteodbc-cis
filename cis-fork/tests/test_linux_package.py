@@ -90,7 +90,10 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
-    require('manager=unixODBC-2.3.12-cis1' in lines, 'Missing patched manager')
+    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis2'],
+            'Missing UTF-8 manager')
+    patch_file = ROOT / 'cis-fork/tools/unixodbc/unixODBC-2.3.12-utf8.patch'
+    require(digest(patch_file) + '  ' + patch_file.name in lines, 'UTF-8 patch mismatch')
     elf(folder / 'libodbc.so.2', False)
     modes = [line for line in lines if line.startswith('mode=')]
     require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
@@ -217,6 +220,10 @@ def main():
                                          ODBCINSTINI='odbcinst.ini')):
             compare_engines(argparse.Namespace(library=library, cli=cli, baseline=False), folder)
             check_connect(library, sys.stdout)
+            if args.manager == 'bundled':
+                from test_international import ansi_probe
+                ansi_probe(folder, library, 'libodbc.so.2')
+                print('PASS bundled manager UTF-8 SQL, path lengths and truncation')
             example(folder, package)
             profiles(folder, library, UPSTREAM)
             verify_preview(library)
