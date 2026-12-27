@@ -33,8 +33,22 @@ pair. The full combined x64 regression requires ACP 1251 and a Russian
 thread locale. Use --alpha124 with the same manifest after returning to
 that environment. An installed candidate skips removal and setup.
 
-The Windows upgrade, native CP932 acceptance and Capture screenshots are
-pending. See the [grid procedure](ORCAD-UNICODE-ACCEPTANCE.md).
+### Native Windows CP932 results
+
+Run 20261227T190140.256496Z upgraded both architectures from alpha.2
+to alpha.4 on Windows build 22622 with Python 3.14.11 and ACP/OEM 932.
+The installed hashes matched the table above. The temporary User DSN and
+upgrade marker survived removal and setup. Cleanup, both snapshot clients,
+six catalog paths, installed A/W ABI tests and all eight CP932 conversion
+runs passed, including bound, streamed and partial data.
+
+Run 20261227T190154.059266Z passed all ten Custom cases and the
+StrictOEMCP prompt checks. Each of the six DirectW, ManagerW and ManagerA
+runs with StepAPI 0/1 passed 70 samples and 26 comparison pairs. The
+active legacy CHAR test round-tripped ten representable samples including
+Japanese and kana. The separate ACP 1251 regression remains deferred.
+See the [Capture results](ORCAD-UNICODE-ACCEPTANCE.md#installed-alpha4-grid-check-on-acp-932)
+for the application-specific display failure.
 
 ## Windows UI preview 0.12.0-alpha.4 (local x64)
 

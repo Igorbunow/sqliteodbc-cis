@@ -776,5 +776,88 @@ Local Wine checks used the installed DLL directly with SQLConnectW and
 SQLExecDirectW. Both bound representations matched all eight rows. A
 synthetic seven-column query passed the trace checks. The Wine manager
 aborted on its unimplemented SQLGetInfoA and a separate attempt with
-unsuffixed ANSI entry points timed out. The full manager control and
-Capture rendering still require native Windows evidence.
+unsuffixed ANSI entry points timed out.
+
+#### Native Windows results
+
+Run 20261227T190251.905826Z used the installed x64 DLL from 0ee7773.
+The control process reported ACP and OEM 932, LCID 0x0411. All eight
+descriptions passed the A/W queries with both bindings. The returned
+database passed integrity_check and retained its initial SHA-256
+25cf822cff11be0622299cb0d4275b180a9c918af575457592440cc87c4ef152.
+All three traced connections opened it read-only. The User DSN was removed.
+
+Grid.png shows all eight rows. ASCII survived. Café appeared as CafÃ©,
+Ω as Î© and the beginning of ML-05 as Ã€ ÃŽ. These patterns agree with
+the CP1252 reference for the UTF-8 bytes, including 80 and 8E. Neither
+Japanese description rendered correctly. The ordinary SQL trace records
+the Explore query but cannot identify the bound bytes in this process
+or the exact decoder. No LIKE query reached the trace. Independent SQLite
+LIKE controls found 電子 at ML-04 and コンデンサ at ML-07. Capture input,
+search and writes remain unverified in this run.
+
+#### Wide metadata follow-up
+
+The earlier alpha.3 Wide.DBC still declared all seven fields as
+SQL_LONGVARCHAR (-1). SQLDescribeColW reported SQL_WLONGVARCHAR (-10)
+for each. Capture fetched eight rows without binding or reading the grid
+cells. The mismatch is a possible confounder for that blank grid. It
+does not explain the mojibake in the alpha.4 narrow profile.
+
+An isolated direct test of the alpha.4 x64 DLL under Wine confirmed the
+following metadata for all seven fields. All eight descriptions were
+exact with either SQL_C_CHAR (UTF-8) or SQL_C_WCHAR (UTF-16LE), with
+OEMCP and ForceOEMCP disabled.
+
+| Declaration | NoWCHAR | SQL type | Column size |
+| --- | --- | --- | --- |
+| TEXT | 1 | SQL_LONGVARCHAR (-1) | 65536 |
+| TEXT | 0 | SQL_WLONGVARCHAR (-10) | 65536 |
+| VARCHAR(64) | 0 | SQL_WVARCHAR (-9) | 64 |
+| VARCHAR(64) | 1 | SQL_VARCHAR (12) | 64 |
+
+#### Matched field types on the installed alpha.4 driver
+
+Keep ACP 932, the current Capture language and the original signed
+cis-0ee7773 kit. The [three-profile runner](capture_field_types.py)
+uses the test clients from 7746482 and checks the package from 0ee7773.
+Put the runner in a sibling tests/capture-types-0ee7773 directory.
+With Capture closed and global tracing off, run the following command in
+64-bit PowerShell.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-types-0ee7773\capture_field_types.py"
+~~~
+
+| Case | DBC | Declaration | NoWCHAR | DBC and ODBC type | Size |
+| --- | --- | --- | --- | --- | --- |
+| A | WLong.DBC | TEXT | 0 | SQL_WLONGVARCHAR (-10) | 65536 |
+| B | W64.DBC | VARCHAR(64) | 0 | SQL_WVARCHAR (-9) | 64 |
+| C | Char64.DBC | VARCHAR(64) | 1 | SQL_VARCHAR (12) | 64 |
+
+For each case the runner compares seven field names, type codes and
+column sizes across the DBC, SQLColumnsW and SQLDescribeColW. It checks
+all 56 values through each C binding before enabling per-DSN tracing.
+The source rows, ASCII identifiers, read-only policy and OEMCP=0 stay
+constant. B and C use identical database content and declarations.
+
+At each READY open a fresh Capture process and select the printed DBC
+in Options > CIS Configuration. Check Explore > Component > Resistor
+and Description Contains using Terms.txt. The expected results in order
+are ML-01, ML-04 and ML-07. Save grid, input, query or rejection images
+next to the DBC. Restore the previous DBC and exit Capture before
+pressing Enter. Use --only B to repeat one case or --check for automated
+controls only. Logs go under tests/cis-0ee7773/logs/types-*/ in a new
+session folder. A control pass alone does not establish Capture support.
+
+The separate menu and intentionally triggered ORCIS-6073 dialog showed
+legible Japanese text. In Property Editor one button and several tabs
+showed question marks alongside legible Japanese controls. This also
+affects UI labels outside the result grid. It does not identify the
+conversion that produced the grid text.
+
+Under Wine (ACP 1252), the direct x64 DLL and manager both passed
+the three metadata and binding checks using wide ODBC entry points.
+A test client replayed the Explore and three LIKE queries for each
+case. Separate control-only and simulated rejection runs checked
+temporary DSN cleanup. Capture on Windows ACP 932 remains to be tested.

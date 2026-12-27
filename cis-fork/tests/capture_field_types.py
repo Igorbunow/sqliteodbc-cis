@@ -1,0 +1,314 @@
+"""Compare matched DBC and ODBC types in Capture CIS with the installed alpha.4 kit."""
+import argparse
+from contextlib import closing, redirect_stderr, redirect_stdout
+import ctypes as C
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import traceback
+from typing import NamedTuple
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parent
+KIT = ROOT.parent / 'cis-0ee7773'
+DATA = KIT.parents[1] / 'acceptance' / KIT.name
+PIN = '57fd54e9322c26496fc4452eccf6eb138930b384789009d9f88e81124671f923'
+FIELDS = ('PartNumber', 'PartType', 'SchematicPart', 'PCBFootprint', 'Value', 'Description', 'Note')
+QUERY = ('SELECT ' + ', '.join(f'"{field}"' for field in FIELDS) +
+         """ FROM "Component" WHERE "PartType" = 'Resistor' ORDER BY "PartNumber" """).strip()
+
+
+class Profile(NamedTuple):
+    label: str
+    declaration: str
+    nowchar: int
+    sql_type: int
+    size: int
+
+
+PROFILES = {
+    'A': Profile('WLong', 'TEXT', 0, -10, 65536),
+    'B': Profile('W64', 'VARCHAR(64)', 0, -9, 64),
+    'C': Profile('Char64', 'VARCHAR(64)', 1, 12, 64),
+}
+
+
+def require(condition, reason):
+    if not condition:
+        raise RuntimeError(reason)
+
+
+def digest(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def inputs():
+    """Check the previous kit before importing any of its client code."""
+    manifest = (KIT / 'TEST-SHA256SUMS').read_bytes()
+    require(sha256(manifest).hexdigest() == PIN, 'Unexpected alpha.4 test manifest')
+    files = {}
+    for line in manifest.decode('ascii').splitlines():
+        expected, name = line.split('  ', 1)
+        require(digest(KIT / name) == expected, f'Changed alpha.4 file {name}')
+        files[name] = expected
+    require({p.name for p in KIT.glob('*.py')} == {n for n in files if n.endswith('.py')},
+            'Unexpected Python inventory in the original kit')
+    sys.path.insert(0, str(KIT))
+    from transition_windows import verify
+    from test_windows_trace import verified_live_driver
+    fixtures = verify(DATA, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
+    require('template.DBC' in fixtures, 'Missing synthetic DBC template')
+    return verified_live_driver(KIT.name), DATA / 'template.DBC'
+
+
+def fixture(path, words, profile):
+    rows = [(f'ML-{i:02}', 'Resistor', 'R', 'RES_0603', '10k', word + ' 10k', 'ML')
+            for i, word in enumerate(words, 1)]
+    path.touch(exist_ok=False)
+    with closing(sqlite3.connect(path)) as db, db:
+        kind = profile.declaration
+        db.execute(f'CREATE TABLE Component(PartNumber {kind} NOT NULL PRIMARY KEY, PartType {kind}, '
+                   f'SchematicPart {kind}, PCBFootprint {kind}, Value {kind} NOT NULL, '
+                   f'Description {kind}, Note {kind})')
+        db.executemany('INSERT INTO Component VALUES(?,?,?,?,?,?,?)', rows)
+        require(db.execute(QUERY).fetchall() == rows, 'Wrong fixture rows')
+        for i in (0, 3, 6):
+            found = db.execute('SELECT PartNumber FROM Component WHERE Description LIKE ?',
+                               ('%' + words[i] + '%',)).fetchall()
+            require(found == [(rows[i][0],)], f'Unexpected SQLite matches {found}')
+    return rows
+
+
+def mapping(content, dsn, profile):
+    root = ET.fromstring(content)
+    require(root.findtext('DSNName') == dsn and root.findtext('DbTableCfg/TableName') == 'Component',
+            'Wrong DBC source')
+    fields = [(f.findtext('DBFieldName'), int(f.findtext('DBFieldType')), int(f.findtext('DBFieldLength')))
+              for f in root.findall('DbTableCfg/DbFieldDef')]
+    require(fields == [(name, profile.sql_type, profile.size) for name in FIELDS],
+            f'Unexpected DBC fields {fields}')
+    return fields
+
+
+def write_dbc(path, template, dsn, profile):
+    from capture_grid_encoding import make_dbc
+    content = make_dbc(template, dsn)
+    for field, value in [('DBFieldType', profile.sql_type), ('DBFieldLength', profile.size)]:
+        content, count = re.subn(fr'<{field}>-?\d+</{field}>'.encode(),
+                                 f'<{field}>{value}</{field}>'.encode(), content)
+        require(count == len(FIELDS), f'Wrong count of {field}')
+    with path.open('xb') as stream:
+        stream.write(content)
+    return mapping(path.read_bytes(), dsn, profile)
+
+
+def catalog(api, h):
+    from test_windows_odbc import L
+    with api.handle(3, h) as st:
+        def text(column):
+            buf, used = C.create_string_buffer(128), L()
+            api.ok(api.get(st, column, 1, buf, len(buf), C.byref(used)), 3, st, 'SQLGetData')
+            require(0 <= used.value < len(buf), 'Missing catalog value')
+            return buf.raw[:used.value].decode('ascii')
+
+        table = C.create_unicode_buffer('Component')
+        api.ok(api.columns['W'](st, None, 0, None, 0, table, -3, None, 0), 3, st, 'SQLColumnsW')
+        fields = []
+        for _ in FIELDS:
+            api.ok(api.fetch(st), 3, st, 'Catalog fetch')
+            fields.append((text(4), int(text(5)), int(text(7))))
+        require(api.fetch(st) == 100, 'Extra catalog field')
+        return fields
+
+
+def grid_control(api, h, fields, rows, ctype, codec, capacity):
+    from test_windows_odbc import L, S, UL
+    with api.handle(3, h) as st:
+        api.exec(st, QUERY, 'W')
+        buffers = []
+        for col, expected in enumerate(fields, 1):
+            label = C.create_unicode_buffer(128)
+            n, code, size, scale, nullable = S(), S(), UL(), S(), S()
+            rc = api.describe['W'](st, col, label, len(label), C.byref(n), C.byref(code),
+                                   C.byref(size), C.byref(scale), C.byref(nullable))
+            api.ok(rc, 3, st, 'SQLDescribeColW')
+            actual = (label.value, code.value, size.value)
+            require(actual == expected, f'Column {col} {actual} differs from DBC {expected}')
+            buf, used = C.create_string_buffer(capacity), L()
+            buffers.append((buf, used))
+            api.ok(api.bind(st, col, ctype, buf, capacity, C.byref(used)), 3, st, 'SQLBindCol')
+        for row in rows:
+            api.ok(api.fetch(st), 3, st, 'Grid fetch')
+            for field, value, (buf, used) in zip(FIELDS, row, buffers):
+                raw = value.encode(codec)
+                end = b'\0' if ctype == 1 else b'\0\0'
+                require(used.value == len(raw) and buf.raw[:len(raw) + len(end)] == raw + end,
+                        f'Unexpected {codec} data at {row[0]} {field}, length {used.value}')
+        require(api.fetch(st) == 100, 'Extra grid row')
+        print('PASS SQLDescribeColW and bound data', codec, len(rows), 'rows x', len(fields), 'fields')
+
+
+def control(dll, dsn, fields, rows):
+    from test_windows_international import loaded_driver
+    from test_windows_odbc import ODBC, P
+    api = ODBC()
+    with api.handle(1) as env:
+        api.ok(api.setenv(env, 200, P(3), 0), 1, env, 'ODBC3')
+        with api.handle(2, env) as h:
+            rc = api.connect['W'](h, C.create_unicode_buffer(dsn), -3, None, 0, None, 0)
+            api.ok(rc, 2, h, 'SQLConnectW')
+            try:
+                loaded_driver(dll)
+                flag = C.create_unicode_buffer(8)
+                api.ok(api.info['W'](h, 25, flag, C.sizeof(flag), None), 2, h, 'SQL_DATA_SOURCE_READ_ONLY')
+                require(flag.value == 'Y', 'Expected a read-only DSN')
+                actual = catalog(api, h)
+                print('SQLColumnsW', actual)
+                require(actual == fields, f'Catalog differs from DBC {fields}')
+                grid_control(api, h, fields, rows, 1, 'utf-8', 255)
+                grid_control(api, h, fields, rows, -8, 'utf-16le', 256)
+            finally:
+                api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
+
+
+def trace_report(path, db, words):
+    """A rejected DBC can produce no SQL. Do not mistake this for a passing grid."""
+    if not path.is_file():
+        return 'NO TRACE. Check the screenshot for a DBC rejection or a connection error.'
+    data = path.read_text(encoding='utf-8', errors='replace')
+    opened = re.findall(r"^-- sqlite3_open: '(.+)'", data, re.M)
+    access = re.findall(r'^-- access app_ro=\d unicode_search=(\d) actual_ro=(\d)', data, re.M)
+    require(all(Path(p) == db for p in opened), 'Unexpected database in the trace')
+    require('actual_ro=0' not in data and access == [('0', '1')] * len(opened), 'Read-only check failed')
+    if not opened:
+        return 'NO DATABASE OPEN. Review the connection or DBC error.'
+    selects = [s for s in data.splitlines() if re.match(r'^\s*SELECT\b', s, re.I)]
+    filters = [s for s in selects if re.search(r'\bLIKE\b', s, re.I)]
+    print('Read-only opens', len(opened), 'LIKE statements', len(filters))
+    literals = [s.replace("''", "'") for query in filters
+                for s in re.findall(r"\bLIKE\s+'((?:[^']|'')*)'", query, re.I)]
+    for i in (0, 3, 6):
+        print(f'ML-{i+1:02} exact text in quoted LIKE pattern', any(words[i] in s for s in literals))
+    if not any(re.search(r'FROM\s+"?Component"?\s+WHERE\s+"?PartType"?\s*=\s*\'Resistor\'', s, re.I)
+               and 'Description' in s for s in selects):
+        return 'NO EXPLORE QUERY. Review the screenshot and trace.'
+    return 'Read-only Explore query recorded. Rendering and search results need visual review.'
+
+
+def removed(winreg, name, section):
+    view = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section + '\\' + name, 0, view):
+            raise RuntimeError('Temporary profile still exists')
+    except FileNotFoundError:
+        pass
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section + r'\ODBC Data Sources', 0, view) as key:
+        try:
+            winreg.QueryValueEx(key, name)
+            raise RuntimeError('Temporary DSN listing still exists')
+        except FileNotFoundError:
+            pass
+    print('Removed', name)
+
+
+def trial(folder, tag, dll, template, check_only):
+    import winreg
+    from capture_grid_encoding import WORDS, references
+    from test_windows_odbc import ODBC_INI, user_dsn
+
+    profile = PROFILES[tag]
+    folder = folder / (tag + '-' + profile.label)
+    folder.mkdir()
+    db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
+    print('\nCASE', tag, profile, folder)
+    rows = fixture(db, WORDS, profile)
+    before = digest(db)
+    print('Database SHA256', before)
+    references(folder)
+    (folder / 'Terms.txt').write_text('\n'.join(WORDS[i] for i in (0, 3, 6)), encoding='utf-8-sig')
+    with user_dsn(winreg, db, dll, 0, 0, profile.nowchar) as name:
+        print('Temporary User DSN', name, flush=True)
+        fields = write_dbc(dbc, template, name, profile)
+        original = digest(dbc)
+        print('DBC SHA256', original, 'mapping', fields)
+        section = ODBC_INI + '\\' + name
+        flags = winreg.KEY_SET_VALUE | winreg.KEY_READ | winreg.KEY_WOW64_64KEY
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
+            for field, value in dict(ReadOnly=1, ForceDSNDatabase=1, IgnoreConnectionReadOnly=0,
+                                     AdvisoryAccessMode=0, StrictOEMCP=0, CatalogMode='Standard',
+                                     UnicodeSearch=0, Tracefile='').items():
+                winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
+        control(dll, name, fields, rows)
+        print('PASS control', tag, 'DBC, SQLColumnsW, SQLDescribeColW, CHAR and WCHAR')
+        if not check_only:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
+                winreg.SetValueEx(key, 'Tracefile', 0, winreg.REG_SZ, str(trace))
+            print('READY', tag, name)
+            print('Select this file in CIS Configuration', dbc)
+            print('Explore > Component > Resistor. Save Grid.png or Error.png in\n', folder)
+            print('Description Contains using Terms.txt. Expected ML-01, ML-04, ML-07.')
+            print('Restore the original DBC and close Capture completely before continuing.')
+            note = input('Optional result (OK, blank, garbled, rejected, skipped). Press Enter to continue > ')
+            print('Operator observation', ascii(note))
+    removed(winreg, name, ODBC_INI)
+    require(db.is_file() and digest(db) == before, 'Database changed')
+    if not dbc.is_file() or digest(dbc) != original:
+        return 'DBC CHANGED. Keep this folder and repeat the case without saving the DBC.'
+    if check_only:
+        return 'Control only. No Capture test.'
+    print('Screenshots', sorted(p.name for p in folder.glob('*.png')))
+    return trace_report(trace, db, WORDS)
+
+
+def run(folder):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--only', choices=PROFILES, help='Repeat just one profile in a new folder')
+    parser.add_argument('--check', action='store_true', help='Check the three profiles without opening Capture')
+    args = parser.parse_args()
+    require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
+            'Use Windows x64 Python with -I')
+    kernel = C.windll.kernel32
+    print('Python ACP', kernel.GetACP(), 'OEM', kernel.GetOEMCP(), 'LCID', hex(kernel.GetThreadLocale()),
+          'Windows UI', hex(kernel.GetUserDefaultUILanguage()))
+    require(kernel.GetACP() == 932, 'Expected Japanese ACP 932. Stop and keep the log.')
+    dll, template = inputs()
+    print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')
+    reports = {}
+    for tag in [args.only] if args.only else PROFILES:
+        reports[tag] = trial(folder, tag, dll, template, args.check)
+        print(tag, reports[tag])
+    print('\nSUMMARY')
+    for tag, message in reports.items():
+        print(tag, message)
+    print('DONE. Keep ACP 932 and leave this session folder in place for review.')
+
+
+class Tee:
+    def __init__(self, log):
+        self.log = log
+
+    def write(self, text):
+        sys.__stdout__.write(text)
+        return self.log.write(text)
+
+    def flush(self):
+        sys.__stdout__.flush()
+        self.log.flush()
+
+
+if __name__ == '__main__':
+    folder = KIT / 'logs' / datetime.now(timezone.utc).strftime('types-%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    with (folder / 'session.log').open('x', encoding='utf-8', buffering=1) as log:
+        tee = Tee(log)
+        with redirect_stdout(tee), redirect_stderr(tee):
+            print('Session', folder)
+            try:
+                run(folder)
+            except (Exception, KeyboardInterrupt):
+                traceback.print_exc()
+                print('STOP. Restore the original DBC, close Capture and keep the logs.')
+                sys.exit(1)
