@@ -26,8 +26,8 @@ permissions.
 | [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/build-info.txt) | Verify downloads and identify the source revision. |
 
 **Multilingual data.** Prefer wide ODBC calls and bind text as SQL_C_WCHAR.
-On Linux, the bundled cis3 manager supports UTF-16 wide calls,
-[legacy locales, connection pooling and file DSNs](cis-fork/packaging/LINUX.md#character-sets-pooling-and-file-dsns).
+The Linux development build includes the cis4 manager for UTF-16 calls,
+[legacy client encodings, DSN selection, pooling and file DSNs](cis-fork/packaging/LINUX.md#character-sets-pooling-and-file-dsns).
 Older managers can corrupt supplementary characters in ANSI SQL even
 in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
 includes examples, a demo database generator and tested client settings.

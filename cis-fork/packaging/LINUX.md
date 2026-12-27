@@ -43,18 +43,37 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 evaluated them. Wide calls preserved the text in both locales.
 
 For UTF-8 clients, use the packaged `cis-odbc` launcher and verify
-`manager=unixODBC-2.3.12-cis3` in build-info.txt. The earlier cis1
+`manager=unixODBC-2.3.12-cis4` in build-info.txt. The earlier cis1
 and Debian 13 system managers could corrupt supplementary characters
 in ANSI SQL and completed connection strings even in C.UTF-8.
 
 ### Character sets, pooling and file DSNs
 
-Set LC_CTYPE in the application before opening connections. The cis3
+Set LC_CTYPE in the application before opening connections. The cis4
 manager reads A input in the active locale and W input as UTF-16.
 Use UTF-8 for Linux filenames, INI files and the [ODBC] section of a
 file DSN, even for a legacy client. Only select a legacy locale if the
 client actually sends those bytes. Keep the matching iconv modules
 available. The driver's SQL_C_CHAR data binding rules are unchanged.
+
+If a client's bytes differ from the locale codeset, set
+`CIS_ODBC_CHARSET` for that process before it starts. Leave it unset
+for ordinary locale handling. Keep both settings fixed while using ODBC.
+For example, start a CP1251 client with `CIS_ODBC_CHARSET=CP1251 ./client`.
+This works on musl even when the locale name suggests a legacy encoding
+and the reported codeset is UTF-8. It does not install a locale.
+
+| Explicit name | Tested with glibc | Tested with Alpine musl |
+| --- | --- | --- |
+| UTF-8, CP1251, CP1252, KOI8-R, KOI8-U, ISO-8859-1, EUC-JP, ISO-2022-JP | Yes | Yes |
+| BIG5, EUC-KR, GB18030, ISO-2022-KR, ISO-2022-CN | Yes | HYC00 |
+
+The setting applies to the manager's narrow interface. Use one encoding
+per process. The names above are case insensitive. Unknown names and
+missing conversion directions return HYC00 for SQLConnectA,
+SQLDriverConnectA, SQLPrepareA and SQLExecDirectA. W remains available.
+ISO-2022 statements start in the initial state. Short completed strings
+include the shift back to ASCII in the byte budget.
 
 Invalid statement input fails with 22018. Completed connection lengths
 exclude the terminator and count A bytes or W code units. Short buffers
@@ -91,8 +110,33 @@ FILEDSN and SAVEFILE. Save failures after connect return 01S08. Check
 warnings before relying on a file. Keep files private. Use regular files
 up to 98301 bytes, attributes shorter than 1000 bytes and no nested file
 directives. Replacement uses a private temporary file in the same directory.
-Coordinate writers externally and avoid symbolic links. Existing permissions
-and ownership are replaced by those of the new private file.
+Use a trusted, readable local directory with flock support and avoid
+symbolic links. Cooperating cis4 writers lock the directory while reading
+the old sections and publishing the replacement. This serializes other DSNs
+in the same directory too. For noninteractive saves the last successful
+replacement wins. Lock contention after about 1.5 seconds gives 01S08 and
+leaves the connection open. The file gets the new private permissions and
+owner. Coordinate other writers separately. Network filesystems and crash
+durability are outside this guarantee.
+
+### Interactive DSN selection
+
+For SQL_DRIVER_PROMPT, SQL_DRIVER_COMPLETE and SQL_DRIVER_COMPLETE_REQUIRED
+with no DSN, DRIVER or FILEDSN, the manager calls the unixODBC UI plug-in
+using the corresponding A or W entry. Supply an ODBCINSTWND and a compatible
+plug-in. The package does not ship a GUI. The plug-in must use the client
+encoding for A and UTF-16 for W. It may return a plain name, `DSN=name;`
+or `FILEDSN=path;`. The manager preserves other caller attributes.
+Interactive requests bypass the pool.
+
+Cancel, an empty choice or an unavailable chooser returns SQL_NO_DATA
+without opening DEFAULT. The plug-in's false return cannot distinguish
+cancellation from an unavailable dialog. Multiple selections return IM012.
+With a selector already present, the driver handles completion. The
+chooser has no overwrite confirmation callback. An interactive SAVEFILE
+can publish a new file using a hard link. An existing file or lack of
+link support gives 01S08. Use SQL_DRIVER_NOPROMPT with an explicit trusted
+path when replacement is intended.
 
 ## Multi-file profiles in 0.11.0-alpha.1
 
@@ -508,7 +552,7 @@ The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
 ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
 Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
 unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
-checksums, three patches and private build script. Extract the archive and run
+checksums, four patches and private build script. Extract the archive and run
 `bash sources/build-private.sh sources` for a local comparison build.
 
 ## Choosing a driver manager
@@ -587,7 +631,7 @@ inspect `grep 'libodbc\.so' /proc/PID/maps` using the actual PID.
 
 ### Apply the fix privately on an older system
 
-Both patches target the Debian 2.3.12-2+deb13u1 source with iconv
+All four patches target the Debian 2.3.12-2+deb13u1 source with iconv
 and two-byte SQLWCHAR. The private package supports the Linux targets
 listed above. A binary built on Debian 13 may need a newer glibc than an older host
 provides. Rebuild in a matching development environment. Check the
@@ -598,8 +642,9 @@ Use the extracted sources above. The build needs Bash, a C toolchain,
 make, autoconf, automake, libtool, libltdl development files, patch,
 tar, gzip, xz and sha256sum. It uses the bundled archives offline,
 verifies both hashes, applies Debian's patches, builds the baseline,
-applies unixODBC-2.3.12-ansi-message.patch, unixODBC-2.3.12-utf8.patch
-and unixODBC-2.3.12-connections.patch with zero fuzz, then rebuilds
+applies unixODBC-2.3.12-ansi-message.patch, unixODBC-2.3.12-utf8.patch,
+unixODBC-2.3.12-connections.patch and unixODBC-2.3.12-runtime.patch
+with zero fuzz, then rebuilds
 DriverManager. It creates a private directory under /tmp. No make
 install, root access, global loader setting or registry edit is needed.
 
@@ -629,8 +674,8 @@ If maintaining another distribution revision, first use
 `patch --dry-run --fuzz=0 -p1 < /absolute/path/to/unixODBC-2.3.12-ansi-message.patch`
 in a clean, unpacked source tree after its distribution patches.
 Apply each reviewed patch before checking the next one. Follow with
-unixODBC-2.3.12-utf8.patch and unixODBC-2.3.12-connections.patch.
-Use patch -l for the last patch to match normalized whitespace.
+unixODBC-2.3.12-utf8.patch, unixODBC-2.3.12-connections.patch and
+unixODBC-2.3.12-runtime.patch. Use patch -l for the last two patches to match normalized whitespace.
 Review any offsets. Stop on rejected hunks or a pre-existing fix.
 Apply the same command without `--dry-run` only after review, rebuild
 with that distribution's options and repeat the control and full

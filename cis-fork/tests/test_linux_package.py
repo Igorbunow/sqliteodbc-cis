@@ -90,9 +90,9 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
-    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis3'],
+    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis4'],
             'Missing UTF-8 manager')
-    for name in ('ansi-message', 'utf8', 'connections'):
+    for name in ('ansi-message', 'utf8', 'connections', 'runtime'):
         patch_file = ROOT / f'cis-fork/tools/unixodbc/unixODBC-2.3.12-{name}.patch'
         require(digest(patch_file) + '  ' + patch_file.name in lines, f'{name} patch mismatch')
     elf(folder / 'libodbc.so.2', False)

@@ -1313,6 +1313,12 @@ The [cis3 manager](packaging/LINUX.md#character-sets-pooling-and-file-dsns)
 extends the connection checks to legacy client codecs, pool reset and
 file DSNs. Keep pooling opt-in. Test both A and W with ODBC 3 and 3.8.
 
+The private cis4 manager adds an explicit client encoding for musl and
+other environments without the matching locale, complete ISO-2022
+prefixes, interactive DSN selection and serialized file DSN replacement.
+Use the [runtime tests](tests/test_unixodbc_runtime.py) for these checks.
+Qualify third-party UI plug-ins separately.
+
 ## Later work
 
 Consider a separate XP/Vista compatibility build with the pinned SQLite

@@ -1,11 +1,11 @@
 # Private unixODBC manager
 
-The cis3 build uses the verified Debian 2.3.12 source with the diagnostic,
-UTF-8 and connections patches applied in order. The third patch folds
+The cis4 build uses the verified Debian 2.3.12 source with the diagnostic,
+UTF-8, connections and runtime patches applied in order. The third patch folds
 SQLDriverConnectA and W into a single implementation. The large deleted
 blocks are the separate upstream W path and earlier string handling.
-The patch normalizes whitespace in context and removal lines. Apply it
-with `patch --batch -l --fuzz=0 -p1` after the first two patches.
+The connections and runtime patches normalize upstream whitespace.
+Apply each with `patch --batch -l --fuzz=0 -p1` after the first two patches.
 
 - The entry wrapper owns temporary strings. Completed output is fetched
   once, before application truncation. The UTF-8 result belongs to the
@@ -16,6 +16,12 @@ with `patch --batch -l --fuzz=0 -p1` after the first two patches.
 - File operations always use a fresh connection. Only successful complete
   driver results can replace a file. Keep the [Linux guide](../../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
   with the package for the storage and diagnostic contracts.
+
+The [runtime tests](../../tests/test_unixodbc_runtime.py) exercise the
+client encoding override, stateful converters, competing SAVEFILE writers
+and an offscreen Qt chooser. Qt is a test dependency only. Run the
+[documented commands](../../unicode/INTERNATIONAL.md#legacy-clients-and-pooled-or-file-connections)
+with a disposable profile.
 
 See the [connection tests](../../tests/test_unixodbc_connections.py) and
 [international probe](../../unicode/INTERNATIONAL.md#linux-ansi-findings).

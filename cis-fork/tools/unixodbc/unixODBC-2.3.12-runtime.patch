@@ -1,0 +1,444 @@
+--- a/DriverManager/cis_charset.h
++++ b/DriverManager/cis_charset.h
+@@ -0,0 +1,36 @@
++#ifndef CIS_CHARSET_H
++#define CIS_CHARSET_H
++#include <langinfo.h>
++#include <strings.h>
++
++/* Set once, before the process allocates ODBC handles. Never let an
++ * unsupported explicit encoding select a different narrow encoding. */
++static const char *cis_codeset( void )
++{
++    static const char *const names[] = {
++        "UTF-8", "CP1251", "CP1252", "KOI8-R", "KOI8-U", "ISO-8859-1",
++        "EUC-JP", "EUC-KR", "BIG5", "GB18030",
++        "ISO-2022-JP", "ISO-2022-KR", "ISO-2022-CN", NULL
++    };
++    const char *requested = getenv( "CIS_ODBC_CHARSET" );
++    int i;
++    if ( !requested || !*requested ) return nl_langinfo( CODESET );
++    for ( i = 0; names[i]; ++i )
++    {
++        if ( !strcasecmp( requested, names[i] ) )
++        {
++            iconv_t input = iconv_open( "UTF-16LE", names[i] );
++            iconv_t output = iconv_open( names[i], "UTF-8" );
++            if ( input != (iconv_t)-1 ) iconv_close( input );
++            if ( output != (iconv_t)-1 ) iconv_close( output );
++            return input != (iconv_t)-1 && output != (iconv_t)-1 ? names[i] : NULL;
++        }
++    }
++    return NULL;
++}
++
++static int cis_shifted( const char *name )
++{
++    return name && !strncasecmp( name, "ISO-2022-", 9 );
++}
++#endif
+--- a/DriverManager/cis_connect.h
++++ b/DriverManager/cis_connect.h
+@@ -3,5 +3,7 @@
+  * string. File DSNs and the internal key/value representation are UTF-8. */
+ #include <errno.h>
+-#include <langinfo.h>
++#include <fcntl.h>
++#include <sys/file.h>
++#include "cis_charset.h"
+ #include <limits.h>
+ #include <sys/stat.h>
+@@ -19,5 +21,5 @@
+     SQLSMALLINT returned;
+     void *result;
+-    int invalid_save;
++    int invalid_save, interactive;
+ };
+
+@@ -53,4 +55,33 @@
+ }
+
++/* A cut inside an escape sequence or just before a shift back to ASCII
++ * can leave a stateful string unusable. Re-encode whole UTF-8 prefixes
++ * with fresh descriptors, including the final shift in the byte budget. */
++static size_t cis_shift_prefix( void *out, size_t space, const char *code, const char *text )
++{
++    size_t low = 0, high = strlen( text ), copied = 0;
++    while ( low < high )
++    {
++        size_t mid = low + (high - low + 1) / 2, n;
++        char *prefix;
++        while ( (text[mid] & 0xc0) == 0x80 ) ++mid;
++        prefix = cis_text( code, "UTF-8", (void *)text, mid, &n );
++        if ( !prefix ) break;
++        if ( n <= space )
++        {
++            memcpy( out, prefix, n );
++            copied = n;
++            low = mid;
++        }
++        else
++        {
++            high = mid - 1;
++            while ( high && (text[high] & 0xc0) == 0x80 ) --high;
++        }
++        free( prefix );
++    }
++    return copied;
++}
++
+ /* Convert a second time only for a short application buffer. iconv stops
+  * before a partial character, including a UTF-16 surrogate pair. */
+@@ -71,4 +102,6 @@
+             copied = n;
+         }
++        else if ( all && available && cis_shifted( code ) )
++            copied = cis_shift_prefix( out, available, code, text );
+         else if ( all && available )
+         {
+@@ -144,5 +177,5 @@
+     char *data, *line, *end;
+     size_t n;
+-    int section = 0, ok = 0;
++    int section = 0, ok = 0, need_newline = 0;
+     FILE *fp;
+     if ( lstat( path, &st ) ) return keep && errno == ENOENT;
+@@ -159,4 +192,6 @@
+     end = data + n;
+     line = data + ( n >= 3 && !memcmp( data, "\xef\xbb\xbf", 3 ) ? 3 : 0 );
++    if ( keep && line != data && fwrite( data, 1, 3, keep ) != 3 )
++    { free( data ); return 0; }
+     while ( line < end )
+     {
+@@ -189,6 +224,8 @@
+         if ( keep && section != 1 && fwrite( line, 1, next - line, keep ) != (size_t)(next - line) )
+         { ok = 0; break; }
++        if ( keep && section != 1 ) need_newline = next[-1] != '\n';
+         line = next;
+     }
++    if ( keep && need_newline && fputc( '\n', keep ) == EOF ) ok = 0;
+     free( data );
+     return ok;
+@@ -224,13 +261,12 @@
+ /* Publish a complete DSN or leave the old file alone. The temporary file
+  * is private and on the same filesystem as the destination. */
+-static int cis_save( const char *name, char *completed, const char *driver )
++static int cis_publish( const char *path, char *completed, const char *driver, int interactive )
+ {
+     struct con_struct attrs;
+     struct con_pair *cp;
+-    char path[PATH_MAX], temp[PATH_MAX];
++    char temp[PATH_MAX];
+     int fd, ok;
+     FILE *fp;
+-    if ( !completed || !cis_filename( name, path ) ||
+-         snprintf( temp, sizeof( temp ), "%s.XXXXXX", path ) >= sizeof( temp ) ) return 0;
++    if ( snprintf( temp, sizeof( temp ), "%s.XXXXXX", path ) >= sizeof( temp ) ) return 0;
+     fd = mkstemp( temp );
+     if ( fd < 0 ) return 0;
+@@ -241,5 +277,5 @@
+         __append_pair( &attrs, "Driver", (char *)driver );
+     ok = cis_ini( path, NULL, fp );
+-    if ( ok ) fprintf( fp, "%s[ODBC]\n", ftell( fp ) > 0 ? "\n" : "" );
++    if ( ok ) fputs( "[ODBC]\n", fp );
+     for ( cp = attrs.list; ok && cp; cp = cp->next )
+     {
+@@ -252,13 +288,96 @@
+     }
+     __release_conn( &attrs );
+-    if ( ferror( fp ) || fflush( fp ) ) ok = 0;
++    if ( ferror( fp ) || fflush( fp ) || ftell( fp ) < 0 || ftell( fp ) > CIS_LIMIT ) ok = 0;
+     if ( fclose( fp ) ) ok = 0;
+-    if ( ok && !rename( temp, path ) ) return 1;
++    /* The selector ABI has no overwrite-confirmation callback. Never
++     * replace a file on an interactive request without confirmation. */
++    if ( ok && interactive ) ok = link( temp, path ) == 0;
++    else if ( ok && !rename( temp, path ) ) return 1;
++    else ok = 0;
+     unlink( temp );
++    return ok;
++}
++
++/* A lock on the file itself would change inode on each rename. Serialize
++ * cooperating writers in a directory without leaving sidecar files.
++ * Never hold this lock during a prompt or a call into the ODBC driver. */
++static int cis_save( const char *name, char *completed, const char *driver, int interactive )
++{
++    char path[PATH_MAX], dir[PATH_MAX], *slash;
++    int fd, tries, ok = 0;
++    if ( !completed || !cis_filename( name, path ) ) return 0;
++    strcpy( dir, path );
++    slash = strrchr( dir, '/' );
++    if ( !slash ) strcpy( dir, "." );
++    else if ( slash == dir ) slash[1] = 0;
++    else *slash = 0;
++    fd = open( dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC );
++    if ( fd < 0 ) return 0;
++    for ( tries = 0; tries < 150; ++tries )
++    {
++        if ( flock( fd, LOCK_EX | LOCK_NB ) == 0 )
++        {
++            ok = cis_publish( path, completed, driver, interactive );
++            break;
++        }
++        if ( errno != EWOULDBLOCK && errno != EINTR ) break;
++        usleep( 10000 );
++    }
++    close( fd );
++    return ok;
++}
++
++/* An absent or cancelled chooser cannot grant permission to open DEFAULT.
++ * Accept a plain DSN name or one DSN/FILEDSN selector from the UI.
++ * Never interpret unrelated UI attributes as additional connection options. */
++static int cis_choose( DMHDBC dbc, struct cis_request *r, SQLHWND hwnd,
++                       struct con_struct *attrs )
++{
++    SQLWCHAR wide[1025] = {0};
++    SQLCHAR narrow[1025] = {0};
++    char *text, *key = NULL, *value = NULL, *tail;
++    int ok;
++    if ( r->wide )
++    {
++        if ( !_SQLDriverConnectPromptW( hwnd, wide, 1025 ) || !wide[0] ) return -1;
++        if ( wide[1024] ) goto invalid;
++        text = cis_text( "UTF-8", CIS_WIDE, wide, 2 * wide_strlen( wide ), NULL );
++    }
++    else
++    {
++        if ( !_SQLDriverConnectPrompt( hwnd, narrow, 1025 ) || !narrow[0] ) return -1;
++        if ( narrow[1024] ) goto invalid;
++        text = cis_text( "UTF-8", r->ansi, narrow, strlen( (char *)narrow ), NULL );
++    }
++    if ( !text )
++    {
++        cis_diag( dbc, "22018", "Invalid text from the DSN chooser" );
++        return 0;
++    }
++    if ( strchr( text, '=' ) )
++    {
++        tail = text;
++        __get_attr( &tail, &key, &value );
++        if ( *tail == ';' ) ++tail;
++        ok = !*tail && key && ( !strcasecmp( key, "DSN" ) || !strcasecmp( key, "FILEDSN" ) )
++             && value && *value && !strpbrk( value, "\r\n" );
++        if ( ok ) __append_pair( attrs, key, value );
++        free( key );
++        free( value );
++    }
++    else
++    {
++        ok = *text && !strpbrk( text, ";\r\n" );
++        if ( ok ) __append_pair( attrs, "DSN", text );
++    }
++    free( text );
++    if ( ok ) return 1;
++invalid:
++    cis_diag( dbc, "IM012", "Expected one DSN or FILEDSN selection" );
+     return 0;
+ }
+
+ static int cis_prepare( DMHDBC dbc, struct cis_request *r, void *raw, SQLSMALLINT len,
+-        struct con_struct *attrs, SQLUSMALLINT mode )
++        struct con_struct *attrs, SQLUSMALLINT mode, SQLHWND hwnd )
+ {
+     size_t n = 0, used = 0;
+@@ -266,5 +385,16 @@
+     struct con_pair *cp;
+
+-    r->ansi = nl_langinfo( CODESET );
++    int chosen = 0;
++    r->interactive = mode != SQL_DRIVER_NOPROMPT;
++    r->ansi = cis_codeset();
++    if ( !r->ansi )
++    {
++        if ( !r->wide )
++        {
++            cis_diag( dbc, "HYC00", "Unavailable CIS_ODBC_CHARSET conversion" );
++            return 0;
++        }
++        r->ansi = "UTF-8";
++    }
+     if ( !raw ) r->input = strdup( mode == SQL_DRIVER_NOPROMPT ? "DSN=DEFAULT;" : "" );
+     else
+@@ -282,7 +412,13 @@
+     if ( !r->input ) goto no_memory;
+     __parse_connection_string( attrs, r->input, SQL_NTS );
++    if ( r->interactive && !__get_attribute_value( attrs, "DSN" ) &&
++         !__get_attribute_value( attrs, "DRIVER" ) && !__get_attribute_value( attrs, "FILEDSN" ) )
++    {
++        chosen = cis_choose( dbc, r, hwnd, attrs );
++        if ( chosen <= 0 ) return chosen;
++    }
+     file = __get_attribute_value( attrs, "FILEDSN" );
+     save = __get_attribute_value( attrs, "SAVEFILE" );
+-    if ( !file && !save ) return 1;
++    if ( !chosen && !file && !save ) return 1;
+     if ( save )
+     {
+@@ -340,5 +476,5 @@
+         *rc = SQL_SUCCESS_WITH_INFO;
+     }
+-    else if ( r->save && *rc == SQL_SUCCESS && !cis_save( r->save, r->completed, driver ) )
++    else if ( r->save && *rc == SQL_SUCCESS && !cis_save( r->save, r->completed, driver, r->interactive ) )
+     {
+         cis_diag( dbc, "01S08", "Could not save file DSN" );
+--- a/DriverManager/cis_utf8.h
++++ b/DriverManager/cis_utf8.h
+@@ -1,4 +1,5 @@
+ /* Private Linux manager. SQLWCHAR is UTF-16LE on the supported targets. */
+ #include <limits.h>
++#include "cis_charset.h"
+ #include <string.h>
+
+@@ -30,4 +31,11 @@
+ {
+     SQLWCHAR *wide;
++    const char *code = cis_codeset();
++    if ( !code )
++    {
++        __post_internal_error_ex( head, (SQLCHAR *)"HYC00", 0,
++                (SQLCHAR *)"Unavailable CIS_ODBC_CHARSET conversion", SUBCLASS_ODBC, SUBCLASS_ODBC );
++        return NULL;
++    }
+     {
+         size_t n = length == SQL_NTS ? strlen( (char *)text ) : (size_t)length;
+@@ -42,5 +50,9 @@
+         if ( wide )
+         {
+-            if ( !cis_convert( dbc -> iconv_cd_ascii_to_uc, (char *)text, n, (char *)wide, &space ) )
++            int shifted = cis_shifted( code );
++            iconv_t cd = shifted ? iconv_open( "UTF-16LE", code ) : dbc->iconv_cd_ascii_to_uc;
++            int ok = cis_convert( cd, (char *)text, n, (char *)wide, &space );
++            if ( shifted && cd != (iconv_t)-1 ) iconv_close( cd );
++            if ( !ok )
+             {
+                 free( wide );
+--- a/DriverManager/cis_login.h
++++ b/DriverManager/cis_login.h
+@@ -1,5 +1,5 @@
+ /* SQLConnect uses UTF-8 profile names on Linux. Keep the caller's original
+  * values for dispatch. Separate pool leases by API and client codeset. */
+-#include <langinfo.h>
++#include "cis_charset.h"
+
+ static size_t cis_login_bytes( int wide, void *s, SQLSMALLINT len )
+@@ -14,5 +14,12 @@
+         void *user, SQLSMALLINT ulen, void *auth, SQLSMALLINT alen )
+ {
+-    const char *codeset = nl_langinfo( CODESET );
++    const char *codeset = cis_codeset();
++    if ( !codeset && !wide )
++    {
++        __post_internal_error_ex( &dbc->error, (SQLCHAR *)"HYC00", 0,
++                (SQLCHAR *)"Unavailable CIS_ODBC_CHARSET conversion", SUBCLASS_ODBC, SUBCLASS_ODBC );
++        return -1;
++    }
++    if ( !codeset ) codeset = "UTF-8";
+     iconv_t cd = iconv_open( "UTF-8", wide ? "UTF-16LE" : codeset );
+     size_t n = cis_login_bytes( wide, name, SQL_NTS ), left = SQL_MAX_DSN_LENGTH;
+--- a/DriverManager/__info.c
++++ b/DriverManager/__info.c
+@@ -520,4 +520,6 @@
+  */
+
++#include "cis_charset.h"
++
+ int unicode_setup( DMHDBC connection )
+ {
+@@ -550,5 +552,6 @@
+      * Try with current locale settings first
+      */
+-    asc[ 0 ] = nl_langinfo(CODESET);
++    asc[ 0 ] = (char *)cis_codeset();
++    if ( !asc[ 0 ] ) asc[ 0 ] = "UTF-8"; /* W calls remain available. */
+ #elif defined(_WIN32) && !defined(__CYGWIN__)
+     static char resultbuf[2 + 10 + 1];
+--- a/DriverManager/SQLDriverConnect.c
++++ b/DriverManager/SQLDriverConnect.c
+@@ -692,5 +692,4 @@
+     SQLRETURN ret_from_connect;
+     SQLCHAR s1[ 2048 ];
+-    SQLCHAR local_conn_str_in[ 2048 ];
+     int warnings = 0;
+     CPOOLHEAD *pooh = 0;
+@@ -785,65 +784,12 @@
+     }
+
+-    if ( !cis_prepare( connection, r, raw, len_conn_str_in, &con_struct, driver_completion ) )
+     {
+-        __release_conn( &con_struct );
+-        return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+-    }
+-    if ( driver_completion != SQL_DRIVER_NOPROMPT )
+-    {
+-        if ( !__get_attribute_value( &con_struct, "DSN" ) &&
+-			!__get_attribute_value( &con_struct, "DRIVER" ) &&
+-			!__get_attribute_value( &con_struct, "FILEDSN" ))
+-		{
+-			int ret;
+-			SQLCHAR returned_dsn[ 1025 ], *prefix, *target;
+-
+-			/*
+-			 * try and call GUI to obtain a DSN
+-			 */
+-
+-            if ( r->wide )
+-            {
+-                SQLWCHAR answer[1025] = {0};
+-                char *name;
+-                ret = _SQLDriverConnectPromptW( hwnd, answer, sizeof( answer ) );
+-                answer[1024] = 0;
+-                name = cis_text( "UTF-8", CIS_WIDE, answer, wide_strlen( answer ) * 2, NULL );
+-                if ( !name || strlen( name ) >= sizeof( returned_dsn ) ) ret = 0;
+-                else strcpy( (char *)returned_dsn, name );
+-                free( name );
+-            }
+-            else ret = _SQLDriverConnectPrompt( hwnd, returned_dsn, sizeof( returned_dsn ) );
+-			if ( !ret || returned_dsn[ 0 ] == '\0' )
+-			{
+-        		__append_pair( &con_struct, "DSN", "DEFAULT" );
+-			}
+-			else
+-			{
+-				prefix = returned_dsn;
+-				target = (SQLCHAR*)strchr( (char*)returned_dsn, '=' );
+-				if ( target )
+-				{
+-					*target = '\0';
+-					target ++;
+-        			__append_pair( &con_struct, (char*)prefix, (char*)target );
+-				}
+-				else {
+-        			__append_pair( &con_struct, "DSN", (char*)returned_dsn );
+-				}
+-			}
+-
+-			/*
+-			 * regenerate to pass to driver
+-			 */
+-			__generate_connection_string( &con_struct, (char*)local_conn_str_in, sizeof( local_conn_str_in ));
+-            free( r->input );
+-            r->input = strdup( (char *)local_conn_str_in );
+-            if ( !r->input )
+-            {
+-                __release_conn( &con_struct );
+-                cis_diag( connection, "HY001", "Connection string allocation failed" );
+-                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+-            }
++        int ready = cis_prepare( connection, r, raw, len_conn_str_in, &con_struct,
++                                 driver_completion, hwnd );
++        if ( ready <= 0 )
++        {
++            __release_conn( &con_struct );
++            return function_return_nodrv( SQL_HANDLE_DBC, connection,
++                                          ready < 0 ? SQL_NO_DATA : SQL_ERROR );
+         }
+     }
+@@ -855,5 +801,5 @@
+     connection -> pooled_connection = NULL;
+
+-    use_pool = pooling_enabled && !r->file && !r->save;
++    use_pool = pooling_enabled && !r->interactive && !r->file && !r->save;
+     if ( use_pool )
+     {
