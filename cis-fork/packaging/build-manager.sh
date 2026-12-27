@@ -6,7 +6,7 @@ output=$(realpath "$1")
 mkdir manager
 cd manager
 mkdir sources
-cp "$kit"/{sources.sha256,build-private.sh,both.c,client.c} sources/
+cp "$kit"/{sources.sha256,build-private.sh,check-file-dsn.py,both.c,client.c} sources/
 cp "$kit"/unixODBC-2.3.12-{ansi-message,utf8,connections,runtime}.patch sources/
 while read -r hash name; do
     if [[ -n ${CIS_UNIXODBC_SOURCES:-} ]]; then

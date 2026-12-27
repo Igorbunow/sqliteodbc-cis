@@ -96,21 +96,25 @@
 +            copied = cis_shift_prefix( out, available, code, text );
          else if ( all && available )
          {
-@@ -144,5 +177,5 @@
+@@ -144,7 +177,9 @@
      char *data, *line, *end;
      size_t n;
 -    int section = 0, ok = 0;
 +    int section = 0, ok = 0, need_newline = 0;
      FILE *fp;
      if ( lstat( path, &st ) ) return keep && errno == ENOENT;
-@@ -159,4 +192,6 @@
++    /* Directory write access alone must not allow replacing a read-only DSN. */
++    if ( keep && ( st.st_nlink != 1 || !(st.st_mode & 0222) || access( path, W_OK ) ) ) return 0;
+     if ( !S_ISREG( st.st_mode ) || st.st_size > CIS_LIMIT ) return 0;
+     fp = fopen( path, "rb" );
+@@ -159,4 +194,6 @@
      end = data + n;
      line = data + ( n >= 3 && !memcmp( data, "\xef\xbb\xbf", 3 ) ? 3 : 0 );
 +    if ( keep && line != data && fwrite( data, 1, 3, keep ) != 3 )
 +    { free( data ); return 0; }
      while ( line < end )
      {
-@@ -189,6 +224,8 @@
+@@ -189,6 +226,8 @@
          if ( keep && section != 1 && fwrite( line, 1, next - line, keep ) != (size_t)(next - line) )
          { ok = 0; break; }
 +        if ( keep && section != 1 ) need_newline = next[-1] != '\n';
@@ -119,7 +123,7 @@
 +    if ( keep && need_newline && fputc( '\n', keep ) == EOF ) ok = 0;
      free( data );
      return ok;
-@@ -224,13 +261,12 @@
+@@ -224,13 +263,12 @@
  /* Publish a complete DSN or leave the old file alone. The temporary file
   * is private and on the same filesystem as the destination. */
 -static int cis_save( const char *name, char *completed, const char *driver )
@@ -136,14 +140,14 @@
 +    if ( snprintf( temp, sizeof( temp ), "%s.XXXXXX", path ) >= sizeof( temp ) ) return 0;
      fd = mkstemp( temp );
      if ( fd < 0 ) return 0;
-@@ -241,5 +277,5 @@
+@@ -241,5 +279,5 @@
          __append_pair( &attrs, "Driver", (char *)driver );
      ok = cis_ini( path, NULL, fp );
 -    if ( ok ) fprintf( fp, "%s[ODBC]\n", ftell( fp ) > 0 ? "\n" : "" );
 +    if ( ok ) fputs( "[ODBC]\n", fp );
      for ( cp = attrs.list; ok && cp; cp = cp->next )
      {
-@@ -252,13 +288,96 @@
+@@ -252,13 +290,96 @@
      }
      __release_conn( &attrs );
 -    if ( ferror( fp ) || fflush( fp ) ) ok = 0;
@@ -188,7 +192,7 @@
 +    return ok;
 +}
 +
-+/* An absent or cancelled chooser cannot grant permission to open DEFAULT.
++/* Only an accepted empty selection requests DEFAULT.
 + * Accept a plain DSN name or one DSN/FILEDSN selector from the UI.
 + * Never interpret unrelated UI attributes as additional connection options. */
 +static int cis_choose( DMHDBC dbc, struct cis_request *r, SQLHWND hwnd,
@@ -200,13 +204,13 @@
 +    int ok;
 +    if ( r->wide )
 +    {
-+        if ( !_SQLDriverConnectPromptW( hwnd, wide, 1025 ) || !wide[0] ) return -1;
++        if ( !_SQLDriverConnectPromptW( hwnd, wide, 1025 ) ) return -1;
 +        if ( wide[1024] ) goto invalid;
 +        text = cis_text( "UTF-8", CIS_WIDE, wide, 2 * wide_strlen( wide ), NULL );
 +    }
 +    else
 +    {
-+        if ( !_SQLDriverConnectPrompt( hwnd, narrow, 1025 ) || !narrow[0] ) return -1;
++        if ( !_SQLDriverConnectPrompt( hwnd, narrow, 1025 ) ) return -1;
 +        if ( narrow[1024] ) goto invalid;
 +        text = cis_text( "UTF-8", r->ansi, narrow, strlen( (char *)narrow ), NULL );
 +    }
@@ -228,8 +232,8 @@
 +    }
 +    else
 +    {
-+        ok = *text && !strpbrk( text, ";\r\n" );
-+        if ( ok ) __append_pair( attrs, "DSN", text );
++        ok = !strpbrk( text, ";\r\n" );
++        if ( ok ) __append_pair( attrs, "DSN", *text ? text : "DEFAULT" );
 +    }
 +    free( text );
 +    if ( ok ) return 1;
@@ -243,7 +247,7 @@
 +        struct con_struct *attrs, SQLUSMALLINT mode, SQLHWND hwnd )
  {
      size_t n = 0, used = 0;
-@@ -266,5 +385,16 @@
+@@ -266,5 +387,16 @@
      struct con_pair *cp;
 
 -    r->ansi = nl_langinfo( CODESET );
@@ -261,7 +265,7 @@
 +    }
      if ( !raw ) r->input = strdup( mode == SQL_DRIVER_NOPROMPT ? "DSN=DEFAULT;" : "" );
      else
-@@ -282,7 +412,13 @@
+@@ -282,7 +414,13 @@
      if ( !r->input ) goto no_memory;
      __parse_connection_string( attrs, r->input, SQL_NTS );
 +    if ( r->interactive && !__get_attribute_value( attrs, "DSN" ) &&
@@ -276,7 +280,7 @@
 +    if ( !chosen && !file && !save ) return 1;
      if ( save )
      {
-@@ -340,5 +476,5 @@
+@@ -340,5 +478,5 @@
          *rc = SQL_SUCCESS_WITH_INFO;
      }
 -    else if ( r->save && *rc == SQL_SUCCESS && !cis_save( r->save, r->completed, driver ) )
@@ -442,3 +446,11 @@
 +    use_pool = pooling_enabled && !r->interactive && !r->file && !r->save;
      if ( use_pool )
      {
+--- a/odbcinst/SQLWriteFileDSN.c
++++ b/odbcinst/SQLWriteFileDSN.c
+@@ -73,5 +73,4 @@
+         if ( iniPropertySeek( hIni, (char *)pszAppName, (char *)pszKeyName, "" ) == INI_SUCCESS )
+         {
+-            iniObjectSeek( hIni, (char *)pszAppName );
+             iniPropertyUpdate( hIni, (char *)pszKeyName, (char *)pszString );
+         }

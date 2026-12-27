@@ -234,7 +234,7 @@ def qt_worker(lib, folder):
     path.write_text(f'[ODBC]\nDriver=Cis\nDatabase={folder}/{name}.db\nNoCreat=1\n', encoding='utf-8')
     for mode in ('A', 'W'):
         with environment(lib, mode) as (api, env), api.handle(2, env) as db:
-            def request(completion, text, expected, missing=False):
+            def request(completion, text, expected, missing=False, selected=name):
                 out, length = C.create_string_buffer(8192), S(-1)
                 data = api.encode(text)
                 rc = api.connect(db, plugin.cis_dialog_owner(missing), data + api.encode('DSN=DEFAULT;'),
@@ -246,7 +246,7 @@ def qt_worker(lib, folder):
                         require(rc == expected, f'Prompt {mode} expected {expected}, got {rc}')
                     if rc in (0, 1):
                         value = out.raw[:length.value*api.unit].decode(api.encoding)
-                        require(f'Database={folder}/{name}.db;' in value and 'StepAPI=1;' in value,
+                        require(f'Database={folder}/{selected}.db;' in value and 'StepAPI=1;' in value,
                                 'Wrong DSN or lost caller attributes')
                         require(result(api, db, 'SELECT 42') == ['42'], 'Closed connection')
                 finally:
@@ -258,20 +258,23 @@ def qt_worker(lib, folder):
             os.environ.update(CIS_TEST_DSN=name, CIS_TEST_CANCEL='1')
             request(2, text, 100)
             os.environ.pop('CIS_TEST_CANCEL')
+            os.environ['CIS_TEST_DSN'] = ''
+            for completion in (1, 2, 3):
+                request(completion, text, 0, selected='DEFAULT')
             for selection, completion, expected in (
-                    ('', 2, 100), ('DSN=DEFAULT;DSN=DEFAULT;', 2, 'IM012'),
+                    ('DSN=DEFAULT;DSN=DEFAULT;', 2, 'IM012'),
                     ('DSN=DEFAULT;DRIVER=Cis;', 1, 'IM012'), (name, 2, 0),
                     (f'DSN={name};', 1, 0), (f'FILEDSN={path};', 3, 0)):
                 os.environ['CIS_TEST_DSN'] = selection
                 request(completion, text, expected)
             request(0, f'DSN={name};' + text, 0)
             save = folder/f'{mode}.dsn'
-            explicit = f'DRIVER=Cis;Database={folder}/{name}.db;SAVEFILE={save};' + text
+            explicit = f'SAVEFILE={save};DRIVER=Cis;Database={folder}/{name}.db;' + text
             request(1, explicit, 0)
             save.write_bytes(b'[Other]\nKeep=yes\n')
             request(1, explicit, '01S08')
             require(save.read_bytes() == b'[Other]\nKeep=yes\n', 'Unconfirmed overwrite')
-            require(plugin.cis_dialog_count(int(mode == 'W')) == 7, 'Unexpected Qt dialog count')
+            require(plugin.cis_dialog_count(int(mode == 'W')) == 9, 'Unexpected Qt dialog count')
         print('PASS Qt offscreen', mode, 'cancel, invalid selection, DSN, FILEDSN and SAVEFILE')
 
 

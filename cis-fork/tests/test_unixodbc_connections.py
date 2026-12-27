@@ -182,6 +182,16 @@ def files(api, env, folder, value, invalid):
         require(result(api, db, 'SELECT count(*) FROM changed') == ['0'], 'Stale FILEDSN')
     with connect(api, env, text+f'Database={path};') as (_, full, _):
         require(api.encode(str(path)) in full, 'Explicit override')
+    # A writable directory must not allow replacing a read-only destination.
+    original = saved.read_bytes()
+    saved.chmod(0o400)
+    try:
+        for spec in (save, f'SAVEFILE={saved};' + text):
+            with connect(api, env, spec, state='01S08') as (db, _, _):
+                require(result(api, db, 'SELECT 42') == ['42'], 'Read-only save lost connection')
+            require(saved.read_bytes() == original, 'Replaced read-only DSN')
+    finally:
+        saved.chmod(0o600)
     with connect(api, env, f'SAVEFILE={folder}/missing/f.dsn;' + tail, state='01S08') as (db, _, _):
         require(result(api, db, 'SELECT 42') == ['42'], 'Connection after failed save')
     with connect(api, env, 'SAVEFILE=invalid;DSN=Pool;', state='01S09'):

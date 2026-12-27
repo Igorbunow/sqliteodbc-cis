@@ -1,6 +1,6 @@
 # Private unixODBC manager
 
-The cis4 build uses the verified Debian 2.3.12 source with the diagnostic,
+The cis5 build uses the verified Debian 2.3.12 source with the diagnostic,
 UTF-8, connections and runtime patches applied in order. The third patch folds
 SQLDriverConnectA and W into a single implementation. The large deleted
 blocks are the separate upstream W path and earlier string handling.
@@ -16,6 +16,11 @@ Apply each with `patch --batch -l --fuzz=0 -p1` after the first two patches.
 - File operations always use a fresh connection. Only successful complete
   driver results can replace a file. Keep the [Linux guide](../../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
   with the package for the storage and diagnostic contracts.
+
+The runtime patch also fixes updates to non-first keys in SQLWriteFileDSN
+and its wide wrapper. The private build checks both installer entry points.
+Linux packages still ship only the manager and use the system installer
+library for direct installer calls. SAVEFILE uses the manager's own writer.
 
 The [runtime tests](../../tests/test_unixodbc_runtime.py) exercise the
 client encoding override, stateful converters, competing SAVEFILE writers

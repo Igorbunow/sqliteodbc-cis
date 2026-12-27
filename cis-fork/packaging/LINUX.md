@@ -43,13 +43,13 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 evaluated them. Wide calls preserved the text in both locales.
 
 For UTF-8 clients, use the packaged `cis-odbc` launcher and verify
-`manager=unixODBC-2.3.12-cis4` in build-info.txt. The earlier cis1
+`manager=unixODBC-2.3.12-cis5` in build-info.txt. The earlier cis1
 and Debian 13 system managers could corrupt supplementary characters
 in ANSI SQL and completed connection strings even in C.UTF-8.
 
 ### Character sets, pooling and file DSNs
 
-Set LC_CTYPE in the application before opening connections. The cis4
+Set LC_CTYPE in the application before opening connections. The cis5
 manager reads A input in the active locale and W input as UTF-16.
 Use UTF-8 for Linux filenames, INI files and the [ODBC] section of a
 file DSN, even for a legacy client. Only select a legacy locale if the
@@ -111,7 +111,8 @@ warnings before relying on a file. Keep files private. Use regular files
 up to 98301 bytes, attributes shorter than 1000 bytes and no nested file
 directives. Replacement uses a private temporary file in the same directory.
 Use a trusted, readable local directory with flock support and avoid
-symbolic links. Cooperating cis4 writers lock the directory while reading
+symbolic links. A read-only or multiply linked destination is preserved
+and returns 01S08 after a successful connection. Cooperating cis5 writers lock the directory while reading
 the old sections and publishing the replacement. This serializes other DSNs
 in the same directory too. For noninteractive saves the last successful
 replacement wins. Lock contention after about 1.5 seconds gives 01S08 and
@@ -129,7 +130,8 @@ encoding for A and UTF-16 for W. It may return a plain name, `DSN=name;`
 or `FILEDSN=path;`. The manager preserves other caller attributes.
 Interactive requests bypass the pool.
 
-Cancel, an empty choice or an unavailable chooser returns SQL_NO_DATA
+An accepted empty name selects DEFAULT and keeps caller attributes.
+Cancellation or an unavailable chooser returns SQL_NO_DATA
 without opening DEFAULT. The plug-in's false return cannot distinguish
 cancellation from an unavailable dialog. Multiple selections return IM012.
 With a selector already present, the driver handles completion. The

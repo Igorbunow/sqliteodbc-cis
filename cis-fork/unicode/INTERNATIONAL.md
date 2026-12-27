@@ -13,7 +13,7 @@ use SQLColumnsW and still ask for SQL_C_CHAR.
 | --- | --- | --- |
 | Windows Unicode | Standard Unicode preset, OEMCP=0, ForceOEMCP=0, NoWCHAR=0 | A Unicode database path can be stored under an ASCII User DSN. Other setup fields can still depend on the active code page. |
 | Windows legacy application | Test a dedicated DSN with OEMCP=1 and compare known bytes | The setting does not select a numeric code page. A substituted character can be written successfully. Keep ForceOEMCP off unless required by a tested application. |
-| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) distinguishes cis2 through cis4 from the affected 0.11.0 manager. Bind data separately from SQL text. |
+| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) distinguishes cis2 through cis5 from the affected 0.11.0 manager. Bind data separately from SQL text. |
 | Part numbers | Preserve original text and use BINARY for exact keys | Greek mu and the micro sign can compare equal under full folding. Latin A, Greek alpha and Cyrillic A remain distinct. |
 | User search | Use explicit versioned functions on both operands | Locale-sensitive sorting, accent stripping, width conversion and grapheme segmentation are separate requirements. |
 
@@ -103,7 +103,7 @@ text. Coverage is limited to the listed cases.
 ## Linux ANSI findings
 
 Use a new process for each manager. The first command must pass on
-the bundled cis2 through cis4 managers. The second is a comparison with the system
+the bundled cis2 through cis5 managers. The second is a comparison with the system
 manager using the system loader search path outside the package wrapper.
 A mismatch exits nonzero. Both probes fail on the 0.11.0 baseline.
 
@@ -140,7 +140,7 @@ for portable applications.
 
 ### Legacy clients and pooled or file connections
 
-The [cis4 contract](../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
+The [cis5 contract](../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
 defaults to the client locale for A input and uses UTF-8 on disk. The separate
 connection test owns a disposable profile and database directory. Use a
 new process to isolate pooling and profile caches. Run the second command
