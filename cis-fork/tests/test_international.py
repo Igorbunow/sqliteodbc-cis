@@ -34,6 +34,12 @@ def demo(path):
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(SCHEMA)
         conn.executemany('INSERT INTO parts VALUES(?,?)', SAMPLES.items())
+        # A separate table keeps CAD field mapping independent of the ODBC probes.
+        conn.execute('CREATE TABLE Component(PartNumber TEXT PRIMARY KEY, PartType TEXT, '
+                     'SchematicPart TEXT, PCBFootprint TEXT, "Value" TEXT, Description TEXT, Symbol TEXT)')
+        conn.executemany('INSERT INTO Component VALUES(?,?,?,?,?,?,?)',
+                         [('INT-' + tag, 'Resistor', 'R', 'RES_0603', '10k', value, 'Device:R')
+                          for tag, value in SAMPLES.items() if value and '\0' not in value])
     verify_rows(path, SAMPLES)
 
 
@@ -344,6 +350,9 @@ def run(folder, dll, manager, evidence=None):
                         require('StepAPI=1' in api.completed.split(';'), 'Missing StepAPI')
                         if unicode_sql:
                             require(PATH in api.completed, 'Completed path')
+                    if os.name == 'nt':
+                        from test_windows_international import loaded_driver
+                        loaded_driver(dll)
                     exercise(api, module, db, unicode_sql)
             verify_rows(path, SAMPLES, evidence)
             print('PASS', label, len(SAMPLES), 'samples', len(PAIRS), 'comparison pairs', flush=True)

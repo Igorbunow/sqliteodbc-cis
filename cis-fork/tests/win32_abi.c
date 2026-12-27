@@ -274,7 +274,8 @@ static int legacy_page(UINT cp, WCHAR ch)
     int width = WideCharToMultiByte(cp, 0, text + 1, 1, raw, sizeof(raw), NULL, NULL);
     int bytes = WideCharToMultiByte(cp, 0, text, 5, raw, sizeof(raw), NULL, NULL);
     CHECK(bytes == 3 + width * 2 && width > 0);
-    CHECK(MultiByteToWideChar(CP_THREAD_ACP, 0, raw, bytes, decoded, 8) == 5);
+    CHECK(MultiByteToWideChar(AreFileApisANSI() ? CP_THREAD_ACP : CP_OEMCP,
+                              0, raw, bytes, decoded, 8) == 5);
     CHECK(!memcmp(text, decoded, sizeof(text)));
     for (int stream = 0; stream <= 1; ++stream) {
         PREPARE("SELECT ?");
@@ -326,7 +327,7 @@ static int legacy_page(UINT cp, WCHAR ch)
             ST(pSQLFreeStmt(st, SQL_RESET_PARAMS));
         }
     }
-    CHECK(!legacy_loss(cp, width));
+    if (cp != CP_UTF8) CHECK(!legacy_loss(cp, width));
     printf("PASS CHAR CP%u width=%d bound, streamed and partial\n", cp, width);
     return 0;
 }
@@ -342,7 +343,13 @@ static int legacy_profiles(void)
     };
     LCID saved = GetThreadLocale();
     int failed = 0, tested = 0;
+    CPINFOEXW info;
     CHECK(AreFileApisANSI());
+    CHECK(GetCPInfoExW(CP_THREAD_ACP, 0, &info));
+    if (info.CodePage == CP_UTF8) {
+        CHECK(!legacy_page(CP_UTF8, 0x96fb));
+        ++tested;
+    }
     EXEC("CREATE TABLE reject_loss(v TEXT)");
     ST(pSQLFreeStmt(st, SQL_CLOSE));
     printf("ACP=%u OEM=%u LCID=%lx\n", GetACP(), GetOEMCP(), (long)saved);
@@ -362,6 +369,17 @@ static int legacy_profiles(void)
     }
     CHECK(SetThreadLocale(saved));
     CHECK(tested && !failed);
+    /* Only this disposable client process switches to the OEM file API. */
+    SetFileApisToOEM();
+    {
+        UINT cp = GetOEMCP();
+        WCHAR ch = cp == CP_UTF8 || cp == 932 || cp == 950 ? 0x96fb :
+                   cp == 936 ? 0x7535 : cp == 949 ? 0xd55c : cp == 866 ? 0x042f :
+                   cp == 437 || cp == 850 || cp == 852 ? 0xfc : L'Z';
+        failed = legacy_page(cp, ch);
+    }
+    SetFileApisToANSI();
+    CHECK(!failed);
     return 0;
 }
 
@@ -512,8 +530,9 @@ int main(int argc, char **argv)
     HMODULE module;
     setbuf(stdout, NULL);
     CHECK(argc == 3);
-    strict = !strcmp(argv[1], "strict-direct") || !strcmp(argv[1], "strict-manager");
-    international = strict || !strcmp(argv[1], "intl-direct") || !strcmp(argv[1], "intl-manager");
+    int installed = !strcmp(argv[1], "intl-installed") || !strcmp(argv[1], "strict-installed");
+    strict = !strcmp(argv[1], "strict-installed") || !strcmp(argv[1], "strict-direct") || !strcmp(argv[1], "strict-manager");
+    international = installed || strict || !strcmp(argv[1], "intl-direct") || !strcmp(argv[1], "intl-manager");
     int dsn = !strcmp(argv[1], "dsn-W");
     if (dsn) {
         CHECK(!strncmp(argv[2], "CIS_TEST_", 9) && strlen(argv[2]) == 25 &&
@@ -525,7 +544,7 @@ int main(int argc, char **argv)
     CHECK(n && n < MAX_PATH && SetEnvironmentVariableW(L"TMP", cwd));
     n = GetFullPathNameW(DLL, MAX_PATH, path, NULL);
     CHECK(n && n < MAX_PATH && GetModuleHandleW(DLL) == NULL);
-    if (dsn || !strcmp(argv[1], "installed-W") || !strcmp(argv[1], "installed-A")) {
+    if (dsn || installed || !strcmp(argv[1], "installed-W") || !strcmp(argv[1], "installed-A")) {
         const WCHAR key[] = L"Software\\ODBC\\ODBCINST.INI\\SQLite3 ODBC Driver (CIS fork)";
         WCHAR system[MAX_PATH];
         DWORD length = sizeof(path);

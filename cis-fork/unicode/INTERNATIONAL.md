@@ -26,8 +26,8 @@ a round trip. Treat DSNs, paths, SQL and trace files as private.
 
 ## Driver audit
 
-The baseline is 0.11.0, SQLite 3.55.0, source `13382cc`. The test work
-leaves the driver, default settings, file format and indexes intact.
+The baseline is 0.11.0, SQLite 3.55.0, source `13382cc`. The original audit preceded the Windows changes below. The default
+settings, file format and index rules remain unchanged.
 
 - [sqlite3odbc.c](../../sqliteodbc-0.99991/sqlite3odbc.c) checks wide
   statement input in `prepare_wide`. `result_wide_text` validates a sized
@@ -67,7 +67,8 @@ SELECT cis_like_u16_0('STRASSE','Straße'),
 ## Reproduction
 
 Use Python 3.11 or later from the checkout root. The demo command
-creates one new file with 52 synthetic rows. It refuses an existing
+creates one new file with 70 synthetic rows in parts. Component contains
+67 visible descriptions for read-only CAD trials (exclude empty text and both NUL cases). It refuses an existing
 path. The test runner uses its own temporary databases and profiles.
 
 ~~~sh
@@ -216,3 +217,71 @@ substitution, output lengths and diagnostics on those profiles. A Win32
 conversion result cannot qualify the Windows manager on a different ACP.
 macOS and four-byte SQLWCHAR configurations remain unverified. Client
 rendering, UI translation and live editing are separate work.
+
+## Windows CHAR data in 0.12.0-alpha.1
+
+The old driver could return the first byte of a Japanese character in
+SQLGetData and SQLBindCol. Windows conversion now measures the complete
+result, reserves the terminator, and copies only a whole prefix on the
+tested DBCS pages. A truncated read reports 01004 and the number of bytes
+remaining before this read. Allow enough room for one character plus its
+terminator. A smaller buffer may make no progress.
+
+`StrictOEMCP=1` applies when OEMCP is effective, including ForceOEMCP.
+Specify it in the Windows connection string, ConfigDSN attributes or as a
+DSN string. An explicit value overrides the profile. The default is zero.
+No new GUI control is required. SQLConnect reads the profile. The completed
+SQLDriverConnect string preserves an enabled setting.
+
+The opt-in path converts and reverses the entire sized text span before
+accepting it, with one additional conversion and temporary result. It
+rejects substitutions, best-fit mappings and alternate byte sequences
+that fail exact round trip with 22018. It covers SQL_C_CHAR text parameters,
+deferred input at completion, positioned text writes and text results.
+A failed SQLGetData conversion leaves the buffer and offset available for
+a SQL_C_WCHAR retry. Keep the thread code page and file API mode stable.
+Binary data, W buffers, SQL syntax, the manager's ANSI translations and
+profile names are outside this option. Previously lost data cannot be
+recovered by enabling it.
+
+The Windows probe in win32_abi.c exercises both StepAPI modes, bound
+and deferred input, NUL, every cut inside short strings, indicator widths,
+continuations and refused writes. Thread locales only count when the
+numeric Win32 control agrees. A process-local OEM check uses the actual
+OEM page. This does not establish native system coverage for every ACP.
+
+## Application checks
+
+Run these in separate processes from the checkout root with a verified
+Linux package. The bundled regression includes the international suite
+and pyodbc. The optional Mono test needs mcs and System.Data. Calc needs
+python3-uno and a matching LibreOffice installation. Set SOFFICE to the
+absolute soffice.bin path if necessary. The runner uses a new profile,
+a private UNO pipe and disposable data. No existing document is opened.
+
+~~~sh
+python3 -B cis-fork/tests/test_international_clients.py --linux "$package" --client pyodbc
+python3 -B cis-fork/tests/test_international_clients.py --linux "$package" --client mono
+python3 -B cis-fork/tests/test_international_clients.py --linux "$package" --client calc-pyodbc
+python3 -B cis-fork/tests/test_international_clients.py --linux "$package" --client calc
+~~~
+
+On Debian amd64 pyodbc 5.2.0 may insert an extra NUL after 2046 ASCII
+characters when the next scalar is supplementary and the result exceeds
+its first 4096-byte buffer. SQLite retains the correct bytes. The driver
+defers the surrogate pair and the client assumes a full chunk. Do not
+strip NULs, which may be real data. For this driver's UTF-8 text, use the
+connection-scoped output converters in test_international_clients.py
+or select a BLOB and decode the UTF-8 bytes for a UTF-8 database.
+The converter requests binary data and handles SQL NULL separately.
+Use it only for this driver's text columns. The regression checks eleven
+boundary cases against independent SQLite reads. The client library is unchanged.
+
+For Excel import the Component table from a private copy using a matching
+ODBC architecture. For KiCad map PartNumber to the key and Symbol to the
+library identifier. For Capture CIS use PartNumber, PartType, SchematicPart,
+PCBFootprint, Value and Description with your own valid symbol library.
+The synthetic symbols and footprints are examples. Check INT-kk, INT-ja,
+INT-ar and INT-supplementary against the corresponding parts values.
+Record application build, architecture, effective DSN options and the
+actual SQL path. A successful Python or Mono check cannot qualify a CAD client.

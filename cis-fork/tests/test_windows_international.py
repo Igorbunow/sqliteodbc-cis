@@ -1,4 +1,4 @@
-"""Run the verified Windows x64 multilingual test kit on the existing installation."""
+"""Run multilingual ODBC checks on a verified Windows x64 installation."""
 from contextlib import redirect_stderr, redirect_stdout
 import ctypes as C
 from datetime import datetime, timezone
@@ -76,6 +76,7 @@ def legacy(dll, folder, evidence):
     api = CursorAPI(C.WinDLL('odbc32.dll'), 'A', False)
     accepted = {}
     with profile(folder, dll, path, legacy=True) as name, api.opened(name, login=True) as db:
+        loaded_driver(dll)
         api.sql(db, SCHEMA)
         for tag, text in SAMPLES.items():
             raw = exact_bytes(kernel, cp, text)
@@ -91,12 +92,32 @@ def legacy(dll, folder, evidence):
     print('PASS active Windows CHAR OEMCP=1', len(accepted), ','.join(accepted))
 
 
-def windows(evidence):
-    from test_international import run
-    from test_windows_trace import verified_live_driver
-    from transition_windows import DRAFT11
+def loaded_driver(dll):
+    """Reject silent fallback to an installed copy of the same driver."""
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    modules, size = (C.c_void_p * 2048)(), C.c_ulong()
+    enum = C.WinDLL('psapi').EnumProcessModules
+    enum.argtypes = [C.c_void_p, C.c_void_p, C.c_ulong, C.c_void_p]
+    if not enum(C.c_void_p(-1), modules, C.sizeof(modules), C.byref(size)) or size.value > C.sizeof(modules):
+        raise RuntimeError('Cannot check loaded modules')
+    kernel.GetModuleFileNameW.argtypes = [C.c_void_p, C.c_wchar_p, C.c_ulong]
+    paths = set()
+    for handle in modules[:size.value // C.sizeof(C.c_void_p)]:
+        buf = C.create_unicode_buffer(32768)
+        if not kernel.GetModuleFileNameW(handle, buf, len(buf)):
+            raise C.WinError(C.get_last_error())
+        file = Path(buf.value)
+        if file.name.lower() == dll.name.lower():
+            paths.add(file.resolve())
+    if paths != {dll.resolve()}:
+        raise RuntimeError(f'Expected only {dll}, found {paths}')
 
-    dll = verified_live_driver(DRAFT11.name)
+
+def windows(evidence, dll=None):
+    from test_international import run
+    if dll is None:
+        from test_windows_trace import verified_live_driver
+        dll = verified_live_driver(ROOT.name)
     print('Windows build', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
     with tempfile.TemporaryDirectory(prefix='cis-intl-') as tmp:
         folder = Path(tmp).resolve()
@@ -107,13 +128,15 @@ def windows(evidence):
 
 
 def main():
+    if sys.platform != 'win32' or C.sizeof(C.c_void_p) != 8 or not sys.flags.isolated:
+        raise RuntimeError('Use Windows x64 Python -I')
     directory = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     directory.mkdir(parents=True)
     path = directory / 'international.log'
     print(path, flush=True)
     with path.open('x', encoding='utf-8', buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
         try:
-            if sys.platform != 'win32' or not sys.flags.isolated or len(sys.argv) != 2:
+            if len(sys.argv) != 2:
                 raise RuntimeError('Use Windows x64 Python -I and the test manifest hash')
             verify_files(sys.argv[1])
             sys.path.append(str(ROOT))
