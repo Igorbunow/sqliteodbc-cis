@@ -65,14 +65,15 @@ def manifest(package, commit):
 
 
 def inspect(package, version, extra=()):
-    from test_win32_package import resource, resources
-    ui = {'comctl32.dll', 'comdlg32.dll', 'gdi32.dll', 'shell32.dll', 'user32.dll'}
+    from test_win32_package import check_language_imports, resource, resources
+    ui = {'advapi32.dll', 'comctl32.dll', 'comdlg32.dll', 'gdi32.dll', 'shell32.dll', 'user32.dll'}
     for name in (DLL, CLI, DBC, GUI, *extra):
         text = subprocess.check_output(['llvm-readobj', '--coff-imports', package / name], text=True)
         deps = {x.lower() for x in re.findall(r'^  Name: (\S+)', text, re.M)}
         expected = {'kernel32.dll'}
         if name in (DLL, GUI):
             expected |= ui
+            check_language_imports(text)
         if name == DLL:
             expected.add('odbccp32.dll')
         crt = {x for x in deps if re.fullmatch(r'api-ms-win-crt-[a-z]+-l1-1-0\.dll', x)}

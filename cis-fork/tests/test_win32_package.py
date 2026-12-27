@@ -20,6 +20,12 @@ IMPORTS = {'kernel32.dll', 'msvcrt.dll'}
 DRIVER_IMPORTS = IMPORTS | {'comctl32.dll', 'comdlg32.dll', 'odbccp32.dll', 'user32.dll'}
 
 
+def check_language_imports(table):
+    """Both Windows dialogs persist one user preference using Unicode registry APIs."""
+    for symbol in ('RegOpenKeyExW', 'RegQueryValueExW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey'):
+        require(re.search(r'\b' + symbol + r'\b', table), f'Missing language preference import {symbol}')
+
+
 def check_pe(path, driver, x64=False, *, legacy=False):
     data = path.read_bytes()
     offset, = struct.unpack_from('<I', data, 60)
@@ -35,7 +41,8 @@ def check_pe(path, driver, x64=False, *, legacy=False):
     imports = {name.lower() for name in re.findall(r'DLL Name:\s*(\S+)', pe)}
     expected_imports = DRIVER_IMPORTS if driver else IMPORTS
     if driver and not legacy:
-        expected_imports = expected_imports | {'gdi32.dll', 'shell32.dll'}
+        expected_imports = expected_imports | {'advapi32.dll', 'gdi32.dll', 'shell32.dll'}
+        check_language_imports(pe)
         for symbol in ('GetDeviceCaps', 'ShellExecuteW'):
             require(re.search(r'\b' + symbol + r'\b', pe), f'Missing Windows UI import {symbol}')
     require(imports == expected_imports, f'{path.name} imports {sorted(imports)}')

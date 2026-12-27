@@ -8,7 +8,7 @@ import tempfile
 
 import test_winarm64
 from test_engine_features import digest, require
-from test_win32_package import PACKAGE, ROOT, check_pe, resources
+from test_win32_package import PACKAGE, ROOT, check_language_imports, check_pe, resources
 
 SETUP = f'sqliteodbc-cis-windows-{PACKAGE}.exe'
 TOOLS = ('cis-dbc.exe', 'cis-dbc-gui.exe')
@@ -29,6 +29,8 @@ def win7_image(path, machine=0x14c):
     require(struct.unpack_from('<HH', data, pe + 24 + 48) <= (6, 1), f'Newer subsystem: {path}')
     prefix = 'i686' if machine == 0x14c else 'x86_64'
     table = subprocess.check_output([prefix + '-w64-mingw32-objdump', '-p', path], text=True)
+    if path.name == 'cis-dbc-gui.exe':
+        check_language_imports(table)
     if path.name in PROGRAMS[:3]:
         require('TryAcquireSRWLockExclusive' in table, f'{path} missing native SQLite try-lock')
     for symbol in ('GetSystemTimePreciseAsFileTime',
