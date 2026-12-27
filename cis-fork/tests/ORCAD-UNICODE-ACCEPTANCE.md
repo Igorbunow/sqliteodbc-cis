@@ -1316,8 +1316,8 @@ The earlier JP01.png shows garbled text in CIS Explorer. The later
 of the two CP932 values. Both shots preceded the saved DSN timestamp.
 4.png shows R1 on the left and R2 on the right, both marked 10k.
 The sheet does not show Description. Both ORCAP-2434 warnings refer to
-the synthetic RES_0603 footprint. No screenshot establishes how the
-Property Editor cells rendered after reopening.
+the synthetic RES_0603 footprint. This set of images did not establish
+how the Property Editor cells rendered after reopening.
 The data files establish preservation of the tested bytes. They do not
 identify the font, conversion routine or cause of the earlier failed
 export from a different design.
@@ -1342,3 +1342,45 @@ py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-instance-0ee7773\capture_propert
 
 Run the [offline regression](test_capture_property_export.py) from the
 repository root with `python3 -B cis-fork/tests/test_capture_property_export.py`.
+
+#### Property Editor focus and Windows fonts
+
+In the later screenshots under tests/capture-jp-instance-0ee7773, the
+same Description displays differently depending on which cell has focus.
+
+| Image | Selection | Description cell | Edit line |
+| --- | --- | --- | --- |
+| 1.png | Outside Description | Western reading of the ML-02 bytes | Blank |
+| 2.png | Description | Резистор 10k | Резистор 10k |
+| 3.png | Color | “dŽq 10k | Default |
+| 4.png | Description | 電子 10k | 電子 10k |
+
+The operator reported that leaving the cell restored the garbling.
+The Japanese tabs were legible across all four images. Earlier, changes
+to the Windows language settings had restored the tabs while the CIS
+Explorer grid still needed its own font setting. The system change that
+affected the tabs was not isolated. A change in rendering with focus
+does not establish which font or conversion routine Capture uses.
+
+To collect font settings without changing Windows or Capture, run
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-fonts-0ee7773\capture_font_settings.py"
+~~~
+
+The [read-only check](capture_font_settings.py) looks for font entries
+in the known private test INI and an optional installation INI. It
+records line numbers and masks unrecognized INI labels and values.
+It reads the Windows caption, menu, status and message fonts via
+[SPI_GETNONCLIENTMETRICS](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-nonclientmetricsw).
+In its own memory device context, it compares the requested and selected
+faces and [character sets](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gettextcharset).
+Width triples refer to CP932 bytes passed to the A function, the
+expected Unicode text and the Western reading passed to the W function.
+Equal widths alone cannot identify a renderer. The check does not
+inspect Capture windows or determine the font of a particular cell.
+
+The log is tests/cis-0ee7773/logs/fonts-*/session.log. Under Windows
+Python in Wine, the check completed for 22 samples and preserved a
+synthetic profile byte for byte. A missing test profile produced CHECK.
+Wine font substitutions are specific to that environment.

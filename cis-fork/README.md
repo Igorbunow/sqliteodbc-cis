@@ -542,11 +542,15 @@ far apart. Both Резистор and the substring зис reached SQLite without
 internal spaces and found the same row. Keep the stored spelling intact.
 
 **Check saved properties separately.** In a [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
-the Property Editor cells showed garbled text. The saved design, the
-part instance export and `bom.sch.csv` all contained the exact CP932
-bytes for `電子 10k` and `Резистор 10k`. Open a copy of the exported data
-as Windows-932 before editing any properties. Avoid saving garbled text
-back over the originals.
+the Property Editor showed garbled text in inactive Description cells.
+Select the Description cell without typing. In our test, both the active
+cell and the edit line above the table showed the correct text. Selecting
+another column brought the problem back. The saved design, part instance
+export and `bom.sch.csv` all contained the exact CP932 bytes for `電子 10k`
+and `Резистор 10k`. Use the active cell or open a copy of the export as
+Windows-932 to check the value. Avoid retyping an apparently damaged
+description. The CIS Spreadsheet setting was verified for CIS Explorer
+only.
 
 These results cover the tested CP932 inputs. Case folding, unrestricted
 Unicode and database writes require separate checks. With StrictOEMCP
