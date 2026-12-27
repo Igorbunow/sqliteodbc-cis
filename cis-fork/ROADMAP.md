@@ -1,6 +1,6 @@
 # SQLite ODBC CIS roadmap
 
-**Updated 2026-12-25.** [0.10.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.10.0)
+**Updated 2026-12-27.** [0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
 is the stable release for Windows x86, x64 and ARM64 and the
 [Linux target matrix](#010-linux-target-matrix). Both libc variants
 of ARMv7 and RV64GC remain experimental.
@@ -1264,6 +1264,32 @@ The five [CAD scenarios](tests/WINDOWS-ACCEPTANCE.md#live-applications-v0110)
 included a two-file join in Capture CIS and Altium. The tested draft
 became [Stable 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
 without rebuilding. All 14 published files matched.
+
+## 0.12.0 · snapshot readers on a named DSN
+
+The first step qualifies the existing 0.11.0 binaries. Run
+[test_snapshot_dsn.py](tests/test_snapshot_dsn.py) with synthetic data
+on a local filesystem. Keep both catalogs read-only and allow SELECT
+only on the join keys and operands. Grant UPDATE on the operands to
+test the stronger file restrictions. A closed column and a wildcard
+must fail with 42501, and both updates must fail with 25006.
+
+Publish a (11 × 2), then b (13 × 3), then roll back to a. A fresh
+connection must keep using the saved paths until both are explicitly
+changed. After reconnecting to a, readers held open on a and b must
+still return 22 and 39 respectively. Verify both sets and temporary
+DSN cleanup. Windows x64 acceptance is pending.
+
+On Debian 13 amd64, run `python3 -B cis-fork/tests/test_snapshot_dsn.py "$package"`
+with the extracted glibc package. All eight checks passed with the
+0.11.0 private manager and system libodbcinst 2.3.12. Directly rewriting
+the private INI initially returned 22 after switching to b due to the
+[profile cache](packaging/LINUX.md). The test uses SQLWritePrivateProfileString
+in the reader process. External edits can still be cached.
+
+The driver does not follow CURRENT automatically. Snapshots contain all
+columns. OS identity rules and multi-writer synchronization remain separate
+decisions.
 
 ## Later work
 
