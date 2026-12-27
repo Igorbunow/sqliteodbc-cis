@@ -266,7 +266,9 @@ five Japanese examples, without changing database bytes. Twelve live
 [Contains searches](../tests/ORCAD-UNICODE-ACCEPTANCE.md#native-contains-results-on-alpha4)
 across two runs matched SQLite. Both Резистор and зис found ML-02 even
 though the grid showed large gaps between the Russian letters.
-These are CP932 results for the tested inputs.
+The [two-part schematic and its exports](../tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
+retained both CP932 descriptions despite garbled Property Editor cells.
+This result covers the tested characters on the Japanese code page.
 
 ## Application checks
 

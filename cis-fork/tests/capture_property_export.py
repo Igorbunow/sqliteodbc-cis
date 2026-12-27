@@ -63,7 +63,11 @@ def compare(data):
                 header = []
             else:
                 mapped = True
-        elif kind == 'PART' and header and design:
+        elif header and design:
+            # Capture 25.1 prefixes instance records with PARTINST:<location>.
+            record, _, location = kind.partition(':')
+            if kind != 'PART' and (record != 'PARTINST' or not location):
+                continue
             key = row[header.index('partnumber')]
             if key in EXPECTED:
                 field = row[header.index('description')]

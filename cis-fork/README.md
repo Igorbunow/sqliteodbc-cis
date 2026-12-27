@@ -541,10 +541,17 @@ including 電, コンデンサ and Резистор. The grid displayed Cyrillic
 far apart. Both Резистор and the substring зис reached SQLite without
 internal spaces and found the same row. Keep the stored spelling intact.
 
-These results cover browsing and the tested searches in CP932.
-Case folding, unrestricted Unicode, schematic transfer and writes
-require separate checks. With StrictOEMCP off, conversion can silently
-substitute characters. Verify round trips before permitting writes.
+**Check saved properties separately.** In a [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
+the Property Editor cells showed garbled text. The saved design, the
+part instance export and `bom.sch.csv` all contained the exact CP932
+bytes for `電子 10k` and `Резистор 10k`. Open a copy of the exported data
+as Windows-932 before editing any properties. Avoid saving garbled text
+back over the originals.
+
+These results cover the tested CP932 inputs. Case folding, unrestricted
+Unicode and database writes require separate checks. With StrictOEMCP
+off, conversion can silently substitute characters. Verify round trips
+before permitting writes.
 
 ### BIGINT options for Capture
 

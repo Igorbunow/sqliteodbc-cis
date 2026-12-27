@@ -1289,3 +1289,50 @@ py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-properties-0ee7773\capture_prope
 This revision reports zero bytes separately from a missing file, an
 unexpected extension and missing property columns. Both a valid CP932
 export and an empty file were checked with Windows Python under Wine.
+
+#### Saved design and exports on alpha.4
+
+In types-20261227T232131.024399Z the installed x64 DLL matched 0ee7773.
+ACP/OEM were 932 and LCID/UI were 0x0411. The Placement controls checked
+all 56 values in both CP932 and UTF-16LE. The database passed the SQLite
+integrity check. Its hash and the DBC hash matched the initial values.
+The trace showed twelve read-only opens and twelve closes. The temporary
+DSN was removed.
+
+The clean JP01 design contained just the two test resistors. Compared
+with the SQLite Description values, the following strings each appeared
+once in the saved DSN Library stream, with the exact CP932 bytes shown.
+The part instance export and the schematic BOM independently associated
+each description with the expected PartNumber and reference.
+
+| Reference | PartNumber | Description | CP932 bytes including suffix |
+| --- | --- | --- | --- |
+| R1 | ML-02 | Резистор 10k | 84 51 84 75 84 78 84 79 84 83 84 84 84 80 84 82 20 31 30 6B |
+| R2 | ML-04 | 電子 10k | 93 64 8E 71 20 31 30 6B |
+
+The earlier JP01.png shows garbled text in CIS Explorer. The later
+1.png shows readable descriptions for the same temporary DSN. In
+2.png and 3.png the Property Editor still showed the Western readings
+of the two CP932 values. Both shots preceded the saved DSN timestamp.
+4.png shows R1 on the left and R2 on the right, both marked 10k.
+The sheet does not show Description. Both ORCAP-2434 warnings refer to
+the synthetic RES_0603 footprint. No screenshot establishes how the
+Property Editor cells rendered after reopening.
+The data files establish preservation of the tested bytes. They do not
+identify the font, conversion routine or cause of the earlier failed
+export from a different design.
+
+JP01.EXP (649 bytes) uses tab-separated PARTINST records with a colon
+and a location after the keyword. The first checker accepted only PART
+records and reported both rows missing. The corrected checker accepted
+both records under Debian and Windows Python on Wine. The separate
+jp01_output/bom.sch.csv (213 bytes) was parsed as comma-separated
+CP932 text and checked against the same SQLite rows. Neither file
+needed editing. For later EXP checks use the updated script.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-instance-0ee7773\capture_property_export.py"
+~~~
+
+Run the [offline regression](test_capture_property_export.py) from the
+repository root with `python3 -B cis-fork/tests/test_capture_property_export.py`.
