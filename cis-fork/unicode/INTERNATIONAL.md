@@ -1,0 +1,154 @@
+# Multilingual SQLite catalogues
+
+## Choosing a client path
+
+Prefer the ODBC W functions for SQL, connection strings, identifiers and
+diagnostics. Bind text as SQL_C_WCHAR with explicit byte lengths. Use
+SQL_WVARCHAR or SQL_WLONGVARCHAR for the parameter type. The A/W suffix
+selects the encoding of an API's string arguments. A C binding selects
+the representation of a parameter or result independently. A caller can
+use SQLColumnsW and still ask for SQL_C_CHAR.
+
+| Client or task | Start here | Watch for |
+| --- | --- | --- |
+| Windows Unicode | Standard Unicode preset, OEMCP=0, ForceOEMCP=0, NoWCHAR=0 | A Unicode database path can be stored under an ASCII User DSN. Other setup fields can still depend on the active code page. |
+| Windows legacy application | Test a dedicated DSN with OEMCP=1 and compare known bytes | The setting does not select a numeric code page. A substituted character can be written successfully. Keep ForceOEMCP off unless required by a tested application. |
+| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) still detects loss under C.UTF-8. Bind data separately from SQL text. |
+| Part numbers | Preserve original text and use BINARY for exact keys | Greek mu and the micro sign can compare equal under full folding. Latin A, Greek alpha and Cyrillic A remain distinct. |
+| User search | Use explicit versioned functions on both operands | Locale-sensitive sorting, accent stripping, width conversion and grapheme segmentation are separate requirements. |
+
+Use synthetic data before enabling writes in a new client. Check the
+stored bytes independently with SQLite, for example
+`SELECT tag, typeof(value), hex(value) FROM parts ORDER BY tag`.
+A font, bidirectional layout or a grid ending at the first NUL can
+misrepresent a correct value. A matching screenshot alone cannot prove
+a round trip. Treat DSNs, paths, SQL and trace files as private.
+
+## Driver audit
+
+The baseline is 0.11.0, SQLite 3.55.0, source `13382cc`. The test work
+leaves the driver, default settings, file format and indexes intact.
+
+- [sqlite3odbc.c](../../sqliteodbc-0.99991/sqlite3odbc.c) checks wide
+  statement input in `prepare_wide`. `result_wide_text` validates a sized
+  UTF-8 span. `utf8_chunk_bytes` protects unconverted UTF-8 boundaries.
+  The Windows legacy conversion uses a different path. Do not infer DBCS
+  chunk safety from UTF-8 tests.
+- In these builds SQLWCHAR uses two bytes. SQL text lengths in W calls
+  count UTF-16 units. Parameter indicators, column capacities and
+  SQLGetData lengths count bytes. An explicit length preserves U+0000
+  inside bound data. SQL_NTS ends there. A supplementary scalar takes
+  two UTF-16 units. A displayed symbol can contain several scalars.
+- On modern Windows, `wmb_to_utf_sized` and `utf_to_wmb_sized` select
+  CP_THREAD_ACP with ANSI file APIs and CP_OEMCP otherwise. Log the
+  thread locale and file API mode alongside ACP and OEM. Verify both
+  conversion directions. See Microsoft's [input](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-multibytetowidechar)
+  and [output](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
+  functions. CP1251 cannot cover the complete Kazakh alphabet.
+- [cis_unicode.c](cis_unicode.c) implements pinned Unicode 16 C/F
+  folding, explicit case conversion, NFC/NFD and scalar-based LIKE.
+  [Rules and limits](README.md) include expansion boundaries, embedded
+  NUL, invalid data, work limits and the separate read-only preview.
+  FTS tokenizers, built-in NOCASE and the default LIKE operator keep
+  their own semantics. A linguistic collation would require a new name,
+  pinned rules and a migration plan shared by every index writer.
+
+Try these direct queries in the packaged SQLite CLI. The columns should
+return 1, 0, 1, 0 and 1 respectively.
+
+~~~sql
+SELECT cis_like_u16_0('STRASSE','Straße'),
+       'İ' = 'i' COLLATE CIS_NOCASE_U16_0,
+       cis_nfc_u16_0('한') = cis_nfc_u16_0(char(0x1112,0x1161,0x11ab)),
+       'カタカナ' = 'ｶﾀｶﾅ' COLLATE CIS_NOCASE_U16_0,
+       'µ' = 'μ' COLLATE CIS_NOCASE_U16_0;
+~~~
+
+## Reproduction
+
+Use Python 3.11 or later from the checkout root. The demo command
+creates one new file with 52 synthetic rows. It refuses an existing
+path. The test runner uses its own temporary databases and profiles.
+
+~~~sh
+python3 -B cis-fork/tests/test_international.py --demo international.db
+python3 -B -m unittest discover -s cis-fork/tests -p test_unicode_collation.py
+~~~
+
+On Debian 13 amd64 set `package` to the verified, extracted Linux glibc
+package. The tests load its library directly by absolute path.
+
+~~~sh
+(cd "$package" && sha256sum --check --quiet SHA256SUMS)
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package"
+LC_ALL=ru_RU.utf8 python3 -B cis-fork/tests/test_international.py --linux "$package"
+LC_ALL=C PYTHONCOERCECLOCALE=0 PYTHONUTF8=1 python3 -B cis-fork/tests/test_international.py --linux "$package"
+~~~
+
+The [corpus](../tests/international_data.py) includes Cyrillic, Latin,
+Armenian, Georgian, Greek, Hebrew, Arabic, Persian, Urdu, Indic scripts,
+Thai, Khmer, Ethiopic, Chinese, Japanese, Korean and mixed engineering
+units. It exercises combining sequences, joiners, direction isolates,
+variation selectors, wildcard escaping, invisible spaces, NUL and empty
+text. Coverage is limited to the listed cases.
+
+| Tested on Debian 13 glibc amd64 | Observed result with 0.11.0 |
+| --- | --- |
+| Direct W, manager W, manager A with ASCII SQL | All six routes passed in each of C.UTF-8, ru_RU.utf8 and C. SQLConnect used StepAPI=0 and SQLDriverConnect used StepAPI=1. |
+| Each route | 52 inserts, changes and restores, exact UTF-8 and UTF-16 bytes, SQLBindCol, guarded chunks, 01004, EOF, binary order and independent SQLite integrity and readback. |
+| Each W route | Unicode SQL literals, paths and 48 identifier cases through SQLTables, SQLColumns and SQLGetDiagRec. The A completed string in this suite uses an ASCII filename. |
+| Search and boundaries | 26 comparison pairs, folded order with binary tie break, SQLPutData one byte at a time, NULL versus empty, malformed input and binary retry after 22018. |
+| Native Unicode module | All 31 tests passed, including generated table checks, UCD conformance and preview restrictions. This uses a separate local test extension. |
+
+## Linux ANSI findings
+
+Run both strict probes separately. The current baseline returns a
+nonzero exit status for each. Keep these failures visible when assessing
+an upgrade. The system comparison uses the system loader search path.
+Run it outside the package wrapper.
+
+~~~sh
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe --system-manager
+~~~
+
+Both bundled and Debian unixODBC 2.3.12 reproduced the same five
+mismatches in C.UTF-8. In C, two more literals failed (Ё and 日本).
+
+- SQLExecDirectA returned success but changed literals containing 𠀀,
+  🔌 or a mixed joiner sequence. For 🔌 the expected UTF-8 was
+  `F09F948C` and the query returned `C3B0C29FC294C28C`. The pinned
+  manager source in unixODBC-source.tar.gz, DriverManager/SQLExecDirect.c
+  and __info.c, shows conversion before the wide driver entry point.
+  The observed bytes match the byte-wise fallback in ansi_to_unicode_copy.
+  An isolated IconvEncoding setting did not clear this failure here.
+- SQLDriverConnectA returned a completed string with the wrong path
+  for a name containing 🔌. For a BMP-only name the path survived but
+  the reported length was nine below the encoded byte count. Do not
+  replay a damaged string. Use SQLDriverConnectW or connect by an ASCII
+  DSN name with a stored Unicode database path.
+
+These findings concern manager conversions. The existing private
+SQLGetDiagFieldA patch addresses a different diagnostic. Keep W calls
+and bound parameters as positive controls before considering manager
+changes. Never try to guess and undo a conversion inside the driver.
+
+## Windows and remaining checks
+
+The [x64 launcher](../tests/test_windows_international.py) expects a
+verified kit with TEST-SHA256SUMS and the original 0.11.0 combined package
+in the acceptance share layout. It checks the installed DLL, records each
+temporary User DSN and saves synthetic databases and a timestamped log.
+Windows evidence for this corpus is pending.
+
+| Probe | Coverage |
+| --- | --- |
+| Win32 conversion only | CP1250–1258, 874, 932, 936, 949, 950, 437, 850, 852, 866, 65001. Report unavailable pages and exact round trips separately. |
+| Actual ODBC | Direct and manager W, manager A with ASCII statements and UTF-8 CHAR data at OEMCP=0. A separate OEMCP=1 DSN checks only values that round-trip on the active conversion path. |
+
+Additional machines are needed for real DBCS and UTF-8 system profiles,
+legacy Linux locales and other ABIs. Check split multibyte characters,
+substitution, output lengths and diagnostics on those profiles. A Win32
+conversion result cannot qualify the Windows manager on a different ACP.
+macOS and four-byte SQLWCHAR configurations remain unverified. Client
+rendering, UI translation and live editing are separate work.

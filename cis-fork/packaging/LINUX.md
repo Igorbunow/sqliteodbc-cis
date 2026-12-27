@@ -42,6 +42,13 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 2.3.12 converted Cyrillic SQL literals incorrectly before SQLite
 evaluated them. Wide calls preserved the text in both locales.
 
+In C.UTF-8, unixODBC 2.3.12 also changed SQLExecDirectA literals with
+supplementary characters and returned a damaged SQLDriverConnectA
+string for a path containing one. This affected both managers on
+Debian 13 amd64. Use SQLDriverConnectW and SQLExecDirectW for multilingual
+text or an ASCII DSN name and ASCII SQL with bound SQL_C_WCHAR values.
+See the [strict reproducer](../unicode/INTERNATIONAL.md#linux-ansi-findings).
+
 ## Multi-file profiles in 0.11.0-alpha.1
 
 This opt-in feature belongs to a named DSN. For example, a working

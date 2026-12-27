@@ -1292,6 +1292,20 @@ The driver does not follow CURRENT automatically. Snapshots contain all
 columns. OS identity rules and multi-writer synchronization remain separate
 decisions.
 
+## 0.12.0 · international ODBC coverage
+
+The [audit and tests](unicode/INTERNATIONAL.md) cover 52 catalogue
+samples and 26 comparison pairs on released binaries. Debian 13 amd64
+passed six parameter and wide SQL routes in three locales. The separate
+ANSI probe exposed supplementary literal corruption, damaged completed
+paths and length discrepancies in both unixODBC managers. Keep it strict.
+Windows x64 acceptance and actual DBCS system profiles remain open.
+
+Before changing a manager, require byte-exact round trips, correct
+reported lengths, no loss on invalid input, existing diagnostics coverage
+and a cross-architecture check. Preserve default SQLite semantics and
+all existing versioned collation names.
+
 ## Later work
 
 Consider a separate XP/Vista compatibility build with the pinned SQLite

@@ -3,6 +3,9 @@
 `CIS_NOCASE_U16_0` implements locale-independent full default Unicode case folding using C and F mappings (not simple S or Turkic T mappings), followed by lexicographic code-point comparison. It does not normalize, implement linguistic sorting, or override SQLite built-ins by default. Invalid UTF-8 bytes are consumed individually and ordered after valid scalar values. Embedded NUL is not a terminator. The comparator allocates no memory. The fork registers these functions in the bundled Windows and Linux builds. The upstream defaults remain unchanged.
 
 
+See [multilingual catalogues](INTERNATIONAL.md) for ODBC bindings,
+tested code paths, the Linux ANSI limitations and reproducible checks.
+
 ## Canonical normalization
 
 `cis_nfd_u16_0(text)` decomposes and canonically orders text.

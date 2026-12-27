@@ -25,6 +25,12 @@ permissions.
 | Linux riscv64 · [glibc](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-riscv64-0.11.0.tar.gz) · [musl](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/sqliteodbc-cis-linux-riscv64-musl-0.11.0.tar.gz) | Experimental RV64GC LP64D. |
 | [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/build-info.txt) | Verify downloads and identify the source revision. |
 
+**Multilingual data.** Prefer wide ODBC calls and bind text as SQL_C_WCHAR.
+On Linux, unixODBC 2.3.12 can silently change supplementary characters
+in ANSI SQL literals even in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
+includes examples, a demo database generator and tested client settings.
+[Share a compatibility result](CONTRIBUTING.md) for a working or failing client.
+
 **Windows.** Close ODBC clients and uninstall the previous CIS version
 before upgrading. One [combined installer](cis-fork/README.md#combined-windows-installer)
 manages all three architectures. The Windows programs use a self-signed
