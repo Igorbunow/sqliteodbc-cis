@@ -1278,7 +1278,8 @@ Publish a (11 × 2), then b (13 × 3), then roll back to a. A fresh
 connection must keep using the saved paths until both are explicitly
 changed. After reconnecting to a, readers held open on a and b must
 still return 22 and 39 respectively. Verify both sets and temporary
-DSN cleanup. Windows x64 acceptance is pending.
+DSN cleanup. [Windows x64 acceptance](tests/WINDOWS-ACCEPTANCE.md#named-dsn-snapshot-rollback)
+passed all eight checks on the installed 0.11.0 release.
 
 On Debian 13 amd64, run `python3 -B cis-fork/tests/test_snapshot_dsn.py "$package"`
 with the extracted glibc package. All eight checks passed with the

@@ -1,5 +1,35 @@
 # Windows driver acceptance
 
+## Named DSN snapshot rollback
+
+Run `20261227T052224.874515Z` used the installed 0.11.0 x64 driver and
+cis-snapshot from `13382cc` with [test_snapshot_dsn.py](test_snapshot_dsn.py)
+from `fb6cbd4`. The 27 package entries, installed DLL and tool hashes
+matched. All 12 test scripts matched the kit manifest and Git.
+
+| Windows ODBC manager, wide calls | Joined value |
+| --- | --- |
+| Initial reader on a, then fresh login after publishing b before editing the DSN | 22, 22 |
+| Original reader and new reader after selecting both b paths | 22, 39 |
+| Fresh login after rollback before editing the DSN | 39 |
+| Fresh login after restoring both a paths, then retained b and a readers | 22, 39, 22 |
+
+Each check rejected the restricted column and prepared wildcard with
+42501 in both catalogs. Updates to explicitly granted columns failed
+with 25006 under RO file modes. The join still worked after each group
+of refusals. The temporary User DSN key and list entry were removed.
+
+On Debian, independent SHA3-256 checks linked CURRENT (a, previous b)
+to both manifests and all four images. The Linux verifier initially
+rejected the writable evidence copies. Restoring read-only mode on the
+local copies alone allowed `cis-snapshot current` and both `verify`
+calls to pass. The packaged 0.11.0 SQLite CLI returned four successful
+integrity checks, 11 × 2 = 22 and 13 × 3 = 39. Both hidden markers in
+each join matched the selected set. Access rules apply to the DSN.
+The underlying images retain the full data.
+
+Log SHA-256 `c4033d8a997bfe8052e3eeaffa30ff8791d8f7d7bc76f5f8d2bcafdd53c6cda1`.
+
 ## GitHub release v0.11.0
 
 [Stable 0.11.0](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.11.0)
