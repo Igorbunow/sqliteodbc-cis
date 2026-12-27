@@ -506,8 +506,9 @@ installation, check the profile and DSN before changing Windows settings.
    Size=14
    ```
 
-   The verified size was 14. Try `Size=10` for a more compact grid and
-   recheck the descriptions. Leave the font family unchanged.
+   Size 14 was verified. For a compact grid try `Size=10` and recheck
+   the descriptions. Keep MS UI Gothic. In our comparison, switching
+   to Meiryo UI brought back garbled Japanese and Cyrillic text.
 4. **Load the copy.** Close other Capture instances. In **Win+R** use the
    following command, adjusting the executable path for your installation.
    Pass the **directory** to `-i`. Capture appends `Capture.INI` itself.
@@ -535,10 +536,10 @@ installation, check the profile and DSN before changing Windows settings.
 set **Property** to Description and **Compare** to Contains, then enter
 the text alone in **Value**. Clear the previous condition each time.
 With UnicodeSearch off, the native grid returned the expected rows for
-nine literal searches including 電, コンデンサ and Резистор. The Cyrillic
-letters looked widely spaced. Both the stored word and the SQL pattern
-contained eight consecutive letters. Check the text before editing
-catalogue data to correct an apparent display problem.
+[twelve literal searches](tests/ORCAD-UNICODE-ACCEPTANCE.md#native-contains-results-on-alpha4)
+including 電, コンデンサ and Резистор. The grid displayed Cyrillic letters
+far apart. Both Резистор and the substring зис reached SQLite without
+internal spaces and found the same row. Keep the stored spelling intact.
 
 These results cover browsing and the tested searches in CP932.
 Case folding, unrestricted Unicode, schematic transfer and writes

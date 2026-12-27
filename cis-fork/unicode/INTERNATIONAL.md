@@ -262,10 +262,10 @@ steps](../README.md#japanese-text-in-cis-explorer). In a native x64 test
 on 0.12.0-alpha.4 the wizard and Property Editor could show Japanese
 while the CIS grid still displayed ƒJƒi for カナ. Loading the test profile
 with MS UI Gothic at size 14 restored all eight descriptions, including
-five Japanese examples, without changing database bytes. Nine live
+five Japanese examples, without changing database bytes. Twelve live
 [Contains searches](../tests/ORCAD-UNICODE-ACCEPTANCE.md#native-contains-results-on-alpha4)
-matched SQLite. Even when Russian letters appeared far apart in the
-grid, both the query and the stored word contained no internal spaces.
+across two runs matched SQLite. Both Резистор and зис found ML-02 even
+though the grid showed large gaps between the Russian letters.
 These are CP932 results for the tested inputs.
 
 ## Application checks

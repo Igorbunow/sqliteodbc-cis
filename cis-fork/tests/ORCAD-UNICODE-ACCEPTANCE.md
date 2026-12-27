@@ -1132,31 +1132,70 @@ The SQL pattern was exactly `%Резистор%`. A replay with a space between
 each letter returned no rows. The apparent gaps are visual. The evidence
 does not isolate the font metrics from the way the grid positions text.
 
-#### Case F for the remaining checks
+#### Follow-up queries and font comparison
 
-Use a copy of the working test profile. Keep the compact size at 10.
-If available, compare [Meiryo UI](https://learn.microsoft.com/en-us/typography/font-list/meiryo)
-with MS UI Gothic. Check the Cyrillic spacing and all five Japanese
-descriptions together. Keep MS UI Gothic as the verified fallback.
-After checking the selected INI path, run in x64 PowerShell
+The F plan used the E mapping with three follow-up terms. Two attempts
+to select F stopped during argument parsing. Both session logs listed
+only A through E. The search kit accepts A through E. The follow-up
+kit accepts A through F. Both files passed their own manifests and
+the old logs do not identify which file ran. The F profile passed a
+simulated client under Wine. The native evidence below comes from D.
+
+In types-20261227T222553.403963Z the operator used D with all three
+planned terms. The installed alpha.4 DLL matched, ACP and OEM were
+932, and LCID and Windows UI were 0x0411. The DBC and database hashes
+matched the initial values. The database was byte-identical to E.
+Both binding controls passed. All seven traced opens were read-only,
+all seven closed, and the temporary DSN was removed.
+
+| Screenshot | Description Contains | Screen and SQLite replay |
+| --- | --- | --- |
+| 01 | デン | ML-07 |
+| 02 | 電源 | No rows |
+| 03 | зис | ML-02 |
+
+All twelve native searches across E and D agreed with SQLite, including
+both no-match cases. The three False lines in the old D report checked
+for Resistor, 電子 and コンデンサ. Those checks did not cover the submitted
+substrings. The updated runner records its own path and profile list
+before parsing arguments and reports actual Description LIKE literals
+for unplanned D searches.
+
+Grid.png and Grid1.png show the same temporary DSN. The reported
+Meiryo UI trial in Grid.png garbled both Japanese and Russian. In
+Grid1.png all eight rows are readable again with the working profile.
+The screenshots do not establish the effective font face or size.
+Keep MS UI Gothic. In 03 both the query and the result look widely
+spaced, but the literal was exactly `%зис%` and matched `Резистор 10k`.
+Do not add spaces to the data.
+
+#### Transfer to the schematic on alpha.4
+
+D leaves Description ignored. Use the placement kit with the E mapping
+(`Ignore=0` for Description) and no manual search steps. Keep the working
+compact Japanese profile and global ODBC tracing off. Run in PowerShell
 
 ~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-followup-0ee7773\capture_field_types.py" --only F
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-place-0ee7773\capture_field_types.py" --only Placement
 ~~~
 
-At READY F select the new Follow64.DBC. This reuses E's data and
-Description transfer mapping. Save a fresh Grid.png in F-Follow64.
-Paste one line from its Terms.txt into Description > Contains at a time.
+At READY Placement use the new Transfer64.DBC. In a disposable project,
+check Transfer to Design for Description without saving the DBC. Place
+one ML-04 and one ML-02. Compare the Property Editor values with
+Expected.txt before and after saving, closing and reopening the project.
 
-| Screenshot | Term | Expected result |
-| --- | --- | --- |
-| Q1.png | デン | ML-07 |
-| Q2.png | 電源 | No rows |
-| Q3.png | зис | ML-02 |
+| PartNumber | Expected Description |
+| --- | --- |
+| ML-04 | 電子 10k |
+| ML-02 | Резистор 10k |
 
-In a disposable project check the placed ML-04 Description for 電子 10k
-before and after saving, closing and reopening the schematic. Keep the
-runner open and record Placed.png and Reopened.png. If already captured
-in E, retain the existing evidence. Restore the prior DBC and close
-Capture before finishing. Case F passed simulated queries and cleanup
-with the alpha.4 x64 DLL under Wine. Native F remains pending.
+Keep the runner open until both checks are complete. Save Placed.png
+and Reopened.png or the blocking dialog in Error.png next to Transfer64.DBC
+in tests/cis-0ee7773/logs/types-*/Placement-Transfer64. Restore the
+previous DBC and close Capture before ending the runner.
+
+Under Wine, the x64 alpha.4 DLL passed the controls directly and via
+the manager on a Japanese test thread. A simulated client verified
+the E mapping, both expected values and read-only access. Control-only
+and simulated rejection runs verified temporary DSN cleanup. Native
+placement and persistence in a saved design still require Capture.

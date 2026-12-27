@@ -28,6 +28,7 @@ class Profile(NamedTuple):
     sql_type: int
     size: int
     searches: tuple = ()
+    transfer: bool = False
 
 
 # Each term is pasted separately into Description / Contains.
@@ -51,8 +52,9 @@ PROFILES = {
     'B': Profile('W64', 'VARCHAR(64)', 0, -9, 64),
     'C': Profile('Char64', 'VARCHAR(64)', 1, 12, 64),
     'D': Profile('Japan64', 'VARCHAR(64)', 1, 12, 64),
-    'E': Profile('Search64', 'VARCHAR(64)', 1, 12, 64, SEARCHES),
-    'F': Profile('Follow64', 'VARCHAR(64)', 1, 12, 64, FOLLOW_UP),
+    'E': Profile('Search64', 'VARCHAR(64)', 1, 12, 64, SEARCHES, transfer=True),
+    'F': Profile('Follow64', 'VARCHAR(64)', 1, 12, 64, FOLLOW_UP, transfer=True),
+    'Placement': Profile('Transfer64', 'VARCHAR(64)', 1, 12, 64, transfer=True),
 }
 
 
@@ -137,7 +139,7 @@ def write_dbc(path, template, dsn, profile):
         content, count = re.subn(fr'<{field}>-?\d+</{field}>'.encode(),
                                  f'<{field}>{value}</{field}>'.encode(), content)
         require(count == len(FIELDS), f'Wrong count of {field}')
-    if profile.searches:
+    if profile.transfer:
         # Preserve the template byte for byte except for the Description transfer flag.
         blocks = re.findall(rb'<DbFieldDef\b.*?</DbFieldDef>', content, re.S)
         descriptions = [b for b in blocks if b'<DBFieldName>Description</DBFieldName>' in b]
@@ -236,7 +238,7 @@ def control(dll, dsn, fields, rows, codec, searches=()):
                 api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
 
 
-def trace_report(path, db, words, searches=()):
+def trace_report(path, db, baseline=(), searches=()):
     """A rejected DBC can produce no SQL. Do not mistake this for a passing grid."""
     if not path.is_file():
         return 'NO TRACE. Check the screenshot for a DBC rejection or a connection error.'
@@ -250,7 +252,7 @@ def trace_report(path, db, words, searches=()):
     selects = [s for s in data.splitlines() if re.match(r'^\s*SELECT\b', s, re.I)]
     filters = [s for s in selects if re.search(r'\bLIKE\b', s, re.I)]
     print('Read-only opens', len(opened), 'LIKE statements', len(filters))
-    field = r'\bDescription"?\s+' if searches else ''
+    field = '' if baseline else r'\bDescription"?\s+'
     pattern = field + r"\bLIKE\s+'((?:[^']|'')*)'"
     literals = [s.replace("''", "'") for query in filters for s in re.findall(pattern, query, re.I)]
     if searches:
@@ -258,9 +260,11 @@ def trace_report(path, db, words, searches=()):
         for i, (word, _) in enumerate(searches, 1):
             print(f'Q{i} {word} exact Description LIKE pattern count', literals.count('%' + word + '%'))
         print('Check the screenshots for input, results and schematic transfer.')
-    elif filters:
+    elif baseline and filters:
         for i in (0, 3, 6):
-            print(f'ML-{i+1:02} exact text in quoted LIKE pattern', any(words[i] in s for s in literals))
+            print(f'ML-{i+1:02} exact text in quoted LIKE pattern', any(baseline[i] in s for s in literals))
+    elif filters:
+        print('Description LIKE literals', literals)
     if not any(re.search(r'FROM\s+"?Component"?\s+WHERE\s+"?PartType"?\s*=\s*\'Resistor\'', s, re.I)
                and 'Description' in s for s in selects):
         return 'NO EXPLORE QUERY. Review the screenshot and trace.'
@@ -294,13 +298,16 @@ def trial(folder, tag, dll, template, check_only):
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
     searches = profile.searches
-    legacy = int(tag == 'D' or bool(searches))
+    legacy = int(tag in ('D', 'E', 'F', 'Placement'))
     words = japanese_markers(folder) if legacy else baseline
     rows = fixture(db, words, profile)
     before = digest(db)
     print('Database SHA256', before)
     if searches:
         (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in searches), encoding='utf-8-sig')
+    elif tag == 'Placement':
+        expected = [f'{rows[i][0]}\t{rows[i][5]}' for i in (3, 1)]
+        (folder / 'Expected.txt').write_text('\n'.join(expected), encoding='utf-8-sig')
     elif not legacy:
         references(folder)
         (folder / 'Terms.txt').write_text('\n'.join(words[i] for i in (0, 3, 6)), encoding='utf-8-sig')
@@ -324,7 +331,13 @@ def trial(folder, tag, dll, template, check_only):
                 winreg.SetValueEx(key, 'Tracefile', 0, winreg.REG_SZ, str(trace))
             print('READY', tag, name)
             print('Select this file in CIS Configuration', dbc)
-            print('Explore > Component > Resistor. Save Grid.png or Error.png in\n', folder)
+            print('Explore > Component > Resistor. Save screenshots in\n', folder)
+            if tag == 'Placement':
+                print('No queries. Check Description > Transfer to Design. Use a disposable project only.')
+                print('Place ML-04 and ML-02. Compare Description with Expected.txt in Property Editor.')
+                print('Save Placed.png. Save and reopen the test project. Save Reopened.png or Error.png.')
+            else:
+                print('Save Grid.png or Error.png.')
             if searches:
                 print('Query > Description > Contains. Paste one line of Terms.txt, without wildcards.')
                 print('Clear the previous filter each time. Include the input and result in each screenshot.')
@@ -332,10 +345,10 @@ def trial(folder, tag, dll, template, check_only):
                     result = ', '.join(expected) if expected else 'no rows'
                     print(f'Q{i}.png  Paste [{word}] without brackets  Expected {result}')
                 print('Check ML-04 Description on a disposable schematic only. See README.en.txt.')
-            elif legacy:
+            elif tag == 'D':
                 print('Widen Description. Include ML-03, ML-04, ML-05 and ML-07 in Grid.png.')
                 print('If cell copy is supported, paste ML-03 to ML-05 into Notepad and save Copy.txt as UTF-8.')
-            else:
+            elif not legacy:
                 print('Description Contains using Terms.txt. Expected ML-01, ML-04, ML-07.')
             print('Restore the original DBC and close Capture completely before continuing.')
             note = input('Optional result (OK, blank, garbled, rejected, skipped). Press Enter to continue > ')
@@ -347,13 +360,13 @@ def trial(folder, tag, dll, template, check_only):
     if check_only:
         return 'Control only. No Capture test.'
     print('Screenshots', sorted(p.name for p in folder.glob('*.png')))
-    return trace_report(trace, db, words, searches)
+    return trace_report(trace, db, baseline=() if legacy else baseline, searches=searches)
 
 
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', choices=PROFILES,
-                        help='Run one profile (D for display, E for search, F for remaining checks)')
+                        help='D for display, E or F for searches, Placement for schematic properties only')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
@@ -394,6 +407,7 @@ if __name__ == '__main__':
         tee = Tee(log)
         with redirect_stdout(tee), redirect_stderr(tee):
             print('Session', folder)
+            print('Runner', Path(__file__).resolve(), 'profiles', ', '.join(PROFILES))
             try:
                 run(folder)
             except (Exception, KeyboardInterrupt):
