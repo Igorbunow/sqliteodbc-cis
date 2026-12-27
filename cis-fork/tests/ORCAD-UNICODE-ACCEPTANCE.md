@@ -861,3 +861,57 @@ the three metadata and binding checks using wide ODBC entry points.
 A test client replayed the Explore and three LIKE queries for each
 case. Separate control-only and simulated rejection runs checked
 temporary DSN cleanup. Capture on Windows ACP 932 remains to be tested.
+
+#### Native matched-type results and Japanese byte probe
+
+In types-20261227T192215.637311Z the installed x64 alpha.4 DLL matched
+the package. Python reported ACP and OEM 932, thread LCID 0x0411 and
+Windows UI 0x0419. The Capture thread locale was not recorded in this
+run. All three DBCs matched SQLColumnsW and SQLDescribeColW. The
+independent client read 56 exact values per binding per profile (336
+total). All three temporary DSNs were removed. Each Capture trace
+showed two read-only opens and the Resistor grid query. None showed
+a Description search. Direct SQLite integrity checks passed and LIKE
+found ML-01, ML-04 and ML-07 in each database.
+
+| Case | CIS Explorer screenshot |
+| --- | --- |
+| A and B | Eight Component rows with all seven fields blank, even PartNumber |
+| C | ASCII intact, Café displayed as CafÃ© and Ω as Î©, Japanese garbled |
+
+B and C used byte-identical databases. Matching wide metadata and
+shortening the fields did not restore the grid. C used UTF-8 output
+(OEMCP=0). The screenshot fits Western decoding of those bytes.
+The SQL logs do not identify the decoder or show Capture bindings.
+
+Case D is opt-in. Keep the installed DLL, Japanese system locale and
+existing A/B/C runner. With Capture closed, run the updated sibling
+copy in 64-bit PowerShell.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-0ee7773\capture_field_types.py" --only D
+~~~
+
+D retains the SQL_VARCHAR(64) mapping, NoWCHAR=1 and read-only policy
+of C. It sets OEMCP=1 and ForceOEMCP=1 with StrictOEMCP=0. The fixture
+uses CP932-representable text. The Python control checks exact CP932
+and UTF-16LE. At READY D open Japan64.DBC, widen Description and save
+Grid.png next to the DBC. If possible, copy the three descriptions
+ML-03 through ML-05 from the grid to UTF-8 Copy.txt. Restore the
+original DBC and close Capture before continuing.
+
+The first word in ML-03 is 電池. ML-05 contains a synthetic marker
+(“d’r) whose CP1251 and CP1252 encoding equals the CP932 encoding of
+電池. It is only a diagnostic. Do not transform catalogue data.
+
+| CHAR output | ML-03 prefix | ML-05 prefix |
+| --- | --- | --- |
+| CP932 | 93 64 92 72 | 81 67 64 81 66 72 |
+| CP1251 | 3F 3F | 93 64 92 72 |
+
+The x64 alpha.4 DLL produced both pairs under Wine with thread LCIDs
+0x0411 and 0x0419, directly and through the manager. A simulated client
+checked Explore, control-only and DBC rejection paths. A native D grid
+remains unverified. If only ML-05 shows 電池, test explicit CP932 output
+before proposing a driver option. If neither shows it, compare any copied
+text with the screenshot and check the client rendering path.

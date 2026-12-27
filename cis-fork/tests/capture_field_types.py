@@ -33,7 +33,25 @@ PROFILES = {
     'A': Profile('WLong', 'TEXT', 0, -10, 65536),
     'B': Profile('W64', 'VARCHAR(64)', 0, -9, 64),
     'C': Profile('Char64', 'VARCHAR(64)', 1, 12, 64),
+    'D': Profile('Japan64', 'VARCHAR(64)', 1, 12, 64),
 }
+
+
+def japanese_markers(folder):
+    # Synthetic probe only. Make the same bytes with CP932 or CP1251 output.
+    raw = '電池'.encode('cp932')
+    marker = raw.decode('cp1251')
+    require(raw.hex() == '93649272' and marker.encode('cp1252') == raw, 'Unexpected marker')
+    words = ('Resistor', 'Резистор', '電池', '電子', marker, '日本', 'コンデンサ', 'カナ')
+    lines = ['ID\tStored text\tCP932 bytes\tCP1251 bytes (with substitution)']
+    for index, word in enumerate(words, 1):
+        jp = word.encode('cp932')
+        require(jp.decode('cp932') == word, 'Lossy CP932 test input')
+        ru = word.encode('cp1251', errors='replace')
+        lines.append(f'ML-{index:02}\t{word}\t{jp.hex()}\t{ru.hex()}')
+        print(f'ML-{index:02} reference CP932 {jp.hex()} CP1251 {ru.hex()}')
+    (folder / 'Reference.txt').write_text('\n'.join(lines), encoding='utf-8-sig')
+    return words
 
 
 def require(condition, reason):
@@ -151,7 +169,7 @@ def grid_control(api, h, fields, rows, ctype, codec, capacity):
         print('PASS SQLDescribeColW and bound data', codec, len(rows), 'rows x', len(fields), 'fields')
 
 
-def control(dll, dsn, fields, rows):
+def control(dll, dsn, fields, rows, codec):
     from test_windows_international import loaded_driver
     from test_windows_odbc import ODBC, P
     api = ODBC()
@@ -168,7 +186,7 @@ def control(dll, dsn, fields, rows):
                 actual = catalog(api, h)
                 print('SQLColumnsW', actual)
                 require(actual == fields, f'Catalog differs from DBC {fields}')
-                grid_control(api, h, fields, rows, 1, 'utf-8', 255)
+                grid_control(api, h, fields, rows, 1, codec, 255)
                 grid_control(api, h, fields, rows, -8, 'utf-16le', 256)
             finally:
                 api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
@@ -190,12 +208,13 @@ def trace_report(path, db, words):
     print('Read-only opens', len(opened), 'LIKE statements', len(filters))
     literals = [s.replace("''", "'") for query in filters
                 for s in re.findall(r"\bLIKE\s+'((?:[^']|'')*)'", query, re.I)]
-    for i in (0, 3, 6):
-        print(f'ML-{i+1:02} exact text in quoted LIKE pattern', any(words[i] in s for s in literals))
+    if filters:
+        for i in (0, 3, 6):
+            print(f'ML-{i+1:02} exact text in quoted LIKE pattern', any(words[i] in s for s in literals))
     if not any(re.search(r'FROM\s+"?Component"?\s+WHERE\s+"?PartType"?\s*=\s*\'Resistor\'', s, re.I)
                and 'Description' in s for s in selects):
         return 'NO EXPLORE QUERY. Review the screenshot and trace.'
-    return 'Read-only Explore query recorded. Rendering and search results need visual review.'
+    return 'Read-only Explore query recorded. Review the screenshot separately.'
 
 
 def removed(winreg, name, section):
@@ -216,7 +235,7 @@ def removed(winreg, name, section):
 
 def trial(folder, tag, dll, template, check_only):
     import winreg
-    from capture_grid_encoding import WORDS, references
+    from capture_grid_encoding import WORDS as baseline, references
     from test_windows_odbc import ODBC_INI, user_dsn
 
     profile = PROFILES[tag]
@@ -224,12 +243,15 @@ def trial(folder, tag, dll, template, check_only):
     folder.mkdir()
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
-    rows = fixture(db, WORDS, profile)
+    legacy = int(tag == 'D')
+    words = japanese_markers(folder) if legacy else baseline
+    rows = fixture(db, words, profile)
     before = digest(db)
     print('Database SHA256', before)
-    references(folder)
-    (folder / 'Terms.txt').write_text('\n'.join(WORDS[i] for i in (0, 3, 6)), encoding='utf-8-sig')
-    with user_dsn(winreg, db, dll, 0, 0, profile.nowchar) as name:
+    if not legacy:
+        references(folder)
+        (folder / 'Terms.txt').write_text('\n'.join(words[i] for i in (0, 3, 6)), encoding='utf-8-sig')
+    with user_dsn(winreg, db, dll, legacy, legacy, profile.nowchar) as name:
         print('Temporary User DSN', name, flush=True)
         fields = write_dbc(dbc, template, name, profile)
         original = digest(dbc)
@@ -241,7 +263,8 @@ def trial(folder, tag, dll, template, check_only):
                                      AdvisoryAccessMode=0, StrictOEMCP=0, CatalogMode='Standard',
                                      UnicodeSearch=0, Tracefile='').items():
                 winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
-        control(dll, name, fields, rows)
+        print('OEMCP and ForceOEMCP', legacy, 'NoWCHAR', profile.nowchar)
+        control(dll, name, fields, rows, 'cp932' if legacy else 'utf-8')
         print('PASS control', tag, 'DBC, SQLColumnsW, SQLDescribeColW, CHAR and WCHAR')
         if not check_only:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
@@ -249,7 +272,11 @@ def trial(folder, tag, dll, template, check_only):
             print('READY', tag, name)
             print('Select this file in CIS Configuration', dbc)
             print('Explore > Component > Resistor. Save Grid.png or Error.png in\n', folder)
-            print('Description Contains using Terms.txt. Expected ML-01, ML-04, ML-07.')
+            if legacy:
+                print('Widen Description. Include ML-03, ML-04, ML-05 and ML-07 in Grid.png.')
+                print('If cell copy is supported, paste ML-03 to ML-05 into Notepad and save Copy.txt as UTF-8.')
+            else:
+                print('Description Contains using Terms.txt. Expected ML-01, ML-04, ML-07.')
             print('Restore the original DBC and close Capture completely before continuing.')
             note = input('Optional result (OK, blank, garbled, rejected, skipped). Press Enter to continue > ')
             print('Operator observation', ascii(note))
@@ -260,13 +287,13 @@ def trial(folder, tag, dll, template, check_only):
     if check_only:
         return 'Control only. No Capture test.'
     print('Screenshots', sorted(p.name for p in folder.glob('*.png')))
-    return trace_report(trace, db, WORDS)
+    return trace_report(trace, db, words)
 
 
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=PROFILES, help='Repeat just one profile in a new folder')
-    parser.add_argument('--check', action='store_true', help='Check the three profiles without opening Capture')
+    parser.add_argument('--only', choices=PROFILES, help='Run one profile (D is the optional Japanese test)')
+    parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
             'Use Windows x64 Python with -I')
@@ -277,7 +304,7 @@ def run(folder):
     dll, template = inputs()
     print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')
     reports = {}
-    for tag in [args.only] if args.only else PROFILES:
+    for tag in [args.only] if args.only else ('A', 'B', 'C'):
         reports[tag] = trial(folder, tag, dll, template, args.check)
         print(tag, reports[tag])
     print('\nSUMMARY')
