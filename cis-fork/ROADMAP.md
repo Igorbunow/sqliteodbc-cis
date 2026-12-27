@@ -1299,7 +1299,9 @@ samples and 26 comparison pairs on released binaries. Debian 13 amd64
 passed six parameter and wide SQL routes in three locales. The separate
 ANSI probe exposed supplementary literal corruption, damaged completed
 paths and length discrepancies in both unixODBC managers. Keep it strict.
-Windows x64 acceptance and actual DBCS system profiles remain open.
+[Windows x64](tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
+passed all six routes with ACP 1251. Native DBCS and UTF-8 system
+profiles remain open.
 
 Before changing a manager, require byte-exact round trips, correct
 reported lengths, no loss on invalid input, existing diagnostics coverage

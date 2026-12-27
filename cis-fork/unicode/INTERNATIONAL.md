@@ -139,14 +139,17 @@ The [x64 launcher](../tests/test_windows_international.py) expects a
 verified kit with TEST-SHA256SUMS and the original 0.11.0 combined package
 in the acceptance share layout. It checks the installed DLL, records each
 temporary User DSN and saves synthetic databases and a timestamped log.
-Windows evidence for this corpus is pending.
+The [Windows x64 run](../tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
+passed all six routes on ACP 1251. All 52 samples survived each route.
+With OEMCP=1, eight samples could be represented exactly and all
+eight passed. This subset includes the empty string.
 
 | Probe | Coverage |
 | --- | --- |
 | Win32 conversion only | CP1250–1258, 874, 932, 936, 949, 950, 437, 850, 852, 866, 65001. Report unavailable pages and exact round trips separately. |
 | Actual ODBC | Direct and manager W, manager A with ASCII statements and UTF-8 CHAR data at OEMCP=0. A separate OEMCP=1 DSN checks only values that round-trip on the active conversion path. |
 
-Additional machines are needed for real DBCS and UTF-8 system profiles,
+Remaining targets include native DBCS and UTF-8 system profiles,
 legacy Linux locales and other ABIs. Check split multibyte characters,
 substitution, output lengths and diagnostics on those profiles. A Win32
 conversion result cannot qualify the Windows manager on a different ACP.

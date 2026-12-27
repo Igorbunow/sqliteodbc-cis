@@ -1,5 +1,43 @@
 # Windows driver acceptance
 
+## International catalogues on 0.11.0
+
+Run `20261227T054742.076908Z` used [kit fb9847e](test_windows_international.py)
+and the installed x64 release from `13382cc` on Windows build 22622,
+Python 3.14.11, ACP 1251, OEM 866, LCID 0x0419, ANSI file APIs.
+All nine scripts matched Git and the manifest. The 27 package entries
+and installed DLL hash matched. All seven temporary User DSNs were
+removed, including their list entries.
+
+| ODBC route | Scope | Result |
+| --- | --- | --- |
+| Direct W and manager W, OEMCP=0 | SQLConnect and SQLDriverConnect for each, StepAPI 0 and 1 respectively | Four passes, each with 52 samples, 26 comparison pairs and 48 Unicode table and column name cases |
+| Manager A, OEMCP=0 | ASCII SQL with bound UTF-8 and UTF-16 data, both connection paths | Two passes, each with 52 samples and 26 comparison pairs |
+| Manager A, OEMCP=1 | SQLConnect with the exact subset on the active Windows code page | All eight passed, including empty text. The other 44 were outside this test. |
+
+The Debian review used read-only copies. All seven database hashes
+matched the log. The packaged SQLite CLI returned clean integrity and
+foreign-key checks. All 320 stored rows matched the [corpus](international_data.py)
+in text type, UTF-8 hex and decoded value. The four W databases also
+retained every expected identifier pair.
+
+Win32 conversion alone reported these exact round trips out of 52.
+Each number counts complete samples, including empty text. The counts
+depend on the corpus and do not rank languages or certify ODBC profiles.
+
+| Code pages in order | Exact counts in order |
+| --- | --- |
+| 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258 | 8, 8, 8, 4, 9, 4, 4, 7, 8 |
+| 874, 932, 936, 949, 950 | 4, 8, 8, 8, 4 |
+| 437, 850, 852, 866, 65001 | 6, 7, 8, 5, 52 |
+
+CP1258 preserved the explicitly separated Vietnamese tone marks
+(`vi-tones`). The original `vi` sample did not round-trip exactly.
+Prefer wide bindings when the source code points must survive.
+See the [client guide](../unicode/INTERNATIONAL.md) for remaining scope.
+
+Log SHA-256 `0f4509e38c18d8bafa7c0a34c31c36ca75bf7ddd3c744777bc8a0e81b600aaa7`.
+
 ## Named DSN snapshot rollback
 
 Run `20261227T052224.874515Z` used the installed 0.11.0 x64 driver and
