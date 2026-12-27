@@ -1492,3 +1492,71 @@ succeeded. ARMv7 and RISC-V64 remain experimental.
 On glibc amd64, RC1 verified the Windows alpha.6 `cad` snapshot and
 repeated the [24 opens](#alpha6-windows-snapshots-on-linux) on the
 same set. All passed and every file retained its original hash.
+
+## 0.12.0 bundled unixODBC cis2
+
+Local Linux test packages `0.12.0-test.1` used signed commit `ee78aa2`,
+bundled SQLite 3.55.0 and unixODBC 2.3.12-cis2. The manager is private
+to the client process. No system libraries were replaced.
+
+### Reproducing the failure
+
+On Debian 13 amd64 in C.UTF-8, the 0.11.0 package failed the
+[ANSI probe](../unicode/INTERNATIONAL.md#linux-ansi-findings) on three
+SQL literals and two completed connection strings. A UTF-16 trial with
+the same driver restored the literals and paths. It still reported
+320 and 323 for outputs of 329 and 334 UTF-8 bytes. With cis2 both
+lengths matched exactly. A fresh process using the distribution manager
+and the same 0.12.0 driver reproduced all five original failures.
+
+### Package checks
+
+Run from the source checkout with a target Python and `LC_ALL=C.UTF-8`.
+Set `package` to the extracted directory and `commit` to the full source
+revision. For the two strict runs append `--regression --fixture "$legacy"`
+with the legacy FTS fixture.
+
+~~~sh
+python3 -B cis-fork/tests/test_linux_package.py "$package" --commit "$commit" --manager bundled
+~~~
+
+| Target | glibc | musl |
+| --- | --- | --- |
+| amd64 | Strict 15/15 | Express |
+| i386 | Strict 15/15 | Express |
+| arm64 | Express | Express |
+| armhf | Express | Express |
+| riscv64 | Express | Express |
+
+ARM and RISC-V ran under QEMU. The first glibc arm64 run stopped on
+𠀀. In the minimal cross sysroot, iconv_open returned EINVAL for both
+UTF-16LE directions and accepted UCS-2LE. Adding the target Debian
+libc6 gconv directory to GCONV_PATH cleared the failure with the same
+manager SHA-256. The glibc armhf and riscv64 runs used their respective
+target modules. See the [runtime check](../unicode/INTERNATIONAL.md#minimal-glibc-environments).
+The x86 runs used native execution, including 32-bit support outside
+the build sandbox. Alpine tests used isolated root filesystems.
+
+For all ten packages, the manifests, source revision, SQLite version
+and manager revision matched. The source archives contained the verified
+Debian inputs, both patches and the matching private build files.
+
+Every bundled run includes the UTF-8 probe with invalid input (22018),
+statement reuse, explicit byte lengths, length-only output and truncation
+(01004) inside two-, three- and four-byte characters. Both strict runs
+passed pyodbc and 126 diagnostic cases with zero ANSI exceptions.
+
+### Additional glibc amd64 checks
+
+- `test_international.py --linux "$package"` passed six routes with
+  52 samples and 26 comparison pairs per route. The separate
+  `--ansi-probe` passed in C.UTF-8 and ru_RU.utf8.
+- A local DSN-less check opened a mixed-script path with SQL_NTS and
+  explicit input length. All 51 NUL-free SQLExecDirectA literals matched
+  byte for byte. The main suite tests embedded NUL through bound data.
+- `test_linux_deployment.py "$package" --manager bundled --commit "$commit" --previous "$previous"`
+  passed private installation, simulated failures, upgrade from 0.11.0
+  (cis1), rollback, removal and reinstallation.
+
+These checks cover ordinary connections in UTF-8 locales. Pool hits,
+FILEDSN, SAVEFILE and legacy codesets remain outside the correction.

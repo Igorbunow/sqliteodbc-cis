@@ -139,6 +139,24 @@ It runs during bundled Linux package checks. This correction does not
 cover legacy locales, pooled returns, FILEDSN or SAVEFILE. Continue to
 use W calls for portable applications.
 
+### Minimal glibc environments
+
+The [Linux package checks](../tests/DIAGNOSTIC-ACCEPTANCE.md#0120-bundled-unixodbc-cis2)
+require UTF-8 and UTF-16LE conversion in both directions. A minimal
+cross-toolchain runtime can supply UCS-2LE while omitting the UTF-16
+gconv module. A UTF-8 locale alone then cannot preserve supplementary
+characters. With the target runtime and its own `iconv` tool, this
+command should print the original character.
+
+~~~sh
+printf '𠀀' | iconv -f UTF-8 -t UTF-16LE | iconv -f UTF-16LE -t UTF-8
+~~~
+
+On Debian, include the target architecture's libc6 gconv files in the
+runtime. For QEMU with an extracted sysroot, point `GCONV_PATH` in the
+guest process at its `usr/lib/<target-triplet>/gconv` directory. Run
+the ODBC probe above to verify the actual manager and driver.
+
 ## Windows and remaining checks
 
 The [x64 launcher](../tests/test_windows_international.py) expects a
