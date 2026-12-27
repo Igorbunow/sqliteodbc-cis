@@ -1,0 +1,172 @@
+"""Exercise both Compatibility pages on a disposable Windows User DSN.
+
+Called by test_windows_international with its verified DLL and open log.
+Only the calling thread's own modal dialog for the random profile is edited.
+"""
+from contextlib import closing, contextmanager
+import ctypes as C
+from ctypes import wintypes as W
+import sqlite3
+
+from test_cursor_values import CursorAPI, P, S, require
+from test_international import profile
+from test_windows_odbc import DRIVER, ODBC_INI
+
+DSN, TABS, PRESET, READ_ONLY, SEARCH = 400, 435, 450, 449, 429
+STRICT, IGNORE, FORCE_DB, ADVISORY, NOTE = 473, 461, 457, 456, 474
+OK, CANCEL, YES, NO = 1, 2, 6, 7
+
+
+class Header(C.Structure):
+    _fields_ = [('hwnd', P), ('id', C.c_size_t), ('code', W.UINT)]
+
+
+def exercise(folder, dll):
+    import winreg
+
+    driver = C.WinDLL(str(dll))
+    api = CursorAPI(driver, 'W', True)
+    user = C.WinDLL('user32')
+    timer = C.WINFUNCTYPE(None, P, W.UINT, C.c_size_t, W.DWORD)
+
+    def fn(name, result, *args):
+        f = getattr(user, name)
+        f.argtypes, f.restype = args, result
+        return f
+
+    parent = fn('GetDesktopWindow', P)()
+    active = fn('GetActiveWindow', P)
+    owner = fn('GetWindow', P, P, W.UINT)
+    item = fn('GetDlgItem', P, P, C.c_int)
+    enabled = fn('IsWindowEnabled', W.BOOL, P)
+    visible = fn('IsWindowVisible', W.BOOL, P)
+    send = fn('SendMessageW', C.c_ssize_t, P, W.UINT, C.c_size_t, C.c_ssize_t)
+    post = fn('PostMessageW', W.BOOL, P, W.UINT, C.c_size_t, C.c_ssize_t)
+    get = fn('GetWindowTextW', C.c_int, P, W.LPWSTR, C.c_int)
+    schedule = fn('SetTimer', C.c_size_t, P, C.c_size_t, W.UINT, timer)
+    kill = fn('KillTimer', W.BOOL, P, C.c_size_t)
+    driver.ConfigDSN.argtypes = [P, W.WORD, C.c_char_p, C.c_char_p]
+    driver.ConfigDSN.restype = W.BOOL
+
+    def text(hwnd):
+        buf = C.create_unicode_buffer(256)
+        get(hwnd, buf, len(buf))
+        return buf.value
+
+    @contextmanager
+    def visit(before, clicks, after, note='', answer=None, prompt=False):
+        # Let the modal loop process each command before inspecting the next window.
+        dialog, errors, replies = [], [], []
+        title = 'SQLite3 ODBC Driver Connect' if prompt else 'SQLite3 ODBC DSN Configuration (CIS fork)'
+
+        @timer
+        def tick(_hwnd, _msg, token, _time):
+            hwnd = active()
+            if not hwnd or not visible(hwnd):
+                return
+            try:
+                if dialog and owner(hwnd, 4) == dialog[0] and text(hwnd) == 'Confirm ReadOnly override':
+                    require(not replies and answer in (YES, NO), 'Unexpected confirmation')
+                    # WM_GETDLGCODE should identify No as DLGC_DEFPUSHBUTTON.
+                    require(send(item(hwnd, NO), 0x87, 0, 0) & 16, 'Expected No as the default')
+                    replies.append(answer)
+                    post(hwnd, 0x111, answer, 0)
+                    return
+                if text(hwnd) != title or text(item(hwnd, DSN)) != name:
+                    return
+                if replies == [NO]:
+                    post(hwnd, 0x111, CANCEL, 0)
+                    return
+                if dialog:
+                    return
+                tabs = item(hwnd, TABS)
+                if not visible(tabs) or send(tabs, 0x1304, 0, 0) < 2:
+                    return
+                send(tabs, 0x130c, 1, 0)  # TCM_SETCURSEL
+                send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))  # TCN_SELCHANGE
+                if prompt:
+                    require(not item(hwnd, IGNORE), 'DSN policy exposed in connection prompt')
+                else:
+                    require(send(item(hwnd, PRESET), 0x147, 0, 0) == 0, 'Expected Custom')
+                fields = (STRICT,) if prompt else (STRICT, IGNORE, FORCE_DB, ADVISORY)
+                for field in fields:
+                    control = item(hwnd, field)
+                    require(visible(control) and enabled(control), f'Unavailable checkbox {field}')
+
+                def flags():
+                    return tuple(send(item(hwnd, f), 0xf0, 0, 0) for f in fields)
+
+                require(flags() == before, f'Initial flags {flags()}')
+                for field in clicks:
+                    send(item(hwnd, field), 0xf5, 0, 0)  # BM_CLICK
+                require(flags() == after and text(item(hwnd, NOTE)) == note, f'Edited flags {flags()}')
+                dialog.append(hwnd)
+                post(hwnd, 0x111, CANCEL if answer == CANCEL else OK, 0)
+            except Exception as exc:
+                errors.append(exc)
+                kill(None, token)
+                if dialog and hwnd != dialog[0]:
+                    post(hwnd, 0x111, NO, 0)
+                post(dialog[0] if dialog else hwnd, 0x111, CANCEL, 0)
+
+        token = schedule(None, 0, 180, tick)
+        require(token, 'Cannot schedule dialog checks')
+        try:
+            yield
+        finally:
+            kill(None, token)
+        if errors:
+            raise errors[0]
+        require(dialog and replies == ([answer] if answer in (YES, NO) else []), 'Missing dialog or reply')
+
+    path = folder / 'compatibility.db'
+    with closing(sqlite3.connect(path)) as db:
+        db.execute('CREATE TABLE parts(value)')
+    with profile(folder, dll, path) as name:
+        off, pending, armed = (0, 0, 0, 0), (1, 1, 0, 0), (1, 1, 1, 1)
+        needs, warning = 'Needs both options above', 'May allow writes'
+        for label, before, clicks, after, note, answer, readonly in (
+                ('cancel', off, [STRICT, IGNORE], pending, needs, CANCEL, True),
+                ('inactive', off, [IGNORE, STRICT], pending, needs, YES, True),
+                ('decline', pending, [FORCE_DB, ADVISORY], armed, warning, NO, True),
+                ('activate', pending, [ADVISORY, FORCE_DB], armed, warning, YES, False),
+                ('reopen', armed, [ADVISORY, ADVISORY], armed, warning, None, False),
+                ('protected', armed, [READ_ONLY], armed, 'Read-only still applies', None, True),
+                ('decline reopening writes', armed, [READ_ONLY], armed, warning, NO, True),
+                ('unicode search', armed, [READ_ONLY, SEARCH], armed, 'Read-only still applies', None, True),
+                ('clear override', armed, [IGNORE, SEARCH], (1, 0, 1, 1), '', None, True),
+                ('clear', (1, 0, 1, 1), [STRICT, FORCE_DB, ADVISORY], off, '', None, True)):
+            with visit(before, clicks, after, note, answer):
+                saved = driver.ConfigDSN(parent, 2, DRIVER.encode('ascii'), f'DSN={name}\0\0'.encode('ascii'))
+            require(bool(saved) == (answer not in (NO, CANCEL)), label)
+            if saved:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
+                    values = tuple(winreg.QueryValueEx(key, field)[0] for field in
+                                   ('StrictOEMCP', 'IgnoreConnectionReadOnly', 'ForceDSNDatabase',
+                                    'AdvisoryAccessMode'))
+                require(values == tuple(map(str, after)), f'Saved flags {values}')
+            # An application cannot enable the override with a connection string.
+            with api.opened(f'DSN={name};ReadOnly=1;IgnoreConnectionReadOnly=1;') as conn:
+                require(f'ReadOnly={int(readonly)};' in api.completed, 'ReadOnly result')
+                with api.handle(3, conn) as st:
+                    rc = api.exec(st, api.inbuf('INSERT INTO parts VALUES (1)'), -3)
+                    api.ok(rc, label, (-1,) if readonly else (0,))
+            print('PASS Custom', label, flush=True)
+
+        with api.handle(1) as env:
+            api.ok(api.setenv(env, 200, P(3), 0), 'ODBC 3')
+            for initial in (0, 1):
+                with api.handle(2, env) as conn:
+                    out, size = C.create_string_buffer(8192), S()
+                    source = api.inbuf(f'DSN={name};OEMCP=1;StrictOEMCP={initial};')
+                    with visit((initial,), [STRICT], (1-initial,), prompt=True):
+                        rc = api.connect(conn, parent, source, -3, out, 4096, C.byref(size), 2)
+                    api.ok(rc, 'SQL_DRIVER_PROMPT')
+                    api.ok(api.disconnect(conn), 'Disconnect')
+                    result = out.raw[:2*size.value].decode('utf-16-le')
+                    require(f'StrictOEMCP={1-initial};' in result, 'Prompt setting')
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
+                    require(winreg.QueryValueEx(key, 'StrictOEMCP')[0] == '0', 'Prompt changed the DSN')
+        with closing(sqlite3.connect(path)) as db:
+            require(db.execute('SELECT count(*) FROM parts').fetchone() == (2,), 'Write policy')
+        print('PASS StrictOEMCP connection prompt and DSN isolation')

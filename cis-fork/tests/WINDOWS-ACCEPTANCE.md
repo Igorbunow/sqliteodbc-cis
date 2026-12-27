@@ -1,5 +1,28 @@
 # Windows driver acceptance
 
+## Windows 0.12.0-alpha.2 local checks
+
+The local combined build from `4774788` passed resource inspection for
+x86, x64 and ARM64. Both dialogs contain StrictOEMCP. Only the DSN editor
+contains the ReadOnly override. In a fresh Wine 10.0 prefix the installer
+deployed the exact x86 and x64 DLLs. Both passed installed CHAR probes
+with StepAPI 0 and 1 and strict mode off and on (120 checks).
+
+The [Compatibility checks](test_windows_compatibility.py) ran with the
+packaged x64 DLL in Wine on a private virtual display. Ten attempts to
+insert with ReadOnly=1 produced two rows, after deliberate activation
+and after reopening the confirmed DSN. The connection string could not
+enable the override. Declining confirmation preserved the stored choice.
+Saved read-only and Unicode search both prevented writes. Toggling
+StrictOEMCP in the connection prompt worked in both directions without
+changing the DSN. Separate preset checks covered cancellation, OrCAD CIS,
+Standard Unicode, Legacy ANSI and Altium. StrictOEMCP survived each preset.
+
+The native upgrade from alpha.1 uses `transition_windows.py --alpha122`
+with the test manifest digest. Allow the temporary Compatibility dialogs
+to close automatically. Check international.log for ten Custom passes
+and the connection prompt result. Native Windows acceptance is pending.
+
 ## International catalogues on 0.12.0-alpha.1
 
 Windows build 22622, x64 Python 3.14.11, ACP 1251, OEM 866 and LCID

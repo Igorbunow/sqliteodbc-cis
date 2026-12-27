@@ -123,6 +123,9 @@ def windows(evidence, dll=None):
     print('Windows build', sys.getwindowsversion().build, 'Python', sys.version.split()[0])
     with tempfile.TemporaryDirectory(prefix='cis-intl-') as tmp:
         folder = Path(tmp).resolve()
+        if (ROOT / 'test_windows_compatibility.py').is_file():
+            from test_windows_compatibility import exercise
+            exercise(folder, dll)
         run(folder, dll, 'odbc32.dll', evidence)
         legacy_dir = folder / 'Legacy'
         legacy_dir.mkdir()

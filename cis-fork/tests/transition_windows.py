@@ -57,25 +57,32 @@ DRAFT11 = PACKS / 'cis-13382cc'
 DRAFT11_SETUP = DRAFT11 / 'sqliteodbc-cis-windows-0.11.0.exe'
 ALPHA121 = PACKS / 'cis-308a535'
 ALPHA121_SETUP = ALPHA121 / 'sqliteodbc-cis-windows-0.12.0-alpha.1.exe'
-PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, ALPHA121)
-SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, ALPHA121)
+ALPHA122 = PACKS / 'cis-4774788'
+ALPHA122_SETUP = ALPHA122 / 'sqliteodbc-cis-windows-0.12.0-alpha.2.exe'
+INTERNATIONAL_KITS = (ALPHA121, ALPHA122)
+PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
+SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
-            ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11}
+            ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
+            ALPHA122: ALPHA121}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
              DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP,
              ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
-             ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP}
+             ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
+             ALPHA122: ALPHA122_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3',
          ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
-         ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1'}
+         ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
+         ALPHA122: '0.12.0-alpha.2'}
 REMOVERS = {
+    ALPHA122: '5ee82fa70aad5563e38b8d934cb7677ac9202ee926991e4497308be033c34f68',
     ALPHA121: 'd57979ed57a5f5c11fe0097d191b4f15f056ace0da23534bacd1242b49c0b9bc',
     DRAFT11: 'eb9ae36e8f3bca7a79fb2543ed521a2a96e9fb0181dc0feea961f88af770d61b',
     RC11: 'c3bfa4a7d1f9628c887220dc6067a7d418feda8e3a633f4c1447fdc532379e6e',
@@ -97,6 +104,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA122: ('46e82ee5eec9714d0515e4671443bd450ff4fe474b787fdfdceba42a9e08f22d',
+               '4774788213d6e2becf223b64c5f02c2d03d8079d', '0.12.0-alpha.2', 'local'),
     ALPHA121: ('16595e613a57bae4b86b6ca3b1f5f8b6fd822e791bfbdf0ffeb4c4ffdc2463ae',
                '308a535563a6b2e41d09663177bea674e8e024a8', '0.12.0-alpha.1', 'local'),
     DRAFT11: ('d9b30d0307a8d81480ef422255cf6bc49b7b82aa58cb32a0d3ff5c3113a01336',
@@ -844,11 +853,11 @@ def upgrade_pair(root, log, pin, files, candidate):
     return True if start == previous else None
 
 
-def international(root, log, pin, files):
+def international(root, log, pin, files, candidate):
     """Run in fresh child processes so the driver is released before the next suite."""
     verify(HERE, 'TEST-SHA256SUMS', pin)
-    packages(ALPHA121)
-    state(root, ALPHA121)
+    packages(candidate)
+    state(root, candidate)
     for arch in ARCHES:
         probe = f'{arch}/{abi.PROBE}'
         require(digest(HERE / probe) == files[probe], f'Changed {probe}')
@@ -861,6 +870,8 @@ def international(root, log, pin, files):
                 print(*output, sep='\n')
                 require(child.returncode == 0 and f'PASS {mode} StepAPI={step}' in output,
                         f'Incomplete {arch} {mode} StepAPI={step}')
+    if candidate == ALPHA122:
+        print('Testing Compatibility on a temporary User DSN. Let the dialogs close automatically.', flush=True)
     child = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
                             str(HERE / 'test_windows_international.py'), pin], cwd=log, timeout=600,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -869,7 +880,7 @@ def international(root, log, pin, files):
     require(child.returncode == 0 and 'PASS Windows international' in output,
             'Check the separate international.log')
     verify(HERE, 'TEST-SHA256SUMS', pin)
-    state(root, ALPHA121)
+    state(root, candidate)
     print('PASS multilingual x64 catalogue and x86/x64 Windows CHAR conversions')
 
 
@@ -936,6 +947,8 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--alpha122', action='store_const', const=ALPHA122, dest='upgrade',
+                      help='Upgrade alpha.1 to 0.12.0-alpha.2 and check Compatibility and both clients.')
     mode.add_argument('--alpha121', action='store_const', const=ALPHA121, dest='upgrade',
                       help='Upgrade 0.11.0 to 0.12.0-alpha.1 and check multilingual data and both clients.')
     mode.add_argument('--draft11', action='store_const', const=DRAFT11, dest='upgrade',
@@ -1018,17 +1031,19 @@ def main():
                         if candidate in SNAPSHOT_KITS:
                             require('test_snapshot.py' in files, 'Snapshot checks are missing')
                             import test_snapshot
-                    if candidate == ALPHA121:
+                    if candidate in INTERNATIONAL_KITS:
                         require({'test_windows_international.py', 'test_international.py',
                                  'international_data.py'} <= files.keys(), 'Missing multilingual suite')
+                    if candidate == ALPHA122:
+                        require('test_windows_compatibility.py' in files, 'Missing Compatibility checks')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:
                         check_files(root / 'x64' / abi.DLL, log, views=candidate == ALPHA113,
                                     access=candidate == ALPHA114, columns=candidate == ALPHA115,
                                     snapshots=target if candidate in SNAPSHOT_KITS else None)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
-                    if candidate == ALPHA121:
-                        international(root, log, args.manifest, files)
+                    if candidate in INTERNATIONAL_KITS:
+                        international(root, log, args.manifest, files, candidate)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')
                     combined_x64(root, log, args.manifest, files, candidate=candidate)
