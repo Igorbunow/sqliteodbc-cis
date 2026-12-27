@@ -1384,3 +1384,40 @@ The log is tests/cis-0ee7773/logs/fonts-*/session.log. Under Windows
 Python in Wine, the check completed for 22 samples and preserved a
 synthetic profile byte for byte. A missing test profile produced CHECK.
 Wine font substitutions are specific to that environment.
+
+#### Native Windows font selection on JP01
+
+The probe in fonts-20261227T235627.336118Z completed with ACP 932 and
+UI language 0x0411. The four Windows UI samples (caption, menu, status
+and message) selected Yu Gothic UI with SHIFTJIS_CHARSET. All four
+measured 71 and 45 for the CP932 forms of R1 and R2, matching the
+Unicode controls. These samples do not measure the tabs in Capture.
+
+In the six fixed-height tests, requesting DEFAULT_CHARSET (1) selected
+SHIFTJIS_CHARSET (128) for each face. Explicit requests for 128 or
+ANSI_CHARSET (0) kept the requested character set. The table gives
+[measured widths](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gettextextentpoint32a)
+in logical units as R1 / R2 for a requested GDI height of -14.
+
+| Requested face | CP932 bytes with 128 | Same bytes with 0 |
+| --- | --- | --- |
+| MS Shell Dlg | 136 / 52 | 120 / 53 |
+| MS Shell Dlg 2 | 87 / 55 | 134 / 57 |
+| Segoe UI | 84 / 55 | 123 / 56 |
+| Tahoma | 87 / 55 | 134 / 57 |
+| MS UI Gothic | 136 / 52 | 120 / 53 |
+| Meiryo UI | 94 / 59 | 143 / 64 |
+
+For each face, both widths with 128 matched the intended Unicode text.
+Both widths with 0 matched the Windows-1252 interpretation instead.
+Even MS UI Gothic showed this difference. A Western character set or
+an earlier conversion in the inactive grid could explain the screenshots.
+The measurements neither identify the font used by Capture nor prove
+that it calls a particular GDI function.
+
+The private INI explicitly set MS UI Gothic and size 10 in
+`[CIS Spreadsheet]`. The probe found `[Property Spreadsheet Size]`
+and `[Spreadsheet]` but reported no font keys under either heading.
+The optional installation INI was absent at the tested path. The
+section names alone do not establish support for a Property Editor font
+override. Keep the working profile and Windows locale unchanged.
