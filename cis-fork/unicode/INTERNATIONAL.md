@@ -255,6 +255,17 @@ continuations and refused writes. Thread locales only count when the
 numeric Win32 control agrees. A process-local OEM check uses the actual
 OEM page. This does not establish native system coverage for every ACP.
 
+## Japanese catalogues in Capture CIS
+
+For Capture CIS 25.1, follow the [Windows, DSN and spreadsheet font
+steps](../README.md#japanese-text-in-cis-explorer). In a native x64 test
+on 0.12.0-alpha.4 the wizard and Property Editor could show Japanese
+while the CIS grid still displayed ƒJƒi for カナ. Loading the test profile
+with MS UI Gothic at size 14 restored all eight descriptions, including
+five Japanese examples, without changing database bytes. This is a
+CP932 browsing result. [The test record](../tests/ORCAD-UNICODE-ACCEPTANCE.md#japanese-grid-confirmed-on-alpha4)
+separates the grid result from SQL controls and search or transfer tests.
+
 ## Application checks
 
 Run these in separate processes from the checkout root with a verified

@@ -461,6 +461,78 @@ Clear it to restore the earlier behavior. Alternatively, use a fresh
 DSN name with a matching DBC. See [connection policies](COMPATIBILITY.md#windows-dsn-connection-policies)
 and [acceptance evidence](tests/ORCAD-UNICODE-ACCEPTANCE.md).
 
+### Japanese text in CIS Explorer
+
+On Windows 11 x64, Capture CIS 25.1 displayed all eight test descriptions
+with SQLiteODBC CIS 0.12.0-alpha.4. They included 電池, 電子, 日本, コンデンサ,
+カナ and Резистор. The last change that restored the grid was loading
+a Capture profile with a Japanese spreadsheet font. The same database
+had displayed garbled text even after the menus and tabs were readable.
+
+**Start with a test project and a dedicated read-only DSN.** Record your
+original language settings, DBC and INI location. On a Japanese Windows
+installation, check the profile and DSN before changing Windows settings.
+
+1. **Check Windows.** The successful configuration used Japanese (Japan)
+   for non-Unicode programs (CP932), with the UTF-8 beta option off.
+   Check **Region > Administrative > Change system locale** (`intl.cpl`).
+   A change affects other legacy applications on the computer and needs
+   a restart. Under **Settings > Time & language > Language & region**,
+   the display language was Japanese, the regional format Japanese
+   (Japan), the region Japan and the input method Microsoft IME for
+   Japanese. Sign out and back in after changing the display language.
+   Keep a familiar keyboard layout for sign-in. We did not establish
+   that each setting is necessary. Do not copy settings to other accounts
+   just to reproduce this test.
+2. **Check the mapping.** The test used ASCII identifiers, `VARCHAR(64)`
+   columns reported as `SQL_VARCHAR`, and a matching DBC (type 12, length
+   64). Its registered DSN used `NoWCHAR=1`, `OEMCP=1`, `ForceOEMCP=1`,
+   `StrictOEMCP=0`, `ReadOnly=1`, `ForceDSNDatabase=1`, `UnicodeSearch=0`
+   and `CatalogMode=Standard`. Leave write overrides off. Reconnect after
+   changing the DSN. ForceOEMCP enforces conversion using the active
+   Windows code page. It cannot select CP932. Keep SQLite text unchanged.
+3. **Set the grid font.** In Capture check Session Log or enter
+   `GetIniPath` in **View > Command Window**. Close Capture. Back up the
+   active `Capture.ini` and copy it into a new private folder, for example
+   `%LOCALAPPDATA%\CIS-JP-Font`. In this copy update the existing section
+   or add it once. Preserve other keys and the file encoding.
+
+   ```ini
+   [CIS Spreadsheet]
+   Font=MS UI Gothic
+   Size=14
+   ```
+
+   The verified size was 14. Try `Size=10` for a more compact grid and
+   recheck the descriptions. Leave the font family unchanged.
+4. **Load the copy.** Close other Capture instances. In **Win+R** use the
+   following command, adjusting the executable path for your installation.
+   Pass the **directory** to `-i`. Capture appends `Capture.INI` itself.
+
+   ```text
+   "C:\Cadence\SPB_25.1\tools\bin\Capture.exe" -i "%LOCALAPPDATA%\CIS-JP-Font"
+   ```
+
+   Verify the folder using `GetIniPath` before opening a project.
+   If ORCAP-5041 shows `Capture.ini\Capture.INI`, remove the file name
+   from the argument. Do not edit the fallback file in the Windows folder.
+5. **Verify and restore.** Select the test DBC in **Options > CIS
+   Configuration**. In **CIS Explorer > Explore**, compare Description
+   with known values. Check the grid itself, including kana and kanji.
+   Restore the prior DBC before removing the temporary DSN. Close Capture
+   and start it normally to return to the original profile.
+
+| Symptom | What to check |
+| --- | --- |
+| Question marks in wizard text or data | Check the display language and active legacy code page. A font cannot recover text already substituted with question marks. |
+| Menus read correctly but カナ looks like ƒJƒi in the grid | Verify the selected INI and the spreadsheet font. Check whether the grid size changed. |
+| Even ASCII part numbers are blank | Check the DBC against the ODBC types. Both wide profiles showed empty fields in this test. |
+
+This is a browsing result for text representable in CP932. It does not
+establish unrestricted Unicode, search, schematic transfer or write
+support. With StrictOEMCP off, conversion can silently substitute
+characters. Verify round trips separately before permitting writes.
+
 ### BIGINT options for Capture
 
 Choose the scope of the mapping first. Neither method changes the SQLite schema.

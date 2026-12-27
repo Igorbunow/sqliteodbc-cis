@@ -1,6 +1,10 @@
 # OrCAD CIS Unicode search comparison
 
-For the current [RC1 Capture results](WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
+For the 0.12.0-alpha.4 [Japanese grid result](#japanese-grid-confirmed-on-alpha4)
+and [configuration steps](../README.md#japanese-text-in-cis-explorer),
+see the Windows x64 checks below.
+
+For the earlier [RC1 Capture results](WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
 and [configuration guide](../README.md#capture-cis-251-on-windows-x64),
 use the linked sections. The following entries document previous tests.
 
@@ -915,3 +919,178 @@ checked Explore, control-only and DBC rejection paths. A native D grid
 remains unverified. If only ML-05 shows 電池, test explicit CP932 output
 before proposing a driver option. If neither shows it, compare any copied
 text with the screenshot and check the client rendering path.
+
+#### Native D with Japanese system locale and Russian Windows UI
+
+In types-20261227T193622.107825Z the alpha.4 x64 DLL matched the kit.
+The control process reported ACP/OEM 932, thread LCID 0x0411 and user
+UI language 0x0419. It verified seven SQL_VARCHAR(64) fields and all
+56 values in each of CP932 and UTF-16LE. The DBC and database hashes
+matched, SQLite integrity_check returned ok and the temporary DSN was
+removed. Capture used this DSN for Explore. Both opens were read-only.
+
+| Row | Stored first word | Grid prefix |
+| --- | --- | --- |
+| ML-01 | Resistor | Resistor |
+| ML-02 | Резистор | Ðåçèñòîð |
+| ML-03 | 電池 | ?? |
+| ML-04 | 電子 | ?? |
+| ML-05 | “d’r | “d’r |
+| ML-06 | 日本 | ?? |
+| ML-07 | コンデンサ | ????? |
+| ML-08 | カナ | ?? |
+
+All eight prefixes fit CP1251 output with substitution followed by
+Western decoding. In particular, ML-05 did not display 電池. This is
+an inference from the screenshot and the earlier alpha.3.1 trace.
+The D SQL log contains no bound bytes, thread locale or Description
+search. No plain-text copy was available to isolate painting.
+
+Two additional screenshots show the Database Configuration Wizard
+with question marks in explanatory text alongside a readable Japanese
+data source label, English controls and Russian navigation buttons.
+These are UI resources independent of the synthetic column values.
+
+Repeat D with the same user and Japanese Windows display language
+(0x0411). Keep CP932, UTF-8 beta off, the original Capture preferences
+and the same driver. Record any change to regional format, the exact
+Capture build, and compare the wizard and grid separately. Microsoft
+[recommends matching the UI and system locale](https://learn.microsoft.com/en-us/powershell/module/international/set-winsystemlocale?view=windowsserver2025-ps).
+
+#### Native D after switching the Windows display language to Japanese
+
+In types-20261227T210052.785403Z the user UI language changed from
+0x0419 to 0x0411. Python ACP/OEM 932 and thread LCID 0x0411 stayed
+the same. Both D runs used the same x64 DLL and byte-identical SQLite
+files. The DBCs differed only by the temporary DSN name. Both bindings
+passed all 56 values, including CP932 round trips. SQLite integrity
+passed, all four Capture opens were read-only, and the runner removed
+the DSN. No Description search, plain-text copy or write was recorded.
+
+The wizard text is legible in int2.png and int3.png. In int1.png the
+upper Property Editor buttons show Japanese, while several lower tabs
+and the grid in Grid.png show the same kind of corruption. The table
+below models the visible prefixes by encoding the expected text as
+CP932 and decoding the bytes as CP1252, omitting undefined bytes.
+
+| Source | Expected | CP932 hex | Western interpretation |
+| --- | --- | --- | --- |
+| ML-03 | 電池 | 93 64 92 72 | “d’r |
+| ML-04 | 電子 | 93 64 8E 71 | “dŽq |
+| ML-05 | “d’r | 81 67 64 81 66 72 | gdfr |
+| ML-06 | 日本 | 93 FA 96 7B | “ú–{ |
+| ML-08 | カナ | 83 4A 83 69 | ƒJƒi |
+| Probable Parts tab | パーツ | 83 70 81 5B 83 63 | ƒp[ƒc |
+| Probable Pins tab | ピン | 83 73 83 93 | ƒsƒ“ |
+
+The tab captions are independent of ODBC. The new pattern supports a
+Capture display issue. It does not identify the exact decoder, font or
+current Capture thread code page. The D trace only records SQL. Keep
+the driver defaults. The exact hotfix and regional format are unknown.
+
+The next test uses an isolated copy of the active Capture.ini with
+[CIS Spreadsheet], Font=MS UI Gothic and Size=14. Verify the selected
+copy in Session Log before opening the test project, then repeat D.
+The historical 17.2 setting and -i option still need confirmation on
+25.1. If the copy or a visible formatting change cannot be confirmed,
+the experiment is inconclusive.
+
+#### Readable Property Editor tabs and an unsuccessful profile selection
+
+Both types-20261227T211435.175122Z and types-20261227T212041.407634Z
+used the same alpha.4 x64 DLL, ACP/OEM 932 and user UI language 0x0411.
+The D databases were byte-identical to the preceding Japanese UI run.
+Only the temporary DSN names differed in the DBCs. The controls verified
+all 56 values per binding in CP932 and UTF-16LE in each run. The two
+traces recorded four and six read-only opens, respectively. Both DSNs
+were removed. Neither trace showed a Description search.
+
+In the first run, interf1.png confirms the tab labels パーツ, ピン and
+タイトルブロック. Grid1.png identifies the first DSN and still shows
+Western-looking text including “d’r for 電池, “dŽq for 電子 and ƒJƒi for
+カナ. The second run has no grid screenshot. The settings screenshot
+shows Japanese display language, input, format and location for the
+current user and welcome screen. Which change restored the tabs was
+not isolated. No further change to Windows defaults is needed for D.
+
+The prior instructions incorrectly passed the full INI file name to
+-i. ORCAP-5041 shows Capture appended another file name, producing
+Capture.ini\Capture.INI. The dialog mentions a Windows directory
+fallback. No test profile selection or font change was established.
+On this installation pass the directory containing the copy to -i.
+Before opening a project, check Session Log or use GetIniPath in
+View > Command Window. Only after confirming the isolated directory
+repeat the grid check. The 25.1 font setting remains unverified.
+
+### Japanese grid confirmed on alpha.4
+
+The [user configuration](../README.md#japanese-text-in-cis-explorer)
+records the working Windows, DSN and Capture settings. In
+types-20261227T213834.232330Z the installed x64 driver from 0ee7773
+matched the kit. Python reported ACP/OEM 932 and both LCID and Windows
+UI 0x0411. A previous settings screenshot also showed Japanese defaults
+on the welcome screen. New-account defaults were mixed. There is no
+evidence that copying settings across accounts is required.
+
+The database was byte-identical to the two earlier Japanese UI controls
+at 210052 and 211435 UTC. Only the temporary DSN name changed in the
+DBC. SQLite integrity passed. Seven fields matched SQLColumnsW and
+SQLDescribeColW. The independent client read all 56 values in CP932
+and all 56 in UTF-16LE. The SQL trace showed three read-only opens and
+closes, an Explore query and no LIKE. The runner removed its test DSN.
+
+After correcting the -i directory argument, the operator reported a
+larger font and the screenshot matched the session DSN. The profile
+specified MS UI Gothic at size 14. Neither the INI contents nor an
+independent font measurement was collected. All eight Description
+values showed the expected words followed by a space and 10k.
+
+| ID | ML-01 | ML-02 | ML-03 | ML-04 | ML-05 | ML-06 | ML-07 | ML-08 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Word | Resistor | Резистор | 電池 | 電子 | “d’r | 日本 | コンデンサ | カナ |
+
+The punctuation marker is intentional. The RES_0603 library warning
+in the schematic is separate from grid text. This run establishes
+browsing only. Size 10, input, search and persistence need separate checks.
+
+#### Case E for Japanese search and property transfer
+
+Use the same isolated profile with only Size changed to 10. Keep the
+original test profile available at 14 for comparison. Use a disposable
+project with an R symbol. Start Capture with the test directory and
+verify its location. In a separate x64 PowerShell window run
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-search-0ee7773\capture_field_types.py" --only E
+~~~
+
+E reuses the D data, types and read-only policy. The template marks
+Description with Ignore=1. E changes just this field to Ignore=0 in
+the generated DBC in addition to the new DSN name. Verify Transfer to
+Design in Capture. At READY E select Search64.DBC. Save Grid.png and
+apply each line of Terms.txt separately to Description using Contains.
+
+| Case | Input | Expected IDs |
+| --- | --- | --- |
+| Q1 | Resistor | ML-01 |
+| Q2 | 電子 | ML-04 |
+| Q3 | コンデンサ | ML-07 |
+| Q4 | 電 | ML-03, ML-04 |
+| Q5 | デン | ML-07 |
+| Q6 | 電源 | None |
+| Q7 | Резистор | ML-02 |
+
+Save Q1.png through Q7.png showing input and results. If the symbol
+is available, place ML-04 in the disposable schematic only. Check its
+Description for 電子 10k before and after saving and reopening the test
+project. Capture the two property views. Do not save over the DBC.
+Restore the previous DBC and exit Capture before ending the runner.
+
+The independent SQLExecDirectW controls run before per-DSN tracing.
+Literal pattern counts are diagnostic only. A placeholder, a different
+predicate or a client-side filter needs separate review. The screenshots
+and SQL trace belong under tests/cis-0ee7773/logs/types-*/E-Search64.
+Under Wine, the alpha.4 x64 DLL and manager passed A through E on
+a Japanese test thread. A simulated client reproduced the seven LIKE
+patterns. Control-only and simulated rejection runs checked cleanup.
+Native case E remains pending.
