@@ -1325,8 +1325,14 @@ export from a different design.
 JP01.EXP (649 bytes) uses tab-separated PARTINST records with a colon
 and a location after the keyword. The first checker accepted only PART
 records and reported both rows missing. The corrected checker accepted
-both records under Debian and Windows Python on Wine. The separate
-jp01_output/bom.sch.csv (213 bytes) was parsed as comma-separated
+both records under Debian and Windows Python on Wine. The native
+Windows check in properties-20261227T234302.748548Z also found one
+row per part and reported `EXACT CP932 bytes` for each. An independent
+replay on the same EXP reproduced all four lines of the Windows log.
+The checker reads the export only. It does not inspect the clipboard
+or the Property Editor display.
+
+The separate jp01_output/bom.sch.csv (213 bytes) was parsed as comma-separated
 CP932 text and checked against the same SQLite rows. Neither file
 needed editing. For later EXP checks use the updated script.
 
