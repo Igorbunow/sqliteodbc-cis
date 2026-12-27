@@ -1093,4 +1093,70 @@ and SQL trace belong under tests/cis-0ee7773/logs/types-*/E-Search64.
 Under Wine, the alpha.4 x64 DLL and manager passed A through E on
 a Japanese test thread. A simulated client reproduced the seven LIKE
 patterns. Control-only and simulated rejection runs checked cleanup.
-Native case E remains pending.
+
+#### Native Contains results on alpha.4
+
+In types-20261227T215540.787198Z the installed x64 driver matched
+0ee7773. The client reported ACP/OEM 932 and LCID/UI 0x0411. Both
+56-value bindings and all seven independent SQLExecDirectW controls
+passed. The E database matched D byte for byte and passed integrity
+checks. The temporary DSN was removed. All nine opens were read-only
+and the trace eventually showed nine closes.
+
+The following are the actual **Description > Contains** tests, in trace
+order. Each screenshot matched a bound-parameter SQLite replay of the
+logged LIKE pattern. The operator used a different order from Terms.txt.
+
+| Screenshot | Text in LIKE between percent signs | Visible PartNumber |
+| --- | --- | --- |
+| 01 | Resistor | ML-01 |
+| 02 | Резистор | ML-02 |
+| 03 | 電池 | ML-03 |
+| 04 | 電子 | ML-04 |
+| 05 | 電 | ML-03 and ML-04 |
+| 06 | 日本 | ML-06 |
+| 07 | コンデンサ | ML-07 |
+| 08 | カナ | ML-08 |
+| 09 | 瑩 | No rows |
+
+Five of the seven planned literals appeared. The extra no-match query
+was valid. Capture did not submit デン or 電源. Neither placement nor
+reopening was demonstrated. The unnumbered Grid.png is byte-identical
+to D. Use 01 through 09 for the compact view. The exact configured size
+cannot be read from those screenshots.
+
+In 02 the eight Russian letters appeared about 16 pixels apart in both
+the input and the result. All eight have [ambiguous East Asian width](https://unicode.org/reports/tr11/).
+The database value was exactly `Резистор 10k`, with one space before 10k.
+The SQL pattern was exactly `%Резистор%`. A replay with a space between
+each letter returned no rows. The apparent gaps are visual. The evidence
+does not isolate the font metrics from the way the grid positions text.
+
+#### Case F for the remaining checks
+
+Use a copy of the working test profile. Keep the compact size at 10.
+If available, compare [Meiryo UI](https://learn.microsoft.com/en-us/typography/font-list/meiryo)
+with MS UI Gothic. Check the Cyrillic spacing and all five Japanese
+descriptions together. Keep MS UI Gothic as the verified fallback.
+After checking the selected INI path, run in x64 PowerShell
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-followup-0ee7773\capture_field_types.py" --only F
+~~~
+
+At READY F select the new Follow64.DBC. This reuses E's data and
+Description transfer mapping. Save a fresh Grid.png in F-Follow64.
+Paste one line from its Terms.txt into Description > Contains at a time.
+
+| Screenshot | Term | Expected result |
+| --- | --- | --- |
+| Q1.png | デン | ML-07 |
+| Q2.png | 電源 | No rows |
+| Q3.png | зис | ML-02 |
+
+In a disposable project check the placed ML-04 Description for 電子 10k
+before and after saving, closing and reopening the schematic. Keep the
+runner open and record Placed.png and Reopened.png. If already captured
+in E, retain the existing evidence. Restore the prior DBC and close
+Capture before finishing. Case F passed simulated queries and cleanup
+with the alpha.4 x64 DLL under Wine. Native F remains pending.

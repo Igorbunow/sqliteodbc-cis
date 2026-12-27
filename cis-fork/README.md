@@ -473,17 +473,20 @@ had displayed garbled text even after the menus and tabs were readable.
 original language settings, DBC and INI location. On a Japanese Windows
 installation, check the profile and DSN before changing Windows settings.
 
-1. **Check Windows.** The successful configuration used Japanese (Japan)
-   for non-Unicode programs (CP932), with the UTF-8 beta option off.
-   Check **Region > Administrative > Change system locale** (`intl.cpl`).
-   A change affects other legacy applications on the computer and needs
-   a restart. Under **Settings > Time & language > Language & region**,
-   the display language was Japanese, the regional format Japanese
-   (Japan), the region Japan and the input method Microsoft IME for
-   Japanese. Sign out and back in after changing the display language.
-   Keep a familiar keyboard layout for sign-in. We did not establish
-   that each setting is necessary. Do not copy settings to other accounts
-   just to reproduce this test.
+1. **Check Windows.** Press **Win+R**, type `ms-settings:regionlanguage`
+   and press **Enter** to open **Settings > Time & language > Language
+   & region** directly. The test account used Japanese as the Windows
+   display language, Japanese (Japan) as the regional format, Japan as
+   the region and Microsoft IME for Japanese input. Keep a familiar
+   keyboard layout for sign-in. Sign out and back in after changing the
+   display language.
+
+   For the separate legacy setting, press **Win+R**, type `intl.cpl`
+   and press **Enter**. Under **Administrative > Change system locale**,
+   the test used Japanese (Japan) for non-Unicode programs (CP932) with
+   the UTF-8 beta option off. Changing the system locale affects other
+   legacy applications and requires a restart. We did not establish that
+   every setting is necessary. Leave other accounts unchanged.
 2. **Check the mapping.** The test used ASCII identifiers, `VARCHAR(64)`
    columns reported as `SQL_VARCHAR`, and a matching DBC (type 12, length
    64). Its registered DSN used `NoWCHAR=1`, `OEMCP=1`, `ForceOEMCP=1`,
@@ -528,10 +531,19 @@ installation, check the profile and DSN before changing Windows settings.
 | Menus read correctly but カナ looks like ƒJƒi in the grid | Verify the selected INI and the spreadsheet font. Check whether the grid size changed. |
 | Even ASCII part numbers are blank | Check the DBC against the ODBC types. Both wide profiles showed empty fields in this test. |
 
-This is a browsing result for text representable in CP932. It does not
-establish unrestricted Unicode, search, schematic transfer or write
-support. With StrictOEMCP off, conversion can silently substitute
-characters. Verify round trips separately before permitting writes.
+**Checking search and spacing.** In CIS Explorer select **Query**,
+set **Property** to Description and **Compare** to Contains, then enter
+the text alone in **Value**. Clear the previous condition each time.
+With UnicodeSearch off, the native grid returned the expected rows for
+nine literal searches including 電, コンデンサ and Резистор. The Cyrillic
+letters looked widely spaced. Both the stored word and the SQL pattern
+contained eight consecutive letters. Check the text before editing
+catalogue data to correct an apparent display problem.
+
+These results cover browsing and the tested searches in CP932.
+Case folding, unrestricted Unicode, schematic transfer and writes
+require separate checks. With StrictOEMCP off, conversion can silently
+substitute characters. Verify round trips before permitting writes.
 
 ### BIGINT options for Capture
 

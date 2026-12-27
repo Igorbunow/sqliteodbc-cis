@@ -27,15 +27,8 @@ class Profile(NamedTuple):
     nowchar: int
     sql_type: int
     size: int
+    searches: tuple = ()
 
-
-PROFILES = {
-    'A': Profile('WLong', 'TEXT', 0, -10, 65536),
-    'B': Profile('W64', 'VARCHAR(64)', 0, -9, 64),
-    'C': Profile('Char64', 'VARCHAR(64)', 1, 12, 64),
-    'D': Profile('Japan64', 'VARCHAR(64)', 1, 12, 64),
-    'E': Profile('Search64', 'VARCHAR(64)', 1, 12, 64),
-}
 
 # Each term is pasted separately into Description / Contains.
 SEARCHES = (
@@ -47,7 +40,20 @@ SEARCHES = (
     ('電源', ()),
     ('Резистор', ('ML-02',)),
 )
+FOLLOW_UP = (
+    ('デン', ('ML-07',)),
+    ('電源', ()),
+    ('зис', ('ML-02',)),
+)
 
+PROFILES = {
+    'A': Profile('WLong', 'TEXT', 0, -10, 65536),
+    'B': Profile('W64', 'VARCHAR(64)', 0, -9, 64),
+    'C': Profile('Char64', 'VARCHAR(64)', 1, 12, 64),
+    'D': Profile('Japan64', 'VARCHAR(64)', 1, 12, 64),
+    'E': Profile('Search64', 'VARCHAR(64)', 1, 12, 64, SEARCHES),
+    'F': Profile('Follow64', 'VARCHAR(64)', 1, 12, 64, FOLLOW_UP),
+}
 
 
 def japanese_markers(folder):
@@ -131,7 +137,7 @@ def write_dbc(path, template, dsn, profile):
         content, count = re.subn(fr'<{field}>-?\d+</{field}>'.encode(),
                                  f'<{field}>{value}</{field}>'.encode(), content)
         require(count == len(FIELDS), f'Wrong count of {field}')
-    if profile == PROFILES['E']:
+    if profile.searches:
         # Preserve the template byte for byte except for the Description transfer flag.
         blocks = re.findall(rb'<DbFieldDef\b.*?</DbFieldDef>', content, re.S)
         descriptions = [b for b in blocks if b'<DBFieldName>Description</DBFieldName>' in b]
@@ -192,9 +198,9 @@ def grid_control(api, h, fields, rows, ctype, codec, capacity):
         print('PASS SQLDescribeColW and bound data', codec, len(rows), 'rows x', len(fields), 'fields')
 
 
-def search_control(api, h):
+def search_control(api, h, searches):
     # Use only fixed synthetic terms. The Capture trace is still disabled here.
-    for i, (word, expected) in enumerate(SEARCHES, 1):
+    for i, (word, expected) in enumerate(searches, 1):
         sql = ("SELECT PartNumber FROM Component WHERE Description LIKE '%" +
                word.replace("'", "''") + "%' ORDER BY PartNumber")
         with api.handle(3, h) as st:
@@ -205,7 +211,7 @@ def search_control(api, h):
         print(f'PASS SQLExecDirectW Q{i}', word.encode('cp932').hex(), expected)
 
 
-def control(dll, dsn, fields, rows, codec, search=False):
+def control(dll, dsn, fields, rows, codec, searches=()):
     from test_windows_international import loaded_driver
     from test_windows_odbc import ODBC, P
     api = ODBC()
@@ -224,13 +230,13 @@ def control(dll, dsn, fields, rows, codec, search=False):
                 require(actual == fields, f'Catalog differs from DBC {fields}')
                 grid_control(api, h, fields, rows, 1, codec, 255)
                 grid_control(api, h, fields, rows, -8, 'utf-16le', 256)
-                if search:
-                    search_control(api, h)
+                if searches:
+                    search_control(api, h, searches)
             finally:
                 api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
 
 
-def trace_report(path, db, words, search=False):
+def trace_report(path, db, words, searches=()):
     """A rejected DBC can produce no SQL. Do not mistake this for a passing grid."""
     if not path.is_file():
         return 'NO TRACE. Check the screenshot for a DBC rejection or a connection error.'
@@ -244,13 +250,13 @@ def trace_report(path, db, words, search=False):
     selects = [s for s in data.splitlines() if re.match(r'^\s*SELECT\b', s, re.I)]
     filters = [s for s in selects if re.search(r'\bLIKE\b', s, re.I)]
     print('Read-only opens', len(opened), 'LIKE statements', len(filters))
-    field = r'\bDescription"?\s+' if search else ''
+    field = r'\bDescription"?\s+' if searches else ''
     pattern = field + r"\bLIKE\s+'((?:[^']|'')*)'"
     literals = [s.replace("''", "'") for query in filters for s in re.findall(pattern, query, re.I)]
-    if search:
+    if searches:
         # A logged literal does not establish which rows were displayed.
-        for i, (word, _) in enumerate(SEARCHES, 1):
-            print(f'Q{i} exact Description LIKE pattern count', literals.count('%' + word + '%'))
+        for i, (word, _) in enumerate(searches, 1):
+            print(f'Q{i} {word} exact Description LIKE pattern count', literals.count('%' + word + '%'))
         print('Check the screenshots for input, results and schematic transfer.')
     elif filters:
         for i in (0, 3, 6):
@@ -287,14 +293,14 @@ def trial(folder, tag, dll, template, check_only):
     folder.mkdir()
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
-    legacy = int(tag in ('D', 'E'))
-    search = tag == 'E'
+    searches = profile.searches
+    legacy = int(tag == 'D' or bool(searches))
     words = japanese_markers(folder) if legacy else baseline
     rows = fixture(db, words, profile)
     before = digest(db)
     print('Database SHA256', before)
-    if search:
-        (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in SEARCHES), encoding='utf-8-sig')
+    if searches:
+        (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in searches), encoding='utf-8-sig')
     elif not legacy:
         references(folder)
         (folder / 'Terms.txt').write_text('\n'.join(words[i] for i in (0, 3, 6)), encoding='utf-8-sig')
@@ -311,7 +317,7 @@ def trial(folder, tag, dll, template, check_only):
                                      UnicodeSearch=0, Tracefile='').items():
                 winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
         print('OEMCP and ForceOEMCP', legacy, 'NoWCHAR', profile.nowchar)
-        control(dll, name, fields, rows, 'cp932' if legacy else 'utf-8', search)
+        control(dll, name, fields, rows, 'cp932' if legacy else 'utf-8', searches)
         print('PASS control', tag, 'DBC, SQLColumnsW, SQLDescribeColW, CHAR and WCHAR')
         if not check_only:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
@@ -319,10 +325,12 @@ def trial(folder, tag, dll, template, check_only):
             print('READY', tag, name)
             print('Select this file in CIS Configuration', dbc)
             print('Explore > Component > Resistor. Save Grid.png or Error.png in\n', folder)
-            if search:
-                print('Use Terms.txt one line at a time in Description / Contains. Clear filters between queries.')
-                for i, (_, expected) in enumerate(SEARCHES, 1):
-                    print(f'Q{i}.png', ', '.join(expected) if expected else 'no rows')
+            if searches:
+                print('Query > Description > Contains. Paste one line of Terms.txt, without wildcards.')
+                print('Clear the previous filter each time. Include the input and result in each screenshot.')
+                for i, (word, expected) in enumerate(searches, 1):
+                    result = ', '.join(expected) if expected else 'no rows'
+                    print(f'Q{i}.png  Paste [{word}] without brackets  Expected {result}')
                 print('Check ML-04 Description on a disposable schematic only. See README.en.txt.')
             elif legacy:
                 print('Widen Description. Include ML-03, ML-04, ML-05 and ML-07 in Grid.png.')
@@ -339,12 +347,13 @@ def trial(folder, tag, dll, template, check_only):
     if check_only:
         return 'Control only. No Capture test.'
     print('Screenshots', sorted(p.name for p in folder.glob('*.png')))
-    return trace_report(trace, db, words, search)
+    return trace_report(trace, db, words, searches)
 
 
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=PROFILES, help='Run one profile (D for Japanese display, E for search and transfer)')
+    parser.add_argument('--only', choices=PROFILES,
+                        help='Run one profile (D for display, E for search, F for remaining checks)')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
