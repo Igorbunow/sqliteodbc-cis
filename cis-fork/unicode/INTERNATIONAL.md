@@ -198,10 +198,12 @@ the ODBC probe above to verify the actual manager and driver.
 ## Windows and remaining checks
 
 The [x64 launcher](../tests/test_windows_international.py) expects a
-verified kit with TEST-SHA256SUMS and the original 0.11.0 combined package
-in the acceptance share layout. It checks the installed DLL, records each
+verified kit with TEST-SHA256SUMS and a matching combined package
+in the acceptance share layout. For 0.12.0-alpha.1 the transition
+controller runs it after installation. The previous 0.11.0 installer is
+kept for recovery. It checks the installed DLL, records each
 temporary User DSN and saves synthetic databases and a timestamped log.
-The [Windows x64 run](../tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
+The [earlier Windows x64 run](../tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
 passed all six routes on ACP 1251. All 52 samples survived each route.
 With OEMCP=1, eight samples could be represented exactly and all
 eight passed. This subset includes the empty string.
@@ -277,11 +279,41 @@ The converter requests binary data and handles SQL NULL separately.
 Use it only for this driver's text columns. The regression checks eleven
 boundary cases against independent SQLite reads. The client library is unchanged.
 
+~~~python
+def text_utf8(data):
+    return None if data is None else data.decode('utf-8')
+
+for kind in (pyodbc.SQL_VARCHAR, pyodbc.SQL_WVARCHAR,
+             pyodbc.SQL_LONGVARCHAR, pyodbc.SQL_WLONGVARCHAR):
+    db.add_output_converter(kind, text_utf8)
+~~~
+
 For Excel import the Component table from a private copy using a matching
-ODBC architecture. For KiCad map PartNumber to the key and Symbol to the
-library identifier. For Capture CIS use PartNumber, PartType, SchematicPart,
+ODBC architecture. For a [KiCad database library](https://docs.kicad.org/10.0/en/eeschema/eeschema.html#database-library-configuration-files)
+map PartNumber to the key, Symbol to the library identifier and
+KiCadFootprint to the footprint. Use the standard Device and Resistor_SMD
+libraries and make Description visible in the chooser. For Capture CIS use PartNumber, PartType, SchematicPart,
 PCBFootprint, Value and Description with your own valid symbol library.
 The synthetic symbols and footprints are examples. Check INT-kk, INT-ja,
 INT-ar and INT-supplementary against the corresponding parts values.
 Record application build, architecture, effective DSN options and the
 actual SQL path. A successful Python or Mono check cannot qualify a CAD client.
+
+## 0.12.0 development checks
+
+| Build and environment | Observations |
+| --- | --- |
+| Linux 0.12.0-test.6, driver source `3f1a71c`, bundled unixODBC cis5 | amd64, i386, arm64, armhf and riscv64 passed with glibc and musl. ARM and RISC-V ran under user-mode emulation. All ten passed six paths with 70 samples and 26 comparison pairs each. |
+| Linux glibc amd64 and i386 | Package regressions passed, including 126 diagnostic cases. The W checks now include SQLNativeSqlW, statement descriptors, column attributes, SQLFetchScroll, primary and foreign keys and index names. |
+| Debian amd64 clients | pyodbc 5.2.0 and Mono System.Data.Odbc passed 70 samples. The pyodbc converter passed 81 including long reads. Calc via pyodbc passed 68 values without embedded NUL. Direct LibreOffice SDBC could not map the private libraries for execution on this host. |
+| KiCad 10.0.9 on Debian amd64 | The database symbol chooser loaded the demo with the bundled manager and driver. INT-ja and INT-kk showed the descriptions and resistor footprint. The saved schematic preserved INT-supplementary exactly even where preview glyphs were missing. |
+| Windows 0.12.0-alpha.1, `308a535`, Wine 10.0 | x86 and x64 passed the C probes directly, through the manager and after installation. Each path exercised StepAPI 0 and 1 with legacy and strict conversion on CP1250–1258, 874, 932, 936, 949, 950 and OEM 437. ARM64 package inspection only. |
+
+The separate x64 Python test passed both direct W paths in Wine. The
+[Wine 10.0 ODBC proxy](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L6908-L6917)
+forwards the schema length as the table length in SQLPrimaryKeysW.
+With a NULL schema and length zero this produced HY000. An isolated
+control with an empty SQL_NTS schema passed both manager W paths, then
+hit an unimplemented SQLConnectA in Wine. Keep the original arguments
+and A entry points in native Windows acceptance. Native Windows results
+for this candidate are pending.

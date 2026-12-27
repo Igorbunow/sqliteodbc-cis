@@ -58,5 +58,43 @@ class RemovalTests(unittest.TestCase):
             self.assertEqual(kernel.CloseHandle.call_count, 2)
 
 
+class InternationalTests(unittest.TestCase):
+    def test_candidate_identity(self):
+        target = transition.ALPHA121
+        self.assertEqual(transition.PREVIOUS[target], transition.DRAFT11)
+        self.assertIn(target, transition.SNAPSHOT_KITS)
+        self.assertEqual(transition.LABEL[target], transition.PACKAGES[target][2])
+        self.assertEqual(transition.INSTALLER[target].parent, target)
+        self.assertRegex(transition.REMOVERS[target], '^[a-f0-9]{64}$')
+        self.assertRegex(transition.PACKAGES[target][0], '^[a-f0-9]{64}$')
+
+    def test_both_architectures_and_required_terminators(self):
+        files = {arch + '/probe.exe': 'pin' for arch in transition.ARCHES}
+        root, log = Path('installed'), Path('logs')
+        for error in ('', 'missing-char', 'missing-catalogue', 'exit'):
+            calls = []
+
+            def run(cmd, **options):
+                self.assertEqual(options['cwd'], log)
+                if cmd[-1] == 'pin':
+                    line = '' if error == 'missing-catalogue' else 'PASS Windows international'
+                else:
+                    calls.append((Path(cmd[0]).parent.name, *cmd[1:]))
+                    line = '' if error == 'missing-char' else f'PASS {cmd[1]} StepAPI={cmd[2]}'
+                return SimpleNamespace(stdout=line.encode(), returncode=int(error == 'exit'))
+
+            with patch.multiple(transition, create=True, abi=SimpleNamespace(PROBE='probe.exe'),
+                                verify=Mock(), packages=Mock(), state=Mock(), digest=Mock(return_value='pin')), \
+                    patch.object(transition.subprocess, 'run', side_effect=run), patch('builtins.print'):
+                if error:
+                    with self.assertRaises(RuntimeError):
+                        transition.international(root, log, 'pin', files)
+                else:
+                    transition.international(root, log, 'pin', files)
+                    self.assertCountEqual(calls, [(a, mode, step) for a in ('x86', 'x64')
+                                                  for mode in ('intl-installed', 'strict-installed')
+                                                  for step in ('0', '1')])
+
+
 if __name__ == '__main__':
     unittest.main()

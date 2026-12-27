@@ -57,11 +57,15 @@ typedef void *SQLHDBC, *SQLPOINTER;
 static int sqlite3_complete(const char *sql) { return *sql != 0; }
 typedef struct {
     void *sqlite;
-    int multi_sql;
+    int multi_sql, blob_busy;
     int *ov3, version, ilike, naterr, diag_consumed;
     char sqlstate[6];
     SQLCHAR logmsg[1024];
 } DBC;
+static int blob_pending(DBC *d, void *stmt) {
+    assert(stmt == NULL);
+    return d->blob_busy;
+}
 '''
 
 TEST = r'''
@@ -106,6 +110,9 @@ int main(void) {
     Char out[128], in[128], saved[128], exact[8]={'S','E','L','E','C','T',' ','1'};
     SQLINTEGER n=-1;
     d.sqlite=&d; d.ov3=&ov3; d.version=0x030805;
+    d.blob_busy=1;
+    assert(NATIVE(&d,exact,8,out,128,&n)==SQL_ERROR && !strcmp(d.sqlstate,"HY010"));
+    d.blob_busy=0;
     translate(&d,"SELECT 1","SELECT 1");
     ascii(in,"CREATE TABLE t(x); SELECT 1");
     assert(NATIVE(&d,in,SQL_NTS,out,128,&n)==SQL_ERROR && n==0);
@@ -231,6 +238,7 @@ def main():
     src = SOURCE.read_text()
     locks = ''.join(src[src.index('#define ' + name):].split('\n\n', 1)[0] + '\n'
                     for name in ('CLEAR_DBC_DIAG', 'HDBC_API_LOCK'))
+    locks += src[src.index('#define CHECK_BLOB_OWNER'):src.index('#define HDBC_API_LOCK')]
     guid = """
 #define SQL_C_GUID (-11)
 typedef uint32_t SQLUINTEGER;

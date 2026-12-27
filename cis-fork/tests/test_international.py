@@ -36,9 +36,11 @@ def demo(path):
         conn.executemany('INSERT INTO parts VALUES(?,?)', SAMPLES.items())
         # A separate table keeps CAD field mapping independent of the ODBC probes.
         conn.execute('CREATE TABLE Component(PartNumber TEXT PRIMARY KEY, PartType TEXT, '
-                     'SchematicPart TEXT, PCBFootprint TEXT, "Value" TEXT, Description TEXT, Symbol TEXT)')
-        conn.executemany('INSERT INTO Component VALUES(?,?,?,?,?,?,?)',
-                         [('INT-' + tag, 'Resistor', 'R', 'RES_0603', '10k', value, 'Device:R')
+                     'SchematicPart TEXT, PCBFootprint TEXT, "Value" TEXT, Description TEXT, Symbol TEXT, '
+                     'KiCadFootprint TEXT)')
+        conn.executemany('INSERT INTO Component VALUES(?,?,?,?,?,?,?,?)',
+                         [('INT-' + tag, 'Resistor', 'R', 'RES_0603', '10k', value, 'Device:R',
+                           'Resistor_SMD:R_0603_1608Metric')
                           for tag, value in SAMPLES.items() if value and '\0' not in value])
     verify_rows(path, SAMPLES)
 
@@ -213,7 +215,13 @@ def wide_interfaces(api, lib, db):
         fn.argtypes = [P] + [P, S]*(len(args)//2) + [C.c_ushort]*len(extra)
         fn.restype = S
         with api.handle(3, db) as st:
-            api.ok(fn(st, *args, *extra), fn.__name__)
+            rc = fn(st, *args, *extra)
+            if rc != 0:
+                state, msg = C.create_string_buffer(12), C.create_string_buffer(1024)
+                diag = api.rec(3, st, 1, state, C.byref(I()), msg, 512, C.byref(small))
+                detail = (state.raw.decode(api.encoding).rstrip('\0'),
+                          msg.raw.decode(api.encoding, errors='replace').rstrip('\0'))
+                api.ok(rc, f'{fn.__name__} diagnostic rc={diag}, {detail!a}')
             names = []
             while True:
                 rc = api.fetch(st)

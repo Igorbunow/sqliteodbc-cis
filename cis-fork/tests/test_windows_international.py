@@ -18,12 +18,14 @@ def verify_files(pin):
     names = set()
     for line in data.decode('ascii').splitlines():
         digest, name = line.split('  ', 1)
-        if Path(name).name != name or not name.endswith('.py') or name in names:
+        auxiliary = name in {'FIXTURE-SHA256SUMS', 'x86/win32-abi.exe', 'x64/win32-abi.exe'}
+        script = Path(name).name == name and name.endswith(('.py', '.ps1'))
+        if not (auxiliary or script) or name in names:
             raise RuntimeError('Invalid kit entry')
         if sha256((ROOT / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f'Changed {name}')
         names.add(name)
-    if names != {path.name for path in ROOT.glob('*.py')}:
+    if {name for name in names if name.endswith('.py')} != {path.name for path in ROOT.glob('*.py')}:
         raise RuntimeError('Test inventory mismatch')
     print('PASS kit', pin, len(names), 'files')
 
