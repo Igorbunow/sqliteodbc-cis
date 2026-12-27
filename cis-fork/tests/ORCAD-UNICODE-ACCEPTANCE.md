@@ -1253,3 +1253,39 @@ or decoder. A Unicode export containing the Western readings warrants
 investigating the property transfer and export conversion paths. REVIEW
 also covers missing mappings, duplicate IDs and unsupported formats.
 Do not import the file or rewrite catalogue data based on this test.
+
+#### Zero-byte export from a mixed test design
+
+The native Export Properties dialog in conf2.png used Export entire
+design or Library, Part Properties and Export Instance Properties.
+Capture reported "Encountered an improper argument." in err1.png. The
+resulting EXP was zero bytes. No Description could be checked. The first
+checker log also reported an input path problem. That message alone
+does not establish which path was entered or what Capture wrote.
+
+The drawing and Property Editor showed pending changes. The earlier
+saved design did not contain the new test IDs. Its string table still
+contained the [edge fixture](make_orcad_cis_edge_fixture.py) marker
+CIS-E-005 and a value with embedded double quotes. Several of those old
+CP1251 values fail strict CP932 decoding. The [Capture guide, page
+219](https://www.i-t.com/wp-content/uploads/2019/05/cap_ug.pdf#page=219)
+warns against embedded double quotes during property export and import.
+These are possible confounders. The screenshots do not identify the
+cause of this export error.
+
+Preserve any pending work in a disposable copy. If the two placed parts
+are available, copy them to a blank page in a fresh test design without
+editing their properties. Otherwise repeat Placement in the fresh
+design only. Save and reopen the copy, confirm both PartNumber values,
+then export only that page with **Export selection**, **Part Properties**
+and **Export Instance Properties** to a new file. Do not use the old page
+with all the other test parts. If the export fails, keep the Capture
+Session Log message. Skip the EXP checker until a nonempty file exists.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-properties-0ee7773\capture_property_export.py"
+~~~
+
+This revision reports zero bytes separately from a missing file, an
+unexpected extension and missing property columns. Both a valid CP932
+export and an empty file were checked with Windows Python under Wine.

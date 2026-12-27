@@ -42,6 +42,8 @@ def classify(field, expected, encoding):
 
 def compare(data):
     """Return categorical results only. Never copy project values or paths to the log."""
+    if not data:
+        return ['EMPTY export (0 bytes). No property values to compare. Check Capture for an export error.'], False
     text, encoding = read_export(data)
     rows = csv.reader(io.StringIO(text, newline=''), delimiter='\t', strict=True)
     results = {key: [] for key in EXPECTED}
@@ -82,9 +84,14 @@ def main():
     print('Results folder', folder)
     with (folder / 'session.log').open('x', encoding='utf-8') as log:
         try:
-            path = Path(input('Paste the local test .EXP file path and press Enter > ').strip().strip('"'))
-            if path.suffix.lower() != '.exp' or not path.is_file():
-                lines, ok = ['Expected an existing .EXP file. Check the path.'], False
+            name = input('Paste the local test .EXP file path and press Enter > ').strip()
+            if len(name) >= 2 and name[0] == name[-1] and name[0] in ('"', "'"):
+                name = name[1:-1]
+            path = Path(name)
+            if path.suffix.lower() != '.exp':
+                lines, ok = ['Expected a path ending in .EXP. Paste the file path only.'], False
+            elif not path.is_file():
+                lines, ok = ['No file found at the supplied .EXP path. Check the location.'], False
             else:
                 lines, ok = compare(path.read_bytes())
         except (OSError, ValueError, csv.Error, IndexError, EOFError, KeyboardInterrupt) as exc:
