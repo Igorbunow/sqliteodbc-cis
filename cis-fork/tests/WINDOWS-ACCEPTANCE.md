@@ -1,5 +1,41 @@
 # Windows driver acceptance
 
+## Windows 0.12.0-alpha.4 combined build and CP932 handoff
+
+The local combined package uses clean source 0ee7773 with bundled SQLite
+3.55.0. It includes the shared language preference for the DSN editor,
+connection prompt and DBC utility. The private alpha.3 and alpha.3.1
+diagnostics and process code page experiment are not installed.
+
+| File | SHA-256 |
+| --- | --- |
+| Package manifest | e89d5c62dece29c68bc567b8ae47049ceee2c7e8f55003518df9214676e75afd |
+| Setup | b5a5447cc0258bebc26a3ea5c43a625337ce08d556dcda5faed59f2faafb59b4 |
+| Installed x64 DLL | 1398fd6118954302a1dc10074561018e7889405a747c638c5ed7ab390cc07a9a |
+| Installed x86 DLL | 54601e8c6f2e6b398d2dd4b1d4d6659d2b71ae12e1e89d4369fffcc1a1ed1865 |
+
+All three payloads passed PE, resource and export checks. An isolated
+Wine installation matched both x86 and x64 DLLs and DBC programs. All
+eight installed CHAR runs (two architectures, StepAPI 0/1, strict off/on)
+exercised CP932 bound, streamed and partial data. The local Wine process
+used ACP 1252, with CP932 selected by the probes on their own threads.
+The x64 Compatibility test passed ten Custom cases and two prompt
+directions for each of ru, en and auto under Xvfb. Both DBC programs
+retained selected fields and the source path through English, Russian
+and back to English. ARM64 received static checks only.
+
+Use the signed test revision with the package from 0ee7773 and the
+verified alpha.2 recovery package from 4774788. Run transition_windows.py
+with --alpha124-cp932 and the test manifest SHA-256. The controller checks
+ACP before setup and requires the CP932 marker in every conversion probe.
+It runs snapshot, international, dialog and ABI tests on the installed
+pair. The full combined x64 regression requires ACP 1251 and a Russian
+thread locale. Use --alpha124 with the same manifest after returning to
+that environment. An installed candidate skips removal and setup.
+
+The Windows upgrade, native CP932 acceptance and Capture screenshots are
+pending. See the [grid procedure](ORCAD-UNICODE-ACCEPTANCE.md).
+
 ## Windows UI preview 0.12.0-alpha.4 (local x64)
 
 An x64 test build from 33f447d with the local UI changes used bundled

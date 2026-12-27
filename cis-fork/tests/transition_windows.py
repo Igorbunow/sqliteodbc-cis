@@ -59,29 +59,32 @@ ALPHA121 = PACKS / 'cis-308a535'
 ALPHA121_SETUP = ALPHA121 / 'sqliteodbc-cis-windows-0.12.0-alpha.1.exe'
 ALPHA122 = PACKS / 'cis-4774788'
 ALPHA122_SETUP = ALPHA122 / 'sqliteodbc-cis-windows-0.12.0-alpha.2.exe'
-INTERNATIONAL_KITS = (ALPHA121, ALPHA122)
+ALPHA124 = PACKS / 'cis-0ee7773'
+ALPHA124_SETUP = ALPHA124 / 'sqliteodbc-cis-windows-0.12.0-alpha.4.exe'
+INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124)
 PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
             ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
-            ALPHA122: ALPHA121}
+            ALPHA122: ALPHA121, ALPHA124: ALPHA122}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
              DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP,
              ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
              ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
-             ALPHA122: ALPHA122_SETUP}
+             ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3',
          ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
          ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
-         ALPHA122: '0.12.0-alpha.2'}
+         ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4'}
 REMOVERS = {
+    ALPHA124: 'e9b076620a6ec0600ab003899ec0354d9777bbf362a84a721ed1c066acb8bde4',
     ALPHA122: '5ee82fa70aad5563e38b8d934cb7677ac9202ee926991e4497308be033c34f68',
     ALPHA121: 'd57979ed57a5f5c11fe0097d191b4f15f056ace0da23534bacd1242b49c0b9bc',
     DRAFT11: 'eb9ae36e8f3bca7a79fb2543ed521a2a96e9fb0181dc0feea961f88af770d61b',
@@ -104,6 +107,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA124: ('e89d5c62dece29c68bc567b8ae47049ceee2c7e8f55003518df9214676e75afd',
+               '0ee777359996344b997a2457eb5e7ef28f0b099f', '0.12.0-alpha.4', 'local'),
     ALPHA122: ('46e82ee5eec9714d0515e4671443bd450ff4fe474b787fdfdceba42a9e08f22d',
                '4774788213d6e2becf223b64c5f02c2d03d8079d', '0.12.0-alpha.2', 'local'),
     ALPHA121: ('16595e613a57bae4b86b6ca3b1f5f8b6fd822e791bfbdf0ffeb4c4ffdc2463ae',
@@ -853,7 +858,7 @@ def upgrade_pair(root, log, pin, files, candidate):
     return True if start == previous else None
 
 
-def international(root, log, pin, files, candidate):
+def international(root, log, pin, files, candidate, *, cp932=False):
     """Run in fresh child processes so the driver is released before the next suite."""
     verify(HERE, 'TEST-SHA256SUMS', pin)
     packages(candidate)
@@ -870,7 +875,9 @@ def international(root, log, pin, files, candidate):
                 print(*output, sep='\n')
                 require(child.returncode == 0 and f'PASS {mode} StepAPI={step}' in output,
                         f'Incomplete {arch} {mode} StepAPI={step}')
-    if candidate == ALPHA122:
+                if cp932:
+                    require('Testing CP932' in output, f'{arch} {mode} StepAPI={step} skipped CP932')
+    if candidate in (ALPHA122, ALPHA124):
         print('Testing Compatibility on a temporary User DSN. Let the dialogs close automatically.', flush=True)
     child = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
                             str(HERE / 'test_windows_international.py'), pin], cwd=log, timeout=600,
@@ -947,6 +954,12 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true', help='Verify only. No DSN or installer.')
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
+    mode.add_argument('--capture-grid', action='store_true',
+                      help='Compare a read-only Capture CIS grid with known UTF-8 bytes on ACP 932.')
+    mode.add_argument('--alpha124', action='store_const', const=ALPHA124, dest='upgrade',
+                      help='Upgrade alpha.2 to alpha.4 and run the full regression on ACP 1251.')
+    mode.add_argument('--alpha124-cp932', action='store_true',
+                      help='Upgrade alpha.2 to alpha.4 on ACP 932 and run international and ABI tests.')
     mode.add_argument('--alpha122', action='store_const', const=ALPHA122, dest='upgrade',
                       help='Upgrade alpha.1 to 0.12.0-alpha.2 and check Compatibility and both clients.')
     mode.add_argument('--alpha121', action='store_const', const=ALPHA121, dest='upgrade',
@@ -997,9 +1010,11 @@ def main():
                       help='Check temporary System DSNs across Setup cancellation and x86 removal and restore.')
     parser.add_argument('manifest', help='SHA-256 of TEST-SHA256SUMS')
     args = parser.parse_args()
+    if args.alpha124_cp932:
+        args.upgrade = ALPHA124
     log = HERE / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     log.mkdir(parents=True)
-    path = log / 'transition.log'
+    path = log / ('session.log' if args.capture_grid else 'transition.log')
     with path.open('x', encoding='utf-8', buffering=1) as stream:
         tee = Transcript(stream)
         with redirect_stdout(tee), redirect_stderr(tee):
@@ -1014,6 +1029,22 @@ def main():
                 import test_win32_abi as abi
                 import test_windows_odbc as odbc
                 root = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
+                if args.capture_grid:
+                    require(HERE.name == ALPHA124.name and 'capture_grid_encoding.py' in files,
+                            'Use the alpha.4 kit for the Capture grid')
+                    require(C.windll.kernel32.GetACP() == 932, 'Expected ACP 932')
+                    data = HERE.parents[1] / 'acceptance' / HERE.name
+                    inputs = verify(data, 'FIXTURE-SHA256SUMS', files['FIXTURE-SHA256SUMS'])
+                    require('template.DBC' in inputs, 'Missing synthetic DBC template')
+                    from test_windows_trace import verified_live_driver
+                    from capture_grid_encoding import trial
+                    trial(log, verified_live_driver(HERE.name), data / 'template.DBC')
+                    return 0
+                if args.upgrade == ALPHA124:
+                    page = C.windll.kernel32.GetACP()
+                    print('Python ACP', page)
+                    require(page == (932 if args.alpha124_cp932 else 1251),
+                            'Use --alpha124-cp932 on ACP 932 or --alpha124 on ACP 1251')
                 if args.upgrade:
                     # Import the verified combined clients before touching an installed pair.
                     import test_altium_plain
@@ -1034,7 +1065,7 @@ def main():
                     if candidate in INTERNATIONAL_KITS:
                         require({'test_windows_international.py', 'test_international.py',
                                  'international_data.py'} <= files.keys(), 'Missing multilingual suite')
-                    if candidate == ALPHA122:
+                    if candidate in (ALPHA122, ALPHA124):
                         require('test_windows_compatibility.py' in files, 'Missing Compatibility checks')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:
@@ -1043,9 +1074,14 @@ def main():
                                     snapshots=target if candidate in SNAPSHOT_KITS else None)
                         verify(HERE, 'TEST-SHA256SUMS', args.manifest)
                     if candidate in INTERNATIONAL_KITS:
-                        international(root, log, args.manifest, files, candidate)
+                        international(root, log, args.manifest, files, candidate, cp932=args.alpha124_cp932)
                     run(root, log, args.manifest, files, True, candidate=candidate)
                     print(f'PASS {target} x64 and x86 installed clients')
+                    if args.alpha124_cp932:
+                        status = {True: 'upgrade', None: 'resumed setup', False: 'runtime only'}[upgraded]
+                        print('DEFERRED combined x64 regression requires ACP 1251 and a Russian thread locale')
+                        print(f'PASS Windows {target} CP932 {status}, snapshots, international and ABI tests')
+                        return 0
                     combined_x64(root, log, args.manifest, files, candidate=candidate)
                     if upgraded is None:
                         print(f'PASS Windows {target} resumed setup and regression. No removal was repeated.')
@@ -1078,6 +1114,9 @@ def main():
                 run(root, log, args.manifest, files, args.combined)
             except (Exception, KeyboardInterrupt):
                 traceback.print_exc()
+                if args.capture_grid:
+                    print('FAIL Capture grid. Restore your previous DBC if needed and keep the logs.')
+                    return 1
                 if args.upgrade:
                     previous, target = PREVIOUS[args.upgrade], LABEL[args.upgrade]
                     print(f'FAIL Windows {target}. Keep this log. Never install over a partial installation.')

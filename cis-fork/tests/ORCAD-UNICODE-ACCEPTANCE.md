@@ -754,3 +754,27 @@ The exact decoder remains unverified. Neither grid establishes search or
 write behaviour. Keep the driver default while testing an independent
 UTF-8 byte pattern with ASCII identifiers on ACP 932. Both DSNs were
 removed after the run.
+
+### Installed alpha.4 grid check on ACP 932
+
+After the CP932 upgrade checks, use transition_windows.py --capture-grid
+with the same test manifest hash. The [grid test](capture_grid_encoding.py)
+generates a new read-only fixture with ASCII identifiers. It checks the
+installed x64 driver and uses OEMCP=0, ForceOEMCP=0, StrictOEMCP=0,
+NoWCHAR=1 and UnicodeSearch=0. The A/W control queries compare bound
+SQL_C_CHAR and SQL_C_WCHAR results against UTF-8 and UTF-16LE.
+
+Capture should show eight rows under Explore, Component, Resistor.
+Compare ML-05 (À Î Ó Ü) and ML-04 (電子) with Reference.txt in Notepad.
+The four columns show intended text and three hypothetical decodings.
+The driver SQL trace confirms database choice, read-only mode and the
+Explore query. It cannot prove how Capture bound or displayed each cell.
+Retain a screenshot even when no non-ASCII text is legible. Check the
+two optional Description Contains queries separately from rendering.
+
+Local Wine checks used the installed DLL directly with SQLConnectW and
+SQLExecDirectW. Both bound representations matched all eight rows. A
+synthetic seven-column query passed the trace checks. The Wine manager
+aborted on its unimplemented SQLGetInfoA and a separate attempt with
+unsuffixed ANSI entry points timed out. The full manager control and
+Capture rendering still require native Windows evidence.
