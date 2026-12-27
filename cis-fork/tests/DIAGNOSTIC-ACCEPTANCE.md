@@ -1560,3 +1560,89 @@ passed pyodbc and 126 diagnostic cases with zero ANSI exceptions.
 
 These checks cover ordinary connections in UTF-8 locales. Pool hits,
 FILEDSN, SAVEFILE and legacy codesets remain outside the correction.
+
+## 0.12.0 bundled unixODBC cis3
+
+Local Linux packages `0.12.0-test.3` use signed source `edb1964` and
+bundled SQLite 3.55.0. No system manager or driver registration changed.
+The [connection tests](test_unixodbc_connections.py) use disposable
+profiles, synthetic databases and a separate process with pooling enabled.
+
+### What the controls showed
+
+With cis2 on glibc amd64, SQLDriverConnectW failed to load a FILEDSN
+and reported success without writing SAVEFILE. A W pool hit returned
+the nine-unit input instead of the 303-unit completed string. The
+previous client's TEMP table was still present. On the first A lease
+even ASCII SQL failed. In EUC-JP a 296-byte completed string was
+reported as 294. A CP1251 client also failed to find a Cyrillic DSN.
+
+A separate access-mode test caught an additional issue in the
+intermediate `60c3b99` build. A client that requested read-only access
+could receive an idle read/write connection. In `edb1964` a handle with
+explicit pre-connect attributes goes through ordinary driver setup.
+The regression checks both SQLConnect and SQLDriverConnect, switching
+between read-only, read/write and default access.
+
+### Reproduction
+
+Use the test scripts from the source commit with an interpreter of
+the target ABI. Set `package` to the unpacked package and `commit` to
+the full source revision. For strict checks add
+`--regression --fixture "$legacy"` with a legacy FTS database.
+
+~~~sh
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_linux_package.py "$package" --manager bundled --commit "$commit"
+~~~
+
+Each run checks A and W on ODBC 3 and 3.8. For a reusable file database
+the driver trace must show one DBC open, two successful resets and
+a live connection check. Reset opens a fresh SQLite session. TEMP
+objects and attached databases must not cross clients. The memory
+database refuses reset and requires a new DBC. An open transaction
+must return 25000 and remain available for rollback.
+
+The file tests read back a saved DSN even when the output buffer only
+holds a terminator. They check length-only calls, multibyte prefixes,
+file changes, explicit overrides, a named DSN reference, omitted password
+and control fields, missing inputs, failed saves and failed connections.
+See the [runtime contracts](../packaging/LINUX.md#character-sets-pooling-and-file-dsns).
+
+### Linux acceptance results
+
+| Architecture | glibc | musl |
+| --- | --- | --- |
+| amd64 | Strict 15/15 | Express |
+| i386 | Strict 15/15 | Express |
+| arm64 | Express | Express |
+| armhf | Express | Express |
+| riscv64 | Express | Express |
+
+All ten packages passed UTF-8 and the four connection combinations.
+Both strict runs passed pyodbc and all 126 diagnostic cases with zero
+ANSI exceptions. The x86 programs ran natively. ARM and RISC-V programs
+ran under QEMU, with target libc6 gconv modules for glibc. The musl
+checks used isolated Alpine roots. All express runs passed within 58 s.
+Package manifests, build revisions, manager hashes and the contents
+of the source archives were verified for all ten targets.
+
+Additional glibc amd64 runs used the following commands with
+`LC_ALL=C.UTF-8` and the matching pyodbc client for deployment checks.
+
+~~~sh
+python3 -B cis-fork/tests/test_unixodbc_connections.py --linux "$package" --legacy
+python3 -B cis-fork/tests/test_international.py --linux "$package"
+python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe
+python3 -B cis-fork/tests/test_linux_deployment.py "$package" --manager bundled --commit "$commit" --previous "$previous"
+~~~
+
+The nine legacy locales passed 36 combinations. The international suite
+passed 52 samples and 26 comparison pairs on each of six routes. The
+separate ANSI probe passed. Upgrade and rollback passed with each of
+0.11.0 (cis1) and 0.12.0-test.1 (cis2). Rebuilding the manager from the
+packaged source archive passed both the diagnostic comparison and all
+four UTF-8 connection combinations.
+
+The evidence covers noninteractive calls with the CIS driver. It does
+not qualify interactive prompts, concurrent writers to a file DSN,
+stateful client encodings or legacy locales on musl.
