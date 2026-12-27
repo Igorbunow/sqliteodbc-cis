@@ -441,13 +441,31 @@
 +    ptr->cis_completed = NULL;
      if ( conn -> driver_dbc == NULL ) {
          return;
-@@ -3675,4 +3679,5 @@
+@@ -3287,4 +3291,17 @@
+     if ( !retrying )
+     {
++        /* A reset restores driver defaults. Pre-connect attributes must go
++         * through normal driver setup, even on an otherwise identical key.
++         * A NULL reservation also prevents a later insertion into the pool. */
++        if ( connection->access_mode_set || connection->auto_commit_set ||
++             connection->login_timeout_set || connection->async_enable_set ||
++             connection->auto_ipd_set || connection->connection_timeout_set ||
++             connection->metadata_id_set || connection->packet_size_set ||
++             connection->quite_mode_set || connection->txn_isolation_set ||
++             connection->save_attr )
++        {
++            *pooh = NULL;
++            return 0;
++        }
+         mutex_pool_entry();
+     }
+@@ -3675,4 +3692,5 @@
 
  #ifdef HAVE_ICONV
 +            unicode_shutdown( connection );
              connection -> iconv_cd_uc_to_ascii = ptre -> connection.iconv_cd_uc_to_ascii;
              connection -> iconv_cd_ascii_to_uc = ptre -> connection.iconv_cd_ascii_to_uc;
-@@ -3753,4 +3758,9 @@
+@@ -3753,4 +3771,9 @@
      current_time = time( NULL );
 
 +    if ( !pooh || connection->pooling_timeout <= 0 )
@@ -457,7 +475,7 @@
 +    }
      /* Should be new entry */
      ptr = calloc( sizeof( CPOOLENT ), 1 );
-@@ -3822,6 +3832,6 @@
+@@ -3822,6 +3845,6 @@
      ptr -> connection.iconv_cd_uc_to_ascii = connection -> iconv_cd_uc_to_ascii;
      ptr -> connection.iconv_cd_ascii_to_uc = connection -> iconv_cd_ascii_to_uc;
 -    connection -> iconv_cd_uc_to_ascii = (iconv_t) -1;
@@ -466,7 +484,7 @@
 +     * return_to_pool detaches the borrower when the lease ends. */
  #endif
 
-@@ -3864,20 +3874,4 @@
+@@ -3864,20 +3887,4 @@
 
      /*
 -     * allow the driver to reset itself if it's a 3.8 driver
@@ -487,7 +505,7 @@
 -    /*
       * remove all information from the connection
       */
-@@ -3964,4 +3958,7 @@
+@@ -3964,4 +3971,7 @@
  }
 
 +#include "cis_login.h"
@@ -495,13 +513,13 @@
 +
  SQLRETURN SQLConnect( SQLHDBC connection_handle,
             SQLCHAR *server_name,
-@@ -3975,4 +3972,5 @@
+@@ -3975,4 +3985,5 @@
      int len, ret_from_connect;
      char dsn[ SQL_MAX_DSN_LENGTH + 1 ];
 +    SQLCHAR ansi_dsn[ SQL_MAX_DSN_LENGTH + 1 ];
      char lib_name[ INI_MAX_PROPERTY_VALUE + 1 ];
      char driver_name[ INI_MAX_PROPERTY_VALUE + 1 ];
-@@ -4117,145 +4115,12 @@
+@@ -4117,145 +4128,12 @@
      }
 
 -    /*
@@ -511,7 +529,7 @@
 -    connection -> pooled_connection = NULL;
 -
 -    if ( pooling_enabled )
-     {
+-    {
 -        int retpool;
 -        int retrying = 0;
 -        time_t wait_begin = time( NULL );
@@ -582,18 +600,14 @@
 -        /*
 -         * 1 pool entry has been reserved. Early exits henceforth need to unreserve.
 -         */
-+        int hit = cis_login( connection, &pooh, 0, dsn, ansi_dsn,
-+                             user_name, name_length2, authentication, name_length3 );
-+        if ( hit ) return function_return_nodrv( SQL_HANDLE_DBC, connection,
-+                                                hit == 1 ? SQL_SUCCESS : SQL_ERROR );
-     }
-
+-    }
+-
 -    /*
 -     * else safe the info for later
 -     */
 -
 -    if ( pooling_enabled )
--    {
+     {
 -        connection -> dsn_length = 0;
 -
 -        if ( server_name )
@@ -646,20 +660,24 @@
 -            strcpy( connection -> password, "" );
 -        }
 -        connection -> password_length = name_length3;
--    }
--
++        int hit = cis_login( connection, &pooh, 0, dsn, ansi_dsn,
++                             user_name, name_length2, authentication, name_length3 );
++        if ( hit ) return function_return_nodrv( SQL_HANDLE_DBC, connection,
++                                                hit == 1 ? SQL_SUCCESS : SQL_ERROR );
+     }
+
 -    if ( !*dsn || !__find_lib_name( dsn, lib_name, driver_name ))
 +    if ( !*ansi_dsn || !__find_lib_name( (char *)ansi_dsn, lib_name, driver_name ))
      {
          /*
-@@ -4286,5 +4151,5 @@
+@@ -4286,5 +4164,5 @@
       */
 
 -    __handle_attr_extensions( connection, dsn, driver_name );
 +    __handle_attr_extensions( connection, (char *)ansi_dsn, driver_name );
 
      /*
-@@ -4450,9 +4315,25 @@
+@@ -4450,9 +4328,25 @@
      else
      {
 -        SQLWCHAR * uc_dsn, *uc_user, *uc_auth;
@@ -690,7 +708,7 @@
 +        }
 
          if ( CHECK_SQLSETCONNECTATTR( connection ))
-@@ -4468,6 +4349,6 @@
+@@ -4468,6 +4362,6 @@
                  connection -> driver_dbc,
                  uc_dsn, SQL_NTS,
 -                uc_user, name_length2,
@@ -699,7 +717,7 @@
 +                uc_auth, name_length3 == SQL_NTS ? SQL_NTS : (SQLSMALLINT)auth_units );
 
          if ( uc_dsn )
-@@ -4604,5 +4485,5 @@
+@@ -4604,5 +4498,5 @@
       */
      connection -> state = STATE_C4;
 -    strcpy( connection -> dsn, dsn );

@@ -63,7 +63,9 @@ represented in the client encoding, the connection remains open with
 01004, SQL_NO_TOTAL and an empty output. Use W to obtain the full text.
 
 Pooling stays opt-in. Configure Pooling=Yes under [ODBC] in odbcinst.ini
-and a positive CPTimeout under the registered driver. A pooled checkout
+and a positive CPTimeout under the registered driver. A handle with explicit
+pre-connect attributes such as SQL_ATTR_ACCESS_MODE uses a fresh connection
+so the driver can apply the requested settings. A pooled checkout
 retains the complete result independently of the previous caller's buffer.
 A successful driver reset replaces the SQLite session. Release statements
 and descriptors and finish transactions before disconnecting. An explicit

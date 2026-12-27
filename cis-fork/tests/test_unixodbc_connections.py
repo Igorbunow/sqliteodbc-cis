@@ -117,6 +117,29 @@ def pool(api, env, folder, value, invalid, login=False):
         check_output(api, env, text, first, value[0])
 
 
+def access_modes(api, lib, env, value):
+    # A pre-connect access mode must reach the driver even with an idle
+    # read/write lease for the same DSN. Verify both lookup paths.
+    get = getattr(lib, 'SQLGetConnectAttr' + api.mode)
+    get.argtypes, get.restype = (P, C.c_int, P, C.c_int, P), S
+    for login in (False, True):
+        for requested in (1, 0, None):
+            with api.handle(2, env) as db:
+                if requested is not None:
+                    api.ok(api.setdb(db, 101, P(requested), 0), 'Set access mode')
+                if login:
+                    rc = api.login(db, api.inbuf('Login' + value), -3, None, 0, None, 0)
+                else:
+                    rc = api.connect(db, None, api.inbuf('DSN=Pool;'), -3, None, 0, None, 0)
+                api.ok(rc, 'Connect with access policy')
+                try:
+                    actual = C.c_uint(99)
+                    api.ok(get(db, 101, C.byref(actual), 4, None), 'Get access mode')
+                    require(actual.value == (requested or 0), f'Wrong pooled access mode {actual.value}')
+                finally:
+                    api.ok(api.disconnect(db), 'Disconnect with access policy')
+
+
 def pending_transaction(api, env):
     with connect(api, env, 'DSN=Pool;') as (db, _, _):
         api.sql(db, 'BEGIN')
@@ -230,6 +253,7 @@ def run(package, folder, value, version):
             events = (folder/'memory.log').read_bytes().splitlines()
             require(events.count(b'-- pool connection opened') == 2 and b'-- pool reset rc=-1' in events,
                     'Failed reset must reopen')
+            access_modes(api, lib, env, value)
             pending_transaction(api, env)
             files(api, env, folder, value, invalid)
             supplementary(api, env, folder)
