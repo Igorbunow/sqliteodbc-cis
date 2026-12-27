@@ -59,20 +59,25 @@ def exercise(folder, dll):
         dialog, errors, replies = [], [], []
         title = 'SQLite3 ODBC Driver Connect' if prompt else 'SQLite3 ODBC DSN Configuration (CIS fork)'
 
+        title_ru = 'SQLite3 ODBC — подключение' if prompt else 'SQLite3 ODBC — настройка DSN (CIS)'
+        notes_ru = {'Needs both options above': 'Нужны оба флажка выше', 'May allow writes': 'Возможна запись',
+                    'Read-only still applies': 'Только чтение', '': ''}
+
         @timer
         def tick(_hwnd, _msg, token, _time):
             hwnd = active()
             if not hwnd or not visible(hwnd):
                 return
             try:
-                if dialog and owner(hwnd, 4) == dialog[0] and text(hwnd) == 'Confirm ReadOnly override':
+                if dialog and owner(hwnd, 4) == dialog[0] and text(hwnd) in (
+                        'Confirm ReadOnly override', 'Подтверждение отмены ReadOnly'):
                     require(not replies and answer in (YES, NO), 'Unexpected confirmation')
                     # WM_GETDLGCODE should identify No as DLGC_DEFPUSHBUTTON.
                     require(send(item(hwnd, NO), 0x87, 0, 0) & 16, 'Expected No as the default')
                     replies.append(answer)
                     post(hwnd, 0x111, answer, 0)
                     return
-                if text(hwnd) != title or text(item(hwnd, DSN)) != name:
+                if text(hwnd) not in (title, title_ru) or text(item(hwnd, DSN)) != name:
                     return
                 if replies == [NO]:
                     post(hwnd, 0x111, CANCEL, 0)
@@ -82,6 +87,18 @@ def exercise(folder, dll):
                 tabs = item(hwnd, TABS)
                 if not visible(tabs) or send(tabs, 0x1304, 0, 0) < 2:
                     return
+                ru = text(hwnd) == title_ru
+                # Visit Settings without changing the user's saved language.
+                send(tabs, 0x130c, send(tabs, 0x1304, 0, 0)-2, 0)
+                send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))
+                choice = item(hwnd, 1731)
+                require(visible(choice) and send(choice, 0x146, 0, 0) == 3, 'Missing language choices')
+                selected = send(choice, 0x147, 0, 0)
+                require(selected in (0, 1, 2), 'Invalid language choice')
+                require(text(item(hwnd, 1732)) == ('Применить язык' if ru else 'Apply language'),
+                        'Wrong language on Settings')
+                automatic_ru = (C.windll.kernel32.GetUserDefaultUILanguage() & 1023) == 25
+                require(ru == (selected == 2 or (selected == 0 and automatic_ru)), 'UI language mismatch')
                 send(tabs, 0x130c, 1, 0)  # TCM_SETCURSEL
                 send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))  # TCN_SELCHANGE
                 if prompt:
@@ -99,7 +116,7 @@ def exercise(folder, dll):
                 require(flags() == before, f'Initial flags {flags()}')
                 for field in clicks:
                     send(item(hwnd, field), 0xf5, 0, 0)  # BM_CLICK
-                require(flags() == after and text(item(hwnd, NOTE)) == note, f'Edited flags {flags()}')
+                require(flags() == after and text(item(hwnd, NOTE)) == (notes_ru[note] if ru else note), f'Edited flags {flags()}')
                 dialog.append(hwnd)
                 post(hwnd, 0x111, CANCEL if answer == CANCEL else OK, 0)
             except Exception as exc:

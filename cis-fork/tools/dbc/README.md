@@ -13,14 +13,20 @@ For standalone use copy the desired EXE, DBC.md and EXPAT-LICENSE.txt
 from one architecture together. The win32 pair targets XP x86. Runtime testing on XP is still pending.
 The combined installer supports architecture selection. Windows XP is unverified.
 
+Use **Settings** in the Windows GUI to choose **Automatic**, **English**
+or **Русский**, then click **Apply language**. Automatic uses the Windows
+display language with English fallback. The preference is shared with
+the Windows ODBC dialogs for the same user. Switching language preserves
+the open document and checked fields.
+
 ## Graphical interface
 
 1. Close Capture. Run `cis-dbc-gui.exe` on Windows or `cis-dbc-gui` on Linux.
-   On Windows, choose **Открыть DBC…** and select the source .DBC. A file path may also be passed at startup. **About** works without loading a document.
+   On Windows, choose **Open DBC…** and select the source .DBC. A file path may also be passed at startup. **About** works without loading a document.
 2. Check the table and column pairs to convert. A single candidate is
-   checked automatically. **Выбрать все** and **Снять все** select all
+   checked automatically. **Select all** and **Clear all** select all
    fields and clear all checks.
-3. Click **Сохранить копию…**, enter an unused .DBC name and wait for the
+3. Click **Save a copy…**, enter an unused .DBC name and wait for the
    verification message. Existing files are never replaced.
 4. Keep the original DBC. In a test project select the copy under
    **Options → CIS Configuration**. Verify the DSN and inspect the

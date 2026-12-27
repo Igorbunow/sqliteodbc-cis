@@ -1,5 +1,29 @@
 # Windows driver acceptance
 
+## Windows UI preview 0.12.0-alpha.4 (local x64)
+
+An x64 test build from 33f447d with the local UI changes used bundled
+SQLite and the standard build-win64.sh script. The package built without
+warnings. The x64 DLL SHA256 is
+10d6fce341761ba0ae5f6bdc87b1c76ea10115d187259e2c2762a8b717ade1af.
+
+Under Wine with Xvfb, a temporary User DSN retained its unsaved checkbox
+while the dialog changed language. Cancel discarded the checkbox edit.
+The selected language persisted across dialogs and into cis-dbc-gui.exe.
+The DBC tool retained two checked fields and the source path when the
+language changed. File and Access status text updated immediately.
+The [Compatibility checks](test_windows_compatibility.py) passed all ten
+Custom cases and both connection prompt directions for each preference
+(ru, en, auto). These checks do not establish native Windows results.
+
+For manual verification on Windows, use an isolated user DSN and a
+synthetic DBC with two BIGINT fields. Apply English in Settings and
+cancel the DSN edit. Expect English in the DBC tool. Select both fields,
+switch to Russian, check the selection, then restore the initial preference.
+Automatic should use the Windows UI language independently of the system
+locale for non-Unicode programs. Verify English fallback on an unsupported
+display language. Native Windows, x86 and ARM64 checks remain pending.
+
 ## Windows 0.12.0-alpha.2 local checks
 
 The local combined build from `4774788` passed resource inspection for
@@ -21,7 +45,23 @@ Standard Unicode, Legacy ANSI and Altium. StrictOEMCP survived each preset.
 The native upgrade from alpha.1 uses `transition_windows.py --alpha122`
 with the test manifest digest. Allow the temporary Compatibility dialogs
 to close automatically. Check international.log for ten Custom passes
-and the connection prompt result. Native Windows acceptance is pending.
+and the connection prompt result.
+
+### Native Windows alpha.2 acceptance
+
+Run `20261227T153714.642447Z` passed the alpha.1 to alpha.2 upgrade,
+120 installed code-page checks and the 38-stage regression. Known ANSI
+diagnostic length XFAIL counts remained 6, 9 and 42. All 119 transferred
+files matched the manifest. Run `20261227T153750.969472Z` passed ten
+Custom scenarios, prompt isolation and all six international paths.
+Independent SQLite reads confirmed 70 samples per path, 65 identifier
+pairs per W database and eight exact legacy samples. The seven database
+digests matched the log. All eight temporary international DSNs were removed.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `7cf5f20ab4bf9a97e121909e56f230eda0d6490599289107d5aa08f083933b85` |
+| international.log | `bcab1cb9f5e4780b8f8ef875daa5afe544722a2f4b55b3b4332b63ec59718ef8` |
 
 ## International catalogues on 0.12.0-alpha.1
 

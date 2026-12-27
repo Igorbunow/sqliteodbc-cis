@@ -5,6 +5,7 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 #include "../../../sqliteodbc-0.99991/cis_dialog.h"
 
@@ -17,8 +18,48 @@ typedef struct {
 
 static void message(HWND owner, const char *error)
 {
+    static const struct { const char *en; const WCHAR *ru; } errors[] = {
+        { "Cannot close the file.", L"Не удалось закрыть файл." },
+        { "Cannot create the destination file.", L"Не удалось создать файл назначения." },
+        { "Cannot open the file for reading.", L"Не удалось открыть файл для чтения." },
+        { "Cannot read a stable copy of the file.", L"Файл изменился при чтении или недоступен." },
+        { "Choose a new file with the .DBC extension.", L"Выберите новый файл с расширением .DBC." },
+        { "Copy failed verification. Do not use the destination file.", L"Копия не прошла проверку. Не используйте её." },
+        { "DTD declarations are not supported.", L"Объявления DTD не поддерживаются." },
+        { "Duplicate BIGINT mapping in one table.", L"Повторное сопоставление BIGINT в таблице." },
+        { "Duplicate field property or table name.", L"Повторяется свойство поля или имя таблицы." },
+        { "Expected a Capture CIS CFGManager file.", L"Требуется файл CFGManager для Capture CIS." },
+        { "Expected a UTF-8 DBC.", L"Требуется DBC в кодировке UTF-8." },
+        { "Expected a non-empty DBC file up to 64 MiB.", L"Нужен непустой файл DBC до 64 МиБ." },
+        { "Expected a non-empty DBC up to 64 MiB.", L"Нужен непустой файл DBC до 64 МиБ." },
+        { "Expected plain numeric BIGINT type, precision and length.", L"Тип BIGINT, точность и длина должны быть числами." },
+        { "File already exists. Choose a new name.", L"Файл уже существует. Выберите другое имя." },
+        { "Invalid DBC XML.", L"Ошибка в XML файла DBC." },
+        { "Missing BIGINT column name.", L"Не указано имя столбца BIGINT." },
+        { "Missing table name.", L"Не указано имя таблицы." },
+        { "No DbTableCfg in DBC.", L"В DBC отсутствует DbTableCfg." },
+        { "Out of memory.", L"Недостаточно памяти." },
+        { "Select at least one BIGINT field.", L"Выберите хотя бы одно поле BIGINT." },
+        { "Source file changed. Reopen the DBC.", L"Исходный файл изменился. Откройте DBC заново." },
+        { "Too many expanded table names.", L"Слишком много развёрнутых имён таблиц." },
+        { "Unexpected BIGINT mapping.", L"Неожиданное сопоставление BIGINT." },
+        { "Unexpected nested DBC element.", L"Неожиданный вложенный элемент DBC." },
+        { "Unselected mapping changed.", L"Изменилось невыбранное сопоставление." },
+        { "File dialog failed. Check path length.", L"Не удалось открыть диалог. Проверьте длину пути." },
+        { "Cannot display fields.", L"Не удалось отобразить поля." },
+        { "Open one DBC file at a time.", L"Открывайте по одному файлу DBC." },
+        { "Check path length.", L"Проверьте длину пути." }
+    };
+    if (cisRussian(owner)) {
+        for (size_t i = 0; i < ARRAYSIZE(errors); ++i) {
+            if (!strcmp(error, errors[i].en)) {
+                MessageBoxW(owner, errors[i].ru, title, MB_OK | MB_ICONERROR);
+                return;
+            }
+        }
+    }
     wchar_t *text = to_wide(error);
-    MessageBoxW(owner, text ? text : L"Ошибка обработки DBC.", title, MB_OK | MB_ICONERROR);
+    MessageBoxW(owner, text ? text : L"DBC error.", title, MB_OK | MB_ICONERROR);
     free(text);
 }
 
@@ -27,7 +68,9 @@ static bool choose(HWND owner, wchar_t *path, bool save)
     OPENFILENAMEW ofn = {0};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrTitle = save ? L"Сохранить новую копию DBC" : L"Открыть исходный DBC";
+    ofn.lpstrTitle = cisRussian(owner) ?
+        (save ? L"Сохранить новую копию DBC" : L"Открыть исходный DBC") :
+        (save ? L"Save a new DBC copy" : L"Open a DBC file");
     ofn.lpstrFilter = L"Capture CIS (*.DBC)\0*.dbc\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
@@ -47,9 +90,9 @@ static bool populate(HWND list, const Document *doc)
     LVCOLUMNW col = {0};
     col.mask = LVCF_TEXT | LVCF_WIDTH;
     col.cx = (rc.right - GetSystemMetrics(SM_CXVSCROLL)) / 2;
-    col.pszText = L"Таблица";
+    col.pszText = cisRussian(GetParent(list)) ? L"Таблица" : L"Table";
     if (ListView_InsertColumn(list, 0, &col) < 0) return false;
-    col.pszText = L"Поле BIGINT";
+    col.pszText = cisRussian(GetParent(list)) ? L"Поле BIGINT" : L"BIGINT field";
     if (ListView_InsertColumn(list, 1, &col) < 0) return false;
     for (size_t i = 0; i < doc->count; ++i) {
         wchar_t *table = to_wide(doc->fields[i].table);
@@ -87,22 +130,59 @@ static void save(HWND hwnd, Window *window)
         message(hwnd, err);
         return;
     }
-    wchar_t result[MAX_PATH + 64] = L"Копия DBC сохранена и проверена.\n\n";
+    wchar_t result[MAX_PATH + 64];
+    wcscpy(result, cisRussian(hwnd) ? L"Копия DBC сохранена и проверена.\n\n" :
+                                     L"DBC copy saved and verified.\n\n");
     MessageBoxW(hwnd, wcscat(result, path), title, MB_OK | MB_ICONINFORMATION);
     EndDialog(hwnd, IDOK);
 }
 
 static void page(HWND hwnd, Window *window)
 {
-    BOOL about = TabCtrl_GetCurSel(GetDlgItem(hwnd, IDC_PAGES)) == 1;
+    int selected = TabCtrl_GetCurSel(GetDlgItem(hwnd, IDC_PAGES));
+    BOOL ru = cisRussian(hwnd);
     const int ids[] = {IDC_PATH, IDC_OPEN, IDC_GUIDE, IDC_TABLE, IDC_ALL, IDC_CLEAR, IDOK};
     for (size_t i = 0; i < ARRAYSIZE(ids); ++i)
-        ShowWindow(GetDlgItem(hwnd, ids[i]), about ? SW_HIDE : SW_SHOWNA);
-    cisShowAbout(hwnd, about);
-    EnableWindow(GetDlgItem(hwnd, IDOK), !about && window->checked > 0);
+        ShowWindow(GetDlgItem(hwnd, ids[i]), selected ? SW_HIDE : SW_SHOWNA);
+    cisShowLanguage(hwnd, selected == 1);
+    cisShowAbout(hwnd, selected == 2);
+    EnableWindow(GetDlgItem(hwnd, IDOK), !selected && window->checked > 0);
     EnableWindow(GetDlgItem(hwnd, IDC_ALL), window->doc.count > 0);
     EnableWindow(GetDlgItem(hwnd, IDC_CLEAR), window->doc.count > 0);
-    SetDlgItemTextW(hwnd, IDCANCEL, about ? L"Закрыть" : L"Отмена");
+    SetDlgItemTextW(hwnd, IDCANCEL, selected ? (ru ? L"Закрыть" : L"Close") : (ru ? L"Отмена" : L"Cancel"));
+}
+
+static void translate(HWND hwnd, Window *window)
+{
+    BOOL ru = cisRussian(hwnd);
+    HWND tabs = GetDlgItem(hwnd, IDC_PAGES);
+    TCITEMW tab = {0};
+    tab.mask = TCIF_TEXT;
+    tab.pszText = ru ? L"Поля DBC" : L"DBC fields";
+    TabCtrl_SetItem(tabs, 0, &tab);
+    tab.pszText = ru ? L"Настройки" : L"Settings";
+    TabCtrl_SetItem(tabs, 1, &tab);
+    tab.pszText = ru ? L"О программе" : L"About";
+    TabCtrl_SetItem(tabs, 2, &tab);
+    SetDlgItemTextW(hwnd, IDC_OPEN, ru ? L"Открыть DBC…" : L"Open DBC…");
+    SetDlgItemTextW(hwnd, IDC_GUIDE, ru ? L"Отметьте поля для замены на VARCHAR(20) в копии DBC." :
+                    L"Select fields to convert to VARCHAR(20) in a DBC copy.");
+    SetDlgItemTextW(hwnd, IDC_ALL, ru ? L"Выбрать все" : L"Select all");
+    SetDlgItemTextW(hwnd, IDC_CLEAR, ru ? L"Снять все" : L"Clear all");
+    SetDlgItemTextW(hwnd, IDOK, ru ? L"Сохранить копию…" : L"Save a copy…");
+    if (!window->doc.count) {
+        SetDlgItemTextW(hwnd, IDC_PATH, ru ? L"Выберите исходный файл DBC." : L"Choose a DBC file.");
+    } else {
+        HWND list = GetDlgItem(hwnd, IDC_TABLE);
+        LVCOLUMNW col = {0};
+        col.mask = LVCF_TEXT;
+        col.pszText = ru ? L"Таблица" : L"Table";
+        ListView_SetColumn(list, 0, &col);
+        col.pszText = ru ? L"Поле BIGINT" : L"BIGINT field";
+        ListView_SetColumn(list, 1, &col);
+    }
+    cisLocalizeAbout(hwnd);
+    page(hwnd, window);
 }
 
 static void load(HWND hwnd, Window *window, const wchar_t *path)
@@ -112,7 +192,8 @@ static void load(HWND hwnd, Window *window, const wchar_t *path)
     const char *err = dbc_load(&next, path);
     if (err || !next.count) {
         if (err) message(hwnd, err);
-        else MessageBoxW(hwnd, L"Полей BIGINT нет. Копия не создана.", title, MB_ICONINFORMATION);
+        else MessageBoxW(hwnd, cisRussian(hwnd) ? L"Полей BIGINT нет. Копия не создана." :
+                         L"No BIGINT fields. No copy was created.", title, MB_ICONINFORMATION);
         dbc_free(&next);
         return;
     }
@@ -137,20 +218,22 @@ static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     if (msg == WM_INITDIALOG) {
         window = (Window *)lp;
         SetWindowLongPtrW(hwnd, DWLP_USER, lp);
-        cisFitDialog(hwnd);
+        cisFitDialog(hwnd, 560);
         cisBeside(hwnd, IDC_ALL, IDC_CLEAR, FALSE);
         cisBeside(hwnd, IDCANCEL, IDOK, TRUE);
         HWND tabs = GetDlgItem(hwnd, IDC_PAGES);
         TCITEMW tab = {0};
         tab.mask = TCIF_TEXT;
-        tab.pszText = L"Поля DBC";
-        TabCtrl_InsertItem(tabs, 0, &tab);
-        tab.pszText = L"About";
-        TabCtrl_InsertItem(tabs, 1, &tab);
-        cisSizeTabs(tabs);
+        tab.pszText = L"";
+        for (int i = 0; i < 3; ++i)
+            if (TabCtrl_InsertItem(tabs, i, &tab) < 0) {
+                EndDialog(hwnd, -1);
+                return TRUE;
+            }
+        cisInitLanguage(hwnd);
         cisInitAbout(hwnd);
-        SetDlgItemTextW(hwnd, IDC_PATH, L"Выберите исходный файл DBC.");
-        page(hwnd, window);
+        translate(hwnd, window);
+        cisSizeTabs(tabs);
         if (*window->source) load(hwnd, window, window->source);
         return TRUE;
     }
@@ -178,6 +261,10 @@ static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     if (msg == WM_COMMAND) {
+        if (cisLanguageCommand(hwnd, wp, lp)) {
+            translate(hwnd, window);
+            return TRUE;
+        }
         if (cisAboutCommand(hwnd, wp, lp)) return TRUE;
         switch (LOWORD(wp)) {
         case IDC_OPEN: {

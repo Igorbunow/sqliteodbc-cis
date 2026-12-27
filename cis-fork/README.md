@@ -498,6 +498,21 @@ but the list rounded larger integers and the derivation failed with
 ORCIS-6245. See [BIGINT presentation](COMPATIBILITY.md#bigint-presentation)
 and [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
 
+### Windows interface language
+
+Open **Settings** in the DSN editor, the connection prompt or
+`cis-dbc-gui.exe`. Select **Automatic**, **English** or **Русский**.
+**Apply language** updates the current dialog and saves the preference
+for the current Windows user, even if you subsequently cancel a DSN edit.
+Other open windows pick up the change when reopened. The shared value is
+`HKCU\Software\SQLiteODBC-CIS\UI\Language` (REG_SZ, `auto`, `en`, `ru`).
+Automatic uses the user's Windows display language, with English as the
+fallback. No DSN change or restart is required. SQL keywords, option names,
+driver diagnostics and system messages can retain their original language.
+
+Changing this preference does not change the ANSI code page, connection
+settings or the text display in client programs such as Capture CIS.
+
 ### Optional tools
 
 Alpha.355 adds a **Choose Components** page. The x64 driver is required,

@@ -659,3 +659,98 @@ The two runs isolate the DSN option with the same field mapping. They
 establish a working configuration for this derivation. They do not
 establish the SQLSTATE behind the earlier ORCIS-6245, an in-place
 Capture edit, a write of INT64_MAX or behavior with an unmapped DBC.
+
+### Capture CIS 25.1 multilingual browsing on 0.12.0-alpha.2
+
+Runs `20261227T160313.078533Z` and `20261227T163631.854196Z` used
+the installed x64 DLL from `4774788` on an ACP 1251 system. All four
+read-only databases matched SHA-256
+`f0c82bc77bda3276d4e6bb38f2e04b23609f9a5fcf33525067d22a6fd01fd75a`.
+SQLConnectW controls read all eight descriptions exactly in each profile.
+
+| Profile | OEMCP and ForceOEMCP | NoWCHAR | Explore |
+| --- | --- | --- | --- |
+| Legacy | 1 | 1 | English and Russian intact, substitutions elsewhere |
+| Unicode | 0 | 0 | Eight rows with empty bound fields, including ASCII |
+| WideTypes | 1 | 0 | Same empty fields |
+| Utf8Char | 0 | 1 | ASCII intact, other text consistent with UTF-8 interpreted as CP1251 |
+
+Legacy and Utf8Char both found ML-01 and ML-02. Utf8Char SQL contained
+the exact English and Russian Contains literals despite the broken
+Russian display. For Қазақ the trace showed LIKE '_аза_' without
+surrounding percent signs. This five-character pattern cannot match
+the full description with its ' 10k' suffix. No Japanese LIKE reached
+the SQLite trace. No crash was established. WideTypes searches were
+skipped. Capture's C binding types and the exact point of conversion
+require a separate ODBC call trace. Avoid inferring client-wide Unicode
+support or a specific failing API from SQLite traces alone.
+
+### Driver buffer trace on Windows x64, local 0.12.0-alpha.3
+
+The private diagnostic DLL built from 33f447d with a local trace patch
+(SHA256 of DLL 0dc30f54b7db170b0677323996e13526e166c5ac84cef2dbdca5019002b1603f)
+ran in disposable read-only profiles. The fixture hashes matched the
+alpha.2 rows above. The capture-side trace records the calls that reached
+the driver after any Windows driver manager conversions.
+
+In alpha3-20261227T172306.829037Z, Capture reported ACP 1251. For the
+seven-column Resistor grid query only, both profiles fetched eight rows
+and then SQL_NO_DATA. The column types and transfers differed.
+
+| NoWCHAR | Reported types | Data requests at driver | Grid |
+| --- | --- | --- | --- |
+| 0 | 7 SQL_WLONGVARCHAR | No SQLBindCol, no SQLGetData, no cell transfers | All data fields blank, including part numbers |
+| 1 | 7 SQL_LONGVARCHAR | 7 SQL_C_CHAR bindings of 255 bytes, 56 cell transfers | English and Russian intact. For ML-03 the buffer contained ?аза? 10k. |
+
+A separate DISTINCT PartType query used SQLGetData in Wide. Do not
+count that query against the seven-column grid. The independent W
+controls read all eight descriptions exactly in both profiles.
+
+In utf8-20261227T174157.903506Z Windows, Python and Capture reported
+ACP 65001. Windows UI language stayed 0x0419. The Narrow profile kept
+OEMCP and ForceOEMCP enabled. All 56 transferred values matched the
+SQLite text encoded as UTF-8. The grid screenshot still showed mojibake
+in non-ASCII descriptions and the Cyrillic header. For example, ML-07
+began with bytes CE A9 for Ω and displayed Î©. This isolates a display
+problem after buffer delivery. It does not identify the exact decoder.
+No description search reached the SQL trace in this run. Neither
+changing ACP nor reporting wide types established multilingual browsing.
+
+### Japanese system locale on the same alpha.3 DLL
+
+In locale-20261227T175459.641580Z the Windows UI stayed Russian
+(0x0419). Windows, Python and Capture reported ACP 932. The DBC and
+test database now used Note in place of the Cyrillic column name to
+isolate values from identifier conversion. Both processes used the same
+temporary read-only DSN. The Python SQL_C_CHAR control received 93 64
+8E 71 for 電子. The corresponding Capture grid buffer started with 3F 3F.
+The Capture bytes for Резистор matched CP1251, and that text was garbled
+on screen. The Japanese byte assertion failed as intended. No search
+result is established.
+
+The legacy Windows conversion uses CP_THREAD_ACP when the file APIs
+are in ANSI mode on current Windows. GetACP alone does not identify
+that page. A new test needs to record it at the conversion site before
+attributing the difference to the thread or changing the default.
+
+### Thread and process conversion on Japanese Windows, private alpha.3.1
+
+In acp-ab-20261227T180407.471730Z both read-only catalogues matched
+SHA256 2688c5fbbc321978b7518eb9e8013bed1637883ec62296e21548044890e3fbf9.
+The same Capture thread (4356) reported LCID 1049, thread ANSI 1251,
+process ANSI 932 and OEM 932, with ANSI file APIs enabled. Only the
+diagnostic conversion policy differed. In each grid query all seven
+SQL_C_CHAR bindings used 255 bytes and all 56 transfers succeeded.
+
+| Conversion | ML-02, first word | ML-04, first word | Grid |
+| --- | --- | --- | --- |
+| Thread (existing default) | CP1251 Резистор | 3F 3F | Garbled Russian and two question marks |
+| System (experimental) | CP932 Резистор | 93 64 8E 71 | Both garbled, including the correctly encoded 電子 |
+
+Substitution occurred before delivery with Thread. System restored the
+Japanese bytes but did not restore Japanese display. Both screenshots
+are consistent with interpreting the returned bytes as Western text.
+The exact decoder remains unverified. Neither grid establishes search or
+write behaviour. Keep the driver default while testing an independent
+UTF-8 byte pattern with ASCII identifiers on ACP 932. Both DSNs were
+removed after the run.
