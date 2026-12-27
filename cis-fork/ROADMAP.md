@@ -1309,6 +1309,10 @@ The strict ANSI probe now runs in the bundled package checks.
 Keep the distribution manager as an independent comparison. No changes
 to the driver, SQL defaults or versioned collation names are needed.
 
+The [cis3 manager](packaging/LINUX.md#character-sets-pooling-and-file-dsns)
+extends the connection checks to legacy client codecs, pool reset and
+file DSNs. Keep pooling opt-in. Test both A and W with ODBC 3 and 3.8.
+
 ## Later work
 
 Consider a separate XP/Vista compatibility build with the pinned SQLite

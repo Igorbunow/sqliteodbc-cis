@@ -1,21 +1,25 @@
 # Private unixODBC manager
 
-The cis2 build applies the original diagnostic patch followed by
-`unixODBC-2.3.12-utf8.patch` to the same verified Debian sources.
-The second patch prefers UTF-16 over UCS-2, retains locale selection
-and rejects invalid UTF-8 commands before calling a Unicode driver.
-Completed ANSI connection strings require one driver call, even when
-only the length is requested. Temporary space is bounded by the
-SQLSMALLINT limit, two bytes per wide unit and at most three UTF-8
-bytes per unit (160 KiB total). A short output returns 01004 and a
-terminated prefix when space permits. No prefix splits a UTF-8 scalar.
-An unrepresentable length reports SQL_NO_TOTAL with a warning.
-Pool hits and FILEDSN/SAVEFILE keep separate manager processing.
+The cis3 build uses the verified Debian 2.3.12 source with the diagnostic,
+UTF-8 and connections patches applied in order. The third patch folds
+SQLDriverConnectA and W into a single implementation. The large deleted
+blocks are the separate upstream W path and earlier string handling.
+The patch normalizes whitespace in context and removal lines. Apply it
+with `patch --batch -l --fuzz=0 -p1` after the first two patches.
 
-See the [international probe](../../unicode/INTERNATIONAL.md#linux-ansi-findings)
-for tests on a verified package. Run the private comparison below from
-the same checkout for both patches. The original 0.9 experiment used
-only the diagnostic patch.
+- The entry wrapper owns temporary strings. Completed output is fetched
+  once, before application truncation. The UTF-8 result belongs to the
+  pool entry only after registration. An active DBC borrows its iconv
+  descriptors until return. A failed reset cannot publish a dirty lease.
+- Named DSN lookup uses UTF-8. Pool keys distinguish application codeset,
+  A and W. Oversized login fields bypass fixed-size pool storage.
+- File operations always use a fresh connection. Only successful complete
+  driver results can replace a file. Keep the [Linux guide](../../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
+  with the package for the storage and diagnostic contracts.
+
+See the [connection tests](../../tests/test_unixodbc_connections.py) and
+[international probe](../../unicode/INTERNATIONAL.md#linux-ansi-findings).
+The original 0.9 experiment used only the diagnostic patch.
 
 ## Original diagnostic experiment
 

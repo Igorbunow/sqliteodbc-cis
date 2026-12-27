@@ -6,7 +6,7 @@ output=$(realpath "$1")
 mkdir manager
 cd manager
 mkdir sources
-cp "$kit"/{sources.sha256,unixODBC-2.3.12-ansi-message.patch,unixODBC-2.3.12-utf8.patch,build-private.sh,both.c,client.c} sources/
+cp "$kit"/{sources.sha256,unixODBC-2.3.12-ansi-message.patch,unixODBC-2.3.12-utf8.patch,unixODBC-2.3.12-connections.patch,build-private.sh,both.c,client.c} sources/
 while read -r hash name; do
     if [[ -n ${CIS_UNIXODBC_SOURCES:-} ]]; then
         cp "$CIS_UNIXODBC_SOURCES/$name" sources/
@@ -25,6 +25,8 @@ while read -r name; do
 done <debian/patches/series
 patch --batch --fuzz=0 -p1 <../sources/unixODBC-2.3.12-ansi-message.patch
 patch --batch --fuzz=0 -p1 <../sources/unixODBC-2.3.12-utf8.patch
+# The context in the connection patch normalizes upstream whitespace.
+patch --batch -l --fuzz=0 -p1 <../sources/unixODBC-2.3.12-connections.patch
 args=()
 if [[ -n ${2:-} ]]; then
     args=(--host="$2" --build="$(gcc -dumpmachine)")

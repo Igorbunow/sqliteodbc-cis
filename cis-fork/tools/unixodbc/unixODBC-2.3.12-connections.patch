@@ -1,0 +1,2871 @@
+--- a/DriverManager/drivermanager.h
++++ b/DriverManager/drivermanager.h
+@@ -397,5 +397,4 @@
+     struct save_attr    *save_attr;         /* SQLConnectAttr before connect */
+ #ifdef HAVE_ICONV
+-    int             cis_utf8;               /* Application encoding at iconv setup */
+     iconv_t         iconv_cd_uc_to_ascii;   /* in and out conversion descriptor */
+     iconv_t         iconv_cd_ascii_to_uc;
+@@ -422,6 +421,10 @@
+     struct  connection connection;
+     int     cursors;
++    char *cis_completed; /* Full UTF-8 SQLDriverConnect result, owned by this entry. */
+ } CPOOLENT;
+
++SQLRETURN __cis_driver_connect( SQLHDBC, SQLHWND, void *, SQLSMALLINT, void *,
++        SQLSMALLINT, SQLSMALLINT *, SQLUSMALLINT, int ) __attribute__((visibility("hidden")));
++
+ typedef struct connection_pool_head
+ {
+--- a/DriverManager/__info.c
++++ b/DriverManager/__info.c
+@@ -670,5 +670,4 @@
+     }
+
+-    connection -> cis_utf8 = !strcasecmp( ascii, "UTF-8" ) || !strcasecmp( ascii, "UTF8" );
+     connection -> iconv_cd_uc_to_ascii = iconv_open( ascii, unicode );
+     connection -> iconv_cd_ascii_to_uc = iconv_open( unicode, ascii );
+--- a/DriverManager/cis_utf8.h
++++ b/DriverManager/cis_utf8.h
+@@ -12,5 +12,12 @@
+     size_t rc;
+     mutex_iconv_entry();
++    if ( cd == (iconv_t)-1 )
++    {
++        mutex_iconv_exit();
++        return 0;
++    }
++    iconv( cd, NULL, NULL, NULL, NULL );
+     rc = iconv( cd, (ICONV_CONST char **)&src, &n, &dst, space );
++    iconv( cd, NULL, NULL, NULL, NULL );
+     mutex_iconv_exit();
+     return rc == 0 && !n;
+@@ -18,10 +25,9 @@
+
+ /* The upstream byte-wise fallback can turn invalid SQL into a different,
+- * executable statement. Fail before dispatch on a UTF-8 connection. */
++ * executable statement. Fail before dispatch for every application codeset. */
+ static SQLWCHAR *cis_wide_input( DMHDBC dbc, EHEAD *head, SQLCHAR *text,
+         SQLINTEGER length, int *units )
+ {
+     SQLWCHAR *wide;
+-    if ( dbc -> cis_utf8 )
+     {
+         size_t n = length == SQL_NTS ? strlen( (char *)text ) : (size_t)length;
+@@ -40,5 +46,5 @@
+                 free( wide );
+                 __post_internal_error_ex( head, (SQLCHAR *)"22018", 0,
+-                        (SQLCHAR *)"Invalid UTF-8 input", SUBCLASS_ISO, SUBCLASS_ISO );
++                        (SQLCHAR *)"Invalid text for application encoding", SUBCLASS_ISO, SUBCLASS_ISO );
+                 return NULL;
+             }
+@@ -47,6 +53,4 @@
+         }
+     }
+-    else
+-        wide = ansi_to_unicode_alloc( text, length, dbc, units );
+     if ( !wide )
+         __post_internal_error( head, ERROR_HY001, NULL, dbc -> environment -> requested_version );
+--- a/DriverManager/cis_connect.h
++++ b/DriverManager/cis_connect.h
+@@ -0,0 +1,356 @@
++/* Linux SQLDriverConnect A/W shared implementation. Request allocations
++ * belong to the entry wrapper. Only a pooled entry retains a completed
++ * string. File DSNs and the internal key/value representation are UTF-8. */
++#include <errno.h>
++#include <langinfo.h>
++#include <limits.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#define CIS_WIDE "UTF-16LE"
++#define CIS_LIMIT (3u * SHRT_MAX)
++extern BOOL _odbcinst_FileINI( char * );
++
++struct cis_request {
++    int wide;
++    const char *ansi;
++    char *input, *key, *driver_input, *completed;
++    char *file, *save;
++    SQLSMALLINT returned;
++    void *result;
++    int invalid_save;
++};
++
++static void cis_diag( DMHDBC dbc, const char *state, const char *text )
++{
++    __post_internal_error_ex( &dbc->error, (SQLCHAR *)state, 0,
++            (SQLCHAR *)text, SUBCLASS_ODBC, SUBCLASS_ODBC );
++}
++
++/* Private descriptors start in the initial state. Never widen individual
++ * bytes or accept non-reversible substitutions from iconv. */
++static char *cis_text( const char *to, const char *from, void *data, size_t n, size_t *length )
++{
++    iconv_t cd = iconv_open( to, from );
++    char *buffer, *out, *src = data;
++    size_t size = 4 * n + 16, left = size;
++    if ( cd == (iconv_t)-1 )
++        return NULL;
++    buffer = out = malloc( size + 2 );
++    if ( !buffer || iconv( cd, (ICONV_CONST char **)&src, &n, &out, &left ) != 0 ||
++         n || iconv( cd, NULL, NULL, &out, &left ) != 0 )
++    {
++        free( buffer );
++        buffer = NULL;
++    }
++    else
++    {
++        if ( length ) *length = size - left;
++        out[0] = out[1] = 0;
++    }
++    iconv_close( cd );
++    return buffer;
++}
++
++/* Convert a second time only for a short application buffer. iconv stops
++ * before a partial character, including a UTF-16 surrogate pair. */
++static SQLRETURN cis_output( DMHDBC dbc, struct cis_request *r, const char *text,
++        void *out, SQLSMALLINT cap, SQLSMALLINT *length, SQLRETURN rc )
++{
++    const char *code = r->wide ? CIS_WIDE : r->ansi;
++    size_t unit = r->wide ? 2 : 1, n = 0, copied = 0;
++    char *all = text ? cis_text( code, "UTF-8", (void *)text, strlen( text ), &n ) : NULL;
++    int warn = !all || n / unit > SHRT_MAX;
++    if ( length ) *length = warn ? SQL_NO_TOTAL : (SQLSMALLINT)(n / unit);
++    if ( out && cap )
++    {
++        size_t available = (cap - 1) * unit;
++        if ( all && available >= n )
++        {
++            memcpy( out, all, n );
++            copied = n;
++        }
++        else if ( all && available )
++        {
++            iconv_t cd = iconv_open( code, "UTF-8" );
++            if ( cd != (iconv_t)-1 )
++            {
++                char *dst = out, *src = (char *)text;
++                size_t bytes = strlen( text ), left = available;
++                if ( iconv( cd, (ICONV_CONST char **)&src, &bytes, &dst, &left ) == (size_t)-1 &&
++                     errno == E2BIG && iconv( cd, NULL, NULL, &dst, &left ) == 0 )
++                    copied = available - left;
++                iconv_close( cd );
++            }
++        }
++        memset( (char *)out + copied, 0, unit );
++    }
++    if ( out && copied < n ) warn = 1;
++    free( all );
++    if ( warn )
++    {
++        cis_diag( dbc, "01004", "Completed connection string truncated or unrepresentable" );
++        return SQL_SUCCESS_WITH_INFO;
++    }
++    return rc;
++}
++
++static int cis_control( const char *key )
++{
++    return !strcasecmp( key, "FILEDSN" ) || !strcasecmp( key, "SAVEFILE" );
++}
++
++/* Quote values when rebuilding a string from the INI attributes. */
++static int cis_pair( char *text, size_t *used, const char *key, const char *value )
++{
++    size_t k = strlen( key ), n = strlen( value );
++    int quote = strpbrk( value, ";{}" ) ||
++        ( n && (isspace( (unsigned char)value[0] ) || isspace( (unsigned char)value[n-1] )) );
++    char *p;
++    if ( *used + k + n + 4 > CIS_LIMIT ) return 0;
++    p = text + *used;
++    memcpy( p, key, k );
++    p += k;
++    *p++ = '=';
++    if ( quote ) *p++ = '{';
++    while ( *value )
++    {
++        if ( p - text >= CIS_LIMIT - 3 ) return 0;
++        if ( *value == '}' ) *p++ = '}';
++        *p++ = *value++;
++    }
++    if ( quote ) *p++ = '}';
++    *p++ = ';';
++    *p = 0;
++    *used = p - text;
++    return 1;
++}
++
++static int cis_filename( const char *name, char *path )
++{
++    char dir[PATH_MAX + 1] = "";
++    size_t n = strlen( name );
++    if ( !n || name[n-1] == '/' || strpbrk( name, "\r\n" ) ) return 0;
++    if ( *name != '/' && !_odbcinst_FileINI( dir ) ) return 0;
++    return snprintf( path, PATH_MAX, "%s%s%s%s", dir, *dir ? "/" : "", name,
++            n >= 4 && !strcmp( name + n - 4, ".dsn" ) ? "" : ".dsn" ) < PATH_MAX;
++}
++
++/* Never create a missing input DSN. Keep other INI sections byte-for-byte
++ * when replacing [ODBC]. Reject binary, oversized and malformed data. */
++static int cis_ini( const char *path, struct con_struct *attrs, FILE *keep )
++{
++    struct stat st;
++    char *data, *line, *end;
++    size_t n;
++    int section = 0, ok = 0;
++    FILE *fp;
++    if ( lstat( path, &st ) ) return keep && errno == ENOENT;
++    if ( !S_ISREG( st.st_mode ) || st.st_size > CIS_LIMIT ) return 0;
++    fp = fopen( path, "rb" );
++    if ( !fp ) return 0;
++    data = malloc( CIS_LIMIT + 1 );
++    if ( !data ) { fclose( fp ); return 0; }
++    n = fread( data, 1, CIS_LIMIT + 1, fp );
++    ok = n <= CIS_LIMIT && !ferror( fp ) && !memchr( data, 0, n );
++    fclose( fp );
++    if ( !ok ) { free( data ); return 0; }
++    data[n] = 0;
++    end = data + n;
++    line = data + ( n >= 3 && !memcmp( data, "\xef\xbb\xbf", 3 ) ? 3 : 0 );
++    while ( line < end )
++    {
++        char *next = strchr( line, '\n' ), *p = line, *last, *equal;
++        next = next ? next + 1 : end;
++        last = next;
++        while ( last > p && isspace( (unsigned char)last[-1] ) ) --last;
++        while ( p < last && isspace( (unsigned char)*p ) ) ++p;
++        if ( p < last && *p == '[' )
++        {
++            if ( last[-1] != ']' ) { ok = 0; break; }
++            section = last - p == 6 && !strncasecmp( p, "[ODBC]", 6 ) ? 1 : 2;
++        }
++        else if ( p < last && *p != ';' && *p != '#' )
++        {
++            if ( !section ) { ok = 0; break; }
++            if ( section == 1 && attrs )
++            {
++                *last = 0;
++                equal = strchr( p, '=' );
++                if ( !equal || equal == p || last - p >= INI_MAX_LINE ) { ok = 0; break; }
++                *equal++ = 0;
++                for ( last = equal - 1; last > p && isspace( (unsigned char)last[-1] ); )
++                    *--last = 0;
++                while ( isspace( (unsigned char)*equal ) ) ++equal;
++                if ( !*p || strpbrk( p, ";{}\r\n" ) || cis_control( p ) ) { ok = 0; break; }
++                __append_pair( attrs, p, equal );
++            }
++        }
++        if ( keep && section != 1 && fwrite( line, 1, next - line, keep ) != (size_t)(next - line) )
++        { ok = 0; break; }
++        line = next;
++    }
++    free( data );
++    return ok;
++}
++
++static int cis_load( struct cis_request *r, struct con_struct *app )
++{
++    struct con_struct file = {0};
++    struct con_pair *cp;
++    char name[PATH_MAX], *driver = __get_attribute_value( app, "DRIVER" );
++    char *from_file, *dsn;
++    int rc = 0;
++    if ( !cis_filename( r->file, name ) || !cis_ini( name, &file, NULL ) ) goto done;
++    from_file = __get_attribute_value( &file, "DRIVER" );
++    dsn = __get_attribute_value( &file, "DSN" );
++    if ( !from_file || !*from_file )
++    {
++        if ( !dsn || !*dsn || file.count != 1 ) { rc = -1; goto done; }
++    }
++    else if ( dsn ) { rc = -1; goto done; }
++    if ( !driver || (from_file && !strcmp( driver, from_file )) )
++    {
++        for ( cp = file.list; cp; cp = cp->next )
++            if ( !__get_attribute_value( app, cp->keyword ) )
++                __append_pair( app, cp->keyword, cp->attribute );
++    }
++    rc = 1;
++done:
++    __release_conn( &file );
++    return rc;
++}
++
++/* Publish a complete DSN or leave the old file alone. The temporary file
++ * is private and on the same filesystem as the destination. */
++static int cis_save( const char *name, char *completed, const char *driver )
++{
++    struct con_struct attrs;
++    struct con_pair *cp;
++    char path[PATH_MAX], temp[PATH_MAX];
++    int fd, ok;
++    FILE *fp;
++    if ( !completed || !cis_filename( name, path ) ||
++         snprintf( temp, sizeof( temp ), "%s.XXXXXX", path ) >= sizeof( temp ) ) return 0;
++    fd = mkstemp( temp );
++    if ( fd < 0 ) return 0;
++    fp = fdopen( fd, "wb" );
++    if ( !fp ) { close( fd ); unlink( temp ); return 0; }
++    __parse_connection_string_ex( &attrs, completed, SQL_NTS, 0 );
++    if ( !__get_attribute_value( &attrs, "DRIVER" ) )
++        __append_pair( &attrs, "Driver", (char *)driver );
++    ok = cis_ini( path, NULL, fp );
++    if ( ok ) fprintf( fp, "%s[ODBC]\n", ftell( fp ) > 0 ? "\n" : "" );
++    for ( cp = attrs.list; ok && cp; cp = cp->next )
++    {
++        char *k = cp->keyword, *v = cp->attribute;
++        if ( cis_control( k ) || !strcasecmp( k, "PWD" ) ||
++             !strcasecmp( k, "PASSWORD" ) || !strcasecmp( k, "DSN" ) ) continue;
++        if ( strpbrk( k, "\r\n[];" ) || strpbrk( v, "\r\n" ) ||
++             strlen( k ) + strlen( v ) + 1 >= INI_MAX_LINE ) ok = 0;
++        else fprintf( fp, "%s=%s\n", k, v );
++    }
++    __release_conn( &attrs );
++    if ( ferror( fp ) || fflush( fp ) ) ok = 0;
++    if ( fclose( fp ) ) ok = 0;
++    if ( ok && !rename( temp, path ) ) return 1;
++    unlink( temp );
++    return 0;
++}
++
++static int cis_prepare( DMHDBC dbc, struct cis_request *r, void *raw, SQLSMALLINT len,
++        struct con_struct *attrs, SQLUSMALLINT mode )
++{
++    size_t n = 0, used = 0;
++    char *file, *save, path[PATH_MAX];
++    struct con_pair *cp;
++
++    r->ansi = nl_langinfo( CODESET );
++    if ( !raw ) r->input = strdup( mode == SQL_DRIVER_NOPROMPT ? "DSN=DEFAULT;" : "" );
++    else
++    {
++        n = len == SQL_NTS ? (r->wide ? wide_strlen( raw ) : strlen( raw )) : (size_t)len;
++        if ( n > SHRT_MAX ) goto length_error;
++        r->input = cis_text( "UTF-8", r->wide ? CIS_WIDE : r->ansi, raw,
++                             n * (r->wide ? 2 : 1), &n );
++        if ( !r->input || strlen( r->input ) != n )
++        {
++            cis_diag( dbc, "22018", "Invalid connection text for application encoding" );
++            return 0;
++        }
++    }
++    if ( !r->input ) goto no_memory;
++    __parse_connection_string( attrs, r->input, SQL_NTS );
++    file = __get_attribute_value( attrs, "FILEDSN" );
++    save = __get_attribute_value( attrs, "SAVEFILE" );
++    if ( !file && !save ) return 1;
++    if ( save )
++    {
++        if ( !cis_filename( save, path ) ) goto invalid_file;
++        r->save = strdup( save );
++        if ( !r->save ) goto no_memory;
++        r->invalid_save = !file && !__get_attribute_value( attrs, "DRIVER" );
++    }
++    if ( file )
++    {
++        int loaded;
++        r->file = strdup( file );
++        if ( !r->file ) goto no_memory;
++        loaded = cis_load( r, attrs );
++        if ( loaded < 0 )
++        {
++            cis_diag( dbc, "IM012", "File DSN needs DRIVER or a single DSN" );
++            return 0;
++        }
++        if ( !loaded ) goto invalid_file;
++    }
++    free( r->input );
++    r->input = calloc( CIS_LIMIT + 1, 1 );
++    if ( !r->input ) goto no_memory;
++    for ( cp = attrs->list; cp; cp = cp->next )
++        if ( !cis_control( cp->keyword ) && !cis_pair( r->input, &used, cp->keyword, cp->attribute ) )
++            goto length_error;
++    return 1;
++invalid_file:
++    cis_diag( dbc, "IM014", "Invalid or unreadable file DSN" );
++    return 0;
++length_error:
++    cis_diag( dbc, "HY090", "Connection string too long" );
++    return 0;
++no_memory:
++    cis_diag( dbc, "HY001", "Connection string allocation failed" );
++    return 0;
++}
++
++/* Only the unprefixed driver result is persisted. The application's
++ * output capacity must never affect a file or a later checkout. */
++static void cis_finish( DMHDBC dbc, struct cis_request *r, int driver_wide,
++        char *driver, SQLRETURN *rc )
++{
++    int good = r->returned >= 0 && r->returned < SHRT_MAX;
++    char *full;
++    size_t used = 0, n;
++    if ( good )
++        r->completed = cis_text( "UTF-8", driver_wide ? CIS_WIDE : r->ansi,
++                                 r->result, r->returned * (driver_wide ? 2 : 1), NULL );
++    if ( !r->save && !r->file ) return;
++    if ( r->save && r->invalid_save )
++    {
++        cis_diag( dbc, "01S09", "SAVEFILE requires DRIVER or FILEDSN" );
++        *rc = SQL_SUCCESS_WITH_INFO;
++    }
++    else if ( r->save && *rc == SQL_SUCCESS && !cis_save( r->save, r->completed, driver ) )
++    {
++        cis_diag( dbc, "01S08", "Could not save file DSN" );
++        *rc = SQL_SUCCESS_WITH_INFO;
++    }
++    if ( !r->completed ) return;
++    n = strlen( r->completed );
++    full = malloc( CIS_LIMIT + n + 1 );
++    if ( full && ( (!r->file || cis_pair( full, &used, "FILEDSN", r->file )) &&
++                   (!r->save || cis_pair( full, &used, "SAVEFILE", r->save )) ) )
++        memcpy( full + used, r->completed, n + 1 );
++    else { free( full ); full = NULL; }
++    free( r->completed );
++    r->completed = full;
++}
+--- a/DriverManager/SQLConnect.c
++++ b/DriverManager/SQLConnect.c
+@@ -1140,4 +1140,6 @@
+      */
+
++    /* A recycled DBC may now be used in a different locale. */
++    unicode_shutdown( connection );
+     if ( !unicode_setup( connection ))
+     {
+@@ -2901,4 +2903,6 @@
+     DMHDBC conn = &ptr -> connection;
+
++    free( ptr->cis_completed );
++    ptr->cis_completed = NULL;
+     if ( conn -> driver_dbc == NULL ) {
+         return;
+@@ -3675,4 +3679,5 @@
+
+ #ifdef HAVE_ICONV
++            unicode_shutdown( connection );
+             connection -> iconv_cd_uc_to_ascii = ptre -> connection.iconv_cd_uc_to_ascii;
+             connection -> iconv_cd_ascii_to_uc = ptre -> connection.iconv_cd_ascii_to_uc;
+@@ -3753,4 +3758,9 @@
+     current_time = time( NULL );
+
++    if ( !pooh || connection->pooling_timeout <= 0 )
++    {
++        mutex_pool_exit();
++        return FALSE;
++    }
+     /* Should be new entry */
+     ptr = calloc( sizeof( CPOOLENT ), 1 );
+@@ -3822,6 +3832,6 @@
+     ptr -> connection.iconv_cd_uc_to_ascii = connection -> iconv_cd_uc_to_ascii;
+     ptr -> connection.iconv_cd_ascii_to_uc = connection -> iconv_cd_ascii_to_uc;
+-    connection -> iconv_cd_uc_to_ascii = (iconv_t) -1;
+-    connection -> iconv_cd_ascii_to_uc = (iconv_t) -1;
++    /* The first checkout borrows both descriptors, just like a pool hit.
++     * return_to_pool detaches the borrower when the lease ends. */
+ #endif
+
+@@ -3864,20 +3874,4 @@
+
+     /*
+-     * allow the driver to reset itself if it's a 3.8 driver
+-     */
+-
+-    if ( connection -> driver_version == SQL_OV_ODBC3_80 )
+-    {
+-        if ( CHECK_SQLSETCONNECTATTR( connection ))
+-        {
+-            SQLSETCONNECTATTR( connection,
+-                    connection -> driver_dbc,
+-                    SQL_ATTR_RESET_CONNECTION,
+-                    (SQLPOINTER)(intptr_t) SQL_RESET_CONNECTION_YES,
+-                    0 );
+-        }
+-    }
+-
+-    /*
+      * remove all information from the connection
+      */
+@@ -3964,4 +3958,7 @@
+ }
+
++#include "cis_login.h"
++#include "cis_utf8.h"
++
+ SQLRETURN SQLConnect( SQLHDBC connection_handle,
+            SQLCHAR *server_name,
+@@ -3975,4 +3972,5 @@
+     int len, ret_from_connect;
+     char dsn[ SQL_MAX_DSN_LENGTH + 1 ];
++    SQLCHAR ansi_dsn[ SQL_MAX_DSN_LENGTH + 1 ];
+     char lib_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+     char driver_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+@@ -4117,145 +4115,12 @@
+     }
+
+-    /*
+-     * can we find a pooled connection to use here ?
+-     */
+-
+-    connection -> pooled_connection = NULL;
+-
+-    if ( pooling_enabled )
+     {
+-        int retpool;
+-        int retrying = 0;
+-        time_t wait_begin = time( NULL );
+-
+-retry:
+-        retpool = search_for_pool(  connection,
+-                                    server_name, name_length1,
+-                                    user_name, name_length2,
+-                                    authentication, name_length3,
+-                                    NULL, 0, &pooh, retrying );
+-        /*
+-         * found usable existing connection from pool
+-         */
+-        if ( retpool == 1 )
+-        {
+-            ret_from_connect = SQL_SUCCESS;
+-
+-            if ( log_info.log_flag )
+-            {
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                            __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-            }
+-
+-            connection -> state = STATE_C4;
+-
+-            return function_return_nodrv( SQL_HANDLE_DBC, connection, ret_from_connect );
+-        }
+-
+-        /*
+-         * pool is at capacity
+-         */
+-        if ( retpool == 2 )
+-        {
+-            /*
+-             * either no timeout or exceeded the timeout
+-             */
+-            if ( ! pool_wait_timeout || time( NULL ) - wait_begin > pool_wait_timeout )
+-            {
+-                mutex_pool_exit();
+-                dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: HYT02" );
+-
+-                __post_internal_error( &connection -> error,
+-                    ERROR_HYT02, NULL,
+-                    connection -> environment -> requested_version );
+-
+-                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+-            }
+-
+-            /*
+-             * wait up to 1 second for a signal and try again
+-             */
+-            pool_timedwait( connection );
+-            retrying = 1;
+-            goto retry;
+-        }
+-
+-        /*
+-         * 1 pool entry has been reserved. Early exits henceforth need to unreserve.
+-         */
++        int hit = cis_login( connection, &pooh, 0, dsn, ansi_dsn,
++                             user_name, name_length2, authentication, name_length3 );
++        if ( hit ) return function_return_nodrv( SQL_HANDLE_DBC, connection,
++                                                hit == 1 ? SQL_SUCCESS : SQL_ERROR );
+     }
+
+-    /*
+-     * else safe the info for later
+-     */
+-
+-    if ( pooling_enabled )
+-    {
+-        connection -> dsn_length = 0;
+-
+-        if ( server_name )
+-        {
+-            if ( name_length1 < 0 )
+-            {
+-                strcpy( connection -> server, (char*)server_name );
+-            }
+-            else
+-            {
+-                memcpy( connection -> server, server_name, name_length1 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> server, "" );
+-        }
+-        connection -> server_length = name_length1;
+-
+-        if ( user_name )
+-        {
+-            if ( name_length2 < 0 )
+-            {
+-                strcpy( connection -> user, (char*)user_name );
+-            }
+-            else
+-            {
+-                memcpy( connection -> user, user_name, name_length2 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> user, "" );
+-        }
+-        connection -> user_length = name_length2;
+-
+-        if ( authentication )
+-        {
+-            if ( name_length3 )
+-            {
+-                strcpy( connection -> password, (char*)authentication );
+-            }
+-            else
+-            {
+-                memcpy( connection -> password, authentication, name_length3 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> password, "" );
+-        }
+-        connection -> password_length = name_length3;
+-    }
+-
+-    if ( !*dsn || !__find_lib_name( dsn, lib_name, driver_name ))
++    if ( !*ansi_dsn || !__find_lib_name( (char *)ansi_dsn, lib_name, driver_name ))
+     {
+         /*
+@@ -4286,5 +4151,5 @@
+      */
+
+-    __handle_attr_extensions( connection, dsn, driver_name );
++    __handle_attr_extensions( connection, (char *)ansi_dsn, driver_name );
+
+     /*
+@@ -4450,9 +4315,25 @@
+     else
+     {
+-        SQLWCHAR * uc_dsn, *uc_user, *uc_auth;
+-
+-        uc_dsn = ansi_to_unicode_alloc((SQLCHAR*) dsn, SQL_NTS, connection, NULL );
+-        uc_user = ansi_to_unicode_alloc( user_name, name_length2, connection, NULL );
+-        uc_auth = ansi_to_unicode_alloc( authentication, name_length3, connection, NULL );
++        SQLWCHAR *uc_dsn, *uc_user = NULL, *uc_auth = NULL;
++        int units, user_units = 0, auth_units = 0;
++        uc_dsn = cis_wide_input( connection, &connection->error, (SQLCHAR *)dsn, SQL_NTS, &units );
++        if ( user_name )
++            uc_user = cis_wide_input( connection, &connection->error, user_name, name_length2, &user_units );
++        if ( authentication )
++            uc_auth = cis_wide_input( connection, &connection->error, authentication, name_length3, &auth_units );
++        if ( !uc_dsn || (user_name && !uc_user) || (authentication && !uc_auth) ||
++             user_units > SHRT_MAX || auth_units > SHRT_MAX )
++        {
++            if ( user_units > SHRT_MAX || auth_units > SHRT_MAX )
++                __post_internal_error( &connection->error, ERROR_HY090, NULL,
++                        connection->environment->requested_version );
++            free( uc_dsn );
++            free( uc_user );
++            free( uc_auth );
++            __disconnect_part_one( connection );
++            __disconnect_part_four( connection );
++            pool_unreserve( pooh );
++            return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
++        }
+
+         if ( CHECK_SQLSETCONNECTATTR( connection ))
+@@ -4468,6 +4349,6 @@
+                 connection -> driver_dbc,
+                 uc_dsn, SQL_NTS,
+-                uc_user, name_length2,
+-                uc_auth, name_length3 );
++                uc_user, name_length2 == SQL_NTS ? SQL_NTS : (SQLSMALLINT)user_units,
++                uc_auth, name_length3 == SQL_NTS ? SQL_NTS : (SQLSMALLINT)auth_units );
+
+         if ( uc_dsn )
+@@ -4604,5 +4485,5 @@
+      */
+     connection -> state = STATE_C4;
+-    strcpy( connection -> dsn, dsn );
++    strcpy( connection -> dsn, (char *)ansi_dsn );
+
+     /*
+--- a/DriverManager/SQLConnectW.c
++++ b/DriverManager/SQLConnectW.c
+@@ -132,4 +132,6 @@
+
+
++#include "cis_login.h"
++
+ SQLRETURN SQLConnectW( SQLHDBC connection_handle,
+            SQLWCHAR *server_name,
+@@ -322,202 +324,11 @@
+     }
+
+-    /*
+-     * can we find a pooled connection to use here ?
+-     */
+-
+-    connection -> pooled_connection = NULL;
+-
+-    if ( pooling_enabled ) {
+-
+-        char *ansi_server_name, *ansi_user_name, *ansi_authentication;
+-        int ansi_name_length1, ansi_name_length2, ansi_name_length3;
+-        int retpool;
+-        int retrying = 0;
+-        time_t wait_begin = time( NULL );
+-
+-
+-        if ( server_name ) {
+-            ansi_server_name = unicode_to_ansi_alloc( server_name, name_length1, connection, &ansi_name_length1 );
+-        }
+-        else {
+-            ansi_server_name = NULL;
+-            ansi_name_length1 = 0;
+-        }
+-
+-        if ( user_name ) {
+-            ansi_user_name = unicode_to_ansi_alloc( user_name, name_length2, connection, &ansi_name_length2 );
+-        }
+-        else {
+-            ansi_user_name = NULL;
+-            ansi_name_length2 = 0;
+-        }
+-
+-        if ( authentication ) {
+-            ansi_authentication = unicode_to_ansi_alloc( authentication, name_length3, connection, &ansi_name_length3 );
+-        }
+-        else {
+-            ansi_authentication = NULL;
+-            ansi_name_length3 = 0;
+-        }
+-
+-retry:
+-        retpool = search_for_pool( connection,
+-                                        ansi_server_name, ansi_name_length1,
+-                                        ansi_user_name, ansi_name_length2,
+-                                        ansi_authentication, ansi_name_length3,
+-                                        NULL, 0,
+-                                        &pooh, retrying );
+-
+-        /*
+-         * found usable existing connection from pool
+-         */
+-        if ( retpool == 1 )
+-        {
+-            ret_from_connect = SQL_SUCCESS;
+-
+-            if ( ansi_server_name ) {
+-                free( ansi_server_name );
+-            }
+-            if ( ansi_user_name ) {
+-                free( ansi_user_name );
+-            }
+-            if ( ansi_authentication ) {
+-                free( ansi_authentication );
+-            }
+-
+-            if ( log_info.log_flag )
+-            {
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                            __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-            }
+-
+-            connection -> state = STATE_C4;
+-
+-            return function_return_nodrv( SQL_HANDLE_DBC, connection, ret_from_connect );
+-        }
+-
+-        /*
+-         * pool is at capacity
+-         */
+-        if ( retpool == 2 )
+-        {
+-            /*
+-             * either no timeout or exceeded the timeout
+-             */
+-            if ( ! pool_wait_timeout || time( NULL ) - wait_begin > pool_wait_timeout )
+-            {
+-                if ( ansi_server_name ) {
+-                    free( ansi_server_name );
+-                }
+-                if ( ansi_user_name ) {
+-                    free( ansi_user_name );
+-                }
+-                if ( ansi_authentication ) {
+-                    free( ansi_authentication );
+-                }
+-
+-                mutex_pool_exit();
+-                dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: HYT02" );
+-
+-                __post_internal_error( &connection -> error,
+-                    ERROR_HYT02, NULL,
+-                    connection -> environment -> requested_version );
+-
+-                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+-            }
+-
+-            /*
+-             * wait up to 1 second for a signal and try again
+-             */
+-            pool_timedwait( connection );
+-            retrying = 1;
+-            goto retry;
+-        }
+-
+-        /*
+-         * 1 pool entry has been reserved. Early exits henceforth need to unreserve.
+-         */
+-
+-        /*
+-         * else save the info for later
+-         */
+-
+-        connection -> dsn_length = 0;
+-
+-        if ( ansi_server_name )
+-        {
+-            if ( ansi_name_length1 < 0 )
+-            {
+-                strcpy( connection -> server, ansi_server_name );
+-            }
+-            else
+-            {
+-                memcpy( connection -> server, ansi_server_name, ansi_name_length1 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> server, "" );
+-        }
+-        connection -> server_length = ansi_name_length1;
+-
+-        if ( ansi_user_name )
+-        {
+-            if ( ansi_name_length2 < 0 )
+-            {
+-                strcpy( connection -> user, ansi_user_name );
+-            }
+-            else
+-            {
+-                memcpy( connection -> user, ansi_user_name, ansi_name_length2 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> user, "" );
+-        }
+-        connection -> user_length = ansi_name_length2;
+-
+-        if ( ansi_authentication )
+-        {
+-            if ( ansi_name_length3 )
+-            {
+-                strcpy( connection -> password, ansi_authentication );
+-            }
+-            else
+-            {
+-                memcpy( connection -> password, ansi_authentication, ansi_name_length3 );
+-            }
+-        }
+-        else
+-        {
+-            strcpy( connection -> password, "" );
+-        }
+-        connection -> password_length = ansi_name_length3;
+-
+-        if ( ansi_server_name ) {
+-            free( ansi_server_name );
+-        }
+-        if ( ansi_user_name ) {
+-            free( ansi_user_name );
+-        }
+-        if ( ansi_authentication ) {
+-            free( ansi_authentication );
+-        }
++    {
++        int hit = cis_login( connection, &pooh, 1, dsn, ansi_dsn,
++                             user_name, name_length2, authentication, name_length3 );
++        if ( hit ) return function_return_nodrv( SQL_HANDLE_DBC, connection,
++                                                hit == 1 ? SQL_SUCCESS : SQL_ERROR );
+     }
+
+-    unicode_to_ansi_copy((char*) ansi_dsn, sizeof( ansi_dsn ), dsn, sizeof( ansi_dsn ), NULL, NULL );
+-
+     if ( !*ansi_dsn || !__find_lib_name((char*) ansi_dsn, lib_name, driver_name ))
+     {
+--- a/DriverManager/cis_login.h
++++ b/DriverManager/cis_login.h
+@@ -0,0 +1,57 @@
++/* SQLConnect uses UTF-8 profile names on Linux. Keep the caller's original
++ * values for dispatch. Separate pool leases by API and client codeset. */
++#include <langinfo.h>
++
++static size_t cis_login_bytes( int wide, void *s, SQLSMALLINT len )
++{
++    if ( !s ) return 0;
++    if ( len == SQL_NTS ) return wide ? 2 * wide_strlen( s ) : strlen( s );
++    return len < 0 ? (size_t)-1 : (size_t)len * (wide ? 2 : 1);
++}
++
++/* Return -1 on failure, 0 for a new connection and 1 for a checkout. */
++static int cis_login( DMHDBC dbc, CPOOLHEAD **head, int wide, void *name, SQLCHAR *utf8,
++        void *user, SQLSMALLINT ulen, void *auth, SQLSMALLINT alen )
++{
++    const char *codeset = nl_langinfo( CODESET );
++    iconv_t cd = iconv_open( "UTF-8", wide ? "UTF-16LE" : codeset );
++    size_t n = cis_login_bytes( wide, name, SQL_NTS ), left = SQL_MAX_DSN_LENGTH;
++    char *src = name, *dst = (char *)utf8, key[128];
++    int rc, retry = 0;
++    size_t u, a;
++    time_t start;
++    dbc->pooled_connection = NULL;
++    if ( cd == (iconv_t)-1 ) goto bad;
++    rc = iconv( cd, (ICONV_CONST char **)&src, &n, &dst, &left ) == 0 && !n;
++    iconv_close( cd );
++    if ( !rc ) goto bad;
++    *dst = 0;
++    if ( !pooling_enabled ) return 0;
++    u = cis_login_bytes( wide, user, ulen );
++    a = cis_login_bytes( wide, auth, alen );
++    /* Longer arguments still reach the driver without entering fixed-size pool slots. */
++    if ( u >= sizeof( (*head)->user ) || a >= sizeof( (*head)->password ) ||
++         snprintf( key, sizeof( key ), "%c:%s:%s", wide ? 'W' : 'A', codeset, utf8 ) >= sizeof( key ) )
++        return 0;
++    start = time( NULL );
++    for (;;)
++    {
++        rc = search_for_pool( dbc, (SQLCHAR *)key, SQL_NTS,
++                              user ? user : (void *)"", (SQLSMALLINT)u,
++                              auth ? auth : (void *)"", (SQLSMALLINT)a, NULL, 0, head, retry );
++        if ( rc == 1 ) { dbc->state = STATE_C4; return 1; }
++        if ( rc != 2 ) return 0;
++        if ( !pool_wait_timeout || time( NULL ) - start > pool_wait_timeout )
++        {
++            mutex_pool_exit();
++            __post_internal_error( &dbc->error, ERROR_HYT02, NULL, dbc->environment->requested_version );
++            return -1;
++        }
++        pool_timedwait( dbc );
++        retry = 1;
++    }
++bad:
++    __post_internal_error_ex( &dbc->error, (SQLCHAR *)"22018", 0,
++            (SQLCHAR *)"Invalid or oversized UTF-8 profile name", SUBCLASS_ISO, SUBCLASS_ISO );
++    return -1;
++}
+--- a/DriverManager/SQLDisconnect.c
++++ b/DriverManager/SQLDisconnect.c
+@@ -285,32 +285,42 @@
+      */
+
+-    if ( connection -> pooled_connection ||
+-         pooling_enabled && connection -> pooling_timeout > 0 )
++    if ( connection->pooled_connection )
+     {
+-        __clean_stmt_from_dbc( connection );
+-        __clean_desc_from_dbc( connection );
+-
+-        return_to_pool( connection );
+-
+-        if ( log_info.log_flag )
++        /* Never publish a session before reset succeeds. A refused reset
++         * goes through normal disconnect, including active transaction errors. */
++        SQLRETURN reset = SQL_ERROR;
++        SQLPOINTER yes = (SQLPOINTER)(intptr_t)SQL_RESET_CONNECTION_YES;
++        if ( CHECK_SQLSETCONNECTATTRW( connection ) )
++            reset = SQLSETCONNECTATTRW( connection, connection->driver_dbc,
++                                       SQL_ATTR_RESET_CONNECTION, yes, 0 );
++        else if ( CHECK_SQLSETCONNECTATTR( connection ) )
++            reset = SQLSETCONNECTATTR( connection, connection->driver_dbc,
++                                      SQL_ATTR_RESET_CONNECTION, yes, 0 );
++        if ( reset == SQL_ERROR && CHECK_SQLGETDIAGRECW( connection ) )
+         {
+-            sprintf( connection -> msg,
+-                    "\n\t\tExit:[%s]",
+-                        __get_return_status( SQL_SUCCESS, s1 ));
+-
+-            dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    connection -> msg );
++            /* Explicit BEGIN can leave a transaction open even when the
++             * manager's autocommit attribute is on. Keep the lease intact. */
++            SQLWCHAR state[6] = {0}, msg[2];
++            SQLINTEGER native;
++            SQLSMALLINT length;
++            SQLRETURN diag = SQLGETDIAGRECW( connection, SQL_HANDLE_DBC,
++                    connection->driver_dbc, 1, state, &native, msg, 2, &length );
++            if ( SQL_SUCCEEDED( diag ) && state[0] == '2' && state[1] == '5' &&
++                 state[2] == '0' && state[3] == '0' && state[4] == '0' )
++            {
++                __post_internal_error( &connection->error, ERROR_25000, NULL,
++                        connection->environment->requested_version );
++                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
++            }
++        }
++        if ( SQL_SUCCEEDED( reset ) )
++        {
++            __clean_stmt_from_dbc( connection );
++            __clean_desc_from_dbc( connection );
++            return_to_pool( connection );
++            return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_SUCCESS );
+         }
+-
+-        return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_SUCCESS );
+     }
+
+-    /*
+-     * disconnect from the driver
+-     */
+-
+     if ( !CHECK_SQLDISCONNECT( connection ))
+     {
+@@ -346,4 +356,18 @@
+          */
+
++        if ( connection->pooled_connection )
++        {
++            /* Mark the slot stripped. The DBC now owns the descriptors. */
++            CPOOLENT *entry = connection->pooled_connection;
++            mutex_pool_entry();
++            free( entry->cis_completed );
++            entry->cis_completed = NULL;
++            entry->connection.environment = NULL;
++            entry->connection.driver_dbc = NULL;
++            entry->in_use = 0;
++            connection->pooled_connection = NULL;
++            pool_signal();
++            mutex_pool_exit();
++        }
+         __disconnect_part_three( connection );
+     }
+--- a/DriverManager/SQLDriverConnect.c
++++ b/DriverManager/SQLDriverConnect.c
+@@ -310,5 +310,4 @@
+ #include <string.h>
+ #include "drivermanager.h"
+-#include "cis_utf8.h"
+
+ static char const rcsid[]= "$RCSfile: SQLDriverConnect.c,v $ $Revision: 1.28 $";
+@@ -658,4 +657,6 @@
+ }
+
++#include "cis_connect.h"
++
+ SQLRETURN SQLDriverConnectA(
+     SQLHDBC            hdbc,
+@@ -678,17 +679,13 @@
+ }
+
+-SQLRETURN SQLDriverConnect(
+-    SQLHDBC            hdbc,
+-    SQLHWND            hwnd,
+-    SQLCHAR            *conn_str_in,
+-    SQLSMALLINT        len_conn_str_in,
+-    SQLCHAR            *conn_str_out,
+-    SQLSMALLINT        conn_str_out_max,
+-    SQLSMALLINT        *ptr_conn_str_out,
+-    SQLUSMALLINT       driver_completion )
++static SQLRETURN cis_dispatch( SQLHDBC hdbc, SQLHWND hwnd, void *raw,
++        SQLSMALLINT len_conn_str_in, void *conn_str_out, SQLSMALLINT conn_str_out_max,
++        SQLSMALLINT *ptr_conn_str_out, SQLUSMALLINT driver_completion, struct cis_request *r )
+ {
+     DMHDBC connection = (DMHDBC)hdbc;
+-    struct con_struct con_struct;
+-    char *driver, *dsn = NULL, *filedsn, *tsavefile, savefile[ INI_MAX_PROPERTY_VALUE + 1 ];
++    struct con_struct con_struct = {0};
++    char *driver, *dsn = NULL;
++    int driver_wide, use_pool;
++    size_t input_bytes;
+     char lib_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+     char driver_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+@@ -696,7 +693,4 @@
+     SQLCHAR s1[ 2048 ];
+     SQLCHAR local_conn_str_in[ 2048 ];
+-    SQLCHAR local_out_conection[ 2048 ];
+-    int length_only = !conn_str_out;
+-    char *save_filedsn;
+     int warnings = 0;
+     CPOOLHEAD *pooh = 0;
+@@ -721,40 +715,4 @@
+     function_entry( connection );
+
+-    /*
+-     * replace this if not set for use by SAVEFILE
+-     */
+-
+-    if ( !conn_str_out )
+-    {
+-        conn_str_out = local_out_conection;
+-        conn_str_out_max = sizeof( local_out_conection );
+-    }
+-
+-    if ( log_info.log_flag )
+-    {
+-        sprintf( connection -> msg, "\n\t\tEntry:\
+-\n\t\t\tConnection = %p\
+-\n\t\t\tWindow Hdl = %p\
+-\n\t\t\tStr In = %s\
+-\n\t\t\tStr Out = %p\
+-\n\t\t\tStr Out Max = %d\
+-\n\t\t\tStr Out Ptr = %p\
+-\n\t\t\tCompletion = %d",
+-                connection,
+-                hwnd,
+-                __string_with_length_hide_pwd( s1, conn_str_in,
+-                    len_conn_str_in ),
+-                conn_str_out,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
+-                driver_completion );
+-
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                connection -> msg );
+-    }
+-
+     thread_protect( SQL_HANDLE_DBC, connection );
+
+@@ -827,30 +785,12 @@
+     }
+
+-    /*
+-     * parse the connection string, and call the GUI if needed
+-     */
+-
+-	if ( driver_completion == SQL_DRIVER_NOPROMPT )
+-	{
+-    	if ( !conn_str_in )
+-    	{
+-        	conn_str_in = (SQLCHAR*)"DSN=DEFAULT;";
+-        	len_conn_str_in = strlen((char*) conn_str_in );
+-		}
+-
+-		__parse_connection_string( &con_struct,
+-				(char*)conn_str_in, len_conn_str_in );
++    if ( !cis_prepare( connection, r, raw, len_conn_str_in, &con_struct, driver_completion ) )
++    {
++        __release_conn( &con_struct );
++        return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+     }
+-	else {
+-    	if ( !conn_str_in )
+-    	{
+-        	conn_str_in = (SQLCHAR*)"";
+-        	len_conn_str_in = strlen((char*) conn_str_in );
+-		}
+-
+-    	__parse_connection_string( &con_struct,
+-            	(char*)conn_str_in, len_conn_str_in );
+-
+-		if ( !__get_attribute_value( &con_struct, "DSN" ) &&
++    if ( driver_completion != SQL_DRIVER_NOPROMPT )
++    {
++        if ( !__get_attribute_value( &con_struct, "DSN" ) &&
+                         !__get_attribute_value( &con_struct, "DRIVER" ) &&
+                         !__get_attribute_value( &con_struct, "FILEDSN" ))
+@@ -863,5 +803,16 @@
+                          */
+
+-			ret = _SQLDriverConnectPrompt( hwnd, returned_dsn, sizeof( returned_dsn ));
++            if ( r->wide )
++            {
++                SQLWCHAR answer[1025] = {0};
++                char *name;
++                ret = _SQLDriverConnectPromptW( hwnd, answer, sizeof( answer ) );
++                answer[1024] = 0;
++                name = cis_text( "UTF-8", CIS_WIDE, answer, wide_strlen( answer ) * 2, NULL );
++                if ( !name || strlen( name ) >= sizeof( returned_dsn ) ) ret = 0;
++                else strcpy( (char *)returned_dsn, name );
++                free( name );
++            }
++            else ret = _SQLDriverConnectPrompt( hwnd, returned_dsn, sizeof( returned_dsn ) );
+                         if ( !ret || returned_dsn[ 0 ] == '\0' )
+                         {
+@@ -887,8 +838,14 @@
+                          */
+                         __generate_connection_string( &con_struct, (char*)local_conn_str_in, sizeof( local_conn_str_in ));
+-			conn_str_in = local_conn_str_in;
+-        	len_conn_str_in = strlen((char*) conn_str_in );
+-		}
+-	}
++            free( r->input );
++            r->input = strdup( (char *)local_conn_str_in );
++            if ( !r->input )
++            {
++                __release_conn( &con_struct );
++                cis_diag( connection, "HY001", "Connection string allocation failed" );
++                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
++            }
++        }
++    }
+
+     /*
+@@ -898,6 +855,16 @@
+     connection -> pooled_connection = NULL;
+
+-    if ( pooling_enabled )
++    use_pool = pooling_enabled && !r->file && !r->save;
++    if ( use_pool )
+     {
++        size_t key_size = strlen( r->ansi ) + strlen( r->input ) + 4;
++        r->key = malloc( key_size );
++        if ( !r->key )
++        {
++            __release_conn( &con_struct );
++            cis_diag( connection, "HY001", "Pool key allocation failed" );
++            return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
++        }
++        snprintf( r->key, key_size, "%c:%s:%s", r->wide ? 'W' : 'A', r->ansi, r->input );
+         int retpool;
+         int retrying = 0;
+@@ -909,5 +876,5 @@
+                                 NULL, 0,
+                                 NULL, 0,
+-                                conn_str_in, len_conn_str_in, &pooh, retrying );
++                                (SQLCHAR *)r->key, SQL_NTS, &pooh, retrying );
+         /*
+          * found usable existing connection from pool
+@@ -915,61 +882,10 @@
+         if ( retpool == 1 )
+         {
+-            /*
+-             * copy the in string to the out string
+-             */
+-
+-            ret_from_connect = SQL_SUCCESS;
+-
+-            if ( conn_str_out )
+-            {
+-                if ( len_conn_str_in < 0 )
+-                {
+-                    len_conn_str_in = strlen((char*) conn_str_in );
+-                }
+-
+-                if ( len_conn_str_in >= conn_str_out_max )
+-                {
+-                    memcpy( conn_str_out, conn_str_in, conn_str_out_max - 1 );
+-                    conn_str_out[ conn_str_out_max - 1 ] = '\0';
+-                    if ( ptr_conn_str_out )
+-                    {
+-                        *ptr_conn_str_out = len_conn_str_in;
+-                    }
+-
+-                    __post_internal_error( &connection -> error,
+-                        ERROR_01004, NULL,
+-                        connection -> environment -> requested_version );
+-
+-                    ret_from_connect = SQL_SUCCESS_WITH_INFO;
+-                }
+-                else
+-                {
+-                    memcpy( conn_str_out, conn_str_in, len_conn_str_in );
+-                    conn_str_out[ len_conn_str_in ] = '\0';
+-                    if ( ptr_conn_str_out )
+-                    {
+-                        *ptr_conn_str_out = len_conn_str_in;
+-                    }
+-                }
+-            }
+-
+-            if ( log_info.log_flag )
+-            {
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                            __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-            }
+-
+-            connection -> state = STATE_C4;
+-
++            CPOOLENT *entry = connection->pooled_connection;
+             __release_conn( &con_struct );
+-
+-            return function_return( SQL_HANDLE_DBC, connection, ret_from_connect, DEFER_R0 );
++            connection->state = STATE_C4;
++            ret_from_connect = cis_output( connection, r, entry->cis_completed,
++                    conn_str_out, conn_str_out_max, ptr_conn_str_out, SQL_SUCCESS );
++            return function_return_nodrv( SQL_HANDLE_DBC, connection, ret_from_connect );
+         }
+
+@@ -1014,232 +930,4 @@
+
+     /*
+-     * else save the info for later
+-     */
+-
+-    if ( pooling_enabled )
+-    {
+-        connection -> dsn_length = 0;
+-
+-        strcpy( connection -> server, "" );
+-        connection -> server_length = 0;
+-        strcpy( connection -> user, "" );
+-        connection -> user_length = 0;
+-        strcpy( connection -> password, "" );
+-        connection -> password_length = 0;
+-
+-        if ( len_conn_str_in == SQL_NTS )
+-        {
+-            connection -> _driver_connect_string = strdup((char*)conn_str_in );
+-        }
+-        else
+-        {
+-            connection -> _driver_connect_string = calloc( len_conn_str_in, 1 );
+-            memcpy( connection -> _driver_connect_string, conn_str_in, len_conn_str_in );
+-        }
+-        connection -> dsn_length = len_conn_str_in;
+-    }
+-
+-
+-    /*
+-     * get for later
+-     */
+-
+-    tsavefile = __get_attribute_value( &con_struct, "SAVEFILE" );
+-    if ( tsavefile )
+-    {
+-        if ( strlen( tsavefile ) > INI_MAX_PROPERTY_VALUE ) {
+-            memcpy( savefile, tsavefile, INI_MAX_PROPERTY_VALUE );
+-            savefile[ INI_MAX_PROPERTY_VALUE ] = '\0';
+-        }
+-        else {
+-            strcpy( savefile, tsavefile );
+-        }
+-    }
+-    else
+-    {
+-        savefile[ 0 ] = '\0';
+-    }
+-
+-    /*
+-     * open the file dsn, get each entry from it, if it's not in the connection
+-     * struct, add it
+-     */
+-
+-    filedsn = __get_attribute_value( &con_struct, "FILEDSN" );
+-    if ( filedsn )
+-    {
+-        char str[ 1024 * 16 ];
+-
+-        if ( SQLReadFileDSN( filedsn, "ODBC", NULL, str, sizeof( str ), NULL ))
+-        {
+-            struct con_struct con_struct1;
+-
+-            save_filedsn = strdup( filedsn );
+-
+-            if ( strlen( str ))
+-            {
+-                strcpy((char*)local_conn_str_in, (char*)conn_str_in );
+-                conn_str_in = local_conn_str_in;
+-
+-                __parse_connection_string( &con_struct1,
+-                        str, strlen( str ));
+-
+-				/*
+-		 		* Get the attributes from the original string
+-		 		*/
+-
+-				conn_str_in[ 0 ] = '\0';
+-
+-                if ( con_struct.count )
+-                {
+-                    struct con_pair *cp;
+-
+-                    cp = con_struct.list;
+-                    while( cp )
+-                    {
+-		    			char *str1;
+-
+-						/*
+-			 			* Don't pass FILEDSN down
+-			 			*/
+-
+-						if ( strcasecmp( cp -> keyword, "FILEDSN" ) &&
+-							strcasecmp( cp -> keyword, "FILEDSN" ) )
+-						{
+-                            str1 = malloc( strlen( cp -> keyword ) + strlen( cp -> attribute ) + 10 );
+-
+-                            if ( !str1 ) {
+-                                dm_log_write( __FILE__,
+-                                        __LINE__,
+-                                        LOG_INFO,
+-                                        LOG_INFO,
+-                                        "Error: HY001" );
+-
+-                                __post_internal_error( &connection -> error,
+-                                        ERROR_HY001, NULL,
+-                                        connection -> environment -> requested_version );
+-
+-                                if ( save_filedsn ) {
+-                                    free( save_filedsn );
+-                                }
+-
+-                                pool_unreserve( pooh );
+-
+-                                __release_conn( &con_struct );
+-                                __release_conn( &con_struct1 );
+-
+-                                return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-                            }
+-
+-                            if ( strlen((char*) conn_str_in ) > 0 )
+-                            {
+-                                sprintf( str1, ";%s=%s", cp -> keyword, cp -> attribute );
+-                            }
+-                            else
+-                            {
+-                                sprintf( str1, "%s=%s", cp -> keyword, cp -> attribute );
+-                            }
+-
+-                            if ( strlen( (char*)conn_str_in ) + strlen( str1 ) < conn_str_out_max )
+-                            {
+-                                strcat((char*) conn_str_in, str1 );
+-                            }
+-                            else
+-                            {
+-                                warnings = 1;
+-                                __post_internal_error( &connection -> error,
+-                                        ERROR_01004, NULL,
+-                                        connection -> environment -> requested_version );
+-                            }
+-
+-                            free( str1 );
+-                        }
+-
+-                        cp = cp -> next;
+-                    }
+-                }
+-
+-                if ( con_struct1.count )
+-                {
+-                    struct con_pair *cp;
+-
+-                    cp = con_struct1.list;
+-                    while( cp )
+-                    {
+-                        if ( !__get_attribute_value( &con_struct, cp -> keyword ))
+-                        {
+-                            char *str1;
+-
+-                            str1 = malloc( strlen( cp -> keyword ) + strlen( cp -> attribute ) + 10 );
+-                            if ( !str1 ) {
+-                                dm_log_write( __FILE__,
+-                                        __LINE__,
+-                                        LOG_INFO,
+-                                        LOG_INFO,
+-                                        "Error: HY001" );
+-
+-                                __post_internal_error( &connection -> error,
+-                                        ERROR_HY001, NULL,
+-                                        connection -> environment -> requested_version );
+-
+-                                if ( save_filedsn ) {
+-                                    free( save_filedsn );
+-                                }
+-
+-                                pool_unreserve( pooh );
+-
+-                                __release_conn( &con_struct1 );
+-
+-                                return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-                            }
+-
+-                            if ( strlen((char*) conn_str_in ) > 0 )
+-                            {
+-                            	sprintf( str1, ";%s=%s", cp -> keyword, cp -> attribute );
+-                            }
+-                            else
+-                            {
+-                            	sprintf( str1, "%s=%s", cp -> keyword, cp -> attribute );
+-							}
+-                            if ( strlen( (char*)conn_str_in ) + strlen( str1 ) < conn_str_out_max ) {
+-                                strcat((char*) conn_str_in, str1 );
+-                            }
+-                            else {
+-                                warnings = 1;
+-                                __post_internal_error( &connection -> error,
+-                                        ERROR_01004, NULL,
+-                                        connection -> environment -> requested_version );
+-                            }
+-                            free( str1 );
+-                        }
+-                        cp = cp -> next;
+-                    }
+-                }
+-
+-                len_conn_str_in = strlen((char*) conn_str_in );
+-
+-                __release_conn( &con_struct1 );
+-            }
+-
+-            /*
+-             * reparse the string
+-             */
+-
+-            __release_conn( &con_struct );
+-
+-            __parse_connection_string( &con_struct,
+-                    (char*)conn_str_in, len_conn_str_in );
+-        }
+-        else
+-        {
+-            save_filedsn = NULL;
+-        }
+-    }
+-    else
+-    {
+-	    save_filedsn = NULL;
+-    }
+-
+-    /*
+      * look for some keywords
+      *
+@@ -1264,8 +952,4 @@
+                     connection -> environment -> requested_version );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+             pool_unreserve( pooh );
+
+@@ -1319,8 +1003,4 @@
+             __release_conn( &con_struct );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+             pool_unreserve( pooh );
+
+@@ -1342,8 +1022,4 @@
+             __release_conn( &con_struct );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+             pool_unreserve( pooh );
+
+@@ -1369,8 +1045,4 @@
+             __release_conn( &con_struct );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+             pool_unreserve( pooh );
+
+@@ -1405,8 +1077,4 @@
+     if ( !__connect_part_one( connection, lib_name, driver_name, &warnings ))
+     {
+-        if ( save_filedsn ) {
+-            free( save_filedsn );
+-        }
+-
+         __disconnect_part_four( connection );       /* release unicode handles */
+
+@@ -1431,8 +1099,4 @@
+                 connection -> environment -> requested_version );
+
+-        if ( save_filedsn ) {
+-            free( save_filedsn );
+-        }
+-
+         pool_unreserve( pooh );
+
+@@ -1440,28 +1104,24 @@
+     }
+
+-    if ( CHECK_SQLDRIVERCONNECT( connection ))
++    driver_wide = CHECK_SQLDRIVERCONNECTW( connection ) &&
++            (r->wide || !CHECK_SQLDRIVERCONNECT( connection ));
++    r->driver_input = cis_text( driver_wide ? CIS_WIDE : r->ansi, "UTF-8",
++                                r->input, strlen( r->input ), &input_bytes );
++    r->result = calloc( SHRT_MAX + 1, driver_wide ? 2 : 1 );
++    if ( !r->driver_input || !r->result || input_bytes / (driver_wide ? 2 : 1) > SHRT_MAX )
+     {
+-        /*
+-        if ( CHECK_SQLSETCONNECTATTR( connection ))
+-        {
+-            int lret;
+-
+-            lret = SQLSETCONNECTATTR( connection,
+-                    connection -> driver_dbc,
+-                    SQL_ATTR_ANSI_APP,
+-                    SQL_AA_TRUE,
+-                    0 );
+-        }
+-        */
+-
+-        ret_from_connect = SQLDRIVERCONNECT( connection,
+-                connection -> driver_dbc,
+-                hwnd,
+-                conn_str_in,
+-                len_conn_str_in,
+-                conn_str_out,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
+-                driver_completion );
++        __disconnect_part_one( connection );
++        __disconnect_part_four( connection );
++        pool_unreserve( pooh );
++        if ( !r->driver_input ) cis_diag( connection, "22018", "Invalid driver connection text" );
++        else if ( !r->result ) cis_diag( connection, "HY001", "Connection allocation failed" );
++        else cis_diag( connection, "HY090", "Driver connection string too long" );
++        return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
++    }
++    if ( !driver_wide )
++    {
++        ret_from_connect = SQLDRIVERCONNECT( connection, connection->driver_dbc,
++                hwnd, (SQLCHAR *)r->driver_input, (SQLSMALLINT)input_bytes,
++                (SQLCHAR *)r->result, SHRT_MAX, &r->returned, driver_completion );
+
+         if ( ret_from_connect != SQL_SUCCESS )
+@@ -1563,8 +1223,4 @@
+                     connection -> msg );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+             pool_unreserve( pooh );
+
+@@ -1575,60 +1231,11 @@
+     else
+     {
+-        SQLWCHAR *uc_conn_str_in, *s1 = NULL;
+         SQLCHAR s2[ 128 ];
+-        int wlen;
+-
+-        SQLSMALLINT wide_length = 0;
+-        /* File DSNs have separate manager-side string processing below. */
+-        int utf8 = connection -> cis_utf8 && !savefile[0] && !save_filedsn;
+-        SQLSMALLINT capacity = utf8 ? SHRT_MAX : conn_str_out_max;
+-
+-        ret_from_connect = SQL_ERROR;
+-        uc_conn_str_in = cis_wide_input( connection, &connection -> error,
+-                conn_str_in, len_conn_str_in, &wlen );
+-        if ( !uc_conn_str_in || wlen > SHRT_MAX )
+-        {
+-            if ( uc_conn_str_in )
+-                __post_internal_error( &connection -> error, ERROR_HY090, NULL,
+-                        connection -> environment -> requested_version );
+-            goto cis_connect_failed;
+-        }
+-        len_conn_str_in = wlen;
+-
+         if ( CHECK_SQLSETCONNECTATTR( connection ))
+-        {
+-            SQLSETCONNECTATTR( connection,
+-                    connection -> driver_dbc,
+-                    SQL_ATTR_ANSI_APP,
+-                    SQL_AA_FALSE,
+-                    0 );
+-        }
+-
+-        /* Connecting twice can repeat side effects. Get the full W result
+-         * once, even for a length query. Reserve at most three UTF-8 bytes
+-         * per 16-bit unit and allocate before opening the connection. */
+-        if ( capacity > 0 )
+-        {
+-            s1 = calloc( capacity + 1, sizeof( SQLWCHAR ) + (utf8 ? 3 : 0) );
+-            if ( !s1 )
+-            {
+-                __post_internal_error( &connection -> error, ERROR_HY001, NULL,
+-                        connection -> environment -> requested_version );
+-                goto cis_connect_failed;
+-            }
+-        }
+-
+-        ret_from_connect = SQLDRIVERCONNECTW( connection,
+-                connection -> driver_dbc,
+-                hwnd,
+-                uc_conn_str_in,
+-                len_conn_str_in,
+-                s1 ? s1 : (SQLWCHAR*)conn_str_out,
+-                capacity,
+-                utf8 ? &wide_length : ptr_conn_str_out,
+-                driver_completion );
+-
+-        free( uc_conn_str_in );
+-        uc_conn_str_in = NULL;
++            SQLSETCONNECTATTR( connection, connection->driver_dbc,
++                    SQL_ATTR_ANSI_APP, SQL_AA_FALSE, 0 );
++        ret_from_connect = SQLDRIVERCONNECTW( connection, connection->driver_dbc,
++                hwnd, (SQLWCHAR *)r->driver_input, (SQLSMALLINT)(input_bytes / 2),
++                (SQLWCHAR *)r->result, SHRT_MAX, &r->returned, driver_completion );
+
+         if ( ret_from_connect != SQL_SUCCESS )
+@@ -1733,6 +1340,4 @@
+         if ( !SQL_SUCCEEDED( ret_from_connect ))
+         {
+-cis_connect_failed:
+-            free( uc_conn_str_in );
+             __disconnect_part_one( connection );
+             __disconnect_part_four( connection );
+@@ -1748,71 +1353,8 @@
+                     connection -> msg );
+
+-            if ( save_filedsn ) {
+-                free( save_filedsn );
+-            }
+-
+-            if ( s1 )
+-            {
+-                free( s1 );
+-            }
+-
+             pool_unreserve( pooh );
+
+             return function_return( SQL_HANDLE_DBC, connection, ret_from_connect, DEFER_R0 );
+         }
+-        else
+-        {
+-            if ( utf8 )
+-            {
+-                char *bytes = (char *)(s1 + capacity + 1);
+-                size_t space = 3 * capacity;
+-                size_t n, copy;
+-                int incomplete = wide_length < 0 || wide_length >= capacity;
+-
+-                if ( incomplete || !cis_convert( connection -> iconv_cd_uc_to_ascii,
+-                        (char *)s1, wide_length * sizeof( SQLWCHAR ), bytes, &space ) )
+-                {
+-                    n = 0;
+-                    incomplete = 1;
+-                }
+-                else
+-                    n = 3 * capacity - space;
+-                if ( ptr_conn_str_out )
+-                    *ptr_conn_str_out = incomplete || n > SHRT_MAX ? SQL_NO_TOTAL : (SQLSMALLINT)n;
+-                copy = n;
+-                if ( conn_str_out_max > 0 )
+-                {
+-                    if ( copy >= conn_str_out_max )
+-                    {
+-                        copy = conn_str_out_max - 1;
+-                        while ( copy && (bytes[copy] & 0xc0) == 0x80 )
+-                            --copy;
+-                    }
+-                    memcpy( conn_str_out, bytes, copy );
+-                    conn_str_out[copy] = 0;
+-                }
+-                else
+-                {
+-                    copy = 0;
+-                    conn_str_out = NULL; /* Never read a zero-capacity buffer for logging. */
+-                }
+-                if ( incomplete || n > SHRT_MAX || (!length_only && copy < n) )
+-                {
+-                    __post_internal_error( &connection -> error, ERROR_01004, NULL,
+-                            connection -> environment -> requested_version );
+-                    ret_from_connect = SQL_SUCCESS_WITH_INFO;
+-                }
+-            }
+-            else if ( conn_str_out && s1 )
+-            {
+-                unicode_to_ansi_copy((char*) conn_str_out, conn_str_out_max, s1, SQL_NTS, connection, NULL );
+-            }
+-        }
+-
+-        if ( s1 )
+-        {
+-            free( s1 );
+-        }
+-
+         connection -> unicode_driver = 1;
+     }
+@@ -1846,8 +1388,4 @@
+         __disconnect_part_four( connection );
+
+-        if ( save_filedsn ) {
+-            free( save_filedsn );
+-        }
+-
+         pool_unreserve( pooh );
+
+@@ -1855,148 +1393,43 @@
+     }
+
+-    if ( log_info.log_flag )
+-    {
+-        if ( conn_str_out && strlen((char*) conn_str_out ) > 64 )
+-        {
+-            sprintf( connection -> msg,
+-                    "\n\t\tExit:[%s]\
+-\n\t\t\tConnection Out [%.64s...]",
+-                        __get_return_status( ret_from_connect, s1 ),
+-                        conn_str_out );
+-        }
+-        else
+-        {
+-            sprintf( connection -> msg,
+-                    "\n\t\tExit:[%s]\
+-\n\t\t\tConnection Out [%s]",
+-                        __get_return_status( ret_from_connect, s1 ),
+-                        __string_with_length_hide_pwd( s1,
+-                            conn_str_out ? conn_str_out : (SQLCHAR*)"NULL", SQL_NTS ));
+-        }
+-
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                connection -> msg );
+-    }
+-
+-    /*
+-     * If we specified FILEDSN or SAVEFILE these need adding to the
+-     * output string
+-     */
+-
+-    if ( strlen( savefile ))
+-    {
+-	    char *str = strdup((char*) conn_str_out );
+-	    strcpy((char*) conn_str_out, "SAVEFILE=" );
+-	    strcat((char*) conn_str_out, savefile );
+-	    strcat((char*) conn_str_out, ";" );
+-	    strcat((char*) conn_str_out, str );
+-	    free( str );
+-
+-	    if ( ptr_conn_str_out )
+-	    {
+-		    *ptr_conn_str_out = strlen((char*) conn_str_out );
+-	    }
+-    }
+-
+-    if ( save_filedsn && strlen( save_filedsn ))
+-    {
+-	    char *str = strdup((char*) conn_str_out );
+-	    strcpy((char*) conn_str_out, "FILEDSN=" );
+-	    strcat((char*) conn_str_out, save_filedsn );
+-	    strcat((char*) conn_str_out, ";" );
+-	    strcat((char*) conn_str_out, str );
+-	    free( str );
+-
+-	    if ( ptr_conn_str_out )
+-	    {
+-		    *ptr_conn_str_out = strlen((char*) conn_str_out );
+-	    }
+-    }
+-
+-    if ( save_filedsn ) {
+-        free( save_filedsn );
+-    }
+-
+-    /*
+-     * write the connection string out to a file
+-     */
+-
+-    if ( tsavefile )
+-    {
+-        if ( SQL_SUCCEEDED( ret_from_connect ))
+-        {
+-            __parse_connection_string_ex( &con_struct,
+-                    (char*)conn_str_out, conn_str_out_max, 0 );
+-
+-            /*
+-             * remove them
+-             */
+-
+-            SQLWriteFileDSN( savefile, "ODBC", NULL, NULL );
+-
+-            if ( con_struct.count )
+-            {
+-                int has_driver = 0;
+-                struct con_pair *cp;
+-
+-                cp = con_struct.list;
+-                while( cp )
+-                {
+-                    if ( strcasecmp( cp -> keyword, "PWD" ) == 0 )
+-                    {
+-                        /*
+-                         * don't save this
+-                         */
+-                    	cp = cp -> next;
+-                        continue;
+-                    }
+-		    		else if ( strcasecmp( cp -> keyword, "SAVEFILE" ) == 0 )
+-                    {
+-                        /*
+-                         * or this
+-                         */
+-                    	cp = cp -> next;
+-                        continue;
+-                    }
+-                    else if ( strcasecmp( cp -> keyword, "DSN" ) == 0 )
+-                    {
+-                        /*
+-                         * don't save this either, there should be enough with the added DRIVER=
+-                         * to make it work
+-                         */
+-                    	cp = cp -> next;
+-                        continue;
+-                    }
+-                    else if ( strcasecmp( cp -> keyword, "DRIVER" ) == 0 )
+-                    {
+-                        has_driver = 1;
+-                    }
+-                    SQLWriteFileDSN( savefile, "ODBC", cp -> keyword, cp -> attribute );
+-                    cp = cp -> next;
+-                }
+-
+-                if ( !has_driver )
+-                {
+-                    SQLWriteFileDSN( savefile, "ODBC", "Driver", driver_name );
+-                }
+-            }
+-
+-            __release_conn( &con_struct );
+-        }
+-    }
+-
+-    if ( warnings && ret_from_connect == SQL_SUCCESS )
+-    {
+-        ret_from_connect = SQL_SUCCESS_WITH_INFO;
++    cis_finish( connection, r, driver_wide, driver_name, &ret_from_connect );
++    if ( warnings && ret_from_connect == SQL_SUCCESS ) ret_from_connect = SQL_SUCCESS_WITH_INFO;
++    ret_from_connect = cis_output( connection, r, r->completed,
++            conn_str_out, conn_str_out_max, ptr_conn_str_out, ret_from_connect );
++
++    if ( use_pool && r->completed && connection->pooling_timeout > 0 && add_to_pool( connection, pooh ) )
++    {
++        CPOOLENT *entry = connection->pooled_connection;
++        entry->cis_completed = r->completed;
++        r->completed = NULL;
+     }
+-
+-    if ( pooling_enabled  && !add_to_pool( connection, pooh ) )
++    else
+     {
+         pool_unreserve( pooh );
++        connection->pooling_timeout = 0;
+     }
+-
+     return function_return_nodrv( SQL_HANDLE_DBC, connection, ret_from_connect );
+ }
++
++SQLRETURN __cis_driver_connect( SQLHDBC dbc, SQLHWND hwnd, void *in, SQLSMALLINT len,
++        void *out, SQLSMALLINT cap, SQLSMALLINT *length, SQLUSMALLINT mode, int wide )
++{
++    struct cis_request request = {0};
++    SQLRETURN rc;
++    request.wide = wide;
++    rc = cis_dispatch( dbc, hwnd, in, len, out, cap, length, mode, &request );
++    free( request.input );
++    free( request.key );
++    free( request.driver_input );
++    free( request.result );
++    free( request.completed );
++    free( request.file );
++    free( request.save );
++    return rc;
++}
++
++SQLRETURN SQLDriverConnect( SQLHDBC dbc, SQLHWND hwnd, SQLCHAR *in, SQLSMALLINT len,
++        SQLCHAR *out, SQLSMALLINT cap, SQLSMALLINT *length, SQLUSMALLINT mode )
++{
++    return __cis_driver_connect( dbc, hwnd, in, len, out, cap, length, mode, 0 );
++}
+--- a/DriverManager/SQLDriverConnectW.c
++++ b/DriverManager/SQLDriverConnectW.c
+@@ -212,21 +212,4 @@
+ {
+     DMHDBC connection = (DMHDBC)hdbc;
+-    struct con_struct con_struct;
+-    char *driver = NULL, *dsn = NULL;
+-    char lib_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+-    char driver_name[ INI_MAX_PROPERTY_VALUE + 1 ];
+-	SQLWCHAR local_conn_string[ 1024 ];
+-	SQLCHAR local_conn_str_in[ 1024 ];
+-    SQLRETURN ret_from_connect;
+-    SQLCHAR s1[ 2048 ];
+-    int warnings = 0;
+-    CPOOLHEAD *pooh = 0;
+-
+-    /*
+-     * check connection
+-     */
+-
+-    strcpy( driver_name, "" );
+-
+     if ( !__validate_dbc( connection ))
+     {
+@@ -274,834 +257,5 @@
+     }
+
+-    function_entry( connection );
+-
+-    if ( log_info.log_flag )
+-    {
+-        sprintf( connection -> msg, "\n\t\tEntry:\
+-\n\t\t\tConnection = %p\
+-\n\t\t\tWindow Hdl = %p\
+-\n\t\t\tStr In = %s\
+-\n\t\t\tStr Out = %p\
+-\n\t\t\tStr Out Max = %d\
+-\n\t\t\tStr Out Ptr = %p\
+-\n\t\t\tCompletion = %d",
+-                connection,
+-                hwnd,
+-                __wstring_with_length_hide_pwd( s1, conn_str_in,
+-                    len_conn_str_in ),
+-                conn_str_out,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
+-                driver_completion );
+-
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                connection -> msg );
+-    }
+-
+-    thread_protect( SQL_HANDLE_DBC, connection );
+-
+-    if ( len_conn_str_in < 0 && len_conn_str_in != SQL_NTS )
+-    {
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                "Error: HY090" );
+-
+-        __post_internal_error( &connection -> error,
+-                ERROR_HY090, NULL,
+-                connection -> environment -> requested_version );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    if ( driver_completion == SQL_DRIVER_PROMPT &&
+-            hwnd == NULL )
+-    {
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                "Error: HY092" );
+-
+-        __post_internal_error( &connection -> error,
+-                ERROR_HY092, NULL,
+-                connection -> environment -> requested_version );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    if ( driver_completion != SQL_DRIVER_PROMPT &&
+-            driver_completion != SQL_DRIVER_COMPLETE &&
+-            driver_completion != SQL_DRIVER_COMPLETE_REQUIRED &&
+-            driver_completion != SQL_DRIVER_NOPROMPT )
+-    {
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                "Error: HY110" );
+-
+-        __post_internal_error( &connection -> error,
+-                ERROR_HY110, NULL,
+-                connection -> environment -> requested_version );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    /*
+-     * check the state of the connection
+-     */
+-
+-    if ( connection -> state != STATE_C2 )
+-    {
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                "Error: 08002" );
+-
+-        __post_internal_error( &connection -> error,
+-                ERROR_08002, NULL,
+-                connection -> environment -> requested_version );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    /*
+-     * parse the connection string
+-     */
+-
+-	if ( driver_completion == SQL_DRIVER_NOPROMPT )
+-	{
+-        char *ansi_conn_str_in;
+-
+-    	if ( !conn_str_in )
+-    	{
+-        	ansi_conn_str_in = "DSN=DEFAULT;";
+-        	len_conn_str_in = strlen( ansi_conn_str_in );
+-
+-			ansi_to_unicode_copy( local_conn_string, ansi_conn_str_in, len_conn_str_in, connection, NULL );
+-			conn_str_in = local_conn_string;
+-
+-			__parse_connection_string( &con_struct,
+-				ansi_conn_str_in, len_conn_str_in );
+-		}
+-		else
+-		{
+-			__parse_connection_string_w( &con_struct,
+-				conn_str_in, len_conn_str_in );
+-		}
+-    }
+-	else {
+-        char *ansi_conn_str_in;
+-
+-    	if ( !conn_str_in )
+-    	{
+-        	ansi_conn_str_in = "";
+-        	len_conn_str_in = strlen( ansi_conn_str_in );
+-
+-    		__parse_connection_string( &con_struct,
+-            		ansi_conn_str_in, len_conn_str_in );
+-		}
+-		else {
+-    		__parse_connection_string_w( &con_struct,
+-            		conn_str_in, len_conn_str_in );
+-		}
+-
+-		if ( !__get_attribute_value( &con_struct, "DSN" ) &&
+-			!__get_attribute_value( &con_struct, "DRIVER" ) &&
+-			!__get_attribute_value( &con_struct, "FILEDSN" ))
+-		{
+-			int ret;
+-			SQLWCHAR returned_wdsn[ 1025 ];
+-			SQLCHAR *prefix, *target, returned_dsn[ 1025 ];
+-
+-			/*
+-			 * try and call GUI to obtain a DSN
+-			 */
+-
+-			ret = _SQLDriverConnectPromptW( hwnd, returned_wdsn, sizeof( returned_wdsn ));
+-			if ( !ret || returned_wdsn[ 0 ] == 0 )
+-			{
+-        		__append_pair( &con_struct, "DSN", "DEFAULT" );
+-			}
+-			else
+-			{
+-                unicode_to_ansi_copy((char*) returned_dsn, sizeof( returned_dsn ), returned_wdsn, SQL_NTS, connection, NULL );
+-				prefix = returned_dsn;
+-				target = (SQLCHAR*)strchr( (char*)returned_dsn, '=' );
+-				if ( target )
+-				{
+-					*target = '\0';
+-					target ++;
+-        			__append_pair( &con_struct, (char*)prefix, (char*)target );
+-				}
+-				else {
+-        			__append_pair( &con_struct, "DSN", (char*)returned_dsn );
+-				}
+-			}
+-
+-			/*
+-			 * regenerate to pass to driver
+-			 */
+-			__generate_connection_string( &con_struct, (char*)local_conn_str_in, sizeof( local_conn_str_in ));
+-        	len_conn_str_in = strlen((char*) local_conn_str_in );
+-			ansi_to_unicode_copy( local_conn_string, (char*)local_conn_str_in, len_conn_str_in, connection, NULL );
+-			conn_str_in = local_conn_string;
+-		}
+-	}
+-
+-    /*
+-     * can we find a pooled connection to use here ?
+-     */
+-
+-    connection -> pooled_connection = NULL;
+-
+-    if ( pooling_enabled ) {
+-        char *ansi_conn_str_in;
+-        int clen;
+-        int retpool;
+-        int retrying = 0;
+-        time_t wait_begin = time( NULL );
+-
+-        ansi_conn_str_in = unicode_to_ansi_alloc( conn_str_in, len_conn_str_in, connection, &clen );
+-
+-retry:
+-        retpool = search_for_pool( connection,
+-                                        NULL, 0,
+-                                        NULL, 0,
+-                                        NULL, 0,
+-                                        ansi_conn_str_in, clen, &pooh, retrying );
+-
+-
+-        if ( retpool == 1 )
+-        {
+-            free( ansi_conn_str_in );
+-
+-            /*
+-             * copy the in string to the out string
+-             */
+-
+-            ret_from_connect = SQL_SUCCESS;
+-
+-            if ( conn_str_out )
+-            {
+-                if ( len_conn_str_in < 0 )
+-                {
+-                    len_conn_str_in = wide_strlen( conn_str_in );
+-                }
+-
+-                if ( len_conn_str_in >= conn_str_out_max )
+-                {
+-                    memcpy( conn_str_out, conn_str_in, ( conn_str_out_max - 1 ) * 2 );
+-                    conn_str_out[ conn_str_out_max - 1 ] = '\0';
+-                    if ( ptr_conn_str_out )
+-                    {
+-                        *ptr_conn_str_out = len_conn_str_in;
+-                    }
+-
+-                    __post_internal_error( &connection -> error,
+-                        ERROR_01004, NULL,
+-                        connection -> environment -> requested_version );
+-
+-                    ret_from_connect = SQL_SUCCESS_WITH_INFO;
+-                }
+-                else
+-                {
+-                    memcpy( conn_str_out, conn_str_in, len_conn_str_in * 2 );
+-                    conn_str_out[ len_conn_str_in ] = '\0';
+-                    if ( ptr_conn_str_out )
+-                    {
+-                        *ptr_conn_str_out = len_conn_str_in;
+-                    }
+-                }
+-            }
+-
+-            if ( log_info.log_flag )
+-            {
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                            __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-            }
+-
+-            connection -> state = STATE_C4;
+-
+-            __release_conn( &con_struct );
+-
+-            return function_return( SQL_HANDLE_DBC, connection, ret_from_connect, DEFER_R0 );
+-        }
+-
+-        /*
+-         * pool is at capacity
+-         */
+-        if ( retpool == 2 )
+-        {
+-            /*
+-             * either no timeout or exceeded the timeout
+-             */
+-            if ( ! pool_wait_timeout || time( NULL ) - wait_begin > pool_wait_timeout )
+-            {
+-                free( ansi_conn_str_in );
+-
+-                mutex_pool_exit();
+-                dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: HYT02" );
+-
+-                __post_internal_error( &connection -> error,
+-                    ERROR_HYT02, NULL,
+-                    connection -> environment -> requested_version );
+-
+-                __release_conn( &con_struct );
+-
+-                return function_return_nodrv( SQL_HANDLE_DBC, connection, SQL_ERROR );
+-            }
+-
+-            /*
+-             * wait up to 1 second for a signal and try again
+-             */
+-            pool_timedwait( connection );
+-            retrying = 1;
+-            goto retry;
+-        }
+-
+-        /*
+-         * 1 pool entry has been reserved. Early exits henceforth need to unreserve.
+-         */
+-
+-        /*
+-         * else save the info for later, not sure its used though
+-         */
+-
+-        connection -> dsn_length = 0;
+-
+-        strcpy( connection -> server, "" );
+-        connection -> server_length = 0;
+-        strcpy( connection -> user, "" );
+-        connection -> user_length = 0;
+-        strcpy( connection -> password, "" );
+-        connection -> password_length = 0;
+-
+-        if ( len_conn_str_in == SQL_NTS )
+-        {
+-            connection -> _driver_connect_string = strdup( ansi_conn_str_in );
+-        }
+-        else
+-        {
+-            connection -> _driver_connect_string = calloc( clen, 1 );
+-            memcpy( connection -> _driver_connect_string, ansi_conn_str_in, clen );
+-        }
+-        connection -> dsn_length = clen;
+-        free( ansi_conn_str_in );
+-    }
+-
+-    /*
+-     * look for some keywords
+-     *
+-     * TO_DO FILEDSN's
+-     *
+-     * have we got a DRIVER= attribute
+-     */
+-
+-    driver = __get_attribute_value( &con_struct, "DRIVER" );
+-    if ( driver )
+-    {
+-        /*
+-         * look up the driver in the ini file
+-         */
+-
+-        strcpy( driver_name, driver );
+-
+-#ifdef PLATFORM64
+-        SQLGetPrivateProfileString( driver, "Driver64", "",
+-                lib_name, sizeof( lib_name ), "ODBCINST.INI" );
+-
+-		if ( lib_name[ 0 ] == '\0' )
+-		{
+-        	SQLGetPrivateProfileString( driver, "Driver", "",
+-                	lib_name, sizeof( lib_name ), "ODBCINST.INI" );
+-		}
+-#else
+-        SQLGetPrivateProfileString( driver, "Driver", "",
+-                lib_name, sizeof( lib_name ), "ODBCINST.INI" );
+-#endif
+-
+-        /*
+-         * Assume if it's not in a odbcinst.ini then it's a direct reference
+-         */
+-
+-        if ( lib_name[ 0 ] == '\0' ) {
+-            strcpy( lib_name, driver );
+-        }
+-
+-        strcpy( connection -> dsn, "" );
+-        __handle_attr_extensions( connection, NULL, driver_name );
+-    }
+-    else
+-    {
+-        dsn = __get_attribute_value( &con_struct, "DSN" );
+-
+-        if ( !dsn )
+-        {
+-            dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: IM002" );
+-
+-            __post_internal_error( &connection -> error,
+-                    ERROR_IM002, NULL,
+-                    connection -> environment -> requested_version );
+-            __release_conn( &con_struct );
+-
+-            pool_unreserve( pooh );
+-
+-            return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-        }
+-
+-        if ( strlen( dsn ) > SQL_MAX_DSN_LENGTH )
+-        {
+-            dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: IM012" );
+-
+-            __post_internal_error( &connection -> error,
+-                    ERROR_IM012, NULL,
+-                    connection -> environment -> requested_version );
+-
+-            pool_unreserve( pooh );
+-
+-            return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-        }
+-
+-        /*
+-         * look up the dsn in the ini file
+-         */
+-
+-        if ( !__find_lib_name( dsn, lib_name, driver_name ))
+-        {
+-            dm_log_write( __FILE__,
+-                    __LINE__,
+-                    LOG_INFO,
+-                    LOG_INFO,
+-                    "Error: IM002" );
+-
+-            __post_internal_error( &connection -> error,
+-                    ERROR_IM002, NULL,
+-                    connection -> environment -> requested_version );
+-            __release_conn( &con_struct );
+-
+-            pool_unreserve( pooh );
+-
+-            return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-        }
+-
+-        strcpy( connection -> dsn, dsn );
+-        __handle_attr_extensions( connection, dsn, driver_name );
+-    }
+-
+-    if ( dsn )
+-    {
+-        /*
+-         * do we have any Environment, Connection, or Statement attributes set in the ini ?
+-         */
+-
+-        __handle_attr_extensions( connection, dsn, driver_name );
+-    }
+-    else {
+-        /*
+-         * the attributes may be in the connection string
+-         */
+-        __handle_attr_extensions_cs( connection, &con_struct );
+-    }
+-
+-    __release_conn( &con_struct );
+-
+-    /*
+-     * we have now got the name of a lib to load
+-     */
+-    if ( !__connect_part_one( connection, lib_name, driver_name, &warnings ))
+-    {
+-        __disconnect_part_four( connection );       /* release unicode handles */
+-
+-        pool_unreserve( pooh );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    if ( !CHECK_SQLDRIVERCONNECTW( connection ) &&
+-        !CHECK_SQLDRIVERCONNECT( connection ))
+-    {
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                "Error: IM001" );
+-
+-        __disconnect_part_one( connection );
+-        __disconnect_part_four( connection );       /* release unicode handles */
+-        __post_internal_error( &connection -> error,
+-                ERROR_IM001, NULL,
+-                connection -> environment -> requested_version );
+-
+-        pool_unreserve( pooh );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    if ( CHECK_SQLDRIVERCONNECTW( connection ))
+-    {
+-        if ( CHECK_SQLSETCONNECTATTR( connection ))
+-        {
+-            SQLSETCONNECTATTR( connection,
+-                    connection -> driver_dbc,
+-                    SQL_ATTR_ANSI_APP,
+-                    SQL_AA_FALSE,
+-                    0 );
+-        }
+-
+-        ret_from_connect = SQLDRIVERCONNECTW( connection,
+-                connection -> driver_dbc,
+-                hwnd,
+-                conn_str_in,
+-                len_conn_str_in,
+-                conn_str_out,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
+-                driver_completion );
+-
+-        if ( ret_from_connect != SQL_SUCCESS )
+-        {
+-            SQLWCHAR sqlstate[ 6 ];
+-            SQLINTEGER native_error;
+-            SQLSMALLINT ind;
+-            SQLWCHAR message_text[ SQL_MAX_MESSAGE_LENGTH + 1 ];
+-            SQLRETURN ret;
+-
+-            /*
+-             * get the errors from the driver before
+-             * loseing the connection
+-             */
+-
+-            if ( CHECK_SQLERRORW( connection ))
+-            {
+-                do
+-                {
+-                    ret = SQLERRORW( connection,
+-                            SQL_NULL_HENV,
+-                            connection -> driver_dbc,
+-                            SQL_NULL_HSTMT,
+-                            sqlstate,
+-                            &native_error,
+-                            message_text,
+-                            sizeof( message_text ) / sizeof( SQLWCHAR ),
+-                            &ind );
+-
+-
+-                    if ( SQL_SUCCEEDED( ret ))
+-                    {
+-                        __post_internal_error_ex_w_noprefix( &connection -> error,
+-                                sqlstate,
+-                                native_error,
+-                                message_text,
+-                                SUBCLASS_ODBC, SUBCLASS_ODBC );
+-                    }
+-                }
+-                while( SQL_SUCCEEDED( ret ));
+-            }
+-            else if ( CHECK_SQLGETDIAGRECW( connection ))
+-            {
+-                int rec = 1;
+-
+-                do
+-                {
+-                    ret = SQLGETDIAGRECW( connection,
+-                            SQL_HANDLE_DBC,
+-                            connection -> driver_dbc,
+-                            rec ++,
+-                            sqlstate,
+-                            &native_error,
+-                            message_text,
+-                            sizeof( message_text ) / sizeof( SQLWCHAR ),
+-                            &ind );
+-
+-
+-                    if ( SQL_SUCCEEDED( ret ))
+-                    {
+-                        __post_internal_error_ex_w_noprefix( &connection -> error,
+-                                sqlstate,
+-                                native_error,
+-                                message_text,
+-                                SUBCLASS_ODBC, SUBCLASS_ODBC );
+-                    }
+-                }
+-                while( SQL_SUCCEEDED( ret ));
+-            }
+-
+-
+-            /*
+-             * if it was a error then return now
+-             */
+-
+-            if ( !SQL_SUCCEEDED( ret_from_connect ))
+-            {
+-                __disconnect_part_one( connection );
+-                __disconnect_part_four( connection );       /* release unicode handles */
+-
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                        __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-
+-                pool_unreserve( pooh );
+-
+-                return function_return( SQL_HANDLE_DBC, connection, ret_from_connect, DEFER_R0 );
+-            }
+-        }
+-        connection -> unicode_driver = 1;
+-    }
+-    else
+-    {
+-        char *in_str, *out_str;
+-        int in_len, len;
+-
+-        if ( conn_str_in )
+-        {
+-            if ( len_conn_str_in == SQL_NTS )
+-            {
+-                len = wide_strlen( conn_str_in );
+-            }
+-            else
+-            {
+-                len = len_conn_str_in;
+-            }
+-            in_len = len + 1;
+-            in_str = malloc( in_len );
+-            unicode_to_ansi_copy( in_str, in_len, conn_str_in, len, connection, NULL );
+-        }
+-        else
+-        {
+-            in_str = NULL;
+-        }
+-
+-        if ( conn_str_out && conn_str_out_max > 0 )
+-        {
+-            out_str = malloc( conn_str_out_max + sizeof( SQLWCHAR ) );
+-        }
+-        else
+-        {
+-            out_str = NULL;
+-        }
+-
+-        ret_from_connect = SQLDRIVERCONNECT( connection,
+-                connection -> driver_dbc,
+-                hwnd,
+-                (SQLCHAR*)in_str,
+-                len_conn_str_in,
+-                (SQLCHAR*)out_str,
+-                conn_str_out_max,
+-                ptr_conn_str_out,
+-                driver_completion );
+-
+-        if ( in_str )
+-        {
+-            free( in_str );
+-        }
+-
+-        if ( out_str )
+-        {
+-            if ( SQL_SUCCEEDED( ret_from_connect ))
+-            {
+-                ansi_to_unicode_copy( conn_str_out, out_str, SQL_NTS, connection, NULL );
+-            }
+-
+-            free( out_str );
+-        }
+-
+-        if ( ret_from_connect != SQL_SUCCESS )
+-        {
+-            SQLCHAR sqlstate[ 6 ];
+-            SQLINTEGER native_error;
+-            SQLSMALLINT ind;
+-            SQLCHAR message_text[ SQL_MAX_MESSAGE_LENGTH + 1 ];
+-            SQLRETURN ret;
+-
+-            /*
+-             * get the errors from the driver before
+-             * loseing the connection
+-             */
+-
+-            if ( CHECK_SQLERROR( connection ))
+-            {
+-                do
+-                {
+-                    ret = SQLERROR( connection,
+-                            SQL_NULL_HENV,
+-                            connection -> driver_dbc,
+-                            SQL_NULL_HSTMT,
+-                            sqlstate,
+-                            &native_error,
+-                            message_text,
+-                            sizeof( message_text ),
+-                            &ind );
+-
+-                    if ( SQL_SUCCEEDED( ret ))
+-                    {
+-                        __post_internal_error_ex_noprefix( &connection -> error,
+-                                sqlstate,
+-                                native_error,
+-                                message_text,
+-                                SUBCLASS_ODBC, SUBCLASS_ODBC );
+-                    }
+-                }
+-                while( SQL_SUCCEEDED( ret ));
+-            }
+-            else if ( CHECK_SQLGETDIAGREC( connection ))
+-            {
+-                int rec = 1;
+-
+-                do
+-                {
+-                    ret = SQLGETDIAGREC( connection,
+-                            SQL_HANDLE_DBC,
+-                            connection -> driver_dbc,
+-                            rec ++,
+-                            sqlstate,
+-                            &native_error,
+-                            message_text,
+-                            sizeof( message_text ),
+-                            &ind );
+-
+-                    if ( SQL_SUCCEEDED( ret ))
+-                    {
+-                        __post_internal_error_ex_noprefix( &connection -> error,
+-                                sqlstate,
+-                                native_error,
+-                                message_text,
+-                                SUBCLASS_ODBC, SUBCLASS_ODBC );
+-                    }
+-                }
+-                while( SQL_SUCCEEDED( ret ));
+-            }
+-
+-            /*
+-             * if it was a error then return now
+-             */
+-
+-            if ( !SQL_SUCCEEDED( ret_from_connect ))
+-            {
+-                __disconnect_part_one( connection );
+-                __disconnect_part_four( connection );       /* release unicode handles */
+-
+-                sprintf( connection -> msg,
+-                        "\n\t\tExit:[%s]",
+-                            __get_return_status( ret_from_connect, s1 ));
+-
+-                dm_log_write( __FILE__,
+-                        __LINE__,
+-                        LOG_INFO,
+-                        LOG_INFO,
+-                        connection -> msg );
+-
+-                pool_unreserve( pooh );
+-
+-                return function_return( SQL_HANDLE_DBC, connection, ret_from_connect, DEFER_R0 );
+-            }
+-        }
+-        connection -> unicode_driver = 0;
+-    }
+-
+-    /*
+-     * we should be connected now
+-     */
+-
+-    connection -> state = STATE_C4;
+-
+-    /*
+-     * did we get the type we wanted
+-     */
+-
+-    if ( connection -> driver_version !=
+-            connection -> environment -> requested_version )
+-    {
+-        connection -> driver_version =
+-            connection -> environment -> requested_version;
+-
+-        __post_internal_error( &connection -> error,
+-                ERROR_01000, "Driver does not support the requested version",
+-                connection -> environment -> requested_version );
+-        ret_from_connect = SQL_SUCCESS_WITH_INFO;
+-    }
+-
+-    if ( !__connect_part_two( connection ))
+-    {
+-        __disconnect_part_two( connection );
+-        __disconnect_part_one( connection );
+-        __disconnect_part_four( connection );       /* release unicode handles */
+-
+-        pool_unreserve( pooh );
+-
+-        return function_return( SQL_HANDLE_DBC, connection, SQL_ERROR, DEFER_R0 );
+-    }
+-
+-    if ( log_info.log_flag )
+-    {
+-        if ( conn_str_out && wide_strlen( conn_str_out ) > 64 )
+-        {
+-            sprintf( connection -> msg,
+-                    "\n\t\tExit:[%s]\
+-                    \n\t\t\tConnection Out [%.64s...]",
+-                        __get_return_status( ret_from_connect, s1 ),
+-                        __wstring_with_length_hide_pwd( s1, conn_str_out, SQL_NTS ));
+-        }
+-        else
+-        {
+-            char null[ 20 ];
+-
+-            strcpy( null, "NULL" );
+-
+-            sprintf( connection -> msg,
+-                    "\n\t\tExit:[%s]\
+-                    \n\t\t\tConnection Out [%s]",
+-                        __get_return_status( ret_from_connect, s1 ),
+-                        __wstring_with_length_hide_pwd( s1, conn_str_out, SQL_NTS ));
+-        }
+-
+-        dm_log_write( __FILE__,
+-                __LINE__,
+-                LOG_INFO,
+-                LOG_INFO,
+-                connection -> msg );
+-    }
+-
+-    if ( warnings && ret_from_connect == SQL_SUCCESS )
+-    {
+-        ret_from_connect = SQL_SUCCESS_WITH_INFO;
+-    }
+-
+-    if ( pooling_enabled  && !add_to_pool( connection, pooh ) )
+-    {
+-        pool_unreserve( pooh );
+-    }
+-
+-    return function_return_nodrv( SQL_HANDLE_DBC, connection, ret_from_connect );
++    return __cis_driver_connect( hdbc, hwnd, conn_str_in, len_conn_str_in,
++            conn_str_out, conn_str_out_max, ptr_conn_str_out, driver_completion, 1 );
+ }

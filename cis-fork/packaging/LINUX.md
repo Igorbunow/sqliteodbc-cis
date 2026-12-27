@@ -43,18 +43,54 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 evaluated them. Wide calls preserved the text in both locales.
 
 For UTF-8 clients, use the packaged `cis-odbc` launcher and verify
-`manager=unixODBC-2.3.12-cis2` in build-info.txt. The earlier cis1
+`manager=unixODBC-2.3.12-cis3` in build-info.txt. The earlier cis1
 and Debian 13 system managers could corrupt supplementary characters
 in ANSI SQL and completed connection strings even in C.UTF-8.
 
-The cis2 manager uses UTF-16 for two-byte SQLWCHAR. With a UTF-8
-application encoding it rejects invalid SQLExecDirectA, SQLPrepareA
-and ordinary SQLDriverConnectA input with 22018 before driver dispatch.
-The completed connection length counts bytes excluding the terminator.
-A short buffer gets a whole UTF-8 prefix and 01004. Use a regular
-connection or named DSN. Pool hits, FILEDSN, SAVEFILE and legacy
-encodings are outside this output correction. SQL_C_CHAR parameter
-handling remains a separate driver contract.
+### Character sets, pooling and file DSNs
+
+Set LC_CTYPE in the application before opening connections. The cis3
+manager reads A input in the active locale and W input as UTF-16.
+Use UTF-8 for Linux filenames, INI files and the [ODBC] section of a
+file DSN, even for a legacy client. Only select a legacy locale if the
+client actually sends those bytes. Keep the matching iconv modules
+available. The driver's SQL_C_CHAR data binding rules are unchanged.
+
+Invalid statement input fails with 22018. Completed connection lengths
+exclude the terminator and count A bytes or W code units. Short buffers
+return a complete prefix and 01004. If a completed name cannot be
+represented in the client encoding, the connection remains open with
+01004, SQL_NO_TOTAL and an empty output. Use W to obtain the full text.
+
+Pooling stays opt-in. Configure Pooling=Yes under [ODBC] in odbcinst.ini
+and a positive CPTimeout under the registered driver. A pooled checkout
+retains the complete result independently of the previous caller's buffer.
+A successful driver reset replaces the SQLite session. Release statements
+and descriptors and finish transactions before disconnecting. An explicit
+open transaction returns 25000 on a refused reset. Other reset refusals
+use normal disconnect and a new connection next time. Restart the client
+after changing a named DSN or its registered driver.
+
+Use trusted DSNs. The following noninteractive examples assume a registered
+driver named Cis and writable temporary paths. The first call creates or
+replaces the [ODBC] section after a successful connection. The second reads
+the file again, even with pooling enabled.
+
+~~~ini
+SAVEFILE=/tmp/example.dsn;DRIVER=Cis;Database=/tmp/電子.db;
+FILEDSN=/tmp/example.dsn;StepAPI=1;
+~~~
+
+Relative names use FileDSNPath. An omitted .dsn suffix is appended.
+Application attributes override file values. Files may reference a single
+named DSN instead of a DRIVER. FILEDSN and SAVEFILE bypass the pool.
+A save uses the complete driver result and omits PWD, PASSWORD, DSN,
+FILEDSN and SAVEFILE. Save failures after connect return 01S08. Check
+warnings before relying on a file. Keep files private. Use regular files
+up to 98301 bytes, attributes shorter than 1000 bytes and no nested file
+directives. Replacement uses a private temporary file in the same directory.
+Coordinate writers externally and avoid symbolic links. Existing permissions
+and ownership are replaced by those of the new private file.
 
 ## Multi-file profiles in 0.11.0-alpha.1
 
@@ -470,7 +506,7 @@ The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
 ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
 Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
 unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
-checksums, both patches and comparison script. Extract the archive and run
+checksums, three patches and private build script. Extract the archive and run
 `bash sources/build-private.sh sources` for a local comparison build.
 
 ## Choosing a driver manager
@@ -560,8 +596,8 @@ Use the extracted sources above. The build needs Bash, a C toolchain,
 make, autoconf, automake, libtool, libltdl development files, patch,
 tar, gzip, xz and sha256sum. It uses the bundled archives offline,
 verifies both hashes, applies Debian's patches, builds the baseline,
-applies unixODBC-2.3.12-ansi-message.patch and
-unixODBC-2.3.12-utf8.patch with zero fuzz, then rebuilds
+applies unixODBC-2.3.12-ansi-message.patch, unixODBC-2.3.12-utf8.patch
+and unixODBC-2.3.12-connections.patch with zero fuzz, then rebuilds
 DriverManager. It creates a private directory under /tmp. No make
 install, root access, global loader setting or registry edit is needed.
 
@@ -590,7 +626,9 @@ the comparison is complete. Do not copy files over /usr/lib.
 If maintaining another distribution revision, first use
 `patch --dry-run --fuzz=0 -p1 < /absolute/path/to/unixODBC-2.3.12-ansi-message.patch`
 in a clean, unpacked source tree after its distribution patches.
-Repeat for unixODBC-2.3.12-utf8.patch before applying both in order.
+Apply each reviewed patch before checking the next one. Follow with
+unixODBC-2.3.12-utf8.patch and unixODBC-2.3.12-connections.patch.
+Use patch -l for the last patch to match normalized whitespace.
 Review any offsets. Stop on rejected hunks or a pre-existing fix.
 Apply the same command without `--dry-run` only after review, rebuild
 with that distribution's options and repeat the control and full

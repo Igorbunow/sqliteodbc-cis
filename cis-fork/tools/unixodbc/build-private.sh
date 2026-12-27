@@ -22,6 +22,8 @@ done
 cp -L DriverManager/.libs/libodbc.so.2 odbcinst/.libs/libodbcinst.so.2 "$work/base/"
 patch -p1 --batch --fuzz=0 <"$kit/unixODBC-2.3.12-ansi-message.patch"
 patch -p1 --batch --fuzz=0 <"$kit/unixODBC-2.3.12-utf8.patch"
+# The context in the connection patch normalizes upstream whitespace.
+patch -p1 --batch -l --fuzz=0 <"$kit/unixODBC-2.3.12-connections.patch"
 make -j3 -C DriverManager
 cp -L DriverManager/.libs/libodbc.so.2 odbcinst/.libs/libodbcinst.so.2 "$work/patched/"
 cmp "$work/base/libodbcinst.so.2" "$work/patched/libodbcinst.so.2"

@@ -90,10 +90,11 @@ def manifest(folder, commit):
     expected = sorted(digest(folder / name) + '  ' + name for name in FILES)
     require(sorted((folder / 'SHA256SUMS').read_text().splitlines()) == expected, 'Checksum mismatch')
     lines = (folder / 'build-info.txt').read_text().splitlines()
-    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis2'],
+    require([s for s in lines if s.startswith('manager=')] == ['manager=unixODBC-2.3.12-cis3'],
             'Missing UTF-8 manager')
-    patch_file = ROOT / 'cis-fork/tools/unixodbc/unixODBC-2.3.12-utf8.patch'
-    require(digest(patch_file) + '  ' + patch_file.name in lines, 'UTF-8 patch mismatch')
+    for name in ('ansi-message', 'utf8', 'connections'):
+        patch_file = ROOT / f'cis-fork/tools/unixodbc/unixODBC-2.3.12-{name}.patch'
+        require(digest(patch_file) + '  ' + patch_file.name in lines, f'{name} patch mismatch')
     elf(folder / 'libodbc.so.2', False)
     modes = [line for line in lines if line.startswith('mode=')]
     require(len(modes) == 1 and modes[0] in ('mode=local', 'mode=test', 'mode=release'), 'Build mode')
@@ -224,6 +225,9 @@ def main():
                 from test_international import ansi_probe
                 ansi_probe(folder, library, 'libodbc.so.2')
                 print('PASS bundled manager UTF-8 SQL, path lengths and truncation')
+                # Pooling and profile caches are process-wide. Start before loading any DSNs.
+                probe = Path(__file__).with_name('test_unixodbc_connections.py')
+                subprocess.run([sys.executable, '-B', probe, '--linux', package], check=True)
             example(folder, package)
             profiles(folder, library, UPSTREAM)
             verify_preview(library)
