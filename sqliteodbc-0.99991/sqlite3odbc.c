@@ -9539,6 +9539,48 @@ invalid:
 }
 #endif
 
+#if defined(_WIN32) || defined(_WIN64)
+/* SQL_C_CHAR only. Check an exact round trip, including embedded NULs,
+ * before publishing the length, consuming a chunk or binding to SQLite.
+ * A default-character flag alone would miss Windows best-fit mappings. */
+static SQLRETURN
+windows_char_data(STMT *s, char *src, int length, int input, char **out, int *bytes)
+{
+    char *text, *back;
+    int size, restored;
+
+    if (length < 0 || length > INT_MAX / 7 - 1) goto too_large;
+    text = input ? wmb_to_utf_sized(src, length, &size)
+                 : utf_to_wmb_sized(src, length, &size);
+    if (!text) return nomem(s);
+    if (((DBC *)s->dbc)->strict_oemcp && length) {
+        if (size > INT_MAX / 7 - 1) {
+            uc_free(text);
+            goto too_large;
+        }
+        back = input ? utf_to_wmb_sized(text, size, &restored)
+                     : wmb_to_utf_sized(text, size, &restored);
+        if (!back) {
+            uc_free(text);
+            return nomem(s);
+        }
+        if (restored != length || memcmp(src, back, length)) {
+            uc_free(back);
+            uc_free(text);
+            setstat(s, -1, "lossy Windows character conversion", "22018");
+            return SQL_ERROR;
+        }
+        uc_free(back);
+    }
+    *out = text;
+    *bytes = size;
+    return SQL_SUCCESS;
+too_large:
+    setstat(s, -1, "text too large", "22001");
+    return SQL_ERROR;
+}
+#endif
+
 /* Convert only after the final chunk, including split UTF-16 pairs. */
 static SQLRETURN
 finish_text_input(STMT *s, BINDPARM *p)
@@ -9556,11 +9598,8 @@ finish_text_input(STMT *s, BINDPARM *p)
 #if defined(_WIN32) || defined(_WIN64)
     if (*s->oemcp && length && p->stype != SQL_BINARY &&
         p->stype != SQL_VARBINARY && p->stype != SQL_LONGVARBINARY) {
-        if (length > INT_MAX / 7 - 1) {
-            setstat(s, -1, "text too large", "22001");
+        if (windows_char_data(s, p->param, length, 1, &converted, &p->len) != SQL_SUCCESS)
             return SQL_ERROR;
-        }
-        converted = wmb_to_utf_sized(p->param, length, &p->len);
     } else
 #endif
     {
@@ -11120,7 +11159,8 @@ setupparam(STMT *s, char *sql, int pnum)
 
 #if defined(_WIN32) || defined(_WIN64)
 		if (*s->oemcp) {
-		    dp = wmb_to_utf_sized(p->param, p->len, &p->len);
+		    if (windows_char_data(s, p->param, p->len, 1, &dp, &p->len) != SQL_SUCCESS)
+                        return SQL_ERROR;
 		} else {
 		    dp = xmalloc(p->len + 1);
 		}
@@ -21310,8 +21350,9 @@ setposbind(STMT *s, sqlite3_stmt *stmt, int i, int si, int rsi)
 #endif
 #if defined(_WIN32) || defined(_WIN64)
         if (type == SQL_C_CHAR && *s->oemcp) {
-            converted = wmb_to_utf_sized(dp, bytes < 0 ? (int)strlen(dp) : bytes, &bytes);
-            if (!converted) return nomem(s);
+            if (windows_char_data(s, dp, bytes < 0 ? (int)strlen(dp) : bytes,
+                                  1, &converted, &bytes) != SQL_SUCCESS)
+                return SQL_ERROR;
             text = converted;
         }
 #endif
@@ -24871,7 +24912,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     char roflag[32];
     char jdflag[32], ilflag[32];
 #if defined(_WIN32) || defined(_WIN64)
-    char oemcp[32], catalogmode[32];
+    char oemcp[32], strict_oemcp[32] = "", catalogmode[32];
 #endif
 
     if (dbc == SQL_NULL_HDBC) {
@@ -24966,6 +25007,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 #if defined(_WIN32) || defined(_WIN64)
     oemcp[0] = '\0';
     getdsnattr(buf, "oemcp", oemcp, sizeof (oemcp));
+    getdsnattr(buf, "StrictOEMCP", strict_oemcp, sizeof(strict_oemcp));
     catalogmode[0] = '\0';
     getdsnattr(buf, "CatalogMode", catalogmode, sizeof (catalogmode));
 #endif
@@ -25037,6 +25079,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     SQLGetPrivateProfileString(buf, "jdconv", "",
 			       jdflag, sizeof (jdflag), ODBC_INI);
 #if defined(_WIN32) || defined(_WIN64)
+    SQLGetPrivateProfileString(buf, "StrictOEMCP", "0", strict_oemcp, sizeof(strict_oemcp), ODBC_INI);
     SQLGetPrivateProfileString(buf, "oemcp", "1",
 			       oemcp, sizeof (oemcp), ODBC_INI);
     SQLGetPrivateProfileString(buf, "CatalogMode", "Auto", catalogmode,
@@ -25111,6 +25154,7 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
     d->ilike = getbool(ilflag);
 #if defined(_WIN32) || defined(_WIN64)
     d->oemcp = getbool(oemcp);
+    d->strict_oemcp = getbool(strict_oemcp);
 #else
     d->oemcp = 0;
 #endif
@@ -26576,6 +26620,33 @@ utf8_chunk_bytes(const unsigned char *src, int size, int cut)
     return start;
 }
 
+#if defined(_WIN32) || defined(_WIN64)
+/* The converted span can contain NUL and a DBCS trail byte can itself
+ * be a lead byte. Walk from the last complete boundary, not backwards. */
+static int
+windows_chunk_bytes(const unsigned char *src, int size, int cut)
+{
+    CPINFOEXW info;
+    int i = 0;
+    UINT cp = AreFileApisANSI() ? CP_THREAD_ACP : CP_OEMCP;
+
+    if (!GetCPInfoExW(cp, 0, &info) || info.MaxCharSize == 1) return cut;
+    if (info.CodePage == CP_UTF8) return utf8_chunk_bytes(src, size, cut);
+    while (i < cut) {
+        int width = 1;
+        if (info.CodePage == 54936 && src[i] >= 0x81 && src[i] <= 0xfe) {
+            /* GB18030 uses decimal digits in positions two and four. */
+            width = src[i+1] >= '0' && src[i+1] <= '9' ? 4 : 2;
+        } else if (IsDBCSLeadByteEx(info.CodePage, src[i])) {
+            width = 2;
+        }
+        if (width > cut - i) break;
+        i += width;
+    }
+    return i;
+}
+#endif
+
 #ifdef WCHARSUPPORT
 /* Decode exactly the selected byte span, including embedded NULs. Keep the
  * caller's buffer untouched until the whole span has been validated. */
@@ -27326,11 +27397,11 @@ converr:
 	    }
 #if defined(_WIN32) || defined(_WIN64)
 	    else if (*s->oemcp && type == SQL_C_CHAR) {
-		ucdata = (SQLWCHAR *) utf_to_wmb_sized((char *) cdata, dlen, &dlen);
-		if (!ucdata) {
-		    return nomem(s);
-		}
-		cdata = (SQLCHAR *) ucdata;
+                char *converted;
+                if (windows_char_data(s, (char *)cdata, dlen, 0, &converted, &dlen) != SQL_SUCCESS)
+                    return SQL_ERROR;
+                ucdata = (SQLWCHAR *)converted;
+                cdata = (SQLCHAR *)converted;
 	    }
 #endif
 #else
@@ -27380,8 +27451,14 @@ converr:
                     }
                 }
 #endif
-                if (type == SQL_C_CHAR && src == *data && len > 1 && len - 1 < dlen) {
-                    zlen = utf8_chunk_bytes((const unsigned char *)src + offs, dlen, len - 1);
+                if (type == SQL_C_CHAR && len > 1 && len - 1 < dlen) {
+                    const unsigned char *start = (const unsigned char *)src + offs;
+#if defined(WCHARSUPPORT) && (defined(_WIN32) || defined(_WIN64))
+                    if (*s->oemcp)
+                        zlen = windows_chunk_bytes(start, dlen, len - 1);
+                    else
+#endif
+                        zlen = utf8_chunk_bytes(start, dlen, len - 1);
                     len = zlen + 1;
                 }
                 memcpy(val, src + offs, min(len - doz, dlen));
@@ -33526,7 +33603,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_METRICS            39
 #define KEY_METRICS_DIR        40
 #define KEY_INCREMENTAL_BLOB   41
-#define NUMOFKEYS              42
+#define KEY_STRICT_OEMCP       42
+#define NUMOFKEYS              43
 
 typedef struct {
     BOOL supplied;
@@ -33596,6 +33674,7 @@ static struct {
     { "JournalMode", KEY_JMODE },
     { "FKSupport", KEY_FKSUPPORT },
     { "OEMCP", KEY_OEMCP },
+    { "StrictOEMCP", KEY_STRICT_OEMCP },
     { "ForceOEMCP", KEY_FORCEOEMCP },
     { "UnicodeSearch", KEY_UNICODESEARCH },
     { "CatalogMode", KEY_CATALOGMODE },
@@ -34056,6 +34135,9 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              setupdlg->attr[KEY_OEMCP].attr)) {
         return FALSE;
     }
+    if (setupdlg->attr[KEY_STRICT_OEMCP].supplied &&
+        !WriteVerifiedOption(parent, dsn, "StrictOEMCP",
+                             getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr) ? "1" : "0")) return FALSE;
     if ((parent || setupdlg->attr[KEY_FORCEOEMCP].supplied) &&
         !WriteEncodingOption(parent, dsn, "ForceOEMCP",
                              setupdlg->attr[KEY_FORCEOEMCP].attr)) {
@@ -34258,6 +34340,9 @@ GetAttributes(SETUPDLG *setupdlg)
 				   sizeof (setupdlg->attr[KEY_OEMCP].attr),
 				   ODBC_INI);
     }
+    if (!setupdlg->attr[KEY_STRICT_OEMCP].supplied)
+        SQLGetPrivateProfileString(dsn, "StrictOEMCP", "0", setupdlg->attr[KEY_STRICT_OEMCP].attr,
+                                   sizeof(setupdlg->attr[KEY_STRICT_OEMCP].attr), ODBC_INI);
     if (!setupdlg->attr[KEY_FORCEOEMCP].supplied) {
 	SQLGetPrivateProfileString(dsn, "ForceOEMCP", "0",
 				   setupdlg->attr[KEY_FORCEOEMCP].attr,
@@ -36613,6 +36698,8 @@ retry:
             {"AttachAs", setupdlg->attr[KEY_ATTAS].attr},
             {"ILike", setupdlg->attr[KEY_ILIKE].attr},
             {"OEMCP", setupdlg->attr[KEY_OEMCP].attr},
+            {"StrictOEMCP", getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr) ? "1" :
+                (setupdlg->attr[KEY_STRICT_OEMCP].supplied ? "0" : NULL)},
             {"CatalogMode", catalog_modes[d->xcelqrx + 1]},
             {NULL, NULL}
         };
@@ -36663,6 +36750,7 @@ retry:
     d->nocreat = getbool(setupdlg->attr[KEY_NOCREAT].attr);
     d->fksupport = getbool(setupdlg->attr[KEY_FKSUPPORT].attr);
     d->oemcp = getbool(setupdlg->attr[KEY_OEMCP].attr);
+    d->strict_oemcp = getbool(setupdlg->attr[KEY_STRICT_OEMCP].attr);
     d->dobigint = getbool(setupdlg->attr[KEY_BIGINT].attr);
     d->jdconv = getbool(setupdlg->attr[KEY_JDCONV].attr);
     d->ilike = getbool(setupdlg->attr[KEY_ILIKE].attr);

@@ -215,6 +215,9 @@ typedef struct dbc {
     int step_enable;		/**< True for sqlite_compile/step/finalize */
     int trans_disable;		/**< True for no transaction support */
     int unicode_search;        /**< Read-only Unicode search preview */
+#if defined(_WIN32) || defined(_WIN64)
+    int strict_oemcp;           /**< Require reversible Windows CHAR conversions */
+#endif
     int oemcp;			/**< True for Win32 OEM CP translation */
     int jdconv;			/**< True for julian day conversion */
     int ilike;			/**< True for ILIKE fixup */

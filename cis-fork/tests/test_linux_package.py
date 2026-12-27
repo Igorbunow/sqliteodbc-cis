@@ -225,6 +225,9 @@ def main():
                 from test_international import ansi_probe
                 ansi_probe(folder, library, 'libodbc.so.2')
                 print('PASS bundled manager UTF-8 SQL, path lengths and truncation')
+                if args.regression:
+                    suite = Path(__file__).with_name('test_international.py')
+                    subprocess.run([sys.executable, '-B', suite, '--linux', package], check=True)
                 # Pooling and profile caches are process-wide. Start before loading any DSNs.
                 probe = Path(__file__).with_name('test_unixodbc_connections.py')
                 subprocess.run([sys.executable, '-B', probe, '--linux', package], check=True)

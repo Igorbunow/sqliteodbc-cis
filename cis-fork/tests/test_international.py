@@ -163,6 +163,64 @@ def metadata(api, lib, db, name):
         require(missing in encoded.decode(api.encoding), f'Diagnostic {missing} {encoded.hex()}')
 
 
+def wide_interfaces(api, lib, db):
+    """Check metadata units, catalog identifiers and exact SQL translation."""
+    column = 'X🔌列'
+    raw = api.encode(column)
+    buf, small, large = C.create_string_buffer(512), S(), I()
+    native = lib.SQLNativeSqlW
+    native.argtypes, native.restype = [P, P, I, P, I, P], S
+    query = 'SELECT 1 AS "' + column + '"'
+    units = len(api.encode(query)) // 2
+    api.ok(native(db, api.inbuf(query + 'unused'), units, buf, 256, C.byref(large)), 'Native SQL')
+    require(large.value == units and buf.raw.startswith(api.encode(query) + b'\0\0'), 'Native SQL units')
+    with api.handle(3, db) as st:
+        api.query(st, query)
+        api.ok(api.describe(st, 1, buf, 256, C.byref(small), None, None, None, None), 'Describe')
+        require(small.value == len(raw)//2 and buf.raw.startswith(raw + b'\0\0'), 'Describe units')
+        buf.raw = b'X'*512
+        api.ok(api.attr3(st, 1, 1011, buf, 512, C.byref(small), None), 'Column name')
+        require(small.value == len(raw) and buf.raw.startswith(raw + b'\0\0'), 'Attribute bytes')
+        desc = P()
+        api.ok(api.stmtattr(st, 10012, C.byref(desc), 0, None), 'IRD')
+        buf.raw = b'X'*512
+        api.ok(api.field(desc, 1, 1011, buf, 512, C.byref(large)), 'IRD name')
+        require(large.value == len(raw) and buf.raw.startswith(raw + b'\0\0'), 'Descriptor bytes')
+        api.ok(api.fetchscroll(st, 1, 0), 'Fetch next')
+        api.ok(api.fetchscroll(st, 1, 0), 'Exhausted', (100,))
+    with api.handle(3, db) as st:
+        api.ok(api.exec(st, api.inbuf('SELECT * FROM "' + column + '"'), -3), 'Missing', (-1,))
+        api.ok(api.diag(3, st, 1, 6, buf, 512, C.byref(small)), 'Diagnostic field')
+        require(small.value % 2 == 0 and column in buf.raw[:small.value].decode(api.encoding),
+                'Diagnostic field bytes')
+
+    parent, child, index = '親𠀀', 'Дочерняя🔌', '索引Ω'
+    api.sql(db, f'CREATE TABLE "{parent}"("{column}" INTEGER PRIMARY KEY)')
+    api.sql(db, f'CREATE TABLE "{child}"(fk INTEGER REFERENCES "{parent}"("{column}"))')
+    api.sql(db, f'CREATE INDEX "{index}" ON "{child}"(fk)')
+    def table(name):
+        return [None, 0, None, 0, api.inbuf(name), -3]
+    for fn, args, extra, pos, expected in (
+            (lib.SQLPrimaryKeysW, table(parent), [], 4, column),
+            (lib.SQLForeignKeysW, table(parent) + table(child), [], 7, child),
+            (lib.SQLStatisticsW, table(child), [1, 1], 6, index)):
+        fn.argtypes = [P] + [P, S]*(len(args)//2) + [C.c_ushort]*len(extra)
+        fn.restype = S
+        with api.handle(3, db) as st:
+            api.ok(fn(st, *args, *extra), fn.__name__)
+            names = []
+            while True:
+                rc = api.fetch(st)
+                if rc == 100:
+                    break
+                api.ok(rc, 'Catalog row')
+                size = L()
+                api.ok(api.getdata(st, pos, WIDE, buf, len(buf), C.byref(size)), 'Catalog field')
+                if size.value >= 0:
+                    names.append(buf.raw[:size.value].decode(api.encoding))
+            require(expected in names, f'{fn.__name__} {names!a} missing {expected!a}')
+
+
 def streamed(api, db):
     text = 'A🔌𠀀\0a\u0301終'
     for kind, target, codec in ((CHAR, -1, 'utf-8'), (WIDE, -10, 'utf-16le')):
@@ -226,6 +284,7 @@ def exercise(api, lib, db, unicode_sql):
     streamed(api, db)
     invalid(api, db)
     if unicode_sql:
+        wide_interfaces(api, lib, db)
         for i, text in enumerate(SAMPLES.values()):
             if text and '\0' not in text and not any(ch in text for ch in '"%_'):
                 metadata(api, lib, db, str(i) + text)
