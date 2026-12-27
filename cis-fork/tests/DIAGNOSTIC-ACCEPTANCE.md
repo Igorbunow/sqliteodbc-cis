@@ -1646,3 +1646,116 @@ four UTF-8 connection combinations.
 The evidence covers noninteractive calls with the CIS driver. It does
 not qualify interactive prompts, concurrent writers to a file DSN,
 stateful client encodings or legacy locales on musl.
+
+## 0.12.0 bundled unixODBC cis4
+
+The Linux packages use signed source `3897405`, local version
+`0.12.0-test.4` and bundled SQLite 3.55.0. The changes are local to
+the bundled manager. The database format, collations, SQL_C_CHAR
+binding rules and system manager are unchanged.
+
+### Controls and reproduction
+
+On glibc amd64 the cis3 chooser control opened the configured DEFAULT
+database after Cancel on both A and W. It accepted a plain DSN but failed
+on a terminated DSN or FILEDSN selection. Six successive saves also grew
+a file by adding blank lines outside [ODBC]. In the Alpine amd64 probe
+setlocale accepted ru_RU.CP1251 and ja_JP.EUC-JP, but nl_langinfo reported
+UTF-8 for both. The [Linux guide](../packaging/LINUX.md#character-sets-pooling-and-file-dsns)
+explains the opt-in client setting and the shared-directory lock.
+
+Use the matching interpreter and target libraries. Set `package` to the
+unpacked directory and `commit` to the full source revision. Run the
+[profile tests](test_unixodbc_runtime.py) separately from the timed
+package tests. Add `--regression --fixture "$legacy"` to the package
+test on glibc x86. See the [test prerequisites](../unicode/INTERNATIONAL.md#legacy-clients-and-pooled-or-file-connections)
+for Qt and localedef.
+
+~~~sh
+export LC_ALL=C.UTF-8
+python3 -B cis-fork/tests/test_linux_package.py "$package" --manager bundled --commit "$commit"
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --profiles
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --writers
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --dialogs
+~~~
+
+The Qt control uses the [test plug-in](unixodbc_prompt_qt.cpp) through
+ODBCINSTWND with the offscreen platform. Qt Test selects a Unicode entry
+and clicks OK or Cancel. The fixture contains a usable DEFAULT database.
+The same handle must work after cancellation. The test covers all three
+interactive modes, missing and invalid choices, explicit lengths, caller
+attributes, FILEDSN and refusal to overwrite an existing SAVEFILE.
+
+Four processes start together and each performs 16 saves to the same
+file. The reader accepts only complete expected files including the BOM,
+CRLF and other sections. A separate lock holder forces a bounded warning.
+The test also checks symlinks, the combined output size limit, cleanup and
+continued use of the connection after an unsuccessful save.
+
+The profile suite verifies the actual database reached by SQLConnectA,
+the completed SQLDriverConnectA path, SQLExecDirectA and SQLPrepareA.
+For ISO-2022 it checks short buffer capacities through the shift sequences,
+malformed input, a statement ending in shifted mode and the next ASCII
+statement. Unrepresentable names return 01004 and SQL_NO_TOTAL. The test
+requires HYC00 on an unavailable conversion and verifies W remains usable.
+
+### Linux acceptance results
+
+| Architecture | glibc | Alpine musl | Concurrent saves | Qt offscreen |
+| --- | --- | --- | --- | --- |
+| amd64 | Strict 15/15 | Express | Both | glibc |
+| i386 | Strict 15/15 | Express | Both | Untested |
+| arm64 | Express | Express | Untested | Untested |
+| armhf | Express | Express | Untested | Untested |
+| riscv64 | Express | Express | Untested | Untested |
+
+The x86 programs ran natively. ARM and RISC-V ran under QEMU with
+target gconv modules for glibc. The musl checks used isolated Alpine
+roots. All ten packages passed UTF-8, A and W connections on ODBC 3
+and 3.8 and the separate profile suite. All express checks completed
+within 58 seconds. Both strict runs passed pyodbc and 126 diagnostic
+cases with zero ANSI exceptions. Package checksums, build metadata,
+four patch hashes and source archive contents matched on each target.
+
+Each glibc target passed 13 explicit encodings. Each musl target passed
+eight, including ISO-2022-JP. BIG5, EUC-KR, GB18030, ISO-2022-KR and
+ISO-2022-CN lacked at least one conversion direction on these Alpine
+roots. All five returned HYC00 on A and allowed W. An unknown name
+produced the same result on all ten targets. These findings describe
+the tested libc builds and installed modules.
+
+The four native packages passed 256 concurrent saves in total. The lock
+timeout returned 01S08 without losing the connection or replacing the
+old file. The glibc amd64 chooser opened 14 dialogs across A and W.
+Cancel returned SQL_NO_DATA with no DEFAULT connection. The tests do
+not qualify third-party plug-ins, desktop integration, network filesystems
+or writers that ignore the directory lock.
+
+On glibc amd64, all nine legacy locales passed 36 A/W and ODBC version
+combinations. The international suite passed 52 samples and 26 comparison
+pairs on six routes. The ANSI probe passed. Installation, failed update,
+upgrade and rollback passed for 0.11.0, 0.12.0-test.1 and 0.12.0-test.3.
+Use the additional glibc commands from the cis3 section with the matching
+package and revision.
+
+An independent amd64 glibc rebuild from unixODBC-source.tar.gz reproduced
+42 known ANSI diagnostic exceptions with the stock manager. After the
+four patches all 126 cases passed. The rebuilt manager also passed the
+four UTF-8 connection combinations, explicit profiles and writers test.
+
+### Named musl locales
+
+Run the [additional locale test](test_unixodbc_musl.py) from the
+acceptance commit with the matching Alpine package.
+
+~~~sh
+python3 -B cis-fork/tests/test_unixodbc_musl.py --linux "$package"
+~~~
+
+Each of the five musl packages passed seven independent process starts.
+LC_ALL named a CP1251, KOI8-R, KOI8-U, CP1252, ISO-8859-1, EUC-JP or
+ISO-2022-JP locale and CIS_ODBC_CHARSET named its client encoding.
+The reported codeset remained UTF-8. The test checked narrow SQL,
+completed byte counts, actual pool reuse on ODBC 3.8, SAVEFILE and
+FILEDSN in each process. This verifies explicit client conversion and
+does not require native legacy locale support in musl.
