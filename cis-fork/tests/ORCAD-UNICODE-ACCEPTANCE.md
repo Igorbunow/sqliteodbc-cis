@@ -1462,3 +1462,19 @@ us whether Capture read the base file at startup or which settings it
 used for the inactive cell. Do not edit the numbered file. In a fresh
 isolated copy, use a visible change to the CIS Explorer size as a
 control before testing a different face in [Spreadsheet] alone.
+
+#### JP01 live window font comparison
+
+Run [capture_window_font.py](capture_window_font.py) with Windows x64
+Python in a normal console. At the two prompts return to Capture.exe,
+select Color then Description respectively and hover inside Description
+for 12 seconds each time. Keep the existing profile unchanged. Inspect
+tests/cis-0ee7773/logs/live-font-*/session.log for pointer and focus
+classes, parent windows and logical font hints. No cell text is read.
+A missing or inaccessible handle is inconclusive. Custom painting can
+ignore the window font. The two registry aliases are context only.
+
+A synthetic Edit under Wine returned no handle initially and MS Shell Dlg
+with charset 0 after setting a stock font. Pointer and focus matched
+with the synthetic process allowed by the test harness. The production
+filter rejected that process. Native Capture results are pending.
