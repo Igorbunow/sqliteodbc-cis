@@ -563,6 +563,14 @@ In the [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-expo
 the saved design, instance export and schematic BOM preserved both
 CP932 descriptions. Avoid retyping a value based on the inactive cell alone.
 
+**System-wide font substitutions (experimental).** On one Japanese
+Windows test machine, both Capture grids displayed the two descriptions
+after a reboot with four charset-specific substitutions in both registry
+views. See the [test conditions and rollback limits](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-substitution-trial).
+This changes how other applications can display text. Leave working
+systems alone. No registry change is required to run the ODBC driver.
+A clean restart comparison is still pending.
+
 These results cover the tested CP932 inputs. Case folding, unrestricted
 Unicode and database writes require separate checks. With StrictOEMCP
 off, conversion can silently substitute characters. Verify round trips

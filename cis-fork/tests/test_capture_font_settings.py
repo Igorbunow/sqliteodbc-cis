@@ -1,10 +1,30 @@
 """Exercise the JP01 profile reader on synthetic configuration data only."""
 import unittest
 
-from capture_font_settings import settings
+from unittest.mock import MagicMock, call
+
+from capture_font_settings import settings, substitutions
 
 
 class FontSettingsTests(unittest.TestCase):
+    def test_jp_substitutions(self):
+        reg = MagicMock(KEY_WOW64_64KEY=256, KEY_WOW64_32KEY=512, KEY_QUERY_VALUE=1, REG_SZ=1)
+        reg.QueryValueEx.return_value = ('MS UI Gothic,128', 1)
+        results = list(substitutions(reg))
+        self.assertEqual(len(results), 8)
+        self.assertTrue(all(ok for _, ok in results))
+        self.assertEqual([item.args[3] for item in reg.OpenKey.call_args_list],
+                         [257] * 4 + [513] * 4)
+        handle = reg.OpenKey.return_value.__enter__.return_value
+        self.assertEqual(reg.QueryValueEx.call_args_list, [
+            call(handle, name + ',0') for name in
+            ('MS Sans Serif', 'Arial', 'Tahoma', 'MS UI Gothic')] * 2)
+        reg.QueryValueEx.side_effect = [FileNotFoundError(), PermissionError(),
+                                       ('private', 1), (b'private', 3)] * 2
+        results = list(substitutions(reg))
+        self.assertFalse(any(ok for _, ok in results))
+        self.assertNotIn('private', str(results))
+
     def test_formats_and_repeated_sections(self):
         text = ('[CIS Spreadsheet]\r\nFont=MS UI Gothic\r\nSize=10\r\n'
                 '[CIS Spreadsheet]\r\nFont=ＭＳ ゴシック\r\n'

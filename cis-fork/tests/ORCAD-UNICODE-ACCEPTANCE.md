@@ -1563,3 +1563,60 @@ exact CP932 descriptions for both parts. The observed failure concerns
 inactive display in this Capture environment. No driver change is
 indicated by these examples. The evidence does not distinguish a
 Capture defect from an interaction with local Windows settings.
+
+#### JP01 system font substitution trial
+
+On Capture CIS 25.1 x64 and alpha.4 (0ee7773), the operator reported
+a reboot and normal startup without a private profile override. The
+operator had checked that the affected values were absent. The two
+supplied registry files were inspected as text only. The test used
+both 64-bit and 32-bit views of the following machine key.
+
+```text
+HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes
+```
+
+| REG_SZ name | Test data |
+| --- | --- |
+| MS Sans Serif,0 | MS UI Gothic,128 |
+| Arial,0 | MS UI Gothic,128 |
+| Tahoma,0 | MS UI Gothic,128 |
+| MS UI Gothic,0 | MS UI Gothic,128 |
+
+The request includes the character set. Even the last mapping changes
+ANSI (0) to SHIFTJIS (128). This could affect interpretation of legacy
+text without changing database bytes. Capture's actual drawing call,
+the effective subset of entries and the need for the 32-bit view are
+unknown. A separate sample INI contained CharSet=128 in both sections.
+There is no evidence that Capture consumed it. This trial does not
+establish a requirement for Japanese installations in general.
+
+[Microsoft's font substitution guidance](https://learn.microsoft.com/en-us/globalization/fonts-layout/fonts)
+treats this as a last resort. Restrict experiments to a disposable
+Windows installation with a restorable snapshot. Changes affect other
+applications and users and may change Latin text metrics or rendering.
+Record the previous type, value and absence of each entry in each view.
+The operator's undo file deletes all eight entries. It restores the
+starting state only if all were absent and no later changes intervened.
+Restore previous values where applicable, reboot and verify both views
+before testing other locales. The driver and installer do not apply
+these substitutions. Do not transplant these mappings to another locale.
+
+In types-20261228T015629.381792Z, ACP/OEM 932 and UI 0411, the installed
+DLL matched. All eight rows and seven fields passed the ODBC check.
+The trace showed seven read-only connections and seven closes, no LIKE
+queries. The database digest was unchanged and the test DSN was removed.
+Screenshots 1 through 5 in tests/capture-jp-reopen-0ee7773 show the same
+DSN in CIS Explorer and readable inactive ML-04 and ML-02 descriptions
+in both Property Editor orientations. Cyrillic spacing remains wide.
+ML-05 is an intentionally misleading literal, not a failed ML-03.
+
+For replication, use the read-only --jp-check mode of capture_font_settings.py
+in tests/capture-jp-accept-0ee7773. It checks x64 Python, ACP and eight
+registry values and logs 31 GDI comparisons under tests/cis-0ee7773/logs/
+jp-check-*. MATCH covers configuration only. Compare selected charset
+and widths against both controls. Repeat Placement after a full restart
+without -i. Require a fresh DSN, both inactive descriptions before and
+after reopening, unchanged database and successful DSN cleanup. Record
+a separate result for rendering. A repeat with the same settings tests
+reproducibility and cannot isolate which mapping mattered.

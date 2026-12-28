@@ -63,7 +63,51 @@ def settings(data):
         yield f'Line {number} [{safe_name(section)}] {safe_name(key)} = {shown}'
 
 
-def windows_fonts():
+JP_FACES = ('MS Sans Serif', 'Arial', 'Tahoma', 'MS UI Gothic')
+
+
+def substitutions(reg):
+    """Read the eight JP01 test values. Do not log unrelated replacements."""
+    path = r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes'
+    for bits, view in ((64, reg.KEY_WOW64_64KEY), (32, reg.KEY_WOW64_32KEY)):
+        for face in JP_FACES:
+            try:
+                with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, path, 0, reg.KEY_QUERY_VALUE | view) as key:
+                    value, kind = reg.QueryValueEx(key, face + ',0')
+                match = kind == reg.REG_SZ and value.casefold() == 'ms ui gothic,128'
+                status = 'match' if match else 'different'
+            except FileNotFoundError:
+                status = 'missing'
+            except OSError:
+                status = 'unreadable'
+            yield f'{bits} {face},0 {status}', status == 'match'
+
+
+def jp_check():
+    folder = LOGS / datetime.now(timezone.utc).strftime('jp-check-%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    print('Results folder', folder)
+    with (folder / 'session.log').open('x', encoding='ascii', buffering=1) as log:
+        try:
+            import winreg
+            ok = C.sizeof(C.c_void_p) == 8 and C.windll.kernel32.GetACP() == 932
+            print('Python bits', C.sizeof(C.c_void_p) * 8, file=log)
+            for line, match in substitutions(winreg):
+                print(line, file=log)
+                ok = match and ok
+            for line in windows_fonts(jp=True):
+                print(line, file=log)
+        except (ImportError, OSError, RuntimeError, AttributeError, C.ArgumentError) as exc:
+            print(type(exc).__name__, file=log)
+            ok = False
+        result = 'MATCH x64 CP932 and eight test values.' if ok else 'CHECK configuration.'
+        result += ' Review GDI and Capture separately.'
+        print(result, file=log)
+        print(result)
+        return int(not ok)
+
+
+def windows_fonts(jp=False):
     """Probe system defaults and requested fonts in our own memory DC, never Capture."""
     from ctypes import wintypes as W
 
@@ -123,7 +167,10 @@ def windows_fonts():
             samples.append(('icon-control', control))
     else:
         raise OSError('Windows icon title font unavailable')
-    for face in ('MS Shell Dlg', 'MS Shell Dlg 2', 'Segoe UI', 'Tahoma', 'MS UI Gothic', 'Meiryo UI'):
+    faces = ('MS Shell Dlg', 'MS Shell Dlg 2', 'Segoe UI', 'Tahoma', 'MS UI Gothic', 'Meiryo UI')
+    if jp:
+        faces += ('MS Sans Serif', 'Arial')
+    for face in faces:
         for charset in (1, 0, 128):  # DEFAULT, ANSI, SHIFTJIS
             samples.append(('test', Font(height=-14, weight=400, charset=charset, face=face)))
     yield 'GDI requested face/charset -> selected face/charset. Widths = CP932 A / Unicode W / Western W'
@@ -244,4 +291,6 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--jp-check']:
+        sys.exit(jp_check())
     sys.exit(reopen() if sys.argv[1:] == ['--reopen'] else main())
