@@ -1840,3 +1840,68 @@ locale, library and DBC mapping fixed and compare otherwise identical
 synthetic rows with SchematicPart R and RESISTOR using Z. Check the
 library and the newly appended messages for each attempt. Do not edit
 the production catalog or add a .Normal suffix based on this result.
+
+#### Traditional Chinese CP950 test procedure
+
+Target Capture CIS 25.1 x64 with alpha.4 (0ee7773), the verified
+cis-0ee7773 client kit and the normal Windows font configuration.
+Use [Windows CP950](https://learn.microsoft.com/en-us/windows/win32/intl/code-page-identifiers)
+for Traditional Chinese (Taiwan). Record the previous non-Unicode
+system locale. In intl.cpl choose Administrative > Change system
+locale > Chinese (Traditional, Taiwan), leave the UTF-8 beta option
+off and restart. A display language change alone does not set the ACP.
+Keep the current Windows display language for the initial comparison.
+Do not import the Japanese substitutions or override Capture.ini.
+
+1. Save work and close unrelated designs. Use a new disposable local
+   project and record the previous valid DBC. Disable global ODBC
+   tracing. In normal PowerShell run the following command once.
+
+   ~~~powershell
+   py -3-64 -I -B -X utf8 "C:\333\tests\capture-tw-950-0ee7773\capture_field_types.py" --only CP950
+   ~~~
+
+2. Require ACP 950, PASS control and READY CP950. Keep the console
+   waiting. The script creates a temporary read-only user DSN with
+   the CN936 mapping, checks all 56 values as CP950 and UTF-16 and
+   runs the eight SQLExecDirectW controls before enabling driver
+   tracing for Capture. Select the new Taiwan64.DBC in CIS Configuration.
+   Keep the screenshots with this run's Taiwan64.log and Taiwan64.db in
+   tests/cis-0ee7773/logs/types-*/CP950-Taiwan64.
+3. From the schematic press Z for browsing. Compare Grid.png with
+   Reference.txt and check the new DSN name. Paste each line of Terms.txt
+   separately in Description > Contains. Clear the previous filter.
+   Capture input and results in Q1.png through Q8.png.
+
+| Query | Literal | Required rows |
+| --- | --- | --- |
+| Q1 | 電池 | ML-03 |
+| Q2 | 電子 | ML-04 |
+| Q3 | 電容器 | ML-07 |
+| Q4 | 電 | ML-03, ML-04, ML-06, ML-07 |
+| Q5 | 電源 | none |
+| Q6 | 功率 | ML-02 |
+| Q7 | 繁體 | ML-05 |
+| Q8 | 連接器 | ML-08 |
+
+4. Clear the filter and use the [existing symbol procedure](#cn936-linking-an-existing-symbol)
+   with two new RESISTOR symbols from DISCRETE.OLB via P. Linking
+   clears the undo history. Leave graphic replacement unchecked.
+   Verify ML-04 / 電子 10k and ML-02 / 功率 10k against Expected.txt.
+   The CP950 bytes of 功率 are A5 5C B2 76. The 5C is a trail byte.
+   Check the actual properties and inactive cells before and after
+   saving and reopening without refresh. Record Placed.png and
+   Reopened.png. If rendering differs, capture the active cell and
+   tooltip too. Direct Z placement is outside this test.
+5. Restore the prior DBC, exit Capture and press Enter in the console.
+   Check Removed and DONE even if an earlier step failed. Review the
+   trace, DB and DBC digests and pictures separately. Capture the
+   relevant Session Log lines on failure. Keep the test locale until
+   review, then restore the previous locale and restart if appropriate.
+
+Offline verification compared all eight SQLite result sets. Under
+Wine with system ACP 1252 and test thread LCID 0404, the direct DLL and
+driver manager simulations passed 8 x 7 bindings and all eight queries.
+Control-only and no-trace cases were distinguished. The unmodified
+command rejected ACP 1252 before DSN creation. Simulated CN936, E, F
+and Placement regressions passed. Native CP950 and Capture are pending.

@@ -59,16 +59,29 @@ PROFILES = {
         ('电', ('ML-03', 'ML-04', 'ML-06', 'ML-07')), ('电源', ()),
         ('Резистор', ('ML-02',)),
     ), transfer=True),
+    'CP950': Profile('Taiwan64', 'VARCHAR(64)', 1, 12, 64, (
+        ('電池', ('ML-03',)), ('電子', ('ML-04',)), ('電容器', ('ML-07',)),
+        ('電', ('ML-03', 'ML-04', 'ML-06', 'ML-07')), ('電源', ()),
+        ('功率', ('ML-02',)), ('繁體', ('ML-05',)), ('連接器', ('ML-08',)),
+    ), transfer=True),
     'Placement': Profile('Transfer64', 'VARCHAR(64)', 1, 12, 64, transfer=True),
 }
 
 
-def chinese_markers(folder):
-    words = ('Resistor', 'Резистор', '电池', '电子', '测试', '电阻', '电容器', '连接器')
-    lines = ['ID\tStored text\tCP936 bytes']
+CHINESE_ACP = {'CN936': 936, 'CP950': 950}
+
+
+def chinese_markers(folder, codec='cp936'):
+    if codec == 'cp950':
+        # Big5 encodes 功 as A5 5C. The second byte belongs to the character.
+        words = ('Resistor', '功率', '電池', '電子', '繁體測試', '電阻', '電容器', '連接器')
+        require(words[1].encode(codec) == bytes.fromhex('a55cb276'), 'Unexpected Big5 marker')
+    else:
+        words = ('Resistor', 'Резистор', '电池', '电子', '测试', '电阻', '电容器', '连接器')
+    lines = [f'ID\tStored text\t{codec.upper()} bytes']
     for i, word in enumerate(words, 1):
-        raw = word.encode('cp936')
-        require(raw.decode('cp936') == word, 'Lossy CP936 test input')
+        raw = word.encode(codec)
+        require(raw.decode(codec) == word, f'Lossy {codec} test input')
         lines.append(f'ML-{i:02}\t{word}\t{raw.hex()}')
     (folder / 'Reference.txt').write_text('\n'.join(lines), encoding='utf-8-sig')
     return words
@@ -314,10 +327,10 @@ def trial(folder, tag, dll, template, check_only):
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
     searches = profile.searches
-    legacy = int(tag in ('D', 'E', 'F', 'Placement', 'CN936'))
-    if tag == 'CN936':
-        words = chinese_markers(folder)
-        codec = 'cp936'
+    legacy = int(tag in ('D', 'E', 'F', 'Placement') or tag in CHINESE_ACP)
+    if tag in CHINESE_ACP:
+        codec = f'cp{CHINESE_ACP[tag]}'
+        words = chinese_markers(folder, codec)
     else:
         words = japanese_markers(folder) if legacy else baseline
         codec = 'cp932' if legacy else 'utf-8'
@@ -326,7 +339,7 @@ def trial(folder, tag, dll, template, check_only):
     print('Database SHA256', before)
     if searches:
         (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in searches), encoding='utf-8-sig')
-    if tag in ('Placement', 'CN936'):
+    if tag == 'Placement' or tag in CHINESE_ACP:
         expected = [f'{rows[i][0]}\t{rows[i][5]}' for i in (3, 1)]
         (folder / 'Expected.txt').write_text('\n'.join(expected), encoding='utf-8-sig')
     elif not legacy:
@@ -365,7 +378,10 @@ def trial(folder, tag, dll, template, check_only):
                 for i, (word, expected) in enumerate(searches, 1):
                     result = ', '.join(expected) if expected else 'no rows'
                     print(f'Q{i}.png  Paste [{word}] without brackets  Expected {result}')
-                if tag == 'CN936':
+                if tag == 'CP950':
+                    print('Clear the filter. Use P and Link Database Part with ML-04 and ML-02.')
+                    print('Compare Expected.txt before and after reopening. See README.en.txt.')
+                elif tag == 'CN936':
                     print('Clear the filter. Place ML-04 and ML-02. Check Expected.txt before and after reopening.')
                 else:
                     print('Check ML-04 Description on a disposable schematic only. See README.en.txt.')
@@ -390,7 +406,8 @@ def trial(folder, tag, dll, template, check_only):
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', choices=PROFILES,
-                        help='D for display, E or F for searches, Placement for JP properties, CN936 for Simplified Chinese')
+                        help='D for display, E or F for searches, Placement for JP properties, '
+                             'CN936 for Simplified Chinese, CP950 for Traditional Chinese')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
@@ -398,7 +415,7 @@ def run(folder):
     kernel = C.windll.kernel32
     print('Python ACP', kernel.GetACP(), 'OEM', kernel.GetOEMCP(), 'LCID', hex(kernel.GetThreadLocale()),
           'Windows UI', hex(kernel.GetUserDefaultUILanguage()))
-    acp = 936 if args.only == 'CN936' else 932
+    acp = CHINESE_ACP.get(args.only, 932)
     require(kernel.GetACP() == acp, f'Expected ACP {acp}. Stop and keep the log.')
     dll, template = inputs()
     print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')
