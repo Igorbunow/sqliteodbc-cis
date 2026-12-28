@@ -1447,3 +1447,18 @@ and R2 (ML-04). Reading the bytes `93 64 8E 71` for 電子 as Windows-1252
 reproduces the visible `“dŽq`. Both exports preserve the values.
 The screenshot alone cannot distinguish an earlier conversion from
 a character set choice while drawing the inactive cell.
+
+#### JP01 profile path follow-up
+
+In 2.png, GetIniPath reported a numbered Capture_*.INI in CIS-JP-Font.
+The matching file in the supplied snapshot was empty. The sibling
+Capture.ini (751 bytes) contained both MS UI Gothic entries reported
+by the probe. Its [Property Spreadsheet Size] section contained only
+window coordinates and dimensions. The [Spreadsheet] section also
+contained PrefPropPath. The supplied spinfo.ini listed recent files.
+
+This confirms the directory and a filename mismatch. It does not tell
+us whether Capture read the base file at startup or which settings it
+used for the inactive cell. Do not edit the numbered file. In a fresh
+isolated copy, use a visible change to the CIS Explorer size as a
+control before testing a different face in [Spreadsheet] alone.
