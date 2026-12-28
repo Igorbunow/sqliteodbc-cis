@@ -108,11 +108,21 @@ def windows_fonts():
 
     metrics = Metrics(size=C.sizeof(Metrics))
     get_metrics = user.SystemParametersInfoW
-    get_metrics.argtypes = [W.UINT, W.UINT, C.POINTER(Metrics), W.UINT]
+    get_metrics.argtypes = [W.UINT, W.UINT, C.c_void_p, W.UINT]
     get_metrics.restype = W.BOOL
     if not get_metrics(0x0029, metrics.size, C.byref(metrics), 0):  # SPI_GETNONCLIENTMETRICS
         raise OSError('Windows font metrics unavailable')
     samples = [(name, getattr(metrics, name)) for name in ('caption', 'menu', 'status', 'message')]
+    icon = Font()
+    if get_metrics(0x001F, C.sizeof(icon), C.byref(icon), 0):  # SPI_GETICONTITLELOGFONT
+        yield f'Icon title height={icon.height} weight={icon.weight} pitchFamily={icon.options[3]}'
+        samples.append(('icon', icon))
+        for charset in (0, 128):
+            control = Font.from_buffer_copy(icon)
+            control.charset = charset
+            samples.append(('icon-control', control))
+    else:
+        raise OSError('Windows icon title font unavailable')
     for face in ('MS Shell Dlg', 'MS Shell Dlg 2', 'Segoe UI', 'Tahoma', 'MS UI Gothic', 'Meiryo UI'):
         for charset in (1, 0, 128):  # DEFAULT, ANSI, SHIFTJIS
             samples.append(('test', Font(height=-14, weight=400, charset=charset, face=face)))

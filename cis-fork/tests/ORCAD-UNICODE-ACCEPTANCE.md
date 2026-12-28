@@ -1493,3 +1493,21 @@ inactive cells. Hovering is a read-only workaround for both examples.
 These screenshots predate sampling and do not show the selection at
 either measurement. The remaining issue is specific to inactive cell
 display in these examples. Its exact mechanism remains unknown.
+
+#### JP01 icon title and isolated profile controls
+
+The [Objective Grid character set notes](https://help.perforce.com/stingray/current/stingray_doc/Content/Stingray_Studio_HTML_User_Guide/ogugTOC/Character_Sets.htm)
+describe a Japanese ANSI-DBCS workaround using the icon title font and
+its character set. The GxMdiFrame name alone does not identify the
+library or establish that Capture uses this font. The updated probe in
+tests/capture-jp-icon-0ee7773 reads SPI_GETICONTITLELOGFONT and repeats
+the measurement with copies requesting 0 and 128. Check the selected
+face for substitution. The earlier 22 samples remain. Wine completed
+25 samples with an unchanged synthetic profile and reported CHECK for
+a missing profile. Native results are pending.
+
+For a separate visual test use fresh private profiles with MS UI Gothic
+at size 14 under [CIS Spreadsheet] as a visible control against size 10.
+Vary only Font under [Spreadsheet] between MS UI Gothic and Courier New.
+Compare ASCII text in inactive cells at the same scale. No visible
+change leaves the effect of this key unconfirmed.
