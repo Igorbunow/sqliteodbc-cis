@@ -1547,3 +1547,19 @@ visible and after exit. The test requires the existing A profile.
 It compares bytes in memory and logs filtered spreadsheet settings and
 file status under tests/cis-0ee7773/logs/reopen-*. Verify the active
 path separately with GetIniPath. Unchanged bytes cannot prove a read.
+
+In reopen-20261228T010313.288962Z, A's Capture.ini grew from 81 to
+751 bytes before the editor sample and stayed byte-identical through
+the final sample. Both MS UI Gothic entries and CIS size 14 persisted.
+GetIniPath in A-reopen.png identified the matching numbered INI in A.
+It was empty at both later samples. This confirms the directory but
+does not identify which settings Capture consumed. B and C were
+unchanged, and the local D directory was absent at the checked path.
+
+The screenshot shows R1 with Designator selected, garbled Description
+and a readable Резистор 10k tooltip. R2 was not pictured in this run.
+Rechecking both earlier JP01 exports against Transfer64.db confirmed
+exact CP932 descriptions for both parts. The observed failure concerns
+inactive display in this Capture environment. No driver change is
+indicated by these examples. The evidence does not distinguish a
+Capture defect from an interaction with local Windows settings.
