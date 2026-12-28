@@ -155,6 +155,61 @@ def windows_fonts():
         gdi.DeleteDC(dc)
 
 
+def profile_snapshot(root, previous, log):
+    """Compare only known test INIs. Keep bytes in memory and redact settings."""
+    current = {}
+    for letter in 'ABCD':
+        folder = root / ('JP01-Face-' + letter)
+        try:
+            files = sorted(p for p in folder.iterdir()
+                           if re.fullmatch(r'Capture(?:_[0-9]+)?\.ini', p.name, re.I))
+            for path in files:
+                try:
+                    data = path.read_bytes()
+                except OSError as exc:
+                    print(letter, path.name, type(exc).__name__, file=log)
+                    continue
+                key = (letter, path.name.lower())
+                state = 'first' if key not in previous else (
+                    'same' if previous[key] == data else 'changed')
+                current[key] = data
+                print(letter, path.name, len(data), state, file=log)
+                for line in settings(data):
+                    if re.search(r'\[(?:CIS )?Spreadsheet\]', line, re.I):
+                        print(line, file=log)
+        except OSError as exc:
+            print(letter, type(exc).__name__, file=log)
+    for key in sorted(previous.keys() - current.keys()):
+        print(*key, 'no longer readable', file=log)
+    return current
+
+
+def reopen():
+    folder = LOGS / datetime.now(timezone.utc).strftime('reopen-%Y%m%dT%H%M%S.%fZ')
+    folder.mkdir(parents=True)
+    print('Results folder', folder)
+    with (folder / 'session.log').open('x', encoding='ascii', buffering=1) as log:
+        previous = {}
+        try:
+            root = Path(os.environ['LOCALAPPDATA'])
+            for stage in ('Before launch', 'Property Editor visible', 'After Capture exits'):
+                input(stage + ' - press Enter to sample INI files: ')
+                print(stage, file=log)
+                previous = profile_snapshot(root, previous, log)
+                if not previous.get(('A', 'capture.ini')):
+                    print('Missing or empty A profile', file=log)
+                    break
+            else:
+                print('DONE', file=log)
+                print('DONE')
+                return 0
+        except (EOFError, KeyboardInterrupt, KeyError, OSError) as exc:
+            print(type(exc).__name__, file=log)
+        print('CHECK', file=log)
+        print('CHECK session.log')
+        return 1
+
+
 def main():
     folder = LOGS / datetime.now(timezone.utc).strftime('fonts-%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
@@ -189,4 +244,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(reopen() if sys.argv[1:] == ['--reopen'] else main())

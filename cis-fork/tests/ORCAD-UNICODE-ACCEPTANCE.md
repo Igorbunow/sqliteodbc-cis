@@ -1532,3 +1532,18 @@ The ASCII headers also changed. This supports a separate font setting
 for Property Editor. The earlier populated profile had Size=10 and
 additional settings. Its failure remains unexplained. Size was fixed
 in A and B, so this comparison cannot establish a size requirement.
+
+**Reopen result.** C1.png and C2.png show garbled inactive cells in
+a fresh size 10 profile. C2.png still shows a readable Japanese tip.
+The operator also reported that A failed on reopening and D stopped
+responding consistently to size changes. The first A/B comparison
+does not establish a repeatable fix. Size was under [CIS Spreadsheet].
+The 25 independent GDI samples in fonts-20261228T005400.548806Z matched
+the preceding run exactly. Both INI probes read CIS-JP-Font only.
+
+Use capture_font_settings.py --reopen in tests/capture-jp-reopen-0ee7773
+to compare local JP01-Face-A through D before launch, with the editor
+visible and after exit. The test requires the existing A profile.
+It compares bytes in memory and logs filtered spreadsheet settings and
+file status under tests/cis-0ee7773/logs/reopen-*. Verify the active
+path separately with GetIniPath. Unchanged bytes cannot prove a read.

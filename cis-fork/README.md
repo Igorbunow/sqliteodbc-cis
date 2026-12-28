@@ -541,7 +541,7 @@ including 電, コンデンサ and Резистор. The grid displayed Cyrillic
 far apart. Both Резистор and the substring зис reached SQLite without
 internal spaces and found the same row. Keep the stored spelling intact.
 
-**Set the Property Editor font separately.** In the private profile
+**Property Editor font experiment (inconsistent after restart).** In the private profile
 from step 3 keep the CIS settings at size 14 and update or add the
 following separate section once, with Capture closed.
 
@@ -553,9 +553,10 @@ Font=MS UI Gothic
 Restart as in step 4. In Edit Properties select a different column
 and check Description without editing it. In our [fresh profile test](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-property-editor-font-result)
 both 電子 10k and Резистор 10k were readable, with wide Cyrillic spacing.
-Changing only this second font to Courier New reproduced the garbling.
-If an existing profile still fails, try a fresh private directory with
-just the two sections above. Keep the original profile intact.
+Courier New produced garbled text. On reopening the original test
+profile, MS UI Gothic also failed. A fresh size 10 profile failed too.
+The setting is experimental. No reliable fix or size requirement has
+been established for Property Editor. Keep the original profile intact.
 
 Hover over the value or select the cell without typing to check the text.
 In the [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
