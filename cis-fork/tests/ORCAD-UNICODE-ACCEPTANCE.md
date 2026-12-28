@@ -1743,3 +1743,21 @@ identify DISCRETE.OLB, R and R.Normal. Both catalogs store R alone.
 Do not append a suffix in SQLite. Verify the symbol preview, radio
 selection and Session Log after selecting the part. The root cause
 of missing graphic selection remains open.
+
+#### CN936 selected part and graphic
+
+The DSN shown in select.png and select1.png matches the native run
+types-20261228T033231.230654Z although the images were saved with the
+first CN936 run. Both ML-01 (ASCII) and ML-04 (Chinese) show R, the
+resistor preview, Normal selected and Convert disabled. Visibility
+contains the expected properties. The same highlighted Session Log
+lines appear in both images. They cannot identify which selection
+triggered ORCAP-2399. The ODBC control passed. Placement remains open.
+
+Compare a plain R via P with ML-01 via Z in the same test design.
+Record only newly appended diagnostics. If P succeeds but Z fails,
+repeat with the same ACP and profile after temporarily clearing
+[Use Local Language](https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-capture-cis/65971/language-preference-in-capture)
+in Capture preferences and restarting Capture. Restore the preference
+afterward. This tests a possible interaction between a localized
+editor and the graphic selection. No localization defect is established.
