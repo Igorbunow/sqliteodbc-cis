@@ -64,15 +64,24 @@ PROFILES = {
         ('電', ('ML-03', 'ML-04', 'ML-06', 'ML-07')), ('電源', ()),
         ('功率', ('ML-02',)), ('繁體', ('ML-05',)), ('連接器', ('ML-08',)),
     ), transfer=True),
+    'CP949': Profile('Korea64', 'VARCHAR(64)', 1, 12, 64, (
+        ('전지', ('ML-03',)), ('전자', ('ML-04',)), ('콘덴서', ('ML-07',)),
+        ('전', ('ML-03', 'ML-04', 'ML-06')), ('전원', ()),
+        ('힣', ('ML-02',)), ('R', ('ML-01',)), ('커넥터', ('ML-08',)),
+    ), transfer=True),
     'Placement': Profile('Transfer64', 'VARCHAR(64)', 1, 12, 64, transfer=True),
 }
 
 
-CHINESE_ACP = {'CN936': 936, 'CP950': 950}
+CATALOG_ACP = {'CN936': 936, 'CP950': 950, 'CP949': 949}
 
 
-def chinese_markers(folder, codec='cp936'):
-    if codec == 'cp950':
+def catalog_markers(folder, codec):
+    if codec == 'cp949':
+        # The last Hangul syllable ends in 0x52. An ASCII R query must not match it.
+        words = ('Resistor', '한글힣', '전지', '전자', '테스트', '전압', '콘덴서', '커넥터')
+        require(words[1].encode(codec) == bytes.fromhex('c7d1b1dbc652'), 'Unexpected CP949 marker')
+    elif codec == 'cp950':
         # Big5 encodes 功 as A5 5C. The second byte belongs to the character.
         words = ('Resistor', '功率', '電池', '電子', '繁體測試', '電阻', '電容器', '連接器')
         require(words[1].encode(codec) == bytes.fromhex('a55cb276'), 'Unexpected Big5 marker')
@@ -327,10 +336,10 @@ def trial(folder, tag, dll, template, check_only):
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
     searches = profile.searches
-    legacy = int(tag in ('D', 'E', 'F', 'Placement') or tag in CHINESE_ACP)
-    if tag in CHINESE_ACP:
-        codec = f'cp{CHINESE_ACP[tag]}'
-        words = chinese_markers(folder, codec)
+    legacy = int(tag in ('D', 'E', 'F', 'Placement') or tag in CATALOG_ACP)
+    if tag in CATALOG_ACP:
+        codec = f'cp{CATALOG_ACP[tag]}'
+        words = catalog_markers(folder, codec)
     else:
         words = japanese_markers(folder) if legacy else baseline
         codec = 'cp932' if legacy else 'utf-8'
@@ -339,7 +348,7 @@ def trial(folder, tag, dll, template, check_only):
     print('Database SHA256', before)
     if searches:
         (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in searches), encoding='utf-8-sig')
-    if tag == 'Placement' or tag in CHINESE_ACP:
+    if tag == 'Placement' or tag in CATALOG_ACP:
         expected = [f'{rows[i][0]}\t{rows[i][5]}' for i in (3, 1)]
         (folder / 'Expected.txt').write_text('\n'.join(expected), encoding='utf-8-sig')
     elif not legacy:
@@ -378,7 +387,11 @@ def trial(folder, tag, dll, template, check_only):
                 for i, (word, expected) in enumerate(searches, 1):
                     result = ', '.join(expected) if expected else 'no rows'
                     print(f'Q{i}.png  Paste [{word}] without brackets  Expected {result}')
-                if tag == 'CP950':
+                if tag == 'CP949':
+                    print('Clear the filter. Try Z for ML-04 and P then Link Database Part for ML-02.')
+                    print('If Z fails, capture Session Log and use two links. See README.en.txt.')
+                    print('Save the new project and check Expected.txt again after reopening.')
+                elif tag == 'CP950':
                     print('Clear the filter. Use P and Link Database Part with ML-04 and ML-02.')
                     print('Compare Expected.txt before and after reopening. See README.en.txt.')
                 elif tag == 'CN936':
@@ -407,7 +420,7 @@ def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', choices=PROFILES,
                         help='D for display, E or F for searches, Placement for JP properties, '
-                             'CN936 for Simplified Chinese, CP950 for Traditional Chinese')
+                             'CN936 for Simplified Chinese, CP950 for Traditional Chinese, CP949 for Korean')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
@@ -415,7 +428,7 @@ def run(folder):
     kernel = C.windll.kernel32
     print('Python ACP', kernel.GetACP(), 'OEM', kernel.GetOEMCP(), 'LCID', hex(kernel.GetThreadLocale()),
           'Windows UI', hex(kernel.GetUserDefaultUILanguage()))
-    acp = CHINESE_ACP.get(args.only, 932)
+    acp = CATALOG_ACP.get(args.only, 932)
     require(kernel.GetACP() == acp, f'Expected ACP {acp}. Stop and keep the log.')
     dll, template = inputs()
     print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')

@@ -1940,3 +1940,76 @@ contains neither ML-05 nor ML-07. No reopened view or new export was
 provided. Verify R3 and R4 in the saved test design without refreshing
 from CIS before accepting persistence. ML-02 and ML-04 were tested for
 search and binding only in this run.
+
+#### CP950 saved design follow-up
+
+After the operator saved the design, JP01.DSN measured 13,312 bytes
+(SHA256 7ebfb64c5625dce16d1d8a43ef9c0446f3053d0e38851adad89b407a3bacc603).
+A read-only check of the compound file found R3 and R4 in the PAGE1
+stream. In Library, each part number was followed by a length and
+the exact CP950 description derived from Taiwan64.db, once each.
+
+| Reference in property view | Part number | Description | Stored bytes |
+| --- | --- | --- | --- |
+| R3 | ML-05 | 繁體測試 10k | C1 63 C5 E9 B4 FA B8 D5 20 31 30 6B |
+| R4 | ML-07 | 電容器 10k | B9 71 AE 65 BE B9 20 31 30 6B |
+
+This confirms persistence of both descriptions. The reference mapping
+comes from p2.png and p4.png. Rendering after restarting Capture was
+not observed. The design still contains earlier CP932 strings. Preserve
+it as evidence and use a separate project for the next code page.
+
+#### Korean CP949 test procedure
+
+Use Windows Korean (Korea) as the non-Unicode system locale, UTF-8
+beta off, and restart. Keep the current display language, ordinary
+fonts, Capture 25.1 x64, installed alpha.4 driver 0ee7773 and verified
+client kit. No Japanese font overrides. Use a new local project with
+a blank sheet. Save work before linking because linking clears undo
+history. Record the previous DBC and keep global ODBC tracing off.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-kr-949-0ee7773\capture_field_types.py" --only CP949
+~~~
+
+1. Require ACP 949, PASS control and READY CP949. Keep the console open.
+   In Options > CIS Configuration choose the new Korea64.DBC. Verify
+   the temporary DSN and Description mapping. Use the generated files in
+   tests/cis-0ee7773/logs/types-*/CP949-Korea64 for this run only.
+2. Open CIS Explorer with Z, compare Grid.png to Reference.txt and
+   paste Terms.txt lines into Description > Contains one at a time.
+   Clear the previous filter and capture Q1.png through Q8.png.
+
+| Query | Literal | Required rows |
+| --- | --- | --- |
+| Q1 | 전지 | ML-03 |
+| Q2 | 전자 | ML-04 |
+| Q3 | 콘덴서 | ML-07 |
+| Q4 | 전 | ML-03, ML-04, ML-06 |
+| Q5 | 전원 | none |
+| Q6 | 힣 | ML-02 |
+| Q7 | R | ML-01 |
+| Q8 | 커넥터 | ML-08 |
+
+The synthetic marker 한글힣 ends with C6 52 in CP949. A search for
+ASCII R (52) must not match ML-02. The independent SQLExecDirectW
+controls test Unicode literals. Inspect Capture input, driver trace
+and returned rows separately for actual UI behavior.
+
+3. Clear filters. Try direct placement with Z for ML-04. If blocked,
+   save the Session Log, then use the existing symbol path for both
+   parts. Place a new RESISTOR from DISCRETE.OLB via P for ML-02.
+   Right-click the symbol, choose Link Database Part, verify the row
+   and leave graphic replacement unchecked. Record the actual route.
+4. Inspect ML-04 / 전자 10k and ML-02 / 한글힣 10k in inactive cells,
+   plus Value and PCB Footprint. Compare with Expected.txt. Save the
+   new design, close and reopen without refresh, and capture both states.
+   Restore the prior DBC, exit Capture and press Enter. Require Removed
+   and DONE. Assess rendering and persistence independently of cleanup.
+
+SQLite controls passed. Wine with process ACP 1252 and test thread
+LCID 0412 passed CP949 and UTF-16 bindings for 8 x 7 fields, all eight
+queries and cleanup through the direct DLL and manager simulations.
+Control-only and missing-trace cases were distinguished. The normal
+command rejected ACP 1252 before creating a DSN. CP932 E, F and
+Placement, CN936 and CP950 simulations passed. Native CP949 is pending.

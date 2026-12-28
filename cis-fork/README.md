@@ -608,7 +608,9 @@ Contains searches passed, including 功率 (Big5 A5 5C B2 76). Direct
 placement with Z displayed 繁體測試 10k. Linking a placed R symbol with
 Link Database Part displayed 電容器 10k. Both used R.Normal. The
 [CP950 test record](tests/ORCAD-UNICODE-ACCEPTANCE.md#native-cp950-display-searches-and-property-transfer)
-distinguishes these live property views from saved-project verification.
+also confirms both descriptions byte for byte in the saved design.
+Use a separate design for each legacy code page. Preserving the original
+bytes does not guarantee correct display under another system locale.
 
 ### BIGINT options for Capture
 
