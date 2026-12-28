@@ -1904,4 +1904,39 @@ Wine with system ACP 1252 and test thread LCID 0404, the direct DLL and
 driver manager simulations passed 8 x 7 bindings and all eight queries.
 Control-only and no-trace cases were distinguished. The unmodified
 command rejected ACP 1252 before DSN creation. Simulated CN936, E, F
-and Placement regressions passed. Native CP950 and Capture are pending.
+and Placement regressions passed. Native results follow below.
+
+#### Native CP950 display, searches and property transfer
+
+The first attempt stopped with ACP 936 despite UI 0404. In
+types-20261228T142136.007993Z, ACP and OEM were 950 and both thread
+LCID and Windows UI were 0404. Capture showed English controls. The
+alpha.4 x64 driver hash matched. Both CP950 and UTF-16 bindings passed
+for all eight rows and seven fields. Grid.png and Q1 through Q8 match
+the expected rows above and independent SQLite checks. All eight LIKE
+literals reached the driver exactly, with Q8 repeated once. In Q6 the
+A5 5C B2 76 marker returned ML-02. The displayed ML-05 suffix is clipped
+in the narrow results column. The full value is visible in properties.
+
+The operator reported successful placement via Z and linking via P.
+The screenshots document different rows from the suggested pair.
+
+| Evidence | Route | Reference | PartNumber | Inactive Description | Graphic |
+| --- | --- | --- | --- | --- | --- |
+| p1.png, p2.png | Z | R3 | ML-05 | 繁體測試 10k | R.Normal |
+| p3.png, p4.png | P then Link Database Part | R4 | ML-07 | 電容器 10k | R.Normal |
+
+Both property views show Value 10k and PCB Footprint RES_0603. The link
+dialog shows R from Design Cache, matching source packages and graphic
+replacement unchecked. A missing PCB Footprint message for R4 is visible
+during linking. The subsequent property view contains RES_0603. No
+post-link DRC rerun is established. This run does not isolate the cause
+of the earlier CP936 placement failure.
+
+All 15 read-only connections closed. The database and DBC retained
+their recorded hashes and the temporary DSN was removed. The captured
+tabs show pending edits. The available JP01.DSN predates the run and
+contains neither ML-05 nor ML-07. No reopened view or new export was
+provided. Verify R3 and R4 in the saved test design without refreshing
+from CIS before accepting persistence. ML-02 and ML-04 were tested for
+search and binding only in this run.

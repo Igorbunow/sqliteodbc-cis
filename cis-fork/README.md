@@ -601,6 +601,15 @@ existing graphic for another part.
 See [CP936 reproduction and limits](tests/ORCAD-UNICODE-ACCEPTANCE.md#cn936-linking-an-existing-symbol)
 for the test kit, exact settings and screenshot results.
 
+### Traditional Chinese in Capture CIS (CP950)
+
+On Windows with ACP 950 and Capture 25.1 x64, the catalog and all eight
+Contains searches passed, including 功率 (Big5 A5 5C B2 76). Direct
+placement with Z displayed 繁體測試 10k. Linking a placed R symbol with
+Link Database Part displayed 電容器 10k. Both used R.Normal. The
+[CP950 test record](tests/ORCAD-UNICODE-ACCEPTANCE.md#native-cp950-display-searches-and-property-transfer)
+distinguishes these live property views from saved-project verification.
+
 ### BIGINT options for Capture
 
 Choose the scope of the mapping first. Neither method changes the SQLite schema.
