@@ -1722,3 +1722,24 @@ ORCAP-2396 accompanied ORCIS-6184. That secondary code has not been
 observed here. Check ML-01 as an ASCII control, then ML-04 and ML-02.
 Record the Capture Session Log before closing if any placement fails.
 Property transfer and reopening remain unverified on CP936.
+
+#### CN936 placement retry with Capture Session Log
+
+In types-20261228T032121.532876Z all ODBC controls passed. Five
+read-only opens and closes, no LIKE filters during manual placement,
+unchanged DB and DBC hashes and DSN removal were confirmed. The two
+screenshots err.png and place error_new.png are in the previous
+CN936-China64 folder. The latter shows an active schematic in SSF_PER1.
+The empty err.log adds no evidence. No specific ML number is visible.
+
+The session shows ORCIS-6206 (part management configuration undefined),
+then ORCAP-2399 (missing graphic suffix for R) and ORCIS-6184. There is
+no ORCAP-2396. Check the current DBC first. It is unknown whether
+ORCIS-6206 preceded the selection of the temporary DBC. Use Z as usual.
+Single-select the row and inspect Part and Graphic before placing it.
+The [Cadence discussion of graphic selection](https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-capture-cis/66321/using-alternate-schematic-symbols/1409303)
+describes Normal and Convert. Test Normal first. Both JP01.EXP records
+identify DISCRETE.OLB, R and R.Normal. Both catalogs store R alone.
+Do not append a suffix in SQLite. Verify the symbol preview, radio
+selection and Session Log after selecting the part. The root cause
+of missing graphic selection remains open.
