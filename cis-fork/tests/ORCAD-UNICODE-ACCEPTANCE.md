@@ -1681,4 +1681,44 @@ Under Wine, with process ACP 1252 and test thread LCID 0x0804, direct
 and manager simulations exercised trial() with eight rows, seven fields,
 six search literals, DBC mapping and cleanup. They did not run Capture
 or validate the native ACP 936 startup gate. Japanese E, F and Placement
-simulations also passed. Native Chinese acceptance is pending.
+simulations also passed. See the partial native results below.
+
+#### Native CN936 display and search
+
+JP rollback check jp-check-20261228T024817.360866Z found all eight
+values absent. At that sample ACP was still 932 and requests for
+Tahoma,0 and MS UI Gothic,0 still selected charset 128. Registry
+absence alone does not establish effective font selection after a
+restart. Two early attempts stopped at ACP 932 despite UI 0804.
+An invalid CP936 selector was rejected. Use --only CN936.
+
+In types-20261228T030304.327605Z the installed x64 DLL matched alpha.4.
+ACP/OEM were 936, thread LCID 0804 and user UI 0419. Both bindings
+(CP936 and UTF-16) passed all eight rows and seven fields. Grid.png
+shows the temporary DSN and all eight descriptions. SQLColumnsW and
+SQLDescribeColW matched the DBC. Independent checks of Q1 through Q6,
+the SQLExecDirectW controls and the Capture trace agreed.
+
+| Contains | Visible part numbers | Exact LIKE count |
+| --- | --- | --- |
+| 电池 | ML-03 | 1 |
+| 电子 | ML-04 | 2 |
+| 电容器 | ML-07 | 1 |
+| 电 | ML-03, ML-04, ML-06, ML-07 | 1 |
+| 电源 | none | 1 |
+| Резистор | ML-02 | 1 |
+
+Nine read-only opens and nine closes were recorded. Database and DBC
+digests matched and the temporary DSN was removed. DONE covers cleanup.
+Placement failed with ORCIS-6184. The dialog directs the user to the
+Capture Session Log. No secondary diagnostic was supplied. After the
+searches the trace returned to Resistor enumeration. The DBC matches
+the working JP01 mapping except for the DSN name. Both fixtures use
+symbol R and footprint RES_0603. JP01.EXP identifies DISCRETE.OLB.
+
+Repeat placement only, invoking CIS Explorer from an active schematic
+page. In a [Cadence discussion](https://community.cadence.com/cadence_technology_forums/pcb-design/f/allegro-x-capture-cis/57608/bring-cis-components-to-orcad-capture-error-orcap-2396)
+ORCAP-2396 accompanied ORCIS-6184. That secondary code has not been
+observed here. Check ML-01 as an ASCII control, then ML-04 and ML-02.
+Record the Capture Session Log before closing if any placement fails.
+Property transfer and reopening remain unverified on CP936.
