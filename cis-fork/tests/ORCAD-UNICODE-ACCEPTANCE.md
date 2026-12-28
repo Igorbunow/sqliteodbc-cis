@@ -1421,3 +1421,29 @@ and `[Spreadsheet]` but reported no font keys under either heading.
 The optional installation INI was absent at the tested path. The
 section names alone do not establish support for a Property Editor font
 override. Keep the working profile and Windows locale unchanged.
+
+#### JP01 after adding a Spreadsheet font entry
+
+The new screenshot (tests/capture-jp-fonts-0ee7773/1.png) still shows
+`“dŽq 10k` in the inactive Description cell. The Japanese tabs remain
+readable. The new image covers only the Japanese value without focus.
+There is no second focus comparison for this run.
+
+In fonts-20261228T000400.102352Z the probe found `Font=MS UI Gothic`
+in both `[CIS Spreadsheet]` and `[Spreadsheet]` in the CIS-JP-Font
+profile. Only the former shows `Size=10`. All 22 independent GDI
+samples matched the previous log. The probe reads CIS-JP-Font even
+when the operator starts Capture with a separate JP01-GridTest copy.
+The active INI was not recorded. Check `GetIniPath` in the same
+Capture session before attributing a result to a particular profile.
+This run does not establish whether the grid honors that key.
+
+The new JP01_1.EXP (628 bytes) differs from JP01.EXP (649 bytes)
+only in the design path. All 583 bytes following the DESIGN line
+match. The offline [checker](capture_property_export.py) found one
+row for each part. An independent comparison with Transfer64.db
+confirmed the references and exact CP932 descriptions for R1 (ML-02)
+and R2 (ML-04). Reading the bytes `93 64 8E 71` for 電子 as Windows-1252
+reproduces the visible `“dŽq`. Both exports preserve the values.
+The screenshot alone cannot distinguish an earlier conversion from
+a character set choice while drawing the inactive cell.
