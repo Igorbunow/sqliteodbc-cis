@@ -1761,3 +1761,82 @@ repeat with the same ACP and profile after temporarily clearing
 in Capture preferences and restarting Capture. Restore the preference
 afterward. This tests a possible interaction between a localized
 editor and the graphic selection. No localization defect is established.
+
+#### CN936 linking an existing symbol
+
+**Scope.** Accept CP936 catalog reads, the six Contains cases above
+and transfer to an existing symbol on this station. Direct placement
+through Z remains open. Saving and reopening the linked Chinese design,
+writing to SQLite and other code pages are outside this result.
+
+**Reproduction.** Use Capture 25.1 x64 in Chinese, SQLiteODBC CIS
+0.12.0-alpha.4 (0ee7773), ACP/OEM 936, UTF-8 beta off and global ODBC
+tracing off. The link run reported thread LCID and Windows UI 0x0804.
+The earlier search run had UI 0x0419. No JP font overrides are required
+by this procedure. No switch to English was used.
+
+1. Save work and close unrelated designs. Create a disposable local
+   project and open a blank page. Record the previous valid DBC.
+   With the verified alpha.4 kit in place, run in normal PowerShell
+
+   ~~~powershell
+   py -3-64 -I -B -X utf8 "C:\333\tests\capture-cn-936-0ee7773\capture_field_types.py" --only CN936
+   ~~~
+
+2. Wait for PASS control and READY CN936. Leave PowerShell waiting.
+   In Options > CIS Configuration select the new China64.DBC and
+   confirm the new temporary DSN. Use only this run's CN936-China64
+   directory under tests/cis-0ee7773/logs/types-*. The runner uses
+   VARCHAR(64), NoWCHAR=1, OEMCP=1, ForceOEMCP=1, StrictOEMCP=0,
+   ReadOnly=1, ForceDSNDatabase=1 and UnicodeSearch=0. Use Terms.txt
+   only if repeating the six search controls.
+3. Press P on the page. Select RESISTOR in DISCRETE.OLB under
+   tools/capture/library. Place one symbol, then press Esc. Repeat
+   with a second new symbol for the other language. Do not relink a
+   production component.
+4. Select one symbol body. Right-click and choose Link Database Part
+   (关联数据库 Component). ORCIS-6462 warns that proceeding clears
+   Capture undo/redo history. Continue only in the saved test session.
+   In CIS Explorer select the current Component > Resistor row ML-04,
+   verify Visibility and complete the link. In Update Symbol leave
+   replacement of the schematic graphic and property positions
+   **unchecked** so the original symbol stays in place. Confirm with
+   确定. Repeat for ML-02 on the other symbol.
+5. In Edit Properties inspect the inactive Description, Graphic,
+   PartNumber, Value and PCB Footprint. Compare with Expected.txt.
+   Save pictures next to the new DBC. If checking persistence, save
+   and reopen the disposable project before cleanup and record that
+   separately. Restore the previous DBC and exit Capture. Press Enter
+   in the waiting console and verify Removed and DONE.
+
+**Evidence.** Run types-20261228T034356.118455Z passed SQLColumnsW,
+SQLDescribeColW and all 8 by 7 values in CP936 and UTF-16. The user
+reported that both direct placement gestures failed. Images 1 and 2
+show the link command and undo warning. Image 3 shows RESISTOR on the
+sheet versus R in SQLite, with ML-04 selected. Image 4 shows the
+unchecked graphic replacement option. Image 5 shows 电子 10k and
+RESISTOR.Normal for R2. Image 6 shows the following for R3.
+
+| Property | Observed value |
+| --- | --- |
+| PartNumber | ML-02 |
+| Description | Резистор 10k |
+| Value | 10k |
+| PCB Footprint | RES_0603 |
+| Graphic and Source Part | RESISTOR.Normal |
+| Source Library | DISCRETE.OLB |
+
+The four database properties in the first four rows have Ignore=0.
+PartType, SchematicPart and Note have Ignore=1. Reading seven columns
+does not imply seven copied properties. The database and DBC digests
+matched, all 13 read-only connections closed and the DSN was removed.
+There were no manual LIKE queries in this repeat.
+
+Linking reused the placed graphic. Direct placement still reported
+ORCAP-2399 for R followed by ORCIS-6184. This comparison changed both
+the action and the symbol name. It cannot identify the root cause or
+establish a localization defect. If investigating later, hold project,
+locale, library and DBC mapping fixed and compare otherwise identical
+synthetic rows with SchematicPart R and RESISTOR using Z. Check the
+library and the newly appended messages for each attempt. Do not edit
+the production catalog or add a .Normal suffix based on this result.

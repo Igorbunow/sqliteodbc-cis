@@ -581,6 +581,26 @@ Unicode and database writes require separate checks. With StrictOEMCP
 off, conversion can silently substitute characters. Verify round trips
 before permitting writes.
 
+### Simplified Chinese in Capture CIS (CP936)
+
+On Capture 25.1 x64, all eight test rows displayed correctly and all
+six Contains queries returned the expected results. Direct placement
+through Z failed with ORCAP-2399 for R even with Normal selected.
+The following workaround transferred Chinese and Cyrillic descriptions
+in the Chinese interface.
+
+Save work first. Capture warns that linking clears undo/redo history.
+In a disposable project press P, place **RESISTOR** from **DISCRETE.OLB**
+and press Esc. Right-click the new symbol and choose **Link Database
+Part** (关联数据库 Component). Select the database row. In Update Symbol
+leave graphic replacement unchecked. Verify the part number, value,
+footprint and description in Edit Properties. The graphic remains
+RESISTOR.Normal. Check symbol and pin compatibility before using an
+existing graphic for another part.
+
+See [CP936 reproduction and limits](tests/ORCAD-UNICODE-ACCEPTANCE.md#cn936-linking-an-existing-symbol)
+for the test kit, exact settings and screenshot results.
+
 ### BIGINT options for Capture
 
 Choose the scope of the mapping first. Neither method changes the SQLite schema.
