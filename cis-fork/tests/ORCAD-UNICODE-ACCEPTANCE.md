@@ -1477,4 +1477,19 @@ ignore the window font. The two registry aliases are context only.
 A synthetic Edit under Wine returned no handle initially and MS Shell Dlg
 with charset 0 after setting a stock font. Pointer and focus matched
 with the synthetic process allowed by the test harness. The production
-filter rejected that process. Native Capture results are pending.
+filter rejected that process.
+
+The native live-font-20261228T002510.427887Z run completed both samples.
+In each, pointer and focus identified the same AfxFrameOrView140 window
+within GxMdiFrame. Neither that window nor its four ancestors returned
+a font handle. The probe could not verify the selection or identify the
+font used to paint a cell. The system aliases MS Shell Dlg and MS Shell
+Dlg 2 mapped to MS UI Gothic and Tahoma respectively. Neither mapping
+establishes use by the grid.
+
+Earlier screenshots 3.png and 4.png under tests/capture-jp-fonts-0ee7773
+show readable hover tips (電子 10k and Резистор 10k) alongside garbled
+inactive cells. Hovering is a read-only workaround for both examples.
+These screenshots predate sampling and do not show the selection at
+either measurement. The remaining issue is specific to inactive cell
+display in these examples. Its exact mechanism remains unknown.
