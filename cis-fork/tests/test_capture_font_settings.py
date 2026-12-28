@@ -25,6 +25,14 @@ class FontSettingsTests(unittest.TestCase):
         self.assertFalse(any(ok for _, ok in results))
         self.assertNotIn('private', str(results))
 
+    def test_absent_baseline_requires_both_views_and_read_access(self):
+        reg = MagicMock(KEY_WOW64_64KEY=256, KEY_WOW64_32KEY=512, KEY_QUERY_VALUE=1, REG_SZ=1)
+        reg.QueryValueEx.side_effect = [FileNotFoundError()] * 8
+        self.assertEqual([ok for _, ok in substitutions(reg, cleared=True)], [True] * 8)
+        reg.QueryValueEx.side_effect = [FileNotFoundError()] * 6 + [
+            PermissionError(), ('MS UI Gothic,128', 1)]
+        self.assertEqual([ok for _, ok in substitutions(reg, cleared=True)], [True] * 6 + [False] * 2)
+
     def test_formats_and_repeated_sections(self):
         text = ('[CIS Spreadsheet]\r\nFont=MS UI Gothic\r\nSize=10\r\n'
                 '[CIS Spreadsheet]\r\nFont=ＭＳ ゴシック\r\n'

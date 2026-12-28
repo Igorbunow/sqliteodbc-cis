@@ -54,8 +54,24 @@ PROFILES = {
     'D': Profile('Japan64', 'VARCHAR(64)', 1, 12, 64),
     'E': Profile('Search64', 'VARCHAR(64)', 1, 12, 64, SEARCHES, transfer=True),
     'F': Profile('Follow64', 'VARCHAR(64)', 1, 12, 64, FOLLOW_UP, transfer=True),
+    'CN936': Profile('China64', 'VARCHAR(64)', 1, 12, 64, (
+        ('电池', ('ML-03',)), ('电子', ('ML-04',)), ('电容器', ('ML-07',)),
+        ('电', ('ML-03', 'ML-04', 'ML-06', 'ML-07')), ('电源', ()),
+        ('Резистор', ('ML-02',)),
+    ), transfer=True),
     'Placement': Profile('Transfer64', 'VARCHAR(64)', 1, 12, 64, transfer=True),
 }
+
+
+def chinese_markers(folder):
+    words = ('Resistor', 'Резистор', '电池', '电子', '测试', '电阻', '电容器', '连接器')
+    lines = ['ID\tStored text\tCP936 bytes']
+    for i, word in enumerate(words, 1):
+        raw = word.encode('cp936')
+        require(raw.decode('cp936') == word, 'Lossy CP936 test input')
+        lines.append(f'ML-{i:02}\t{word}\t{raw.hex()}')
+    (folder / 'Reference.txt').write_text('\n'.join(lines), encoding='utf-8-sig')
+    return words
 
 
 def japanese_markers(folder):
@@ -200,7 +216,7 @@ def grid_control(api, h, fields, rows, ctype, codec, capacity):
         print('PASS SQLDescribeColW and bound data', codec, len(rows), 'rows x', len(fields), 'fields')
 
 
-def search_control(api, h, searches):
+def search_control(api, h, searches, codec):
     # Use only fixed synthetic terms. The Capture trace is still disabled here.
     for i, (word, expected) in enumerate(searches, 1):
         sql = ("SELECT PartNumber FROM Component WHERE Description LIKE '%" +
@@ -210,7 +226,7 @@ def search_control(api, h, searches):
             for part in expected:
                 api.data(st, 1, 1, part.encode('ascii'))
             require(api.fetch(st) == 100, f'Unexpected extra row for Q{i}')
-        print(f'PASS SQLExecDirectW Q{i}', word.encode('cp932').hex(), expected)
+        print(f'PASS SQLExecDirectW Q{i}', word.encode(codec).hex(), expected)
 
 
 def control(dll, dsn, fields, rows, codec, searches=()):
@@ -233,7 +249,7 @@ def control(dll, dsn, fields, rows, codec, searches=()):
                 grid_control(api, h, fields, rows, 1, codec, 255)
                 grid_control(api, h, fields, rows, -8, 'utf-16le', 256)
                 if searches:
-                    search_control(api, h, searches)
+                    search_control(api, h, searches, codec)
             finally:
                 api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
 
@@ -298,14 +314,19 @@ def trial(folder, tag, dll, template, check_only):
     db, dbc, trace = [folder / (profile.label + ext) for ext in ('.db', '.DBC', '.log')]
     print('\nCASE', tag, profile, folder)
     searches = profile.searches
-    legacy = int(tag in ('D', 'E', 'F', 'Placement'))
-    words = japanese_markers(folder) if legacy else baseline
+    legacy = int(tag in ('D', 'E', 'F', 'Placement', 'CN936'))
+    if tag == 'CN936':
+        words = chinese_markers(folder)
+        codec = 'cp936'
+    else:
+        words = japanese_markers(folder) if legacy else baseline
+        codec = 'cp932' if legacy else 'utf-8'
     rows = fixture(db, words, profile)
     before = digest(db)
     print('Database SHA256', before)
     if searches:
         (folder / 'Terms.txt').write_text('\n'.join(word for word, _ in searches), encoding='utf-8-sig')
-    elif tag == 'Placement':
+    if tag in ('Placement', 'CN936'):
         expected = [f'{rows[i][0]}\t{rows[i][5]}' for i in (3, 1)]
         (folder / 'Expected.txt').write_text('\n'.join(expected), encoding='utf-8-sig')
     elif not legacy:
@@ -324,7 +345,7 @@ def trial(folder, tag, dll, template, check_only):
                                      UnicodeSearch=0, Tracefile='').items():
                 winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
         print('OEMCP and ForceOEMCP', legacy, 'NoWCHAR', profile.nowchar)
-        control(dll, name, fields, rows, 'cp932' if legacy else 'utf-8', searches)
+        control(dll, name, fields, rows, codec, searches)
         print('PASS control', tag, 'DBC, SQLColumnsW, SQLDescribeColW, CHAR and WCHAR')
         if not check_only:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
@@ -344,7 +365,10 @@ def trial(folder, tag, dll, template, check_only):
                 for i, (word, expected) in enumerate(searches, 1):
                     result = ', '.join(expected) if expected else 'no rows'
                     print(f'Q{i}.png  Paste [{word}] without brackets  Expected {result}')
-                print('Check ML-04 Description on a disposable schematic only. See README.en.txt.')
+                if tag == 'CN936':
+                    print('Clear the filter. Place ML-04 and ML-02. Check Expected.txt before and after reopening.')
+                else:
+                    print('Check ML-04 Description on a disposable schematic only. See README.en.txt.')
             elif tag == 'D':
                 print('Widen Description. Include ML-03, ML-04, ML-05 and ML-07 in Grid.png.')
                 print('If cell copy is supported, paste ML-03 to ML-05 into Notepad and save Copy.txt as UTF-8.')
@@ -366,7 +390,7 @@ def trial(folder, tag, dll, template, check_only):
 def run(folder):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--only', choices=PROFILES,
-                        help='D for display, E or F for searches, Placement for schematic properties only')
+                        help='D for display, E or F for searches, Placement for JP properties, CN936 for Simplified Chinese')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
     args = parser.parse_args()
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
@@ -374,7 +398,8 @@ def run(folder):
     kernel = C.windll.kernel32
     print('Python ACP', kernel.GetACP(), 'OEM', kernel.GetOEMCP(), 'LCID', hex(kernel.GetThreadLocale()),
           'Windows UI', hex(kernel.GetUserDefaultUILanguage()))
-    require(kernel.GetACP() == 932, 'Expected Japanese ACP 932. Stop and keep the log.')
+    acp = 936 if args.only == 'CN936' else 932
+    require(kernel.GetACP() == acp, f'Expected ACP {acp}. Stop and keep the log.')
     dll, template = inputs()
     print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')
     reports = {}
@@ -384,7 +409,7 @@ def run(folder):
     print('\nSUMMARY')
     for tag, message in reports.items():
         print(tag, message)
-    print('DONE. Keep ACP 932 and leave this session folder in place for review.')
+    print(f'DONE. Keep ACP {acp} and leave this session folder in place for review.')
 
 
 class Tee:

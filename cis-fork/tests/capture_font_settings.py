@@ -66,7 +66,7 @@ def settings(data):
 JP_FACES = ('MS Sans Serif', 'Arial', 'Tahoma', 'MS UI Gothic')
 
 
-def substitutions(reg):
+def substitutions(reg, cleared=False):
     """Read the eight JP01 test values. Do not log unrelated replacements."""
     path = r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes'
     for bits, view in ((64, reg.KEY_WOW64_64KEY), (32, reg.KEY_WOW64_32KEY)):
@@ -80,19 +80,19 @@ def substitutions(reg):
                 status = 'missing'
             except OSError:
                 status = 'unreadable'
-            yield f'{bits} {face},0 {status}', status == 'match'
+            yield f'{bits} {face},0 {status}', status == ('missing' if cleared else 'match')
 
 
-def jp_check():
+def jp_check(cleared=False):
     folder = LOGS / datetime.now(timezone.utc).strftime('jp-check-%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     print('Results folder', folder)
     with (folder / 'session.log').open('x', encoding='ascii', buffering=1) as log:
         try:
             import winreg
-            ok = C.sizeof(C.c_void_p) == 8 and C.windll.kernel32.GetACP() == 932
+            ok = C.sizeof(C.c_void_p) == 8 and (cleared or C.windll.kernel32.GetACP() == 932)
             print('Python bits', C.sizeof(C.c_void_p) * 8, file=log)
-            for line, match in substitutions(winreg):
+            for line, match in substitutions(winreg, cleared):
                 print(line, file=log)
                 ok = match and ok
             for line in windows_fonts(jp=True):
@@ -100,7 +100,8 @@ def jp_check():
         except (ImportError, OSError, RuntimeError, AttributeError, C.ArgumentError) as exc:
             print(type(exc).__name__, file=log)
             ok = False
-        result = 'MATCH x64 CP932 and eight test values.' if ok else 'CHECK configuration.'
+        expected = 'ABSENT all eight JP entries.' if cleared else 'MATCH x64 CP932 and eight test values.'
+        result = expected if ok else 'CHECK configuration.'
         result += ' Review GDI and Capture separately.'
         print(result, file=log)
         print(result)
@@ -291,6 +292,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--jp-cleared']:
+        sys.exit(jp_check(cleared=True))
     if sys.argv[1:] == ['--jp-check']:
         sys.exit(jp_check())
     sys.exit(reopen() if sys.argv[1:] == ['--reopen'] else main())

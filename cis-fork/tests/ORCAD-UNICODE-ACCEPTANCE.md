@@ -1620,3 +1620,65 @@ without -i. Require a fresh DSN, both inactive descriptions before and
 after reopening, unchanged database and successful DSN cleanup. Record
 a separate result for rendering. A repeat with the same settings tests
 reproducibility and cannot isolate which mapping mattered.
+
+#### JP01 repeat after Windows restart
+
+In jp-check-20261228T021238.522397Z all eight values matched. GDI
+selected charset 128 for charset 0 requests for all four names. Each
+measured 136/136/120 for R1 and 52/52/53 for R2 (CP932, Unicode,
+Western reading). Before substitution, the MS UI Gothic request for
+0 selected 0 and matched the Western control. The observed change is
+consistent with the proposed mechanism. A GDI measurement does not
+reveal the exact call inside Capture.
+
+In types-20261228T021714.731412Z the x64 alpha.4 driver hash matched.
+The eight rows and seven fields passed both CP932 and UTF-16 bindings.
+Three read-only connections closed, the database digest matched and
+the runner removed the temporary DSN. Screenshots were returned under
+tests/capture-jp-accept-0ee7773. Images 1 and 2 show the existing
+Резистор 10k and 電子 10k before the new DSN. Placed.png shows that
+DSN in CIS Explorer. Image 3 shows new R3 / ML-07 / コンデンサ 10k in
+an inactive cell with pending changes. Persistence of R3 was not
+tested. This repeat covered reopening old parts and placing a new one,
+not a new search run or a repeat of the complete two-part save cycle.
+Accept these CP932 display and transfer cases on the tested machine.
+Rollback, other installations and other locales require separate checks.
+
+#### Switching test locales
+
+1. Prefer a separate clean VM snapshot per locale. Record OS, display
+   language, non-Unicode system locale, active code page, original
+   font settings, application version, driver hash and launch method.
+   Start with local defaults. Do not assume that all native installations
+   share the same fonts or that language determines the active code page.
+2. Use a synthetic read-only catalog. Check narrow and wide bindings,
+   exact search results, inactive cells, tooltips and saved properties.
+   Compare distinguishing text against a Unicode reference. If bytes
+   are correct but the inactive grid fails, check font selection and
+   character set before considering a substitution.
+3. Test any substitution on an isolated snapshot. Change one mapping
+   at a time, repeat after restarting, and compare against the restored
+   baseline. Log collateral display changes. Never use the JP values as
+   a generic fix. A code page number is not a GDI character set.
+4. On the JP01 laptop only, --jp-check checks the eight expected values
+   before rollback. After restoring the original absent values and
+   restarting, --jp-cleared checks absence in both views. It writes
+   only the test log. ABSENT is insufficient for a machine that had
+   pre-existing entries. Compare against the original inventory there.
+   Verify effective rendering separately. Keep system changes outside
+   the installer and the test runner.
+
+#### Simplified Chinese baseline
+
+Run capture_field_types.py --only CN936 from tests/capture-cn-936-0ee7773.
+This requires ACP 936. The runner uses the same alpha.4 kit with the
+China64 profile and a temporary read-only DSN. Reference.txt contains
+strict CP936 round trips. Terms.txt includes a four-row positive
+control and an absent term. Check both inactive descriptions from
+Expected.txt before and after reopening. Keep the stock font baseline.
+
+Under Wine, with process ACP 1252 and test thread LCID 0x0804, direct
+and manager simulations exercised trial() with eight rows, seven fields,
+six search literals, DBC mapping and cleanup. They did not run Capture
+or validate the native ACP 936 startup gate. Japanese E, F and Placement
+simulations also passed. Native Chinese acceptance is pending.

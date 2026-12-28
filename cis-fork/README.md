@@ -569,7 +569,12 @@ after a reboot with four charset-specific substitutions in both registry
 views. See the [test conditions and rollback limits](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-substitution-trial).
 This changes how other applications can display text. Leave working
 systems alone. No registry change is required to run the ODBC driver.
-A clean restart comparison is still pending.
+After a second Windows startup, both previously saved descriptions and
+a newly placed コンデンサ 10k were readable in inactive cells. This result
+covers one CP932 installation. It does not establish the minimum set
+of substitutions. Test the normal local fonts first. For multi-locale
+testing, restore and verify the original settings before changing
+languages. See the [repeatable test procedure](tests/ORCAD-UNICODE-ACCEPTANCE.md#switching-test-locales).
 
 These results cover the tested CP932 inputs. Case folding, unrestricted
 Unicode and database writes require separate checks. With StrictOEMCP
