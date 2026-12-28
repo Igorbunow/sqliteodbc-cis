@@ -325,7 +325,7 @@ def removed(winreg, name, section):
     print('Removed', name)
 
 
-def trial(folder, tag, dll, template, check_only):
+def trial(folder, tag, dll, template, check_only, strict=False):
     import winreg
     from capture_grid_encoding import WORDS as baseline, references
     from test_windows_odbc import ODBC_INI, user_dsn
@@ -363,10 +363,10 @@ def trial(folder, tag, dll, template, check_only):
         flags = winreg.KEY_SET_VALUE | winreg.KEY_READ | winreg.KEY_WOW64_64KEY
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, section, 0, flags) as key:
             for field, value in dict(ReadOnly=1, ForceDSNDatabase=1, IgnoreConnectionReadOnly=0,
-                                     AdvisoryAccessMode=0, StrictOEMCP=0, CatalogMode='Standard',
+                                     AdvisoryAccessMode=0, StrictOEMCP=int(strict), CatalogMode='Standard',
                                      UnicodeSearch=0, Tracefile='').items():
                 winreg.SetValueEx(key, field, 0, winreg.REG_SZ, str(value))
-        print('OEMCP and ForceOEMCP', legacy, 'NoWCHAR', profile.nowchar)
+        print('OEMCP and ForceOEMCP', legacy, 'NoWCHAR', profile.nowchar, 'StrictOEMCP', int(strict))
         control(dll, name, fields, rows, codec, searches)
         print('PASS control', tag, 'DBC, SQLColumnsW, SQLDescribeColW, CHAR and WCHAR')
         if not check_only:
@@ -375,13 +375,15 @@ def trial(folder, tag, dll, template, check_only):
             print('READY', tag, name)
             print('Select this file in CIS Configuration', dbc)
             print('Explore > Component > Resistor. Save screenshots in\n', folder)
-            if tag == 'Placement':
+            if strict:
+                print('Grid only. Save Grid.png and any new Session Log error. No placement or searches.')
+            elif tag == 'Placement':
                 print('No queries. Check Description > Transfer to Design. Use a disposable project only.')
                 print('Place ML-04 and ML-02. Compare Description with Expected.txt in Property Editor.')
                 print('Save Placed.png. Save and reopen the test project. Save Reopened.png or Error.png.')
             else:
                 print('Save Grid.png or Error.png.')
-            if searches:
+            if searches and not strict:
                 print('Query > Description > Contains. Paste one line of Terms.txt, without wildcards.')
                 print('Clear the previous filter each time. Include the input and result in each screenshot.')
                 for i, (word, expected) in enumerate(searches, 1):
@@ -422,19 +424,26 @@ def run(folder):
                         help='D for display, E or F for searches, Placement for JP properties, '
                              'CN936 for Simplified Chinese, CP950 for Traditional Chinese, CP949 for Korean')
     parser.add_argument('--check', action='store_true', help='Check selected profiles without opening Capture')
+    parser.add_argument('--strict-kr', action='store_true',
+                        help='Enable StrictOEMCP only on the temporary CP949 test DSN')
     args = parser.parse_args()
+    require(not args.strict_kr or args.only == 'CP949', 'Use --strict-kr with --only CP949')
     require(sys.platform == 'win32' and C.sizeof(C.c_void_p) == 8 and sys.flags.isolated,
             'Use Windows x64 Python with -I')
     kernel = C.windll.kernel32
     print('Python ACP', kernel.GetACP(), 'OEM', kernel.GetOEMCP(), 'LCID', hex(kernel.GetThreadLocale()),
           'Windows UI', hex(kernel.GetUserDefaultUILanguage()))
+    if args.only == 'CP949':
+        print('User default LCID', hex(kernel.GetUserDefaultLCID()),
+              'System default LCID', hex(kernel.GetSystemDefaultLCID()))
+        print('These values describe the test process. Capture may use another thread locale.')
     acp = CATALOG_ACP.get(args.only, 932)
     require(kernel.GetACP() == acp, f'Expected ACP {acp}. Stop and keep the log.')
     dll, template = inputs()
     print('Leave Windows settings unchanged. Use the test project only. Global ODBC tracing must be OFF.')
     reports = {}
     for tag in [args.only] if args.only else ('A', 'B', 'C'):
-        reports[tag] = trial(folder, tag, dll, template, args.check)
+        reports[tag] = trial(folder, tag, dll, template, args.check, args.strict_kr)
         print(tag, reports[tag])
     print('\nSUMMARY')
     for tag, message in reports.items():

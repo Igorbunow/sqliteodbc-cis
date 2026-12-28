@@ -2013,3 +2013,57 @@ queries and cleanup through the direct DLL and manager simulations.
 Control-only and missing-trace cases were distinguished. The normal
 command rejected ACP 1252 before creating a DSN. CP932 E, F and
 Placement, CN936 and CP950 simulations passed. Native CP949 is pending.
+
+#### Native CP949 question marks and thread locale control
+
+In types-20261228T152811.497439Z the installed x64 alpha.4 DLL matched.
+Python reported ACP/OEM 949, thread LCID 0412 and Windows UI 0412.
+All 56 fields passed both CP949 and UTF-16 binding checks. Eight
+SQLExecDirectW controls passed, including the distinct 힣 and R results.
+The Capture trace shows 12 read-only connections and 12 closes with no
+LIKE statements. The UI search suite remains unverified. Both hashes
+matched and the temporary DSN was removed.
+
+Grid.png shows question marks in all seven Korean descriptions. The
+operator reported failure via Z. Image 2 shows ORCIS-6129 (file not
+found) on the link screen. It does not identify the file or establish
+the cause of the direct placement failure. Image 4 shows R1 linked to
+ML-05, RESISTOR.Normal, RES_0603 and 10k, with ??? 10k in Description.
+
+| ML-05 | Bytes including suffix |
+| --- | --- |
+| SQLite 테스트 10k encoded as CP949, also verified by control fetch | C5 D7 BD BA C6 AE 20 31 30 6B |
+| KR01.DSN Library stream, Description after linking | 3F 3F 3F 20 31 30 6B |
+
+Changing the font cannot restore the missing characters in that file.
+Preserve KR01 as evidence. Re-link from the original SQLite fixture in
+a fresh design after the grid is correct. No font substitution or edit
+of the source data is indicated.
+
+The Windows settings screenshot shows Korean UI and input, Traditional
+Chinese (Taiwan) regional format and Japan location. The driver uses
+CP_THREAD_ACP for narrow Windows conversion with ANSI file APIs.
+Neither GetACP in Python nor the SQL trace measures the bound bytes
+in Capture. The [Windows conversion documentation](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
+distinguishes the thread ANSI code page. In an alpha.4 Wine simulation
+(process ACP 1252), LCID 0412 delivered all Korean values. Changing the
+fetching thread to 0404 reproduced the exact question-mark pattern for
+all seven rows through both the DLL and driver manager. StrictOEMCP=1
+reported SQLSTATE 22018 on the first lossy fetch. This establishes a
+possible mechanism, not the actual thread locale in Capture.
+
+Repeat only the grid with the following command. The switch changes
+only the temporary CP949 DSN. It logs user and system locale IDs.
+Capture may mask a driver error. Record the actual error or grid.
+
+~~~powershell
+py -3-64 -I -B -X utf8 "C:\333\tests\capture-kr-check-0ee7773\capture_field_types.py" --only CP949 --strict-kr
+~~~
+
+Compare the current state with Korean (Korea) as the current user's
+regional format under intl.cpl > Formats. Close Capture between tests.
+Keep system locale, UI, location, profile and fonts fixed. Do not copy
+settings to other accounts. Restore the prior valid DBC and exit Capture
+before ending each test. Compare the same grid in normal mode after a
+successful strict run. Leave native strict results and actual client
+conversion attribution open until checked.
