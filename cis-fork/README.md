@@ -541,16 +541,26 @@ including 電, コンデンサ and Резистор. The grid displayed Cyrillic
 far apart. Both Резистор and the substring зис reached SQLite without
 internal spaces and found the same row. Keep the stored spelling intact.
 
-**Check saved properties separately.** In a [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
-the Property Editor showed garbled text in inactive Description cells.
-Select the Description cell without typing. In our test, both the active
-cell and the edit line above the table showed the correct text. Selecting
-another column brought the problem back. The saved design, part instance
-export and `bom.sch.csv` all contained the exact CP932 bytes for `電子 10k`
-and `Резистор 10k`. Use the active cell or open a copy of the export as
-Windows-932 to check the value. Avoid retyping an apparently damaged
-description. The CIS Spreadsheet setting was verified for CIS Explorer
-only.
+**Set the Property Editor font separately.** In the private profile
+from step 3 keep the CIS settings at size 14 and update or add the
+following separate section once, with Capture closed.
+
+```ini
+[Spreadsheet]
+Font=MS UI Gothic
+```
+
+Restart as in step 4. In Edit Properties select a different column
+and check Description without editing it. In our [fresh profile test](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-property-editor-font-result)
+both 電子 10k and Резистор 10k were readable, with wide Cyrillic spacing.
+Changing only this second font to Courier New reproduced the garbling.
+If an existing profile still fails, try a fresh private directory with
+just the two sections above. Keep the original profile intact.
+
+Hover over the value or select the cell without typing to check the text.
+In the [two-part design](tests/ORCAD-UNICODE-ACCEPTANCE.md#saved-design-and-exports-on-alpha4)
+the saved design, instance export and schematic BOM preserved both
+CP932 descriptions. Avoid retyping a value based on the inactive cell alone.
 
 These results cover the tested CP932 inputs. Case folding, unrestricted
 Unicode and database writes require separate checks. With StrictOEMCP

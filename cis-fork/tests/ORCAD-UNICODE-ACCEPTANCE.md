@@ -1511,3 +1511,24 @@ at size 14 under [CIS Spreadsheet] as a visible control against size 10.
 Vary only Font under [Spreadsheet] between MS UI Gothic and Courier New.
 Compare ASCII text in inactive cells at the same scale. No visible
 change leaves the effect of this key unconfirmed.
+
+#### JP01 Property Editor font result
+
+In fonts-20261228T003135.385459Z all 25 measurements completed on
+ACP 932, UI 0x0411. The icon title selected Yu Gothic UI/128 with
+widths 71 and 45. Forcing 0 gave 109 and 47. No Windows font change
+was needed for the following comparison.
+
+Both fresh profiles set MS UI Gothic and Size=14 in [CIS Spreadsheet].
+Only Font under [Spreadsheet] differed. The returned screenshots under
+tests/capture-jp-icon-0ee7773 show the inactive Description cells.
+
+| Profile | Spreadsheet font | R1 | R2 |
+| --- | --- | --- | --- |
+| A | MS UI Gothic | A.png readable, wide Cyrillic spacing | A1.png readable |
+| B | Courier New | B1.png garbled | B2.png garbled, correct tooltip |
+
+The ASCII headers also changed. This supports a separate font setting
+for Property Editor. The earlier populated profile had Size=10 and
+additional settings. Its failure remains unexplained. Size was fixed
+in A and B, so this comparison cannot establish a size requirement.
