@@ -1365,15 +1365,18 @@ on both amd64 targets. The strict package regression now runs the shipped
 installer. The deployment suite checks refusal of unknown and duplicate
 manager declarations.
 
-The following checks remain for RC1.
+**Local 0.12.0-rc.1 acceptance.** Signed source `4aa5957` sets the
+candidate version. The [full Linux profile](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression)
+and private deployment from 0.11.0 passed on all ten targets, including
+rollback. The [Windows kit](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance)
+uses scripts from `32bcbf7`. The native alpha.6 upgrade, both installed
+clients, 38 x64 stages and GUI and ICU checks passed. The reverse
+transition was exercised under Wine.
 
-1. Select a signed source and an explicit candidate version. At `38ba432`
-   the default version file still names alpha.5 and the Windows transition
-   controller ends at alpha.6. Pin the candidate and recovery kit separately.
-   Exercise the actual upgrade on Windows.
-2. Compare the [development results](unicode/INTERNATIONAL.md#0120-development-checks)
-   with the [full release profile](README.md#test-selection). Follow the
-   [release checks](#release-checks) on the selected artifacts.
+Before publication, apply the [release checks](#release-checks) to the
+selected draft. Check live Capture CIS and Altium DbLib against the
+actual release DLL. The [development results](unicode/INTERNATIONAL.md#0120-development-checks)
+describe the earlier application tests and their limits.
 
 Keep fluent translation review, native Windows ARM64, macOS,
 four-byte SQLWCHAR and untested locale ordering outside the verified

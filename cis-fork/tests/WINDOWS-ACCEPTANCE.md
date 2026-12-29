@@ -1,5 +1,91 @@
 # Windows driver acceptance
 
+## Windows 0.12.0-rc.1 acceptance
+
+The [candidate source](https://github.com/Igorbunow/sqliteodbc-cis/commit/4aa59577fefdd9c50e12c5bd6239825ee1facb03)
+and [acceptance scripts](https://github.com/Igorbunow/sqliteodbc-cis/commit/32bcbf7343f5d748eee9988f3ee46d94c74e9d91)
+have separate signed commits. The local packages use bundled SQLite
+3.55.0. The installers have no Authenticode signature. Use the combined
+package for an installation that includes both drivers.
+
+| Combined package file | SHA-256 |
+| --- | --- |
+| SHA256SUMS | a0924d84a9a909fa980081839bd34e2469eaab1aac39504b8cdef83fa2e2530e |
+| Setup | 741fced23f4a1ca7b184a63e37f18fe6a177d91f294d59369d6000d7eacfcd56 |
+| Installed x64 DLL | 95cd177d2b8086636d4072459e47bb3e7a81de047723f4c75855f1dda819f1c3 |
+| Installed x86 DLL | 38c599a0f94e3bc1a621f31255b4062c6c159565910bb2ae813f00fc93db8130 |
+
+### RC1 upgrade and recovery
+
+Keep both this package and the [alpha.6 recovery package](#windows-0120-alpha6-unicode-queries).
+Use the matching test kit with the default installation folder, x64 and
+x86 drivers, CLI and snapshot tools and both DBC tools. Close clients
+and disable global ODBC tracing before starting. The operator accepts the
+removal and installation wizards. The full regression requires ACP 1251,
+Russian regional format and ANSI file APIs. The display language can vary.
+
+| Test kit | SHA-256 of TEST-SHA256SUMS |
+| --- | --- |
+| cis-4aa5957 | 717441e3b75115ef39d4767352554dfa22292487d61b9942422abfadb3e879da |
+| ui-icu-4aa5957 | 5c363ef1a855493fa674d7c4a1f47a57c1022f3b28e72197e8b7e76859824658 |
+
+Use `transition_windows.py --rc12` followed by the main test kit
+digest. A retry on a complete RC1 installation repeats the runtime
+checks. After complete removal it can resume setup. A partial or unknown
+installation requires investigation. Preserve the logs and existing DSNs.
+For deliberate recovery use `--rollback-rc12` with the same digest.
+Recovery verifies both installed clients and can run without the
+regression locale. It leaves an already complete alpha.6 in place.
+
+The combined and x86-only installer suites passed under Wine, including
+component changes, registration, architecture refusals and removal.
+All eight tool combinations passed with the separate x64 installer.
+Switching from RC1 to alpha.6 and back preserved the temporary User DSN
+and marker. Retries recognized the installed version. These rollback
+results cover Wine only. Windows ARM64 coverage was limited to static
+checks.
+
+### Native Windows RC1 results
+
+The first preflight with ACP 949 and LCID 0x0412 stopped before removal.
+Run `20261229T154324.955459Z` on Windows build 22622 with Python 3.14.11,
+ACP 1251, OEM 866 and LCID 0x0419 then upgraded alpha.6 to RC1. Both
+installed drivers matched the recorded hashes. Both registry views
+and the selected tools passed verification. The temporary User DSN and
+marker survived the switch. Cleanup, both snapshot clients, six catalog
+paths and the x86 and x64 DBC converters passed.
+
+The outer log and `20261229T154432.987732Z` agree on all 38 x64 stages.
+All 84 runtime inputs stayed unchanged. All 42 process recovery scenarios
+passed. The 17,010 foreign key deferrability checks found no mismatches.
+The x86 and x64 CHAR tests passed 120 cases across 15 code pages.
+The known Windows manager ANSI diagnostic field length XFAIL counts
+were 6, 9 and 42, unchanged from alpha.6. The x64 CLI and each of the
+six ODBC routes passed NFC, NFD, NFKC and NFKD on 19,965 vectors.
+
+Run `20261229T154339.695200Z` passed ten Custom cases and checked the
+connection prompt and StrictOEMCP isolation. Direct W, manager W and
+manager A, each with StepAPI off and on, passed 70 samples, 33 comparison
+pairs and 12 canonical caseless pairs. OEMCP passed eight representable
+values. Independent SQLite reads checked all seven hashes, integrity,
+428 values in binary order and 65 identifier pairs on each W route.
+All eight temporary international DSNs were removed.
+
+Run `20261229T155558.496761Z` passed the system ICU 68.2.0.10 comparisons
+for German, Swedish, French and one Japanese kana pair on x86 and x64.
+Both clients reused the statement. At 150% system scale the x64 DSN
+editor and both DBC tools matched all 48 control texts across seven
+languages and Automatic. Automatic selected Russian (0x0419). The DSN
+dialog reported 144 DPI and both DBC dialogs reported 96 DPI. The nine
+Settings images showed the complete note and saved status in Russian,
+German and English. Cancel preserved the DSN and the original language
+preference was restored.
+
+The unsupported-language fallback remained `OPEN` for this run because
+Russian has a translation. The [Korean alpha.6 test](#native-windows-labels-and-icu-on-alpha6)
+covers the earlier fallback. Live Capture CIS and Altium DbLib checks
+on the selected draft remain separate.
+
 ## Windows 0.12.0-alpha.6 Unicode queries
 
 Source [f93edb0](https://github.com/Igorbunow/sqliteodbc-cis/commit/f93edb0fde0261755397de47f2eb444205b13781)

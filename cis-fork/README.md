@@ -950,6 +950,11 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 
 ### Test selection
 
+The [Linux full regression](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression)
+and [Windows upgrade](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance)
+used local 0.12.0-rc.1 packages from `4aa5957`. The Windows transition
+scripts are pinned separately at `32bcbf7`.
+
 Check the version in `build-info.txt` alongside the source commit and
 hashes. The [combined Windows alpha.6](tests/WINDOWS-ACCEPTANCE.md#windows-0120-alpha6-unicode-queries)
 was built locally from `f93edb0` with `CIS_BUILD_VERSION=0.12.0-alpha.6`.

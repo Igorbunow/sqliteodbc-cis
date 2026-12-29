@@ -1759,3 +1759,63 @@ The reported codeset remained UTF-8. The test checked narrow SQL,
 completed byte counts, actual pool reuse on ODBC 3.8, SAVEFILE and
 FILEDSN in each process. This verifies explicit client conversion and
 does not require native legacy locale support in musl.
+
+## Linux 0.12.0-rc.1 full regression
+
+The [signed candidate source](https://github.com/Igorbunow/sqliteodbc-cis/commit/4aa59577fefdd9c50e12c5bd6239825ee1facb03)
+sets `cis-fork/VERSION` to `0.12.0-rc.1`. Each local package used
+bundled SQLite 3.55.0 and unixODBC 2.3.12-cis5. The baselines were
+the matching 0.11.0 packages from `13382cc`. All tests used temporary
+private directories, synthetic databases and the packaged manager.
+
+| Targets | Strict regression on each target | Private install, update and rollback | SAVEFILE writers |
+| --- | --- | --- | --- |
+| glibc amd64, i386, arm64, armhf, riscv64 | 15/15 | 5/5 | 5/5 |
+| musl amd64, i386, arm64, armhf, riscv64 | 15/15 | 5/5 | 5/5 |
+
+Debian and Alpine x86 processes ran on an amd64 host. ARM and RISC-V
+used QEMU user mode. The ARMv7 tests used the [aligned pyodbc client](../README.md#armv7-pyodbc-client)
+at `3c3d53793bbe29837b20a8008fab0b3488dcc27c` on both platforms.
+The same client ran on the other musl targets. Other glibc clients
+used Debian pyodbc 5.2.0. ARMv7 and RV64GC remain experimental.
+
+For each target, build the matching package with `build-linux.sh`.
+Set `package` to the resulting directory, `previous` to its 0.11.0
+counterpart and `legacy` to the SQLite 3.46.1 fixture with SHA-256
+`a5d0d476e4d10acc90496b5a1c80ab0a249c8f12a70196d4a575677f4fded23c`.
+Use the matching Python and libraries. Run the following in the
+candidate source tree with a writable `cis-fork/tests/logs` directory.
+
+~~~sh
+export LC_ALL=C.UTF-8 CIS_BUILD_VERSION=0.12.0-rc.1
+commit=4aa59577fefdd9c50e12c5bd6239825ee1facb03
+bash cis-fork/packaging/ci-linux.sh --check full "$target" "$package" "$commit" --fixture "$legacy"
+python3 -B cis-fork/tests/test_linux_deployment.py "$package" --manager bundled --commit "$commit" --previous "$previous"
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --profiles
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --writers
+~~~
+
+Each package passed 126 diagnostic cases with zero ANSI exceptions,
+eight pyodbc configurations, the six Unicode routes with 70 samples,
+33 comparison pairs and 12 canonical caseless pairs, 109 Capture filter
+replays and the four normalization forms on 19,965 Unicode 16 vectors.
+The glibc runs exercised system ICU. The musl runs checked the expected
+error without ICU. The same amd64 musl package passed with ICU 78.3
+in a separate environment.
+
+The packaged helper installed its own driver after relocation. The
+deployment runs rejected an unknown or duplicate manager and checked
+failed updates, activation of both versions, removal and reinstall.
+External database and DSN hashes stayed unchanged. Four processes
+each attempted 16 saves to the same file using A and W calls.
+
+All five musl targets passed the [named locale checks](#named-musl-locales).
+For EUC-KR, BIG5, GB18030, ISO-2022-KR and ISO-2022-CN, these musl
+converters returned HYC00 for the narrow profile. Wide calls remained
+available. On glibc amd64, `test_unixodbc_connections.py --legacy`
+covered nine encodings with A and W on ODBC 3 and 3.8.
+The Qt offscreen dialog tests passed in both modes on glibc amd64.
+
+The first emulated musl runs failed while opening their log files under
+a read-only mount. All three full runs were repeated with a writable
+log directory and the same read-only packages.
