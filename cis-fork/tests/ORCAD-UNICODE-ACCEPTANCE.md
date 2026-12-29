@@ -18,22 +18,44 @@ affects all legacy applications. Record the previous values to restore.
 The Windows UI can usually stay English. Check the native ACP, user
 and system LCIDs in session.log even if Get-Culture disagrees.
 
-| Runner profile | Windows locale | Observations on this station |
-| --- | --- | --- |
-| Placement | ja-JP 日本語 (日本) | [Grid setup](../README.md#japanese-text-in-cis-explorer), separate Property Editor font trial below |
-| CN936 | zh-CN 中文(简体，中国) | Z failed with ORCIS-6184. Place via P and Link Database Part |
-| CP950 | zh-TW 中文(繁體，台灣) | Z and linking worked |
-| CP949 | ko-KR 한국어(대한민국) | Match the user format too. Relink previously damaged values |
-| CP1252 | en-US English (United States) | Western Europe, normal fonts |
-| CP1250 | pl-PL polski (Polska) | Central Europe, widen Description |
-| CP1253 | el-GR Ελληνικά (Ελλάδα) | Distinguish σ and ς |
-| CP1254 | tr-TR Türkçe (Türkiye) | ASCII I/i, separate İ and ı |
-| CP1257 | lt-LT lietuvių (Lietuva) | Baltic, both reopen paths verified |
-| CP1251 | ru-RU русский (Россия) | Extended Cyrillic including ґ and ў |
-| CP1255 | he-IL עברית (ישראל) | [Temporary font test](#reproducing-the-cp1255-font-test), charset 177 |
-| CP1256 | ar-SA العربية (المملكة العربية السعودية) | [Arabic font trial](#arabic-cp1256-repeat-and-rollback), charset 178 |
-| CP874 | th-TH ไทย (ไทย) | [Thai font trial](#thai-font-result-and-recovery), charset 222 |
-| CP1258 | vi-VN Tiếng Việt (Việt Nam) | [Combining marks](#vietnamese-cp1258-baseline), normal fonts |
+### Capture CIS compatibility matrix
+
+These 14 Windows code pages were tested with Capture CIS 25.1 x64 and
+sqliteodbc-cis 0.12.0-alpha.4 (0ee7773) on a disposable station. Each row
+uses a separate read-only catalog with NoWCHAR=1, OEMCP=1, ForceOEMCP=1
+and UnicodeSearch=0. Results cover the fixture characters and Contains
+filters only. They do not establish mixed-script support or safe writes.
+
+**Z** places a database part directly. **P** places an existing library
+symbol (DISCRETE R), followed by **Link Database Part**. **Yes** includes
+operator confirmation. **Open** means the evidence does not establish
+that route separately. Saved description bytes alone cannot identify the
+gesture or prove correct rendering after reopening. ML numbers identify
+fixture rows. Follow the links for the run details.
+
+| ACP / runner | Windows format and system locale | Display and fonts | Contains search | Z | P | Saved properties and limits |
+| --- | --- | --- | --- | --- | --- | --- |
+| [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI, [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer), [charset 128 trial](#jp01-system-font-substitution-trial) for idle cells | 電 found ML-03 and ML-04 | Yes | Open | JP01 old and new text readable after restart. Profile alone was unreliable |
+| [936](#cp936-repeat-with-matching-regional-format-and-system-locale) CN936 | zh-CN 中文(简体，中国) | Default | 6 filters passed | Failed | Yes | ORCIS-6184 persisted. [Link existing R](#cn936-linking-an-existing-symbol). Live ML-04 and ML-02 only in repeat |
+| [950](#native-cp950-display-searches-and-property-transfer) CP950 | zh-TW 中文(繁體，台灣) | Default, widen Description | 8 passed including Big5 A5 5C B2 76 | Yes | Yes | Saved ML-05 via Z and ML-07 via P. Check footprint separately |
+| [949](#native-cp949-question-marks-and-thread-locale-control) CP949 | ko-KR 한국어(대한민국) | Default, match both locales | 8 external controls passed, UI search open | Yes | Yes | KR01 new values intact. Back up and relink old question marks. No reopen image |
+| [1252](#western-europe-cp1252-and-central-europe-cp1250) CP1252 | en-US English (United States) | Default | é found two, Strasse none | Yes | Yes | EU01 saved € and ß. No separate reopen image |
+| 1250 CP1250 | pl-PL polski (Polska) | Default, widen Description | č found two, Lodz none | Open | Open | EU-02 saved Łódź and Đakovo. Reopen image shows ML-04 only |
+| 1253 CP1253 | el-GR Ελληνικά (Ελλάδα) | Default | σ found three, ς two | Open | Open | EU-03 saved four descriptions. Reopen image shows ML-05 only |
+| 1254 CP1254 | tr-TR Türkçe (Türkiye) | Default | I and i matched alike. İ and ı differed | Open | Open | EU-04 saved four descriptions. Images precede final save |
+| 1257 CP1257 | lt-LT lietuvių (Lietuva) | Default | 8 passed across Baltic rows | Yes | Yes | EU-05 reopened both routes with intact text |
+| 1251 CP1251 | ru-RU русский (Россия) | Default | ё found two, Разъем missed Разъём | Yes | Yes | EU-06 reopened ML-04 via Z and ML-02 via P |
+| [1255](#hebrew-tooltip-result-on-the-disposable-station) CP1255 | he-IL עברית (ישראל) | [177 trial](#reproducing-the-cp1255-font-test), seven mappings for tips | 8 passed, distinguish ם and מ | Open | Open | IL-01 saved four. ML-02 reopened. Check bidirectional text. No CIS grid tips observed |
+| [1256](#arabic-cp1256-repeat-and-rollback) CP1256 | ar-SA العربية (المملكة العربية السعودية) | 178 trial, preserve existing mapping | 8 passed on repeat. Search recovered before font changes | Yes | Open | AR-01 reopened ML-06 and ML-08. Check visual order of 10k |
+| [874](#thai-font-result-and-recovery) CP874 | th-TH ไทย (ไทย) | Tahoma 222 trial, preserve two mappings | ต้าน found ML-02, ตาน none | Open | Open | TH-01 repeat showed four descriptions. Idle cells and tips readable after trial |
+| [1258](#vietnamese-cp1258-baseline) CP1258 | vi-VN Tiếng Việt (Việt Nam) | Default | 8 across runs. Verify Q1 EA F2 and Q2 F5 D2 in trace | Open | Open | VN-01 saved four. ML-08 reopened. Missing Q1 tone mark gives the same rows |
+
+See the [European run records](#western-europe-cp1252-and-central-europe-cp1250)
+for EU01 through EU-06. For Japanese use E for search and Placement for
+property transfer. Start with local fonts. Charset numbers describe
+machine-wide test substitutions. Use an isolated snapshot, preserve
+existing mappings and [verify rollback](#switching-test-locales) before
+switching locales. A readable edit control can hide a broken idle cell.
 
 The runner requires the verified alpha.4 kit and fixtures. Place it in a
 sibling folder of `tests/cis-0ee7773`. From that folder run the following
