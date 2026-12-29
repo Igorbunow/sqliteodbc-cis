@@ -50,10 +50,10 @@ def check(package, commit, *, mode='local', signing='unsigned'):
     expected = {f'package={PACKAGE}', f'mode={mode}', f'commit={commit}', 'tree=clean',
                 'sqlite_source=bundled', f'authenticode={signing}', 'target=windows-x86-x64-arm64'}
     require(re.fullmatch('[0-9a-f]{40}', commit) and expected <= set(info), 'Wrong build identity')
-    inputs = ['cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
+    inputs = ['sqliteodbc-0.99991/cis_win_utf8.h', 'cis-fork/packaging/installer-windows.nsi', 'cis-fork/packaging/sqlite-features.rsp',
               'third_party/sqlite/sqlite3.c', 'third_party/sqlite/shell.c']
     inputs.extend('cis-fork/packaging/' + name for name in
-                  ('installer-options.nsh', 'installer-components.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh', 'sqlite-cli-clock.h'))
+                  ('windows-core.sh', 'installer-options.nsh', 'installer-components.nsh', 'installer-shell.cpp', 'installer-known.h', 'build-installer.sh', 'sqlite-cli-clock.h'))
     inputs.extend('cis-fork/tools/snapshot/' + name for name in
                   ('link.sh', 'snapshot.c', 'storage.c', 'storage.h'))
     for name in inputs:

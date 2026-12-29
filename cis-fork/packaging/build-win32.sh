@@ -30,31 +30,16 @@ for table in casefold case-mapping normalization; do
     python3 -B "$unicode/generate-$table.py" --check
 done
 python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
-cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
+cp "$src"/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_win_utf8.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
 cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 (
     cd "$work"
     mkdir package
-    grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
-    sed -i "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
-    grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c
     {
         echo "CIS Windows x86 $version"
         "${prefix}gcc" --version
         cat sqlite-features.rsp
-        "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c cis_cli_init.c
-        # Use the same driver rules as x64. Link i686 integer helpers statically.
-        make -f Makefile.mingw64-cross MINGW="$prefix" CC="${prefix}gcc -static-libgcc" \
-            SQLITE3_A10N_O='sqlite3a10n.o cis_unicode.o' SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp \
-            ADD_CFLAGS='-DWITHOUT_SHELL=1 -DCIS_UNICODE=1' sqlite3odbc.dll
-        cp sqlite3odbc.dll package/sqlite3odbc-cis.dll
-        # Both binaries link exactly the same engine and Unicode objects.
-        "${prefix}gcc" -O2 -static-libgcc @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
-            -o package/sqlite3.exe sqlite3/shell.c sqlite3a10n.o cis_cli_init.o cis_unicode.o
-        "${prefix}strip" package/sqlite3.exe
-        if [[ -n ${CIS_SNAPSHOT_STAGE:-} ]]; then
-            bash "$here/../tools/snapshot/link.sh" "${prefix}gcc" "$version" "$CIS_SNAPSHOT_STAGE/x86/cis-snapshot.exe"
-        fi
+        bash "$here/windows-core.sh" "$prefix" "$version" package current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x86/cis-snapshot.exe}"
     } 2>&1 | tee package/build.log
     if grep -Eiq '(^|[[:space:]])warning([[:space:]:]|$)' package/build.log; then
         echo 'Compiler warnings in x86 build' >&2
@@ -65,7 +50,7 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
         printf 'sqlite_source=bundled\ncompiler_target=%s\nauthenticode=unsigned\n' "$("${prefix}gcc" -dumpmachine)"
         "${prefix}gcc" --version | sed -n '1p'
         "${prefix}objdump" --version | sed -n '1p'
-        sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc cis_dialog.h cis_strings.inc resource.h.in sqliteodbc.ico \
+        sha256sum Makefile.mingw64-cross sqlite3odbc.{c,h,rc} sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in sqliteodbc.ico \
             sqlite-features.rsp cis_*.c cis_icu.h *_table.h sqlite3a10n.o cis_unicode.o
         (cd sqlite3 && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
     } >package/build-info.txt

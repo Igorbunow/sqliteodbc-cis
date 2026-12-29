@@ -51,7 +51,7 @@ cp "$work/aarch64/package"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-
     sha256sum cis-fork/tools/snapshot/{link.sh,snapshot.c,storage.c,storage.h}
     makensis -VERSION
     printf '\n'
-    sha256sum cis-fork/packaging/{installer-windows.nsi,installer-options.nsh,installer-components.nsh,installer-shell.cpp,installer-known.h,build-installer.sh,sqlite-cli-clock.h,sqlite-features.rsp} third_party/sqlite/{sqlite3.c,shell.c}
+    sha256sum sqliteodbc-0.99991/cis_win_utf8.h cis-fork/packaging/{windows-core.sh,installer-windows.nsi,installer-options.nsh,installer-components.nsh,installer-shell.cpp,installer-known.h,build-installer.sh,sqlite-cli-clock.h,sqlite-features.rsp} third_party/sqlite/{sqlite3.c,shell.c}
 } >"$pkg/build-info.txt"
 (
     cd "$pkg"

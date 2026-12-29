@@ -32,7 +32,7 @@ case "$mode" in
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_strings.inc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
+for f in Makefile.mingw64-cross VERSION sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in sqliteodbc.ico; do cp "$src/$f" "$work/"; done
 python3 "$here/prepare-sqlite.py" "$mode" --profile "$profile" --output "$work/sqlite3" 2>&1 | tee "$work/source.log"
 # Distinguish alternate SQLite builds without claiming an OS compatibility level.
 if [[ $profile != current ]]; then
@@ -55,25 +55,8 @@ cp "$work/source.log" "$out/build.log"
  cat sqlite-features.rsp
  sha256sum sqlite-features.rsp sqlite-cli-clock.h
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_strings.inc resource.h.in cis_unicode.c cis_icu.h casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
- # Embed the same validated package version used by NSIS in the DLL.
- # Modify only the temporary copy; keep the tracked resource template intact.
- grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
- sed -i "s/^#define CIS_PACKAGE_VERSION .*/#define CIS_PACKAGE_VERSION \"$version\"/" resource.h.in
- "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_unicode.c -o cis_unicode.o
- make -f Makefile.mingw64-cross -j"${JOBS:-2}" MINGW="$prefix" SQLITE3_A10N_O="sqlite3a10n.o cis_unicode.o" \
-     SQLITE3_FEATURE_FLAGS=@sqlite-features.rsp ADD_CFLAGS="-DWITHOUT_SHELL=1 -DCIS_UNICODE=1" sqlite3odbc.dll
- cp sqlite3odbc.dll sqlite3odbc-cis.dll
- # Same Unicode module, registered by the upstream shell startup hook.
- grep -Fq 'SQLITE_SHELL_INIT_PROC();' sqlite3/shell.c || { echo "Missing SQLite CLI init hook" >&2; exit 1; }
- "${prefix}gcc" -O2 -Wall -Wextra -Werror -Isqlite3 -c cis_cli_init.c -o cis_cli_init.o
- "${prefix}gcc" -O2 -include sqlite-cli-clock.h @sqlite-features.rsp -DSQLITE_SHELL_INIT_PROC=cis_cli_init \
-     -c sqlite3/shell.c -o shell.o
- "${prefix}gcc" -o sqlite3.exe shell.o sqlite3a10n.o cis_cli_init.o cis_unicode.o
- "${prefix}strip" sqlite3.exe
- if [[ -n ${CIS_SNAPSHOT_STAGE:-} ]]; then
-     bash "$here/../tools/snapshot/link.sh" "${prefix}gcc" "$version" "$CIS_SNAPSHOT_STAGE/x64/cis-snapshot.exe"
- fi
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_win_utf8.h cis_strings.inc resource.h.in cis_unicode.c cis_icu.h casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
+ bash "$here/windows-core.sh" "$prefix" "$version" . current "${CIS_SNAPSHOT_STAGE:+$CIS_SNAPSHOT_STAGE/x64/cis-snapshot.exe}"
  "${prefix}objdump" -f sqlite3odbc-cis.dll
  "${prefix}objdump" -p sqlite3odbc-cis.dll > "$out/pe-info.txt"
  grep -q 'file format pei-x86-64' <("${prefix}objdump" -f sqlite3odbc-cis.dll)

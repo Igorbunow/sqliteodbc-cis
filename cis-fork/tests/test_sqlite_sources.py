@@ -64,6 +64,19 @@ class SourcesTest(unittest.TestCase):
         self.run_mode("bundled", "--output", self.out, ok=False)
         self.assertFalse(self.out.exists())
 
+    def test_both_checked_in_profiles(self):
+        root = Path(__file__).resolve().parents[2]
+        tool = root / 'cis-fork/packaging/prepare-sqlite.py'
+        for profile, suffix in [('current', ''), ('windows-xp', '-windows-xp')]:
+            dest = self.out / profile
+            subprocess.run([sys.executable, '-B', tool, 'bundled', '--profile', profile,
+                            '--output', dest], check=True, stdout=subprocess.PIPE)
+            for name in ('sqlite3.h', 'sqlite3.c', 'sqlite3ext.h', 'shell.c'):
+                self.assertEqual((dest / name).read_bytes(),
+                                 (root / 'third_party' / ('sqlite' + suffix) / name).read_bytes())
+        self.assertNotEqual((self.out / 'current/sqlite3.h').read_bytes(),
+                            (self.out / 'windows-xp/sqlite3.h').read_bytes())
+
     def test_profile_keeps_default_and_compatibility_sources_separate(self):
         self.run_mode("import")
         pin = self.pin.with_name("sqlite-source-legacy-os.json")

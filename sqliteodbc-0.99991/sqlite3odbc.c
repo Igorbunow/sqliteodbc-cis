@@ -45,6 +45,10 @@
 /* The manager owns SQL_ATTR_ASYNC_STMT_EVENT. Older MinGW distributions
  * omit sqlspi.h and the two driver-only statement attributes. */
 #if defined(_WIN32) || defined(_WIN64)
+#include "cis_win_utf8.h"
+#ifndef CIS_WINDOWS_XP
+#define CIS_ASYNC_NOTIFY 1
+#endif
 #ifndef SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK
 #define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK 30
 #define SQL_ATTR_ASYNC_STMT_NOTIFICATION_CONTEXT  31
@@ -20688,7 +20692,7 @@ invalid_cursor_option:
 	    s->curtype = SQL_CURSOR_STATIC;
 	}
 	return SQL_SUCCESS;
-#if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
     case SQL_ATTR_ASYNC_STMT_NOTIFICATION_CALLBACK:
         s->notify = (CIS_NOTIFY)val;
         return SQL_SUCCESS;
@@ -22511,7 +22515,7 @@ drvgetinfo(SQLHDBC dbc, SQLUSMALLINT type, SQLPOINTER val, SQLSMALLINT valMax,
 #define SQL_ASYNC_NOTIFICATION 10025
 #endif
     case SQL_ASYNC_NOTIFICATION:
-#if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
         *((SQLUINTEGER *) val) = 1; /* Notifications via the DM. */
 #else
         *((SQLUINTEGER *) val) = 0;
@@ -24222,7 +24226,7 @@ drvsetconnectattr(SQLHDBC dbc, SQLINTEGER attr, SQLPOINTER val,
         if ((SQLULEN)val > 1) goto invalid_setting;
         d->async_dbc = val != NULL;
         return SQL_SUCCESS;
-#if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
     case SQL_ATTR_ASYNC_DBC_NOTIFICATION_CALLBACK:
         d->notify = (CIS_NOTIFY)val;
         return SQL_SUCCESS;
@@ -33206,6 +33210,7 @@ async_run(ASYNCJOB *job)
 }
 
 #if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
 static void CALLBACK
 async_notify(PTP_CALLBACK_INSTANCE instance, void *arg)
 {
@@ -33226,6 +33231,7 @@ async_notify(PTP_CALLBACK_INSTANCE instance, void *arg)
     LeaveCriticalSection(&d->cs);
     notify(context, TRUE);
 }
+#endif
 
 static unsigned __stdcall
 #else
@@ -33246,7 +33252,9 @@ static int
 async_ready(ASYNCJOB *job)
 {
 #if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
     if (job->module) return job->done;
+#endif
     if (WaitForSingleObject(job->thread, 0) != WAIT_OBJECT_0) return 0;
     CloseHandle(job->thread);
 #else
@@ -33284,6 +33292,7 @@ async_submit(DBC *d, ASYNCJOB *job)
 {
     d->job = job;
 #if defined(_WIN32) || defined(_WIN64)
+#ifdef CIS_ASYNC_NOTIFY
     job->connection = d;
     if (job->notify) {
         if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
@@ -33291,7 +33300,9 @@ async_submit(DBC *d, ASYNCJOB *job)
             if (TrySubmitThreadpoolCallback(async_notify, job, NULL)) return 1;
             FreeLibrary(job->module);
         }
-    } else {
+    } else
+#endif
+    {
         job->thread = (HANDLE)_beginthreadex(NULL, 0, async_worker, job, 0, NULL);
         if (job->thread) return 1;
     }
@@ -35672,8 +35683,7 @@ BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
         } else if (!many && lstrlenW(next) < (int)array_size(path)) {
             lstrcpyW(path, next);
         } else path[0] = 0;
-        if (!*path || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1,
-                                            utf8, sizeof(utf8), NULL, NULL)) {
+        if (!*path || !cisWideToUtf8(path, utf8, sizeof(utf8))) {
             MessageBoxW(dialog, cisText(dialog, CIS_T_THE_FILE_PATH_IS_TOO),
                 cisText(dialog, CIS_T_FILES), MB_ICONERROR);
             goto done;
@@ -35746,8 +35756,7 @@ ReadView(HWND dialog, ViewEditor *edit)
         if (GetWindowTextLengthW(GetDlgItem(dialog, i)) >= (int)array_size(text)) goto bad;
         GetDlgItemTextW(dialog, i, text, array_size(text));
         if ((i != IDC_VIEW_TYPES && !*text) || wcspbrk(text, L"\r\n") ||
-            !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1,
-                                 out, limit-1, NULL, NULL)) goto bad;
+            !cisWideToUtf8(text, out, limit-1)) goto bad;
     }
     return TRUE;
 bad:
@@ -36238,8 +36247,7 @@ FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
         if (id == IDC_DBNAME) row = 0;
         GetDlgItemTextW(dialog, id, text, array_size(text));
         dest = alias ? setup->files[row].alias : setup->files[row].path;
-        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, dest,
-                                 alias ? 63 : 1040, NULL, NULL)) dest[0] = 0;
+        if (!cisWideToUtf8(text, dest, alias ? 63 : 1040)) dest[0] = 0;
         if (!row && !setup->fileRow) {
             setup->changingFiles = TRUE;
             SetDlgItemTextW(dialog, id == IDC_DBNAME ? IDC_MF_PATH : IDC_DBNAME, text);
@@ -37394,8 +37402,13 @@ InUn(int remove, char *cmdline)
     static char *drivername = "SQLite3 ODBC Driver (SEE)";
     static char *dsname = "SQLite3 SEE Datasource";
 #else
+#ifdef CIS_WINDOWS_XP
+    static char *drivername = "SQLite3 ODBC Driver (CIS XP experimental)";
+    static char *dsname = "SQLite3 CIS XP Datasource";
+#else
     static char *drivername = "SQLite3 ODBC Driver (CIS fork)";
     static char *dsname = "SQLite3 CIS Datasource";
+#endif
 #endif
     char *dllname, *p;
     char dllbuf[301], path[301], driver[300], attr[300], inst[400];

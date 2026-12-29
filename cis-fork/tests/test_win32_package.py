@@ -26,7 +26,7 @@ def check_language_imports(table):
         require(re.search(r'\b' + symbol + r'\b', table), f'Missing language preference import {symbol}')
 
 
-def check_pe(path, driver, x64=False, *, legacy=False):
+def check_pe(path, driver, x64=False, *, legacy=False, source=SOURCE):
     data = path.read_bytes()
     offset, = struct.unpack_from('<I', data, 60)
     signature, machine, flags, magic = struct.unpack_from('<4sH16xHH', data, offset)
@@ -47,7 +47,7 @@ def check_pe(path, driver, x64=False, *, legacy=False):
             require(re.search(r'\b' + symbol + r'\b', pe), f'Missing Windows UI import {symbol}')
     require(imports == expected_imports, f'{path.name} imports {sorted(imports)}')
     source_id = re.search(rb'^#define SQLITE_SOURCE_ID\s+"([^"]+)"',
-                          (SOURCE / 'sqlite3.h').read_bytes(), re.M)[1]
+                          (source / 'sqlite3.h').read_bytes(), re.M)[1]
     require(source_id in data, f'SQLite source ID missing from {path.name}')
     names = check_exports(pe) if driver else set()
     if driver:
@@ -64,10 +64,10 @@ def resource(path, kind, number):
     return content
 
 
-def resources(path, version):
+def resources(path, version, engine=VERSION):
     data = resource(path, 16, 1)
     for field in ('CIS compatibility fork ' + version, 'SQLite3 ODBC Driver (CIS compatibility fork)',
-                  f'ODBC Driver for SQLite3 {VERSION}', '0.99991'):
+                  f'ODBC Driver for SQLite3 {engine}', '0.99991'):
         require((field + '\0').encode('utf-16-le') in data, f'Missing version value {field}')
     dialogs = [resource(path, 5, n) for n in (104, 105)]
     require(dialogs[0] != dialogs[1], 'Identical connection and setup dialogs')

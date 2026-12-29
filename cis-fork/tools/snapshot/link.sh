@@ -9,7 +9,11 @@ shift 3
 flags=(-std=gnu11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 -I. -Isqlite3)
 case "$output" in
     *.exe) sqlite=sqlite3a10n.o; libs=(-municode -static-libgcc -Wl,--no-insert-timestamp -s)
-           flags+=(-D_WIN32_WINNT=0x0601 -DUNICODE -D_UNICODE) ;;
+           flags+=(-DUNICODE -D_UNICODE)
+           case " $* " in
+               *" -D_WIN32_WINNT="*) ;;
+               *) flags+=(-D_WIN32_WINNT=0x0601) ;;
+           esac ;;
     *)     sqlite=sqlite3.o; libs=(-ldl -lm -pthread) ;;
 esac
 # Only the public-domain SHA3 implementation, without the shell or SQL bindings.

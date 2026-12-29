@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "../../../sqliteodbc-0.99991/cis_win_utf8.h"
 #include <io.h>
 
 #define W(path) wide((path), (WCHAR[2048]){0})
@@ -35,9 +36,9 @@ int wmain(int argc, WCHAR **args)
     int i, rc = 1;
     if (!argv || !SetConsoleCtrlHandler(cancel, TRUE)) return 1;
     for (i = 0; i < argc; ++i) {
-        int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, NULL, 0, NULL, NULL);
+        int n = cisWideToUtf8(args[i], NULL, 0);
         if (!n || !(argv[i] = malloc(n)) ||
-            !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, args[i], -1, argv[i], n, NULL, NULL))
+            !cisWideToUtf8(args[i], argv[i], n))
             goto done;
     }
     rc = snapshot_main(argc, argv);
