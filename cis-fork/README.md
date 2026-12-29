@@ -672,6 +672,26 @@ driver diagnostics and system messages can retain their original language.
 Changing this preference does not change the ANSI code page, connection
 settings or the text display in client programs such as Capture CIS.
 
+#### Adding another Windows UI language
+
+1. Append the language ID before `CIS_LANG_COUNT` and add a stable tag
+   and native display name to `cisLanguages` in
+   [cis_dialog.h](../sqliteodbc-0.99991/cis_dialog.h). Keep the existing
+   order. Add the Windows display language mapping in `cisEffectiveLanguage`.
+   Check sublanguages when regions use different scripts.
+2. Append one UTF-8 source string to each row in
+   [cis_strings.inc](../sqliteodbc-0.99991/cis_strings.inc). The two
+   programs embed the same UTF-16 messages. There are no translation files
+   to install. Preserve format arguments, line breaks, file globs, embedded
+   NULs, SQL and option names. Keep tab and button labels short.
+3. Extend the independent expected values in
+   [the dialog checks](tests/test_windows_compatibility.py) and add LANGID
+   examples to [the catalog test](tests/test_ui_languages.py). Run
+   `python3 -B cis-fork/tests/test_ui_languages.py` from the repository
+   root on Debian with a C compiler. Test the installed dialogs on Windows
+   at normal and enlarged display scaling, including F1 help, confirmation
+   prompts and unsaved edits. Ask a fluent reviewer to check the wording.
+
 ### Optional tools
 
 Alpha.355 adds a **Choose Components** page. The x64 driver is required,

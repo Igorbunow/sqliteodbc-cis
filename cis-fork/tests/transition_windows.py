@@ -61,29 +61,32 @@ ALPHA122 = PACKS / 'cis-4774788'
 ALPHA122_SETUP = ALPHA122 / 'sqliteodbc-cis-windows-0.12.0-alpha.2.exe'
 ALPHA124 = PACKS / 'cis-0ee7773'
 ALPHA124_SETUP = ALPHA124 / 'sqliteodbc-cis-windows-0.12.0-alpha.4.exe'
-INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124)
+ALPHA125 = PACKS / 'cis-acfc760'
+ALPHA125_SETUP = ALPHA125 / 'sqliteodbc-cis-windows-0.12.0-alpha.5.exe'
+INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125)
 PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 SNAPSHOT_KITS = (ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
 # Keep the recovery package and the setup wizard tied to the selected target.
 PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
             ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
-            ALPHA122: ALPHA121, ALPHA124: ALPHA122}
+            ALPHA122: ALPHA121, ALPHA124: ALPHA122, ALPHA125: ALPHA124}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
              DRAFT10: DRAFT10_SETUP, ALPHA112: ALPHA112_SETUP, ALPHA113: ALPHA113_SETUP,
              ALPHA114: ALPHA114_SETUP, ALPHA115: ALPHA115_SETUP,
              ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
-             ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP}
+             ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP, ALPHA125: ALPHA125_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
          DRAFT10: '0.10.0', ALPHA112: '0.11.0-alpha.2', ALPHA113: '0.11.0-alpha.3',
          ALPHA114: '0.11.0-alpha.4', ALPHA115: '0.11.0-alpha.5',
          ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
-         ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4'}
+         ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4', ALPHA125: '0.12.0-alpha.5'}
 REMOVERS = {
+    ALPHA125: 'c5a25a24e087f8a0e14dc8f85a5efb02c9c1ca34bf218c59eb1e7330893df2ac',
     ALPHA124: 'e9b076620a6ec0600ab003899ec0354d9777bbf362a84a721ed1c066acb8bde4',
     ALPHA122: '5ee82fa70aad5563e38b8d934cb7677ac9202ee926991e4497308be033c34f68',
     ALPHA121: 'd57979ed57a5f5c11fe0097d191b4f15f056ace0da23534bacd1242b49c0b9bc',
@@ -107,6 +110,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    ALPHA125: ('f9893ba6bf2497ae9871d101bdbb8f54e2762fbff3b5ba2e265d240412e2c5f7',
+               'acfc7608b9d06b9cf12ccc2bc9b345bc05f93224', '0.12.0-alpha.5', 'local'),
     ALPHA124: ('e89d5c62dece29c68bc567b8ae47049ceee2c7e8f55003518df9214676e75afd',
                '0ee777359996344b997a2457eb5e7ef28f0b099f', '0.12.0-alpha.4', 'local'),
     ALPHA122: ('46e82ee5eec9714d0515e4671443bd450ff4fe474b787fdfdceba42a9e08f22d',
@@ -877,7 +882,7 @@ def international(root, log, pin, files, candidate, *, cp932=False):
                         f'Incomplete {arch} {mode} StepAPI={step}')
                 if cp932:
                     require('Testing CP932' in output, f'{arch} {mode} StepAPI={step} skipped CP932')
-    if candidate in (ALPHA122, ALPHA124):
+    if candidate in (ALPHA122, ALPHA124, ALPHA125):
         print('Testing Compatibility on a temporary User DSN. Let the dialogs close automatically.', flush=True)
     child = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8',
                             str(HERE / 'test_windows_international.py'), pin], cwd=log, timeout=600,
@@ -956,6 +961,8 @@ def main():
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
     mode.add_argument('--capture-grid', action='store_true',
                       help='Compare a read-only Capture CIS grid with known UTF-8 bytes on ACP 932.')
+    mode.add_argument('--alpha125', action='store_const', const=ALPHA125, dest='upgrade',
+                      help='Upgrade alpha.4 to alpha.5 and run the full regression on ACP 1251.')
     mode.add_argument('--alpha124', action='store_const', const=ALPHA124, dest='upgrade',
                       help='Upgrade alpha.2 to alpha.4 and run the full regression on ACP 1251.')
     mode.add_argument('--alpha124-cp932', action='store_true',
@@ -1040,11 +1047,11 @@ def main():
                     from capture_grid_encoding import trial
                     trial(log, verified_live_driver(HERE.name), data / 'template.DBC')
                     return 0
-                if args.upgrade == ALPHA124:
+                if args.upgrade in (ALPHA124, ALPHA125):
                     page = C.windll.kernel32.GetACP()
                     print('Python ACP', page)
                     require(page == (932 if args.alpha124_cp932 else 1251),
-                            'Use --alpha124-cp932 on ACP 932 or --alpha124 on ACP 1251')
+                            'Use --alpha124-cp932 on ACP 932 or --alpha124 / --alpha125 on ACP 1251')
                 if args.upgrade:
                     # Import the verified combined clients before touching an installed pair.
                     import test_altium_plain
@@ -1065,7 +1072,7 @@ def main():
                     if candidate in INTERNATIONAL_KITS:
                         require({'test_windows_international.py', 'test_international.py',
                                  'international_data.py'} <= files.keys(), 'Missing multilingual suite')
-                    if candidate in (ALPHA122, ALPHA124):
+                    if candidate in (ALPHA122, ALPHA124, ALPHA125):
                         require('test_windows_compatibility.py' in files, 'Missing Compatibility checks')
                     upgraded = upgrade_pair(root, log, args.manifest, files, candidate)
                     if candidate in PROFILE_KITS:

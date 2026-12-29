@@ -1,5 +1,52 @@
 # Windows driver acceptance
 
+## Windows 0.12.0-alpha.5 shared language catalog
+
+Local source `acfc760` adds German, Spanish, Japanese, Simplified Chinese
+and Traditional Chinese to English and Russian in both Win32 tools.
+The language belongs to the Windows user. Automatic reads the display
+language on opening the dialog or applying the choice. The ANSI code
+page, regional format, SQL text and DSN flags are independent of it.
+See [the language settings and contributor guide](../README.md#windows-interface-language).
+
+| File | SHA-256 |
+| --- | --- |
+| Package manifest | f9893ba6bf2497ae9871d101bdbb8f54e2762fbff3b5ba2e265d240412e2c5f7 |
+| Setup | fa28e543d7ec7ec934f2d3f5f17e88a4a1586f397441adae0ca590c2c190df94 |
+| Installed x64 DLL | 148e6db4a16064525b227b03f10caafc5a014f6660dfb9fdcc704735f4d281c9 |
+| Installed x86 DLL | 683c55aa2b01a80bedfd84c3e1cb9b5c485444582a01a722b46aa75c2c9e7921 |
+
+The Debian catalog check covered 325 messages in seven languages, format
+arguments, line breaks, file filters, 17 LANGID cases and manual overrides.
+The combined build with bundled SQLite passed the package, resource and
+export checks for x86, x64 and ARM64. ARM64 has only static coverage.
+
+Under isolated Wine and Xvfb, the installed x86 and x64 drivers and DBC
+tools matched the package. All eight installed CHAR probes passed with
+StepAPI 0 and 1 and normal and strict conversions across 15 code pages.
+Both DBC programs retained the checked fields and source path through
+all seven languages and Automatic. The x64 driver picked up each choice
+from the DBC program and passed ten Custom cases and two connection
+prompts per choice. A separate x64 DSN edit retained the unsaved timeout
+and StrictOEMCP setting across all eight choices before Cancel.
+
+### Native alpha.5 acceptance pending
+
+Use the verified alpha.4 package from `0ee7773` for recovery. With the
+Russian regional format and ACP 1251, run `transition_windows.py` with
+`--alpha125` and the test manifest hash in the candidate handoff. Verify
+the temporary DSN survives removal and installation, cleanup, snapshots,
+the 70 samples and 33 comparison pairs, Compatibility, installed clients
+and full regression. Keep production DSNs and catalogs closed.
+
+After the automated checks, switch languages with checked BIGINT fields
+in the supplied synthetic DBC. Reopen the other tool to verify the shared
+selection. Change the timeout in a new, unsaved DSN, switch languages
+and cancel. Check tabs, F1 help, glyph coverage and layout at the actual
+display scale. Restore the initial preference. Record the Windows display
+language separately. Automatic fallback on a real unsupported display
+language and review by fluent speakers remain open.
+
 ## Windows 0.12.0-alpha.4 combined build and CP932 handoff
 
 The local combined package uses clean source 0ee7773 with bundled SQLite

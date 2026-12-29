@@ -1309,6 +1309,10 @@ The [native CP1251 regression](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha4
 passed all 38 stages. The operator confirmed [English, Russian and Automatic](tests/WINDOWS-ACCEPTANCE.md#native-alpha4-interface-language)
 in both Windows tools, including shared preference and persistence.
 
+The [alpha.5 Windows kit](tests/WINDOWS-ACCEPTANCE.md#windows-0120-alpha5-shared-language-catalog)
+adds German, Spanish, Japanese and both Chinese scripts to the shared UI
+catalog. Native Windows upgrade, GUI layout and language review are pending.
+
 ### Remaining international checks
 
 1. Keep fallback on an unsupported Windows display language and native
