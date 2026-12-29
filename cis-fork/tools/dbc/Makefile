@@ -45,7 +45,7 @@ $(OUT)/%.o: $(XML)/%.c expat_config.h $(wildcard $(XML)/*.h) Makefile | $(OUT)
 	$(CC) $(FLAGS) -c $< -o $@
 $(OUT)/xmltok.o: $(XML)/xmltok_impl.c $(XML)/xmltok_ns.c
 $(OUT)/win32.o: FLAGS += -DCIS_PACKAGE_VERSION='"$(or $(CIS_BUILD_VERSION),$(shell cat ../../VERSION))"'
-$(OUT)/win32.o: controls.h ../../VERSION ../../../sqliteodbc-0.99991/cis_dialog.h
+$(OUT)/win32.o: controls.h ../../VERSION ../../../sqliteodbc-0.99991/cis_dialog.h ../../../sqliteodbc-0.99991/cis_strings.inc
 $(OUT)/dialog.o: dialog.rc controls.h gui.manifest | $(OUT)
 	$(MINGW)windres -c 65001 -i $< -o $@
 endif

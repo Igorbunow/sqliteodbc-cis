@@ -33784,10 +33784,8 @@ WriteVerifiedOption(HWND parent, const char *dsn, const char *key,
         return TRUE;
     }
     if (parent) {
-        MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось сохранить и проверить параметр DSN. Проверьте область действия DSN и права доступа." :
-                L"Could not save and verify the setting in the DSN. Check the DSN scope and permissions.",
-                cisRussian(parent) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_ICONEXCLAMATION | MB_OK);
+        MessageBoxW(parent, cisText(parent, CIS_T_COULD_NOT_SAVE_AND_VERIFY),
+                cisText(parent, CIS_T_SQLITE3_ODBC_SETUP), MB_ICONEXCLAMATION | MB_OK);
     }
     return FALSE;
 }
@@ -33844,10 +33842,8 @@ SaveRules(HWND dialog, SETUPDLG *setup, const char *dsn)
                     continue;
             } else if (MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) &&
                        write_profile_path(dsn, wide, fields[j])) continue;
-            MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось сохранить правило. Исправьте профиль до повторного подключения." :
-                L"Cannot save a rule. Correct the profile before reconnecting.",
-                cisRussian(dialog) ? L"Доступ" : L"Access", MB_ICONERROR);
+            MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_SAVE_A_RULE_CORRECT),
+                cisText(dialog, CIS_T_ACCESS), MB_ICONERROR);
             return FALSE;
         }
     }
@@ -33870,10 +33866,8 @@ SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
             snprintf(key, sizeof(key), "File%dPath", i);
             if (!MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) ||
                 !write_profile_path(dsn, wide, file->path)) {
-                MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось сохранить путь к файлу." :
-                L"Cannot save the file path.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+                MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_SAVE_THE_FILE_PATH),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
                 return FALSE;
             }
             snprintf(key, sizeof(key), "File%dMode", i);
@@ -33886,10 +33880,8 @@ SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
         for (j = 0; j < 3; ++j) {
             snprintf(key, sizeof(key), "File%d%s", i, suffix[j]);
             if (!SQLWritePrivateProfileString(dsn, key, NULL, ODBC_INI)) {
-                MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось очистить запись удалённого файла." :
-                L"Cannot clear the removed file.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+                MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_CLEAR_THE_REMOVED_FILE),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
                 return FALSE;
             }
         }
@@ -33904,10 +33896,8 @@ SaveFiles(HWND dialog, SETUPDLG *setup, const char *dsn)
             if (!MultiByteToWideChar(CP_ACP, 0, key, -1, wide, array_size(wide)) ||
                 (i < setup->views.count ? !write_profile_path(dsn, wide, fields[j]) :
                  !SQLWritePrivateProfileString(dsn, key, NULL, ODBC_INI))) {
-                MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось сохранить определение представления." :
-                L"Cannot save the view definition.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+                MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_SAVE_THE_VIEW_DEFINITION),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
                 return FALSE;
             }
         }
@@ -33963,17 +33953,13 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 #ifdef CIS_MULTI_FILE
     if (parent && setupdlg->filesReady && !setupdlg->newDSN && renamed &&
         (setupdlg->hasRules || setupdlg->badRules || setupdlg->hadAccess)) {
-        MessageBoxW(parent, cisRussian(parent) ?
-                L"Сохраните имя DSN, чтобы не потерять правила доступа." :
-                L"Keep the DSN name to preserve the Access profile.",
-                cisRussian(parent) ? L"Доступ" : L"Access", MB_ICONERROR);
+        MessageBoxW(parent, cisText(parent, CIS_T_KEEP_THE_DSN_NAME_TO),
+                cisText(parent, CIS_T_ACCESS), MB_ICONERROR);
         return FALSE;
     }
     if (access && setupdlg->badRules) {
-        MessageBoxW(parent, cisRussian(parent) ?
-                L"Перед включением исправьте правила доступа в профиле." :
-                L"Correct the Access rules in the profile before enabling them.",
-                cisRussian(parent) ? L"Доступ" : L"Access", MB_ICONERROR);
+        MessageBoxW(parent, cisText(parent, CIS_T_CORRECT_THE_ACCESS_RULES_IN),
+                cisText(parent, CIS_T_ACCESS), MB_ICONERROR);
         return FALSE;
     }
 #endif
@@ -34007,19 +33993,15 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
 
         if (!SQLWritePrivateProfileString(dsn, "Tracefile",
                                           setupdlg->tracefile, ODBC_INI)) {
-            MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось сохранить настройку трассировки." :
-                L"Could not save the trace setting.",
-                cisRussian(parent) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_ICONERROR | MB_OK);
+            MessageBoxW(parent, cisText(parent, CIS_T_COULD_NOT_SAVE_THE_TRACE),
+                cisText(parent, CIS_T_SQLITE3_ODBC_SETUP), MB_ICONERROR | MB_OK);
             return FALSE;
         }
         SQLGetPrivateProfileString(dsn, "Tracefile", "", saved,
                                    sizeof (saved), ODBC_INI);
         if (strcmp(saved, setupdlg->tracefile)) {
-            MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось проверить настройку трассировки." :
-                L"Could not verify the trace setting.",
-                cisRussian(parent) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_ICONERROR | MB_OK);
+            MessageBoxW(parent, cisText(parent, CIS_T_COULD_NOT_VERIFY_THE_TRACE),
+                cisText(parent, CIS_T_SQLITE3_ODBC_SETUP), MB_ICONERROR | MB_OK);
             return FALSE;
         }
     }
@@ -34028,19 +34010,15 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
         !SQLWritePrivateProfileString(dsn, "Description",
                                       setupdlg->attr[KEY_DESC].attr, ODBC_INI)) {
         if (parent) {
-            MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось сохранить описание DSN." :
-                L"Could not save the DSN description.",
-                cisRussian(parent) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_ICONEXCLAMATION | MB_OK);
+            MessageBoxW(parent, cisText(parent, CIS_T_COULD_NOT_SAVE_THE_DSN),
+                cisText(parent, CIS_T_SQLITE3_ODBC_SETUP), MB_ICONEXCLAMATION | MB_OK);
         }
         return FALSE;
     }
     if (parent || setupdlg->attr[KEY_DBNAME].supplied) {
         if (!write_profile_path(dsn, L"Database", setupdlg->attr[KEY_DBNAME].attr)) {
-            if (parent) MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось проверить сохранённый путь к базе." :
-                L"Could not verify the saved database path.",
-                cisRussian(parent) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_ICONERROR);
+            if (parent) MessageBoxW(parent, cisText(parent, CIS_T_COULD_NOT_VERIFY_THE_SAVED),
+                cisText(parent, CIS_T_SQLITE3_ODBC_SETUP), MB_ICONERROR);
             return FALSE;
         }
     }
@@ -34103,9 +34081,7 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
     }
     if ((parent || setupdlg->attr[KEY_METRICS_DIR].supplied) &&
         !write_profile_path(dsn, L"QueryMetricsDir", setupdlg->attr[KEY_METRICS_DIR].attr)) {
-        if (parent) MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось сохранить папку метрик." :
-                L"Cannot save the metrics folder.",
+        if (parent) MessageBoxW(parent, cisText(parent, CIS_T_CANNOT_SAVE_THE_METRICS_FOLDER),
                 L"SQLite3 ODBC", MB_ICONERROR);
         return FALSE;
     }
@@ -34442,9 +34418,7 @@ show_path(HWND hdlg, SETUPDLG *setup, int key, int control)
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
                              setup->attr[key].attr, -1, path, array_size(path)) ||
         !SetDlgItemTextW(hdlg, control, path)) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось отобразить путь." :
-                L"Cannot display the path.",
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_CANNOT_DISPLAY_THE_PATH),
                 L"SQLite3 ODBC", MB_ICONERROR);
         EndDialog(hdlg, 0);
         return FALSE;
@@ -34462,9 +34436,7 @@ capture_path(HWND hdlg, SETUPDLG *setup, int key, int control)
         GetDlgItemTextW(hdlg, control, path, array_size(path)) != n ||
         !WideCharToMultiByte(CP_UTF8, 0, path, -1, field->attr, sizeof(field->attr),
                              NULL, NULL)) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Слишком длинный путь." :
-                L"The path is too long.",
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_THE_PATH_IS_TOO_LONG),
                 L"SQLite3 ODBC", MB_ICONERROR);
         return FALSE;
     }
@@ -34517,10 +34489,8 @@ BrowseTrace(HWND hdlg)
     memset(&dialog, 0, sizeof (dialog));
     dialog.lStructSize = sizeof (dialog);
     dialog.hwndOwner = hdlg;
-    dialog.lpstrTitle = cisRussian(hdlg) ? L"Файл трассировки (добавление)" : L"Choose trace file (append)";
-    dialog.lpstrFilter = cisRussian(hdlg) ?
-        L"Журналы (*.log)\0*.log\0Все файлы\0*.*\0" :
-        L"Log files (*.log)\0*.log\0All files\0*.*\0";
+    dialog.lpstrTitle = cisText(hdlg, CIS_T_CHOOSE_TRACE_FILE_APPEND);
+    dialog.lpstrFilter = cisText(hdlg, CIS_T_TRACE_FILTER);
     dialog.lpstrDefExt = L"log";
     dialog.lpstrFile = path;
     dialog.nMaxFile = array_size(path);
@@ -34532,8 +34502,7 @@ BrowseTrace(HWND hdlg)
         if (!WideCharToMultiByte(CP_ACP, 0, path, -1, narrow, sizeof(narrow), NULL, NULL) ||
             !MultiByteToWideChar(CP_ACP, 0, narrow, -1, roundtrip, array_size(roundtrip)) ||
             wcscmp(roundtrip, path)) {
-            MessageBoxW(hdlg, cisRussian(hdlg) ? L"Выберите путь в текущей кодовой странице Windows." :
-                        L"Choose a path in the current Windows code page.", L"SQLite3 ODBC", MB_ICONERROR);
+            MessageBoxW(hdlg, cisText(hdlg, CIS_T_CHOOSE_A_PATH_IN_THE), L"SQLite3 ODBC", MB_ICONERROR);
             return;
         }
         SetDlgItemTextW(hdlg, IDC_TRACEFILE, path);
@@ -34548,19 +34517,15 @@ CheckTrace(HWND hdlg)
     FILE *file;
 
     if (!GetDlgItemTextA(hdlg, IDC_TRACEFILE, path, sizeof (path))) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Трассировка отключена. Сначала выберите файл журнала." :
-                L"Tracing is off. Choose a log file first.",
-                cisRussian(hdlg) ? L"Файл трассировки" : L"Trace file", MB_ICONINFORMATION | MB_OK);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_TRACING_IS_OFF_CHOOSE_A),
+                cisText(hdlg, CIS_T_TRACE_FILE), MB_ICONINFORMATION | MB_OK);
         return;
     }
     /* Use the driver's append mode without adding data to an existing file. */
     file = fopen(path, "a");
     if (file && fclose(file) == 0) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Файл открыт для добавления. Данные трассировки не записывались." :
-                L"Opened for append. No trace data written.",
-                cisRussian(hdlg) ? L"Файл трассировки" : L"Trace file", MB_ICONINFORMATION | MB_OK);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_OPENED_FOR_APPEND_NO_TRACE),
+                cisText(hdlg, CIS_T_TRACE_FILE), MB_ICONINFORMATION | MB_OK);
         return;
     }
     snprintf(message, sizeof (message), "Cannot open for append: %s",
@@ -34589,10 +34554,8 @@ CopyDiagnostics(HWND hdlg)
             if (OpenClipboard(hdlg)) {
                 if (EmptyClipboard() && SetClipboardData(CF_TEXT, block)) {
                     CloseClipboard();
-                    MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Версии и состояние трассировки скопированы." :
-                L"Versions and trace setting copied.",
-                cisRussian(hdlg) ? L"Диагностика" : L"Diagnostics", MB_ICONINFORMATION | MB_OK);
+                    MessageBoxW(hdlg, cisText(hdlg, CIS_T_VERSIONS_AND_TRACE_SETTING_COPIED),
+                cisText(hdlg, CIS_T_DIAGNOSTICS), MB_ICONINFORMATION | MB_OK);
                     return;
                 }
                 CloseClipboard();
@@ -34600,36 +34563,23 @@ CopyDiagnostics(HWND hdlg)
         }
         GlobalFree(block);
     }
-    MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось скопировать отчёт. Повторите попытку." :
-                L"Could not copy diagnostics. Try again.",
-                cisRussian(hdlg) ? L"Диагностика" : L"Diagnostics", MB_ICONERROR | MB_OK);
+    MessageBoxW(hdlg, cisText(hdlg, CIS_T_COULD_NOT_COPY_DIAGNOSTICS_TRY),
+                cisText(hdlg, CIS_T_DIAGNOSTICS), MB_ICONERROR | MB_OK);
 }
 
 /* Display the version embedded in this DLL and its SQLite runtime. */
 static void
 ShowBuildVersions(HWND hdlg)
 {
-    char text[96];
+    WCHAR wide[128];
     const char *version = sqlite3_libversion();
-    if (cisRussian(hdlg)) {
-        WCHAR wide[128];
-        _snwprintf(wide, ARRAYSIZE(wide), L"Версия SQLite: %.64hs", version ? version : "?");
-        SetDlgItemTextW(hdlg, IDC_SQLITE_VERSION, wide);
-        SetDlgItemTextA(hdlg, IDC_CIS_VERSION, CIS_PACKAGE_VERSION);
-        _snwprintf(wide, ARRAYSIZE(wide), L"Драйвер: %u бит     Кодовая страница Windows: %u     OEM: %u",
-                  (unsigned)(sizeof(void *) * 8), GetACP(), GetOEMCP());
-        SetDlgItemTextW(hdlg, IDC_PLATFORM, wide);
-        return;
-    }
-
-    snprintf(text, sizeof (text), "SQLite runtime: %s",
-             version && version[0] ? version : "unavailable");
-    SetDlgItemTextA(hdlg, IDC_SQLITE_VERSION, text);
+    _snwprintf(wide, ARRAYSIZE(wide), cisText(hdlg, CIS_T_SQLITE_VERSION),
+               version && version[0] ? version : "?");
+    SetDlgItemTextW(hdlg, IDC_SQLITE_VERSION, wide);
     SetDlgItemTextA(hdlg, IDC_CIS_VERSION, CIS_PACKAGE_VERSION);
-    snprintf(text, sizeof (text), "Driver: %u-bit     Windows ANSI code page: %u     OEM: %u",
-             (unsigned) (sizeof (void *) * 8), GetACP(), GetOEMCP());
-    SetDlgItemTextA(hdlg, IDC_PLATFORM, text);
+    _snwprintf(wide, ARRAYSIZE(wide), cisText(hdlg, CIS_T_PLATFORM),
+               (unsigned)(sizeof(void *) * 8), GetACP(), GetOEMCP());
+    SetDlgItemTextW(hdlg, IDC_PLATFORM, wide);
 }
 
 /* Test the current filename without saving the DSN or creating a database.
@@ -34639,7 +34589,6 @@ TestDatabaseConnection(HWND hdlg)
 {
 #if defined(HAVE_SQLITE3VFS) && (HAVE_SQLITE3VFS)
     WCHAR name[1040], expanded[32768];
-    char message[512];
     WCHAR wide[512];
     char *utf8;
     sqlite3 *db = NULL;
@@ -34648,37 +34597,29 @@ TestDatabaseConnection(HWND hdlg)
     UINT icon = MB_ICONERROR;
 
     if (!GetDlgItemTextW(hdlg, IDC_DBNAME, name, array_size(name))) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Сначала выберите существующий файл базы." :
-                L"Select an existing database file first.",
-                cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_SELECT_AN_EXISTING_DATABASE_FILE),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | MB_ICONERROR);
         return;
     }
     length = ExpandEnvironmentStringsW(name, expanded, array_size(expanded));
     if (!length || length > array_size(expanded)) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось раскрыть переменные в пути к базе." :
-                L"Cannot expand the database filename.",
-                cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_CANNOT_EXPAND_THE_DATABASE_FILENAME),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | MB_ICONERROR);
         return;
     }
     /* Reject SQLite special names and URIs: the probe must not silently
      * select an in-memory database or allow a URI to override its mode. */
     if (!expanded[0] || wcscmp(expanded, L":memory:") == 0 ||
         _wcsnicmp(expanded, L"file:", 5) == 0) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Выберите обычный файл базы вместо URI SQLite или :memory:." :
-                L"Select a regular database filename, not a SQLite URI or :memory:.",
-                cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_SELECT_A_REGULAR_DATABASE_FILENAME),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | MB_ICONERROR);
         return;
     }
     /* Keep the selected path in Unicode until the SQLite call. */
     utf8 = uc_to_utf(expanded, SQL_NTS);
     if (!utf8) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось преобразовать имя файла базы." :
-                L"Cannot convert the database filename.",
-                cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_CANNOT_CONVERT_THE_DATABASE_FILENAME),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | MB_ICONERROR);
         return;
     }
     rc = sqlite3_open_v2(utf8, &db, SQLITE_OPEN_READONLY, NULL);
@@ -34689,32 +34630,20 @@ TestDatabaseConnection(HWND hdlg)
                           NULL, NULL, NULL);
     }
     if (rc == SQLITE_OK) {
-        snprintf(message, sizeof (message), cisRussian(hdlg) ?
-                 "Подключение только для чтения выполнено.\nСхема базы доступна.\nSQLite: %s" :
-                 "Connection successful (read-only).\n"
-                 "Database schema is readable.\nSQLite runtime: %s",
-                 sqlite3_libversion());
+        _snwprintf(wide, ARRAYSIZE(wide)-1, cisText(hdlg, CIS_T_CONNECTION_OK),
+                   sqlite3_libversion());
         icon = MB_ICONINFORMATION;
     } else {
-        snprintf(message, sizeof (message),
-                 cisRussian(hdlg) ? "Ошибка подключения (SQLite %d).\n%s" : "Connection failed (SQLite error %d).\n%s",
-                 rc, db ? sqlite3_errmsg(db) : "No database handle");
+        const WCHAR *detail = db ? (const WCHAR *)sqlite3_errmsg16(db) : NULL;
+        _snwprintf(wide, ARRAYSIZE(wide)-1, cisText(hdlg, CIS_T_CONNECTION_FAILED),
+                   rc, detail ? detail : L"SQLite");
     }
-    if (db) {
-        sqlite3_close(db);
-    }
-    if (!MultiByteToWideChar(CP_UTF8, 0, message, -1, wide,
-                             (int) (sizeof (wide) / sizeof (wide[0])))) {
-        MessageBoxA(hdlg, message, "SQLite3 ODBC - Test database",
-                    MB_OK | icon);
-    } else {
-        MessageBoxW(hdlg, wide, cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | icon);
-    }
+    if (db) sqlite3_close(db);
+    wide[ARRAYSIZE(wide)-1] = 0;
+    MessageBoxW(hdlg, wide, cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | icon);
 #else
-    MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"В этой сборке нет проверки подключения только для чтения." :
-                L"Read-only connection test is unavailable in this build.",
-                cisRussian(hdlg) ? L"SQLite3 ODBC — проверка базы" : L"SQLite3 ODBC - Test database", MB_OK | MB_ICONERROR);
+    MessageBoxW(hdlg, cisText(hdlg, CIS_T_READ_ONLY_CONNECTION_TEST_IS),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_TEST_DATABASE), MB_OK | MB_ICONERROR);
 #endif
 }
 
@@ -34744,10 +34673,8 @@ ReadQueryTimeout(HWND dialog, SETUPDLG *setup)
     if (GetWindowTextLengthA(GetDlgItem(dialog, IDC_QUERY_SECONDS)) >= (int) sizeof (text) ||
         !GetDlgItemTextA(dialog, IDC_QUERY_SECONDS, text, sizeof (text)) ||
         !parse_query_seconds(text, &seconds)) {
-        MessageBoxW(dialog, cisRussian(dialog) ?
-                L"На вкладке «База» укажите время запроса от 0 до 4294967295 секунд." :
-                L"General: enter a query timeout from 0 to 4294967295 seconds.",
-                cisRussian(dialog) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_OK | MB_ICONEXCLAMATION);
+        MessageBoxW(dialog, cisText(dialog, CIS_T_GENERAL_ENTER_A_QUERY_TIMEOUT),
+                cisText(dialog, CIS_T_SQLITE3_ODBC_SETUP), MB_OK | MB_ICONEXCLAMATION);
         return FALSE;
     }
     sprintf(setup->attr[KEY_QUERY_TIMEOUT].attr, "%u", (unsigned) seconds);
@@ -34760,10 +34687,8 @@ ReadCatalogMode(HWND hdlg, SETUPDLG *setupdlg)
 {
     LRESULT i = SendDlgItemMessageA(hdlg, IDC_CATALOGMODE, CB_GETCURSEL, 0, 0);
     if (i < 0 || i >= (LRESULT) array_size(catalog_modes)) {
-        MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Выберите режим совместимости каталога." :
-                L"Select a catalog compatibility mode.",
-                cisRussian(hdlg) ? L"Настройка SQLite3 ODBC" : L"SQLite3 ODBC Setup", MB_OK | MB_ICONEXCLAMATION);
+        MessageBoxW(hdlg, cisText(hdlg, CIS_T_SELECT_A_CATALOG_COMPATIBILITY_MODE),
+                cisText(hdlg, CIS_T_SQLITE3_ODBC_SETUP), MB_OK | MB_ICONEXCLAMATION);
         return FALSE;
     }
     strcpy(setupdlg->attr[KEY_CATALOGMODE].attr, catalog_modes[i]);
@@ -34822,11 +34747,13 @@ ConnectionReadOnlyChoice(HWND dlg)
 static void
 UpdateConnectionReadOnlyControl(HWND dlg)
 {
-    static const WCHAR *const notes[][4] = {
-        { L"", L"Needs both options above", L"Read-only still applies", L"May allow writes" },
-        { L"", L"Нужны оба флажка выше", L"Только чтение", L"Возможна запись" }
+    static const enum CisText notes[] = {
+        CIS_T_EMPTY,
+        CIS_T_NEEDS_BOTH_OPTIONS_ABOVE,
+        CIS_T_READ_ONLY_STILL_APPLIES,
+        CIS_T_MAY_ALLOW_WRITES
     };
-    SetDlgItemTextW(dlg, IDC_CONNECTION_RO_NOTE, notes[!!cisRussian(dlg)][ConnectionReadOnlyChoice(dlg)]);
+    SetDlgItemTextW(dlg, IDC_CONNECTION_RO_NOTE, cisText(dlg, notes[ConnectionReadOnlyChoice(dlg)]));
 }
 
 static BOOL
@@ -34834,7 +34761,6 @@ ConfirmConnectionReadOnly(HWND dlg, SETUPDLG *setup)
 {
     const char *dsn = setup->attr[KEY_DSN].attr;
     enum ReadOnlyChoice choice = ConnectionReadOnlyChoice(dlg);
-    const char *message;
 
     /* The OrCAD CIS preset has its own explicit preview and confirmation. */
     if (choice == RO_HONOR || presets[setup->preset].cis) return TRUE;
@@ -34844,22 +34770,9 @@ ConfirmConnectionReadOnly(HWND dlg, SETUPDLG *setup)
          (dsn_policy(dsn, "ForceDSNDatabase") && dsn_policy(dsn, "AdvisoryAccessMode") &&
           !dsn_policy(dsn, "ReadOnly") && !dsn_policy(dsn, "UnicodeSearch")))) return TRUE;
 
-    if (cisRussian(dlg)) {
-        const WCHAR *warning = choice == RO_OVERRIDE ?
-            L"Любое приложение сможет записывать через этот DSN вопреки ReadOnly=1 в строке подключения. "
-            L"Используйте отдельный DSN.\n\nСохранить разрешение?" :
-            L"Игнорирование ReadOnly=1 пока не действует. Запись станет возможной, если включить оба "
-            L"параметра выше и снять защиту от записи.\n\nСохранить неактивный параметр?";
-        return MessageBoxW(dlg, warning, L"Подтверждение отмены ReadOnly",
-                           MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
-    }
-    message = choice == RO_OVERRIDE ?
-        "Any application using this DSN may write despite ReadOnly=1 in its connection string. "
-        "Use a dedicated DSN.\n\nSave this override?" :
-        "Ignore ReadOnly=1 is currently inactive. It can allow writes later when Use DSN database only "
-        "and Ignore app read-only hint are both enabled and read-only protections are off."
-        "\n\nSave this inactive option?";
-    return MessageBoxA(dlg, message, "Confirm ReadOnly override",
+    return MessageBoxW(dlg, cisText(dlg, choice == RO_OVERRIDE ?
+                          CIS_T_CONFIRM_WRITE : CIS_T_CONFIRM_PENDING),
+                       cisText(dlg, CIS_T_CONFIRM_READONLY_OVERRIDE),
                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES;
 }
 
@@ -34868,38 +34781,20 @@ ChoosePreset(HWND dlg, SETUPDLG *setup)
 {
     int i = (int) SendDlgItemMessageA(dlg, IDC_PRESET, CB_GETCURSEL, 0, 0);
     WCHAR msg[768];
-    BOOL ru = cisRussian(dlg);
 
     if (i <= 0 || i >= (int) array_size(presets)) {
         setup->preset = 0;
         return;
     }
     /* All substitutions below are fixed preset names and literals. */
-    _snwprintf(msg, ARRAYSIZE(msg)-1, ru ?
-             L"Применить набор %hs?\n\nOEMCP: %d\nForceOEMCP: %d\nNoWCHAR: %d\n"
-             L"Каталог: Standard (без каталога)\nТолько база из DSN: %d\n"
-             L"Игнорировать запрос чтения: %d\nИгнорировать ReadOnly=1 в строке: %d\n%ls\n\n"
-             L"Остальные параметры сохранятся. Для записи настроек нажмите ОК." :
-             L"Apply %hs to this dialog?\n\nOEMCP: %d\nForceOEMCP: %d\nNoWCHAR: %d\n"
-             L"Catalog: Standard (no catalog)\nUse DSN database only: %d\n"
-             L"Ignore app read-only hint: %d\nIgnore ReadOnly=1 in connection string: %d\n%ls\n\n"
-             L"Other settings stay unchanged. Click OK in Setup to save.",
+    _snwprintf(msg, ARRAYSIZE(msg)-1, cisText(dlg, CIS_T_PRESET_PROMPT),
              presets[i].name, presets[i].oem, presets[i].force, presets[i].ansi,
              presets[i].cis, presets[i].cis, presets[i].cis,
-             presets[i].cis ? (ru ?
-                 L"DECIMAL: 0\nЛюбое приложение сможет писать через этот DSN вопреки ReadOnly=1. "
-                 L"Режимы «Только чтение» и «Поиск Unicode» сохраняют защиту." :
-                 L"Decimal SQL types: Off\nAny app using this DSN can write despite ReadOnly=1 in its connection string. "
-                 L"Open read-only and Unicode search still prevent writes.")
-             : presets[i].dblib ? (ru ?
-                 L"Не создавать базу: 1\nВсегда сообщать BIGINT: 0\nBIGINT как текст: 0\n"
-                 L"«Только чтение» и «Поиск Unicode» не меняются." :
-                 L"Do not create database: On\nAlways report BIGINT: Off\n"
-                 L"BIGINT as text: Off\nOpen read-only and Unicode search stay unchanged.")
-             : (ru ? L"ReadOnly=1 запрещает запись в основную базу." :
-                 L"ReadOnly=1 prevents writes to the main database."));
+             presets[i].cis ? cisText(dlg, CIS_T_PRESET_CIS)
+             : presets[i].dblib ? cisText(dlg, CIS_T_PRESET_DBLIB)
+             : cisText(dlg, CIS_T_PRESET_READONLY));
     msg[ARRAYSIZE(msg)-1] = 0;
-    if (MessageBoxW(dlg, msg, ru ? L"Проверка набора параметров" : L"Preview preset",
+    if (MessageBoxW(dlg, msg, cisText(dlg, CIS_T_PREVIEW_PRESET),
                     MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) {
         SendDlgItemMessageA(dlg, IDC_PRESET, CB_SETCURSEL, setup->preset, 0);
         return;
@@ -34934,24 +34829,14 @@ ReadJournal(HWND dlg, SETUPDLG *setup)
     if (i) {
         if (IsDlgButtonChecked(dlg, IDC_MAIN_RO) ||
             IsDlgButtonChecked(dlg, IDC_UNICODESEARCH)) {
-            MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Для базы только для чтения или просмотра выберите «Не менять»." :
-                L"Select Leave unchanged for a read-only or preview DSN.",
-                cisRussian(dlg) ? L"Режим журнала" : L"Journal mode", MB_OK | MB_ICONWARNING);
+            MessageBoxW(dlg, cisText(dlg, CIS_T_SELECT_LEAVE_UNCHANGED_FOR_A),
+                cisText(dlg, CIS_T_JOURNAL_MODE), MB_OK | MB_ICONWARNING);
             return FALSE;
         }
-        _snwprintf(msg, ARRAYSIZE(msg)-1, cisRussian(dlg) ?
-                 L"Запрашивать %hs при каждом подключении с записью?\n\n"
-                 L"Переход на WAL и обратно может изменить базу навсегда. OFF и MEMORY могут привести "
-                 L"к потере или повреждению данных при сбое. «Не менять» прекращает запросы, "
-                 L"но не отменяет прежние изменения." :
-                 L"Request %hs at each writable connection?\n\n"
-                 L"Switching into or out of WAL can permanently change the database. "
-                 L"OFF and MEMORY may cause data loss or corruption after a failure. "
-                 L"Leave unchanged stops requests but does not undo a previous change.",
+        _snwprintf(msg, ARRAYSIZE(msg)-1, cisText(dlg, CIS_T_JOURNAL_PROMPT),
                  journalModes[i]);
         msg[ARRAYSIZE(msg)-1] = 0;
-        if (MessageBoxW(dlg, msg, cisRussian(dlg) ? L"Режим журнала" : L"Journal mode",
+        if (MessageBoxW(dlg, msg, cisText(dlg, CIS_T_JOURNAL_MODE),
                         MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES) return FALSE;
     }
     strcpy(mode->attr, journalModes[i]);
@@ -34966,252 +34851,118 @@ enum SettingsPage { PAGE_GENERAL, PAGE_COMPAT, PAGE_ADVANCED, PAGE_ENGINE, PAGE_
 static const struct {
     int id;
     enum SettingsPage page;
-    const WCHAR *help, *helpRu;
+    enum CisText help;
 } settingsFields[] = {
-    { IDC_DSNAMETEXT, PAGE_GENERAL, NULL, NULL },
-    { IDC_DSNAME, PAGE_GENERAL,
-      L"ODBC data source name used by client applications.",
-      L"Имя источника данных ODBC для клиентских приложений." },
-    { IDC_DESCTEXT, PAGE_GENERAL, NULL, NULL },
-    { IDC_DESC, PAGE_GENERAL,
-      L"Optional description shown in the ODBC administrator.",
-      L"Необязательное описание для администратора ODBC." },
-    { IDC_PROMPT_NOTE, PAGE_GENERAL, NULL, NULL },
-    { IDC_DBNAMETEXT, PAGE_GENERAL, NULL, NULL },
-    { IDC_DBNAME, PAGE_GENERAL,
-      L"SQLite database file. Use Browse to select a file.",
-      L"Файл базы SQLite. Нажмите «Обзор» для выбора файла." },
-    { IDC_BROWSE, PAGE_GENERAL,
-      L"Select a SQLite database file.",
-      L"Выберите файл базы SQLite." },
-    { IDC_NOCREAT, PAGE_GENERAL,
-      L"Fail if the database is missing. By itself this allows writes to existing files.",
-      L"Запретить создание отсутствующей базы. Запись в существующий файл остаётся возможной." },
-    { IDC_MAIN_RO, PAGE_GENERAL,
-      L"Open an existing main database for reading only. TEMP is allowed. A stored DSN restriction always applies.",
-      L"Открыть основную базу только для чтения. TEMP разрешён. Сохранённое ограничение DSN действует всегда." },
-    { IDC_FKSUPPORT, PAGE_GENERAL,
-      L"Enforce foreign key constraints for this connection.",
-      L"Проверять ограничения внешних ключей в этом подключении." },
-    { IDC_QUERY_LABEL, PAGE_GENERAL, NULL, NULL },
-    { IDC_QUERY_SECONDS, PAGE_GENERAL,
-      L"Seconds per execution or fetch, including lock waits. Zero disables the limit. Applications can override it per statement.",
-      L"Время выполнения или чтения в секундах с учётом блокировок. Ноль отключает лимит. Приложение может изменить его для отдельного запроса." },
-    { IDC_TONAMETEXT, PAGE_GENERAL, NULL, NULL },
-    { IDC_TONAME, PAGE_GENERAL,
-      L"Wait for database locks, in milliseconds (1 to 1000000). This does not limit query duration.",
-      L"Ожидание снятия блокировки от 1 до 1000000 мс. Не ограничивает время запроса." },
-    { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL,
-      L"Set the lock timeout to 100000 milliseconds (100 seconds).",
-      L"Установить ожидание блокировки 100000 мс (100 с)." },
-    { IDC_PRESET_LABEL, PAGE_COMPAT, NULL, NULL },
-    { IDC_PRESET, PAGE_COMPAT,
-      L"Preview settings before applying. Altium DbLib uses native BIGINT and requires an existing file. Custom keeps current values. Saved DSNs reopen as Custom.",
-      L"Показать изменения до применения. Altium DbLib использует BIGINT и существующий файл. Ручной режим сохраняет значения. При открытии DSN выбран ручной режим." },
-    { IDC_TEXT_GROUP, PAGE_COMPAT, NULL, NULL },
-    { IDC_OEMCP, PAGE_COMPAT,
-      L"Convert CHAR data using the Windows code page instead of UTF-8. Wide buffers remain UTF-16.",
-      L"Преобразовать CHAR по кодовой странице Windows вместо UTF-8. Широкие буферы используют UTF-16." },
-    { IDC_FORCEOEMCP, PAGE_COMPAT,
-      L"Always enable Windows conversion for this DSN, even if a client sends OEMCP=0.",
-      L"Применять кодовую страницу Windows для этого DSN даже при OEMCP=0 у клиента." },
-    { IDC_STRICT_OEMCP, PAGE_COMPAT,
-      L"When OEMCP or ForceOEMCP is active, reject CHAR data that cannot round-trip exactly (SQLSTATE 22018). Off allows substitutions. Wide and binary data are unchanged.",
-      L"При OEMCP или ForceOEMCP отклонять необратимое преобразование CHAR с ошибкой 22018. Иначе возможна подстановка символов. Широкие и двоичные данные не меняются." },
-    { IDC_NOWCHAR, PAGE_COMPAT,
-      L"Report ANSI SQL text types to legacy clients. This can change default buffers and does not select a code page.",
-      L"Сообщать старым клиентам текстовые типы ANSI. Может изменить тип буфера по умолчанию. Не выбирает кодовую страницу." },
-    { IDC_BIGINT_TEXT, PAGE_COMPAT,
-      L"Report declared BIGINT columns as 20-character text for clients that read integers into 32 bits. INTEGER columns and stored values stay unchanged.",
-      L"Представлять BIGINT как текст длиной 20 символов для 32-битных целых у клиента. Не меняет INTEGER и хранимые значения." },
-    { IDC_DECIMAL_TYPES, PAGE_COMPAT,
-      L"Report DECIMAL(p,s) and NUMERIC(p,s) with declared precision and scale. SQL_C_DEFAULT returns narrow text. SQLite storage and rounding stay unchanged.",
-      L"Сообщать точность и масштаб DECIMAL(p,s) и NUMERIC(p,s). SQL_C_DEFAULT возвращает узкий текст. Хранение и округление SQLite не меняются." },
-    { IDC_CATALOGTEXT, PAGE_COMPAT, NULL, NULL },
-    { IDC_CATALOGMODE, PAGE_COMPAT,
-      L"Standard omits the catalog. Main reports main. Auto uses legacy Excel and MS Query detection.",
-      L"Standard скрывает каталог. Main возвращает main. Авто включает прежнее определение Excel и MS Query." },
-    { IDC_BIGINT, PAGE_COMPAT,
-      L"Report integer columns as BIGINT for clients that expect 64-bit integers.",
-      L"Сообщать целые столбцы как BIGINT для клиентов с поддержкой 64-битных целых." },
-    { IDC_ILIKE, PAGE_COMPAT,
-      L"Translate ILIKE to SQLite LIKE. This alone does not enable Unicode case folding.",
-      L"Заменять ILIKE на LIKE. Сопоставление регистра Unicode включается отдельно." },
-    { IDC_UNICODESEARCH, PAGE_COMPAT,
-      L"Read-only Unicode LIKE, LOWER and UPPER. Incompatible with LoadExt, AttachAs and JournalMode.",
-      L"LIKE, LOWER и UPPER для Unicode в режиме чтения. Несовместимо с LoadExt, AttachAs и JournalMode." },
-    { IDC_DSN_DATABASE, PAGE_COMPAT,
-      L"Always use the saved database for this DSN, even when the application sends a different path. This can redirect writes.",
-      L"Всегда использовать базу из DSN, даже если приложение указало другой путь. Это может перенаправить запись." },
-    { IDC_ADVISORY_RO, PAGE_COMPAT,
-      L"Treat SQL_MODE_READ_ONLY as a hint. A connection string with ReadOnly=1 has a separate setting below.",
-      L"Считать SQL_MODE_READ_ONLY рекомендацией. Для ReadOnly=1 в строке подключения есть отдельный параметр ниже." },
-    { IDC_CONNECTION_RO_NOTE, PAGE_COMPAT, NULL, NULL },
-    { IDC_IGNORE_CONNECTION_RO, PAGE_COMPAT,
-      L"Requires Use DSN database only and Ignore app read-only hint. The choice is saved even when inactive. Any client may then write despite ReadOnly=1. Open read-only and Unicode search still apply.",
-      L"Требуются параметры «Только база из DSN» и «Игнорировать запрос чтения». Выбор сохраняется и в неактивном состоянии. После включения любой клиент сможет писать вопреки ReadOnly=1. «Только чтение» и «Поиск Unicode» сохраняют защиту." },
-    { IDC_JOURNAL_LABEL, PAGE_ADVANCED, NULL, NULL },
-    { IDC_JOURNAL, PAGE_ADVANCED,
-      L"Requested at writable connect. WAL can persist in the database. Leave unchanged sends no request. OFF and MEMORY risk data loss.",
-      L"Запрашивать при подключении с записью. WAL может сохраниться в базе. «Не менять» не отправляет запрос. OFF и MEMORY могут привести к потере данных." },
-    { IDC_SYNCPTEXT, PAGE_ADVANCED, NULL, NULL },
-    { IDC_SYNCP, PAGE_ADVANCED,
-      L"SQLite write synchronization. The driver defaults to NORMAL. OFF reduces protection against power loss.",
-      L"Синхронизация записи SQLite. По умолчанию NORMAL. OFF снижает защиту при отключении питания." },
-    { IDC_SHORTNAM, PAGE_ADVANCED,
-      L"Request short column names from SQLite.",
-      L"Запросить у SQLite короткие имена столбцов." },
-    { IDC_LONGNAM, PAGE_ADVANCED,
-      L"Request table-qualified column names for result metadata.",
-      L"Включать имя таблицы в имена столбцов результата." },
-    { IDC_JDCONV, PAGE_ADVANCED,
-      L"Use Julian day numbers for date and time conversion.",
-      L"Использовать юлианские дни для преобразования даты и времени." },
-    { IDC_MULTI_SQL, PAGE_ADVANCED,
-      L"Allow direct and prepared batches with optional ? inputs. SQLMoreResults runs each next command, including writes. Use only with trusted SQL.",
-      L"Разрешить пакеты SQL с параметрами ?. SQLMoreResults выполняет следующую команду, включая запись. Только для доверенного SQL." },
-    { IDC_CURSOR_VALUES, PAGE_ADVANCED,
-      L"Default to SQL_CONCUR_VALUES. Cursor updates and deletes compare all selected columns. On conflict (01001), refresh before retrying. Explicit application settings take priority.",
-      L"По умолчанию SQL_CONCUR_VALUES. Изменение и удаление сверяют все выбранные столбцы. При конфликте 01001 обновите данные. Настройки приложения имеют приоритет." },
-    { IDC_EXACT_SHADOW, PAGE_ADVANCED,
-      L"Allow ODBC metadata for SQLite shadow tables by exact name only. Escape _ and % in patterns. Does not change SQL access or allow cursor writes.",
-      L"Запрашивать метаданные теневых таблиц SQLite по точному имени. Экранируйте _ и %. Не меняет доступ SQL и не разрешает запись через курсор." },
-    { IDC_TRUNCATE_TS, PAGE_COMPAT,
-      L"Allow excess fractional seconds to be truncated on TIMESTAMP writes from text or a timestamp structure. Off returns 22008 on precision loss.",
-      L"Отбрасывать лишние цифры долей секунды при записи TIMESTAMP из текста или структуры. Иначе потеря точности вызывает ошибку 22008." },
-    { IDC_STRICT_LENGTH, PAGE_COMPAT,
-      L"Check declared byte counts for text and binary SQLPutData transfers. Off accepts the actual size. On reports Y for SQL_NEED_LONG_DATA_LEN and rejects excess or missing bytes.",
-      L"Проверять длину текста и двоичных данных SQLPutData. При включении SQL_NEED_LONG_DATA_LEN сообщает Y, а лишние и недостающие байты вызывают ошибку. Иначе используется фактическая длина." },
-    { IDC_LEGACY_TIME_TEXT, PAGE_COMPAT,
-      L"Pass text to TIME and TIMESTAMP unchanged, including invalid dates, offsets and excess digits. Off checks these inputs and converts offsets to UTC.",
-      L"Передавать текст TIME и TIMESTAMP без проверки дат, смещений и лишних цифр. Иначе проверять и преобразовывать в UTC." },
-    { IDC_EXACT_DECIMAL, PAGE_ADVANCED,
-      L"Fractional decimal conversions: off uses shortest decimal, on uses exact binary (DOUBLE 1.15 to 1.14 at scale 2). Whole values always retain all digits.",
-      L"Для дробных чисел использовать точное двоичное значение вместо кратчайшей записи (DOUBLE 1.15 даёт 1.14 при масштабе 2). Целые сохраняют все цифры." },
-    { IDC_PARAM_METADATA, PAGE_COMPAT,
-      L"Unchecked: Auto infers parameter types from simple SQL. Checked: Legacy reports unbound parameters as long text. Explicit bindings take priority.",
-      L"Авто определяет типы по простым SQL. Прежний режим сообщает длинный текст для непривязанных параметров. Явная привязка имеет приоритет." },
-    { IDC_STEPAPI, PAGE_ADVANCED,
-      L"Use SQLite stepping for eligible queries. Cursor and fetching behavior may differ.",
-      L"Пошаговое выполнение SQLite для подходящих запросов. Может изменить поведение курсора и выборки." },
-    { IDC_NOTXN, PAGE_ADVANCED,
-      L"Autocommit only. Reject ODBC manual commit requests. Leave off for applications that need rollback.",
-      L"Только автоматическая фиксация. Отклонять ручную фиксацию ODBC. Оставьте выключенным, если приложению нужен откат." },
-    { IDC_LOADEXTTEXT, PAGE_ADVANCED, NULL, NULL },
-    { IDC_LOADEXT, PAGE_ADVANCED,
-      L"Comma-separated SQLite extension modules to load when connecting. Leave empty for normal use.",
-      L"Модули расширений SQLite через запятую. Обычно поле оставляют пустым." },
-    { IDC_ATTASTEXT, PAGE_ADVANCED, NULL, NULL },
-    { IDC_ATTAS, PAGE_ADVANCED,
-      L"Comma-separated aliases for attaching the same database file.",
-      L"Псевдонимы для подключения того же файла через запятую." },
-    { IDC_EXT_NOTE, PAGE_ADVANCED, NULL, NULL },
-    { IDC_ENGINE_CACHE_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_CACHE, PAGE_ENGINE,
-      L"Page cache target. Positive for pages, negative for KiB, zero for a zero target.",
-      L"Размер кэша. Положительное число задаёт страницы, отрицательное — КиБ, ноль — нулевой размер." },
-    { IDC_ENGINE_MMAP_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_MMAP, PAGE_ENGINE,
-      L"Maximum mapped bytes for the main database. Zero disables mapping.",
-      L"Максимум байт отображения основной базы в память. Ноль отключает отображение." },
-    { IDC_ENGINE_TEMP_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_TEMP, PAGE_ENGINE,
-      L"Temporary storage. Also accepts 0 for Default, 1 for File or 2 for Memory.",
-      L"Временное хранение. Допустимы также 0 (Default), 1 (File), 2 (Memory)." },
-    { IDC_ENGINE_WAL_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_WAL, PAGE_ENGINE,
-      L"WAL auto-checkpoint threshold in pages. Zero turns automatic checkpoints off. Does not enable WAL.",
-      L"Порог автоматической контрольной точки WAL в страницах. Ноль отключает её. Параметр не включает WAL." },
-    { IDC_ENGINE_JOURNAL_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_JOURNAL, PAGE_ENGINE,
-      L"Retained journal size after reset. Use -1 for no limit or 0 to truncate.",
-      L"Размер журнала после сброса. −1 без ограничений, 0 обрезает файл." },
-    { IDC_ENGINE_SQL_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_SQL, PAGE_ENGINE,
-      L"SQL text limit from 1 to 1000000000 bytes. Small limits can prevent catalog queries.",
-      L"Длина SQL от 1 до 1000000000 байт. Малый лимит может помешать запросам каталога." },
-    { IDC_ENGINE_VALUE_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_VALUE, PAGE_ENGINE,
-      L"Value and encoded row limit from 30 to 1000000000 bytes.",
-      L"Размер значения или кодированной строки от 30 до 1000000000 байт." },
-    { IDC_ENGINE_VARIABLE_LABEL, PAGE_ENGINE, NULL, NULL },
-    { IDC_ENGINE_VARIABLE, PAGE_ENGINE,
-      L"Largest SQLite parameter number, 0 to 32766. Zero disables bound parameters.",
-      L"Наибольший номер параметра SQLite от 0 до 32766. Ноль запрещает привязку." },
-    { IDC_ENGINE_NOTE, PAGE_ENGINE, NULL, NULL },
-    { IDC_INCREMENTAL_BLOB, PAGE_ENGINE,
-      L"Read one BLOB by rowid in a forward-only cursor. Strict data lengths also allow fixed-size rowid writes. Finish promptly to release locks.",
-      L"Читать BLOB по rowid однонаправленным курсором. Строгая длина позволяет запись фиксированного размера по rowid. Завершайте быстро, чтобы освободить блокировки." },
-    { IDC_METRICS, PAGE_METRICS,
-      L"Create a separate CSV for each connection. No SQL, parameter values or paths.",
-      L"Отдельный CSV для каждого подключения без SQL, значений параметров и путей." },
-    { IDC_METRICS_LABEL, PAGE_METRICS, NULL, NULL },
-    { IDC_METRICS_DIR, PAGE_METRICS,
-      L"Existing absolute folder. Clear to use the temporary folder.",
-      L"Абсолютный путь к существующей папке. Очистите для использования временной папки." },
-    { IDC_METRICS_NOTE, PAGE_METRICS, NULL, NULL },
-    { IDC_TRACETEXT, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_TRACEFILE, PAGE_DIAGNOSTICS,
-      L"Save a path to enable SQL tracing on reconnect. Clear and save to disable.",
-      L"Сохраните путь для трассировки SQL при следующем подключении. Для отключения очистите путь и сохраните." },
-    { IDC_TRACE_BROWSE, PAGE_DIAGNOSTICS,
-      L"Choose a dedicated local trace file.",
-      L"Выберите отдельный локальный файл для трассировки." },
-    { IDC_TRACE_CHECK, PAGE_DIAGNOSTICS,
-      L"Test append access now. This can create an empty file even if you cancel.",
-      L"Проверить возможность добавления данных. Пустой файл может появиться даже после отмены." },
-    { IDC_TRACE_NOTE, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_VERSION_GROUP, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_SQLITE_VERSION, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_BUILDTEXT, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_CIS_VERSION, PAGE_DIAGNOSTICS,
-      L"Package version embedded in the loaded driver.",
-      L"Версия пакета в загруженном драйвере." },
-    { IDC_PLATFORM, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS,
-      L"Copy build, SQLite version and pending trace status. Paths and SQL are excluded.",
-      L"Копировать версию сборки, SQLite и состояние трассировки без путей и SQL." },
-    { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, NULL, NULL },
-    { IDC_AC_EDIT, PAGE_ACCESS,
-      L"Choose a table or view, then select the operations and columns to grant.",
-      L"Выберите таблицу или представление и разрешённые операции и столбцы." },
-    { IDC_AC_ENABLE, PAGE_ACCESS,
-      L"Apply only the listed grants to this named DSN. An empty list denies all table data.",
-      L"Разрешить для этого DSN только перечисленные операции. Пустой список закрывает доступ ко всем данным таблиц." },
-    { IDC_AC_NOTE, PAGE_ACCESS, NULL, NULL },
-    { IDC_AC_RULES, PAGE_ACCESS,
-      L"Edit rules to change this list. An asterisk means all columns. Rules are checked on reconnect.",
-      L"Изменяйте список в редакторе правил. Звёздочка означает все столбцы. Проверка выполняется при подключении." },
-    { IDC_MF_ENABLE, PAGE_FILES,
-      L"Open the named files on reconnect. Disable to use only General without losing the list.",
-      L"Открывать указанные файлы при подключении. Отключите для использования только основной базы с сохранением списка." },
-    { IDC_MF_ADD, PAGE_FILES, NULL, NULL },
-    { IDC_MF_REMOVE, PAGE_FILES, NULL, NULL },
-    { IDC_MF_TEST, PAGE_FILES,
-      L"Check pending files and actual SQLite access without saving or creating databases.",
-      L"Проверить файлы и фактический доступ SQLite без сохранения и создания баз." },
-    { IDC_MF_LIST, PAGE_FILES, NULL, NULL },
-    { IDC_MF_ALIAS_LABEL, PAGE_FILES, NULL, NULL },
-    { IDC_MF_ALIAS, PAGE_FILES,
-      L"Unique ASCII letters, digits and underscores. Start with a letter or underscore. main and temp are reserved.",
-      L"Уникальное имя из латинских букв, цифр и подчёркиваний. Начните с буквы или подчёркивания. main и temp зарезервированы." },
-    { IDC_MF_MODE_LABEL, PAGE_FILES, NULL, NULL },
-    { IDC_MF_MODE, PAGE_FILES,
-      L"New attachments request read-only access. General read-only restricts all files.",
-      L"Для новых файлов запрашивается чтение. Режим «Только чтение» основной базы ограничивает все файлы." },
-    { IDC_MF_PATH_LABEL, PAGE_FILES, NULL, NULL },
-    { IDC_MF_PATH, PAGE_FILES, NULL, NULL },
-    { IDC_MF_BROWSE, PAGE_FILES, NULL, NULL },
-    { IDC_MF_STATUS, PAGE_FILES, NULL, NULL },
-    { IDC_MF_VIEWS, PAGE_FILES,
-      L"Define read-only TEMP views recreated on each connection.",
-      L"Определить представления TEMP только для чтения. Они создаются заново при каждом подключении." },
-    { IDC_MF_FLAT, PAGE_FILES,
-      L"Show only the selected views as tables without catalogs. Direct SQL still has access to the files.",
-      L"Показывать выбранные представления как таблицы без каталогов. Прямой SQL сохраняет доступ к файлам." },
-    { IDC_TEST_CONNECTION, PAGE_COMMON,
-      L"Read the SQLite schema without saving settings or creating a database. Does not test ODBC options.",
-      L"Читать схему SQLite без сохранения настроек и создания базы. Параметры ODBC не проверяются." }
+    { IDC_DSNAMETEXT, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_DSNAME, PAGE_GENERAL, CIS_T_HELP_DSNAME },
+    { IDC_DESCTEXT, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_DESC, PAGE_GENERAL, CIS_T_HELP_DESC },
+    { IDC_PROMPT_NOTE, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_DBNAMETEXT, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_DBNAME, PAGE_GENERAL, CIS_T_HELP_DBNAME },
+    { IDC_BROWSE, PAGE_GENERAL, CIS_T_HELP_BROWSE },
+    { IDC_NOCREAT, PAGE_GENERAL, CIS_T_HELP_NOCREAT },
+    { IDC_MAIN_RO, PAGE_GENERAL, CIS_T_HELP_MAIN_RO },
+    { IDC_FKSUPPORT, PAGE_GENERAL, CIS_T_HELP_FKSUPPORT },
+    { IDC_QUERY_LABEL, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_QUERY_SECONDS, PAGE_GENERAL, CIS_T_HELP_QUERY_SECONDS },
+    { IDC_TONAMETEXT, PAGE_GENERAL, CIS_T_EMPTY },
+    { IDC_TONAME, PAGE_GENERAL, CIS_T_HELP_TONAME },
+    { IDC_TIMEOUT_DEFAULT, PAGE_GENERAL, CIS_T_HELP_TIMEOUT_DEFAULT },
+    { IDC_PRESET_LABEL, PAGE_COMPAT, CIS_T_EMPTY },
+    { IDC_PRESET, PAGE_COMPAT, CIS_T_HELP_PRESET },
+    { IDC_TEXT_GROUP, PAGE_COMPAT, CIS_T_EMPTY },
+    { IDC_OEMCP, PAGE_COMPAT, CIS_T_HELP_OEMCP },
+    { IDC_FORCEOEMCP, PAGE_COMPAT, CIS_T_HELP_FORCEOEMCP },
+    { IDC_STRICT_OEMCP, PAGE_COMPAT, CIS_T_HELP_STRICT_OEMCP },
+    { IDC_NOWCHAR, PAGE_COMPAT, CIS_T_HELP_NOWCHAR },
+    { IDC_BIGINT_TEXT, PAGE_COMPAT, CIS_T_HELP_BIGINT_TEXT },
+    { IDC_DECIMAL_TYPES, PAGE_COMPAT, CIS_T_HELP_DECIMAL_TYPES },
+    { IDC_CATALOGTEXT, PAGE_COMPAT, CIS_T_EMPTY },
+    { IDC_CATALOGMODE, PAGE_COMPAT, CIS_T_HELP_CATALOGMODE },
+    { IDC_BIGINT, PAGE_COMPAT, CIS_T_HELP_BIGINT },
+    { IDC_ILIKE, PAGE_COMPAT, CIS_T_HELP_ILIKE },
+    { IDC_UNICODESEARCH, PAGE_COMPAT, CIS_T_HELP_UNICODESEARCH },
+    { IDC_DSN_DATABASE, PAGE_COMPAT, CIS_T_HELP_DSN_DATABASE },
+    { IDC_ADVISORY_RO, PAGE_COMPAT, CIS_T_HELP_ADVISORY_RO },
+    { IDC_CONNECTION_RO_NOTE, PAGE_COMPAT, CIS_T_EMPTY },
+    { IDC_IGNORE_CONNECTION_RO, PAGE_COMPAT, CIS_T_HELP_IGNORE_CONNECTION_RO },
+    { IDC_JOURNAL_LABEL, PAGE_ADVANCED, CIS_T_EMPTY },
+    { IDC_JOURNAL, PAGE_ADVANCED, CIS_T_HELP_JOURNAL },
+    { IDC_SYNCPTEXT, PAGE_ADVANCED, CIS_T_EMPTY },
+    { IDC_SYNCP, PAGE_ADVANCED, CIS_T_HELP_SYNCP },
+    { IDC_SHORTNAM, PAGE_ADVANCED, CIS_T_HELP_SHORTNAM },
+    { IDC_LONGNAM, PAGE_ADVANCED, CIS_T_HELP_LONGNAM },
+    { IDC_JDCONV, PAGE_ADVANCED, CIS_T_HELP_JDCONV },
+    { IDC_MULTI_SQL, PAGE_ADVANCED, CIS_T_HELP_MULTI_SQL },
+    { IDC_CURSOR_VALUES, PAGE_ADVANCED, CIS_T_HELP_CURSOR_VALUES },
+    { IDC_EXACT_SHADOW, PAGE_ADVANCED, CIS_T_HELP_EXACT_SHADOW },
+    { IDC_TRUNCATE_TS, PAGE_COMPAT, CIS_T_HELP_TRUNCATE_TS },
+    { IDC_STRICT_LENGTH, PAGE_COMPAT, CIS_T_HELP_STRICT_LENGTH },
+    { IDC_LEGACY_TIME_TEXT, PAGE_COMPAT, CIS_T_HELP_LEGACY_TIME_TEXT },
+    { IDC_EXACT_DECIMAL, PAGE_ADVANCED, CIS_T_HELP_EXACT_DECIMAL },
+    { IDC_PARAM_METADATA, PAGE_COMPAT, CIS_T_HELP_PARAM_METADATA },
+    { IDC_STEPAPI, PAGE_ADVANCED, CIS_T_HELP_STEPAPI },
+    { IDC_NOTXN, PAGE_ADVANCED, CIS_T_HELP_NOTXN },
+    { IDC_LOADEXTTEXT, PAGE_ADVANCED, CIS_T_EMPTY },
+    { IDC_LOADEXT, PAGE_ADVANCED, CIS_T_HELP_LOADEXT },
+    { IDC_ATTASTEXT, PAGE_ADVANCED, CIS_T_EMPTY },
+    { IDC_ATTAS, PAGE_ADVANCED, CIS_T_HELP_ATTAS },
+    { IDC_EXT_NOTE, PAGE_ADVANCED, CIS_T_EMPTY },
+    { IDC_ENGINE_CACHE_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_CACHE, PAGE_ENGINE, CIS_T_HELP_ENGINE_CACHE },
+    { IDC_ENGINE_MMAP_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_MMAP, PAGE_ENGINE, CIS_T_HELP_ENGINE_MMAP },
+    { IDC_ENGINE_TEMP_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_TEMP, PAGE_ENGINE, CIS_T_HELP_ENGINE_TEMP },
+    { IDC_ENGINE_WAL_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_WAL, PAGE_ENGINE, CIS_T_HELP_ENGINE_WAL },
+    { IDC_ENGINE_JOURNAL_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_JOURNAL, PAGE_ENGINE, CIS_T_HELP_ENGINE_JOURNAL },
+    { IDC_ENGINE_SQL_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_SQL, PAGE_ENGINE, CIS_T_HELP_ENGINE_SQL },
+    { IDC_ENGINE_VALUE_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_VALUE, PAGE_ENGINE, CIS_T_HELP_ENGINE_VALUE },
+    { IDC_ENGINE_VARIABLE_LABEL, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_ENGINE_VARIABLE, PAGE_ENGINE, CIS_T_HELP_ENGINE_VARIABLE },
+    { IDC_ENGINE_NOTE, PAGE_ENGINE, CIS_T_EMPTY },
+    { IDC_INCREMENTAL_BLOB, PAGE_ENGINE, CIS_T_HELP_INCREMENTAL_BLOB },
+    { IDC_METRICS, PAGE_METRICS, CIS_T_HELP_METRICS },
+    { IDC_METRICS_LABEL, PAGE_METRICS, CIS_T_EMPTY },
+    { IDC_METRICS_DIR, PAGE_METRICS, CIS_T_HELP_METRICS_DIR },
+    { IDC_METRICS_NOTE, PAGE_METRICS, CIS_T_EMPTY },
+    { IDC_TRACETEXT, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_TRACEFILE, PAGE_DIAGNOSTICS, CIS_T_HELP_TRACEFILE },
+    { IDC_TRACE_BROWSE, PAGE_DIAGNOSTICS, CIS_T_HELP_TRACE_BROWSE },
+    { IDC_TRACE_CHECK, PAGE_DIAGNOSTICS, CIS_T_HELP_TRACE_CHECK },
+    { IDC_TRACE_NOTE, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_VERSION_GROUP, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_SQLITE_VERSION, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_BUILDTEXT, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_CIS_VERSION, PAGE_DIAGNOSTICS, CIS_T_HELP_CIS_VERSION },
+    { IDC_PLATFORM, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_COPY_DIAGNOSTICS, PAGE_DIAGNOSTICS, CIS_T_HELP_COPY_DIAGNOSTICS },
+    { IDC_COPY_NOTE, PAGE_DIAGNOSTICS, CIS_T_EMPTY },
+    { IDC_AC_EDIT, PAGE_ACCESS, CIS_T_HELP_AC_EDIT },
+    { IDC_AC_ENABLE, PAGE_ACCESS, CIS_T_HELP_AC_ENABLE },
+    { IDC_AC_NOTE, PAGE_ACCESS, CIS_T_EMPTY },
+    { IDC_AC_RULES, PAGE_ACCESS, CIS_T_HELP_AC_RULES },
+    { IDC_MF_ENABLE, PAGE_FILES, CIS_T_HELP_MF_ENABLE },
+    { IDC_MF_ADD, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_REMOVE, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_TEST, PAGE_FILES, CIS_T_HELP_MF_TEST },
+    { IDC_MF_LIST, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_ALIAS_LABEL, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_ALIAS, PAGE_FILES, CIS_T_HELP_MF_ALIAS },
+    { IDC_MF_MODE_LABEL, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_MODE, PAGE_FILES, CIS_T_HELP_MF_MODE },
+    { IDC_MF_PATH_LABEL, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_PATH, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_BROWSE, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_STATUS, PAGE_FILES, CIS_T_EMPTY },
+    { IDC_MF_VIEWS, PAGE_FILES, CIS_T_HELP_MF_VIEWS },
+    { IDC_MF_FLAT, PAGE_FILES, CIS_T_HELP_MF_FLAT },
+    { IDC_TEST_CONNECTION, PAGE_COMMON, CIS_T_HELP_TEST_CONNECTION }
 };
 
 static void
@@ -35256,13 +35007,11 @@ ReadEngineOptions(HWND dialog, EngineOptions *options)
     }
     if (i == ENGINE_COUNT) i = engine_invalid(NULL, options);
     if (i >= 0) {
-        char message[128];
+        WCHAR message[160];
         TabCtrl_SetCurSel(GetDlgItem(dialog, IDC_SETTINGS_TABS), PAGE_ENGINE);
         ShowSettingsPage(dialog);
-        snprintf(message, sizeof(message), "Invalid %s. Press F1 for details.", engine_fields[i].name);
-        if (cisRussian(dialog))
-            MessageBoxW(dialog, L"Недопустимое значение. Нажмите F1 для справки.", L"SQLite", MB_ICONERROR);
-        else MessageBoxA(dialog, message, "SQLite Engine", MB_ICONERROR);
+        _snwprintf(message, ARRAYSIZE(message), cisText(dialog, CIS_T_ENGINE_INVALID), engine_fields[i].name);
+        MessageBoxW(dialog, message, cisText(dialog, CIS_T_SQLITE_ENGINE), MB_ICONERROR);
         SetFocus(GetDlgItem(dialog, IDC_ENGINE_CACHE + i));
         return FALSE;
     }
@@ -35274,157 +35023,166 @@ ReadEngineOptions(HWND dialog, EngineOptions *options)
 static void
 LocalizeControls(HWND dialog)
 {
-    static const struct { int id; const WCHAR *en, *ru; } labels[] = {
-        { IDC_DSNAMETEXT, L"&Data source name", L"&Имя источника данных" },
-        { IDC_DESCTEXT, L"D&escription", L"&Описание" },
-        { IDC_PROMPT_NOTE, L"Settings apply to this connection only.", L"Параметры действуют только для этого подключения." },
-        { IDC_DBNAMETEXT, L"Data&base file", L"&Файл базы данных" },
-        { IDC_BROWSE, L"B&rowse...", L"Об&зор…" },
-        { IDC_NOCREAT, L"Do not create database", L"Не создавать базу данных" },
-        { IDC_MAIN_RO, L"Open read-only", L"Только чтение" },
-        { IDC_FKSUPPORT, L"Enforce foreign key constraints", L"Проверять внешние ключи" },
-        { IDC_QUERY_LABEL, L"&Query timeout (s, 0 = off)", L"&Запрос (с, 0 = без лимита)" },
-        { IDC_TONAMETEXT, L"&Lock timeout (ms)", L"&Блокировка (мс)" },
-        { IDC_TIMEOUT_DEFAULT, L"Default (100000)", L"Сброс (100000)" },
-        { IDC_PRESET_LABEL, L"Configuration &preset", L"&Набор параметров" },
-        { IDC_TEXT_GROUP, L"Text and metadata", L"Текст и метаданные" },
-        { IDC_OEMCP, L"Windows code-page translation (OEMCP)", L"Кодировка Windows (OEMCP)" },
-        { IDC_TRUNCATE_TS, L"Truncate timestamps", L"Усекать доли секунды" },
-        { IDC_FORCEOEMCP, L"Force Windows translation (ForceOEMCP)", L"Всегда включать OEMCP (ForceOEMCP)" },
-        { IDC_DECIMAL_TYPES, L"Decimal SQL types", L"Типы DECIMAL" },
-        { IDC_STRICT_OEMCP, L"Reject lossy conversion (StrictOEMCP)", L"Без потерь (StrictOEMCP)" },
-        { IDC_BIGINT_TEXT, L"BIGINT as text", L"BIGINT как текст" },
-        { IDC_NOWCHAR, L"Report ANSI SQL types (NoWCHAR)", L"Типы ANSI (NoWCHAR)" },
-        { IDC_STRICT_LENGTH, L"Strict data lengths", L"Строгая длина данных" },
-        { IDC_CATALOGTEXT, L"&Catalog", L"&Каталог" },
-        { IDC_LEGACY_TIME_TEXT, L"Legacy time text", L"Время как текст" },
-        { IDC_BIGINT, L"Always report BIGINT", L"Всегда сообщать BIGINT" },
-        { IDC_ILIKE, L"Treat ILIKE as LIKE", L"ILIKE как LIKE" },
-        { IDC_UNICODESEARCH, L"Unicode search (read-only)", L"Поиск Unicode (только чтение)" },
-        { IDC_PARAM_METADATA, L"Legacy parameter metadata", L"Старые типы параметров" },
-        { IDC_DSN_DATABASE, L"Use DSN database only", L"Только база из DSN" },
-        { IDC_ADVISORY_RO, L"Ignore app read-only hint", L"Игнорировать запрос чтения" },
-        { IDC_IGNORE_CONNECTION_RO, L"Ignore ReadOnly=1 in connection string", L"Игнорировать ReadOnly=1 в строке" },
-        { IDC_SYNCPTEXT, L"S&ynchronous mode", L"&Синхронизация" },
-        { IDC_SHORTNAM, L"Short column names", L"Короткие имена столбцов" },
-        { IDC_LONGNAM, L"Long column names", L"Полные имена столбцов" },
-        { IDC_JDCONV, L"Julian day conversion", L"Юлианские дни" },
-        { IDC_MULTI_SQL, L"Multiple SQL statements", L"Пакеты SQL" },
-        { IDC_STEPAPI, L"Step API", L"Пошаговый API" },
-        { IDC_NOTXN, L"Disable transactions", L"Отключить транзакции" },
-        { IDC_CURSOR_VALUES, L"Check cursor values", L"Сверять значения курсора" },
-        { IDC_EXACT_DECIMAL, L"Use exact binary value", L"Точное двоичное число" },
-        { IDC_LOADEXTTEXT, L"Load e&xtensions", L"&Расширения" },
-        { IDC_ATTASTEXT, L"Attac&h same file as", L"&Псевдонимы базы" },
-        { IDC_JOURNAL_LABEL, L"&Journal mode", L"&Режим журнала" },
-        { IDC_EXACT_SHADOW, L"Allow shadow metadata by exact name", L"Теневые таблицы по точному имени" },
-        { IDC_EXT_NOTE, L"Load only trusted extensions.", L"Только проверенные DLL." },
-        { IDC_ENGINE_CACHE_LABEL, L"Cache size (pages or -KiB)", L"Кэш (страницы или −КиБ)" },
-        { IDC_ENGINE_MMAP_LABEL, L"Mapping limit (bytes)", L"Лимит отображения (байт)" },
-        { IDC_ENGINE_TEMP_LABEL, L"Temp store (Default, File, Memory)", L"Временные данные (Default, File, Memory)" },
-        { IDC_ENGINE_WAL_LABEL, L"WAL checkpoint (pages)", L"Контрольная точка WAL (страниц)" },
-        { IDC_ENGINE_JOURNAL_LABEL, L"Journal size limit (bytes)", L"Лимит журнала (байт)" },
-        { IDC_ENGINE_SQL_LABEL, L"Max SQL length (bytes)", L"Длина SQL (байт)" },
-        { IDC_ENGINE_VALUE_LABEL, L"Max value or row (bytes)", L"Поле или строка (байт)" },
-        { IDC_ENGINE_VARIABLE_LABEL, L"Max parameter number", L"Макс. номер параметра" },
-        { IDC_ENGINE_NOTE, L"Empty fields use SQLite defaults.", L"Пусто — значение SQLite." },
-        { IDC_INCREMENTAL_BLOB, L"Incremental BLOB I/O", L"BLOB по частям" },
-        { IDC_METRICS, L"Collect &query metrics in a separate CSV per connection", L"&Метрики запросов в отдельном CSV для каждого подключения" },
-        { IDC_METRICS_LABEL, L"Output &folder (leave empty for the temporary folder)", L"&Папка отчётов (оставьте пустой для временной папки)" },
-        { IDC_METRICS_NOTE, L"Use an existing folder. Files start with cis-metrics-. Reports exclude SQL, values and paths. Files remain after disconnect. SQL tracing is a separate setting.", L"Выберите существующую папку. Имена файлов начинаются с cis-metrics-. Отчёты не содержат SQL, значений и путей. Файлы сохраняются после отключения. Трассировка SQL настраивается отдельно." },
-        { IDC_AC_ENABLE, L"Restrict table access on reconnect", L"Ограничить доступ при новом подключении" },
-        { IDC_AC_EDIT, L"Edit rules...", L"Правила…" },
-        { IDC_AC_NOTE, L"Only the operations listed below are allowed. Views also require SELECT on their sources. File and connection restrictions still apply. Turning this off keeps the rules.", L"Разрешены только перечисленные операции. Для представлений нужен SELECT по исходным таблицам. Ограничения файлов и подключения сохраняются. При отключении правила не удаляются." },
-        { IDC_MF_ENABLE, L"Use multiple files", L"Несколько файлов" },
-        { IDC_MF_ADD, L"Add files...", L"Добавить…" },
-        { IDC_MF_REMOVE, L"Remove", L"Удалить" },
-        { IDC_MF_TEST, L"Test all", L"Проверить" },
-        { IDC_MF_ALIAS_LABEL, L"Alias", L"Имя" },
-        { IDC_MF_MODE_LABEL, L"Request", L"Режим" },
-        { IDC_MF_PATH_LABEL, L"File", L"Файл" },
-        { IDC_MF_BROWSE, L"Browse...", L"Обзор…" },
-        { IDC_MF_FLAT, L"List selected views only", L"Только выбранные представления" },
-        { IDC_MF_VIEWS, L"Views...", L"Список…" },
-        { IDC_TRACETEXT, L"Trace &file", L"&Файл трассировки" },
-        { IDC_TRACE_BROWSE, L"Choose...", L"Выбрать…" },
-        { IDC_TRACE_CHECK, L"Check", L"Проверить" },
-        { IDC_TRACE_NOTE, L"May log SQL and data. Clear the path to disable.", L"Журнал может содержать SQL и данные. Для отключения очистите путь." },
-        { IDC_VERSION_GROUP, L"Driver information", L"Сведения о драйвере" },
-        { IDC_BUILDTEXT, L"CIS build &version", L"&Версия сборки" },
-        { IDC_COPY_DIAGNOSTICS, L"Copy diagnostics", L"Копировать отчёт" },
-        { IDC_COPY_NOTE, L"Versions and trace status only", L"Только версии и состояние трассировки" },
-        { IDC_TEST_CONNECTION, L"&Test database", L"&Проверить БД" },
-        { IDC_AC_ALL_READ, L"All columns", L"Все столбцы" },
-        { IDC_AC_ALL_UPDATE, L"All columns", L"Все столбцы" },
-        { IDC_AC_REMOVE, L"Clear rule", L"Удалить правило" },
-        { IDC_AC_RESET, L"Clear all...", L"Удалить всё…" },
-        { IDC_VIEW_ADD, L"Add", L"Добавить" },
-        { IDC_VIEW_REMOVE, L"Remove", L"Удалить" },
-        { IDCANCEL, L"Cancel", L"Отмена" },
+    static const struct { int id; enum CisText text; } labels[] = {
+        { IDC_DSNAMETEXT, CIS_T_LABEL_DSNAMETEXT },
+        { IDC_DESCTEXT, CIS_T_LABEL_DESCTEXT },
+        { IDC_PROMPT_NOTE, CIS_T_LABEL_PROMPT_NOTE },
+        { IDC_DBNAMETEXT, CIS_T_LABEL_DBNAMETEXT },
+        { IDC_BROWSE, CIS_T_LABEL_BROWSE },
+        { IDC_NOCREAT, CIS_T_LABEL_NOCREAT },
+        { IDC_MAIN_RO, CIS_T_LABEL_MAIN_RO },
+        { IDC_FKSUPPORT, CIS_T_LABEL_FKSUPPORT },
+        { IDC_QUERY_LABEL, CIS_T_LABEL_QUERY_LABEL },
+        { IDC_TONAMETEXT, CIS_T_LABEL_TONAMETEXT },
+        { IDC_TIMEOUT_DEFAULT, CIS_T_LABEL_TIMEOUT_DEFAULT },
+        { IDC_PRESET_LABEL, CIS_T_LABEL_PRESET_LABEL },
+        { IDC_TEXT_GROUP, CIS_T_LABEL_TEXT_GROUP },
+        { IDC_OEMCP, CIS_T_LABEL_OEMCP },
+        { IDC_TRUNCATE_TS, CIS_T_LABEL_TRUNCATE_TS },
+        { IDC_FORCEOEMCP, CIS_T_LABEL_FORCEOEMCP },
+        { IDC_DECIMAL_TYPES, CIS_T_LABEL_DECIMAL_TYPES },
+        { IDC_STRICT_OEMCP, CIS_T_LABEL_STRICT_OEMCP },
+        { IDC_BIGINT_TEXT, CIS_T_LABEL_BIGINT_TEXT },
+        { IDC_NOWCHAR, CIS_T_LABEL_NOWCHAR },
+        { IDC_STRICT_LENGTH, CIS_T_LABEL_STRICT_LENGTH },
+        { IDC_CATALOGTEXT, CIS_T_LABEL_CATALOGTEXT },
+        { IDC_LEGACY_TIME_TEXT, CIS_T_LABEL_LEGACY_TIME_TEXT },
+        { IDC_BIGINT, CIS_T_LABEL_BIGINT },
+        { IDC_ILIKE, CIS_T_LABEL_ILIKE },
+        { IDC_UNICODESEARCH, CIS_T_LABEL_UNICODESEARCH },
+        { IDC_PARAM_METADATA, CIS_T_LABEL_PARAM_METADATA },
+        { IDC_DSN_DATABASE, CIS_T_LABEL_DSN_DATABASE },
+        { IDC_ADVISORY_RO, CIS_T_LABEL_ADVISORY_RO },
+        { IDC_IGNORE_CONNECTION_RO, CIS_T_LABEL_IGNORE_CONNECTION_RO },
+        { IDC_SYNCPTEXT, CIS_T_LABEL_SYNCPTEXT },
+        { IDC_SHORTNAM, CIS_T_LABEL_SHORTNAM },
+        { IDC_LONGNAM, CIS_T_LABEL_LONGNAM },
+        { IDC_JDCONV, CIS_T_LABEL_JDCONV },
+        { IDC_MULTI_SQL, CIS_T_LABEL_MULTI_SQL },
+        { IDC_STEPAPI, CIS_T_LABEL_STEPAPI },
+        { IDC_NOTXN, CIS_T_LABEL_NOTXN },
+        { IDC_CURSOR_VALUES, CIS_T_LABEL_CURSOR_VALUES },
+        { IDC_EXACT_DECIMAL, CIS_T_LABEL_EXACT_DECIMAL },
+        { IDC_LOADEXTTEXT, CIS_T_LABEL_LOADEXTTEXT },
+        { IDC_ATTASTEXT, CIS_T_LABEL_ATTASTEXT },
+        { IDC_JOURNAL_LABEL, CIS_T_LABEL_JOURNAL_LABEL },
+        { IDC_EXACT_SHADOW, CIS_T_LABEL_EXACT_SHADOW },
+        { IDC_EXT_NOTE, CIS_T_LABEL_EXT_NOTE },
+        { IDC_ENGINE_CACHE_LABEL, CIS_T_LABEL_ENGINE_CACHE_LABEL },
+        { IDC_ENGINE_MMAP_LABEL, CIS_T_LABEL_ENGINE_MMAP_LABEL },
+        { IDC_ENGINE_TEMP_LABEL, CIS_T_LABEL_ENGINE_TEMP_LABEL },
+        { IDC_ENGINE_WAL_LABEL, CIS_T_LABEL_ENGINE_WAL_LABEL },
+        { IDC_ENGINE_JOURNAL_LABEL, CIS_T_LABEL_ENGINE_JOURNAL_LABEL },
+        { IDC_ENGINE_SQL_LABEL, CIS_T_LABEL_ENGINE_SQL_LABEL },
+        { IDC_ENGINE_VALUE_LABEL, CIS_T_LABEL_ENGINE_VALUE_LABEL },
+        { IDC_ENGINE_VARIABLE_LABEL, CIS_T_LABEL_ENGINE_VARIABLE_LABEL },
+        { IDC_ENGINE_NOTE, CIS_T_LABEL_ENGINE_NOTE },
+        { IDC_INCREMENTAL_BLOB, CIS_T_LABEL_INCREMENTAL_BLOB },
+        { IDC_METRICS, CIS_T_LABEL_METRICS },
+        { IDC_METRICS_LABEL, CIS_T_LABEL_METRICS_LABEL },
+        { IDC_METRICS_NOTE, CIS_T_LABEL_METRICS_NOTE },
+        { IDC_AC_ENABLE, CIS_T_LABEL_AC_ENABLE },
+        { IDC_AC_EDIT, CIS_T_LABEL_AC_EDIT },
+        { IDC_AC_NOTE, CIS_T_LABEL_AC_NOTE },
+        { IDC_MF_ENABLE, CIS_T_LABEL_MF_ENABLE },
+        { IDC_MF_ADD, CIS_T_LABEL_MF_ADD },
+        { IDC_MF_REMOVE, CIS_T_LABEL_MF_REMOVE },
+        { IDC_MF_TEST, CIS_T_LABEL_MF_TEST },
+        { IDC_MF_ALIAS_LABEL, CIS_T_LABEL_MF_ALIAS_LABEL },
+        { IDC_MF_MODE_LABEL, CIS_T_LABEL_MF_MODE_LABEL },
+        { IDC_MF_PATH_LABEL, CIS_T_LABEL_MF_PATH_LABEL },
+        { IDC_MF_BROWSE, CIS_T_LABEL_MF_BROWSE },
+        { IDC_MF_FLAT, CIS_T_LABEL_MF_FLAT },
+        { IDC_MF_VIEWS, CIS_T_LABEL_MF_VIEWS },
+        { IDC_TRACETEXT, CIS_T_LABEL_TRACETEXT },
+        { IDC_TRACE_BROWSE, CIS_T_LABEL_TRACE_BROWSE },
+        { IDC_TRACE_CHECK, CIS_T_LABEL_TRACE_CHECK },
+        { IDC_TRACE_NOTE, CIS_T_LABEL_TRACE_NOTE },
+        { IDC_VERSION_GROUP, CIS_T_LABEL_VERSION_GROUP },
+        { IDC_BUILDTEXT, CIS_T_LABEL_BUILDTEXT },
+        { IDC_COPY_DIAGNOSTICS, CIS_T_LABEL_COPY_DIAGNOSTICS },
+        { IDC_COPY_NOTE, CIS_T_LABEL_COPY_NOTE },
+        { IDC_TEST_CONNECTION, CIS_T_LABEL_TEST_CONNECTION },
+        { IDC_AC_ALL_READ, CIS_T_LABEL_AC_ALL_READ },
+        { IDC_AC_ALL_UPDATE, CIS_T_LABEL_AC_ALL_READ },
+        { IDC_AC_REMOVE, CIS_T_LABEL_AC_REMOVE },
+        { IDC_AC_RESET, CIS_T_LABEL_AC_RESET },
+        { IDC_VIEW_ADD, CIS_T_LABEL_VIEW_ADD },
+        { IDC_VIEW_REMOVE, CIS_T_LABEL_MF_REMOVE },
+        { IDCANCEL, CIS_T_CANCEL },
     };
     /* Resource labels with IDC_STATIC have no unique control handle. */
-    static const struct { const WCHAR *en, *ru; } notes[] = {
-        { L"Read-only check", L"Только чтение" },
-        { L"Options for this connection only", L"Только для этого подключения" },
-        { L"Catalog", L"Каталог" },
-        { L"Table or view", L"Таблица или представление" },
-        { L"Name", L"Имя" },
-        { L"One SELECT using qualified sources like main.Parts and db1.Stock",
-          L"Один SELECT с полными именами, например main.Parts и db1.Stock" },
-        { L"Output types in order, e.g. AUTO, TEXT, BIGINT", L"Типы по порядку, например AUTO, TEXT, BIGINT" },
-        { L"Use AUTO for declared columns. Test all on Files checks the query.",
-          L"AUTO для объявленных типов. Проверка запроса на вкладке «Файлы»." }
+    static const enum CisText notes[] = {
+        CIS_T_READ_ONLY_CHECK,
+        CIS_T_OPTIONS_FOR_THIS_CONNECTION_ONLY,
+        CIS_T_CATALOG,
+        CIS_T_TABLE_OR_VIEW,
+        CIS_T_NAME,
+        CIS_T_ONE_SELECT_USING_QUALIFIED_SOURCES,
+        CIS_T_OUTPUT_TYPES_IN_ORDER_E,
+        CIS_T_USE_AUTO_FOR_DECLARED_COLUMNS,
     };
-    BOOL ru = cisRussian(dialog);
     HWND child;
     size_t i;
     for (i = 0; i < ARRAYSIZE(labels); ++i) {
         HWND field = GetDlgItem(dialog, labels[i].id);
-        if (field) SetWindowTextW(field, ru ? labels[i].ru : labels[i].en);
+        if (field) SetWindowTextW(field, cisText(dialog, labels[i].text));
     }
     for (child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
         WCHAR text[128];
         if ((WORD)GetDlgCtrlID(child) != (WORD)IDC_STATIC || !GetWindowTextW(child, text, 128))
             continue;
-        for (i = 0; i < ARRAYSIZE(notes); ++i)
-            if (!lstrcmpW(text, ru ? notes[i].en : notes[i].ru))
-                SetWindowTextW(child, ru ? notes[i].ru : notes[i].en);
+        for (i = 0; i < ARRAYSIZE(notes); ++i) {
+            int lang;
+            for (lang = CIS_EN; lang < CIS_LANG_COUNT; ++lang)
+                if (!lstrcmpW(text, cisString(lang, notes[i]))) break;
+            if (lang != CIS_LANG_COUNT) {
+                SetWindowTextW(child, cisText(dialog, notes[i]));
+                break;
+            }
+        }
     }
 }
 
-static const WCHAR *SettingsTitle(int page, BOOL ru)
+static const WCHAR *SettingsTitle(HWND dialog, int page)
 {
-    static const WCHAR *const titles[] = {
-        L"General", L"Compatibility", L"Advanced", L"SQLite Engine", L"Metrics",
-        L"Diagnostics", L"Files", L"Access", L"Settings", L"About"
+    static const enum CisText titles[] = {
+        CIS_T_GENERAL,
+        CIS_T_COMPATIBILITY,
+        CIS_T_ADVANCED,
+        CIS_T_SQLITE_ENGINE,
+        CIS_T_METRICS,
+        CIS_T_DIAGNOSTICS,
+        CIS_T_FILES,
+        CIS_T_ACCESS,
+        CIS_T_SETTINGS,
+        CIS_T_ABOUT
     };
-    static const WCHAR *const russian[] = {
-        L"База", L"Совместимость", L"Дополнительно", L"SQLite", L"Метрики",
-        L"Диагностика", L"Файлы", L"Доступ", L"Настройки", L"О программе"
-    };
-    return ru ? russian[page] : titles[page];
+    return cisText(dialog, titles[page]);
 }
 
 /* These drop-down lists store the option by index. Leave editable
  * fields and the actual SQLite pragma tokens alone. */
 static void
-TranslateChoices(HWND dialog, int id, const WCHAR *const *labels, int count)
+TranslateChoices(HWND dialog, int id, const enum CisText *labels, int count)
 {
     HWND box = GetDlgItem(dialog, id);
     int i, selected;
     if (!box) return;
     selected = (int)SendMessageW(box, CB_GETCURSEL, 0, 0);
     for (i = 0; i < count; ++i) {
-        if (SendMessageW(box, CB_INSERTSTRING, i, (LPARAM)labels[i]) == i)
+        if (SendMessageW(box, CB_INSERTSTRING, i, (LPARAM)cisText(dialog, labels[i])) == i)
             SendMessageW(box, CB_DELETESTRING, i+1, 0);
     }
     SendMessageW(box, CB_SETCURSEL, selected, 0);
 }
 
-static const WCHAR *const fileHeadings[][4] = {
-    { L"Alias", L"Request", L"Actual", L"File" },
-    { L"Имя", L"Запрос", L"Факт", L"Файл" }
-};
+static const enum CisText fileHeadings[] = {
+        CIS_T_LABEL_MF_ALIAS_LABEL,
+        CIS_T_REQUEST,
+        CIS_T_ACTUAL,
+        CIS_T_LABEL_MF_PATH_LABEL
+    };
 
 #ifdef CIS_MULTI_FILE
 static void ShowAccess(HWND dialog, SETUPDLG *setup);
@@ -35432,14 +35190,13 @@ static void ShowAccess(HWND dialog, SETUPDLG *setup);
 static void
 ShowFileStatus(HWND dialog, SETUPDLG *setup)
 {
-    BOOL ru = cisRussian(dialog);
     const WCHAR *status;
     if (setup->filesTested)
-        status = setup->views.count ? (ru ? L"Проверено всё" : L"Files + views OK") :
-                                      (ru ? L"Файлы проверены" : L"Files OK");
+        status = setup->views.count ? cisText(dialog, CIS_T_FILES_VIEWS_OK) :
+                                      cisText(dialog, CIS_T_FILES_OK);
     else
-        status = setup->useFiles ? (ru ? L"Нет проверки" : L"Not tested") :
-                                   (ru ? L"Выкл. Список сохранён" : L"Off. List retained.");
+        status = setup->useFiles ? cisText(dialog, CIS_T_NOT_TESTED) :
+                                   cisText(dialog, CIS_T_OFF_LIST_RETAINED);
     SetDlgItemTextW(dialog, IDC_MF_STATUS, status);
 }
 #endif
@@ -35447,36 +35204,40 @@ ShowFileStatus(HWND dialog, SETUPDLG *setup)
 static void
 LocalizeSettings(HWND dialog)
 {
-    static const WCHAR *const catalogs[][3] = {
-        { L"Auto (legacy Excel/MS Query)", L"Standard (no catalog)", L"Main catalog" },
-        { L"Авто (Excel/MS Query)", L"Standard (без каталога)", L"Каталог main" }
+    static const enum CisText catalogs[] = {
+        CIS_T_AUTO_LEGACY_EXCEL_MS_QUERY,
+        CIS_T_STANDARD_NO_CATALOG,
+        CIS_T_MAIN_CATALOG
     };
-    static const WCHAR *const choices[][3] = {
-        { L"Custom", L"Standard Unicode", L"Legacy ANSI" },
-        { L"Вручную", L"Стандартный Unicode", L"Прежний ANSI" }
+    static const enum CisText choices[] = {
+        CIS_T_CUSTOM,
+        CIS_T_STANDARD_UNICODE,
+        CIS_T_LEGACY_ANSI
     };
-    static const WCHAR *const journals[] = { L"Leave unchanged", L"Не менять" };
+    static const enum CisText journals[] = {
+        CIS_T_LEAVE_UNCHANGED
+    };
     HWND tabs = GetDlgItem(dialog, IDC_SETTINGS_TABS);
-    int i, ru = !!cisRussian(dialog);
+    int i;
     BOOL configure = GetDlgItem(dialog, IDC_PRESET) != NULL;
     TCITEMW tab = { 0 };
 
     SetWindowTextW(dialog, configure ?
-        (ru ? L"SQLite3 ODBC — настройка DSN (CIS)" : L"SQLite3 ODBC DSN Configuration (CIS fork)") :
-        (ru ? L"SQLite3 ODBC — подключение" : L"SQLite3 ODBC Driver Connect"));
+        cisText(dialog, CIS_T_DSN_TITLE) :
+        cisText(dialog, CIS_T_CONNECT_TITLE));
     LocalizeControls(dialog);
     cisLocalizeAbout(dialog);
     for (i = 0; i < TabCtrl_GetItemCount(tabs); ++i) {
         tab.mask = TCIF_PARAM;
         if (!SendMessageW(tabs, TCM_GETITEMW, i, (LPARAM)&tab)) continue;
         tab.mask = TCIF_TEXT;
-        tab.pszText = (LPWSTR)SettingsTitle((int)tab.lParam, ru);
+        tab.pszText = (LPWSTR)SettingsTitle(dialog, (int)tab.lParam);
         SendMessageW(tabs, TCM_SETITEMW, i, (LPARAM)&tab);
     }
-    TranslateChoices(dialog, IDC_CATALOGMODE, catalogs[ru], 3);
+    TranslateChoices(dialog, IDC_CATALOGMODE, catalogs, 3);
     if (configure) {
-        TranslateChoices(dialog, IDC_PRESET, choices[ru], 3);
-        TranslateChoices(dialog, IDC_JOURNAL, &journals[ru], 1);
+        TranslateChoices(dialog, IDC_PRESET, choices, 3);
+        TranslateChoices(dialog, IDC_JOURNAL, journals, 1);
         UpdateConnectionReadOnlyControl(dialog);
         ShowBuildVersions(dialog);
 #ifdef CIS_MULTI_FILE
@@ -35491,7 +35252,7 @@ LocalizeSettings(HWND dialog)
         for (i = 0; i < 4; ++i) {
             LVCOLUMNW column = { 0 };
             column.mask = LVCF_TEXT;
-            column.pszText = (LPWSTR)fileHeadings[ru][i];
+            column.pszText = (LPWSTR)cisText(dialog, fileHeadings[i]);
             SendDlgItemMessageW(dialog, IDC_MF_LIST, LVM_SETCOLUMNW, i, (LPARAM)&column);
         }
     }
@@ -35500,7 +35261,7 @@ LocalizeSettings(HWND dialog)
 static const WCHAR *
 SettingsHelp(HWND dialog, size_t field)
 {
-    return cisRussian(dialog) ? settingsFields[field].helpRu : settingsFields[field].help;
+    return cisText(dialog, settingsFields[field].help);
 }
 
 static void
@@ -35530,11 +35291,9 @@ InitSettingsPages(HWND dialog, BOOL configure)
         if (page == PAGE_FILES || page == PAGE_ACCESS) continue;
 #endif
         item.lParam = page;
-        item.pszText = (LPWSTR) SettingsTitle(page, cisRussian(dialog));
+        item.pszText = (LPWSTR) SettingsTitle(dialog, page);
         if (SendMessageW(tabs, TCM_INSERTITEMW, TabCtrl_GetItemCount(tabs), (LPARAM) &item) == -1) {
-            MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось создать вкладки." :
-                L"Cannot create settings tabs.",
+            MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_CREATE_SETTINGS_TABS),
                 L"SQLite3 ODBC", MB_ICONERROR);
             EndDialog(dialog, configure ? IDCANCEL : FALSE);
             return;
@@ -35609,9 +35368,7 @@ SettingsDialog(int resource, HWND parent, DLGPROC proc, SETUPDLG *setup)
     INITCOMMONCONTROLSEX controls = { sizeof (controls), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES };
 
     if (!InitCommonControlsEx(&controls)) {
-        MessageBoxW(parent, cisRussian(parent) ?
-                L"Не удалось инициализировать вкладки Windows." :
-                L"Cannot initialize Windows tab controls.",
+        MessageBoxW(parent, cisText(parent, CIS_T_CANNOT_INITIALIZE_WINDOWS_TAB_CONTROLS),
                 L"SQLite3 ODBC", MB_ICONERROR);
         return -1;
     }
@@ -35703,9 +35460,8 @@ ShowAccess(HWND dialog, SETUPDLG *setup)
     EnableWindow(GetDlgItem(dialog, IDC_AC_EDIT), !setup->badRules);
     if (setup->badRules || !policy || !policy->count) {
         SetWindowTextW(list, setup->badRules ?
-            (cisRussian(dialog) ? L"Ошибки в правилах. Проверьте профиль DSN." : L"Invalid rules. Check the DSN profile.") :
-            (cisRussian(dialog) ? L"Нет разрешений. Ограничение закроет доступ ко всем таблицам." :
-                                  L"No grants. Enabling Access denies all table data."));
+            cisText(dialog, CIS_T_INVALID_RULES_CHECK_THE_DSN) :
+            cisText(dialog, CIS_T_NO_GRANTS_ENABLING_ACCESS_DENIES));
         return;
     }
     for (i = 0; i < policy->count; ++i) {
@@ -35747,7 +35503,6 @@ InitAccess(HWND dialog, SETUPDLG *setup)
 static BOOL
 InitFiles(HWND dialog, SETUPDLG *setup)
 {
-    const WCHAR *const *names = fileHeadings[!!cisRussian(dialog)];
     static const int widths[] = { 22, 16, 14, 48 };
     HWND list = GetDlgItem(dialog, IDC_MF_LIST);
     RECT area;
@@ -35785,7 +35540,7 @@ InitFiles(HWND dialog, SETUPDLG *setup)
         LVCOLUMNW col = { 0 };
         col.mask = LVCF_WIDTH | LVCF_TEXT;
         col.cx = MulDiv(area.right - GetSystemMetrics(SM_CXVSCROLL), widths[i], 100);
-        col.pszText = (WCHAR *)names[i];
+        col.pszText = (WCHAR *)cisText(dialog, fileHeadings[i]);
         if (SendMessageW(list, LVM_INSERTCOLUMNW, i, (LPARAM)&col) < 0) return FALSE;
     }
     RefreshFiles(dialog, setup, 0);
@@ -35848,18 +35603,14 @@ BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
     int count = setup->fileCount, n, row, i;
     BOOL many;
     if (!buf) {
-        MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Недостаточно памяти." :
-                L"Out of memory.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+        MessageBoxW(dialog, cisText(dialog, CIS_T_OUT_OF_MEMORY),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
         return;
     }
     buf[0] = 0;
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = dialog;
-    ofn.lpstrFilter = cisRussian(dialog) ?
-        L"Базы SQLite\0*.db;*.db3;*.sqlite;*.sqlite3\0Все файлы\0*.*\0" :
-        L"SQLite databases\0*.db;*.db3;*.sqlite;*.sqlite3\0All files\0*.*\0";
+    ofn.lpstrFilter = cisText(dialog, CIS_T_DB_FILTER);
     ofn.lpstrFile = buf;
     ofn.nMaxFile = 32768;
     if (MultiByteToWideChar(CP_UTF8, 0, setup->files[add ? 0 : setup->fileRow].path,
@@ -35873,10 +35624,8 @@ BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
                 OFN_NOCHANGEDIR | (add ? OFN_ALLOWMULTISELECT : 0);
     if (!GetOpenFileNameW(&ofn)) {
         if (CommDlgExtendedError())
-            MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось прочитать список. Выберите меньше файлов." :
-                L"Cannot read the selection. Try fewer files.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+            MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_READ_THE_SELECTION_TRY),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
         goto done;
     }
     many = ofn.nFileOffset > lstrlenW(buf);
@@ -35887,10 +35636,8 @@ BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
         MultiFile *file;
         row = add ? ++count : setup->fileRow;
         if (row > MF_MAX_FILES) {
-            MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Выберите до десяти дополнительных файлов." :
-                L"Choose up to ten additional files.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+            MessageBoxW(dialog, cisText(dialog, CIS_T_CHOOSE_UP_TO_TEN_ADDITIONAL),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
             goto done;
         }
         if (many && lstrlenW(buf) + 1 + lstrlenW(next) < (int)array_size(path)) {
@@ -35902,10 +35649,8 @@ BrowseFiles(HWND dialog, SETUPDLG *setup, BOOL add)
         } else path[0] = 0;
         if (!*path || !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, path, -1,
                                             utf8, sizeof(utf8), NULL, NULL)) {
-            MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Слишком длинный путь к файлу." :
-                L"The file path is too long.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+            MessageBoxW(dialog, cisText(dialog, CIS_T_THE_FILE_PATH_IS_TOO),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
             goto done;
         }
         file = &setup->files[row];
@@ -35944,7 +35689,7 @@ SelectView(HWND dialog, ViewEditor *edit, int index)
     SendMessageW(list, CB_RESETCONTENT, 0, 0);
     for (i = 0; i < edit->views.count; ++i) {
         v = edit->views.items + i;
-        if (!*v->name) lstrcpyW(text, cisRussian(dialog) ? L"(новое представление)" : L"(new view)");
+        if (!*v->name) lstrcpyW(text, cisText(dialog, CIS_T_NEW_VIEW));
         else MultiByteToWideChar(CP_UTF8, 0, v->name, -1, text, array_size(text));
         SendMessageW(list, CB_ADDSTRING, 0, (LPARAM)text);
     }
@@ -35981,10 +35726,8 @@ ReadView(HWND dialog, ViewEditor *edit)
     }
     return TRUE;
 bad:
-    MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Введите имя и один SELECT. Каждое поле должно занимать одну строку. Лимиты в байтах UTF-8 — имя 126, SQL 1022, типы 510." :
-                L"Enter a name and one SELECT. Use a single line per field. Limits in UTF-8 bytes: name 126, SQL 1022, types 510.",
-                cisRussian(dialog) ? L"Представления" : L"Views", MB_ICONERROR);
+    MessageBoxW(dialog, cisText(dialog, CIS_T_ENTER_A_NAME_AND_ONE),
+                cisText(dialog, CIS_T_VIEWS), MB_ICONERROR);
     SetFocus(GetDlgItem(dialog, i));
     return FALSE;
 }
@@ -35999,7 +35742,7 @@ ViewsProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtr(dialog, DWLP_USER, lp);
         cisFitDialog(dialog, 560);
         LocalizeControls(dialog);
-        if (cisRussian(dialog)) SetWindowTextW(dialog, L"Файлы — представления для чтения");
+        SetWindowTextW(dialog, cisText(dialog, CIS_T_FILES_READ_ONLY_VIEWS));
         SelectView(dialog, edit, edit->views.count ? 0 : -1);
         return TRUE;
     }
@@ -36105,7 +35848,6 @@ RuleStatus(HWND dlg, AccessEditor *e)
 {
     int op, mask = RuleMask(dlg), view = e->object && !strcmp(e->tables[e->object+2], "view");
     const WCHAR *why = L"";
-    BOOL ru = cisRussian(dlg);
     WCHAR text[360];
     EnableWindow(GetDlgItem(dlg, IDC_AC_READ), e->object != 0);
     EnableWindow(GetDlgItem(dlg, IDC_AC_INSERT), e->object && !view);
@@ -36118,24 +35860,24 @@ RuleStatus(HWND dlg, AccessEditor *e)
         EnableWindow(GetDlgItem(dlg, id+1), allow);
         EnableWindow(GetDlgItem(dlg, id+2), allow && !IsDlgButtonChecked(dlg, id+1));
     }
-    if (!e->object) why = (ru ? L"Нет обычных таблиц или представлений в этом каталоге." : L"No ordinary tables or views in this catalog.");
+    if (!e->object) why = cisText(dlg, CIS_T_NO_ORDINARY_TABLES_OR_VIEWS);
     else if (((mask & AC_READ) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_READ) &&
               !SendDlgItemMessage(dlg, IDC_AC_READ_LIST, LB_GETSELCOUNT, 0, 0)) ||
              ((mask & AC_UPDATE) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_UPDATE) &&
               !SendDlgItemMessage(dlg, IDC_AC_UPDATE_LIST, LB_GETSELCOUNT, 0, 0)))
-        why = (ru ? L"Выберите хотя бы один столбец в каждом активном списке." : L"Select one or more columns in each enabled list.");
-    else if (!mask) why = (ru ? L"Нет разрешений для этого объекта." : L"No grant for this object.");
+        why = cisText(dlg, CIS_T_SELECT_ONE_OR_MORE_COLUMNS);
+    else if (!mask) why = cisText(dlg, CIS_T_NO_GRANT_FOR_THIS_OBJECT);
     else if (view) why = RuleViewReadable(e) ?
-        (ru ? L"Только чтение. Доступ к источникам разрешён." : L"Read-only view. Source grants allow this view.") :
-        (ru ? L"Доступ к представлению закрыт. Проверьте SELECT для исходных таблиц и столбцов." : L"View blocked. Check SELECT grants on source tables and columns.");
-    else if (e->preview) why = (ru ? L"Поиск Unicode запрещает запись." : L"UnicodeSearch prevents all writes.");
-    else if (e->ro) why = (ru ? L"Режим ReadOnly запрещает запись." : L"ReadOnly prevents all writes.");
+        cisText(dlg, CIS_T_READ_ONLY_VIEW_SOURCE_GRANTS) :
+        cisText(dlg, CIS_T_VIEW_BLOCKED_CHECK_SELECT_GRANTS);
+    else if (e->preview) why = cisText(dlg, CIS_T_UNICODESEARCH_PREVENTS_ALL_WRITES);
+    else if (e->ro) why = cisText(dlg, CIS_T_READONLY_PREVENTS_ALL_WRITES);
     else if (e->setup->useFiles && e->setup->files[e->catalog].ro)
-        why = (ru ? L"Режим RO запрещает запись в этом каталоге." : L"File mode RO prevents writes in this catalog.");
-    else why = (ru ? L"Щёлкните имена столбцов для выбора. Для WHERE и выражений также нужен SELECT." : L"Click column names to toggle them. WHERE and expressions also need SELECT.");
+        why = cisText(dlg, CIS_T_FILE_MODE_RO_PREVENTS_WRITES);
+    else why = cisText(dlg, CIS_T_CLICK_COLUMN_NAMES_TO_TOGGLE);
     _snwprintf(text, ARRAYSIZE(text)-1, L"%ls %ls", e->active ?
-               (ru ? L"Доступ ограничен после переподключения." : L"Access on after reconnect.") :
-               (ru ? L"Ограничения выключены. Правила сохранены." : L"Access off. Rules are retained."), why);
+               cisText(dlg, CIS_T_ACCESS_ON_AFTER_RECONNECT) :
+               cisText(dlg, CIS_T_ACCESS_OFF_RULES_ARE_RETAINED), why);
     text[ARRAYSIZE(text)-1] = 0;
     SetDlgItemTextW(dlg, IDC_AC_STATUS, text);
 }
@@ -36183,20 +35925,16 @@ StoreRule(HWND dlg, AccessEditor *e)
         }
     } else {
         if (i < 0 && e->policy.count >= AC_LIMIT) {
-            MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Перед добавлением нового правила удалите одно из имеющихся. Предел — 64." :
-                L"Remove a rule before adding another. The limit is 64.",
-                cisRussian(dlg) ? L"Доступ" : L"Access", MB_ICONERROR);
+            MessageBoxW(dlg, cisText(dlg, CIS_T_REMOVE_A_RULE_BEFORE_ADDING),
+                cisText(dlg, CIS_T_ACCESS), MB_ICONERROR);
             return FALSE;
         }
         if (((rule.mask & AC_READ) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_READ) &&
              !RuleList(dlg, e, IDC_AC_READ_LIST, rule.select_columns, sizeof(rule.select_columns))) ||
             ((rule.mask & AC_UPDATE) && !IsDlgButtonChecked(dlg, IDC_AC_ALL_UPDATE) &&
              !RuleList(dlg, e, IDC_AC_UPDATE_LIST, rule.update_columns, sizeof(rule.update_columns)))) {
-            MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Выберите хотя бы один столбец для каждой операции. Предел каждого списка — 1022 байта UTF-8." :
-                L"Select at least one column per enabled operation. Each list must fit in 1022 UTF-8 bytes.",
-                cisRussian(dlg) ? L"Доступ" : L"Access", MB_ICONERROR);
+            MessageBoxW(dlg, cisText(dlg, CIS_T_SELECT_AT_LEAST_ONE_COLUMN),
+                cisText(dlg, CIS_T_ACCESS), MB_ICONERROR);
             return FALSE;
         }
         strcpy(rule.catalog, RuleCatalog(e));
@@ -36299,7 +36037,7 @@ AccessProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtr(dlg, DWLP_USER, lp);
         cisFitDialog(dlg, 560);
         LocalizeControls(dlg);
-        if (cisRussian(dlg)) SetWindowTextW(dlg, L"Доступ — правила для таблиц и столбцов");
+        SetWindowTextW(dlg, cisText(dlg, CIS_T_ACCESS_TABLE_AND_COLUMN_RULES));
         for (i = 0; i <= e->file_count; ++i)
             SendDlgItemMessageA(dlg, IDC_AC_CATALOG, CB_ADDSTRING, 0, (LPARAM)e->setup->files[i].alias);
         if (e->probe.views)
@@ -36329,10 +36067,8 @@ AccessProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             if (!ShowCatalog(dlg, e, i)) goto failed;
         } else if (!ShowRule(dlg, e, (int)SendDlgItemMessage(dlg, id, CB_GETITEMDATA, i, 0))) goto failed;
     } else if (id == IDC_AC_RESET) {
-        if (MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Удалить все разрешения этого профиля? Для отмены закройте редактор кнопкой «Отмена»." :
-                L"Clear all grants from this profile? Cancel the editor to undo.",
-                cisRussian(dlg) ? L"Доступ" : L"Access", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
+        if (MessageBoxW(dlg, cisText(dlg, CIS_T_CLEAR_ALL_GRANTS_FROM_THIS),
+                cisText(dlg, CIS_T_ACCESS), MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES) {
             e->policy.count = 0;
             if (!ShowRule(dlg, e, e->object)) goto failed;
         }
@@ -36349,10 +36085,8 @@ AccessProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     } else return FALSE;
     return TRUE;
 failed:
-    MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Не удалось загрузить выбранный объект или его столбцы." :
-                L"Cannot load the selected object or its columns.",
-                cisRussian(dlg) ? L"Доступ" : L"Access", MB_ICONERROR);
+    MessageBoxW(dlg, cisText(dlg, CIS_T_CANNOT_LOAD_THE_SELECTED_OBJECT),
+                cisText(dlg, CIS_T_ACCESS), MB_ICONERROR);
     EndDialog(dlg, IDCANCEL);
     return TRUE;
 }
@@ -36364,10 +36098,8 @@ EditRules(HWND dlg, SETUPDLG *setup)
     DBC *d;
     INT_PTR result;
     if (!e) {
-        MessageBoxW(dlg, cisRussian(dlg) ?
-                L"Недостаточно памяти для редактора правил." :
-                L"Cannot allocate the rule editor.",
-                cisRussian(dlg) ? L"Доступ" : L"Access", MB_ICONERROR);
+        MessageBoxW(dlg, cisText(dlg, CIS_T_CANNOT_ALLOCATE_THE_RULE_EDITOR),
+                cisText(dlg, CIS_T_ACCESS), MB_ICONERROR);
         return;
     }
     memset(e, 0, sizeof(*e));
@@ -36448,10 +36180,8 @@ FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
             edit->views = setup->views;
             result = DialogBoxParamW(hModule, MAKEINTRESOURCEW(IDD_MF_VIEWS), dialog,
                                      ViewsProc, (LPARAM)edit);
-            if (result == -1) MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Не удалось открыть редактор представлений." :
-                L"Cannot open the view editor.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+            if (result == -1) MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_OPEN_THE_VIEW_EDITOR),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
             if (result == IDOK) {
                 setup->views = edit->views;
                 if (!setup->views.count) setup->views.flat = 0;
@@ -36460,10 +36190,8 @@ FileMessage(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
                 FilesChanged(dialog, setup);
             }
             xfree(edit);
-        } else MessageBoxW(dialog, cisRussian(dialog) ?
-                L"Недостаточно памяти для редактора представлений." :
-                L"Cannot allocate the view editor.",
-                cisRussian(dialog) ? L"Файлы" : L"Files", MB_ICONERROR);
+        } else MessageBoxW(dialog, cisText(dialog, CIS_T_CANNOT_ALLOCATE_THE_VIEW_EDITOR),
+                cisText(dialog, CIS_T_FILES), MB_ICONERROR);
         return TRUE;
     } else if (id == IDC_MF_TEST && event == BN_CLICKED) {
         CheckFiles(dialog, setup);
@@ -36531,9 +36259,7 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 #endif
 	setupdlg = (SETUPDLG *) lparam;
         if (!GetAttributes(setupdlg)) {
-            MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось прочитать путь к базе." :
-                L"Cannot read the database path.",
+            MessageBoxW(hdlg, cisText(hdlg, CIS_T_CANNOT_READ_THE_DATABASE_PATH),
                 L"SQLite3 ODBC", MB_ICONERROR);
             EndDialog(hdlg, 0);
             return TRUE;
@@ -36651,10 +36377,8 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         InitSettingsPages(hdlg, TRUE);
 #ifdef CIS_MULTI_FILE
         if (!InitAccess(hdlg, setupdlg) || !InitFiles(hdlg, setupdlg)) {
-            MessageBoxW(hdlg, cisRussian(hdlg) ?
-                L"Не удалось загрузить описания файлов. Проверьте профиль DSN." :
-                L"Cannot load file definitions. Check the DSN profile.",
-                cisRussian(hdlg) ? L"Файлы" : L"Files", MB_ICONERROR);
+            MessageBoxW(hdlg, cisText(hdlg, CIS_T_CANNOT_LOAD_FILE_DEFINITIONS_CHECK),
+                cisText(hdlg, CIS_T_FILES), MB_ICONERROR);
             EndDialog(hdlg, IDCANCEL);
         }
 #endif

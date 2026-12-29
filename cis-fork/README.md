@@ -657,13 +657,16 @@ and [GUI and command-line use](COMPATIBILITY.md#capture-dbc-utility).
 ### Windows interface language
 
 Open **Settings** in the DSN editor, the connection prompt or
-`cis-dbc-gui.exe`. Select **Automatic**, **English** or **Русский**.
+`cis-dbc-gui.exe`. Choose **Automatic** or select **English**, **Русский**,
+**Deutsch**, **Español**, **日本語**, **简体中文** or **繁體中文**.
 **Apply language** updates the current dialog and saves the preference
 for the current Windows user, even if you subsequently cancel a DSN edit.
 Other open windows pick up the change when reopened. The shared value is
-`HKCU\Software\SQLiteODBC-CIS\UI\Language` (REG_SZ, `auto`, `en`, `ru`).
-Automatic uses the user's Windows display language, with English as the
-fallback. No DSN change or restart is required. SQL keywords, option names,
+`HKCU\Software\SQLiteODBC-CIS\UI\Language` (REG_SZ, `auto`, `en`, `ru`,
+`de`, `es`, `ja`, `zh-Hans` or `zh-Hant`). Automatic follows the Windows
+display language. Chinese uses Simplified for mainland China and Singapore,
+Traditional for Taiwan, Hong Kong and Macao. Other unsupported display
+languages fall back to English. No DSN change or restart is required. SQL keywords, option names,
 driver diagnostics and system messages can retain their original language.
 
 Changing this preference does not change the ANSI code page, connection

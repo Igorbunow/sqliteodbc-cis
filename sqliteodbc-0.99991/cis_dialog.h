@@ -16,17 +16,67 @@
 #define CIS_BITS L"x86"
 #endif
 
+/* The first three indices are also used by older UI automation. Keep the
+ * stored tags stable. Each translation unit embeds its own read-only copy. */
+enum { CIS_AUTO, CIS_EN, CIS_RU, CIS_DE, CIS_ES, CIS_JA, CIS_HANS, CIS_HANT, CIS_LANG_COUNT };
+static const struct { const WCHAR *tag, *label; } cisLanguages[CIS_LANG_COUNT] = {
+    { L"auto", L"Automatic" },
+    { L"en", L"English" },
+    { L"ru", L"Русский" },
+    { L"de", L"Deutsch" },
+    { L"es", L"Español" },
+    { L"ja", L"日本語" },
+    { L"zh-Hans", L"简体中文" },
+    { L"zh-Hant", L"繁體中文" }
+};
+
+enum CisText {
+    CIS_T_EMPTY,
+#define CIS_STRING(id, ...) id,
+#include "cis_strings.inc"
+#undef CIS_STRING
+};
+
+static const WCHAR *cisString(int language, enum CisText id)
+{
+    static const WCHAR *const strings[][CIS_LANG_COUNT] = {
+        { NULL, L"" },
+#define CIS_STRING(id, ...) { NULL, __VA_ARGS__ },
+#include "cis_strings.inc"
+#undef CIS_STRING
+    };
+    const WCHAR *value = strings[id][language];
+    return value ? value : strings[id][CIS_EN];
+}
+
+static int cisEffectiveLanguage(int choice, LANGID language)
+{
+    if (choice > CIS_AUTO && choice < CIS_LANG_COUNT) return choice;
+    switch (PRIMARYLANGID(language)) {
+    case LANG_RUSSIAN: return CIS_RU;
+    case LANG_GERMAN: return CIS_DE;
+    case LANG_SPANISH: return CIS_ES;
+    case LANG_JAPANESE: return CIS_JA;
+    case LANG_CHINESE:
+        switch (SUBLANGID(language)) {
+        case 0: case 2: case 4: return CIS_HANS; /* Simplified, PRC, Singapore */
+        case 1: case 3: case 5: case 31: return CIS_HANT; /* Taiwan, HK, Macao, Traditional */
+        }
+        break;
+    }
+    return CIS_EN;
+}
+
 static const struct {
-    const WCHAR *caption;
+    enum CisText caption;
     const WCHAR *target;
-    const WCHAR *ru;
 } cisLinks[] = {
-    { L"Original project", L"http://www.ch-werner.de/sqliteodbc/", L"Оригинал" },
-    { L"Fork repository", CIS_REPO, L"Репозиторий" },
-    { L"Releases", CIS_REPO L"/releases", L"Версии" },
-    { L"Report an issue", CIS_REPO L"/issues/new", L"Сообщить о сбое" },
-    { L"Pull requests", CIS_REPO L"/pulls", L"Запросы слияния" },
-    { L"Email maintainer", L"mailto:" CIS_EMAIL, L"Написать автору" }
+    { CIS_T_ORIGINAL_PROJECT, L"http://www.ch-werner.de/sqliteodbc/" },
+    { CIS_T_FORK_REPOSITORY, CIS_REPO },
+    { CIS_T_RELEASES, CIS_REPO L"/releases" },
+    { CIS_T_REPORT_AN_ISSUE, CIS_REPO L"/issues/new" },
+    { CIS_T_PULL_REQUESTS, CIS_REPO L"/pulls" },
+    { CIS_T_EMAIL_MAINTAINER, L"mailto:" CIS_EMAIL }
 };
 
 /* Keep the original tab order and scale the resource grid to the work area.
@@ -129,9 +179,7 @@ static void cisDialogItem(HWND dlg, int id, const WCHAR *type, const WCHAR *text
  * Only the explicit Apply button writes it. Each open dialog keeps its
  * own effective language on its private button, never on the host window. */
 enum { CIS_LANG_LABEL = 1730, CIS_LANGUAGE, CIS_LANG_APPLY, CIS_LANG_NOTE, CIS_LANG_STATUS };
-enum { CIS_AUTO, CIS_EN, CIS_RU };
 static const WCHAR cisUiKey[] = L"Software\\SQLiteODBC-CIS\\UI";
-static const WCHAR *const cisLanguages[] = { L"auto", L"en", L"ru" };
 
 static int cisReadLanguage(void)
 {
@@ -144,58 +192,52 @@ static int cisReadLanguage(void)
     if (RegQueryValueExW(key, L"Language", NULL, &type, (BYTE *)value, &size) == ERROR_SUCCESS &&
         type == REG_SZ && size >= sizeof(WCHAR) && !(size % sizeof(WCHAR)) &&
         value[size / sizeof(WCHAR) - 1] == 0) {
-        for (i = CIS_AUTO; i <= CIS_RU; ++i)
-            if (size == (lstrlenW(cisLanguages[i])+1)*sizeof(WCHAR) &&
-                !lstrcmpW(value, cisLanguages[i])) result = i;
+        for (i = CIS_AUTO; i < CIS_LANG_COUNT; ++i)
+            if (size == (lstrlenW(cisLanguages[i].tag)+1)*sizeof(WCHAR) &&
+                !lstrcmpW(value, cisLanguages[i].tag)) result = i;
     }
     RegCloseKey(key);
     return result;
 }
 
-static BOOL cisUseRussian(int choice, LANGID language)
-{
-    return choice == CIS_RU ||
-           (choice == CIS_AUTO && PRIMARYLANGID(language) == LANG_RUSSIAN);
-}
-
-static BOOL cisRussian(HWND dlg)
+static const WCHAR *cisText(HWND dlg, enum CisText id)
 {
     HWND apply = dlg ? GetDlgItem(dlg, CIS_LANG_APPLY) : NULL;
-    if (apply) return GetWindowLongPtrW(apply, GWLP_USERDATA) != 0;
-    return cisUseRussian(cisReadLanguage(), GetUserDefaultUILanguage());
+    LONG_PTR language = apply ? GetWindowLongPtrW(apply, GWLP_USERDATA) : 0;
+    if (language <= CIS_AUTO || language >= CIS_LANG_COUNT)
+        language = cisEffectiveLanguage(cisReadLanguage(), GetUserDefaultUILanguage());
+    return cisString((int)language, id);
 }
 
-static void cisLanguageLabels(HWND dlg, BOOL ru)
+static void cisLanguageLabels(HWND dlg, int language)
 {
-    SetWindowLongPtrW(GetDlgItem(dlg, CIS_LANG_APPLY), GWLP_USERDATA, ru);
-    SetDlgItemTextW(dlg, CIS_LANG_LABEL, ru ? L"Язык интерфейса" : L"Interface language");
-    SetDlgItemTextW(dlg, CIS_LANG_APPLY, ru ? L"Применить язык" : L"Apply language");
-    SetDlgItemTextW(dlg, CIS_LANG_NOTE, ru ?
-        L"Автоматически используется язык интерфейса Windows. Если перевода нет, используется английский.\r\n\r\n"
-        L"Выбор сохраняется для текущего пользователя в драйвере и утилите DBC. "
-        L"Настройки DSN и кодировка данных не меняются." :
-        L"Automatic follows the Windows display language. English is used if a translation is unavailable.\r\n\r\n"
-        L"Apply saves this choice for your Windows account in the driver and DBC tool. "
-        L"DSN settings and data encoding stay unchanged.");
+    HWND combo = GetDlgItem(dlg, CIS_LANGUAGE);
+    int selected = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    SetWindowLongPtrW(GetDlgItem(dlg, CIS_LANG_APPLY), GWLP_USERDATA, language);
+    SendMessageW(combo, CB_DELETESTRING, CIS_AUTO, 0);
+    SendMessageW(combo, CB_INSERTSTRING, CIS_AUTO, (LPARAM)cisString(language, CIS_T_AUTOMATIC));
+    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+    SetDlgItemTextW(dlg, CIS_LANG_LABEL, cisText(dlg, CIS_T_INTERFACE_LANGUAGE));
+    SetDlgItemTextW(dlg, CIS_LANG_APPLY, cisText(dlg, CIS_T_APPLY_LANGUAGE));
+    SetDlgItemTextW(dlg, CIS_LANG_NOTE, cisText(dlg, CIS_T_LANGUAGE_NOTE));
 }
 
 static void cisInitLanguage(HWND dlg)
 {
-    int choice = cisReadLanguage();
+    int i, choice = cisReadLanguage();
     HWND combo;
     cisDialogItem(dlg, CIS_LANG_LABEL, L"STATIC", L"", SS_LEFT, 22, 54, 504, 22);
     cisDialogItem(dlg, CIS_LANGUAGE, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST,
-                 22, 80, 280, 140);
+                 22, 80, 280, 218);
     cisDialogItem(dlg, CIS_LANG_APPLY, L"BUTTON", L"", WS_TABSTOP | BS_PUSHBUTTON,
                  315, 78, 175, 27);
     cisDialogItem(dlg, CIS_LANG_NOTE, L"STATIC", L"", SS_LEFT, 22, 126, 500, 138);
     cisDialogItem(dlg, CIS_LANG_STATUS, L"STATIC", L"", SS_LEFT, 22, 274, 500, 42);
     combo = GetDlgItem(dlg, CIS_LANGUAGE);
-    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)L"Automatic / Автоматически");
-    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)L"English");
-    SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)L"Русский");
+    for (i = CIS_AUTO; i < CIS_LANG_COUNT; ++i)
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)cisLanguages[i].label);
     SendMessageW(combo, CB_SETCURSEL, choice, 0);
-    cisLanguageLabels(dlg, cisUseRussian(choice, GetUserDefaultUILanguage()));
+    cisLanguageLabels(dlg, cisEffectiveLanguage(choice, GetUserDefaultUILanguage()));
 }
 
 static void cisShowLanguage(HWND dlg, BOOL visible)
@@ -210,41 +252,35 @@ static BOOL cisLanguageCommand(HWND dlg, WPARAM wp, LPARAM lp)
     HKEY key;
     int i;
     LONG rc;
-    BOOL ru;
+    int language;
     if (LOWORD(wp) == CIS_LANGUAGE && HIWORD(wp) == CBN_SELCHANGE)
         SetDlgItemTextW(dlg, CIS_LANG_STATUS, L"");
     if (LOWORD(wp) != CIS_LANG_APPLY || HIWORD(wp) != BN_CLICKED ||
         (HWND)lp != GetDlgItem(dlg, CIS_LANG_APPLY) || !IsWindowVisible((HWND)lp)) return FALSE;
     i = (int)SendDlgItemMessageW(dlg, CIS_LANGUAGE, CB_GETCURSEL, 0, 0);
-    if (i < CIS_AUTO || i > CIS_RU) return FALSE;
+    if (i < CIS_AUTO || i >= CIS_LANG_COUNT) return FALSE;
     rc = RegCreateKeyExW(HKEY_CURRENT_USER, cisUiKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
     if (rc == ERROR_SUCCESS) {
-        rc = RegSetValueExW(key, L"Language", 0, REG_SZ, (const BYTE *)cisLanguages[i],
-                            (lstrlenW(cisLanguages[i])+1)*sizeof(WCHAR));
+        rc = RegSetValueExW(key, L"Language", 0, REG_SZ, (const BYTE *)cisLanguages[i].tag,
+                            (lstrlenW(cisLanguages[i].tag)+1)*sizeof(WCHAR));
         RegCloseKey(key);
     }
     if (rc != ERROR_SUCCESS) {
-        MessageBoxW(dlg, cisRussian(dlg) ? L"Не удалось сохранить язык." :
-                    L"Could not save the language.", L"SQLite ODBC CIS", MB_ICONERROR);
+        MessageBoxW(dlg, cisText(dlg, CIS_T_COULD_NOT_SAVE_THE_LANGUAGE), L"SQLite ODBC CIS", MB_ICONERROR);
         return FALSE;
     }
-    ru = cisUseRussian(i, GetUserDefaultUILanguage());
-    cisLanguageLabels(dlg, ru);
-    SetDlgItemTextW(dlg, CIS_LANG_STATUS, ru ? L"Язык сохранён." : L"Language saved.");
+    language = cisEffectiveLanguage(i, GetUserDefaultUILanguage());
+    cisLanguageLabels(dlg, language);
+    SetDlgItemTextW(dlg, CIS_LANG_STATUS, cisText(dlg, CIS_T_LANGUAGE_SAVED));
     return TRUE;
 }
 
 static void cisLocalizeAbout(HWND dlg)
 {
     int i;
-    BOOL ru = cisRussian(dlg);
-    SetDlgItemTextW(dlg, CIS_ABOUT_FIRST + 1, ru ?
-        L"Неофициальная версия SQLite ODBC Driver 0.99991 Кристиана Вернера.\r\n"
-        L"Сопровождает Игорь Горбунов." :
-        L"Unofficial fork of Christian Werner's SQLite ODBC Driver 0.99991.\r\n"
-        L"Fork maintained by Igor Gorbunov.");
+    SetDlgItemTextW(dlg, CIS_ABOUT_FIRST + 1, cisText(dlg, CIS_T_ABOUT_FORK));
     for (i = 0; i < (int)ARRAYSIZE(cisLinks); ++i)
-        SetDlgItemTextW(dlg, CIS_LINK_FIRST + i, ru ? cisLinks[i].ru : cisLinks[i].caption);
+        SetDlgItemTextW(dlg, CIS_LINK_FIRST + i, cisText(dlg, cisLinks[i].caption));
 }
 
 static void cisInitAbout(HWND dlg)
@@ -256,7 +292,7 @@ static void cisInitAbout(HWND dlg)
     cisDialogItem(dlg, CIS_ABOUT_FIRST + 1, L"STATIC", L"", SS_LEFT, 22, 70, 510, 40);
     for (i = 0; i < (int)ARRAYSIZE(cisLinks); i++) {
         int y = 120 + 34 * i;
-        cisDialogItem(dlg, CIS_LINK_FIRST + i, L"BUTTON", cisLinks[i].caption,
+        cisDialogItem(dlg, CIS_LINK_FIRST + i, L"BUTTON", cisText(dlg, cisLinks[i].caption),
                      WS_TABSTOP | BS_PUSHBUTTON, 22, y, 116, 25);
         cisDialogItem(dlg, CIS_ABOUT_FIRST + 2 + i, L"EDIT",
                      i == 5 ? CIS_EMAIL : cisLinks[i].target,
@@ -280,8 +316,7 @@ static BOOL cisAboutCommand(HWND dlg, WPARAM wp, LPARAM lp)
         (HWND)lp != GetDlgItem(dlg, LOWORD(wp)) || !IsWindowVisible((HWND)lp)) return FALSE;
     if ((INT_PTR)ShellExecuteW(dlg, L"open", cisLinks[index].target,
                                NULL, NULL, SW_SHOWNORMAL) <= 32)
-        MessageBoxW(dlg, cisRussian(dlg) ? L"Скопируйте адрес рядом с кнопкой и откройте его вручную." :
-                    L"Copy the address beside the button to open it manually.",
+        MessageBoxW(dlg, cisText(dlg, CIS_T_LINK_HELP),
                     L"SQLite ODBC CIS", MB_ICONINFORMATION);
     return TRUE;
 }

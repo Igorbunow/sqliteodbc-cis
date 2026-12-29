@@ -13,8 +13,9 @@ For standalone use copy the desired EXE, DBC.md and EXPAT-LICENSE.txt
 from one architecture together. The win32 pair targets XP x86. Runtime testing on XP is still pending.
 The combined installer supports architecture selection. Windows XP is unverified.
 
-Use **Settings** in the Windows GUI to choose **Automatic**, **English**
-or **Русский**, then click **Apply language**. Automatic uses the Windows
+Use **Settings** in the Windows GUI to choose **Automatic**, **English**,
+**Русский**, **Deutsch**, **Español**, **日本語**, **简体中文** or **繁體中文**.
+Click **Apply language**. Automatic uses the Windows
 display language with English fallback. The preference is shared with
 the Windows ODBC dialogs for the same user. Switching language preserves
 the open document and checked fields.

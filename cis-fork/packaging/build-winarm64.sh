@@ -30,7 +30,7 @@ for table in casefold case-mapping normalization; do
     python3 -B "cis-fork/unicode/generate-$table.py" --check
 done
 python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
-cp sqliteodbc-0.99991/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,resource.h.in,sqliteodbc.ico} "$work/"
+cp sqliteodbc-0.99991/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
 cp cis-fork/unicode/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 mkdir -p "$work/result/package"
 pkg="$work/result/package"

@@ -18,44 +18,42 @@ typedef struct {
 
 static void message(HWND owner, const char *error)
 {
-    static const struct { const char *en; const WCHAR *ru; } errors[] = {
-        { "Cannot close the file.", L"Не удалось закрыть файл." },
-        { "Cannot create the destination file.", L"Не удалось создать файл назначения." },
-        { "Cannot open the file for reading.", L"Не удалось открыть файл для чтения." },
-        { "Cannot read a stable copy of the file.", L"Файл изменился при чтении или недоступен." },
-        { "Choose a new file with the .DBC extension.", L"Выберите новый файл с расширением .DBC." },
-        { "Copy failed verification. Do not use the destination file.", L"Копия не прошла проверку. Не используйте её." },
-        { "DTD declarations are not supported.", L"Объявления DTD не поддерживаются." },
-        { "Duplicate BIGINT mapping in one table.", L"Повторное сопоставление BIGINT в таблице." },
-        { "Duplicate field property or table name.", L"Повторяется свойство поля или имя таблицы." },
-        { "Expected a Capture CIS CFGManager file.", L"Требуется файл CFGManager для Capture CIS." },
-        { "Expected a UTF-8 DBC.", L"Требуется DBC в кодировке UTF-8." },
-        { "Expected a non-empty DBC file up to 64 MiB.", L"Нужен непустой файл DBC до 64 МиБ." },
-        { "Expected a non-empty DBC up to 64 MiB.", L"Нужен непустой файл DBC до 64 МиБ." },
-        { "Expected plain numeric BIGINT type, precision and length.", L"Тип BIGINT, точность и длина должны быть числами." },
-        { "File already exists. Choose a new name.", L"Файл уже существует. Выберите другое имя." },
-        { "Invalid DBC XML.", L"Ошибка в XML файла DBC." },
-        { "Missing BIGINT column name.", L"Не указано имя столбца BIGINT." },
-        { "Missing table name.", L"Не указано имя таблицы." },
-        { "No DbTableCfg in DBC.", L"В DBC отсутствует DbTableCfg." },
-        { "Out of memory.", L"Недостаточно памяти." },
-        { "Select at least one BIGINT field.", L"Выберите хотя бы одно поле BIGINT." },
-        { "Source file changed. Reopen the DBC.", L"Исходный файл изменился. Откройте DBC заново." },
-        { "Too many expanded table names.", L"Слишком много развёрнутых имён таблиц." },
-        { "Unexpected BIGINT mapping.", L"Неожиданное сопоставление BIGINT." },
-        { "Unexpected nested DBC element.", L"Неожиданный вложенный элемент DBC." },
-        { "Unselected mapping changed.", L"Изменилось невыбранное сопоставление." },
-        { "File dialog failed. Check path length.", L"Не удалось открыть диалог. Проверьте длину пути." },
-        { "Cannot display fields.", L"Не удалось отобразить поля." },
-        { "Open one DBC file at a time.", L"Открывайте по одному файлу DBC." },
-        { "Check path length.", L"Проверьте длину пути." }
+    static const struct { const char *en; enum CisText text; } errors[] = {
+        { "Cannot close the file.", CIS_T_DBC_CANNOT_CLOSE_THE_FILE },
+        { "Cannot create the destination file.", CIS_T_DBC_CANNOT_CREATE_THE_DESTINATION_FILE },
+        { "Cannot open the file for reading.", CIS_T_DBC_CANNOT_OPEN_THE_FILE_FOR_READING },
+        { "Cannot read a stable copy of the file.", CIS_T_DBC_CANNOT_READ_A_STABLE_COPY_OF },
+        { "Choose a new file with the .DBC extension.", CIS_T_DBC_CHOOSE_A_NEW_FILE_WITH_THE },
+        { "Copy failed verification. Do not use the destination file.", CIS_T_DBC_COPY_FAILED_VERIFICATION_DO_NOT_USE },
+        { "DTD declarations are not supported.", CIS_T_DBC_DTD_DECLARATIONS_ARE_NOT_SUPPORTED },
+        { "Duplicate BIGINT mapping in one table.", CIS_T_DBC_DUPLICATE_BIGINT_MAPPING_IN_ONE_TABLE },
+        { "Duplicate field property or table name.", CIS_T_DBC_DUPLICATE_FIELD_PROPERTY_OR_TABLE_NAME },
+        { "Expected a Capture CIS CFGManager file.", CIS_T_DBC_EXPECTED_A_CAPTURE_CIS_CFGMANAGER_FILE },
+        { "Expected a UTF-8 DBC.", CIS_T_DBC_EXPECTED_A_UTF_DBC },
+        { "Expected a non-empty DBC file up to 64 MiB.", CIS_T_DBC_EXPECTED_A_NON_EMPTY_DBC_FILE },
+        { "Expected a non-empty DBC up to 64 MiB.", CIS_T_DBC_EXPECTED_A_NON_EMPTY_DBC_UP },
+        { "Expected plain numeric BIGINT type, precision and length.", CIS_T_DBC_EXPECTED_PLAIN_NUMERIC_BIGINT_TYPE_PRECISION },
+        { "File already exists. Choose a new name.", CIS_T_DBC_FILE_ALREADY_EXISTS_CHOOSE_A_NEW },
+        { "Invalid DBC XML.", CIS_T_DBC_INVALID_DBC_XML },
+        { "Missing BIGINT column name.", CIS_T_DBC_MISSING_BIGINT_COLUMN_NAME },
+        { "Missing table name.", CIS_T_DBC_MISSING_TABLE_NAME },
+        { "No DbTableCfg in DBC.", CIS_T_DBC_NO_DBTABLECFG_IN_DBC },
+        { "Out of memory.", CIS_T_OUT_OF_MEMORY },
+        { "Select at least one BIGINT field.", CIS_T_DBC_SELECT_AT_LEAST_ONE_BIGINT_FIELD },
+        { "Source file changed. Reopen the DBC.", CIS_T_DBC_SOURCE_FILE_CHANGED_REOPEN_THE_DBC },
+        { "Too many expanded table names.", CIS_T_DBC_TOO_MANY_EXPANDED_TABLE_NAMES },
+        { "Unexpected BIGINT mapping.", CIS_T_DBC_UNEXPECTED_BIGINT_MAPPING },
+        { "Unexpected nested DBC element.", CIS_T_DBC_UNEXPECTED_NESTED_DBC_ELEMENT },
+        { "Unselected mapping changed.", CIS_T_DBC_UNSELECTED_MAPPING_CHANGED },
+        { "File dialog failed. Check path length.", CIS_T_DBC_FILE_DIALOG_FAILED_CHECK_PATH_LENGTH },
+        { "Cannot display fields.", CIS_T_DBC_CANNOT_DISPLAY_FIELDS },
+        { "Open one DBC file at a time.", CIS_T_DBC_OPEN_ONE_DBC_FILE_AT_A },
+        { "Check path length.", CIS_T_DBC_CHECK_PATH_LENGTH }
     };
-    if (cisRussian(owner)) {
-        for (size_t i = 0; i < ARRAYSIZE(errors); ++i) {
-            if (!strcmp(error, errors[i].en)) {
-                MessageBoxW(owner, errors[i].ru, title, MB_OK | MB_ICONERROR);
-                return;
-            }
+    for (size_t i = 0; i < ARRAYSIZE(errors); ++i) {
+        if (!strcmp(error, errors[i].en)) {
+            MessageBoxW(owner, cisText(owner, errors[i].text), title, MB_OK | MB_ICONERROR);
+            return;
         }
     }
     wchar_t *text = to_wide(error);
@@ -68,9 +66,7 @@ static bool choose(HWND owner, wchar_t *path, bool save)
     OPENFILENAMEW ofn = {0};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrTitle = cisRussian(owner) ?
-        (save ? L"Сохранить новую копию DBC" : L"Открыть исходный DBC") :
-        (save ? L"Save a new DBC copy" : L"Open a DBC file");
+    ofn.lpstrTitle = cisText(owner, save ? CIS_T_SAVE_A_NEW_DBC_COPY : CIS_T_OPEN_A_DBC_FILE);
     ofn.lpstrFilter = L"Capture CIS (*.DBC)\0*.dbc\0";
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
@@ -90,9 +86,9 @@ static bool populate(HWND list, const Document *doc)
     LVCOLUMNW col = {0};
     col.mask = LVCF_TEXT | LVCF_WIDTH;
     col.cx = (rc.right - GetSystemMetrics(SM_CXVSCROLL)) / 2;
-    col.pszText = cisRussian(GetParent(list)) ? L"Таблица" : L"Table";
+    col.pszText = (LPWSTR)cisText(GetParent(list), CIS_T_TABLE);
     if (ListView_InsertColumn(list, 0, &col) < 0) return false;
-    col.pszText = cisRussian(GetParent(list)) ? L"Поле BIGINT" : L"BIGINT field";
+    col.pszText = (LPWSTR)cisText(GetParent(list), CIS_T_BIGINT_FIELD);
     if (ListView_InsertColumn(list, 1, &col) < 0) return false;
     for (size_t i = 0; i < doc->count; ++i) {
         wchar_t *table = to_wide(doc->fields[i].table);
@@ -131,8 +127,7 @@ static void save(HWND hwnd, Window *window)
         return;
     }
     wchar_t result[MAX_PATH + 64];
-    wcscpy(result, cisRussian(hwnd) ? L"Копия DBC сохранена и проверена.\n\n" :
-                                     L"DBC copy saved and verified.\n\n");
+    wcscpy(result, cisText(hwnd, CIS_T_DBC_COPY_SAVED_AND_VERIFIED));
     MessageBoxW(hwnd, wcscat(result, path), title, MB_OK | MB_ICONINFORMATION);
     EndDialog(hwnd, IDOK);
 }
@@ -140,7 +135,6 @@ static void save(HWND hwnd, Window *window)
 static void page(HWND hwnd, Window *window)
 {
     int selected = TabCtrl_GetCurSel(GetDlgItem(hwnd, IDC_PAGES));
-    BOOL ru = cisRussian(hwnd);
     const int ids[] = {IDC_PATH, IDC_OPEN, IDC_GUIDE, IDC_TABLE, IDC_ALL, IDC_CLEAR, IDOK};
     for (size_t i = 0; i < ARRAYSIZE(ids); ++i)
         ShowWindow(GetDlgItem(hwnd, ids[i]), selected ? SW_HIDE : SW_SHOWNA);
@@ -149,36 +143,34 @@ static void page(HWND hwnd, Window *window)
     EnableWindow(GetDlgItem(hwnd, IDOK), !selected && window->checked > 0);
     EnableWindow(GetDlgItem(hwnd, IDC_ALL), window->doc.count > 0);
     EnableWindow(GetDlgItem(hwnd, IDC_CLEAR), window->doc.count > 0);
-    SetDlgItemTextW(hwnd, IDCANCEL, selected ? (ru ? L"Закрыть" : L"Close") : (ru ? L"Отмена" : L"Cancel"));
+    SetDlgItemTextW(hwnd, IDCANCEL, selected ? cisText(hwnd, CIS_T_CLOSE) : cisText(hwnd, CIS_T_CANCEL));
 }
 
 static void translate(HWND hwnd, Window *window)
 {
-    BOOL ru = cisRussian(hwnd);
     HWND tabs = GetDlgItem(hwnd, IDC_PAGES);
     TCITEMW tab = {0};
     tab.mask = TCIF_TEXT;
-    tab.pszText = ru ? L"Поля DBC" : L"DBC fields";
+    tab.pszText = (LPWSTR)cisText(hwnd, CIS_T_DBC_FIELDS);
     TabCtrl_SetItem(tabs, 0, &tab);
-    tab.pszText = ru ? L"Настройки" : L"Settings";
+    tab.pszText = (LPWSTR)cisText(hwnd, CIS_T_SETTINGS);
     TabCtrl_SetItem(tabs, 1, &tab);
-    tab.pszText = ru ? L"О программе" : L"About";
+    tab.pszText = (LPWSTR)cisText(hwnd, CIS_T_ABOUT);
     TabCtrl_SetItem(tabs, 2, &tab);
-    SetDlgItemTextW(hwnd, IDC_OPEN, ru ? L"Открыть DBC…" : L"Open DBC…");
-    SetDlgItemTextW(hwnd, IDC_GUIDE, ru ? L"Отметьте поля для замены на VARCHAR(20) в копии DBC." :
-                    L"Select fields to convert to VARCHAR(20) in a DBC copy.");
-    SetDlgItemTextW(hwnd, IDC_ALL, ru ? L"Выбрать все" : L"Select all");
-    SetDlgItemTextW(hwnd, IDC_CLEAR, ru ? L"Снять все" : L"Clear all");
-    SetDlgItemTextW(hwnd, IDOK, ru ? L"Сохранить копию…" : L"Save a copy…");
+    SetDlgItemTextW(hwnd, IDC_OPEN, cisText(hwnd, CIS_T_OPEN_DBC));
+    SetDlgItemTextW(hwnd, IDC_GUIDE, cisText(hwnd, CIS_T_SELECT_FIELDS_TO_CONVERT_TO));
+    SetDlgItemTextW(hwnd, IDC_ALL, cisText(hwnd, CIS_T_SELECT_ALL));
+    SetDlgItemTextW(hwnd, IDC_CLEAR, cisText(hwnd, CIS_T_CLEAR_ALL));
+    SetDlgItemTextW(hwnd, IDOK, cisText(hwnd, CIS_T_SAVE_A_COPY));
     if (!window->doc.count) {
-        SetDlgItemTextW(hwnd, IDC_PATH, ru ? L"Выберите исходный файл DBC." : L"Choose a DBC file.");
+        SetDlgItemTextW(hwnd, IDC_PATH, cisText(hwnd, CIS_T_CHOOSE_A_DBC_FILE));
     } else {
         HWND list = GetDlgItem(hwnd, IDC_TABLE);
         LVCOLUMNW col = {0};
         col.mask = LVCF_TEXT;
-        col.pszText = ru ? L"Таблица" : L"Table";
+        col.pszText = (LPWSTR)cisText(hwnd, CIS_T_TABLE);
         ListView_SetColumn(list, 0, &col);
-        col.pszText = ru ? L"Поле BIGINT" : L"BIGINT field";
+        col.pszText = (LPWSTR)cisText(hwnd, CIS_T_BIGINT_FIELD);
         ListView_SetColumn(list, 1, &col);
     }
     cisLocalizeAbout(hwnd);
@@ -192,8 +184,7 @@ static void load(HWND hwnd, Window *window, const wchar_t *path)
     const char *err = dbc_load(&next, path);
     if (err || !next.count) {
         if (err) message(hwnd, err);
-        else MessageBoxW(hwnd, cisRussian(hwnd) ? L"Полей BIGINT нет. Копия не создана." :
-                         L"No BIGINT fields. No copy was created.", title, MB_ICONINFORMATION);
+        else MessageBoxW(hwnd, cisText(hwnd, CIS_T_NO_BIGINT_FIELDS_NO_COPY), title, MB_ICONINFORMATION);
         dbc_free(&next);
         return;
     }

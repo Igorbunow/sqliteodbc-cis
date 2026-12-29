@@ -17,6 +17,81 @@ STRICT, IGNORE, FORCE_DB, ADVISORY, NOTE = 473, 461, 457, 456, 474
 OK, CANCEL, YES, NO = 1, 2, 6, 7
 
 
+# Expected values in the order of the language selector, excluding Automatic.
+DSN_TITLE = (
+    'SQLite3 ODBC DSN Configuration (CIS fork)',
+    'SQLite3 ODBC — настройка DSN (CIS)',
+    'SQLite3 ODBC — DSN einrichten (CIS)',
+    'SQLite3 ODBC — Configuración del DSN (CIS)',
+    'SQLite3 ODBC — DSN 設定 (CIS)',
+    'SQLite3 ODBC — DSN 设置 (CIS)',
+    'SQLite3 ODBC — DSN 設定 (CIS)',
+)
+CONNECT_TITLE = (
+    'SQLite3 ODBC Driver Connect',
+    'SQLite3 ODBC — подключение',
+    'SQLite3 ODBC — Verbindung',
+    'SQLite3 ODBC — Conexión',
+    'SQLite3 ODBC — 接続',
+    'SQLite3 ODBC — 连接',
+    'SQLite3 ODBC — 連線',
+)
+CONFIRM_READONLY_OVERRIDE = (
+    'Confirm ReadOnly override',
+    'Подтверждение отмены ReadOnly',
+    'ReadOnly-Ausnahme bestätigen',
+    'Confirmar excepción a ReadOnly',
+    'ReadOnly の例外を確認',
+    '确认覆盖 ReadOnly',
+    '確認覆蓋 ReadOnly',
+)
+APPLY_LANGUAGE = (
+    'Apply language',
+    'Применить язык',
+    'Sprache anwenden',
+    'Aplicar idioma',
+    '言語を適用',
+    '应用语言',
+    '套用語言',
+)
+NEEDS_BOTH_OPTIONS_ABOVE = (
+    'Needs both options above',
+    'Нужны оба флажка выше',
+    'Beide Optionen oben nötig',
+    'Requiere ambas opciones',
+    '上の 2 項目が必要',
+    '需要上方两个选项',
+    '需要上方兩個選項',
+)
+READ_ONLY_STILL_APPLIES = (
+    'Read-only still applies',
+    'Только чтение',
+    'Nur Lesen aktiv',
+    'Sigue en solo lectura',
+    '読み取り専用が有効',
+    '只读仍有效',
+    '唯讀仍有效',
+)
+MAY_ALLOW_WRITES = (
+    'May allow writes',
+    'Возможна запись',
+    'Schreiben möglich',
+    'Puede permitir escritura',
+    '書き込みの可能性あり',
+    '可能允许写入',
+    '可能允許寫入',
+)
+
+NOTES = {row[0]: row for row in (NEEDS_BOTH_OPTIONS_ABOVE, READ_ONLY_STILL_APPLIES, MAY_ALLOW_WRITES)}
+
+
+def automatic(langid):
+    primary = langid & 1023
+    if primary == 4:
+        return {0: 5, 2: 5, 4: 5, 1: 6, 3: 6, 5: 6, 31: 6}.get(langid >> 10, 0)
+    return {25: 1, 7: 2, 10: 3, 17: 4}.get(primary, 0)
+
+
 class Header(C.Structure):
     _fields_ = [('hwnd', P), ('id', C.c_size_t), ('code', W.UINT)]
 
@@ -57,27 +132,25 @@ def exercise(folder, dll):
     def visit(before, clicks, after, note='', answer=None, prompt=False):
         # Let the modal loop process each command before inspecting the next window.
         dialog, errors, replies = [], [], []
-        title = 'SQLite3 ODBC Driver Connect' if prompt else 'SQLite3 ODBC DSN Configuration (CIS fork)'
-
-        title_ru = 'SQLite3 ODBC — подключение' if prompt else 'SQLite3 ODBC — настройка DSN (CIS)'
-        notes_ru = {'Needs both options above': 'Нужны оба флажка выше', 'May allow writes': 'Возможна запись',
-                    'Read-only still applies': 'Только чтение', '': ''}
+        titles = CONNECT_TITLE if prompt else DSN_TITLE
+        expected = None
 
         @timer
         def tick(_hwnd, _msg, token, _time):
+            nonlocal expected
             hwnd = active()
             if not hwnd or not visible(hwnd):
                 return
             try:
-                if dialog and owner(hwnd, 4) == dialog[0] and text(hwnd) in (
-                        'Confirm ReadOnly override', 'Подтверждение отмены ReadOnly'):
+                if dialog and owner(hwnd, 4) == dialog[0]:
+                    require(text(hwnd) == CONFIRM_READONLY_OVERRIDE[expected], 'Unexpected confirmation title')
                     require(not replies and answer in (YES, NO), 'Unexpected confirmation')
                     # WM_GETDLGCODE should identify No as DLGC_DEFPUSHBUTTON.
                     require(send(item(hwnd, NO), 0x87, 0, 0) & 16, 'Expected No as the default')
                     replies.append(answer)
                     post(hwnd, 0x111, answer, 0)
                     return
-                if text(hwnd) not in (title, title_ru) or text(item(hwnd, DSN)) != name:
+                if text(item(hwnd, DSN)) != name:
                     return
                 if replies == [NO]:
                     post(hwnd, 0x111, CANCEL, 0)
@@ -87,18 +160,17 @@ def exercise(folder, dll):
                 tabs = item(hwnd, TABS)
                 if not visible(tabs) or send(tabs, 0x1304, 0, 0) < 2:
                     return
-                ru = text(hwnd) == title_ru
                 # Visit Settings without changing the user's saved language.
                 send(tabs, 0x130c, send(tabs, 0x1304, 0, 0)-2, 0)
                 send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))
                 choice = item(hwnd, 1731)
-                require(visible(choice) and send(choice, 0x146, 0, 0) == 3, 'Missing language choices')
+                count = send(choice, 0x146, 0, 0)
+                require(visible(choice) and count == len(titles) + 1, 'Missing language choices')
                 selected = send(choice, 0x147, 0, 0)
-                require(selected in (0, 1, 2), 'Invalid language choice')
-                require(text(item(hwnd, 1732)) == ('Применить язык' if ru else 'Apply language'),
-                        'Wrong language on Settings')
-                automatic_ru = (C.windll.kernel32.GetUserDefaultUILanguage() & 1023) == 25
-                require(ru == (selected == 2 or (selected == 0 and automatic_ru)), 'UI language mismatch')
+                require(0 <= selected < count, 'Invalid language choice')
+                expected = selected - 1 if selected else automatic(C.windll.kernel32.GetUserDefaultUILanguage())
+                require(text(hwnd) == titles[expected], 'UI language mismatch')
+                require(text(item(hwnd, 1732)) == APPLY_LANGUAGE[expected], 'Wrong language on Settings')
                 send(tabs, 0x130c, 1, 0)  # TCM_SETCURSEL
                 send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))  # TCN_SELCHANGE
                 if prompt:
@@ -116,7 +188,7 @@ def exercise(folder, dll):
                 require(flags() == before, f'Initial flags {flags()}')
                 for field in clicks:
                     send(item(hwnd, field), 0xf5, 0, 0)  # BM_CLICK
-                require(flags() == after and text(item(hwnd, NOTE)) == (notes_ru[note] if ru else note), f'Edited flags {flags()}')
+                require(flags() == after and text(item(hwnd, NOTE)) == (NOTES[note][expected] if note else note), f'Edited flags {flags()}')
                 dialog.append(hwnd)
                 post(hwnd, 0x111, CANCEL if answer == CANCEL else OK, 0)
             except Exception as exc:
