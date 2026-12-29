@@ -2485,3 +2485,11 @@ Notepad one at a time. Select all and copy. These files have no trailing
 newline. Clear the filter before each paste. Expect ML-02 and ML-03
 for both Q1 forms, ML-02 for Q2-full and ML-02 plus ML-06 for Q2-base.
 Confirm all four literals from the trace. Skip placement for this repeat.
+
+The repeat at 20261229T040808Z used the original runner. Capture sent
+Q1-base (EA), Q2-full (F5 D2), then Q1-full (EA F2, U+00EA U+0323).
+Read-only replay returned ML-02 and ML-03 for both Q1 forms and ML-02
+for Q2-full. The final screenshot matches. Only the trace distinguishes
+the two Q1 inputs. All eight original literals reached SQL across the
+two runs. The temporary DSN was removed. The four-file comparison above
+remains optional. The cause of the earlier missing mark is unknown.
