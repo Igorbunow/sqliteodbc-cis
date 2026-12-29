@@ -1,4 +1,4 @@
-"""Check language switching on the installed alpha.6 or RC1 dialogs using disposable inputs."""
+"""Check language switching on the verified installed driver and DBC dialogs using disposable inputs."""
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import ctypes as C
 from ctypes import wintypes as W
@@ -33,6 +33,16 @@ RC12_BINARIES = {
     'x86/sqlite3odbc-cis.dll': '38c599a0f94e3bc1a621f31255b4062c6c159565910bb2ae813f00fc93db8130',
     'x86/cis-dbc-gui.exe': '6720e8e5d338be0c1fcf286675d2eb944736d824298e034cef82c4c0a232027d',
 }
+RC122_BINARIES = {
+    'x64/sqlite3odbc-cis.dll': 'c44abd784dae709d58c4e87a1a190dc810b0caae99408c875716bc74a66d7215',
+    'x64/cis-dbc-gui.exe': 'bfb98230612d487f7adf7b559d245dbb5f8d6e01675d3ba8329b0946bdb80cba',
+    'x86/sqlite3odbc-cis.dll': 'ce836b94864e16f519e032f08ff42df829b88a8815546281e4840a2b6615b757',
+    'x86/cis-dbc-gui.exe': 'beffe741197ec977a5006896e44291e2c0a9cbb334ef5d678054171ea201c255',
+}
+CANDIDATES = {
+    '--rc12': ('0.12.0-rc.1', RC12_BINARIES),
+    '--rc12-2': ('0.12.0-rc.2', RC122_BINARIES),
+}
 
 
 def check(ok, message):
@@ -40,7 +50,7 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def verify(base, pin, icu, *, rc12=False):
+def verify(base, pin, icu, *, candidate=None):
     manifest = (ROOT / 'TEST-SHA256SUMS').read_bytes()
     check(sha256(manifest).hexdigest() == pin, 'Unexpected test manifest')
     names = set()
@@ -53,8 +63,7 @@ def verify(base, pin, icu, *, rc12=False):
     scripts = {p.name for p in ROOT.glob('*.py')}
     check(names - PROBES == scripts | {'cis_strings.inc'}, 'Unexpected kit inventory')
     check(not icu or PROBES <= names, 'Missing probe hashes')
-    binaries = RC12_BINARIES if rc12 else BINARIES
-    version = '0.12.0-rc.1' if rc12 else 'alpha.6'
+    version, binaries = CANDIDATES[candidate] if candidate else ('alpha.6', BINARIES)
     for name, digest in binaries.items():
         if icu or name != 'x86/sqlite3odbc-cis.dll':
             check(sha256((base / name).read_bytes()).hexdigest() == digest, f'Expected {version} {name}')
@@ -373,9 +382,9 @@ class Dialogs:
               'DBC Cancel changed files')
 
 
-def run(pin, images, icu, *, rc12=False):
+def run(pin, images, icu, *, candidate=None):
     base = Path(os.environ['ProgramFiles']) / 'SQLiteODBC-CIS'
-    verify(base, pin, icu, rc12=rc12)
+    verify(base, pin, icu, candidate=candidate)
     failed = check_icu(base) if icu else []
     sys.path.insert(0, str(ROOT))
     from test_international import profile
@@ -390,7 +399,7 @@ def run(pin, images, icu, *, rc12=False):
             print('PASS Cancel retained original DSN')
         for arch in ('x64', 'x86'):
             ui.dbc(base, arch, folder / (arch + '.DBC'))
-    verify(base, pin, icu, rc12=rc12)
+    verify(base, pin, icu, candidate=candidate)
     if ui.auto == 0 and ui.langid & 1023 not in (0, 9):
         print('PASS English fallback on an unsupported display language')
     else:
@@ -404,8 +413,9 @@ def main():
     if sys.platform != 'win32' or not sys.flags.isolated or C.sizeof(C.c_void_p) != 8:
         raise SystemExit('Use 64-bit Windows Python with -I and the test manifest hash')
     options = set(sys.argv[2:])
-    if len(sys.argv) < 2 or options - {'--screens', '--icu', '--rc12'}:
-        raise SystemExit('Supply the test manifest hash and optionally --screens, --icu and --rc12')
+    candidates = options & CANDIDATES.keys()
+    if len(sys.argv) < 2 or len(candidates) > 1 or options - candidates - {'--screens', '--icu'}:
+        raise SystemExit('Supply the manifest hash, optional --screens, --icu and one of --rc12 or --rc12-2')
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     path = folder / 'ui.log'
@@ -413,7 +423,7 @@ def main():
     with path.open('x', encoding='utf-8', buffering=1) as log, redirect_stdout(log), redirect_stderr(log):
         try:
             run(sys.argv[1], folder if '--screens' in options else None, '--icu' in options,
-                rc12='--rc12' in options)
+                candidate=next(iter(candidates), None))
         except BaseException:
             traceback.print_exc()
             print('FAIL Windows UI state')

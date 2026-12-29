@@ -1,5 +1,6 @@
 """Offline Windows transition checks. No real registry, UAC or installer."""
 from contextlib import nullcontext
+from itertools import product
 from pathlib import Path
 import stat
 import tempfile
@@ -63,7 +64,8 @@ class InternationalTests(unittest.TestCase):
     def test_candidate_identity(self):
         for target, previous in ((transition.ALPHA121, transition.DRAFT11),
                                  (transition.ALPHA122, transition.ALPHA121),
-                                 (transition.RC12, transition.ALPHA126)):
+                                 (transition.RC12, transition.ALPHA126),
+                                 (transition.RC122, transition.RC12)):
             self.assertEqual(transition.PREVIOUS[target], previous)
             self.assertIn(target, transition.INTERNATIONAL_KITS)
             self.assertIn(target, transition.SNAPSHOT_KITS)
@@ -73,10 +75,14 @@ class InternationalTests(unittest.TestCase):
             self.assertRegex(transition.PACKAGES[target][0], '^[a-f0-9]{64}$')
 
     def test_rc12_switch_and_resume(self):
+        for rc in (transition.RC12, transition.RC122):
+            with self.subTest(rc=rc):
+                self.check_switch(rc, transition.PREVIOUS[rc])
+
+    def check_switch(self, rc, previous):
         root, log = Path('installed'), Path('logs')
-        rc, alpha = transition.RC12, transition.ALPHA126
         reg = SimpleNamespace(KEY_WOW64_64KEY=64, REG_SZ=1)
-        for rollback, source, target in ((False, alpha, rc), (True, rc, alpha)):
+        for rollback, source, target in ((False, previous, rc), (True, rc, previous)):
             for start, result in ((source, True), (None, None), (target, False)):
                 with self.subTest(rollback=rollback, start=start):
                     installed = (transition.LABEL.get(start), reg.REG_SZ)
@@ -103,13 +109,13 @@ class InternationalTests(unittest.TestCase):
 
     def test_rc12_rejects_unverified_source_before_removal(self):
         reg = SimpleNamespace(KEY_WOW64_64KEY=64, REG_SZ=1)
-        for rollback in (False, True):
+        for rc, rollback in product(transition.RC_UI, (False, True)):
             with patch.multiple(transition, create=True, reg=reg, wizard=Mock(), verify=Mock(),
                                 exists=Mock(return_value=True), value=Mock(return_value=('other', 1)),
                                 packages=Mock(), state=Mock(side_effect=RuntimeError('unknown installation'))):
                 with self.assertRaisesRegex(RuntimeError, 'unknown installation'):
                     transition.upgrade_pair(Path('installed'), Path('logs'), 'pin',
-                                            {'FIXTURE-SHA256SUMS': 'pin'}, transition.RC12, rollback=rollback)
+                                            {'FIXTURE-SHA256SUMS': 'pin'}, rc, rollback=rollback)
                 transition.wizard.assert_not_called()
 
     def test_both_architectures_and_required_terminators(self):
