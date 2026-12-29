@@ -8,8 +8,41 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Current candidate](#0120-rc3) · [Stable milestones](#stable-milestones) ·
+[0.12.0](#0120) · [Candidate history](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
+
+## 0.12.0
+
+This version expands international text support and adds packages for
+more client environments. Existing databases keep their file format
+and the existing comparison names keep their semantics.
+
+- **Windows** uses SQLite 3.55.0 in the combined x86, x64 and ARM64
+  package. DSN and DBC dialogs share a per-user language setting with
+  seven translations and automatic selection. For ANSI data conversion
+  with `OEMCP=1`, opt into `StrictOEMCP=1` to report lossy conversion as
+  SQLSTATE 22018. The default remains compatible. Use wide bindings
+  for mixed scripts.
+- **Linux** includes SQLite 3.55.0 and private unixODBC 2.3.12-cis5.
+  Updates cover character conversion, pooling, dialog cancellation,
+  file DSNs and concurrent SAVEFILE writes. The [deployment helper](cis-fork/packaging/LINUX.md#private-installation-and-rollback)
+  keeps installation and rollback in a private prefix.
+- **Unicode and applications** gain additional [normalization and search options](cis-fork/unicode/README.md),
+  [selective Capture tests](cis-fork/tests/CAPTURE-TESTS.md) and
+  [reversible font trials](cis-fork/CAPTURE-LOCALES.md). Review the
+  [Capture matrix](cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
+  for client-specific limits, including CP936 placement.
+- **Experimental downloads** include one Universal 2 ZIP for macOS 14+
+  on Intel and Apple Silicon, a separate XP ZIP and installer, and an
+  x86 ZIP with Windows 98 and 2000 profiles. Older Windows profiles
+  embed SQLite 3.53.4. Linux ARMv7 and RV64GC remain experimental.
+  See [platform coverage and feedback](docs/PLATFORMS.md#try-an-experimental-package).
+
+Before upgrading, keep a working installer or private Linux prefix,
+back up your files and close clients. Review the [Windows upgrade steps](cis-fork/README.md#combined-windows-installer)
+and the [shared descriptor lifetime rule](cis-fork/COMPATIBILITY.md#windows-shared-ard-lifetime).
+The regular Windows test certificate is self-signed. Verify downloads
+against the [release manifest and GitHub attestation](docs/BUILDING.md#verify-a-release-download).
 
 ## 0.12.0-rc.3
 

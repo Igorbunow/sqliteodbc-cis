@@ -478,7 +478,14 @@ sudo apt install build-essential mingw-w64 nsis python3
 bash build-win64.sh
 ```
 
-Output: `dist/cis-win64-<version>/` (version in `cis-fork/VERSION`), with the Unicode driver DLL (`sqlite3odbc-cis.dll`), SQLite CLI with statically registered CIS Unicode support, NSIS installer/uninstaller, license, upstream and fork documentation, build log, PE information and checksums. This is a complete **standalone core x64 driver installer**, not an identical rebuild of all optional upstream extension modules, SQLite2, legacy non-WCHAR binaries or x86 installers. Those are deliberately out of the first CIS release candidate. Original scripts remain in the upstream directory for future work. The installer uses separate registration and installation paths, does not call upstream installation utilities and preserves existing databases and DSNs. Close ODBC clients before changing the installation. For permanent removal, also retire DSNs referencing the fork in each relevant user/system scope. Never use the upstream rundll32 installer entry points with this package.
+The standalone x64 output defaults to `dist/cis-win64-<version>/`.
+It includes the Unicode driver, SQLite shell, DBC tools, NSIS setup,
+manuals, licenses, build log, PE information and checksums. The DBC tools
+have their own `DBC-SHA256SUMS`. Use the [combined installer](../cis-fork/README.md#combined-windows-installer)
+for multi-architecture installations and cis-snapshot. Close ODBC clients
+before changing an installation. Keep your databases and DSNs for upgrades.
+For permanent removal, retire the relevant DSNs separately. Use the
+uninstaller registered for this fork.
 
 The root `build-win64.sh` delegates to the tracked packaging script. An optional output directory can be supplied (it must be empty), e.g. `bash build-win64.sh dist/cis-win64-local-clean`. Use `JOBS=4` or `MINGW_PREFIX` to override build settings. No warnings are globally suppressed; a warning in the build log makes the script return nonzero. The MinGW driver uses matching 64-bit stdio formats. Build inputs are pinned; bit-for-bit identical binaries are not yet established. Installer is unsigned.
 
@@ -735,6 +742,37 @@ Use [the platform guide](PLATFORMS.md#try-an-experimental-package) for
 runtime tests. A successful packaging job alone does not establish
 native execution on the target operating system.
 
+### Verify a release download
+
+For a release, use the version shown on its [GitHub page](https://github.com/Igorbunow/sqliteodbc-cis/releases).
+Download the desired package and `SHA256SUMS` from **Assets** into an
+empty directory. Avoid mixing different builds. On a modern Debian host
+with an authenticated GitHub CLI, open Bash in that directory. Set
+`tag` to the release tag including its leading `v` and `file` to the
+downloaded package filename. Use the signed tag's commit for `revision`
+after verifying it in a trusted checkout with `git verify-tag`.
+
+~~~bash
+set -euo pipefail
+: "${tag:?}" "${file:?}" "${revision:?}"
+repo=Igorbunow/sqliteodbc-cis
+for item in SHA256SUMS "$file"; do
+  gh attestation verify "$item" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/build-win64.yml" \
+    --source-ref "refs/tags/$tag" --source-digest "$revision" --deny-self-hosted-runners
+done
+awk -v file="$file" '$2 == file {print; n++} END {exit n != 1}' SHA256SUMS | sha256sum -c -
+~~~
+
+On Windows compare `Get-FileHash -Algorithm SHA256` with the verified
+manifest. A self-signed Windows test certificate can produce an unknown
+publisher warning. The XP, 98 and 2000 downloads are unsigned. Check
+those files on a modern system before transferring them to an offline
+guest. For a complete set use the matching checkout and
+`python3 -B cis-fork/packaging/release-assets.py verify "$assets" --version "${tag#v}" --commit "$revision" --mode release`,
+where `assets` contains only the release files. Exclude GitHub's
+automatically generated source archives.
+
 ### Preview publication
 
 Preview the publication source offline with `bash publ.sh --auto --plan`.
@@ -742,6 +780,14 @@ Without an explicit tag the source branch is `development/X.Y.Z` from the
 local version without its suffix. The fetched branch must report the same
 full version. A changed branch or a conflicting tag stops promotion.
 An explicit tag selects its existing source for a reviewed resumption.
+Without a tag, even `--draft` can advance master and push a public tag
+after confirmation. To leave master unchanged, first review and push
+only the authorized signed tag, then use
+`bash publ.sh --release --draft "$tag"`. The draft stage stops before
+publication. Use `bash publ.sh --release --download "$tag"` for a fresh
+verified directory. Keep its sibling `.publ` receipt. After acceptance,
+`bash publ.sh --release --verify "$tag" --from "$assets"` checks that
+the draft and the saved download are unchanged. Publication is separate.
 
 Use the workflow definitions in the selected checkout for triggers,
 permissions and artifacts. A local build does not require dispatching a

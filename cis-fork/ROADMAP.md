@@ -4,7 +4,7 @@
 
 ## Current scope
 
-The [candidate](VERSION) focuses on international clients, private Linux
+The [current version](VERSION) focuses on international clients, private Linux
 driver manager behavior and Windows configuration. Evaluate the exact
 artifacts proposed for release. The Linux and Windows results below
 describe local builds unless marked as [GitHub results](#rc3-full-github-test).
@@ -25,7 +25,7 @@ A published package needs its own identity check.
 RC1 covered international data paths
 on Linux and Windows with the documented exceptions. Stable acceptance is still open.
 RC3 includes a new combined installer and separate legacy experiments.
-The proposed release includes the [experimental packages](../docs/PLATFORMS.md#try-an-experimental-package)
+The package set includes the [experimental packages](../docs/PLATFORMS.md#try-an-experimental-package)
 for macOS, XP and 98/2000. Each also has a standalone trial workflow.
 Keep all artifact hashes and results tied to the actual source revision.
 

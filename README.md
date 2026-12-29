@@ -3,8 +3,10 @@
 Connect Windows and Linux applications to SQLite 3 through ODBC. An
 experimental package also supports testing on macOS. Read an
 existing file, update records in a transaction, or combine several databases
-behind one data source. Each package includes the driver and a matching SQLite
-shell. Windows and Linux also offer tools for publishing read-only copies.
+behind one data source. The regular Windows and Linux packages include
+a matching SQLite shell and tools for publishing read-only copies.
+See the [package comparison](docs/PLATFORMS.md#compare-packages)
+for the tools available on each experimental platform.
 
 [Download the latest stable release](https://github.com/Igorbunow/sqliteodbc-cis/releases/latest) ·
 [First connection](docs/GETTING-STARTED.md) ·
@@ -12,7 +14,7 @@ shell. Windows and Linux also offer tools for publishing read-only copies.
 [Changes](CHANGELOG.md) ·
 [Contribute](CONTRIBUTING.md)
 
-**This branch documents [the release candidate](cis-fork/VERSION).**
+**[Source version](cis-fork/VERSION)** · [Release notes](CHANGELOG.md#0120) · [Package verification](docs/BUILDING.md#verify-a-release-download)
 For a downloaded build, use its bundled instructions and the source at
 the matching release tag. Check `build-info.txt` for the exact revision.
 The version returned by `SQL_DRIVER_VER` is the upstream compatibility number.
