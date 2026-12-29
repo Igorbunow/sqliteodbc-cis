@@ -130,7 +130,32 @@ def result(api, db, sql):
         return [v for v, in api.rows(st, 1)]
 
 
+def canonical_search(api, db):
+    # Unicode 16 D145, canonical caseless matching. Equality is binary
+    # after normalization on both sides. Keep the versioned collation
+    # and raw LIKE independent so an implicit change cannot pass here.
+    def key(expr):
+        return f'cis_nfd_u16_0(cis_casefold_u16_0(cis_nfd_u16_0({expr})))'
+
+    cases = (
+        ('ĐIỆN', 'Điê\u0323n', True), ('ĐIỆN', 'điên', False),
+        ('É', 'e\u0301', True), ('Ё', 'е\u0308', True),
+        ('Ё', 'е', False), ('İ', 'i', False), ('I', 'ı', False),
+        # U+0345 must reorder before it folds to a spacing iota.
+        ('α\u0345\u0301', 'ΆΙ', True), ('α\u0345\u0301', 'ΑΊ', False),
+        ('Ａ', 'a', False), ('A', 'А', False), ('é\0B', 'E\u0301\0c', False),
+    )
+    for left, right, match in cases:
+        a, b = literal(left), literal(right)
+        sql = (f'SELECT ({a}={b} COLLATE CIS_NOCASE_U16_0) || cis_like_u16_0({a},{b}) || '
+               f'(cis_nfc_u16_0({a})=cis_nfc_u16_0({b})) || ({key(a)}={key(b)} COLLATE BINARY)')
+        require(result(api, db, sql) == ['000' + str(int(match))],
+                f'Canonical caseless {ascii(left)} / {ascii(right)}')
+    print('PASS canonical caseless matching', len(cases), 'pairs')
+
+
 def search(api, db):
+    canonical_search(api, db)
     for left, right, folded, canonical in PAIRS:
         a, b = literal(left), literal(right)
         sql = (f'SELECT ({a}={b} COLLATE CIS_NOCASE_U16_0) || cis_like_u16_0({a},{b}) || '

@@ -57,7 +57,7 @@ Use [the demo command](#reproduction) to inspect them by tag in parts.
 
 | Evidence level | What was checked |
 | --- | --- |
-| ODBC data | All 70 rows on [six Linux paths](#reproduction) and the six x64 Windows routes on [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results) and [ACP 65001](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence). These historical runs used 26 comparison pairs. The expanded 33 pairs were checked separately on Debian amd64 glibc |
+| ODBC data | All 70 rows on [six Linux paths](#reproduction) and the six x64 Windows routes on [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results) and [ACP 65001](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence). These historical runs used 26 comparison pairs. The expanded 33 pairs passed on Debian amd64 glibc and [native Windows alpha.5](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha5-results) |
 | Active legacy conversion | The Windows OEMCP=1 checks retained ten rows on ACP 932 and all 70 on ACP 65001. The independent 19-code-page Win32 conversion sweep does not test Capture |
 | Capture CIS | [14 Windows profiles](../CAPTURE-LOCALES.md#choose-a-windows-locale) with their own eight-row catalogs. Reproduce [one selected query](../tests/CAPTURE-TESTS.md). A Windows locale may contain examples from several languages |
 | Other clients | See [application checks](#application-checks) for client-specific subsets and limitations. KiCad, Calc and Capture have different fixtures or selection criteria |
@@ -132,6 +132,102 @@ SELECT cis_like_u16_0('STRASSE','Straße'),
        'カタカナ' = 'ｶﾀｶﾅ' COLLATE CIS_NOCASE_U16_0,
        'µ' = 'μ' COLLATE CIS_NOCASE_U16_0;
 ~~~
+
+## Search across writing systems
+
+Choose the comparison rule for each field. A part number
+is an identifier. A description can have multiple equivalent spellings.
+
+| Need | SQL or client choice | Boundary |
+| --- | --- | --- |
+| Exact text key | `part = ? COLLATE BINARY` | Keep original case, punctuation and combining marks. Preserve the original value for placement and export. |
+| Ignore case | `name = ? COLLATE CIS_NOCASE_U16_0` | Default full folding merges `Straße` with `STRASSE` and `µ` with `μ`. It keeps Latin, Greek and Cyrillic A distinct. |
+| Same spelling, different encoding of accents | Apply `cis_nfc_u16_0` on each operand | Works for decomposed accents and Hangul Jamo. Case and accents still matter. |
+| Ignore case and canonical spelling differences | Use the equality query below | The comparison preserves accents, joiners and variation selectors. |
+| Pattern supplied by the client | `cis_like_u16_0(?, Description, '!')` | Quote literal `!`, `%` and `_` as `!!`, `!%` and `!_` before adding wildcards. Binding the parameter alone does not quote a LIKE pattern. |
+| Application always issues `LIKE` | Test the named DSN with `UnicodeSearch=1` on an isolated read-only copy | Changes LIKE, LOWER and UPPER only. Ordinary equality, BINARY, NOCASE and FTS tokenization retain their own rules. |
+
+For canonical caseless **equality**, apply [Unicode 16, chapter 3, D145](https://www.unicode.org/versions/Unicode16.0.0/core-spec/chapter-3/)
+to both operands. Decompose before folding so Greek U+0345 can move past
+other combining marks before it becomes a spacing iota. Decompose again
+after folding and compare the keys in binary order.
+
+~~~sql
+SELECT PartNumber FROM Component
+WHERE cis_nfd_u16_0(cis_casefold_u16_0(cis_nfd_u16_0(Description)))
+    = cis_nfd_u16_0(cis_casefold_u16_0(cis_nfd_u16_0(?))) COLLATE BINARY;
+~~~
+
+For **Contains** on the Vietnamese catalog, bind the complete pattern
+`%ĐIỆN%`. Normalize the pattern and the stored description to NFC, then
+let the matcher handle case. This example targets the CP1258 spelling.
+It does not implement general linguistic search.
+
+~~~sql
+SELECT PartNumber FROM Component
+WHERE cis_like_u16_0(cis_nfc_u16_0(?), cis_nfc_u16_0(Description))
+ORDER BY PartNumber;
+~~~
+
+The CP1258 fixture stores U+00EA followed by U+0323 in two descriptions.
+The raw folded pattern with precomposed U+1EC6 misses both. The query
+above returns ML-02 and ML-03. Omitting the dot in the complete word
+`điên` returns neither. Searching only for the base `ê` in the original
+text can hit both rows, so record the actual filter bytes. For the
+second marker, the NFC query with `%TRỞ%` returns ML-02. The same
+query with `%trơ%` misses it because the hook above is absent. The raw
+base `ơ` finds both ML-02 and ML-06, which has a grave accent in Đường.
+This reproduces [the two Q2 results](../tests/ORCAD-UNICODE-ACCEPTANCE.md#vietnamese-cp1258-baseline).
+
+For fixed client SQL, agree on one representation at catalog import
+and search input where the application allows it. Keep display text unchanged and
+use a separate search column on a copy if necessary. Check legacy
+round trips before writing. A precomposed result can be unrepresentable
+on the original code page.
+
+`_` consumes one scalar in the supplied value. NFC can change the number
+of scalars. A literal cannot consume half the expansion of ß or İ.
+`I` folds to `i`, `İ` folds to `i` plus U+0307, and dotless `ı` is
+distinct. Full-width and half-width kana remain distinct. Locale-specific
+Turkish casing, accent stripping, NFKC/NFKD, grapheme matching and
+dictionary ordering are outside these rules. Do not silently apply
+those transformations to part numbers. A new collation would need its
+own versioned name and a plan for all readers and writers of indexes.
+
+The explicit functions are direct-only. Views, generated columns and
+expression indexes cannot use them. Expect a scan for the Contains example. A database shared with other SQLite clients must
+not depend on an unavailable collation. See [limits and direct-only
+rules](README.md#explicit-pattern-matching).
+
+### Capture filter replay
+
+The bundled Linux package regression runs this check. To repeat it
+separately, use a verified native Linux package from the checkout.
+
+~~~sh
+LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_capture_search.py --linux "$package"
+~~~
+
+The [replay](../tests/test_capture_search.py) binds 109 Contains patterns
+from 14 [synthetic profiles](../tests/capture_field_types.py) as UTF-8
+or UTF-16. It compares ordinary LIKE and the explicit matcher with
+UnicodeSearch off and on, verifies the effective mode and checks the
+database hashes. It exercises driver behavior on decoded text. Capture input,
+Windows code pages and rendering require separate application tests.
+
+Only six filters gain rows under full folding. `Strasse` finds `Straße`.
+Greek `σ` and `ς` find both forms, `Ω` also matches `ω`, and `Ταση`
+matches the end of `Αντίσταση`. The accented `Τάση` stays distinct. Turkish `Ç`
+also finds `Direnç`. The original I/i queries still exclude `İletken`.
+These results apply to the eight-row catalogs.
+
+Use separate DSNs for the two modes. In a Debian 13 control with
+libodbcinst 2.3.12 and the bundled cis5 manager, immediate reconnects
+after an external edit to the same DSN retained the old value. The new
+setting was first observed after about 21 seconds of polling. Restart
+the client after editing a profile or verify the effective mode on a
+fresh connection. The interval is not a portable guarantee. See
+[Linux profile caching](../packaging/LINUX.md).
 
 ## Reproduction
 
@@ -388,6 +484,44 @@ INT-ar and INT-supplementary against the corresponding parts values.
 Record application build, architecture, effective DSN options and the
 actual SQL path. A successful Python or Mono check cannot qualify a CAD client.
 
+## Unicode search audit after alpha.5
+
+The Windows acceptance kit predates the new combined checks. The
+[Windows run](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha5-results)
+used 70 samples and 33 pairs on six routes. The CLI and six ODBC routes
+also passed the full 19,965-vector NFC/NFD test.
+
+The follow-up used the driver sources at `bb07a09`, bundled SQLite
+3.55.0 and a disposable Debian amd64 test library with the cis5 manager.
+All six routes passed the 70 values, 33 pairs, 12 additional canonical
+caseless cases and [Capture filter replay](#capture-filter-replay) in
+C.UTF-8, ru_RU.utf8 and C. The A route used ASCII SQL and bound UTF-8
+text. With a C locale and no override, the separate UTF-8 SQL literal
+probe failed on Ё. SQLExecDirectA and SQLPrepareA returned 22018 and
+accepted ASCII on retry. Setting `CIS_ODBC_CHARSET=UTF-8` for the UTF-8
+client passed the probe. Keep the override consistent with the client.
+
+The 31 native module tests passed, including all five columns of each
+normalization vector checked against canonical caseless keys derived from
+the pinned NFD columns and full folding mappings. The native CLI passed
+persistent index, UNIQUE, reopen and integrity checks. The installed x64
+alpha.5 DLL in Wine passed the extended direct W checks and filter replay
+for both StepAPI settings. These are software tests. The 109 filters
+include expected results from fixture definitions even where Capture
+itself was only partially tested.
+
+Both SQL examples above passed direct W parameter tests with positive
+and negative Vietnamese controls. The full strict Linux amd64 package
+regression on the verified test.6 archive from `3f1a71c` also passed
+the extended suite and replay, including all 126 SQLite diagnostic
+cases with zero ANSI field length exceptions. This was an existing
+package with the same Unicode module. Other targets still need the
+expanded regression.
+
+Reruns passed with pyodbc 5.2.0 (70 values and 81 with the converter),
+Mono System.Data.Odbc (70) and Calc via pyodbc (68). Direct Calc SDBC
+still failed to load the private driver library before executing SQL.
+
 ## 0.12.0 development checks
 
 | Build and environment | Observations |
@@ -403,8 +537,7 @@ The expanded suite passed all six routes on Debian amd64 with glibc,
 C.UTF-8 and the same test.6 package. Its 33 pairs add Devanagari and
 Bengali nukta forms, distinct join controls in a Devanagari cluster,
 Persian and Arabic yeh and three Vietnamese controls from the CP1258
-investigation. The 31 native Unicode tests passed. Keep the original
-26-pair results for other platforms until rerun.
+investigation. The 31 native Unicode tests passed. Keep historical results tied to each kit and run.
 
 The separate x64 Python test passed both direct W paths in Wine. The
 [Wine 10.0 ODBC proxy](https://github.com/wine-mirror/wine/blob/wine-10.0/dlls/odbc32/proxyodbc.c#L6908-L6917)

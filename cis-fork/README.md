@@ -712,7 +712,10 @@ OrCAD Capture CIS uses SQLColumnsW with SQLBindCol(SQL_C_CHAR) for metadata. Wit
 
 ## Experimental Unicode comparison
 
-The Windows x64 CIS build registers `CIS_NOCASE_U16_0` on each ODBC database connection. It uses Unicode 16.0.0 default full case folding, independent of the Windows locale. The original `BINARY`, `NOCASE`, `LIKE`, `LOWER` and `UPPER` are not replaced by default. Example:
+The bundled Windows and Linux CIS drivers register `CIS_NOCASE_U16_0`
+on each ODBC database connection. It uses Unicode 16.0.0 default full
+case folding, independent of the system locale. The default settings
+preserve SQLite's `BINARY`, `NOCASE`, `LIKE`, `LOWER` and `UPPER`.
 
 ```sql
 SELECT 'Резистор' = 'резистор' COLLATE CIS_NOCASE_U16_0;
@@ -722,6 +725,11 @@ SELECT 'ЁЖ' = 'ёж' COLLATE CIS_NOCASE_U16_0;
 ```
 
 This is caseless code-point ordering, not linguistic sorting or Unicode normalization. For pattern matching use the explicit function `cis_like_u16_0(pattern, value[, escape])`, e.g. `SELECT cis_like_u16_0('%ёж%', 'Резистор ЁЖ');` (returns 1). The ordinary `LIKE` operator is unchanged by default. `%` matches zero or more original Unicode scalars; `_` matches one. Literal runs use full folding, without splitting a source scalar at a wildcard boundary. See the Unicode README for limits and precise semantics. The explicit functions `cis_casefold_u16_0(text)`, `cis_lower_u16_0(text)` and `cis_upper_u16_0(text)` perform full locale-independent Unicode 16.0 case conversion. They preserve embedded NUL, return NULL for NULL and reject malformed UTF-8. Lowercase includes contextual Greek final sigma; no locale-specific tailoring or normalization. The standard built-ins remain unchanged by default. The bundled SQLite CLI now registers the same collation and explicit functions for every database connection, without loading an external extension. Do not persist custom indexes or schema declarations in a shared production database until all writing clients support the same versioned collation. Explicit query use on test copies is recommended. The Unicode data license is distributed as `UNICODE-LICENSE.txt`. See `cis-fork/unicode/README.md` in the source tree for provenance and test commands.
+
+For descriptions with mixed composed and decomposed text, see
+[search across writing systems](unicode/INTERNATIONAL.md#search-across-writing-systems).
+The examples cover canonical caseless equality and a Vietnamese Contains
+filter. Keep exact part numbers under BINARY comparison.
 
 ### Explicit Unicode normalization in 0.7.0-alpha.5
 
@@ -749,8 +757,10 @@ Applying a function to a column can prevent an ordinary index lookup.
 Enable **Compatibility → Unicode search (read-only)** in the Windows DSN
 dialog or set `UnicodeSearch=1` in a named Linux .odbc.ini section
 ([Linux instructions](packaging/LINUX.md#experimental-unicode-search)).
-The default is off. The driver reads the profile on each new connection.
+The default is off. The driver asks the profile provider on each new connection.
 An incoming connection string cannot override it. Reconnect after edits.
+On Linux, the system installer library can cache an externally edited
+profile. Restart the client or use separate DSNs for comparisons.
 This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries
 and preserves NOCASE and BINARY. Explicit versioned functions remain
 available in both modes. CLI behavior is unchanged.

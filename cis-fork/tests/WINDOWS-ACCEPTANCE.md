@@ -30,7 +30,43 @@ from the DBC program and passed ten Custom cases and two connection
 prompts per choice. A separate x64 DSN edit retained the unsaved timeout
 and StrictOEMCP setting across all eight choices before Cancel.
 
-### Native alpha.5 acceptance pending
+### Native Windows alpha.5 results
+
+Run `20261229T055816.053575Z` upgraded the combined installation from
+alpha.4 to alpha.5 on Windows build 22622 with Python 3.14.11, ACP 1251,
+OEM 866 and LCID 0x0419. Both DLLs matched the hashes above. The temporary
+DSN and upgrade marker survived the transition and cleanup passed. Both
+snapshot clients, six catalog paths, both installed architectures and
+120 CHAR conversions passed. The outer and inner logs agree on 38 stages
+in order. All 84 runtime inputs stayed unchanged. The three known ANSI
+diagnostic field length XFAIL counts remain 6, 9 and 42.
+
+Run `20261229T055830.273118Z` passed ten Custom cases, connection prompt
+isolation and six x64 routes with 70 values and 33 comparison pairs each.
+The active OEMCP path passed eight representable values. Independent
+read-only checks matched all seven database hashes, SQLite integrity,
+428 stored values in binary order and 65 table/column pairs per W route.
+All eight temporary international DSNs had matching removal records.
+The CLI and six x64 routes passed 19,965 NFC/NFD vectors each. Preview
+write rejection, length limits and retry also passed.
+
+The operator confirmed switching in both tools. Thirteen screenshots
+show all seven translations across the two tools, English under Automatic,
+and translated German and Japanese help. No missing glyphs or obvious
+clipping appeared in the pictured controls. These images do not establish
+every locale/window combination, enlarged scaling, native preservation
+of unsaved edits or fallback from an unsupported Windows display language.
+Keep those checks and fluent review separate.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| transition.log | `253417499da7093ae5bdce2b553bee2a0d61c430b5cb9063f416dc48bf9bb213` |
+| international.log | `a9703113830d7f8193358a859e285f721611ef2de27b08ccdd85373ed3fa8054` |
+
+The [combined search audit](../unicode/INTERNATIONAL.md#search-across-writing-systems)
+followed this run. The new tests were absent from the pinned Windows kit.
+
+### Repeating the alpha.5 checks
 
 Use the verified alpha.4 package from `0ee7773` for recovery. With the
 Russian regional format and ACP 1251, run `transition_windows.py` with

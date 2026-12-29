@@ -228,6 +228,8 @@ def main():
                 if args.regression:
                     suite = Path(__file__).with_name('test_international.py')
                     subprocess.run([sys.executable, '-B', suite, '--linux', package], check=True)
+                    replay = suite.with_name('test_capture_search.py')
+                    subprocess.run([sys.executable, '-B', replay, '--linux', package], check=True)
                     clients = suite.with_name('test_international_clients.py')
                     subprocess.run([sys.executable, '-B', clients, '--linux', package, '--client', 'pyodbc'],
                                    check=True)

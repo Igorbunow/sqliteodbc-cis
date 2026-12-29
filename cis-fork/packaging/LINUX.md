@@ -523,9 +523,14 @@ before upgrading from 0.8.0-alpha.1, which ignored it.
 UnicodeSearch=1
 ~~~
 
-Reconnect to read the setting. SQLConnect and SQLDriverConnect use the
-profile value. Connection strings cannot enable or disable it. The
-default is 0. DSN-less connections and the CLI keep ordinary behavior.
+SQLConnect and SQLDriverConnect read the profile value. After an external
+edit, libodbcinst can return the cached value on immediate reconnects.
+Restart the client or use two DSNs. On a fresh connection check
+`SELECT char(223) LIKE 'SS'`. Expect 1 with preview and 0 by default.
+See [the Capture filter replay](../unicode/INTERNATIONAL.md#capture-filter-replay).
+
+Connection strings cannot enable or disable the preview. The default is 0.
+DSN-less connections and the CLI keep ordinary behavior.
 The preview changes LIKE, LOWER and UPPER for direct queries. NOCASE,
 BINARY and Unicode normalization stay unchanged.
 

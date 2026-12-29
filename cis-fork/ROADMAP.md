@@ -1311,14 +1311,25 @@ in both Windows tools, including shared preference and persistence.
 
 The [alpha.5 Windows kit](tests/WINDOWS-ACCEPTANCE.md#windows-0120-alpha5-shared-language-catalog)
 adds German, Spanish, Japanese and both Chinese scripts to the shared UI
-catalog. Native Windows upgrade, GUI layout and language review are pending.
+catalog. The [native ACP 1251 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha5-results)
+passed 38 stages and all six routes with the expanded 33 pairs. The
+operator confirmed language switching in both tools. The screenshots
+cover seven languages and Automatic at the tested scale. Keep enlarged
+scaling and fluent review open.
+
+The [search audit](unicode/INTERNATIONAL.md#search-across-writing-systems)
+adds 12 canonical caseless cases and a replay of 109 Capture filters.
+Existing Unicode 16 functions support explicit canonical caseless equality
+and NFC pattern matching. Keep automatic normalization out of the current
+LIKE and index contracts. Evaluate a separate opt-in mode if applications
+with fixed SQL require matching across representations.
 
 ### Remaining international checks
 
 1. Keep fallback on an unsupported Windows display language and native
    retention of unsaved edits separate from the completed switching test.
-2. Recheck all target packages with the expanded 33 comparison pairs
-   before release. Record actual application results separately. Direct
+2. Recheck the target packages with 33 comparison pairs and 12 combined
+   cases before release. Record actual application results separately. Direct
    Calc SDBC and Excel import still need a working test environment.
    Keep macOS, four-byte SQLWCHAR and linguistic ordering unqualified.
 
