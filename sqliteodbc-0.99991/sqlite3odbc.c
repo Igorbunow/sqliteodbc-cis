@@ -1786,7 +1786,7 @@ metrics_close(DBC *d)
     freep(&d->metrics_dir);
 }
 
-#if !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3037000
+#if !defined(CIS_WIN98) && !defined(SQLITE_DYNLOAD) && SQLITE_VERSION_NUMBER >= 3037000
 #define CIS_QUERY_METRICS 1
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -7911,6 +7911,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
 	    return SQL_ERROR;
 	}
     }
+#ifndef CIS_WIN98
     else if (strchr(name, '%')) {
         WCHAR *input = uc_from_utf((SQLCHAR *)name, SQL_NTS);
         DWORD size = input ? ExpandEnvironmentStringsW(input, NULL, 0) : 0;
@@ -7924,6 +7925,7 @@ dbopen(DBC *d, char *name, int isu, char *dsn, char *sflag,
             return SQL_ERROR;
         }
     }
+#endif
 #endif
 #if defined(ENABLE_NVFS) && (ENABLE_NVFS)
     vfs_name = nvfs_makevfs(uname);
@@ -24937,6 +24939,10 @@ drvconnect(SQLHDBC dbc, SQLCHAR *dsn, SQLSMALLINT dsnLen, char *pwd,
 	setstatd(d, -1, "connection already established", "08002");
 	return SQL_ERROR;
     }
+#ifdef CIS_WIN98
+    setstatd(d, -1, "Use SQLDriverConnect with Driver and Database", "IM002");
+    return SQL_ERROR;
+#endif
     buf[0] = '\0';
     if (dsnLen == SQL_NTS) {
 	len = sizeof (buf) - 1;
@@ -25447,6 +25453,12 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
 	dsn[sizeof (dsn) - 1] = '\0';
     }
 
+#ifdef CIS_WIN98
+    if (dsn[0] || drvcompl == SQL_DRIVER_PROMPT || memchr(buf, 0, len)) {
+        setstatd(d, -1, "Windows 98 requires a DSN-less connection without a prompt", "HYC00");
+        return SQL_ERROR;
+    }
+#endif
     if (!engine_parse(d, buf, dsn)) return SQL_ERROR;
     busy[0] = '\0';
     getdsnattr(buf, "timeout", busy, sizeof (busy));
@@ -25663,6 +25675,26 @@ drvdriverconnect(SQLHDBC dbc, SQLHWND hwnd,
     d->main_ro = d->requested_ro || d->unicode_search || getbool(roflag);
     if (!mf_profile(d, dsn, dbname, sizeof(dbname), 0, loadext[0] || attas[0]))
         return SQL_ERROR;
+#ifdef CIS_WIN98
+    /* The 9x VFS converts paths through the system ANSI code page. Do not
+     * allow best-fit names, URI parameters or the filename fallback. */
+    if (strcmp(dbname, ":memory:")) {
+        const unsigned char *p = (const unsigned char *)dbname;
+        char drive[] = "C:\\";
+        drive[0] = dbname[0];
+        while (*p >= 32 && *p < 127) ++p;
+        if (*p || !isalpha((unsigned char)dbname[0]) || dbname[1] != ':' ||
+            dbname[2] != '\\' || !dbname[3] || strlen(dbname) > MAX_PATH - 16 ||
+            strpbrk(dbname+2, "%*?:\"<>|") || GetDriveTypeA(drive) != DRIVE_FIXED) {
+            setstatd(d, -1, "Use a short absolute ASCII path on a fixed disk", "HY024");
+            return SQL_ERROR;
+        }
+    }
+    if (attas[0] || loadext[0] || !strcasecmp(jmode, "WAL")) {
+        setstatd(d, -1, "Windows 98 does not support AttachAs, LoadExt or WAL", "HYC00");
+        return SQL_ERROR;
+    }
+#endif
     if (!dbname[0] && !dsn[0]) {
 	strcpy(dsn, "SQLite");
 	strncpy(dbname, buf, sizeof (dbname));
@@ -26637,18 +26669,26 @@ utf8_chunk_bytes(const unsigned char *src, int size, int cut)
 static int
 windows_chunk_bytes(const unsigned char *src, int size, int cut)
 {
-    CPINFOEXW info;
     int i = 0;
+#ifdef CIS_WIN98
+    CPINFO info;
+    UINT cp = AreFileApisANSI() ? GetACP() : GetOEMCP();
+
+    if (!GetCPInfo(cp, &info) || info.MaxCharSize == 1) return cut;
+#else
+    CPINFOEXW info;
     UINT cp = AreFileApisANSI() ? CP_THREAD_ACP : CP_OEMCP;
 
     if (!GetCPInfoExW(cp, 0, &info) || info.MaxCharSize == 1) return cut;
-    if (info.CodePage == CP_UTF8) return utf8_chunk_bytes(src, size, cut);
+    cp = info.CodePage;
+#endif
+    if (cp == CP_UTF8) return utf8_chunk_bytes(src, size, cut);
     while (i < cut) {
         int width = 1;
-        if (info.CodePage == 54936 && src[i] >= 0x81 && src[i] <= 0xfe) {
+        if (cp == 54936 && src[i] >= 0x81 && src[i] <= 0xfe) {
             /* GB18030 uses decimal digits in positions two and four. */
             width = src[i+1] >= '0' && src[i+1] <= '9' ? 4 : 2;
-        } else if (IsDBCSLeadByteEx(info.CodePage, src[i])) {
+        } else if (IsDBCSLeadByteEx(cp, src[i])) {
             width = 2;
         }
         if (width > cut - i) break;
@@ -37251,6 +37291,18 @@ SQLDriverConnectW(SQLHDBC dbc, SQLHWND hwnd,
 	if (connInLen == SQL_NTS) {
 	    connInLen = -1;
 	}
+#ifdef CIS_WIN98
+        /* Reject unrepresentable names before an ANSI conversion can map
+         * distinct filenames to the same sequence of bytes. */
+        int i;
+        for (i = 0; connInLen == -1 ? connIn[i] != 0 : i < connInLen; ++i) {
+            if (!connIn[i] || connIn[i] > 127 || i >= SQL_MAX_MESSAGE_LENGTH * 8) {
+                setstatd((DBC *)dbc, -1, "Use ASCII connection attributes on Windows 98", "HY024");
+                HDBC_UNLOCK(dbc);
+                return SQL_ERROR;
+            }
+        }
+#endif
 	ci = uc_to_wmb(connIn, connInLen);
 #else
 	ci = uc_to_utf_c(connIn, connInLen);
