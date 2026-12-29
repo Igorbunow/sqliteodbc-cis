@@ -42,7 +42,7 @@ fixture rows. Follow the links for the run details.
 
 | ACP / runner | Windows format and system locale | Display and fonts | Contains search | Z | P | Saved properties and limits |
 | --- | --- | --- | --- | --- | --- | --- |
-| [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI, [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer), [charset 128 trial](#jp01-system-font-substitution-trial) for idle cells | 電 found ML-03 and ML-04 | Yes | Open | JP01 old and new text readable after restart. Profile alone was unreliable |
+| [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI, [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer), [charset 128 trial](#jp01-system-font-substitution-trial) for idle cells | 電 found ML-03 and ML-04 | Yes | Open | JP01 old and new text readable after restart. Profile alone was unreliable. [RC1 idle cells passed, tooltips garbled with four mappings](#native-cp932-font-trial-on-rc1) |
 | [936](#cp936-repeat-with-matching-regional-format-and-system-locale) CN936 | zh-CN 中文(简体，中国) | Default | 6 filters passed | Failed | Yes | ORCIS-6184 persisted. [Link existing R](#cn936-linking-an-existing-symbol). Live ML-04 and ML-02 only in repeat |
 | [950](#native-cp950-display-searches-and-property-transfer) CP950 | zh-TW 中文(繁體，台灣) | Default, widen Description | 8 passed including Big5 A5 5C B2 76 | Yes | Yes | Saved ML-05 via Z and ML-07 via P. Check footprint separately |
 | [949](#native-cp949-question-marks-and-thread-locale-control) CP949 | ko-KR 한국어(대한민국) | Default, match both locales | [8/8 in Capture on RC1](#native-cp949-searches-on-rc1) | Yes | Yes | KR01 new values intact. Back up and relink old question marks. No reopen image |
@@ -157,6 +157,41 @@ sqlite3_close. This trace alone cannot establish whether all connections
 closed successfully. Keep connection lifetime separate from search
 acceptance. The RC1 result adds the eight missing UI terms to the 101
 from alpha.4. It does not imply that every locale ran again on RC1.
+
+### Native CP932 font trial on RC1
+
+Capture CIS 25.1 x64 ran with the [RC1 driver](WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance),
+Python 3.14.11 x64, ACP 932, both locales `ja-JP` and English Windows UI
+(0409). The [tools at 1ff68e3](https://github.com/Igorbunow/sqliteodbc-cis/commit/1ff68e3032f12305e0b3b87262db5b72b005043f)
+used four Japanese substitutions even with the default `tips` label.
+Use `--profile base` now to reproduce this result.
+
+Both [catalog runs](CAPTURE-TESTS.md#3-run-one-interactive-case) passed
+56 bound fields each in CP932 and UTF-16. Both databases matched the
+reference rows and passed integrity checks. Both DBC hashes stayed
+unchanged and the runner removed both temporary User DSNs. The baseline
+trace had five read-only opens and no searches. The second had seven
+read-only opens and one executed Description LIKE per term. The SQLite
+and SQLExecDirectW controls, Capture trace and screenshots agreed.
+
+| Contains | Expected and observed rows |
+| --- | --- |
+| Q2 電子 | ML-04 |
+| Q4 電 | ML-03 and ML-04 |
+| Q6 電源 | None |
+
+Before substitution the inactive Description cells and yellow tips were
+garbled. After restarting with the four mappings, ML-02 (`Резистор 10k`,
+wide spacing) and ML-04 (`電子 10k`) were readable in the cells. **Both
+tooltips were still garbled.** The four GDI probes selected charset 128.
+Requests for Segoe UI, MS Shell Dlg and MS Shell Dlg 2 with charset 0
+still returned 0. These external probes cannot identify the font used
+by Capture. Undo removed all four additions. After the second restart
+both registry views matched the baseline and all 34 measurement lines
+matched the original log. The recovery files were archived.
+
+The [seven-entry Japanese trial](../CAPTURE-LOCALES.md#check-the-result)
+adds those three names. Its tooltip result and native rollback are open.
 
 ### Historical alpha.4 station procedure
 

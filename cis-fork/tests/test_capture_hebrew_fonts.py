@@ -1,6 +1,7 @@
 """Offline tests. No Windows registry access."""
 import contextlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -87,7 +88,9 @@ class TestFonts(unittest.TestCase):
 
     def test_trial_baselines(self):
         cases = {
-            'ja-JP': ({}, dict.fromkeys(he.BASE, 'MS UI Gothic,128')),
+            'ja-JP': ({}, dict.fromkeys(('MS Sans Serif,0', 'Arial,0', 'Tahoma,0',
+                                         'MS UI Gothic,0', 'Segoe UI,0', 'MS Shell Dlg,0',
+                                         'MS Shell Dlg 2,0'), 'MS UI Gothic,128')),
             'he-IL': ({}, he.ALL),
             'ar-SA': ({'MS Sans Serif,0': 'MS Sans Serif,178'}, {
                 'Arial,0': 'Arial,178', 'Tahoma,0': 'Tahoma,178', 'MS UI Gothic,0': 'Arial,178',
@@ -122,6 +125,44 @@ class TestFonts(unittest.TestCase):
                 self.step('undo', locale=locale)
                 self.assertEqual(self.keys, original)
                 self.step('restored', locale=locale)
+
+    def test_japanese_tooltip_conflicts(self):
+        for name in ('Segoe UI,0', 'MS Shell Dlg,0', 'MS Shell Dlg 2,0'):
+            with self.subTest(name=name):
+                self.keys[name] = 'existing'
+                self.assertRaises(RuntimeError, self.step, 'before', locale='ja-JP')
+                self.assertEqual(self.keys, {name: 'existing'})
+                self.keys.clear()
+                self.step('before', locale='ja-JP')
+                self.step('apply', locale='ja-JP')
+                self.keys[name] = 'changed'
+                self.assertRaises(RuntimeError, self.step, 'undo', locale='ja-JP')
+                self.assertEqual(self.keys, {name: 'changed'})
+                self.keys.clear()
+                self.step('undo', locale='ja-JP')
+                self.step('restored', locale='ja-JP')
+
+    def test_japanese_four_entry_recovery(self):
+        self.keys['Segoe UI,0'] = 'MS UI Gothic,128'
+        self.step('before', 'base', locale='ja-JP')
+        self.step('apply', 'base', locale='ja-JP')
+        self.assertEqual(self.keys, dict.fromkeys([*he.BASE, 'Segoe UI,0'], 'MS UI Gothic,128'))
+        # Reproduce the old "tips" label on a four-entry backup.
+        record, rows = json.loads(self.state.read_text(encoding='ascii'))
+        record['profile'] = 'tips'
+        self.state.write_text(json.dumps([record, rows]), encoding='ascii')
+        saved = self.keys.copy()
+        self.assertRaises(RuntimeError, self.step, 'apply', locale='ja-JP')
+        self.assertRaises(RuntimeError, self.step, 'undo', host='other', locale='ja-JP')
+        journal = self.state.with_suffix('.writes')
+        original = journal.read_text(encoding='ascii')
+        journal.write_text(original + 'Segoe UI,0\n', encoding='ascii')
+        self.assertRaises(RuntimeError, self.step, 'undo', locale='ja-JP')
+        self.assertEqual(self.keys, saved)
+        journal.write_text(original, encoding='ascii')
+        self.step('undo', locale='ja-JP')
+        self.step('restored', locale='ja-JP')
+        self.assertEqual(self.keys, {'Segoe UI,0': 'MS UI Gothic,128'})
 
     def test_interrupted_write(self):
         self.step('before', locale='ja-JP')

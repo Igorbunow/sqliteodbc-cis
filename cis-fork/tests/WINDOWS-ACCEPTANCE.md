@@ -89,6 +89,11 @@ The [live CP949 Capture run](ORCAD-UNICODE-ACCEPTANCE.md#native-cp949-searches-o
 on this x64 RC1 driver passed all eight manual Contains searches. The
 temporary DSN was removed. The trace did not account for every close.
 
+The [CP932 repeat](ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1)
+passed three Contains searches, both DSN cleanups and the four-entry
+font rollback. Idle properties became readable. Property Editor tooltips
+remained garbled with that profile.
+
 ## Windows 0.12.0-alpha.6 Unicode queries
 
 Source [f93edb0](https://github.com/Igorbunow/sqliteodbc-cis/commit/f93edb0fde0261755397de47f2eb444205b13781)

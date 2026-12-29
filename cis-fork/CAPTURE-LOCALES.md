@@ -3,8 +3,8 @@
 Start here if the catalog looks correct in a Unicode editor but Capture
 shows question marks, empty fields or garbled text. These recipes come
 from Capture CIS 25.1 x64 and sqliteodbc-cis 0.12.0-alpha.4 on one Windows
-test station. They cover reading a catalog in one legacy code page at a
-time. See the [results by language](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
+test station, with follow-up checks on 0.12.0-rc.1. They cover one
+legacy code page at a time. See the [results by language](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 for search, Z placement, P linking and reopen evidence.
 
 To generate just one catalog, select a single search term or reproduce
@@ -30,8 +30,9 @@ clean virtual machine snapshot per locale.
 
 1. Press **Win+R**, enter `ms-settings:regionlanguage` and press **Enter**.
    Add input support if needed. The Windows display language can usually
-   stay English. The Japanese trial used Japanese display language,
-   region Japan and Microsoft IME. Sign out and back in after a UI change.
+   stay English. The first Japanese trial used Japanese display language,
+   region Japan and Microsoft IME. The RC1 repeat used English (0409)
+   with both locale settings on ja-JP. Sign out and back in after a UI change.
 2. Press **Win+R**, enter `intl.cpl`. Under **Formats** choose the row
    below. Under **Administrative > Change system locale** select the same
    locale for non-Unicode programs. For Simplified Chinese look for
@@ -44,7 +45,7 @@ clean virtual machine snapshot per locale.
 
 | Language | Tag | Windows selection | ACP | First check |
 | --- | --- | --- | --- | --- |
-| Japanese | ja-JP | 日本語 (日本) | 932 | MS UI Gothic grid first, then idle properties |
+| Japanese | ja-JP | 日本語 (日本) | 932 | MS UI Gothic grid first, then idle properties and tooltips |
 | Simplified Chinese | zh-CN | 中文(简体，中国) | 936 | Mainland China. Use P and Link Database Part if Z fails |
 | Traditional Chinese | zh-TW | 中文(繁體，台灣) | 950 | Taiwan. Widen Description |
 | Korean | ko-KR | 한국어(대한민국) | 949 | Match both lists. Re-link damaged values from a clean source |
@@ -107,7 +108,7 @@ restarts Windows, edits an INI file or installs a font.
    stop using the copy.
 5. **Correct stored text but garbled idle cells or tips** — try the
    normal local fonts first. If the fault persists, the following trials
-   reproduce the tested substitutions. The other ten rows above had no
+   cover idle cells and tooltips separately. The other ten rows above had no
    registry workaround in our protocol.
 
 ## Font trials
@@ -121,8 +122,8 @@ driver do not apply these values.
 One column per experiment. Each row is a string value under the same
 key. The comma and zero are part of the **name**. The number in the
 **data** is a GDI character set, not the Windows code page. **Keep**
-means this exact value already existed. Leave it untouched. **Skip**
-means outside the experiment. Every other cell requires a **missing**
+means this exact value already existed. Leave it untouched.
+Every other cell requires a **missing**
 value before the test. If your baseline differs, stop and keep it intact.
 
 | REG_SZ name | ja-JP (932) | he-IL (1255) | ar-SA (1256) | th-TH (874) |
@@ -131,13 +132,22 @@ value before the test. If your baseline differs, stop and keep it intact.
 | Arial,0 | MS UI Gothic,128 | Arial,177 | Arial,178 | Tahoma,222 |
 | Tahoma,0 | MS UI Gothic,128 | Tahoma,177 | Tahoma,178 | Tahoma,222 |
 | MS UI Gothic,0 | MS UI Gothic,128 | Arial,177 | Arial,178 | Tahoma,222 |
-| Segoe UI,0 | Skip | Segoe UI,177 | Segoe UI,178 | Tahoma,222 |
-| MS Shell Dlg,0 | Skip | Arial,177 | Arial,178 | Keep MS Sans Serif,222 |
-| MS Shell Dlg 2,0 | Skip | Tahoma,177 | Tahoma,178 | Tahoma,222 |
+| Segoe UI,0 | MS UI Gothic,128 | Segoe UI,177 | Segoe UI,178 | Tahoma,222 |
+| MS Shell Dlg,0 | MS UI Gothic,128 | Arial,177 | Arial,178 | Keep MS Sans Serif,222 |
+| MS Shell Dlg 2,0 | MS UI Gothic,128 | Tahoma,177 | Tahoma,178 | Tahoma,222 |
 
-Expect **4, 7, 6 or 5** new values respectively. For Hebrew the first
-four fixed idle cells. All seven together also fixed Property Editor
+The default `tips` profile creates **7, 7, 6 or 5** values respectively.
+For Japanese the first four rows fixed idle properties on
+[RC1](tests/ORCAD-UNICODE-ACCEPTANCE.md#native-cp932-font-trial-on-rc1).
+**The last three Japanese rows are experimental.** The four-row run left
+the yellow Property Editor tooltips garbled. Check them separately.
+For Hebrew the first four fixed idle cells and all seven together fixed
 tooltips. We did not isolate the smallest effective subset.
+
+For the original Japanese or Hebrew cell-only trial use just the first
+four rows. With Python select `--profile base`. For a manual trial or
+.reg pair omit the last three names from both application and rollback.
+Always start a new trial from the restored baseline.
 
 The [Windows registry views share this key](https://learn.microsoft.com/en-us/windows/win32/winprog64/shared-registry-keys).
 Write it once. The historical Japanese files also named a literal
@@ -152,8 +162,12 @@ Use the same trusted local copy and account as in the [Windows check](#check-win
 In **each** new PowerShell window, return to the same folder with
 `Set-Location C:\CIS-test\tests\fonts`. Verify the script against the
 trusted checkout before running it elevated. Replace `ja-JP` throughout
-with exactly one of `ja-JP`, `he-IL`, `ar-SA` or `th-TH`. For the old
-four-value Hebrew experiment only, append `--profile base` to every phase.
+with exactly one of `ja-JP`, `he-IL`, `ar-SA` or `th-TH`. Use the same
+profile throughout. The commands below use `tips`. For a four-value run
+append `--profile base` to every phase. Finish any older run with its
+original script and arguments. Older Japanese scripts called the four
+values `tips` too. The new script accepts such a backup only for `undo`
+and `restored` with the original label.
 
 | Step | PowerShell | Command or action | Verify before continuing |
 | --- | --- | --- | --- |
@@ -195,7 +209,7 @@ This check covers only the measured settings. Keep logs and backups private.
    Enter the full name, for example `Arial,0`. Double-click it, enter
    the exact data for the chosen column, for example `Arial,178` for
    Arabic, and click **OK**. Record each addition. Repeat for the other
-   missing targets, ignoring **Keep** and **Skip**.
+   missing targets, ignoring **Keep**.
 4. Verify names, type, data and count. Restart Windows, [check Capture](#check-the-result)
    and close it. For a partial change go directly to rollback.
 5. **Rollback** in the same key. Delete only the individual values you
@@ -217,7 +231,7 @@ step 3 and step 5 of the manual procedure.
   `[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]`.
 - For the apply file add one line per confirmed missing value from the
   chosen column, for example `"Arial,0"="Arial,178"` for Arabic.
-  Omit **Keep** and **Skip**. Do not put comments or table labels in the data.
+  Omit **Keep**. Do not put comments or table labels in the data.
 - In the undo file list only confirmed additions still matching on
   inspection, for example `"Arial,0"=-`. Review again just before import.
   If the apply import was partial, omit everything it did not add.
@@ -252,11 +266,20 @@ as supplied. Compare the same saved properties without refreshing.
 Finish the rollback and compare the original GDI measurements before
 changing any Windows locale or scaling settings.
 
+**Japanese tooltip-only repeat.** If ML-02 and ML-04 are already saved
+and the previous rollback passed, run the [five font steps](#automated-font-trial)
+with `--locale ja-JP --profile tips`. At step 3 reopen that same design.
+In Property Editor select Color and hover over the **Description value**
+without clicking it. Capture the yellow tooltip and the idle cell together
+for ML-02 (`Резистор 10k`) and ML-04 (`電子 10k`). Wider Cyrillic spacing
+is possible. Record a missing tip separately. No new DSN, query, placement
+or database refresh is needed. Finish steps 4 and 5 even if a tip fails.
+
 The original [Japanese](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-substitution-trial),
 [Hebrew](tests/ORCAD-UNICODE-ACCEPTANCE.md#hebrew-tooltip-result-on-the-disposable-station),
 [Arabic](tests/ORCAD-UNICODE-ACCEPTANCE.md#arabic-cp1256-repeat-and-rollback)
 and [Thai](tests/ORCAD-UNICODE-ACCEPTANCE.md#thai-font-result-and-recovery)
 trials used manual files or earlier language-specific scripts. The shared
-tool reproduces their mapping plans with stricter baseline checks.
-Its offline tests use a simulated registry. Native validation of the
-unified tool on Windows remains pending.
+tool uses stricter baseline checks. Its offline tests simulate the registry.
+On Windows the Japanese four-entry cycle passed through `restored`.
+The expanded Japanese tooltip profile still needs a visual check.

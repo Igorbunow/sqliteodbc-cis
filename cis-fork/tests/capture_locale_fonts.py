@@ -60,14 +60,14 @@ def check_locale(kernel, locale):
 
 def settings(locale, profile):
     check(locale in SAMPLES, 'No font trial for this locale. Use check only.')
-    check(profile == 'tips' or (profile == 'base' and locale == 'he-IL'),
-          'The base profile is for Hebrew only.')
-    names = BASE if locale == 'ja-JP' else ALL
+    check(profile == 'tips' or (profile == 'base' and locale in ('he-IL', 'ja-JP')),
+          'The base profile is for Hebrew and Japanese only.')
+    names = BASE if locale == 'ja-JP' and profile == 'base' else ALL
     original = {**dict.fromkeys(names), **PRESERVE.get(locale, {})}
     if locale == 'he-IL':
         plan = BASE if profile == 'base' else ALL
     elif locale == 'ja-JP':
-        plan = dict.fromkeys(BASE, 'MS UI Gothic,128')
+        plan = dict.fromkeys(names, 'MS UI Gothic,128')
     elif locale == 'ar-SA':
         plan = {k: v.replace(',177', ',178') for k, v in ALL.items() if original[k] is None}
     else:
@@ -122,6 +122,12 @@ def transaction(keys, mode, profile, state, host, measure, locale='he-IL'):
         return
     check(state.is_file(), 'Missing backup. Check folder, locale and before log.')
     record, baseline = json.loads(state.read_text(encoding='ascii'))
+    # Older Japanese runs labeled the four-entry plan "tips". Allow only
+    # cleanup against that exact backup, never a seven-entry apply or undo.
+    if (record != header and locale == 'ja-JP' and profile == 'tips'
+            and mode in ('undo', 'restored')):
+        original, plan = settings(locale, 'base')
+        header.update(original=original, expected={**original, **plan})
     check(record == header, 'Wrong backup, host or profile')
     check(not (retired.exists() and journal.exists()), 'Conflicting journals. Inspect manually.')
     if mode == 'undo':
@@ -312,7 +318,9 @@ def main(default_locale=None):
     parser.add_argument('mode', choices=('check', 'before', 'apply', 'after', 'undo', 'restored'))
     parser.add_argument('--locale', choices=LOCALES, default=default_locale,
                         required=default_locale is None)
-    parser.add_argument('--profile', choices=('base', 'tips'), default='tips')
+    parser.add_argument('--profile', choices=('base', 'tips'), default='tips',
+                        help='tips includes dialog fonts (default). Use base for the original '
+                             'four Japanese or Hebrew substitutions.')
     args = parser.parse_args()
     mode, locale = args.mode, args.locale
     prefix = locale.split('-')[0]
