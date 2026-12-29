@@ -80,7 +80,8 @@ py -3-64 -I -B -X utf8 cis-fork/tests/capture_catalog.py --mode odbc --locale ko
 
 ## 3. Run one interactive case
 
-For example, use Korean to close the outstanding manual search check.
+To repeat the [eight verified Korean searches](ORCAD-UNICODE-ACCEPTANCE.md#native-cp949-searches-on-rc1),
+use the command below.
 Use `--query Q3` instead of `--all-queries` for just the capacitor.
 
 ~~~powershell

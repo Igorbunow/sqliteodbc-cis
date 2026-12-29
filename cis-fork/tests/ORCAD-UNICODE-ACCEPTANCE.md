@@ -26,9 +26,11 @@ and system LCIDs in session.log even if Get-Culture disagrees.
 ### Capture CIS compatibility matrix
 
 These 14 Windows code pages were tested with Capture CIS 25.1 x64 and
-sqliteodbc-cis 0.12.0-alpha.4 (0ee7773) on a disposable station. Each row
-uses a separate read-only catalog with NoWCHAR=1, OEMCP=1, ForceOEMCP=1
-and UnicodeSearch=0. Results cover the fixture characters and Contains
+sqliteodbc-cis 0.12.0-alpha.4 (0ee7773) on a disposable station.
+The [CP949 follow-up on RC1](#native-cp949-searches-on-rc1) completes
+trace coverage for **109 of 109 planned Contains inputs** across both
+builds. Each row uses a separate read-only catalog with NoWCHAR=1,
+OEMCP=1, ForceOEMCP=1 and UnicodeSearch=0. Results cover the fixture characters and Contains
 filters only. They do not establish mixed-script support or safe writes.
 
 **Z** places a database part directly. **P** places an existing library
@@ -43,7 +45,7 @@ fixture rows. Follow the links for the run details.
 | [932](#jp01-repeat-after-windows-restart) E / Placement | ja-JP 日本語 (日本) | Japanese UI, [MS UI Gothic grid](../README.md#japanese-text-in-cis-explorer), [charset 128 trial](#jp01-system-font-substitution-trial) for idle cells | 電 found ML-03 and ML-04 | Yes | Open | JP01 old and new text readable after restart. Profile alone was unreliable |
 | [936](#cp936-repeat-with-matching-regional-format-and-system-locale) CN936 | zh-CN 中文(简体，中国) | Default | 6 filters passed | Failed | Yes | ORCIS-6184 persisted. [Link existing R](#cn936-linking-an-existing-symbol). Live ML-04 and ML-02 only in repeat |
 | [950](#native-cp950-display-searches-and-property-transfer) CP950 | zh-TW 中文(繁體，台灣) | Default, widen Description | 8 passed including Big5 A5 5C B2 76 | Yes | Yes | Saved ML-05 via Z and ML-07 via P. Check footprint separately |
-| [949](#native-cp949-question-marks-and-thread-locale-control) CP949 | ko-KR 한국어(대한민국) | Default, match both locales | 8 external controls passed, UI search open | Yes | Yes | KR01 new values intact. Back up and relink old question marks. No reopen image |
+| [949](#native-cp949-question-marks-and-thread-locale-control) CP949 | ko-KR 한국어(대한민국) | Default, match both locales | [8/8 in Capture on RC1](#native-cp949-searches-on-rc1) | Yes | Yes | KR01 new values intact. Back up and relink old question marks. No reopen image |
 | [1252](#western-europe-cp1252-and-central-europe-cp1250) CP1252 | en-US English (United States) | Default | é found two, Strasse none | Yes | Yes | EU01 saved € and ß. No separate reopen image |
 | 1250 CP1250 | pl-PL polski (Polska) | Default, widen Description | č found two, Lodz none | Open | Open | EU-02 saved Łódź and Đakovo. Reopen image shows ML-04 only |
 | 1253 CP1253 | el-GR Ελληνικά (Ελλάδα) | Default | σ found three, ς two | Open | Open | EU-03 saved four descriptions. Reopen image shows ML-05 only |
@@ -93,7 +95,7 @@ Three CP936 variants differed only in SchematicPart, as intended. Match
 literal Description LIKE filters in executed SELECT lines, excluding
 prepare comments. Read-only replay of the matching synthetic queries
 produced the expected IDs for **101 of 109** profile/query combinations.
-The other eight have no Korean UI trace evidence. Extra probes, including
+The other eight lacked Korean UI trace evidence on alpha.4. Extra probes, including
 Japanese substring controls, are documented in the detailed run notes.
 Never execute arbitrary SQL from a submitted log.
 
@@ -111,6 +113,50 @@ are separate. Re-reading their 14 retained databases on ACP 932 and
 65001 matched all logged hashes, SQLite integrity and 920 tag/value
 records (420 + 10 and 420 + 70). No private station files are required
 to run the new generator.
+
+### Native CP949 searches on RC1
+
+Run `20261229-194146` used Capture CIS 25.1 x64, Windows build 22622,
+Python 3.14.11, ACP 949, ko-KR format and system locale and English UI
+(0409). The installed x64 DLL matched the [RC1 package](WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance).
+The [runner at 1927551](https://github.com/Igorbunow/sqliteodbc-cis/commit/19275514ce78c646d989132a9769687a5cf9c068)
+used the [Korean search procedure](CAPTURE-TESTS.md#3-run-one-interactive-case)
+with all queries, default R, StepAPI=0, StrictOEMCP=0 and UnicodeSearch=0.
+The optional template was the CP949 transfer DBC from the successful
+alpha.4 run at 170827 UTC on December 28. Only the temporary DSN changed.
+For a first run use the wizard in the procedure instead.
+
+The ODBC control verified all seven VARCHAR(64) columns, 56 values in
+CP949 and 56 in UTF-16LE, then the eight SQLExecDirectW queries. The
+actual Capture trace contained one executed Description LIKE per planned
+term plus an extra Resistor search (ML-01). The eight screenshots, exact
+literals and independent read-only SQLite replay agreed on these IDs.
+
+| Query | Input | CP949 hex | Visible and replayed PartNumber |
+| --- | --- | --- | --- |
+| Q1 | 전지 | C0 FC C1 F6 | ML-03 |
+| Q2 | 전자 | C0 FC C0 DA | ML-04 |
+| Q3 | 콘덴서 | C4 DC B5 A7 BC AD | ML-07 |
+| Q4 | 전 | C0 FC | ML-03, ML-04, ML-06 |
+| Q5 | 전원 | C0 FC BF F8 | No rows |
+| Q6 | 힣 | C6 52 | ML-02 |
+| Q7 | R | 52 | ML-01 only |
+| Q8 | 커넥터 | C4 BF B3 D8 C5 CD | ML-08 |
+
+The trailing byte 52 of 힣 did not produce a false R match. The grid
+showed all eight descriptions. The Property Editor showed 한글힣 10k
+in both the cell and tooltip and 전자 10k for ML-04. These images do
+not identify the placement gestures or establish persistence after
+reopening. The earlier KR01 observations still apply.
+
+The database passed integrity and row checks. Database and DBC hashes
+were unchanged. The runner verified removal of the temporary User DSN
+and finished with `DONE capture`. The trace showed ten read-only opens
+and nine close markers. The driver writes the marker before calling
+sqlite3_close. This trace alone cannot establish whether all connections
+closed successfully. Keep connection lifetime separate from search
+acceptance. The RC1 result adds the eight missing UI terms to the 101
+from alpha.4. It does not imply that every locale ran again on RC1.
 
 ### Historical alpha.4 station procedure
 

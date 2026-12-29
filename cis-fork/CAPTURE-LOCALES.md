@@ -76,7 +76,7 @@ py -3-64 -I -B .\capture_locale_fonts.py check --locale ja-JP
 Expect `DONE check` and matching ACP, format and system locale. UI language
 is informational. On `STOP`, open the printed session.log and compare the
 three fields before proceeding. Each run writes a new log under
-`..\cis-0ee7773\logs\` relative to the script. The check reads Windows
+`logs\` beside `capture_locale_fonts.py`. The check reads Windows
 settings and leaves them unchanged. The script never changes the locale,
 restarts Windows, edits an INI file or installs a font.
 
@@ -240,6 +240,17 @@ charset. A successful registry readback cannot prove that the UI is fixed.
 After the trial finish the rollback for your chosen method. Restore the
 original Windows settings, DBC and profile when testing is complete.
 Repeat the locale check after switching to a different row.
+
+For a Japanese comparison take a baseline screenshot of the idle grid,
+ML-02 and ML-04 properties before applying substitutions. Use the same
+account, display language, Capture profile and DPI after the restart.
+In the [catalog test](tests/CAPTURE-TESTS.md#3-run-one-interactive-case)
+select `--locale ja-JP --query Q2 --query Q4 --query Q6` for 電子
+(ML-04), 電 (ML-03 and ML-04) and 電源 (no rows). Use a fresh output
+folder and temporary DSN each time. Leave the intentional ML-05 marker
+as supplied. Compare the same saved properties without refreshing.
+Finish the rollback and compare the original GDI measurements before
+changing any Windows locale or scaling settings.
 
 The original [Japanese](tests/ORCAD-UNICODE-ACCEPTANCE.md#jp01-system-font-substitution-trial),
 [Hebrew](tests/ORCAD-UNICODE-ACCEPTANCE.md#hebrew-tooltip-result-on-the-disposable-station),

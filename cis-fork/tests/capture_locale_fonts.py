@@ -34,7 +34,7 @@ PRESERVE = {
     'th-TH': {'MS Sans Serif,0': 'MS Sans Serif,222', 'MS Shell Dlg,0': 'MS Sans Serif,222'},
 }
 ROOT = Path(__file__).resolve().parent
-LOGS = ROOT.parent / 'cis-0ee7773' / 'logs'
+LOGS = ROOT / 'logs'
 
 
 def check(condition, message):
@@ -316,7 +316,9 @@ def main(default_locale=None):
     args = parser.parse_args()
     mode, locale = args.mode, args.locale
     prefix = locale.split('-')[0]
-    folder = LOGS / (prefix + '-reg-' + stamp())
+    # Preserve the original Hebrew launcher's log location.
+    logs = ROOT.parent / 'cis-0ee7773' / 'logs' if default_locale else LOGS
+    folder = logs / (prefix + '-reg-' + stamp())
     folder.mkdir(parents=True)
     print('Log:', folder / 'session.log')
     with (folder / 'session.log').open('x', encoding='utf-8', buffering=1) as log:

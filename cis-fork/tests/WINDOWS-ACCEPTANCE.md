@@ -83,8 +83,11 @@ preference was restored.
 
 The unsupported-language fallback remained `OPEN` for this run because
 Russian has a translation. The [Korean alpha.6 test](#native-windows-labels-and-icu-on-alpha6)
-covers the earlier fallback. Live Capture CIS and Altium DbLib checks
-on the selected draft remain separate.
+covers the earlier fallback. Altium DbLib remains a separate check.
+
+The [live CP949 Capture run](ORCAD-UNICODE-ACCEPTANCE.md#native-cp949-searches-on-rc1)
+on this x64 RC1 driver passed all eight manual Contains searches. The
+temporary DSN was removed. The trace did not account for every close.
 
 ## Windows 0.12.0-alpha.6 Unicode queries
 
