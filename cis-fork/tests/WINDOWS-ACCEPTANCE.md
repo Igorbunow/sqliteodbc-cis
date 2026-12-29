@@ -62,13 +62,53 @@ ANSI file APIs and a complete default x86 and x64 installation including
 the tools. Close clients and disable global ODBC tracing first. The
 offline tests covered the package and UI identities, refusal, resumption
 and both switch directions. The handoff verified 130 transferred files.
-Native installation and application results are separate.
+See the [native upgrade results](#native-windows-rc3-results) below.
 
 | Manifest | SHA-256 |
 | --- | --- |
 | Main tests | 750e93188846d4051c883e0d9ed6ffd4878ac29e6ae5ffe88193569c1b7fe364 |
 | UI tests | 65194ec579e1385f2ea1c754dced2db111084029ea9face137709a8eb46275b9 |
 | Fixtures | 18ae5796ffcd258499afde883d42a011a36813288d595118a323318f7500d120 |
+
+### Native Windows RC3 results
+
+Run `20261229T221840.104892Z` upgraded RC2 to the [combined RC3 build](#combined-windows-rc3)
+on Windows build 22622 with Python 3.14.11, ACP 1251, OEM 866,
+regional format 0x0419 and ANSI file APIs. Both installed DLLs matched
+the hashes above. The controller verified both registry views, all
+17 installed files and the uninstaller. The temporary User DSN and its
+marker database survived the upgrade. Cleanup passed. Both architectures
+passed the DBC converter and snapshot tests, including committed WAL
+data, old readers and rollback. All six catalog connection paths passed.
+
+The controller and the nested run `20261229T221926.834188Z` agreed on
+all 38 x64 stages. All 84 runtime inputs were unchanged. All 42 recovery
+cases passed and 17,010 foreign key deferrability checks had zero
+mismatches. The Windows manager ANSI diagnostic field length exceptions
+matched [RC2](#native-windows-rc2-results) in each group (6, 9 and 42).
+The x64 CLI and six ODBC routes passed 19,965 normalization vectors.
+The installed clients passed 120 CHAR cases across 15 code pages.
+
+International run `20261229T221852.432918Z` passed ten Custom cases,
+StrictOEMCP prompt and DSN isolation checks, and eight representable
+OEMCP values. Direct W, manager W and manager A with StepAPI 0 and 1
+each passed 70 samples, 33 comparison pairs and 12 canonical caseless
+pairs. All eight temporary DSNs were removed. A separate read-only
+check on Debian verified SHA-256 and SQLite integrity for all seven
+returned databases. All 428 values matched in binary order. All 65
+table and column name pairs matched on each of the four W routes.
+
+UI run `20261229T222917.241818Z` passed system ICU 68.2.0.10 comparisons
+for German, Swedish, French and Japanese kana on x86 and x64. The x64
+DSN dialog and both DBC editors passed seven language selections and
+Automatic. The DSN dialog used 144 DPI and the editors used 96 DPI.
+The notes and saved status fit in all six English and German screenshots.
+Cancel preserved the DSN and the test restored the original language.
+Automatic selected English on an English desktop (0x0409). Fallback
+from an unsupported display language remains untested in this run.
+
+The station retained RC3. A deliberate installer downgrade to RC2 and
+[live CAD checks](../ROADMAP.md#release-checks) were outside these runs.
 
 ### Experimental XP on RC3
 

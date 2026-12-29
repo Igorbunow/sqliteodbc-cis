@@ -12,7 +12,7 @@ describe local builds. A published package needs its own identity check.
 | Area | Evidence | Remaining boundary |
 | --- | --- | --- |
 | Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression) | ARM and RISC-V used emulation in this run. |
-| Windows | [RC3 checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc3-acceptance) and [native RC2 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc2-results) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Windows | [RC3 checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc3-acceptance) and [native RC3 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc3-results) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
 | Experimental 98 and 2000 | [One x86 ZIP, two profiles](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3) | Offline guest testing, MDAC and actual clients remain open. Test artifacts only. |
 | Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc3) | Native x86 SP3 and x64 SP2 remain open. Test artifacts only, outside the stable manifest. |
 | Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. Report native results separately. iODBC, Rosetta and notarization remain outside this trial. |
@@ -32,7 +32,7 @@ Keep all artifact hashes and results tied to the actual source revision.
 
 | Check | Result and scope |
 | --- | --- |
-| Windows RC3 | [Combined and XP builds, upgrade controller](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc3-acceptance). ARM64 ANSI manager errors reproduced in the simulator. |
+| Windows RC3 | [Native upgrade from RC2](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc3-results) passed on x64 with both installed clients, all 38 x64 stages, international and UI checks. [ARM64 ANSI manager errors](tests/WINDOWS-ACCEPTANCE.md#combined-windows-rc3) reproduced in the simulator. |
 | Windows 98 and 2000 | [Local and Actions ZIPs](tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3), Wine registration, connections, rollback, removal and 2000 utilities. |
 | Linux RC3 | [15 strict suites per target](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression), RC2 upgrade and rollback, converter and concurrent writer checks. |
 | macOS RC3 | Universal 2 ZIP from `6b6b925`, SHA-256 `7c805205f68ecfb63479d46e15ef4d14336fd555a31a1f99aaf765c73ff87993`. Minimum 14.0, linkage and 86 exports checked per slice. No native RC3 run. |
