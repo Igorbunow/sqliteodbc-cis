@@ -7,8 +7,121 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Current RC evidence](#windows-0120-rc2-acceptance) · [XP](#experimental-xp-on-rc2) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Current RC evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.12.0-rc.3 acceptance
+
+Use the [package comparison](../../docs/PLATFORMS.md#compare-packages)
+to choose a profile. SHA-256 values below identify local test builds or
+the explicit Actions artifact. Signed Git commits identify sources.
+Windows binaries are unsigned. Keep each package with its own manifest.
+
+### Combined Windows RC3
+
+[Source](https://github.com/Igorbunow/sqliteodbc-cis/commit/6b6b92538875e8b511009ca28980f200d5cb869d)
+uses bundled SQLite 3.55.0. The [clean build](../../docs/LOCAL-BUILDS.md#windows-builds)
+checked 15 binaries, six shared documents, PE imports, both dialogs,
+version resources and ODBC exports.
+
+| File | SHA-256 |
+| --- | --- |
+| SHA256SUMS | ea239e76f15b9db72668b1d8c7bb053f04a37b8f5129117e80c3424ea5b84c59 |
+| Setup | a1a6d071fbff8489907c9783031e1d7e7212790507dcd317b4e5881b433167bc |
+| x64 DLL | ad49b5ba8705d38ad89688e6c163e9c3afed4ddfad2612598020eb56ca969200 |
+| x86 DLL | 25fbfb123b17bce219db324aa9dc58d1861285fd67707b815c22dada3231afc0 |
+| ARM64 DLL | 89df2fca1a0d650564e193cad96178dbeb3303c68b0b07463bc3563e84529348 |
+
+Both [Wine installer runs](../../docs/LOCAL-BUILDS.md#wine-on-amd64)
+passed on Debian 13. They exercised registered clients, component
+changes, architecture refusals, removal and, for the combined setup,
+rollback with a locked file and snapshot exchange. The x86 and x64
+direct probes passed UTF-16 validation, NFKC, BIGINT and async polling.
+They reported notification capability 1, without testing delivery.
+
+The standalone [ARM64 build](../../docs/LOCAL-BUILDS.md#wine-arm64-with-qemu)
+matched all four corresponding combined binaries byte for byte. CLI,
+DBC conversion and both direct W modes passed in the basic QEMU/Wine run.
+The extended manager test **failed** in two prefixes. W probes reached
+their completion markers and the data and metrics checks passed. With
+StepAPI 0 and 1, manager A returned SQL_ERROR at SQLTables and SQLColumns.
+QEMU also reported intermittent guest SIGSEGV messages even around some
+completed probes. A control run using the RC2 package and the identical
+ABI probe in the second prefix reproduced both ANSI failures and signal
+messages. Native Windows ARM64 testing remains open. These results do
+not isolate the cause to the driver or to Wine.
+
+### RC3 upgrade and recovery
+
+The [station controller](https://github.com/Igorbunow/sqliteodbc-cis/commit/f6fdfa3ec3b1b1b11dfdb60f62bc0df6e077e11f)
+pairs this combined package with the verified [RC2 build](#windows-0120-rc2-acceptance).
+Use the [station procedure](../../docs/BUILDING.md#updating-the-windows-acceptance-station)
+with `--rc12-3` or `--rollback-rc12-3` and the main manifest digest.
+The full suite requires Russian regional format, system ACP 1251,
+ANSI file APIs and a complete default x86 and x64 installation including
+the tools. Close clients and disable global ODBC tracing first. The
+offline tests covered the package and UI identities, refusal, resumption
+and both switch directions. The handoff verified 130 transferred files.
+Native installation and application results are separate.
+
+| Manifest | SHA-256 |
+| --- | --- |
+| Main tests | 750e93188846d4051c883e0d9ed6ffd4878ac29e6ae5ffe88193569c1b7fe364 |
+| UI tests | 65194ec579e1385f2ea1c754dced2db111084029ea9face137709a8eb46275b9 |
+| Fixtures | 18ae5796ffcd258499afde883d42a011a36813288d595118a323318f7500d120 |
+
+### Experimental XP on RC3
+
+The [local XP package](../../docs/LOCAL-BUILDS.md#experimental-windows-xp-build)
+from the combined RC3 source uses SQLite 3.53.4. Installer SHA-256
+`ac32d27cf8e883ca52dedcfe278692e1c0277b381063d771cab123a4cbb709c7`,
+ZIP SHA-256
+`ba1b73f10617ea1b5fbc0d242fb6441a5ad88c77b005ceb1bc7416b3ce79267a`.
+Both private Wine prefixes passed OS and duplicate checks, locked-file
+refusal and removal. All three client combinations passed installed ODBC,
+direct DLL, SQLite, snapshot and DBC checks. No new XP Actions build or
+native XP run was used here.
+
+To check isolation, the ordinary and XP builders ran again after the
+[legacy builder change](https://github.com/Igorbunow/sqliteodbc-cis/commit/3d30592bfa9d21024aefd08ceafb163face63ad7).
+Across 15 ordinary and 12 XP PE files, 19 matched byte for byte. The
+only differences in the remaining eight files were COFF or export
+timestamps and the PE checksum. This comparison covers the program
+files, excluding installers, documentation and outer archives.
+
+### Experimental Windows 98 and 2000 on RC3
+
+The [legacy source](https://github.com/Igorbunow/sqliteodbc-cis/commit/3d30592bfa9d21024aefd08ceafb163face63ad7)
+uses the same SQLite 3.53.4 files as XP. Reproduce the
+[Debian build and Wine tests](../../docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build)
+or use the [Actions run](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52617672320).
+The artifact expires. These hashes are for the inner ready-to-test ZIP.
+
+| Builder | ZIP SHA-256 |
+| --- | --- |
+| Local Debian 13 | 3cde9408fcd2effaf58be29321dbdc7b53db1f50030b3d529a03fa3d9e3593dd |
+| Actions Debian 13 | 87853103d41d8244ce02bb34b656841e7dc3766abe3575ab455f9b2c53dd93c8 |
+
+Both archives passed import, PE version, export, engine and manifest
+checks. Five of eight PE files were identical. For both DLLs and
+the SQLite CLI the only differing bytes were in the COFF timestamp
+and PE checksum. A separate negative test rejected swapped OS targets,
+a wide file API in the 98 imports, a changed ODBC export, an unexpected
+DLL dependency and a ZIP that no longer matched its manifest.
+
+Windows 98 and Windows 2000 SP4 were tested in separate Debian Wine 10
+prefixes. The direct W check and manager
+A/W connections verified the adjacent driver path, temporary database,
+Greek omega bytes, rollback and reopen. The tests also verified refusal
+on a newer OS, duplicate registration, preservation of a modified registry
+key and removal. The 2000 profile additionally exercised WAL, BIGINT,
+CLI, DBC conversion and snapshot creation, verification and publication.
+The local DLLs also passed [the optional x86 polling check](../../docs/LOCAL-BUILDS.md#running-the-legacy-check-on-debian)
+under Wine. They reported notification capability 0 and passed the
+UTF-16, NFKC and BIGINT probes. These experiments used no physical
+instruments. The [offline guest procedure](../packaging/WINDOWS-LEGACY.md)
+remains open for actual Windows 98, 98 SE and 2000 SP4, including MDAC,
+MSVCRT, file locking, visible dialogs and a representative application.
 
 ## Windows 0.12.0-rc.2 acceptance
 

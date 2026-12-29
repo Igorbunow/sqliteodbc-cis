@@ -1,6 +1,6 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc2-full-regression) ·
+[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc3-full-regression) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
@@ -1770,6 +1770,37 @@ The reported codeset remained UTF-8. The test checked narrow SQL,
 completed byte counts, actual pool reuse on ODBC 3.8, SAVEFILE and
 FILEDSN in each process. This verifies explicit client conversion and
 does not require native legacy locale support in musl.
+
+## Linux 0.12.0-rc.3 full regression
+
+[Signed RC3 source](https://github.com/Igorbunow/sqliteodbc-cis/commit/6b6b92538875e8b511009ca28980f200d5cb869d)
+used SQLite 3.55.0 and bundled unixODBC 2.3.12-cis5. Each of ten
+packages passed 15 strict suites, including eight pyodbc configurations,
+126 diagnostic cases and all 19,965 Unicode normalization vectors.
+Each private deployment exercised clean installation, failed update,
+upgrade from the [matching RC2 package](#linux-0120-rc2-full-regression),
+rollback, removal and reinstallation. The following SHA-256 values
+identify each local package's SHA256SUMS file.
+
+| CPU | Debian glibc | Alpine musl |
+| --- | --- | --- |
+| amd64 | `f11be61e2b9b92c299fefdb502e0b188f6ffc39f8aa99e6af6db9e26c1e0910f` | `fbdbf67fa41d8e05d6b32ed0dcd43d60dc779a459a8839a39837eebb6868d853` |
+| i386 | `e4e753dc07174f1490081e2e5e12e13bad90f9eea944323d88978c9ab9406172` | `eabc836d6c4af553870b9707caf3b1225f4adea7d033d9b77b88684dfaaf38a0` |
+| arm64 | `6270d959c372ee753c149d8100b80ec2f2120636589ff90c5b65a47de242accb` | `7ad8420ba8abb1564af1e03dacf070209dcccbb72b6ec90bb1ab0f4972e4d5e9` |
+| armhf | `8db170a6d791b934febdac2ae9397e94bb17718344265a2ad73dcd7d75a48d45` | `e63db4521d48fcff89a2b2ad5ce4fa66eec4ebedbd6279e84c2d491f5469703a` |
+| riscv64 | `84dfd73245606e4023d65a950339e4d64841cbe3efced00176aa0f328e26bdba` | `b57c15b2584060b33416ae180075333d84247f6fb17243d3031cfe0ee66f85c8` |
+
+Debian 13 amd64 ran amd64 and i386 processes locally. ARM and RISC-V
+used QEMU user mode. Python was 3.13.5 on glibc and 3.14.11 on musl.
+Debian i386, arm64 and riscv64 used pyodbc 5.2.0 and the remaining
+targets used pyodbc 5.5.0. The [full procedure](../../docs/LOCAL-BUILDS.md#full-linux-regression-in-a-guest)
+requires the target Python and pyodbc, including the documented ARMv7
+alignment fix. Additional profile and writer checks exercised A/W
+SAVEFILE, timeout, symlink and size limits and four processes writing
+16 times each. Unsupported conversions were explicit. In the tested
+musl environments EUC-KR, BIG5, GB18030, ISO-2022-KR and ISO-2022-CN
+returned HYC00 for the ANSI profile. Do not infer converter coverage
+on other installations from these runs.
 
 ## Linux 0.12.0-rc.2 full regression
 

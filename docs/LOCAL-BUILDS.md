@@ -315,6 +315,17 @@ it also checks WAL, BIGINT, a DBC conversion and a published snapshot.
 For native tests follow the [guest guide](../cis-fork/packaging/WINDOWS-LEGACY.md).
 Record guest versions, missing imports and GUI behavior separately.
 
+Optional statement polling check in Wine only. This requires both the
+verified [XP ZIP](#experimental-windows-xp-build) and the legacy ZIP
+from the same source series. In a separate disposable win32 prefix set
+the Wine version to the profile under test (`win98` or `win2000`). Copy
+the XP archive's `x86/check-xp.exe` next to the selected legacy DLL in
+a new guest directory. From that directory in Wine's command prompt run
+`check-xp.exe xp 3.53.4`. Here `xp` selects the expectation of polling
+without notifications. Expect a PASS with notification=0, NFKC and BIGINT.
+This extra client uses Unicode Win32 functions and targets XP. Do not
+copy it to the older physical system. Use cischeck for native trials.
+
 ### Building the legacy ZIP on GitHub
 
 [Experimental Windows 98 and 2000 x86](../.github/workflows/windows-legacy.yml)

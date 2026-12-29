@@ -12,7 +12,7 @@ native runtime test.
 
 | Target | SQLite and file access | Connection and diagnostics | Included tools |
 | --- | --- | --- | --- |
-| 98 / 98 SE x86, experimental | 3.53.4, ANSI VFS, local ASCII path, rollback journal, no WAL, mmap, extensions or additional attachments | DSN-less, no setup GUI, metrics files, ICU, multi-file profiles or callbacks | cischeck only |
+| 98 / 98 SE x86, experimental | 3.53.4, ANSI VFS, local ASCII path, rollback journal, no WAL, mmap, extensions or additional attachments | DSN-less, statement polling. No setup GUI, metrics files, ICU, multi-file profiles or callbacks | cischeck only |
 | 2000 SP4 x86, experimental | 3.53.4, Unicode paths, WAL and mmap available | DSN setup, ODBC A/W clients, async polling, no callbacks or system ICU | cischeck, SQLite CLI, both DBC tools, snapshot |
 | XP SP3 x86 / XP SP2 x64, experimental | 3.53.4, Unicode paths, WAL and mmap available | DSN setup, async polling, no callbacks, separate names and installer | SQLite CLI, both DBC tools, snapshot, check-xp in ZIP |
 | Windows 7+ x86 and x64, modern Windows ARM64 | Current bundled SQLite, Unicode paths, WAL and mmap available | Combined setup, polling and callbacks, ICU where available | SQLite CLI, both DBC tools, snapshot |
@@ -52,9 +52,9 @@ for the tested OS builds, components, signature status and limitations.
 Follow the [Debian or Actions build](LOCAL-BUILDS.md#experimental-windows-98-and-2000-build)
 and [offline guest instructions](../cis-fork/packaging/WINDOWS-LEGACY.md).
 Select one directory from the ZIP. Each has its own registration name.
-Start with a disposable VM and the direct test. A successful Wine
-probe leaves actual Windows loaders, MDAC, dialogs and vendor clients
-unqualified. These packages stay separate from the combined installer.
+Start with a disposable VM and the direct test. The [Wine checks](../cis-fork/tests/WINDOWS-ACCEPTANCE.md#experimental-windows-98-and-2000-on-rc3)
+cover software emulation. Verify the actual Windows loader, MDAC, dialogs
+and vendor client on an isolated clone. These packages stay separate from the combined installer.
 
 ### Experimental Windows XP
 
@@ -79,7 +79,7 @@ a container. Keep one private installation prefix per target.
 | ARMv7-A hard float | `linux-armhf` | `linux-armhf-musl` | Experimental, QEMU user mode |
 | RV64GC LP64D | `linux-riscv64` | `linux-riscv64-musl` | Experimental, QEMU user mode |
 
-The [Linux RC checks](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression)
+The [Linux RC checks](../cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc3-full-regression)
 covered all ten packages. A separate [native ARM64 procedure](BUILDING.md#native-arm64-acceptance-on-github)
 is available. ARMv7 pyodbc clients require attention to
 [array alignment](BUILDING.md#armv7-pyodbc-client).
@@ -139,6 +139,8 @@ install any earlier release to follow the examples.
 | Linux example using the packaged `cis-odbc` launcher | 0.9.0 with the launcher and a matching libc |
 | Windows ARM64 option and all ten Linux targets | 0.10.0 |
 | Multi-file views, access grants and `cis-snapshot` | 0.11 series or later with these components |
+| Experimental 98 and 2000 | Source with the legacy builder, introduced in the 0.12.0 RC3 series |
+| Experimental XP | Source with the XP builder, introduced in the 0.12.0 RC2 series |
 | Experimental macOS Universal 2 | 0.12 series with the experimental ZIP and a compatible native unixODBC installation |
 | Strict Windows ANSI conversion | 0.12.0-alpha.1 for the option, alpha.2 for the checkbox |
 | Selective Capture runner on Windows | Driver 0.12.0-alpha.4 and a source tree containing `capture_catalog.py`. For Japanese tooltip trials check for seven proposed values. |
