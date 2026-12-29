@@ -41,6 +41,7 @@ before changing compatibility settings or selecting a production file.
 | --- | --- |
 | [Upstream comparison](UPSTREAM.md) | Baseline source, behavior changes, compatibility and migration |
 | [Local builds](LOCAL-BUILDS.md) | Clean host setup, target selection, QEMU, Wine and offline verification |
+| [Windows 98 and 2000](LOCAL-BUILDS.md#experimental-windows-98-and-2000-build) | [Package differences](PLATFORMS.md#compare-packages), one ZIP, two profiles and [guest checks](../cis-fork/packaging/WINDOWS-LEGACY.md) |
 | [XP experiment](LOCAL-BUILDS.md#experimental-windows-xp-build) | Separate SQLite profile, ZIP, installer, Wine and [native XP procedure](../cis-fork/packaging/WINDOWS-XP.md) |
 | [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and CI |
 | [Test directory](../cis-fork/tests/README.md) | Choose a regression, read acceptance reports or reproduce a finding |

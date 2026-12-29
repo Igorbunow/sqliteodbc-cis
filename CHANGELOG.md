@@ -8,8 +8,17 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Current candidate](#0120-rc2) · [Stable milestones](#stable-milestones) ·
+[Current candidate](#0120-rc3) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
+
+## 0.12.0-rc.3
+
+* Added an experimental [Windows 98 and 2000 x86 ZIP](cis-fork/packaging/WINDOWS-LEGACY.md)
+  with two separate profiles from shared sources. Both use SQLite
+  3.53.4, have their own ODBC registration and include an offline probe.
+* Added a [clean Debian build and Actions workflow](docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build),
+  static and Wine tests, and a [comparison of package capabilities](docs/PLATFORMS.md#compare-packages).
+  The ordinary Windows, XP, Linux and macOS packages keep their own settings.
 
 ## 0.12.0-rc.2
 

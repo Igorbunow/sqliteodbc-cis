@@ -8,6 +8,23 @@ source and available build targets. Use the assets and checksum manifest
 from the same release. A successful cross-build establishes less than a
 native runtime test.
 
+## Compare packages
+
+| Target | SQLite and file access | Connection and diagnostics | Included tools |
+| --- | --- | --- | --- |
+| 98 / 98 SE x86, experimental | 3.53.4, ANSI VFS, local ASCII path, rollback journal, no WAL, mmap, extensions or additional attachments | DSN-less, no setup GUI, metrics files, ICU, multi-file profiles or callbacks | cischeck only |
+| 2000 SP4 x86, experimental | 3.53.4, Unicode paths, WAL and mmap available | DSN setup, ODBC A/W clients, async polling, no callbacks or system ICU | cischeck, SQLite CLI, both DBC tools, snapshot |
+| XP SP3 x86 / XP SP2 x64, experimental | 3.53.4, Unicode paths, WAL and mmap available | DSN setup, async polling, no callbacks, separate names and installer | SQLite CLI, both DBC tools, snapshot, check-xp in ZIP |
+| Windows 7+ x86 and x64, modern Windows ARM64 | Current bundled SQLite, Unicode paths, WAL and mmap available | Combined setup, polling and callbacks, ICU where available | SQLite CLI, both DBC tools, snapshot |
+| Linux glibc and musl | Current bundled SQLite, UTF-8 paths, WAL and mmap available | Private unixODBC, INI profiles, codec availability depends on libc | SQLite CLI, snapshot, launcher and deployment tools |
+| macOS 14+ Intel and Apple Silicon, experimental | Current bundled SQLite, UTF-8 paths | Homebrew unixODBC per architecture, private DSN | SQLite CLI |
+
+Here **current** means the [default SQLite source](../cis-fork/packaging/sqlite-source.json)
+for the chosen checkout. See build-info.txt for the exact version.
+Availability of WAL or mmap does not enable either by default. The Linux
+DBC tools have a [separate build](../cis-fork/tools/dbc/README.md#building-from-the-repository-root-on-debian). Native qualification
+and installation details follow below.
+
 ## Windows
 
 Choose the combined EXE for installation. The Windows ZIP includes the
@@ -29,6 +46,15 @@ For the architecture selection rules and removal procedure see the
 [Windows manual](../cis-fork/README.md#combined-windows-installer).
 See the [Windows acceptance record](../cis-fork/tests/WINDOWS-ACCEPTANCE.md)
 for the tested OS builds, components, signature status and limitations.
+
+### Experimental Windows 98 and 2000
+
+Follow the [Debian or Actions build](LOCAL-BUILDS.md#experimental-windows-98-and-2000-build)
+and [offline guest instructions](../cis-fork/packaging/WINDOWS-LEGACY.md).
+Select one directory from the ZIP. Each has its own registration name.
+Start with a disposable VM and the direct test. A successful Wine
+probe leaves actual Windows loaders, MDAC, dialogs and vendor clients
+unqualified. These packages stay separate from the combined installer.
 
 ### Experimental Windows XP
 

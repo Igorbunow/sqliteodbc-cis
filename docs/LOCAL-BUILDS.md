@@ -12,6 +12,7 @@ required. Package only trusted source revisions.
 | --- | --- | --- |
 | Linux glibc | [Local GCC](#linux-on-the-host) or [container pair](#linux-in-containers) | Native amd64, i386 compatibility mode, QEMU or native target |
 | Linux musl | [Alpine container](#linux-in-containers) or [target root](BUILDING.md#linux-i386-and-musl-test-builds) | Matching musl userspace |
+| Windows 98 and 2000 | [Experimental x86 ZIP](#experimental-windows-98-and-2000-build) | [Wine](#running-the-legacy-check-on-debian) and [guest checks](../cis-fork/packaging/WINDOWS-LEGACY.md) |
 | XP only | [Experimental ZIP and installer](#experimental-windows-xp-build) | [Wine](#xp-installer-and-utilities-under-wine) and [XP VM checks](../cis-fork/packaging/WINDOWS-XP.md) |
 | Windows | [MinGW and NSIS](#windows-builds) | [Wine x86 and x64](#wine-on-amd64), [Wine ARM64 with QEMU](#wine-arm64-with-qemu), or the real Windows client |
 | macOS Universal 2 | [Clang and LLD](BUILDING.md#on-debian) | Static verification on Linux, [runtime probe](../cis-fork/tests/README.md#macos-universal-2) on a native Mac |
@@ -252,6 +253,80 @@ Record the guest CPU, libc, manager path and emulator. A host Python
 interpreter cannot test an incompatible guest driver. For cross-builds
 without Docker see [Debian arm64](BUILDING.md#linux-arm64-test-build)
 and [ARMv7 and RISC-V](BUILDING.md#linux-armv7-and-risc-v-test-builds).
+
+## Experimental Windows 98 and 2000 build
+
+Start with [a clean Debian 13 amd64 checkout](#start-a-clean-checkout)
+that includes the legacy builder (first added during 0.12.0 RC3).
+While it is on the development branch, select `origin/development/0.12.0`
+at the source prompt, or the exact source commit for an existing ZIP.
+Keep the shell open. The following packages provide GCC and binutils for
+i686 Windows, Make, the PE resource reader and archive utilities.
+
+~~~bash
+sudo apt-get install --no-install-recommends build-essential icoutils zip unzip \
+  gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686
+unset CIS_BUILD_VERSION SQLITE_PROFILE SQLITE_SOURCE
+legacy="$PWD/dist/legacy-$revision"
+i686-w64-mingw32-gcc --version
+python3 -B cis-fork/tests/test_sqlite_sources.py
+bash cis-fork/packaging/build-windows-legacy.sh "$legacy"
+python3 -B cis-fork/tests/test_windows_legacy.py "$legacy"
+(cd "$legacy" && sha256sum -c SHA256SUMS)
+unzip -q "$legacy"/*.zip -d "$legacy-unpacked"
+(cd "$legacy-unpacked"/sqliteodbc-cis-* && sha256sum -c SHA256SUMS && cat build-info.txt)
+~~~
+
+Use new output and extraction directories. After installing dependencies
+the build runs offline. It reads the verified `windows-xp` **source**
+profile from `third_party/sqlite-windows-xp`. No XP binary, Windows SDK,
+guest or NSIS is required. The two x86 targets share the engine source,
+driver and Unicode tables. Their API targets, PE headers and VFS options
+differ. The 2000 shell uses the old CRT layout with 64-bit file sizes and
+32-bit time fields for two stat calls. Do not substitute the current
+amalgamation or lower only the subsystem version on a newer DLL.
+
+Expect a single ZIP plus SHA256SUMS. The checker verifies the file set,
+source identity, both manifests, i386 machine type, PE version floors
+4.10 and 5.0, ODBC exports, dialog resources and selected unsupported
+imports. The 98 DLL still contains shared dialog resources. Its setup
+entry point is absent. MinGW still imports GetModuleHandleW to probe
+the CRT. SQLite retains LockFileEx and UnlockFileEx in its syscall table
+but selects the ANSI file and 9x locking paths. Verify the target loader
+and runtime on a disposable clone. Static checks cannot validate the entire guest
+runtime, CRT version or the behavior of stub APIs.
+
+### Running the legacy check on Debian
+
+For software-only execution follow [Wine on amd64](#wine-on-amd64)
+through installation of the i386 loader and wineserver in a disposable
+VM. Skip the combined installer. From the same checkout and shell run
+
+~~~bash
+python3 -B cis-fork/tests/test_wine_legacy.py "$legacy" \
+  --wine /usr/lib/wine/wine --wineserver /usr/lib/wine/wineserver64
+~~~
+
+The test uses two new win32 prefixes. It checks OS refusal, the direct
+driver, registration, duplicate refusal, the actual DLL selected through
+ODBC A and W, rollback, reopen, removal and preservation of changed keys.
+It prepares an empty ODBC Drivers list inside each Wine prefix. On 2000
+it also checks WAL, BIGINT, a DBC conversion and a published snapshot.
+For native tests follow the [guest guide](../cis-fork/packaging/WINDOWS-LEGACY.md).
+Record guest versions, missing imports and GUI behavior separately.
+
+### Building the legacy ZIP on GitHub
+
+[Experimental Windows 98 and 2000 x86](../.github/workflows/windows-legacy.yml)
+runs the same offline builder and static checks in a Debian 13 container.
+When available on the default branch, select Actions, that workflow,
+Run workflow and the desired branch. On a development branch a push
+requires a matching path and `[legacy-test]` in the head commit message.
+Download `windows-legacy-experimental-*` within 14 days. Extract the
+outer artifact into an empty directory, set `legacy` to that directory,
+check out the exact workflow source commit, and repeat the checker and
+hash checks above. Do not rerun the builder into that directory. Wine
+runs separately. The workflow creates no release or tag.
 
 ## Experimental Windows XP build
 

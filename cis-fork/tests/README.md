@@ -22,6 +22,7 @@ python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
 | Scope | Procedure or record |
 | --- | --- |
 | Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux driver and deployment](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc2-full-regression) |
+| Experimental 98 and 2000 | [Build and Wine](../../docs/LOCAL-BUILDS.md#experimental-windows-98-and-2000-build), [offline guest procedure](../packaging/WINDOWS-LEGACY.md) |
 | Experimental XP | [Local build and Wine](../../docs/LOCAL-BUILDS.md#experimental-windows-xp-build), [VM procedure](../packaging/WINDOWS-XP.md), [recorded checks](WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc2) |
 | Experimental macOS | [Native Universal 2 tests](#macos-universal-2) and [manual DSN check](../packaging/MACOS.md) |
 | Windows history | [Earlier releases](WINDOWS-RELEASES.md) and [initial driver qualification](WINDOWS-EARLY.md) |

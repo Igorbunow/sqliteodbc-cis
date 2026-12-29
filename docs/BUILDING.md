@@ -540,10 +540,14 @@ and keep the default pin and vendor files separate.
 **For XP use the [dedicated builder](LOCAL-BUILDS.md#experimental-windows-xp-build).**
 Changing the engine alone keeps the ordinary Windows target, including
 [Vista thread-pool functions](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback).
-Only the XP entry point selects the older Windows API and linker targets,
+The XP entry point selects the older Windows API and linker targets,
 disables callback notification and builds the isolated installer.
 The shared core retains polling, Unicode validation and the same feature
 list for both SQLite profiles. See the [XP test guide](../cis-fork/packaging/WINDOWS-XP.md).
+
+For Windows 98 and 2000 use the [legacy x86 builder](LOCAL-BUILDS.md#experimental-windows-98-and-2000-build).
+It reuses the pinned XP source with separate build flags and registration
+tools. See the [package comparison](PLATFORMS.md#compare-packages).
 
 ## Experimental macOS build
 

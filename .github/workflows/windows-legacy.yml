@@ -1,0 +1,53 @@
+name: Experimental Windows 98 and 2000 x86
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['development/**']
+    paths:
+      - .github/workflows/windows-legacy.yml
+      - cis-fork/packaging/*legacy*
+      - cis-fork/packaging/WINDOWS-LEGACY.md
+      - cis-fork/packaging/win98-compat.h
+      - cis-fork/packaging/win2000-shell.h
+      - cis-fork/packaging/windows-core.sh
+      - cis-fork/tests/test_windows_legacy.py
+
+permissions:
+  contents: read
+
+jobs:
+  legacy:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[legacy-test]')
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 15
+    steps:
+      - name: Install the cross compilers and packaging tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 build-essential \
+            gcc-mingw-w64-i686-win32 \
+            binutils-mingw-w64-i686 icoutils zip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify sources and build both legacy profiles
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B cis-fork/tests/test_sqlite_sources.py
+          bash cis-fork/packaging/build-windows-legacy.sh dist/legacy
+      - name: Inspect the final archive and both PE sets
+        timeout-minutes: 1
+        run: |
+          python3 -B cis-fork/tests/test_windows_legacy.py dist/legacy
+          cd dist/legacy
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-legacy-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/legacy/
+          if-no-files-found: error
+          retention-days: 14
