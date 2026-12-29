@@ -87,6 +87,15 @@ Use `--query Q3` instead of `--all-queries` for just the capacitor.
 py -3-64 -I -B -X utf8 cis-fork/tests/capture_catalog.py --mode capture --locale ko-KR --all-queries --out C:\CIS-test\kr-live
 ~~~
 
+**Optional shortcut for repeat runs.** Add `--dbc-template C:\CIS-test\prior\catalog.DBC`
+to the capture command to reuse a trusted synthetic DBC from a previous
+run with the same mapping. The tool checks the table, fields, roles,
+transfer flags, key and single `CIS_TEST_*` DSN. It writes a new
+`catalog.DBC` with the current temporary name. Never use a production
+or untrusted file. At READY remember the original DBC, select the **new
+copy** in Options > CIS Configuration and continue at step 4. Skip
+placement steps 5 and 6 for search-only runs. Always complete step 7.
+
 1. Wait for **READY**. Keep PowerShell open. Record the printed
    `CIS_TEST_...` DSN and DBC path. Start Capture in a disposable project
    with an active blank schematic page. Record the previous DBC. Use

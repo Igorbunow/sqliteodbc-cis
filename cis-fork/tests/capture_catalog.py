@@ -84,8 +84,7 @@ def driver_version(dll):
     return text.value[len(prefix):]
 
 
-def check_dbc(path, name, profile):
-    content = path.read_bytes()
+def validate_dbc(content, name, profile):
     cases.mapping(content, name, profile)
     root = ET.fromstring(content)
     cases.require(len(root.findall('DbTableCfg')) == 1, 'Select only Component')
@@ -99,7 +98,27 @@ def check_dbc(path, name, profile):
                       (column not in transfer or field.findtext('FieldName') == transfer[column]) and
                       field.findtext('Key') == ('1' if column == 'Value' else '0'),
                       f'Check the DBC role, transfer flag and key for {column}')
+
+
+def check_dbc(path, name, profile):
+    validate_dbc(path.read_bytes(), name, profile)
     print('PASS DBC', cases.digest(path))
+
+
+def copy_test_dbc(template, path, name, profile):
+    """Reuse a trusted synthetic mapping without modifying the original."""
+    content = template.read_bytes()
+    root = ET.fromstring(content)
+    old = root.findtext('DSNName', '')
+    cases.require(root.tag == 'CFGManager' and len(root.findall('.//DSNName')) == 1
+                  and re.fullmatch(r'CIS_TEST_[a-f0-9]{16}', old), 'Expected one synthetic test DSN')
+    source = f'<DSNName>{old}</DSNName>'.encode()
+    cases.require(content.count(source) == 1, 'Expected a plain UTF-8 DSNName')
+    updated = content.replace(source, f'<DSNName>{name}</DSNName>'.encode())
+    validate_dbc(updated, name, profile)
+    with path.open('xb') as stream:
+        stream.write(updated)
+    check_dbc(path, name, profile)
 
 
 def windows(args, profile, queries, db, rows):
@@ -134,8 +153,12 @@ def windows(args, profile, queries, db, rows):
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name, 0, access) as key:
                     winreg.SetValueEx(key, 'Tracefile', 0, winreg.REG_SZ, str(trace))
                 dbc = db.with_suffix('.DBC')
-                print('READY. Choose', name, 'and only Component. Save the new DBC as', dbc)
-                print('Use Expected.tsv and the selected Q files. Record grid, Z and P separately.')
+                if args.dbc_template:
+                    copy_test_dbc(args.dbc_template, dbc, name, profile)
+                    print('READY. Select the generated DBC in CIS Configuration:', dbc)
+                else:
+                    print('READY. Choose', name, 'and only Component. Save the new DBC as', dbc)
+                print('Use Expected.tsv and the selected Q files. Record the actions tested separately.')
                 input('Restore the original DBC, close Capture, then press Enter > ')
     finally:
         if name:
@@ -154,6 +177,7 @@ def main(argv=None):
     parser.add_argument('--locale', choices=LOCALES)
     parser.add_argument('--out', type=Path, help='new directory for this run only')
     parser.add_argument('--mode', choices=('catalog', 'odbc', 'capture'), default='catalog')
+    parser.add_argument('--dbc-template', type=Path, help='reuse a trusted synthetic CIS_TEST_ DBC in capture mode')
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument('--query', action='append', type=str.upper, default=[], help='Q number, repeatable')
     selection.add_argument('--all-queries', action='store_true', help='all terms of this locale only')
@@ -168,6 +192,8 @@ def main(argv=None):
         return 0
     if not args.locale or not args.out:
         parser.error('Choose --locale and --out, or use --list')
+    if args.dbc_template and args.mode != 'capture':
+        parser.error('--dbc-template requires --mode capture')
     if args.mode == 'catalog' and (args.strict or args.step_api):
         parser.error('Driver settings require --mode odbc or capture')
     if args.mode != 'catalog' and (sys.platform != 'win32' or C.sizeof(C.c_void_p) != 8):

@@ -54,6 +54,31 @@ class CatalogTests(unittest.TestCase):
             self.assertFalse((folder / 'Q1.txt').exists())
             self.assertIn('ML-07', (folder / 'Queries.tsv').read_text(encoding='utf-8-sig'))
 
+    def test_template_copy(self):
+        old, new = 'CIS_TEST_' + 'a' * 16, 'CIS_TEST_' + 'b' * 16
+        profile = runner.PROFILES['CP949']
+        fields = []
+        for i, col in enumerate(runner.FIELDS):
+            prop = 'PCB Footprint' if col == 'PCBFootprint' else col
+            fields.append(f'<DbFieldDef><DBFieldName>{col}</DBFieldName><FieldName>{prop}</FieldName>'
+                          f'<DBFieldType>12</DBFieldType><DBFieldLength>64</DBFieldLength>'
+                          f'<PropertyType>{i + 1 if i < 4 else 0}</PropertyType>'
+                          f'<Key>{int(col == "Value")}</Key><Ignore>{int(i in (1, 2, 6))}</Ignore></DbFieldDef>')
+        xml = (f'<CFGManager><DSNName>{old}</DSNName><DbTableCfg><TableName>Component</TableName>'
+               + ''.join(fields) + '</DbTableCfg></CFGManager>')
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            src, dst = Path(tmp) / 'src.DBC', Path(tmp) / 'catalog.DBC'
+            for bad in (xml.replace(old, 'ordinary'), xml.replace('>64<', '>63<'),
+                        xml.replace('</CFGManager>', f'<DSNName>{old}</DSNName></CFGManager>')):
+                src.write_bytes(bad.encode())
+                self.assertRaises(RuntimeError, catalog.copy_test_dbc, src, dst, new, profile)
+                self.assertFalse(dst.exists())
+            src.write_bytes(xml.encode())
+            catalog.copy_test_dbc(src, dst, new, profile)
+            self.assertEqual(src.read_bytes(), xml.encode())
+            self.assertEqual(dst.read_bytes(), xml.replace(old, new).encode())
+            self.assertRaises(FileExistsError, catalog.copy_test_dbc, src, dst, new, profile)
+
     def test_package_floor(self):
         for version in ('0.12.0-alpha.4', '0.12.0-alpha.10', '0.12.0-rc.1', '0.12.0',
                         '0.12.1-alpha.1', '1.0.0'):
