@@ -1301,13 +1301,14 @@ private cis5 manager and [native Windows x64 on ACP 932](tests/WINDOWS-ACCEPTANC
 passed six routes with 70 samples and 26 pairs. Windows alpha.4 also
 includes English and Russian dialogs. The [Capture CIS matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 covers 14 legacy profiles. Direct placement on CP936 remains open.
+The [CP65001 driver test](tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence)
+passed on installed alpha.4, including both bitnesses and all 70 active
+CHAR samples on x64. Capture rendering is a separate check.
 
 ### Remaining international checks
 
-1. Run the [CP65001 test](tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence)
-   on installed alpha.4, then restore ACP 1251 for the full Windows suite.
-   Check the effective CHAR path and both bitnesses. Keep the driver
-   results separate from Capture's grid.
+1. Restore ACP 1251 and Russian regional format for the full Windows
+   regression on installed alpha.4.
 2. Verify language switching and persistence in both Windows tools on
    native Windows. Check English fallback, manual Russian and back to
    automatic without losing pending edits.

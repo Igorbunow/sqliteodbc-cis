@@ -237,9 +237,11 @@ eight passed. This subset includes the empty string.
 | Actual ODBC | Direct and manager W, manager A with ASCII statements and UTF-8 CHAR data at OEMCP=0. A separate OEMCP=1 DSN checks only values that round-trip on the active conversion path. |
 
 The [native alpha.4 CP932 check](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results)
-covers a DBCS system. UTF-8 system acceptance is still pending. Check split multibyte characters,
-substitution, output lengths and diagnostics on those profiles. A Win32
-conversion result cannot qualify the Windows manager on a different ACP.
+covers a DBCS system. With [Beta UTF-8 on alpha.4](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence),
+the x64 manager preserved all 70 samples with OEMCP=1, including Hindi.
+UTF-8 SQLExecDirectA filters and chunked reads passed. The native x86
+and x64 probes passed with both StepAPI settings and strict mode off and
+on. Recheck each legacy system profile with Beta UTF-8 disabled.
 macOS and four-byte SQLWCHAR configurations remain unverified. Client
 rendering, [dialog language](../README.md#windows-interface-language) and live editing require separate checks.
 

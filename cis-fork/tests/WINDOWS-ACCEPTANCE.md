@@ -57,7 +57,22 @@ control covered all 70, independently of the active ODBC path.
 
 ### Alpha.4 UTF-8 and regression sequence
 
-These native Windows runs are pending. Keep the original 73-file kit unchanged.
+Run utf8-20261229T043531.010099Z passed on Windows build 22622 with
+Python 3.14.11, ACP and OEM 65001, thread LCID 0x042A and UI 0x0409.
+The installed alpha.4 hashes matched before and after testing. Each of
+eight x64/x86 runs covered both the UTF-8 thread and OEM conversions,
+including bound, streamed and partial reads. The 14 legacy thread probes
+per run were unavailable under Beta UTF-8. They do not count as passes.
+
+The six x64 routes each passed 70 samples and 26 pairs. With OEMCP=1
+all 70 values also survived on the active CHAR path. ManagerA filters
+and chunked reads passed. Independent read-only checks matched the logged
+SHA-256, SQLite integrity and all 70 tags, text types and UTF-8 values
+in each of seven databases including Legacy.db. All nine logged temporary
+DSNs had matching removal entries. The ten Custom checks and StrictOEMCP
+prompt isolation passed. Capture was outside this run.
+
+The CP1251 regression is pending. Keep the original 73-file kit unchanged.
 Place [windows_utf8.py](windows_utf8.py) in a sibling directory of
 `tests/cis-0ee7773`. Both runs reuse its 70 samples and 26 pairs.
 
