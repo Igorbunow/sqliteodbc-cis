@@ -26,6 +26,50 @@ A font, bidirectional layout or a grid ending at the first NUL can
 misrepresent a correct value. A matching screenshot alone cannot prove
 a round trip. Treat DSNs, paths, SQL and trace files as private.
 
+## Language index
+
+The [current source data](../tests/international_data.py) has **70 rows**.
+The table lists 53 language samples covering 50 distinct base language
+tags. It counts Serbian in two scripts, Chinese in two writing systems
+and Greek in two forms. The other 17 rows are special controls.
+A result applies to the supplied strings. It says nothing about complete
+language support, UI translations or linguistic collation.
+
+| Group | Sample ID and language |
+| --- | --- |
+| English and Western Europe | `en` English, `de` German, `fr` French, `es` Spanish, `pt` Portuguese, `sv` Swedish |
+| Central and southeastern Europe | `pl` Polish, `cs` Czech, `hu` Hungarian, `ro` Romanian, `sr-Cyrl` Serbian (Cyrillic), `sr-Latn` Serbian (Latin), `bg` Bulgarian, `el` Greek, `el-polytonic` Greek (polytonic) |
+| Eastern Europe and northern Asia | `ru` Russian, `uk` Ukrainian, `be` Belarusian, `kk` Kazakh, `ky` Kyrgyz, `tg` Tajik, `mn` Mongolian, `uz` Uzbek |
+| Caucasus and Turkic samples | `hy` Armenian, `ka` Georgian, `az` Azerbaijani, `tr` Turkish |
+| Baltic | `lv` Latvian, `lt` Lithuanian |
+| Right-to-left scripts | `he` Hebrew, `ar` Arabic, `fa` Persian, `ur` Urdu |
+| South Asia and Tibetan | `hi` Hindi, `bn` Bengali, `ta` Tamil, `ne` Nepali, `ml` Malayalam, `si` Sinhala, `bo` Tibetan |
+| Southeast Asia | `th` Thai, `vi` Vietnamese, `km` Khmer, `my` Burmese, `lo` Lao |
+| East Asia | `zh-Hans` Chinese (Simplified), `zh-Hant` Chinese (Traditional), `ja` Japanese, `ko` Korean |
+| Africa and North America | `am` Amharic, `yo` Yoruba, `iu` Inuktitut, `chr` Cherokee |
+
+The other IDs are `vi-tones`, `kana`, `jamo`, `marks`, `bidi`, `joiners`,
+`supplementary`, `part-number`, `spaces`, `quotes`, `nul`, `emoji-zwj`,
+`ivs`, `nonstarter`, `dbcs`, `nul-edges` and `empty`. These exercise tone
+marks, script variants, direction, invisible characters, multibyte
+boundaries, exact identifiers, punctuation, empty text and embedded NUL.
+Use [the demo command](#reproduction) to inspect them by tag in parts.
+
+| Evidence level | What was checked |
+| --- | --- |
+| ODBC data | All 70 rows on [six Linux paths](#reproduction) and the six x64 Windows routes on [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results) and [ACP 65001](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence). These historical runs used 26 comparison pairs. The expanded 33 pairs were checked separately on Debian amd64 glibc |
+| Active legacy conversion | The Windows OEMCP=1 checks retained ten rows on ACP 932 and all 70 on ACP 65001. The independent 19-code-page Win32 conversion sweep does not test Capture |
+| Capture CIS | [14 Windows profiles](../CAPTURE-LOCALES.md#choose-a-windows-locale) with their own eight-row catalogs. Reproduce [one selected query](../tests/CAPTURE-TESTS.md). A Windows locale may contain examples from several languages |
+| Other clients | See [application checks](#application-checks) for client-specific subsets and limitations. KiCad, Calc and Capture have different fixtures or selection criteria |
+
+In Capture the Western sample includes German, French, Spanish and
+Nordic examples. Central Europe includes Polish, Czech, Hungarian,
+Slovak and South Slavic examples. The Baltic fixture includes Lithuanian,
+Latvian and Estonian. The Cyrillic fixture includes Russian, Ukrainian,
+Belarusian, Serbian and Bulgarian. Japanese and Simplified Chinese also
+use a Russian control. These are examples within a profile. They do not
+establish separate Windows locale runs for every language above.
+
 ## Hindi and other scripts in a mixed catalogue
 
 Use the Standard Unicode preset with W calls and SQL_C_WCHAR. No

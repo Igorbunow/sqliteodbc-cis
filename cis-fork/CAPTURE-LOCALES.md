@@ -7,6 +7,11 @@ test station. They cover reading a catalog in one legacy code page at a
 time. See the [results by language](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
 for search, Z placement, P linking and reopen evidence.
 
+To generate just one catalog, select a single search term or reproduce
+a Windows session, use [the test procedure](tests/CAPTURE-TESTS.md).
+The [language index](unicode/INTERNATIONAL.md#language-index) covers
+the separate 70-row ODBC dataset.
+
 1. [Choose a Windows locale](#choose-a-windows-locale) and check the catalog.
 2. [Identify the failing view](#identify-the-failing-view). Stop if text is correct.
 3. Only for a disposable test system with a restorable snapshot, compare

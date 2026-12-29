@@ -34,6 +34,8 @@ includes examples, a demo database generator and tested client settings.
 For Capture CIS 25.1, start with the [Windows language and font guide](cis-fork/CAPTURE-LOCALES.md).
 It covers 14 code pages, the [Japanese grid setup](cis-fork/README.md#japanese-text-in-cis-explorer)
 and reversible font trials for Japanese, Hebrew, Arabic and Thai on a test machine.
+[Run one Capture catalog test](cis-fork/tests/CAPTURE-TESTS.md) or review
+[which languages were tested at each level](cis-fork/unicode/INTERNATIONAL.md#language-index).
 [Share a compatibility result](CONTRIBUTING.md) for a working or failing client.
 
 **Windows.** Close ODBC clients and uninstall the previous CIS version

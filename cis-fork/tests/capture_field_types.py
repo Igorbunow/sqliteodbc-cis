@@ -167,8 +167,10 @@ def catalog_markers(folder, codec):
         # Big5 encodes 功 as A5 5C. The second byte belongs to the character.
         words = ('Resistor', '功率', '電池', '電子', '繁體測試', '電阻', '電容器', '連接器')
         require(words[1].encode(codec) == bytes.fromhex('a55cb276'), 'Unexpected Big5 marker')
-    else:
+    elif codec == 'cp936':
         words = ('Resistor', 'Резистор', '电池', '电子', '测试', '电阻', '电容器', '连接器')
+    else:
+        raise ValueError(f'No catalog markers for {codec}')
     lines = [f'ID\tStored text\t{codec.upper()} bytes']
     for i, word in enumerate(words, 1):
         raw = word.encode(codec)
@@ -223,8 +225,8 @@ def inputs():
     return verified_live_driver(KIT.name), DATA / 'template.DBC'
 
 
-def fixture(path, words, profile):
-    rows = [(f'ML-{i:02}', 'Resistor', 'R', 'RES_0603', '10k', word + ' 10k', 'ML')
+def fixture(path, words, profile, symbol='R'):
+    rows = [(f'ML-{i:02}', 'Resistor', symbol, 'RES_0603', '10k', word + ' 10k', 'ML')
             for i, word in enumerate(words, 1)]
     path.touch(exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
@@ -320,20 +322,21 @@ def grid_control(api, h, fields, rows, ctype, codec, capacity):
         print('PASS SQLDescribeColW and bound data', codec, len(rows), 'rows x', len(fields), 'fields')
 
 
-def search_control(api, h, searches, codec):
+def search_control(api, h, searches, codec, labels=()):
     # Use only fixed synthetic terms. The Capture trace is still disabled here.
     for i, (word, expected) in enumerate(searches, 1):
+        label = labels[i - 1] if labels else f'Q{i}'
         sql = ("SELECT PartNumber FROM Component WHERE Description LIKE '%" +
                word.replace("'", "''") + "%' ORDER BY PartNumber")
         with api.handle(3, h) as st:
             api.exec(st, sql, 'W')
             for part in expected:
                 api.data(st, 1, 1, part.encode('ascii'))
-            require(api.fetch(st) == 100, f'Unexpected extra row for Q{i}')
-        print(f'PASS SQLExecDirectW Q{i}', word.encode(codec).hex(), expected)
+            require(api.fetch(st) == 100, f'Unexpected extra row for {label}')
+        print(f'PASS SQLExecDirectW {label}', word.encode(codec).hex(), expected)
 
 
-def control(dll, dsn, fields, rows, codec, searches=()):
+def control(dll, dsn, fields, rows, codec, searches=(), labels=()):
     from test_windows_international import loaded_driver
     from test_windows_odbc import ODBC, P
     api = ODBC()
@@ -353,12 +356,12 @@ def control(dll, dsn, fields, rows, codec, searches=()):
                 grid_control(api, h, fields, rows, 1, codec, 255)
                 grid_control(api, h, fields, rows, -8, 'utf-16le', 256)
                 if searches:
-                    search_control(api, h, searches, codec)
+                    search_control(api, h, searches, codec, labels)
             finally:
                 api.ok(api.disconnect(h), 2, h, 'SQLDisconnect')
 
 
-def trace_report(path, db, baseline=(), searches=()):
+def trace_report(path, db, baseline=(), searches=(), selected=None):
     """A rejected DBC can produce no SQL. Do not mistake this for a passing grid."""
     if not path.is_file():
         return 'NO TRACE. Check the screenshot for a DBC rejection or a connection error.'
@@ -375,7 +378,12 @@ def trace_report(path, db, baseline=(), searches=()):
     field = '' if baseline else r'\bDescription"?\s+'
     pattern = field + r"\bLIKE\s+'((?:[^']|'')*)'"
     literals = [s.replace("''", "'") for query in filters for s in re.findall(pattern, query, re.I)]
-    if searches:
+    if selected:
+        for label, (word, _) in selected.items():
+            count = literals.count('%' + word + '%')
+            print(label, 'exact trace matches', count)
+            require(count, f'Missing exact {label} input in Capture trace')
+    elif searches:
         # A logged literal does not establish which rows were displayed.
         for i, (word, _) in enumerate(searches, 1):
             print(f'Q{i} {word} exact Description LIKE pattern count', literals.count('%' + word + '%'))

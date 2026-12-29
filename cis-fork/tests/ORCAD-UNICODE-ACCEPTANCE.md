@@ -1,6 +1,7 @@
 # OrCAD CIS Unicode search comparison
 
-**First visit?** Follow the [Windows language and font guide](../CAPTURE-LOCALES.md)
+**First visit?** [Run one catalog or query](CAPTURE-TESTS.md) from a clean checkout.
+Follow the [Windows language and font guide](../CAPTURE-LOCALES.md)
 and [compatibility matrix](#capture-cis-compatibility-matrix). The later
 sections preserve the chronological test record, including failed trials.
 
@@ -61,7 +62,59 @@ machine-wide test substitutions. Use an isolated snapshot, preserve
 existing mappings and [verify rollback](#switching-test-locales) before
 switching locales. A readable edit control can hide a broken idle cell.
 
-The runner requires the verified alpha.4 kit and fixtures. Place it in a
+### Recheck of the archived alpha.4 results
+
+The [portable procedure](CAPTURE-TESTS.md) is for new tests. The figures
+below describe the original Windows station. They were recovered from
+the 58 types session logs and their retained synthetic files. Nine attempts
+stopped before a controlled case. The other 49 sessions produced 51 cases
+because one tested A, B and C. All 51 database and DBC file hashes matched
+their respective session logs. All 49 available SQL traces recorded
+read-only opens with UnicodeSearch off. Two cases lacked a trace.
+
+| Group | Controlled cases | Logs with cleanup and DONE | SQL traces | Distinct planned Contains terms in actual SELECTs |
+| --- | --- | --- | --- | --- |
+| A, B, C metadata experiments | 3 | 3 | 3 | Outside the legacy suite |
+| Japanese D, E, Placement | 11 | 11 | 11 | 7/7 across E and D |
+| Simplified Chinese | 9 | 9 | 9 | 6/6 |
+| Traditional Chinese | 1 | 1 | 1 | 8/8 |
+| Korean | 4 | 3 | 4 | 0/8, external controls only |
+| Western, Central, Greek | 3 | 3 | 3 | 24/24 |
+| Turkish | 2 | 2 | 1 | 8/8 |
+| Baltic, Cyrillic | 2 | 0 | 2 | 16/16 |
+| Hebrew | 9 | 7 | 8 | 8/8 |
+| Arabic | 3 | 3 | 3 | 8/8 |
+| Thai | 2 | 2 | 2 | 8/8 |
+| Vietnamese | 2 | 2 | 2 | 8/8 across both runs |
+
+Count one term per profile and query ID, regardless of retries. For the
+48 legacy cases, compare the eight ordered rows with the generator.
+Three CP936 variants differed only in SchematicPart, as intended. Match
+literal Description LIKE filters in executed SELECT lines, excluding
+prepare comments. Read-only replay of the matching synthetic queries
+produced the expected IDs for **101 of 109** profile/query combinations.
+The other eight have no Korean UI trace evidence. Extra probes, including
+Japanese substring controls, are documented in the detailed run notes.
+Never execute arbitrary SQL from a submitted log.
+
+Five session logs stop at the interactive prompt. The final DSN check is
+unconfirmed for the Korean 162530, Baltic 220511, Cyrillic 223949 and
+Hebrew 234154 runs on 2026-12-28 UTC and Hebrew 001447 on 2026-12-29 UTC.
+This is missing cleanup evidence, not proof of a remaining registration.
+Forty-two DBCs enabled Description transfer. The other nine were display
+controls. A matching file hash or trace cannot confirm UI rendering,
+placement or reopening. Use the matrix and individual observations for
+those judgments.
+
+The independent [Windows driver runs](WINDOWS-ACCEPTANCE.md#native-windows-cp932-results)
+are separate. Re-reading their 14 retained databases on ACP 932 and
+65001 matched all logged hashes, SQLite integrity and 920 tag/value
+records (420 + 10 and 420 + 70). No private station files are required
+to run the new generator.
+
+### Historical alpha.4 station procedure
+
+The historical runner requires the verified alpha.4 kit and fixtures. Place it in a
 sibling folder of `tests/cis-0ee7773`. From that folder run the following
 command with the selected profile in place of CP1258.
 
