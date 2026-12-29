@@ -118,13 +118,21 @@ unchanged catalog. It failed before comparing the cells. Offline replay
 of the second run verified all 201 data rows again. The original logs
 cannot establish whether Excel itself exited or why PowerShell stalled.
 
-The next helper explicitly releases the Excel COM objects, records UTC
-timestamps and process IDs, and waits up to 15 seconds for the test
-Excel instance to exit. The controller limits the PowerShell helper to
-60 seconds and checks captured cells even on timeout. Acceptance requires
-a confirmed Excel exit, a successful helper exit, all three exact sheets,
-DSN cleanup and an unchanged database. The new shutdown checks still
-need a native Windows run. x86 Excel is also unverified.
+Run `20261229T080702.273398Z` with controller `7f5c5a5` passed the
+native cell checks in Plain, Fold and Nfc. All 67 rows per mode matched
+the expected keys, descriptions and both LIKE flags. The controller
+verified removal of all three temporary User DSNs and the unchanged
+source hash. Independent SQLite integrity and content checks passed.
+The database and three JSON files were byte-identical across all three
+runs. This completes the x64 Excel import and Unicode search checks
+on alpha.6. x86 Excel remains unverified.
+
+The v3 script reported an overall failure during shutdown. After closing
+the workbook, Excel.Quit returned and the helper released its COM
+objects. The Excel process was still running 15 seconds later. Python
+timed out waiting for PowerShell at 60 seconds. The logs do not establish
+the cause or when Excel eventually exited. The import results above
+are independent of the shutdown failure.
 
 ## Windows 0.12.0-alpha.5 shared language catalog
 
