@@ -12,6 +12,7 @@ required. Package only trusted source revisions.
 | --- | --- | --- |
 | Linux glibc | [Local GCC](#linux-on-the-host) or [container pair](#linux-in-containers) | Native amd64, i386 compatibility mode, QEMU or native target |
 | Linux musl | [Alpine container](#linux-in-containers) or [target root](BUILDING.md#linux-i386-and-musl-test-builds) | Matching musl userspace |
+| XP only | [Experimental ZIP and installer](#experimental-windows-xp-build) | [XP VM checks](../cis-fork/packaging/WINDOWS-XP.md) |
 | Windows | [MinGW and NSIS](#windows-builds) | [Wine x86 and x64](#wine-on-amd64), [Wine ARM64 with QEMU](#wine-arm64-with-qemu), or the real Windows client |
 | macOS Universal 2 | [Clang and LLD](BUILDING.md#on-debian) | Static verification on Linux, [runtime probe](../cis-fork/tests/README.md#macos-universal-2) on a native Mac |
 
@@ -239,6 +240,56 @@ Record the guest CPU, libc, manager path and emulator. A host Python
 interpreter cannot test an incompatible guest driver. For cross-builds
 without Docker see [Debian arm64](BUILDING.md#linux-arm64-test-build)
 and [ARMv7 and RISC-V](BUILDING.md#linux-armv7-and-risc-v-test-builds).
+
+## Experimental Windows XP build
+
+Start with [a clean checkout](#start-a-clean-checkout) containing the XP
+builder (introduced during 0.12.0 RC2 development). The commands below
+are for Debian 13 amd64. You need neither the modern Windows package nor
+a Windows SDK. Install these tools once. The rest works offline.
+
+~~~bash
+sudo apt-get install --no-install-recommends build-essential nsis icoutils 7zip zip \
+  gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 \
+  gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686
+unset CIS_BUILD_VERSION SQLITE_PROFILE SQLITE_SOURCE
+xp="$PWD/dist/xp-$revision"
+python3 -B cis-fork/tests/test_sqlite_sources.py
+bash cis-fork/packaging/build-windows-xp.sh "$xp"
+python3 -B cis-fork/tests/test_windows_xp.py "$xp"
+(cd "$xp" && sha256sum -c SHA256SUMS)
+~~~
+
+Expect a portable ZIP, a separate EXE installer and SHA256SUMS. The
+output directory must be new. Keep all three together. Extract the ZIP
+to a new directory and check its inner manifest too.
+
+~~~bash
+mkdir "$xp-unpacked"
+7z x "$xp"/*.zip "-o$xp-unpacked"
+(cd "$xp-unpacked"/sqliteodbc-cis-* && sha256sum -c SHA256SUMS && cat build-info.txt)
+~~~
+
+The record must show the requested commit, a clean tree, target
+`windows-xp-x86-x64`, profile `windows-xp` and SQLite 3.53.4.
+Run the checker from the exact source commit with the same version
+environment. It compares both payloads and checks executable headers,
+known incompatible imports, resources, versions and exports. This is
+a partial static check. For execution see the [XP test guide](../cis-fork/packaging/WINDOWS-XP.md).
+The installer has its own directory and ODBC name. Never use the ordinary
+Windows installer for this trial.
+
+### XP on GitHub Actions
+
+[Experimental Windows XP x86 and x64](../.github/workflows/windows-xp.yml)
+runs the same scripts inside Debian 13. Once the workflow is on the
+default branch, choose Actions, the workflow, Run workflow and the
+desired revision's branch. For development pushes the branch must match
+`development/**`, the push must touch a listed path and the head commit
+message must contain `[xp-test]`. Download the `windows-xp-experimental-*`
+artifact and unpack the outer archive into a new directory. Set `xp` to
+that directory and repeat the checker and both hash checks above.
+Artifacts expire after 14 days. This job does not publish a release.
 
 ## Windows builds
 

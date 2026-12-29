@@ -37,6 +37,7 @@ uses the x86 driver even on an x64 desktop. On Linux match the C library too.
 | Host | Packages | Installation |
 | --- | --- | --- |
 | Windows | Combined installer for x86, x64 and ARM64. Choose one 64-bit driver and optionally x86. | [Windows guide](cis-fork/README.md) |
+| Windows XP | Separate experimental x86 SP3 and x64 SP2 kit with SQLite 3.53.4. Native testing pending. | [Build](docs/LOCAL-BUILDS.md#experimental-windows-xp-build) · [Test](cis-fork/packaging/WINDOWS-XP.md) |
 | macOS | Experimental Universal 2 ZIP for Intel and Apple Silicon, targeting macOS 14 or later. | [Homebrew unixODBC and a private data source](cis-fork/packaging/MACOS.md) |
 | Linux | amd64, i386 and arm64 with glibc or musl. Experimental armhf and riscv64 with both libraries. | [Private installation with unixODBC](cis-fork/packaging/LINUX.md#private-installation-and-rollback) |
 

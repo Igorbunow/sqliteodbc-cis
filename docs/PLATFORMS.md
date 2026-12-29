@@ -30,6 +30,15 @@ For the architecture selection rules and removal procedure see the
 See the [Windows acceptance record](../cis-fork/tests/WINDOWS-ACCEPTANCE.md)
 for the tested OS builds, components, signature status and limitations.
 
+### Experimental Windows XP
+
+For isolated testing on x86 SP3 and x64 SP2 use the [XP build](LOCAL-BUILDS.md#experimental-windows-xp-build)
+and [XP instructions](../cis-fork/packaging/WINDOWS-XP.md).
+Both architectures include the driver, SQLite CLI, DBC CLI and GUI, and
+cis-snapshot. The XP build pins SQLite 3.53.4 and supports asynchronous
+polling. Callback notifications require a newer system. Native XP
+installation and application compatibility remain unverified.
+
 ## Linux
 
 The package name contains the target below. A `-musl` suffix selects the

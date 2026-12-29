@@ -519,12 +519,11 @@ verified files. A DSN cannot replace the engine linked into a DLL.
 Keep `current` on the latest reviewed and tested release. The optional
 profile pins [3.53.4](https://sqlite.org/releaselog/3_53_4.html), the last
 release before [SQLite raised its minimum to Vista](https://www.sqlite.org/releaselog/3_54_0.html).
-Only the default sources ship in this tree. To prepare a local copy
-of the second profile from an official archive, build offline and test
-the native CLI, run these commands from the repository root in order.
+Both source sets are vendored and checked independently. To exercise
+the older engine in a modern x64 build and test its native CLI, run
+the following from the repository root.
 
 ```bash
-python3 cis-fork/packaging/prepare-sqlite.py import --profile windows-xp --archive /path/to/sqlite-amalgamation-3530400.zip
 SQLITE_PROFILE=windows-xp SQLITE_SOURCE=bundled bash cis-fork/packaging/build-win64.sh
 SQLITE_PROFILE=windows-xp SQLITE_SOURCE=bundled python3 cis-fork/tests/test_unicode_cli.py --build-native
 ```
@@ -538,16 +537,13 @@ digits and single hyphens, starting with a letter. The matching offline
 directory is `third_party/sqlite-<name>`. Test both profiles independently
 and keep the default pin and vendor files separate.
 
-**OS compatibility remains a separate port.** A trial Win64 build
-with 3.53.4 produced the DLL, CLI and installer. Do not install it on XP.
-The DLL still imports [Vista thread-pool functions](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback)
-for completion notifications. A legacy target needs a compatible worker
-or polling with matching capability reporting. The earlier x64 CLI imported
-[GetSystemTimePreciseAsFileTime](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-getsystemtimepreciseasfiletime).
-Compiling the 3.53.4 shell object with `_WIN32_WINNT=0x0502` selected
-the VFS clock instead. A release for an older OS still requires a target
-architecture, toolchain and runtime checks, a PE import review, and
-installer, CLI and ODBC tests on that OS. The combined installer requires Windows 7 or later.
+**For XP use the [dedicated builder](LOCAL-BUILDS.md#experimental-windows-xp-build).**
+Changing the engine alone keeps the ordinary Windows target, including
+[Vista thread-pool functions](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-trysubmitthreadpoolcallback).
+Only the XP entry point selects the older Windows API and linker targets,
+disables callback notification and builds the isolated installer.
+The shared core retains polling, Unicode validation and the same feature
+list for both SQLite profiles. See the [XP test guide](../cis-fork/packaging/WINDOWS-XP.md).
 
 ## Experimental macOS build
 
