@@ -1,13 +1,7 @@
-name: Experimental macOS Universal 2
+name: Experimental macOS Intel
 
 on:
   workflow_dispatch:
-    inputs:
-      cross_arm:
-        description: Assemble both slices on Intel before testing on Apple Silicon
-        required: false
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       package_version:
@@ -15,8 +9,8 @@ on:
         type: string
     outputs:
       sha256:
-        description: Digest of the ZIP tested on both native CPUs
-        value: ${{ jobs.verify-other.outputs.sha256 }}
+        description: Digest of the ZIP tested on native Intel
+        value: ${{ jobs.intel.outputs.sha256 }}
   push:
     branches: ['development/**']
     paths:
@@ -42,100 +36,26 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 15
     outputs:
-      first: ${{ steps.order.outputs.first }}
-      second: ${{ steps.order.outputs.second }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Choose the order of native tests
-        id: order
-        env:
-          CROSS: ${{ inputs.cross_arm || (github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-cross]')) }}
-        run: |
-          if [[ "$CROSS" == true ]]; then
-            echo 'first=x86_64' >> "$GITHUB_OUTPUT"
-            echo 'second=arm64' >> "$GITHUB_OUTPUT"
-          else
-            echo 'first=arm64' >> "$GITHUB_OUTPUT"
-            echo 'second=x86_64' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build the Intel slice
+      - name: Build the Intel trial
         run: |
           test "$(uname -m)" = x86_64
           brew list --versions unixodbc || brew install unixodbc
           bash cis-fork/packaging/build-macos.sh build intel
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: mac-intel-${{ github.run_id }}-${{ github.run_attempt }}
-          path: intel/
-          if-no-files-found: error
-          retention-days: 1
-
-  universal:
-    needs: intel
-    runs-on: ${{ needs.intel.outputs.first == 'arm64' && 'macos-26' || 'macos-15-intel' }}
-    timeout-minutes: 15
-    env:
-      CPU: ${{ needs.intel.outputs.first }}
-    outputs:
-      sha256: ${{ steps.verify.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: mac-intel-${{ github.run_id }}-${{ github.run_attempt }}
-          path: intel
-      - name: Build the Apple Silicon slice and combine both architectures
-        run: |
-          test "$(uname -m)" = "$CPU"
-          brew list --versions unixodbc || brew install unixodbc
-          bash cis-fork/packaging/build-macos.sh build-arm64 arm
-          bash cis-fork/packaging/build-macos.sh combine intel arm universal
-      - name: Test the ZIP on ${{ needs.intel.outputs.first }}
+          bash cis-fork/packaging/build-macos.sh intel intel package
+      - name: Test the Intel ZIP on native macOS
         id: verify
         timeout-minutes: 1
         run: |
-          bash cis-fork/tests/test_macos.sh universal "$CPU"
-          echo "sha256=$(shasum -a 256 universal/*.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          bash cis-fork/tests/test_macos.sh package x86_64 macos-x86_64
+          echo "sha256=$(shasum -a 256 package/*.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mac-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: universal/
-          if-no-files-found: error
-          retention-days: 1
-
-  verify-other:
-    needs: [intel, universal]
-    runs-on: ${{ needs.intel.outputs.second == 'arm64' && 'macos-latest' || 'macos-15-intel' }}
-    timeout-minutes: 15
-    outputs:
-      sha256: ${{ steps.verify.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: mac-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-          path: universal
-      - run: brew list --versions unixodbc || brew install unixodbc
-      - name: Test the identical ZIP on ${{ needs.intel.outputs.second }}
-        id: verify
-        timeout-minutes: 1
-        env:
-          EXPECTED: ${{ needs.universal.outputs.sha256 }}
-          CPU: ${{ needs.intel.outputs.second }}
-        run: |
-          digest=$(shasum -a 256 universal/*.zip | cut -d' ' -f1)
-          test "$digest" = "$EXPECTED"
-          bash cis-fork/tests/test_macos.sh universal "$CPU"
-          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: macos-universal2-experimental-${{ github.run_id }}-${{ github.run_attempt }}
-          path: universal/
+          name: macos-x86_64-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          path: package/
           if-no-files-found: error
           retention-days: 14

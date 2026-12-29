@@ -88,16 +88,22 @@ for name in sorted(UNIX_EXPORTS):
 
 assemble() {
     local intel=$1 arm=$2 dest=$3 cpu file dir
-    local name="sqliteodbc-cis-macos-universal2-experimental-$version"
+    local target=macos-x86_64
+    local cpus=(x86_64)
+    if [[ -n $arm ]]; then
+        target=macos-universal2
+        cpus+=(arm64)
+    fi
+    local name="sqliteodbc-cis-$target-experimental-$version"
     local pkg="$work/$name"
     mkdir "$dest" "$pkg"
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" "$pkg/"
     cp "$here/MACOS.md" "$pkg/README.md"
     {
-        printf 'package=%s\nmode=experimental\ntree=clean\ncommit=%s\ntarget=macos-universal2\n' "$version" "$commit"
+        printf 'package=%s\nmode=experimental\ntree=clean\ncommit=%s\ntarget=%s\n' "$version" "$commit" "$target"
         printf 'minimum=%s\nsqlite_source=bundled\n' "$MACOSX_DEPLOYMENT_TARGET"
         awk '$2 == "SQLITE_VERSION" {gsub(/"/,"",$3); print "sqlite_version=" $3}' third_party/sqlite/sqlite3.h
-        for cpu in x86_64 arm64; do
+        for cpu in "${cpus[@]}"; do
             dir=$intel
             if [[ $cpu == arm64 ]]; then dir=$arm; fi
             grep -Fxq "commit=$commit" "$dir/slice.txt"
@@ -112,7 +118,11 @@ assemble() {
     } >"$pkg/build-info.txt"
     cd "$pkg"
     for file in "$driver" sqlite3; do
-        lipo -create "$intel/$file" "$arm/$file" -output "$file"
+        if [[ -n $arm ]]; then
+            lipo -create "$intel/$file" "$arm/$file" -output "$file"
+        else
+            cp "$intel/$file" "$file"
+        fi
         chmod 755 "$file"
         codesign --force --sign - --timestamp=none "$file"
         codesign --verify --strict --all-architectures "$file"
@@ -127,6 +137,7 @@ assemble() {
 case "$1" in
     build) build_slice "$root/$2" ;;
     build-arm64) arch=arm64 build_slice "$root/$2" ;;
+    intel) assemble "$root/$2" '' "$root/$3" ;;
     combine) assemble "$root/$2" "$root/$3" "$root/$4" ;;
-    *) echo "Use build OUT, build-arm64 OUT or combine INTEL ARM OUT with repository-relative paths" >&2; exit 2 ;;
+    *) echo "Use build OUT, build-arm64 OUT, intel INTEL OUT or combine INTEL ARM OUT with repository-relative paths" >&2; exit 2 ;;
 esac

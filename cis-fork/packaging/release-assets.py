@@ -58,7 +58,7 @@ def macos_name(version):
     core = tuple(map(int, version.split('-')[0].split('.')))
     if core < (0, 12, 0) or version.startswith('0.12.0-alpha.'):
         return None
-    return 'sqliteodbc-cis-macos-universal2-experimental-' + version
+    return 'sqliteodbc-cis-macos-x86_64-experimental-' + version
 
 
 def asset_names(version):
@@ -126,18 +126,12 @@ def signature(lines, mode):
     return signed, stamp
 
 
-def check_universal(data, kind):
-    """Check the lipo FAT32 table and both 64-bit Mach-O headers without executing them."""
-    require(len(data) >= 48 and struct.unpack_from('>II', data) == (0xcafebabe, 2),
-            'Expected Universal 2 header')
-    remaining = {0x01000007, 0x0100000c}  # CPU_TYPE_X86_64 and CPU_TYPE_ARM64
-    for pos in (8, 28):
-        cpu, _, offset, size, _ = struct.unpack_from('>IIIII', data, pos)
-        require(cpu in remaining and offset >= 48 and size >= 32 and offset + size <= len(data),
-                'Invalid or repeated Mac slice')
-        remaining.remove(cpu)
-        magic, arch, _, filetype = struct.unpack_from('<IIII', data, offset)
-        require((magic, arch, filetype) == (0xfeedfacf, cpu, kind), 'Unexpected Mach-O header')
+def check_mac_program(data, kind):
+    """The release ZIP must contain only native Intel Mach-O binaries."""
+    require(len(data) >= 32, 'Missing Mach-O header')
+    magic, cpu, _, filetype = struct.unpack_from('<IIII', data)
+    require((magic, cpu, filetype) == (0xfeedfacf, 0x01000007, kind),
+            'Expected Intel x86_64 Mach-O')
 
 
 def verify_macos(archive_path, dest, args, sqlite):
@@ -155,10 +149,10 @@ def verify_macos(archive_path, dest, args, sqlite):
             file.write_bytes(data)
             if file.name in MAC_PROGRAMS:
                 require(mode & 0o111, 'macOS program lacks execute permission')
-                check_universal(data, 2 if file.name == 'sqlite3' else 6)
+                check_mac_program(data, 2 if file.name == 'sqlite3' else 6)
                 file.chmod(0o755)
     check(dest, MAC_FILES)
-    info = identity(dest, args, 'experimental', 'macos-universal2')
+    info = identity(dest, args, 'experimental', 'macos-x86_64')
     require(field(info, 'sqlite_version') == sqlite, 'macOS SQLite version differs')
     require(field(info, 'minimum') == '14.0', 'Unexpected macOS deployment target')
 
@@ -198,8 +192,8 @@ def main():
     parser.add_argument('--mode', choices=('test', 'release'), default='release')
     parser.add_argument('--run', help='GitHub Actions run ID')
     parser.add_argument('--windows', type=Path)
-    parser.add_argument('--macos', type=Path, help='ZIP verified on both native Macs')
-    parser.add_argument('--macos-sha256', help='ZIP receipt from the native test jobs')
+    parser.add_argument('--macos', type=Path, help='ZIP tested on Intel macOS')
+    parser.add_argument('--macos-sha256', help='ZIP receipt from the Intel test job')
     parser.add_argument('--linux-root', type=Path, help='Parent of one build directory per Linux target')
     parser.add_argument('--linux', type=Path)
     for platform in PLATFORMS[1:]:

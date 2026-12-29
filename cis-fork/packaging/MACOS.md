@@ -1,7 +1,13 @@
-# Experimental macOS Universal 2 package
+# Experimental SQLite ODBC for macOS
 
-This ZIP is for testing the SQLite 3 ODBC driver and the matching SQLite
-shell on Intel and Apple Silicon. Both binaries target macOS 14 or later.
+Check the ZIP name and the target field in build-info.txt before testing.
+
+| Target | Intended use |
+| --- | --- |
+| macos-x86_64 | GitHub package for Intel. Use a native Intel Mac. |
+| macos-universal2 | Separate local trial for Intel and Apple Silicon. Verify each CPU independently. |
+
+Both the SQLite 3 ODBC driver and the matching shell target macOS 14 or later.
 Deployment targets do not establish runtime coverage on every OS release.
 The driver uses **Homebrew unixODBC with two-byte SQLWCHAR**. Applications
 using iODBC, including those using four-byte SQLWCHAR, need separate
@@ -44,7 +50,8 @@ They leave the working data sources alone.
 )
 ~~~
 
-Expect both `x86_64` and `arm64`, successful checksums and one row with
+Expect `x86_64` for the Intel ZIP or both `x86_64` and `arm64` for Universal 2,
+successful checksums and one row with
 `CIS`. Delete only the printed test directory when finished. For your own
 DSN use the absolute driver and database paths in the configuration read
 by your client. Keep read-only mode for initial tests.

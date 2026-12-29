@@ -49,21 +49,16 @@ class ReleaseTests(unittest.TestCase):
         self.zip = self.mac.with_suffix(self.mac.suffix + '.zip')
         self.make_mac()
 
-    def make_mac(self, *, cpu=0x0100000c, commit=COMMIT, executable=True):
-        self.fixture(self.mac, assets['MAC_FILES'], 'macos-universal2',
+    def make_mac(self, *, cpu=0x01000007, commit=COMMIT, executable=True):
+        self.fixture(self.mac, assets['MAC_FILES'], 'macos-x86_64',
                      'sqlite_version=3.55.0\nminimum=14.0')
         info = self.mac / 'build-info.txt'
         info.write_text(info.read_text().replace('mode=local', 'mode=experimental').replace(COMMIT, commit))
         for name in assets['MAC_PROGRAMS']:
             file = self.mac / name
             # Header-only Mach-O fixtures, never executed.
-            header = struct.pack('>II', 0xcafebabe, 2)
-            slices = b''
-            for arch in (0x01000007, cpu):
-                header += struct.pack('>IIIII', arch, 0, 48 + len(slices), 32, 0)
-                kind = 2 if name == 'sqlite3' else 6
-                slices += struct.pack('<IIII16x', 0xfeedfacf, arch, 0, kind)
-            file.write_bytes(header + slices)
+            kind = 2 if name == 'sqlite3' else 6
+            file.write_bytes(struct.pack('<IIII16x', 0xfeedfacf, cpu, 0, kind))
             file.chmod(0o755 if executable else 0o644)
         assets['write_sums'](self.mac, assets['MAC_FILES'])
         with zipfile.ZipFile(self.zip, 'w') as archive:
@@ -135,9 +130,9 @@ class ReleaseTests(unittest.TestCase):
                 self.invoke('create')
                 self.assertEqual(files, sorted(p.name for p in self.output.iterdir()))
 
-    def test_mac_requires_both_architectures(self):
-        self.make_mac(cpu=0x01000007)
-        with self.assertRaisesRegex(ValueError, 'repeated Mac slice'):
+    def test_mac_requires_intel(self):
+        self.make_mac(cpu=0x0100000c)
+        with self.assertRaisesRegex(ValueError, 'Expected Intel'):
             self.invoke('create')
 
     def test_mac_requires_native_receipt(self):

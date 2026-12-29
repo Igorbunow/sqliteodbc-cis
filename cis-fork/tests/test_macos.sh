@@ -9,7 +9,13 @@ dir=$(cd "$1" && pwd)
 cpu=$2
 commit=$(git -C "$root" rev-parse HEAD)
 version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
-name="sqliteodbc-cis-macos-universal2-experimental-$version"
+target=${3:-macos-universal2}
+case "$target" in
+    macos-x86_64) [[ $cpu == x86_64 ]]; slices=(x86_64) ;;
+    macos-universal2) slices=(x86_64 arm64) ;;
+    *) exit 2 ;;
+esac
+name="sqliteodbc-cis-$target-experimental-$version"
 [[ $(uname -s) == Darwin && $(uname -m) == "$cpu" ]]
 [[ $(sysctl -in sysctl.proc_translated) != 1 ]]
 prefix=$(brew --prefix unixodbc)
@@ -21,12 +27,14 @@ unzip -q "$name.zip" -d "$work"
 cd "$work/$name"
 grep -Fxq "commit=$commit" build-info.txt
 grep -Fxq "package=$version" build-info.txt
+grep -Fxq "target=$target" build-info.txt
 shasum -a 256 -c SHA256SUMS
 driver=sqlite3odbc-cis.dylib
 for file in "$driver" sqlite3; do
     codesign --verify --strict --all-architectures "$file"
-    lipo "$file" -verify_arch x86_64 arm64
-    for slice in x86_64 arm64; do
+    lipo "$file" -verify_arch "${slices[@]}"
+    [[ $(lipo -archs "$file" | wc -w) -eq ${#slices[@]} ]]
+    for slice in "${slices[@]}"; do
         min=$(otool -arch "$slice" -l "$file" | awk '$1=="minos" {print $2}')
         [[ $min == 14.0 || $min == 14.0.0 ]]
         libs=$(otool -arch "$slice" -L "$file")
