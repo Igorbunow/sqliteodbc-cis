@@ -1,5 +1,9 @@
 # U7.9b: numeric result metadata (alpha.7)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 Baseline: alpha.6, 78665ae. Its Windows catalog acceptance passed 10/10 on
 DLL 759265c5986082e3f721f401e9363da86fab048729a72080283bb182664d057d.
 Capture accepts negative integer predicates now, but negative fractional input

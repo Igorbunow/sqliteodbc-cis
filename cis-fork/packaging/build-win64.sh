@@ -6,6 +6,11 @@ export LC_ALL=C
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 src="$root/sqliteodbc-0.99991"
+# Also support standalone builds from a source archive without Git.
+commit=
+if [[ -e "$root/.git" ]] && command -v git >/dev/null; then
+    commit=$(git -C "$root" rev-parse --verify HEAD)
+fi
 version=${CIS_BUILD_VERSION:-$(cat "$root/cis-fork/VERSION")}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || {
     echo "Invalid CIS build version: $version" >&2; exit 1;
@@ -79,7 +84,7 @@ cp "$work/source.log" "$out/build.log"
  make -C "$root/cis-fork/tools/dbc" -j"${JOBS:-2}" OUT="$work/dbc64" MINGW="$prefix"
  cp dbc64/cis-dbc{,-gui}.exe .
  cp "$root/third_party/expat/COPYING" EXPAT-LICENSE.txt
- cp "$root/cis-fork/tools/dbc/README.md" DBC.md
+ python3 -B "$here/render_docs.py" dbc "$commit" >DBC.md
  if [[ ${DBC_WIN32:-0} == 1 ]]; then
     make -C "$root/cis-fork/tools/dbc" -j"${JOBS:-2}" OUT="$work/dbc32" MINGW=i686-w64-mingw32-
     mkdir "$out/win32"
@@ -89,7 +94,7 @@ cp "$work/source.log" "$out/build.log"
  cp "$src/license.terms" license.terms
  cp "$root/cis-fork/unicode/UNICODE-LICENSE.txt" .
  cp "$src/README" README-upstream.txt
- cp "$here/../README.md" README.md
+ python3 -B "$here/render_docs.py" win64 "$commit" >README.md
  cp "$here/installer-win64.nsi" installer-win64.nsi
  makensis -DCIS_VERSION="$version" installer-win64.nsi
  cp cis-dbc{,-gui}.exe DBC.md EXPAT-LICENSE.txt "$out/"

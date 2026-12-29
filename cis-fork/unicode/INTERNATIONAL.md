@@ -1,5 +1,13 @@
 # Multilingual SQLite catalogues
 
+[Documentation](../../docs/README.md) · [SQL functions](README.md) ·
+[Language coverage](#language-index) · [Generate sample data](#reproduction) ·
+[Application tests](#application-checks) · [Results](#0120-development-checks)
+
+For a new run use the scripts from the current checkout and the
+[package selection procedure](../tests/README.md#test-selection).
+The recorded builds and their checksums identify previous measurements.
+
 For OrCAD Capture CIS start with [Windows locales and fonts](../CAPTURE-LOCALES.md).
 
 ## Choosing a client path
@@ -15,7 +23,7 @@ use SQLColumnsW and still ask for SQL_C_CHAR.
 | --- | --- | --- |
 | Windows Unicode | Standard Unicode preset, OEMCP=0, ForceOEMCP=0, NoWCHAR=0 | A Unicode database path can be stored under an ASCII User DSN. Other setup fields can still depend on the active code page. |
 | Windows legacy application | Test a dedicated DSN with OEMCP=1 and compare known bytes | The setting does not select a numeric code page. A substituted character can be written successfully. Keep ForceOEMCP off unless required by a tested application. |
-| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) distinguishes cis2 through cis5 from the affected 0.11.0 manager. Bind data separately from SQL text. |
+| Linux | Match the driver, manager and application ABI. Prefer W calls. Use a UTF-8 locale for UTF-8 clients. | The [ANSI probe](#linux-ansi-findings) checks the actual manager. Bind data separately from SQL text. |
 | Part numbers | Preserve original text and use BINARY for exact keys | Greek mu and the micro sign can compare equal under full folding. Latin A, Greek alpha and Cyrillic A remain distinct. |
 | User search | Use explicit versioned functions on both operands | Locale-sensitive sorting, accent stripping, width conversion and grapheme segmentation are separate requirements. |
 
@@ -95,7 +103,9 @@ in Capture remain unverified. Keep Beta UTF-8 confined to a test machine.
 
 ## Driver audit
 
-The baseline is 0.11.0, SQLite 3.55.0, source `13382cc`. The original audit preceded the Windows changes below. The default
+**Historical comparison.** For a new run start with [reproduction](#reproduction).
+
+The original audit used source `13382cc` before the Windows changes below. The default
 settings, file format and index rules remain unchanged.
 
 - [sqlite3odbc.c](../../sqliteodbc-0.99991/sqlite3odbc.c) checks wide
@@ -119,7 +129,7 @@ settings, file format and index rules remain unchanged.
   [Rules and limits](README.md) include expansion boundaries, embedded
   NUL, invalid data, work limits and the separate read-only preview.
   FTS tokenizers, built-in NOCASE and the default LIKE operator keep
-  their own semantics. Use [system ICU keys](README.md#search-and-sorting-options-in-0120-alpha6)
+  their own semantics. Use [system ICU keys](README.md#search-and-sorting-options)
   for query-time ordering. A persistent linguistic collation would require
   a new name, pinned rules and a migration plan shared by every index writer.
 
@@ -202,7 +212,7 @@ of scalars. A literal cannot consume half the expansion of ß or İ.
 `I` folds to `i`, `İ` folds to `i` plus U+0307, and dotless `ı` is
 distinct. Full-width and half-width kana remain distinct. Locale-specific
 Turkish casing, NFKC/NFKD and dictionary ordering require
-[explicit functions](README.md#search-and-sorting-options-in-0120-alpha6).
+[explicit functions](README.md#search-and-sorting-options).
 Neither LIKE mode strips accents or counts grapheme clusters. Do not silently apply
 those transformations to part numbers. A new collation would need its
 own versioned name and a plan for all readers and writers of indexes.
@@ -254,8 +264,9 @@ python3 -B cis-fork/tests/test_international.py --demo international.db
 python3 -B -m unittest discover -s cis-fork/tests -p test_unicode_collation.py
 ~~~
 
-On Debian 13 amd64 set `package` to the verified, extracted Linux glibc
-package. The tests load its library directly by absolute path.
+On Debian amd64 follow [test selection](../tests/README.md#test-selection)
+to set `package` and `CIS_BUILD_VERSION` from the extracted glibc build.
+Check `locale -a` and run the Russian locale case only if available. The tests load its library directly by absolute path.
 
 ~~~sh
 (cd "$package" && sha256sum --check --quiet SHA256SUMS)
@@ -271,7 +282,7 @@ units. It exercises combining sequences, joiners, direction isolates,
 variation selectors, wildcard escaping, invisible spaces, NUL and empty
 text. Coverage is limited to the listed cases.
 
-| Tested on Debian 13 glibc amd64 | Observed result with 0.11.0 |
+| Tested on Debian 13 glibc amd64 | Historical result on the baseline build |
 | --- | --- |
 | Direct W, manager W, manager A with ASCII SQL | All six routes passed in each of C.UTF-8, ru_RU.utf8 and C. SQLConnect used StepAPI=0 and SQLDriverConnect used StepAPI=1. |
 | Each route | 52 inserts, changes and restores, exact UTF-8 and UTF-16 bytes, SQLBindCol, guarded chunks, 01004, EOF, binary order and independent SQLite integrity and readback. |
@@ -284,14 +295,14 @@ text. Coverage is limited to the listed cases.
 Use a new process for each manager. The first command must pass on
 the bundled cis2 through cis5 managers. The second is a comparison with the system
 manager using the system loader search path outside the package wrapper.
-A mismatch exits nonzero. Both probes fail on the 0.11.0 baseline.
+A mismatch exits nonzero. Both probes fail on the baseline build.
 
 ~~~sh
 LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe
 LC_ALL=C.UTF-8 python3 -B cis-fork/tests/test_international.py --linux "$package" --ansi-probe --system-manager
 ~~~
 
-Both the 0.11.0 bundled manager (cis1) and Debian unixODBC 2.3.12
+Both the initial bundled manager (cis1) and Debian unixODBC 2.3.12
 reproduced the same five mismatches in C.UTF-8. In C, two more literals failed (Ё and 日本).
 
 - SQLExecDirectA returned success but changed literals containing 𠀀,
@@ -377,14 +388,11 @@ the ODBC probe above to verify the actual manager and driver.
 
 The [x64 launcher](../tests/test_windows_international.py) expects a
 verified kit with TEST-SHA256SUMS and a matching combined package
-in the acceptance share layout. For 0.12.0-alpha.1 the transition
-controller runs it after installation. The previous 0.11.0 installer is
-kept for recovery. It checks the installed DLL, records each
+in the acceptance share layout. Keep the previous
+installer for recovery. The launcher checks the installed DLL, records each
 temporary User DSN and saves synthetic databases and a timestamped log.
-The [earlier Windows x64 run](../tests/WINDOWS-ACCEPTANCE.md#international-catalogues-on-0110)
-passed all six routes on ACP 1251. All 52 samples survived each route.
-With OEMCP=1, eight samples could be represented exactly and all
-eight passed. This subset includes the empty string.
+Compare [native Windows results](../tests/WINDOWS-ACCEPTANCE.md) separately
+from isolated conversion probes.
 
 | Probe | Coverage |
 | --- | --- |
@@ -602,10 +610,8 @@ Separate runs of the same packages passed in 37 seconds on arm64 and
 55 seconds on riscv64 with the same limit. The longer corpus, replay
 and normalization checks have separate runs on the eight express targets.
 
-To repeat, use the [Linux build instructions](../packaging/LINUX.md)
-with `CIS_BUILD_VERSION=0.12.0-test.7` at the commit below. Set `target`
-to the CPU name above, appending `-musl` on Alpine. Set `package` to the
-absolute package directory. Run inside the matching target environment
+To run the same checks on a new build, set `package` to its absolute
+directory. Use a clean checkout matching the build. Run inside the matching target environment
 with its Python, C.UTF-8 and the required runtime libraries. The routine
 profile includes all three Unicode suites on glibc amd64 and i386.
 Those two targets also need pyodbc and the legacy test fixture, which
@@ -613,8 +619,12 @@ can be supplied with `--fixture` or generated by the regression.
 
 ~~~sh
 set -e
-commit=8258f9625e2f5502dda19585e7b6b86777bae444
-export LC_ALL=C.UTF-8 CIS_BUILD_VERSION=0.12.0-test.7
+commit=$(sed -n 's/^commit=//p' "$package/build-info.txt")
+target=$(sed -n 's/^target=linux-//p' "$package/build-info.txt")
+CIS_BUILD_VERSION=$(sed -n 's/^package=//p' "$package/build-info.txt")
+test -n "$target" && test -n "$CIS_BUILD_VERSION"
+test -n "$commit"
+export LC_ALL=C.UTF-8 CIS_BUILD_VERSION
 (cd "$package" && sha256sum --check --quiet SHA256SUMS)
 bash cis-fork/packaging/ci-linux.sh --check routine "$target" "$package" "$commit"
 case "$target" in

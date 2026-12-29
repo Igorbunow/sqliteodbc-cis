@@ -39,10 +39,8 @@ check_inputs
 (cd "$work/amd64" && sha256sum --quiet -c SHA256SUMS && sha256sum --quiet -c DBC-SHA256SUMS &&
     cd win32 && sha256sum --quiet -c SHA256SUMS)
 python3 -B cis-fork/tests/test_win32_package.py "$work/i686" --commit "$commit"
-cp "$work/amd64"/{license.terms,README-upstream.txt,README.md,UNICODE-LICENSE.txt,DBC.md,EXPAT-LICENSE.txt} "$pkg/"
-sed -i 's|tools/snapshot/README.md|#publishing-read-only-snapshots|' "$pkg/README.md"
-printf '\n' >>"$pkg/README.md"
-cat "$here/../tools/snapshot/README.md" >>"$pkg/README.md"
+cp "$work/amd64"/{license.terms,README-upstream.txt,UNICODE-LICENSE.txt,DBC.md,EXPAT-LICENSE.txt} "$pkg/"
+python3 -B "$here/render_docs.py" windows "$commit" >"$pkg/README.md"
 cp "$work/amd64"/{sqlite3odbc-cis.dll,sqlite3.exe,cis-dbc.exe,cis-dbc-gui.exe,build.log} "$pkg/x64/"
 cp "$work/i686"/{sqlite3odbc-cis.dll,sqlite3.exe,build.log} "$pkg/x86/"
 cp "$work/amd64"/win32/{cis-dbc.exe,cis-dbc-gui.exe} "$pkg/x86/"

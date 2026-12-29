@@ -1,5 +1,7 @@
 # Reproduce a Capture CIS catalog test
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
 Use this procedure for a new run. Choose **one locale and one mode**.
 A checkout contains the synthetic data, expected results and test code.
 No previous test kit, build hash, template DBC, working DSN or private

@@ -2,7 +2,7 @@
 
 This unsigned development package targets native Windows ARM64 processes.
 It is an unofficial fork of Christian Werner's SQLite ODBC Driver 0.99991.
-The driver and CLI share bundled SQLite 3.55.0 and the CIS Unicode 16
+The driver and CLI share bundled SQLite and the CIS Unicode 16
 tables. See license.terms, UNICODE-LICENSE.txt and EXPAT-LICENSE.txt.
 
 Verify the ZIP against its independently supplied SHA-256. Unpack it in
@@ -18,6 +18,5 @@ architectures, including emulated clients on Windows on Arm.
   The ZIP has no installer. Avoid the legacy installation entry points
   and keep the installed x86/x64 drivers and DSNs unchanged.
 
-[Build and test instructions](https://github.com/Igorbunow/sqliteodbc-cis/blob/development/0.10.0/cis-fork/README.md#windows-arm64-test-build)
-include the optional temporary ODBC profile. Test results apply to the
-listed configurations only.
+For the temporary ODBC profile see the Windows ARM64 section of
+[the build guide](../../docs/BUILDING.md#windows-arm64-test-build) in the matching source tree.

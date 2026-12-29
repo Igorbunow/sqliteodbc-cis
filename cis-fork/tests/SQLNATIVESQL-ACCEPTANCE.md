@@ -1,5 +1,9 @@
 # SQLNativeSql (alpha.11)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 ## Scope
 
 The previous implementation did not translate ODBC escape syntax, treated

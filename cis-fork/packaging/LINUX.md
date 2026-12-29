@@ -1,9 +1,13 @@
 # SQLite ODBC CIS for Linux
 
-**0.12.0-rc.1 release candidate.** Use the included `deploy-linux.py`
-for [private installation and rollback](#private-installation-and-rollback).
-It recognizes the bundled unixODBC 2.3.12-cis5 manager. Keep the previous
-package and test with copies of your data before upgrading.
+Choose a package for the client process. Keep the archive, its release
+checksum and the previous working package. Read `build-info.txt` for the
+exact source, target, engine and manager. Use the included deployment
+helper with its own manifest. No system registration is required.
+
+[Check the files](#check-and-try-the-package) · [Install privately](#private-installation-and-rollback) ·
+[Select a manager](#choosing-a-driver-manager) · [Text and pooling](#character-sets-pooling-and-file-dsns) ·
+[Files and views](#multi-file-profiles) · [Access](#table-grants) · [Rollback](#change-versions)
 
 Check target and libc in build-info.txt. Select the **client process**
 architecture and C library, including when running an i386 application
@@ -19,7 +23,7 @@ private prefix per target. A musl package requires a musl process.
 | 32-bit ARMv7-A hard float | linux-armhf | linux-armhf-musl |
 | 64-bit RISC-V RV64GC, LP64D | linux-riscv64 | linux-riscv64-musl |
 
-The armhf and riscv64 builds are **experimental in 0.10.0** for
+The armhf and riscv64 builds are **experimental** for
 both glibc and musl. Tests for these targets use QEMU user mode. Verify the
 package on native hardware with copies of your data before deployment.
 The i386 checks use 32-bit processes on a 64-bit x86 kernel.
@@ -37,8 +41,7 @@ Mixed-type array binding terminated both tested ARMv7 processes with
 pyodbc 5.2.0. The fixed client passed the same test. The driver package
 does not install or update pyodbc.
 
-Stable 0.10.0 includes all ten packages in the table above. This is an
-unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
+This is an unofficial fork of Christian Werner's SQLite ODBC driver 0.99991.
 See license.terms and UNICODE-LICENSE.txt. The driver and the sqlite3
 command use the same bundled SQLite engine and CIS Unicode functions.
 
@@ -47,12 +50,164 @@ locale such as `C.UTF-8`. With `LC_ALL=C` on Debian 13, unixODBC
 2.3.12 converted Cyrillic SQL literals incorrectly before SQLite
 evaluated them. Wide calls preserved the text in both locales.
 
-For UTF-8 clients, use the packaged `cis-odbc` launcher and verify
-`manager=unixODBC-2.3.12-cis5` in build-info.txt. The earlier cis1
+For UTF-8 clients, use the packaged `cis-odbc` launcher. Check the
+manager field in build-info.txt. The codec and pooling instructions
+below apply to unixODBC 2.3.12-cis5 and compatible successors. The earlier cis1
 and Debian 13 system managers could corrupt supplementary characters
 in ANSI SQL and completed connection strings even in C.UTF-8.
 
-### Character sets, pooling and file DSNs
+## Check and try the package
+
+1. Keep the directory together. From that directory run
+   `sha256sum -c SHA256SUMS`. This detects changes relative to the
+   accompanying list. Obtain the package from a trusted source.
+2. Check the CLI with
+   `./sqlite3 -batch -init /dev/null :memory: 'SELECT sqlite_version();'`.
+   The driver needs libodbcinst.so.2 and clients use libodbc.so.2.
+   The packaged manager also needs libltdl.so.7. Check build-info.txt
+   for the exact dependencies and libc. Use a dynamically linked Python
+   with ELF section headers for the optional deployment helper.
+3. For a private test, use an empty temporary directory as HOME and
+   ODBCSYSINI in a new shell. Set ODBCINI to the absolute path of
+   .odbc.ini inside that directory. Copy odbc.ini.example there as
+   .odbc.ini. Replace the two /absolute/path prefixes with the
+   actual driver and test database directories. Use a disposable,
+   existing database. Connect with DSN=CISExample from a matching
+   unixODBC application in the same shell. Expect read-only access.
+   Update the paths if you move either file.
+4. Close the client and the temporary shell when done. No system
+   profile, driver installation or change to the system sqlite3
+   command is required. This directory is independent of Windows DSNs.
+
+SQL_DRIVER_VER retains 0.99991 for compatibility. The CIS package
+version appears in the driver filename and build-info.txt.
+
+## Private installation and rollback
+
+The package includes `deploy-linux.py`. It
+uses Python 3 and the standard library. Use a local filesystem with
+symbolic links and directory locking. Run as your normal account.
+Keep a trusted extracted package outside the installation so its helper
+remains available even if the installation is damaged.
+
+Choose a new directory under an existing private parent. The prefix
+is dedicated to one driver architecture. Its path is stored in a private
+`odbcinst.ini` and must stay fixed. Keep DSNs, database files, logs and
+backups outside it. Close all clients before changing versions.
+The example starts in the trusted extracted package and uses a fresh
+working directory. Keep the printed path for future commands.
+
+~~~bash
+package=$PWD
+work=$(mktemp -d)
+echo "$work"
+prefix="$work/cis"
+python3 "$package/deploy-linux.py" --prefix "$prefix" install "$package"
+python3 "$package/deploy-linux.py" --prefix "$prefix" status
+"$prefix/current/sqlite3" -batch -init /dev/null :memory: 'SELECT sqlite_version();'
+~~~
+
+Create `$work/.odbc.ini` in that new directory. Use an absolute path to
+an existing test database. The helper never edits this file.
+
+~~~ini
+[CISBrowse]
+Driver=SQLite3 ODBC Driver (CIS fork)
+Database=/absolute/path/example.db
+NoCreat=1
+ReadOnly=1
+~~~
+
+Launch the matching client in a subshell with a private unixODBC registry.
+The system driver list is hidden in this subshell. The following example
+requires pyodbc. It reads the engine version through the named DSN.
+
+~~~bash
+(
+    export HOME="$work" ODBCSYSINI="$prefix" ODBCINI="$work/.odbc.ini"
+    export ODBCINSTINI=odbcinst.ini
+    "$prefix/current/cis-odbc" python3 -c 'import pyodbc; c=pyodbc.connect("DSN=CISBrowse;"); print(c.execute("SELECT sqlite_version()").fetchval()); c.close()'
+)
+~~~
+
+### Change versions
+
+From the same shell, replace the example path with another trusted,
+extracted package of the same architecture. Use the current helper.
+It verifies the target field and both ELF machine types before activation.
+Repeating an identical install is safe. Use versions reported by
+`status` for rollback and return. Set `previous` and `candidate` to two
+installed version names shown by the status command.
+
+~~~bash
+python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
+python3 "$package/deploy-linux.py" --prefix "$prefix" status
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate "$previous"
+python3 "$package/deploy-linux.py" --prefix "$prefix" activate "$candidate"
+~~~
+
+The helper checks the source and staged files against SHA256SUMS and
+retains a digest of that manifest. It refuses a different package with
+the same version. A single `current` link switches both `driver.so` and
+`sqlite3`. Clients already running may retain the old library.
+`activate` checks the selected version, so a damaged active binary does
+not prevent rollback to an intact version. An older driver may ignore
+UnicodeSearch. Always set ReadOnly=1 explicitly if writes must be blocked
+across rollbacks. The helper never migrates SQLite data.
+
+### Remove the private installation
+
+Close clients first. This removes **all installed versions** and the
+private driver registry under the selected prefix.
+
+~~~bash
+python3 "$package/deploy-linux.py" --prefix "$prefix" remove
+~~~
+
+The helper checks each version and the registry before removing files.
+If an unexpected file, changed registry or damaged package is found,
+preserve user files and restore the original package contents before
+retrying. The link switch is atomic. Removal consists of separate file
+operations and can be interrupted. An external DSN stays on disk and
+will fail to connect until the driver is installed again.
+
+### Private deployment with cis5
+
+Use the helper from a package with cis5 support for all operations on
+a prefix that includes this manager. Older helpers can refuse the
+manifest with `Unexpected manager`. Keep each package intact, including
+its checksums. Do not edit the manifest to make an older helper accept it.
+
+## Launch with the patched driver manager
+
+Run `./cis-odbc /path/to/client [arguments]` from this package or use
+`"$prefix/current/cis-odbc" /path/to/client` after private installation.
+Start a new client process. The launcher puts this package first on
+LD_LIBRARY_PATH for the client and its children. Use a trusted directory.
+Applications that load a fixed absolute library path or ignore the loader
+environment can still use their own manager. Driver registration alone
+does not switch a running application.
+
+The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
+ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
+Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
+unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
+checksums, patches and private build script. Extract the archive and run
+`bash sources/build-private.sh sources` for a local comparison build.
+
+## Choosing a driver manager
+
+The application loads libodbc.so.2 before the CIS driver. Changing the
+DSN, reinstalling the driver or updating the SQLite CLI cannot change
+the manager inside an existing process. Use a new process for each test.
+
+| Need | How to run | Expected behavior |
+| --- | --- | --- |
+| Corrected manager | `./cis-odbc /path/to/client` | Package libodbc.so.2 with the ANSI fix |
+| Distribution manager | Start the client normally in a clean shell | Depends on the distribution build |
+| Older runtime | Build and test a private manager on the target OS | No system library replacement |
+
+## Character sets, pooling and file DSNs
 
 Set LC_CTYPE in the application before opening connections. The cis5
 manager reads A input in the active locale and W input as UTF-16.
@@ -145,15 +300,55 @@ can publish a new file using a hard link. An existing file or lack of
 link support gives 01S08. Use SQL_DRIVER_NOPROMPT with an explicit trusted
 path when replacement is intended.
 
-## Multi-file profiles in 0.11.0-alpha.1
+## Experimental Unicode search
+
+For ordinary browsing, keep ReadOnly=1. Explicit cis_like_u16_0,
+cis_nfc_u16_0 and cis_nfd_u16_0 work without the preview.
+
+Add the following line inside a **named**
+.odbc.ini section such as [CISExample] to test the preview on an
+isolated copy of a database. Check the saved setting before and after an upgrade.
+
+~~~ini
+UnicodeSearch=1
+~~~
+
+SQLConnect and SQLDriverConnect read the profile value. After an external
+edit, libodbcinst can return the cached value on immediate reconnects.
+Restart the client or use two DSNs. On a fresh connection check
+`SELECT char(223) LIKE 'SS'`. Expect 1 with preview and 0 by default.
+See [the Capture filter replay](../unicode/INTERNATIONAL.md#capture-filter-replay).
+
+Connection strings cannot enable or disable the preview. The default is 0.
+DSN-less connections and the CLI keep ordinary behavior.
+The preview changes LIKE, LOWER and UPPER for direct queries. NOCASE,
+BINARY and stored text stay unchanged. For NFC-aware matching, add
+`UnicodeSearchNFC=1` in the same named profile for NFC before LIKE.
+Check `SELECT char(101,769) LIKE char(233)` on a fresh connection.
+Expect 1 only with both keys enabled. Compatibility normalization and
+language-specific casing are explicit SQL calls. Linguistic sort keys
+need a compatible system libicui18n. See [Unicode query options](../unicode/README.md#search-and-sorting-options).
+
+- The database opens read-only even with ReadOnly=0. Writes, DDL,
+  temporary tables, ATTACH and mutable PRAGMAs are rejected.
+- Leave LoadExt, AttachAs and JournalMode empty. Any occurrence of
+  like, lower or upper in stored schema SQL, even in names or comments,
+  prevents connection. Keep other clients from changing the schema.
+- Leave the preview off for R-Tree databases. SQLite prepares internal
+  writes for these indexes, which can block even SELECT, SQLColumns
+  and integrity checks. Use ordinary ReadOnly=1 instead.
+
+Remove the line or set it to 0 and reconnect to restore ordinary search.
+
+## Multi-file profiles
 
 This opt-in feature belongs to a named DSN. For example, a working
 library can join a read-only reference file and a writable stock file.
-Replace the driver and database paths with your absolute paths.
+Use the registered name below in the private prefix and replace the database paths.
 
 ~~~ini
 [Library]
-Driver=/absolute/path/sqlite3odbc-cis-0.11.0-alpha.3.so
+Driver=SQLite3 ODBC Driver (CIS fork)
 MultiFile=1
 Database=/data/library.db
 MainMode=RW
@@ -169,7 +364,7 @@ File2Mode=RW
 Use qualified SQL such as `SELECT * FROM stock.Parts`. The driver
 attaches existing files. It creates no permanent objects and runs no migrations.
 
-**Windows Setup, starting with alpha.2.** Choose the primary file on
+**Windows Setup.** Choose the primary file on
 General. In Files select **Use multiple files** and **Add files...**.
 Use Ctrl or Shift to select multiple databases. Each new attachment
 starts in RO with a unique alias such as db1. Select a row to change
@@ -182,7 +377,7 @@ keeps the list even when its files are offline. If saving is interrupted,
 `MultiFile=pending` blocks new connections. Verify the entire profile
 and restore the intended switch value before reconnecting.
 
-**Catalogs, starting with alpha.2.** On managed connections the driver
+**Catalogs.** On managed connections the driver
 exposes main and each attachment as catalogs even with the Standard
 preset. SQLite temp also appears when present. Request all catalog
 names with SQLTables using `%` and empty schema and table names.
@@ -195,7 +390,7 @@ takes a literal catalog. Use the returned catalog with the table name
 for keys, indexes and privileges. Identical names in other files can
 have different columns and access. Shadow visibility remains per file.
 
-### Selected TEMP views in 0.11.0-alpha.3
+### Selected TEMP views
 
 For a client that cannot choose a catalog, add a view to the multi-file
 DSN above. This example requires Parts(id, price) in main and Stock(id,
@@ -284,7 +479,7 @@ changes only the list. Disabling MultiFile retains the definitions.
   apply to each file separately. Avoid relying on a single crash-safe
   commit across multiple WAL files. File permissions remain essential.
 
-### Table grants in 0.11.0-alpha.4
+### Table grants
 
 Access is optional, independent of MultiFile and off by default. The
 driver reads it from the named DSN on each new connection. With Access
@@ -338,7 +533,7 @@ checkbox and a grant list on Access. Disabling preserves the rules.
   edit the profile or open a file directly can use a different policy.
   Keep operating-system permissions on the files and DSN in place.
 
-### Column grants in 0.11.0-alpha.5
+### Column grants
 
 Use **Access → Edit rules...** in Windows DSN setup. Choose a catalog
 and table, check SELECT or UPDATE, clear **All columns** for that
@@ -364,8 +559,7 @@ Access1SelectColumns=id,title,price
 Access1UpdateColumns=price
 ```
 
-* Use AccessControl=2 for restricted columns. The alpha.4 driver rejects
-  this value. In version 2 every SELECT and UPDATE grant needs its own
+* Use AccessControl=2 for restricted columns. With this mode every SELECT and UPDATE grant needs its own
   list. A single star means all columns, including future columns.
   An explicit list excludes new columns. The old AccessControl=1
   profiles without lists retain their table-wide grants. AccessControl=0
@@ -395,219 +589,10 @@ Access1UpdateColumns=price
 
 ## Snapshot utility
 
-All architectures include cis-snapshot alongside sqlite3 starting with
-0.11.0-alpha.6. See [publishing read-only snapshots](../tools/snapshot/README.md).
+All targets include cis-snapshot alongside sqlite3. See [publishing read-only snapshots](../tools/snapshot/README.md).
 Only publish whole databases to readers allowed to access all data.
 
-## Check and try the package
-
-1. Keep the directory together. From that directory run
-   `sha256sum -c SHA256SUMS`. This detects changes relative to the
-   accompanying list. Obtain the package from a trusted source.
-2. Check the CLI with
-   `./sqlite3 -batch -init /dev/null :memory: 'SELECT sqlite_version();'`.
-   The driver needs libodbcinst.so.2 and clients use libodbc.so.2.
-   The packaged manager also needs libltdl.so.7. Check build-info.txt
-   for the exact dependencies and libc. Use a dynamically linked Python
-   with ELF section headers for the optional deployment helper.
-3. For a private test, use an empty temporary directory as HOME and
-   ODBCSYSINI in a new shell. Set ODBCINI to the absolute path of
-   .odbc.ini inside that directory. Copy odbc.ini.example there as
-   .odbc.ini. Replace the two /absolute/path prefixes with the
-   actual driver and test database directories. Use a disposable,
-   existing database. Connect with DSN=CISExample from a matching
-   unixODBC application in the same shell. Expect read-only access.
-   Update the paths if you move either file.
-4. Close the client and the temporary shell when done. No system
-   profile, driver installation or change to the system sqlite3
-   command is required. This directory is independent of Windows DSNs.
-
-SQL_DRIVER_VER retains 0.99991 for compatibility. The CIS package
-version appears in the driver filename and build-info.txt.
-
-## Private installation and rollback
-
-Starting with 0.8.0-alpha.3 the package includes `deploy-linux.py`. It
-uses Python 3 and the standard library. Use a local filesystem with
-symbolic links and directory locking. Run as your normal account.
-Keep a trusted extracted package outside the installation so its helper
-remains available even if the installation is damaged.
-
-Choose a new directory under an existing private parent. The prefix
-is dedicated to one driver architecture. Its path is stored in a private
-`odbcinst.ini` and must stay fixed. Keep DSNs, database files, logs and
-backups outside it. Close all clients before changing versions.
-The example starts in the trusted extracted package and uses a fresh
-working directory. Keep the printed path for future commands.
-
-~~~bash
-package=$PWD
-work=$(mktemp -d)
-echo "$work"
-prefix="$work/cis"
-python3 "$package/deploy-linux.py" --prefix "$prefix" install "$package"
-python3 "$package/deploy-linux.py" --prefix "$prefix" status
-"$prefix/current/sqlite3" -batch -init /dev/null :memory: 'SELECT sqlite_version();'
-~~~
-
-Create `$work/.odbc.ini` in that new directory. Use an absolute path to
-an existing test database. The helper never edits this file.
-
-~~~ini
-[CISBrowse]
-Driver=SQLite3 ODBC Driver (CIS fork)
-Database=/absolute/path/example.db
-NoCreat=1
-ReadOnly=1
-~~~
-
-Launch the matching client in a subshell with a private unixODBC registry.
-The system driver list is hidden in this subshell. The following example
-requires pyodbc. It reads the engine version through the named DSN.
-
-~~~bash
-(
-    export HOME="$work" ODBCSYSINI="$prefix" ODBCINI="$work/.odbc.ini"
-    export ODBCINSTINI=odbcinst.ini
-    python3 -c 'import pyodbc; c=pyodbc.connect("DSN=CISBrowse;"); print(c.execute("SELECT sqlite_version()").fetchval()); c.close()'
-)
-~~~
-
-### Change versions
-
-From the same shell, replace the example path with another trusted,
-extracted package of the same architecture. Use the current helper.
-It verifies the target field and both ELF machine types before activation.
-Repeating an identical install is safe. Use versions reported by
-`status` for rollback and return. The examples below use two amd64
-releases. Neither of those earlier releases shipped for arm64.
-
-~~~bash
-python3 "$package/deploy-linux.py" --prefix "$prefix" install /path/to/another/package
-python3 "$package/deploy-linux.py" --prefix "$prefix" status
-python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0-alpha.3
-python3 "$package/deploy-linux.py" --prefix "$prefix" activate 0.8.0
-~~~
-
-The helper checks the source and staged files against SHA256SUMS and
-retains a digest of that manifest. It refuses a different package with
-the same version. A single `current` link switches both `driver.so` and
-`sqlite3`. Clients already running may retain the old library.
-`activate` checks the selected version, so a damaged active binary does
-not prevent rollback to an intact version. Alpha.1 **ignores**
-UnicodeSearch. Always set ReadOnly=1 explicitly if writes must be blocked
-across rollbacks. The helper never migrates SQLite data.
-
-### Remove the private installation
-
-Close clients first. This removes **all installed versions** and the
-private driver registry under the selected prefix.
-
-~~~bash
-python3 "$package/deploy-linux.py" --prefix "$prefix" remove
-~~~
-
-The helper checks each version and the registry before removing files.
-If an unexpected file, changed registry or damaged package is found,
-preserve user files and restore the original package contents before
-retrying. The link switch is atomic. Removal consists of separate file
-operations and can be interrupted. An external DSN stays on disk and
-will fail to connect until the driver is installed again.
-
-### Private deployment with cis5
-
-Use the helper from a verified package built with the fix in `38ba432`
-for all operations on a prefix containing cis5. Keep each package and
-its checksum file intact. The earlier helper only recognized cis1 through
-cis4. It reported `Unexpected manager` before creating the prefix on
-glibc amd64 test.5 and test.6 and on every test.7 target.
-
-Local builds with `CIS_BUILD_VERSION=0.12.0-test.8` from clean source
-`38ba432` used SQLite 3.55.0 and unixODBC 2.3.12-cis5. The following
-checks used temporary private directories and synthetic data.
-
-| Check | Targets | Result |
-| --- | --- | --- |
-| Install, status, ODBC W query, CLI integrity checks and removal | amd64, i386, arm64, armhf and riscv64 with both glibc and musl | 10/10 passed. Database and DSN hashes stayed unchanged. |
-| Install 0.11.0, upgrade to test.8, activate 0.11.0, reactivate test.8 | amd64 with both glibc and musl | Both passed. A new client loaded the selected manager and driver at each step. |
-| Strict package regression with the shipped helper and pyodbc | glibc amd64 and i386 | Both passed. |
-| Unknown or duplicate manager, damaged package, locking and reinstall | glibc amd64 | Rejected installs preserved the previous version or left the new prefix absent. |
-
-Each ODBC probe checked the exact BIGINT and UTF-8 bytes after NFC.
-The x86 tests ran on an amd64 host. ARM and RISC-V used QEMU user
-mode. Repeat release checks on the selected candidate packages.
-
-## Experimental Unicode search
-
-For ordinary browsing, keep ReadOnly=1. Explicit cis_like_u16_0,
-cis_nfc_u16_0 and cis_nfd_u16_0 work without the preview.
-
-Starting with 0.8.0-alpha.2, add the following line inside a **named**
-.odbc.ini section such as [CISExample] to test the preview on an
-isolated copy of a database. Check for this setting in existing profiles
-before upgrading from 0.8.0-alpha.1, which ignored it.
-
-~~~ini
-UnicodeSearch=1
-~~~
-
-SQLConnect and SQLDriverConnect read the profile value. After an external
-edit, libodbcinst can return the cached value on immediate reconnects.
-Restart the client or use two DSNs. On a fresh connection check
-`SELECT char(223) LIKE 'SS'`. Expect 1 with preview and 0 by default.
-See [the Capture filter replay](../unicode/INTERNATIONAL.md#capture-filter-replay).
-
-Connection strings cannot enable or disable the preview. The default is 0.
-DSN-less connections and the CLI keep ordinary behavior.
-The preview changes LIKE, LOWER and UPPER for direct queries. NOCASE,
-BINARY and stored text stay unchanged. From 0.12.0-alpha.6, add
-`UnicodeSearchNFC=1` in the same named profile for NFC before LIKE.
-Check `SELECT char(101,769) LIKE char(233)` on a fresh connection.
-Expect 1 only with both keys enabled. Compatibility normalization and
-language-specific casing are explicit SQL calls. Linguistic sort keys
-need a compatible system libicui18n. See [Unicode query options](../unicode/README.md#search-and-sorting-options-in-0120-alpha6).
-
-- The database opens read-only even with ReadOnly=0. Writes, DDL,
-  temporary tables, ATTACH and mutable PRAGMAs are rejected.
-- Leave LoadExt, AttachAs and JournalMode empty. Any occurrence of
-  like, lower or upper in stored schema SQL, even in names or comments,
-  prevents connection. Keep other clients from changing the schema.
-- Leave the preview off for R-Tree databases. SQLite prepares internal
-  writes for these indexes, which can block even SELECT, SQLColumns
-  and integrity checks. Use ordinary ReadOnly=1 instead.
-
-Remove the line or set it to 0 and reconnect to restore ordinary search.
-
-## Launch with the patched driver manager
-
-Run `./cis-odbc /path/to/client [arguments]` from this package or use
-`"$prefix/current/cis-odbc" /path/to/client` after private installation.
-Start a new client process. The launcher puts this package first on
-LD_LIBRARY_PATH for the client and its children. Use a trusted directory.
-Applications that load a fixed absolute library path or ignore the loader
-environment can still use their own manager. Driver registration alone
-does not switch a running application.
-
-The included libodbc.so.2 is a modified unixODBC 2.3.12 build. It fixes
-ANSI SQL_DIAG_MESSAGE_TEXT lengths and termination for Unicode drivers.
-Keep the system libodbcinst.so.2 and libltdl.so.7 installed. See
-unixODBC-LICENSE.txt and unixODBC-source.tar.gz for the source archives,
-checksums, four patches and private build script. Extract the archive and run
-`bash sources/build-private.sh sources` for a local comparison build.
-
-## Choosing a driver manager
-
-The application loads libodbc.so.2 before the CIS driver. Changing the
-DSN, reinstalling the driver or updating the SQLite CLI cannot change
-the manager inside an existing process. Use a new process for each test.
-
-| Need | How to run | Expected behavior |
-| --- | --- | --- |
-| Corrected manager | `./cis-odbc /path/to/client` | Package libodbc.so.2 with the ANSI fix |
-| Distribution manager | Start the client normally in a clean shell | Depends on the distribution build |
-| Older runtime | Build and test a private manager on the target OS | No system library replacement |
-
-### What is affected
+## Diagnose ANSI field lengths
 
 With a Unicode driver, the ANSI entry points SQLGetDiagField and
 SQLGetDiagFieldA can mishandle SQL_DIAG_MESSAGE_TEXT. In a control

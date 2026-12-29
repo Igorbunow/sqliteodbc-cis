@@ -1,5 +1,7 @@
 # OrCAD Capture CIS on multilingual Windows
 
+[Documentation](../docs/README.md) · [Application guide](../docs/APPLICATIONS.md) · [Test index](tests/README.md)
+
 Start here if the catalog looks correct in a Unicode editor but Capture
 shows question marks, empty fields or garbled text. These recipes come
 from Capture CIS 25.1 x64 and sqliteodbc-cis 0.12.0-alpha.4 on one Windows

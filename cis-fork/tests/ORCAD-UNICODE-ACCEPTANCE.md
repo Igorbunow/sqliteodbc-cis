@@ -1,5 +1,7 @@
 # OrCAD CIS Unicode search comparison
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
 **First visit?** [Run one catalog or query](CAPTURE-TESTS.md) from a clean checkout.
 Follow the [Windows language and font guide](../CAPTURE-LOCALES.md)
 and [compatibility matrix](#capture-cis-compatibility-matrix). The later
@@ -9,7 +11,7 @@ For the 0.12.0-alpha.4 [Japanese grid result](#japanese-grid-confirmed-on-alpha4
 and [configuration steps](../README.md#japanese-text-in-cis-explorer),
 see the Windows x64 checks below.
 
-For the earlier [RC1 Capture results](WINDOWS-ACCEPTANCE.md#capture-and-recovery-on-rc1)
+For the earlier [RC1 Capture results](WINDOWS-EARLY.md#capture-and-recovery-on-rc1)
 and [configuration guide](../README.md#capture-cis-251-on-windows-x64),
 use the linked sections. The following entries document previous tests.
 
@@ -219,13 +221,15 @@ covers the tested registry names and GDI measurements.
 
 ### Historical alpha.4 station procedure
 
-The historical runner requires the verified alpha.4 kit and fixtures. Place it in a
-sibling folder of `tests/cis-0ee7773`. From that folder run the following
-command with the selected profile in place of CP1258.
+**Archive boundary.** The remaining procedures, kit names and checksums
+describe past runs. To check a different driver build, use the
+[selective runner](CAPTURE-TESTS.md) and its minimum driver requirement.
+The old station layout is unnecessary for a new test.
 
-~~~powershell
-py -3-64 -I -B -X utf8 .\capture_field_types.py --only CP1258
-~~~
+The original station used `py -3-64 -I -B -X utf8` in PowerShell with
+`capture_field_types.py` in a sibling folder
+of `tests/cis-0ee7773` and selected the profile with `--only`. The [current
+runner](CAPTURE-TESTS.md) generates its own catalog and expected results.
 
 Use normal PowerShell. Leave the runner at READY. Remember the previous
 DBC. Select the newly generated DBC in Options > CIS Configuration, click
@@ -246,13 +250,9 @@ lacked Value and exposed VARCHAR(64). The trace only showed metadata.
 The corrected fixture uses TEXT, a separate Value and pre-created TMPPRTS.
 The corrected mapping passed the six searches recorded below.
 
-Copy run_orcad.py, make_orcad_unicode_fixture.py and test_windows_odbc.py
-together. Use the installed alpha.18 16ed1d1 DLL and x64 Python on Windows.
-Run the following command from the test folder.
-
-```powershell
-py -3-64 -X utf8 run_orcad.py
-```
+The original test used `run_orcad.py`, `make_orcad_unicode_fixture.py`
+and `test_windows_odbc.py` together with the installed alpha.18 DLL
+from `16ed1d1` and x64 Python on Windows.
 
 Keep the process open. It owns two disposable read-only User DSNs with
 OEMCP, ForceOEMCP and NoWCHAR enabled. It checks six queries per DSN
@@ -505,11 +505,13 @@ test the DSN option alone with A, or establish full-range Capture writes.
 ### Reproduce the DBC mapping and verify signed BIGINT I/O
 
 The historical e1ecc99 handoff used the Python prototype alongside
-[test_cis_bigint.py](test_cis_bigint.py) and its helpers. The command
-below applies to that archived folder with alpha.354 installed.
+[test_cis_bigint.py](test_cis_bigint.py) and its helpers. That folder used alpha.354.
+
+The recorded package directory was `cis-33ff17d`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
 
 ```powershell
-py -3-64 -X utf8 .\test_cis_bigint.py --verify-only cis-33ff17d
+py -3-64 -X utf8 .\test_cis_bigint.py --verify-only "$kit"
 ```
 
 This mode checks the DLL against the existing package, verifies that the
@@ -639,13 +641,13 @@ The EdgeTypes copy matched the original database byte for byte.
 Independent reads found UPGRADE at 10k, A at 10k and only B at 22k
 and TMP-1 at 33k in the second replay file. Integrity checks passed on
 all six closed files, including both databases used by the
-[3,500 join and catalog checks](../ODBC_API.md#longnames-and-catalog-metadata-on-alpha357).
+[3,500 join and catalog checks](ODBC-ACCEPTANCE.md#longnames-and-catalog-metadata-on-alpha357).
 The replay used ODBC calls without launching Capture.
 
 ### Live Capture CIS 25.1 on alpha.375
 
 The Windows x64 upgrade to 88c22a8 passed on 2026-12-21, including
-the native DBC converter, BIGINT rollback and [cursor close tests](../ODBC_API.md#cursor-close-on-alpha375).
+the native DBC converter, BIGINT rollback and [cursor close tests](ODBC-ACCEPTANCE.md#cursor-close-on-alpha375).
 Live Capture acceptance passed on the same build. Keep the installed x64 driver and
 CLI. Use [test_capture_live.py](test_capture_live.py) with test_cis_bigint.py,
 test_windows_odbc.py, test_windows_trace.py and make_orcad_unicode_fixture.py
@@ -657,8 +659,11 @@ From the new test directory run the following command in Windows
 PowerShell as the same user who runs Capture. Use a disposable project.
 Record the original configuration file before selecting a test DBC.
 
+The recorded package directory was `cis-88c22a8`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
+
 ```powershell
-py -3-64 -X utf8 .\test_capture_live.py cis-88c22a8
+py -3-64 -X utf8 .\test_capture_live.py "$kit"
 ```
 
 1. At READY A open Switch.DBC in Capture. In EdgeTypes / Resistor enter
@@ -773,8 +778,11 @@ installed x64 DLL and DBC CLI. Supply the verified synthetic
 directory. Include the live Capture test and its dependencies. Use a
 disposable schematic. Record the original CIS configuration path first.
 
+The recorded package directory was `cis-88c22a8`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
+
 ~~~powershell
-py -3-64 -X utf8 .\test_capture_precision.py cis-88c22a8
+py -3-64 -X utf8 .\test_capture_precision.py "$kit"
 ~~~
 
 The script creates a private file and temporary User DSN. A parameterized
@@ -851,8 +859,11 @@ temporary writable User DSN. The only changed DSN option is BigIntAsText.
 The mapped DBC and the driver now both report VARCHAR(20) for Integer64.
 This comparison affects all declared BIGINT columns in the temporary DSN.
 
+The recorded package directory was `cis-88c22a8`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
+
 ~~~powershell
-py -3-64 -X utf8 .\test_capture_precision.py cis-88c22a8 --derive-text
+py -3-64 -X utf8 .\test_capture_precision.py "$kit" --derive-text
 ~~~
 
 1. Wait for READY DERIVE and open the printed Derive.DBC. Check the
@@ -1056,12 +1067,10 @@ Keep ACP 932, the current Capture language and the original signed
 cis-0ee7773 kit. The [three-profile runner](capture_field_types.py)
 uses the test clients from 7746482 and checks the package from 0ee7773.
 Put the runner in a sibling tests/capture-types-0ee7773 directory.
-With Capture closed and global tracing off, run the following command in
-64-bit PowerShell.
+Capture was closed and global tracing was off.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-types-0ee7773\capture_field_types.py"
-~~~
+> Archived x64 trial in `capture-types-0ee7773` with `capture_field_types.py`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 | Case | DBC | Declaration | NoWCHAR | DBC and ODBC type | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -1119,12 +1128,11 @@ shortening the fields did not restore the grid. C used UTF-8 output
 The SQL logs do not identify the decoder or show Capture bindings.
 
 Case D is opt-in. Keep the installed DLL, Japanese system locale and
-existing A/B/C runner. With Capture closed, run the updated sibling
-copy in 64-bit PowerShell.
+existing A/B/C runner. This trial used the updated sibling
+copy with Capture closed.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-0ee7773\capture_field_types.py" --only D
-~~~
+> Archived x64 trial in `capture-jp-0ee7773` with `capture_field_types.py --only D`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 D retains the SQL_VARCHAR(64) mapping, NoWCHAR=1 and read-only policy
 of C. It sets OEMCP=1 and ForceOEMCP=1 with StrictOEMCP=0. The fixture
@@ -1288,11 +1296,10 @@ browsing only. Size 10, input, search and persistence need separate checks.
 Use the same isolated profile with only Size changed to 10. Keep the
 original test profile available at 14 for comparison. Use a disposable
 project with an R symbol. Start Capture with the test directory and
-verify its location. In a separate x64 PowerShell window run
+verify its location. The test used a separate x64 PowerShell window.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-search-0ee7773\capture_field_types.py" --only E
-~~~
+> Archived x64 trial in `capture-jp-search-0ee7773` with `capture_field_types.py --only E`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 E reuses the D data, types and read-only policy. The template marks
 Description with Ignore=1. E changes just this field to Ignore=0 in
@@ -1403,11 +1410,10 @@ Do not add spaces to the data.
 
 D leaves Description ignored. Use the placement kit with the E mapping
 (`Ignore=0` for Description) and no manual search steps. Keep the working
-compact Japanese profile and global ODBC tracing off. Run in PowerShell
+compact Japanese profile and global ODBC tracing off.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-place-0ee7773\capture_field_types.py" --only Placement
-~~~
+> Archived x64 trial in `capture-jp-place-0ee7773` with `capture_field_types.py --only Placement`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 At READY Placement use the new Transfer64.DBC. In a disposable project,
 check Transfer to Design for Description without saving the DBC. Place
@@ -1469,9 +1475,8 @@ schematic folder or page in the project tree before opening Tools.
 Export parts on the test page to a fresh local EXP file. Use instance
 properties first. Keep the design, export and INI off the share.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-export-0ee7773\capture_property_export.py"
-~~~
+> Archived x64 trial in `capture-jp-export-0ee7773` with `capture_property_export.py`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 Enter the local EXP path. The [checker](capture_property_export.py)
 reads only that file and logs categories for ML-04 and ML-02 under
@@ -1512,9 +1517,8 @@ and **Export Instance Properties** to a new file. Do not use the old page
 with all the other test parts. If the export fails, keep the Capture
 Session Log message. Skip the EXP checker until a nonempty file exists.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-properties-0ee7773\capture_property_export.py"
-~~~
+> Archived x64 trial in `capture-jp-properties-0ee7773` with `capture_property_export.py`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 This revision reports zero bytes separately from a missing file, an
 unexpected extension and missing property columns. Both a valid CP932
@@ -1566,9 +1570,8 @@ The separate jp01_output/bom.sch.csv (213 bytes) was parsed as comma-separated
 CP932 text and checked against the same SQLite rows. Neither file
 needed editing. For later EXP checks use the updated script.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-instance-0ee7773\capture_property_export.py"
-~~~
+> Archived x64 trial in `capture-jp-instance-0ee7773` with `capture_property_export.py`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 Run the [offline regression](test_capture_property_export.py) from the
 repository root with `python3 -B cis-fork/tests/test_capture_property_export.py`.
@@ -1592,11 +1595,10 @@ Explorer grid still needed its own font setting. The system change that
 affected the tabs was not isolated. A change in rendering with focus
 does not establish which font or conversion routine Capture uses.
 
-To collect font settings without changing Windows or Capture, run
+The font probe read settings without changing Windows or Capture.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-jp-fonts-0ee7773\capture_font_settings.py"
-~~~
+> Archived x64 trial in `capture-jp-fonts-0ee7773` with `capture_font_settings.py`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 The [read-only check](capture_font_settings.py) looks for font entries
 in the known private test INI and an optional installation INI. It
@@ -2009,11 +2011,10 @@ by this procedure. No switch to English was used.
 
 1. Save work and close unrelated designs. Create a disposable local
    project and open a blank page. Record the previous valid DBC.
-   With the verified alpha.4 kit in place, run in normal PowerShell
+   The trial used the verified alpha.4 kit in normal PowerShell.
 
-   ~~~powershell
-   py -3-64 -I -B -X utf8 "C:\333\tests\capture-cn-936-0ee7773\capture_field_types.py" --only CN936
-   ~~~
+   > Archived x64 trial in `capture-cn-936-0ee7773` with `capture_field_types.py --only CN936`.
+   > For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 2. Wait for PASS control and READY CN936. Leave PowerShell waiting.
    In Options > CIS Configuration select the new China64.DBC and
@@ -2109,11 +2110,10 @@ Do not import the Japanese substitutions or override Capture.ini.
 
 1. Save work and close unrelated designs. Use a new disposable local
    project and record the previous valid DBC. Disable global ODBC
-   tracing. In normal PowerShell run the following command once.
+   tracing. The trial used normal PowerShell.
 
-   ~~~powershell
-   py -3-64 -I -B -X utf8 "C:\333\tests\capture-tw-950-0ee7773\capture_field_types.py" --only CP950
-   ~~~
+   > Archived x64 trial in `capture-tw-950-0ee7773` with `capture_field_types.py --only CP950`.
+   > For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 2. Require ACP 950, PASS control and READY CP950. Keep the console
    waiting. The script creates a temporary read-only user DSN with
@@ -2222,9 +2222,8 @@ client kit. No Japanese font overrides. Use a new local project with
 a blank sheet. Save work before linking because linking clears undo
 history. Record the previous DBC and keep global ODBC tracing off.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-kr-949-0ee7773\capture_field_types.py" --only CP949
-~~~
+> Archived x64 trial in `capture-kr-949-0ee7773` with `capture_field_types.py --only CP949`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 1. Require ACP 949, PASS control and READY CP949. Keep the console open.
    In Options > CIS Configuration choose the new Korea64.DBC. Verify
@@ -2310,9 +2309,8 @@ Repeat only the grid with the following command. The switch changes
 only the temporary CP949 DSN. It logs user and system locale IDs.
 Capture may mask a driver error. Record the actual error or grid.
 
-~~~powershell
-py -3-64 -I -B -X utf8 "C:\333\tests\capture-kr-check-0ee7773\capture_field_types.py" --only CP949 --strict-kr
-~~~
+> Archived x64 trial in `capture-kr-check-0ee7773` with `capture_field_types.py --only CP949 --strict-kr`.
+> For a new language check use the [selective procedure](CAPTURE-TESTS.md).
 
 Compare the current state with Korean (Korea) as the current user's
 regional format under intl.cpl > Formats. Close Capture between tests.
@@ -2517,9 +2515,8 @@ The original commands below still work with **both** `capture_hebrew_fonts.py`
 and `capture_locale_fonts.py` in the same folder. The first file now
 launches the second with Hebrew selected by default.
 
-Use `capture_hebrew_fonts.py` on the test station
-in a sibling directory of `cis-0ee7773` under `tests`. Invoke from the
-script directory. Use the same profile throughout. Add `--profile base`
+The original station used a sibling of `cis-0ee7773` under `tests`.
+For the wrapper, invoke from the script directory. Use the same profile throughout. Add `--profile base`
 to **each** command for the four-value control. The default is `tips`.
 Use a dedicated, trusted local copy. Verify its hash before elevation.
 Keep the active files on the same machine. Use one runner at a time.

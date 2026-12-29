@@ -1,5 +1,9 @@
 # CIS text boundary acceptance (U7.7)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 The original fixture remains unchanged. Generate a separate file with `python3 cis-fork/tests/make_orcad_cis_edge_fixture.py create /tmp/orcad_cis_edge.db`. The baseline tables and TMPPRTS are preserved, with a new EdgeText table containing seven rows. No driver rebuild is required.
 
 Create a separate DSN and DBC for EdgeText only. Use the previously accepted OEMCP=1, ForceOEMCP=1, NoWCHAR=1, UnicodeSearch=1 settings, and pre-existing database file. Use the same known working symbol mapping (or adjust it in a disposable database copy). Map PartNumber/PartType/SchematicPart/PCBFootprint as before. Transfer Value, Description, Text16, Text64, Текст255 and OptionalText to the design. Avoid assigning temporary part numbers. Keep the original DBC intact.

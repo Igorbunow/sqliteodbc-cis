@@ -35,7 +35,7 @@ The original 0.9 experiment used only the diagnostic patch.
 ## Original diagnostic experiment
 
 This local experiment targets the Debian 13 unixODBC 2.3.12-2+deb13u1
-source package and the SQLite ODBC CIS 0.9.0-alpha.2 tests. It provides
+source package and the CIS diagnostic tests. It provides
 an experimental manager patch and a minimal Unicode driver that emits
 a constant diagnostic without loading SQLite. The Linux package builds its own manager from this patch.
 Use this for comparison in a temporary directory only. Keep the
@@ -50,17 +50,23 @@ libtool, libltdl development files, unixODBC headers, patch, coreutils,
 tar, xz, gzip, Python 3 and the CIS tests. The two source archives
 named in sources.sha256 should come from a verified Debian source
 index for unixodbc 2.3.12-2+deb13u1. The scripts do no downloading.
-Use a disposable checkout at e6c4accf1e5eb4992e289e60e151f9b1c5cf3343
-and the matching extracted amd64 CIS package. The test writes logs
+Use a disposable checkout and a matching extracted amd64 CIS package.
+Run the comparison with scripts from the same tree as the driver. The test writes logs
 and disposable databases under the checkout's cis-fork/tests/logs.
 
-Run these commands in the unpacked kit directory, supplying your paths.
+Run these commands from `cis-fork/tools/unixodbc` in the source checkout.
+The smaller source archive in a binary package omits the comparison suite.
 
 ~~~bash
 sha256sum --check SHA256SUMS
 archives=/absolute/path/to/source-archives
 checkout=/absolute/path/to/test-checkout
-driver=/absolute/path/to/sqlite3odbc-cis-0.9.0-alpha.2.so
+package=/absolute/path/to/extracted-package
+(cd "$package" && sha256sum -c SHA256SUMS)
+CIS_BUILD_VERSION=$(sed -n 's/^package=//p' "$package/build-info.txt")
+export CIS_BUILD_VERSION
+driver="$package/sqlite3odbc-cis-$CIS_BUILD_VERSION.so"
+test -f "$driver"
 bash build-private.sh "$archives" >build.log 2>&1 && tail -1 build.log
 ~~~
 

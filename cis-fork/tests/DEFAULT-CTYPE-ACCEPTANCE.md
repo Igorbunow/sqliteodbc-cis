@@ -1,5 +1,9 @@
 # SQL_C_DEFAULT (alpha.13)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 ## Targeted acceptance passed (2026-12-15)
 
 [Win64 run 49433460771](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/49433460771)

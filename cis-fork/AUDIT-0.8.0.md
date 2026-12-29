@@ -1,11 +1,13 @@
 # SQLite ODBC CIS 0.8.0 audit
 
+**Historical review.** See the [current API reference](ODBC_API.md), [test index](tests/README.md) and [roadmap](ROADMAP.md).
+
 Reviewed on 2026-12-24. The [published release](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.8.0)
 uses signed tag `v0.8.0` at `f49f79a` with bundled SQLite 3.55.0.
 Through `657bf07` the changes after the tag affect tests, documentation
 and publication tooling. The engine sources and packaging inputs match
 the tag. The original 0.2.0-alpha.303 review matches the digest in the
-[0.7.0 review](AUDIT-0.7.0.md). The [0.9 plan](ROADMAP.md#09-unicode-and-linux-arm64)
+[0.7.0 review](AUDIT-0.7.0.md). The [0.9 plan](../CHANGELOG.md#09-unicode-and-linux-arm64)
 keeps the corrections and platform work separate.
 
 ## Original priorities
@@ -14,7 +16,7 @@ keeps the corrections and platform work separate.
 | --- | --- | --- |
 | Extended errors and syntax position | Six distinct constraints and the UTF-8 byte offset passed direct and wide diagnostics. | The primary code stays in NativeError. Keep the [manager A exception](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-ansi-field-compatibility-decision) explicit. |
 | Affected rows | SQLite uses 64-bit counts with checked conversion to SQLLEN. | A four-byte SQLLEN cannot carry every total. Retain the unknown count −1. |
-| Partial and expression indexes | [Index metadata](ODBC_API.md#index-metadata-and-generated-updates--alpha351) includes filters and expressions. | Partial uniqueness cannot identify all rows for generated updates. |
+| Partial and expression indexes | [Index metadata](tests/ODBC-ACCEPTANCE.md#index-metadata-and-generated-updates--alpha351) includes filters and expressions. | Partial uniqueness cannot identify all rows for generated updates. |
 | Shared engines and search | FTS3/4/5, DBSTAT, Percentile, R-Tree and STAT4 are enabled in the [shared settings](packaging/sqlite-features.rsp). | Preserve the 3.46.1 fixture. R-Tree needs an ordinary connection. No automatic migration or ANALYZE. |
 | Virtual and shadow metadata | Both application pickers showed seven tables and hid all 19 shadow tables. | Exact shadow metadata still requires explicit opt-in. |
 | Performance and engine settings | Optional QueryMetrics CSV and eight engine controls shipped. | Preserve defaults and separate TraceFile from metrics. |
@@ -24,14 +26,14 @@ keeps the corrections and platform work separate.
 
 ## Release evidence and new checks
 
-The [Windows report](tests/WINDOWS-ACCEPTANCE.md#github-release-v080)
+The [Windows report](tests/WINDOWS-RELEASES.md#github-release-v080)
 records native x86 and x64 processes on 64-bit Windows, one installer,
 eight client cases, two converters, 38 x64 stages and 444 database
 checks. Capture CIS 25.1 and Altium Designer 22.9.1 used x64.
-[Live results](tests/WINDOWS-ACCEPTANCE.md#live-application-results)
+[Live results](tests/WINDOWS-RELEASES.md#live-application-results)
 include the limits of the display evidence. Existing-row Capture edits,
 Altium UI writes, a second Windows manager, native 32-bit Windows and
-XP remain separate. Keep the [descriptor and diagnostic precautions](ROADMAP.md#existing-windows-issues).
+XP remain separate. Keep the [descriptor and diagnostic precautions](../CHANGELOG.md#existing-windows-issues).
 
 The release ran 15 Linux amd64 suites per manager on unixODBC 2.3.11,
 2.3.12 and 2.3.14 in compatibility mode. For this review, the downloaded
@@ -46,19 +48,13 @@ is closed. CLI-only modules and collations retain their documented scope.
 A fresh strict diagnostic run failed in six manager A groups with seven
 fields each. All 84 direct W and manager W cases passed. The explicit
 compatibility run covered all 126 cases with exactly 42 paired exceptions.
-All 36 databases passed integrity and foreign key checks. Reproduce at
-`657bf07` with the verified archive extracted into a private directory.
-The strict command is expected to return nonzero on this manager.
-
-~~~bash
-export LC_ALL=C.UTF-8
-pkg=/path/to/sqliteodbc-cis-linux-amd64-0.8.0
-driver="$pkg/sqlite3odbc-cis-0.8.0.so"
-python3 -B cis-fork/tests/test_linux_package.py "$pkg" --commit "$(git rev-parse 'v0.8.0^{commit}')"
-python3 -B cis-fork/tests/test_sqlite_errors.py --library "$driver" --unixodbc
-python3 -B cis-fork/tests/test_sqlite_errors.py --library "$driver" --unixodbc --allow-unixodbc-ansi-field
-python3 -B cis-fork/tests/test_portable_driver.py win32 native i386 arm aarch64 riscv64
-~~~
+All 36 databases passed integrity and foreign key checks. The historical check used
+`657bf07`, a private extraction of the amd64 package, `LC_ALL=C.UTF-8`
+and the system manager. It ran `test_linux_package.py`, then
+`test_sqlite_errors.py` with `--unixodbc` first in strict mode and then
+with `--allow-unixodbc-ansi-field`. The portable driver targets were
+win32, native, i386, arm, aarch64 and riscv64. For a fresh run use the
+[current manager and package checks](tests/README.md#test-selection).
 
 ## Exact UTF-8 length
 

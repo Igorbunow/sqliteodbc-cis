@@ -1,5 +1,9 @@
 # CIS integration fixture (ORCIS-6233 and ANSI/Unicode)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 Use this fixture instead of a production parts database or the earlier search-only U7 fixture. It is a candidate for application acceptance, not a claim that OrCAD has already accepted it. No driver build is needed.
 
 ## Generate and verify

@@ -1,0 +1,56 @@
+# Application guide
+
+[Documentation](README.md) · [Client matrix](PLATFORMS.md) · [Troubleshooting](TROUBLESHOOTING.md)
+
+Create a dedicated DSN for each application's policies. Start with
+[one read-only query](GETTING-STARTED.md). Verify the returned values in
+the application as well as through an independent SQLite connection.
+
+## Python and managed clients
+
+- **pyodbc** uses the process architecture. Use parameter markers for
+  values and bind text as Unicode. See the [Python example](GETTING-STARTED.md#3-verify-from-the-client).
+  For ARMv7 check [array binding](BUILDING.md#armv7-pyodbc-client) before
+  enabling `fast_executemany`.
+- **System.Data.Odbc** binds positional parameters in order. For
+  timestamps with milliseconds, set `OdbcParameter.Scale = 3` explicitly.
+  Include all primary key columns when generating updates. Test affected
+  counts and rollback on a copy.
+- **Mono and LibreOffice** have separate provider and binding paths.
+  Record the actual provider, locale and process architecture. Use the
+  [application checks](../cis-fork/unicode/INTERNATIONAL.md#application-checks)
+  to compare the same sample through multiple clients.
+
+## Altium Designer DbLib
+
+Select **Altium Designer (DbLib)** in the Windows DSN editor. It keeps
+native BIGINT metadata and uses Standard catalog mode. Verify the
+database path, read-only setting and provider before opening Table
+Browser. The [22.9.1 test](../cis-fork/README.md#altium-designer-dblib-on-windows-x64)
+covers browsing through MSDASQL. Use a separate client to edit rows.
+
+## OrCAD Capture CIS
+
+1. Start with a disposable design, a copy of the database and a unique
+   DSN. A DBC stores field metadata. After changing types, check both
+   the DSN and the DBC used by Capture.
+2. For browsing, set **Open read-only** on the DSN itself. Before using
+   the **OrCAD CIS** preset, review the [three compatibility switches](../cis-fork/COMPATIBILITY.md#windows-dsn-connection-policies).
+   They can redirect a connection and permit writes despite a read-only
+   request from the client.
+3. Match the [Windows format, system locale and ANSI code page](../cis-fork/CAPTURE-LOCALES.md).
+   Check the grid, a Contains filter, placement, saved properties and
+   tooltips separately. A readable cell does not establish correct storage.
+4. For identifiers beyond exact floating-point precision, follow the
+   [BIGINT procedure](../cis-fork/README.md#bigint-options-for-capture).
+   The [DBC converter](../cis-fork/tools/dbc/README.md) writes a separate
+   description file. Protect the original.
+5. Use the [catalog runner](../cis-fork/tests/CAPTURE-TESTS.md) for one
+   locale or one query. Compare the [14 code pages](../cis-fork/tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix)
+   before treating a placement or rendering issue as an ODBC failure.
+
+For Simplified Chinese, the tested workaround for a failed Z placement
+is P followed by **Link Database Part**. For Japanese, start with the
+[grid font](../cis-fork/README.md#japanese-text-in-cis-explorer). System
+font substitutions affect all applications and belong on a recoverable
+test machine only.

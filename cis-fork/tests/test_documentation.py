@@ -1,0 +1,131 @@
+"""Check repository navigation and reusable examples without a network connection."""
+from collections import defaultdict
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from urllib.parse import unquote, urlsplit
+
+
+ROOT = Path(__file__).resolve().parents[2]
+HOME = ROOT / 'README.md'
+INDEX = ROOT / 'docs/README.md'
+FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+LINK = re.compile(r'\]\(([^()\s]+)\)')
+
+
+def pages():
+    yield HOME
+    yield ROOT / 'CONTRIBUTING.md'
+    yield ROOT / 'CHANGELOG.md'
+    for folder in ('docs', 'cis-fork'):
+        for page in sorted((ROOT / folder).rglob('*.md')):
+            if 'logs' not in page.relative_to(ROOT).parts:
+                yield page
+
+
+def parse(page):
+    """Read ATX headings, inline links and fenced samples used in these guides."""
+    anchors, links, examples = set(), [], []
+    delimiter = None
+    for number, line in enumerate(page.read_text(encoding='utf-8').splitlines(), 1):
+        if delimiter:
+            if line.strip() == delimiter:
+                delimiter = None
+            else:
+                examples.append((number, line))
+            continue
+        fence = FENCE.match(line)
+        if fence:
+            delimiter = fence[1]
+            continue
+        heading = re.match(r'^#{1,6} (.+)$', line)
+        if heading:
+            title = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', heading[1])
+            anchors.add(re.sub(r'[^\w -]', '', title.strip().lower()).replace(' ', '-'))
+        anchors.update(re.findall(r'<a id="([^"]+)"', line))
+        links.extend((number, urlsplit(match[1])) for match in LINK.finditer(line))
+    if delimiter:
+        raise AssertionError(f'Unclosed code block in {page}')
+    return anchors, links, examples
+
+
+class DocumentationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.docs = {page: parse(page) for page in pages()}
+
+    def test_local_navigation(self):
+        edges = defaultdict(set)
+        for page, (_, links, _) in self.docs.items():
+            for number, link in links:
+                if link.scheme or link.netloc:
+                    continue
+                target = (page.parent / unquote(link.path)).resolve() if link.path else page
+                where = f'{page.relative_to(ROOT)}:{number}'
+                self.assertTrue(target.is_relative_to(ROOT) and target.exists(), f'{where} → {target}')
+                if target in self.docs:
+                    edges[page].add(target)
+                    if link.fragment:
+                        self.assertIn(unquote(link.fragment), self.docs[target][0], where)
+        self.assertIn(INDEX, edges[HOME])
+        for start in (HOME, INDEX):
+            reachable = {start} | edges[start]
+            for neighbor in edges[start]:
+                reachable.update(edges[neighbor])
+            self.assertEqual(set(self.docs) - reachable, set(),
+                             f'Over two links from {start.relative_to(ROOT)}')
+
+    def test_reusable_examples(self):
+        # Keep historical identifiers in the evidence, outside copyable commands.
+        pinned = re.compile(r'(?:sqlite3?odbc-cis-[\w-]*|CIS_BUILD_VERSION=|--version\s+|'
+                            r'activate\s+|releases/download/v)\d+\.\d+\.\d+|'
+                            r'(?:\b(?:source_)?commit=|--commit\s+)[a-f0-9]{7,64}\b|'
+                            r'\bcis-[a-f0-9]{7,40}\b|capture-[\w-]+-[a-f0-9]{7,40}\b')
+        for page, (_, links, examples) in self.docs.items():
+            for number, line in examples:
+                self.assertNotRegex(line, pinned, f'{page.relative_to(ROOT)}:{number}')
+            # Audits and acceptance records cite the release they examined.
+            if (page.name.startswith('AUDIT-') or page.name == 'CHANGELOG.md' or
+                    (page.parent == ROOT / 'cis-fork/tests' and
+                     page.name not in ('README.md', 'CAPTURE-TESTS.md'))):
+                continue
+            for number, link in links:
+                if 'Igorbunow/sqliteodbc-cis/releases/' in link.path:
+                    self.assertNotRegex(link.path, r'/releases/(?:download|tag)/v\d',
+                                        f'{page.relative_to(ROOT)}:{number}')
+
+    def test_package_manuals(self):
+        helper = ROOT / 'cis-fork/packaging/render_docs.py'
+        commit = 'a' * 40
+        base = f'https://github.com/Igorbunow/sqliteodbc-cis/blob/{commit}/'
+        for kind in ('linux', 'windows', 'win64', 'winarm64', 'dbc'):
+            with self.subTest(manual=kind), tempfile.TemporaryDirectory() as directory:
+                file = Path(directory) / 'README.md'
+                output = subprocess.check_output([sys.executable, '-B', helper, kind, commit])
+                file.write_bytes(output)
+                anchors, links, _ = parse(file)
+                self.assertEqual(output.count(b'## Publishing read-only snapshots'),
+                                 int(kind in ('linux', 'windows')))
+                self.assertTrue(base in output.decode('utf-8'), kind)
+                for number, link in links:
+                    if link.scheme or link.netloc:
+                        if link.geturl().startswith(base):
+                            path = link.geturl()[len(base):].split('#')[0]
+                            self.assertTrue((ROOT / path).is_file(), path)
+                        continue
+                    self.assertFalse(link.path, f'{kind}:{number} → {link.path}')
+                    self.assertIn(link.fragment, anchors, number)
+        export = subprocess.check_output([sys.executable, '-B', helper, 'win64', ''])
+        self.assertFalse(b'/blob//' in export)
+        self.assertTrue(b'source file `docs/GETTING-STARTED.md`' in export)
+        # The x86-only test package copies a self-contained guide directly.
+        _, links, _ = self.docs[ROOT / 'cis-fork/packaging/WIN32.md']
+        for number, link in links:
+            self.assertTrue(link.scheme or not link.path, number)
+
+
+if __name__ == '__main__':
+    unittest.main()

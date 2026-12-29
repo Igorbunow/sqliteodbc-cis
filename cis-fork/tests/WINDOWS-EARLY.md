@@ -1,0 +1,3035 @@
+# Windows early builds and API tests
+
+[Tests and current procedures](README.md) · [Documentation](../../docs/README.md) · [Changelog](../../CHANGELOG.md)
+
+**Historical evidence.** Identifiers, paths, tool versions and commands below describe the recorded runs. For a new run use the [test selection guide](README.md#test-selection) and the package under test.
+
+## GitHub release v0.2.0
+
+On 2026-12-21 the [published Windows x64 package](https://github.com/Igorbunow/sqliteodbc-cis/releases/tag/v0.2.0)
+from [Actions run 50893043069](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/50893043069)
+passed acceptance on the Windows test station. The tested draft was
+published without rebuilding. Source and scripts used commit
+`4d5f00d0165c39f902d64bd7b64a2a913b407461`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| sqliteodbc-cis-win64-0.2.0.exe | `8df19e3023f7f16de94daa8a639c6701eb311ecd68cbdead2950853904dbb4c3` |
+| Installed sqlite3odbc-cis.dll | `ec5ca9a4d04f6121c4729a269debbae6124173f79fd75533f7437f496c9202a4` |
+
+- The local build had the same version and was uninstalled first. Run
+  `20261221T204759.378295Z` verified the installed DLL and all optional
+  components (selection 7). The additional portable x86 DBC tool came
+  from the local test kit and is outside the x64 release claim.
+- 504 functional groups across 13 suites, 42 process recovery scenarios,
+  pyodbc, .NET and ODBC/MSDASQL checks passed. The expanded diagnostic
+  run recorded nine [known ANSI length exceptions](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics),
+  including the six seen by the client suite.
+- Capture CIS 25.1 run `20261221T205439.436355Z` verified the database
+  switch, BIGINT insertion, six Unicode searches and temporary DSN cleanup.
+- Run `20261221T210632.144524Z` verified Derive New Database Part with
+  BigIntAsText and the text field mapping. The transaction committed
+  both inserts and preserved integer 9007199254740993 and Cyrillic text.
+  The source fixture hashes were unchanged. Editing an existing row
+  in the Capture UI remains unverified.
+
+## Local 0.2.0 Windows x64 upgrade
+
+The upgrade from RC1 passed on 2026-12-21 (run `20261221T193010.846984Z`,
+build and scripts `20c8a31`). The registered 0.2.0 DLL matched SHA-256
+`53945d8cab5770c011a3963e62e8aca5e9018bd2509f05c7933c71b758702356`.
+Both wizards retained selection 7. All 16 settings of the temporary User
+DSN survived, both read-only connection routes worked and cleanup passed.
+
+The run covered 80 exports, 504 functional groups in 13 suites, 42 process
+recovery cases and independent MSDASQL readback of committed ODBC changes,
+native BIGINT, text and rollback. The nine expanded ANSI diagnostic
+observations matched RC1, including the six client-suite cases.
+The [manager limitations](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics) still
+apply. The automated replay is separate from the two live Capture checks
+on the final DLL. Keep the RC1 evidence below scoped to its own binaries.
+
+### Live Capture CIS 25.1 on 0.2.0
+
+Both runs on 2026-12-21 used the matching DLL and scripts from `20c8a31`.
+
+- Run `20261221T193749.900802Z` switched the DSN from A to B despite
+  the replayed connection string. A retained its original five EdgeTypes
+  rows. B gained one part with integer 2147483648, Cyrillic text and
+  one TMPPRTS link. All six read-only Unicode searches matched.
+- Run `20261221T195217.542409Z` used the VARCHAR(20) DBC mapping together
+  with BigIntAsText. The operator reported 9007199254740993 in both the
+  list and form and 9223372036854775807 in the list. No screenshots were
+  available in the run folders. Derive New Database Part committed the
+  new row and link. SQLite retained 9007199254740993 as INTEGER.
+
+Both write traces showed the two inserts in a single transaction followed
+by COMMIT. Independent read-only integrity checks passed on A, B, Search
+and Derive. The source fixtures stayed unchanged and all three temporary
+User DSNs were removed. The ODBC update, rollback and commit checks passed.
+Editing an existing record inside Capture remains unverified.
+
+## Windows x64 candidate checklist
+
+The Windows x64 station on build 22622 used Driver Manager
+03.81.22621.0000, ANSI code page 1251 and Capture CIS 25.1.
+The local candidate `0.2.0-rc.1.test.cis.81abfa4` used bundled SQLite
+3.55.0. These results identify the tested files. A new installer or
+DLL needs its own verification.
+
+| Check | Evidence on RC1 | Scope |
+|---|---|---|
+| Package | [Full installation](#local-rc1-automation) matched the DLL, four required documents, shell and both DBC tools. Both x86 and x64 DBC command-line tools passed. | The Windows ODBC driver is x64 only. |
+| Upgrade | The alpha.376 to RC1 upgrade retained all 16 temporary DSN settings and selection 7. SQLConnectW and SQLDriverConnectA retained read-only protection. | The operator confirmed both wizards. |
+| Recovery | [Removal, cancellation, restore and clean reinstall](#capture-and-recovery-on-rc1) passed. | The operator restored alpha.376 with just the driver, then reinstalled full RC1. |
+| Clients | The [installed run](#full-automated-windows-x64-regression) repeated all 504 client groups and 42 process recovery cases. | Includes direct DLL calls, the Windows manager, pyodbc and System.Data.Odbc. |
+| Diagnostics | [Retries and descriptor restoration](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics) passed with known ANSI field length differences. | Detach shared ARDs explicitly on this manager. |
+| Capture | [Database switch, part creation, read-only Unicode searches and derivation](#capture-and-recovery-on-rc1) passed. | The UI created a copy. Existing-row edits were verified separately via ODBC. |
+| Altium | An independent MSDASQL client read both external ODBC edits and exact 64-bit data and verified rollback. | [Altium 22.9.1 UI](#altium-designer-and-msdasql) evidence is from alpha.375 and alpha.376. The tested Table Browser offered no component editing. |
+
+The driver candidate targets Windows x64. The x86 artifacts are portable
+DBC tools only. Linux and unixODBC checks are additional regressions.
+Testing other Windows versions and Capture 17.x is deferred to later
+releases. No compatibility claim is made for them. A 17.2 DBC
+file test does not establish application compatibility.
+
+### Full automated Windows x64 regression
+
+Use a trusted installed SQLite3 ODBC Driver (CIS fork). Close clients first.
+Use Windows ANSI code page 1251 and regular 64-bit CPython 3.11 through 3.15 and Windows PowerShell with
+System.Data.Odbc and MSDASQL. Use a writable short ASCII path.
+
+1. Keep the supplied suite together. The example uses `C:\333\tests\full`
+   for scripts and `C:\333\acceptance\full` for types.db and wheels.
+   To stage another copy, use the same folder name under tests and acceptance.
+   Copy the scripts listed in the suite's SHA256SUMS from one revision.
+   Use the synthetic types.db checked by test_client_regression.py and
+   the matching win_amd64 pyodbc wheel checked by test_pyodbc.py.
+2. Run from an ordinary PowerShell window.
+
+~~~powershell
+py -3-64 -X utf8 "C:\333\tests\full\install_cis_acceptance.py" --installed
+~~~
+
+3. Wait for `PASS CIS installed runtime regression`. Inspect
+   `tests\full\logs\<UTC>\upgrade.log` and the child logs under
+   `tests\cis-<digest prefix>\logs` inside that run. The suite creates
+   disposable User DSNs and test databases. Recovery tests deliberately
+   terminate child processes. No GUI interaction is needed.
+4. Keep failed logs. Older drivers may lack required behavior. The suite
+   uses the same assertions for every build. It records the observed DLL
+   SHA-256, gives child checks an isolated snapshot and checks registration
+   and bytes again at completion. This does not authenticate the driver.
+
+Use `--rc MANIFEST_SHA256` below for release qualification. Only that mode
+also checks package identity, installer components and DBC tools and can
+exercise DSN preservation across an upgrade. Neither mode tests live
+Capture or Altium UI.
+
+RC1 on Windows x64 passed on 2026-12-21 (run 20261221T174425.861437Z,
+81abfa4). The installed DLL matched the build, all 16 DSN settings survived,
+42 process recovery cases passed and MSDASQL confirmed both committed
+descriptions, exact BIGINT and text values and rollback. The known Windows
+ANSI diagnostic length XFAIL remains (six cases in the client suite).
+
+The installed-only run 20261221T180404.823147Z (scripts 173109e) passed on
+RC1 with the same DLL digest. All 504 client groups and 42 process recovery
+cases completed. Six known ANSI diagnostic length deviations remained.
+MSDASQL verified both external edits, native BIGINT, text and rollback.
+
+### Local RC1 automation
+
+The same `--rc` suite also accepts the local 0.2.0 package. No release tag
+or publication is part of this check. Stage the matching scripts,
+bundled package, synthetic fixtures and pinned pyodbc wheels on the
+acceptance station. Close applications using the driver. Keep the
+previous verified installer and its manifest for recovery.
+
+~~~powershell
+py -3-64 -X utf8 .\install_cis_acceptance.py --rc MANIFEST_SHA256
+~~~
+
+Use the SHA-256 of the candidate package's SHA256SUMS in the command.
+The runner verifies test inputs before invoking the upgrade. Check the
+previous and initial component selections in the log. Confirm both
+normal wizards. Verify the four document digests, both DBC architectures,
+DSN preservation, access protection and the CIS replay. A matching
+installed package skips both wizards.
+
+The run includes the complete cursor-close sequence, the 504 client
+groups, .NET, pyodbc, diagnostic retries, shared ARD restoration, JOIN
+metadata, type and GUID checks, legacy handles and isolated writer
+recovery. The last step uses [test_altium_plain.py](test_altium_plain.py)
+with the package name and `--providers-only`. An ODBC writer commits two
+descriptions. A fresh MSDASQL connection reads both changes, checks
+the native BIGINT type and exact digits, updates one row and rolls back.
+The independent SQLite comparison includes control rows, schema, storage
+classes and integrity. No Altium UI is involved.
+
+Require **PASS CIS upgrade checks and RC automated regression** and review
+the individual logs. The only accepted ANSI length differences are the
+[documented manager cases](DIAGNOSTIC-ACCEPTANCE.md#rc1-diagnostics).
+The following two checks ran separately from the automated suite.
+
+### Capture and recovery on RC1
+
+Capture CIS 25.1 passed with scripts 2f7d795. Run 20261221T183046.014939Z
+switched A to B, wrote 2147483648 and Cyrillic text to B and passed all six
+read-only searches. Run 20261221T184755.265507Z with BigIntAsText=1
+reported exact digits in the list and form. Capture committed one TMPPRTS
+link and one EdgeTypes part. SQLite stored 9007199254740993 as INTEGER.
+Both runs removed disposable DSNs. Existing-row editing in Capture remains
+unverified.
+
+Installer recovery passed on 2026-12-21 (run `20261221T190617.980259Z`,
+scripts `38c025e`). Removal cleared the registration and installed files.
+Cancelling RC1 on the welcome page returned exit code 1 and left both
+absent. Restoring alpha.376 with selection 0 and reinstalling RC1 with
+selection 7 after a second removal both returned 0. The initial and
+final DLL SHA-256 was
+`d92c09ffc6226a90b7b5a0752cbbebead312069a654bf4665eba72873070ae99`.
+The registration reported ODBC 03.80 and UsageCount 1. All six checkpoints
+preserved the test DSN and database bytes. Both read-only connection routes
+passed on all three installed states. The temporary DSN was removed.
+A separate integrity check returned `ok` and the single row `UPGRADE / 10k`.
+
+To repeat this specific RC1 recovery test on an isolated station, stage test_cis_recovery.py,
+Test-CisRecovery.ps1, CisPackage.psm1, install_cis_acceptance.py,
+test_windows_odbc.py and test_cis_replay.py together. Keep the pinned
+cis-81abfa4 and cis-5a2dca9 packages. Close clients. The driver becomes
+unavailable machine-wide between steps. From that folder run
+
+~~~powershell
+py -3-64 -X utf8 .\test_cis_recovery.py
+~~~
+
+Each Enter starts one wizard. Remove full RC1, cancel RC1 on Welcome,
+restore alpha.376 with just the driver, remove it and reinstall full RC1
+in the original default directory. Expect PASS CIS RC1 recovery. On error
+keep logs and verify registration before any manual recovery. Do not
+delete keys or files to force a retry.
+
+### Upgrade preview
+
+Run `Test-CisUpgrade.ps1` with the installed package folder name and
+its pinned manifest, the corresponding DOCS.sha256 digest, expected
+component mask and proposed target version. The [upgrade guide](../../docs/BUILDING.md#updating-the-windows-acceptance-station)
+describes the parameters. Preview only reads the actual installation.
+The subsequent simulation uses temporary files and replaces the wizard
+calls in the test. It covers all eight component selections, ordered
+alpha, RC and final transitions, refusal of downgrades, invalid flags, cancelled
+wizards, changed payloads and explicit recovery with the previous package.
+On Debian the simulated transition from the installed RC1 version to
+`0.2.0` selected all three optional components. All 78 wizard cases and
+ten audit refusals passed. Real Windows installation is checked separately.
+
+The Windows PowerShell 5.1 run on 2026-12-21 at 18:21:15 passed with
+tests from `b693203`. The package, installed DLL, four document hashes,
+driver registration and component selection 7 matched alpha.375.
+The preview proposed selection 7 for 0.2.0-rc.1. All 82 outcome lines
+matched the Debian test reference. These covered 60 wizard cases,
+10 audit refusals, eight installed component combinations, the live
+component selection, the preview, recovery simulation and final result.
+Expected exceptions were recorded inside the simulation. No actual
+installer or uninstaller ran.
+
+### Altium Designer and MSDASQL
+
+The [Altium DbLib guide](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/creating-defining)
+describes connection through ADO and the [Microsoft OLE DB provider for
+ODBC](https://learn.microsoft.com/en-us/office/client-developer/access/desktop-database-reference/microsoft-ole-db-provider-for-odbc).
+The [Altium release history](https://www.altium.com/documentation/altium-designer/public-historical-release-notes)
+lists version 22.9.1 build 49, used for the recorded live test.
+The current guide may differ from the older UI.
+
+Ship [test_altium_dblib.py](test_altium_dblib.py), [Test-AltiumAdo.ps1](Test-AltiumAdo.ps1),
+test_windows_odbc.py and test_windows_trace.py together. Start only the
+Python entry point. The argument identifies the verified driver package.
+
+The recorded package directory was `cis-88c22a8`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_dblib.py "$kit"
+~~~
+
+1. The script creates a fresh read-only User DSN for a synthetic database,
+   using the Standard Unicode encoding settings. It checks SQLTablesW,
+   SQLColumnsW, the engine access report, Unicode data, BIGINT and text.
+   A separate PowerShell process reads both tables using ADODB.Connection
+   and MSDASQL. A provider error is retained for review even if Altium works.
+2. At READY ALTIUM create a standard Database Library. Under Use Connection
+   String enter the printed string. Connect, enable Resistors and Capacitors,
+   and set Single key lookup to PartNumber for each. Read the 47k row in
+   Table Browser. Check its key and Cyrillic description.
+3. Save Demo.DbLib to the printed location, close its tab and reopen the file.
+   Report whether the DSN and keys persisted. Read the 100n row and record
+   its key and both displayed values. Integer64 is a native BIGINT, CodeText
+   contains the same digits in VARCHAR(20). Preserve rounding as observed.
+4. On error save the dialog under screenshots and enter !. Close Altium
+   before acknowledging cleanup. The test compares both driver traces
+   and checks file identity and integrity. Keep session.log, ado.log,
+   powershell.log and driver-*.log with the synthetic database and library.
+
+This check covers library connectivity and browsing only. The example
+symbol and footprint names are placeholders. Do not install the file as
+a global library, place parts or change the database.
+
+**Read-only result on alpha.375** (run 20261221T155847.358676Z,
+scripts 8eb8d94). Windows ODBC and MSDASQL.1 returned both tables.
+ADO reported type 20 and exact digits. Four screenshots confirmed
+22.9.1, the field mappings, Cyrillic, and 9007199254740993 in both
+Integer64 and CodeText after reopening. Both tables used PartNumber.
+The ADO connection and four Altium connections opened the same file
+read-only. The file digest was unchanged, integrity_check returned ok,
+both tables retained two rows and the temporary DSN was removed.
+
+### Altium preset and edits on alpha.376
+
+Run [test_altium_edit.py](test_altium_edit.py) with the above dependencies
+in the installed package's test directory. The acceptance directory for
+the same package contains Template.DbLib, the synthetic 22.9.1 file above
+with the DSN replaced by CIS_TEST_0000000000000000. Preserve CRLF and the
+original layout. The test pins its digest and writes a new Edit.DbLib.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_edit.py
+~~~
+
+1. In the first disposable DSN dialog decline the Altium Designer (DbLib)
+   preview, then accept it. Verify Open read-only and Do not create
+   database, and save. On reopen verify Custom, clear only Open read-only
+   and save. The script checks both saved profiles and ODBC access modes.
+2. ADO updates the random resistor in a transaction, reads back the
+   change and rolls it back. The script compares all rows before the UI.
+3. At READY ALTIUM EDIT open only the generated Edit.DbLib. In Table
+   Browser change Description on the 47k resistor to AD-47k and on the
+   100n capacitor to AD-100n Ёж. Leave each row, report Y for accepted,
+   N for unavailable or E for error. Reopen the file and verify both
+   descriptions and the two 16-digit fields. Close Altium before Enter.
+4. Review screenshots, the separate provider and editor traces, SQLite
+   values, storage classes, schema and integrity. Expect exactly those
+   two changes. An ADO update alone cannot confirm Table Browser editing.
+
+**Windows result on alpha.376** (5a2dca9, run 20261221T164800.294830Z).
+The real upgrade preserved selection 7 and 16 settings on a disposable
+DSN. Both ODBC connections, component hashes and CIS replay passed.
+The Altium preset cleared both BIGINT options and the three Capture
+overrides. The read-only setting survived until explicitly cleared.
+ADO updated a row, read the change and rolled it back. All four Altium
+opens logged app_ro=0, unicode_search=0 and actual_ro=0. No SQLite
+write statement appeared in its trace. The two descriptions were unchanged
+and integrity_check returned ok. The edit acceptance failed as expected
+for an inaccessible editor. Do not count the ADO update as a DbLib edit.
+
+The context menu screenshot for the follow-up run 20261221T171631.494785Z
+shows Open Symbol, Open Footprint, Edit Supplier Links and Options.
+The [documented Edit Component command](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/modifying-database-table)
+and the add and delete commands are absent. Under Database Library Options,
+[Update Values](https://www.altium.com/documentation/altium-designer/components-libraries/database-libraries/creating-defining)
+controls synchronization from the database to placed components.
+It does not enable editing of database rows.
+
+### DbLib table names and external edits
+
+The alpha.376 trial ran [test_altium_plain.py](test_altium_plain.py)
+with test_altium_edit.py, test_altium_dblib.py, test_windows_trace.py,
+test_windows_odbc.py and the same pinned Template.DbLib in the matching
+acceptance folder. No upgrade or manual DSN setup is needed.
+
+The recorded package directory was `cis-5a2dca9`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
+
+~~~powershell
+py -3-64 -X utf8 .\test_altium_plain.py "$kit"
+~~~
+
+1. The initial trace shows index lookups with literal square brackets.
+   Direct and unixODBC controls returned PartNumber for the bare names
+   and no key for bracketed names in SQLPrimaryKeysW and SQLStatisticsW.
+   Both SELECT forms worked. The effect on the editor is unknown.
+   In a fresh copy the script sets QuoteTableNames=0. Only use this
+   experiment with the two simple table names in this fixture.
+2. Open Plain.DbLib at READY. View both tables and check the menu on the
+   47k resistor. Report missing (N), disabled (D) or blocked (R).
+   If available, use Edit Component to change both Description fields as
+   above and report Y. Report errors or partial edits as E. Exit Altium.
+3. With N, D or R and unchanged data the script makes both changes
+   through a separate ODBC transaction. The script skips that write if
+   any data changed, an error occurred or the operator reported Y.
+4. At REOPEN check both tables again. Confirm exact descriptions and
+   16-digit values. Close Altium. Check each stage's trace, the actual
+   SELECT syntax and stored rows. EXTERNAL EDIT ONLY confirms external
+   changes and readback. Only ALTIUM EDIT VERIFIED confirms writes
+   through the editor.
+
+**Alpha.376 result** (run 20261221T172417.676404Z, scripts 8fe63e7).
+Both Altium traces show unquoted SELECTs on both tables, writable opens
+and no data modifications. The menu screenshot and the first N confirm
+the same missing commands. This rules out disabling table name quoting
+as a remedy on this setup. The external ODBC transaction committed both
+updates. The stored descriptions were AD-47k and AD-100n Ёж. Both
+reference rows, NULLs and the integer and text 9007199254740993 were
+preserved. SQLite integrity_check returned ok. The DSN was removed.
+
+The test ended with FAIL on the second N. The operator did not see the
+numeric fields. The screenshot shows Resistors with five columns.
+Integer64 and CodeText exist only on Capacitors, as confirmed by the
+database and the reopen trace. The earlier alpha.375 display check
+stands. The alpha.376 post-commit display remains unconfirmed. Do not
+record the complete diagnostic as a pass or infer a precision defect.
+
+## Connection and encoding suite
+
+Run on a test Windows system with Russian ANSI code page 1251 (as used in the
+original OrCAD reproduction), 64-bit Python 3, and the installed CIS fork.
+No pyodbc or administrator access is required for the automated tests. Use an
+ASCII working directory such as `C:\333` and close OrCAD first. Disable ODBC
+Driver Manager tracing before running this suite to avoid oversized logs.
+
+    py -3-64 -X utf8 test_windows_odbc.py --expect-version 3.55.0
+
+Optionally add `--expected-dll-sha256 <hash from build log>` to assert that the
+registered DLL is the intended binary. The script also checks the actual
+ODBC-reported DLL name and `SELECT sqlite_version()`.
+
+For a focused retest of long-string retrieval on an otherwise unchanged DLL:
+
+    py -3-64 -X utf8 test_windows_odbc.py --chunked-only --expect-version 3.55.0
+
+This checks both CHAR and WCHAR chunks, byte-for-byte content, indicators,
+terminators, buffer guards, truncation diagnostics, and final SQL_NO_DATA.
+Diagnostic records are collected once per call, including with upstream drivers
+that consume a diagnostic when it is read. The focused run does not replace a
+full acceptance run on a different binary.
+
+The test-harness regression tests can run on Linux without Windows ODBC:
+
+    python3 -m unittest discover -s cis-fork/tests -p test_chunked_harness.py -v
+
+The suite creates randomly named `CIS_TEST_*` User DSNs and a private temporary
+SQLite database, verifies them, and removes the DSNs and database on normal
+exit or Python exceptions. No existing DSN, production database, or system
+registration is changed. If killed forcibly, remove only the remaining test
+DSNs and their matching temporary directories. A failing test group or setup
+error produces a nonzero exit status.
+
+## Automated scope
+
+- 40 connection-policy groups: SQLConnect A/W; SQLDriverConnect A/W with
+  implicit, explicit-off, explicit-on OEMCP; four OEMCP/ForceOEMCP combinations
+  with NoWCHAR=0 plus forced OEMCP with NoWCHAR=1. Verify effective CHAR and
+  WCHAR bytes, SQL types, metadata, prepared searches, and replay of returned
+  connection strings when the forced policy overrides OEMCP=0.
+- Check ANSI SQL input, SQL_NTS parameters, NULL versus empty, non-ANSI Unicode
+  in WCHAR buffers, binary values, chunked reads and truncation diagnostics.
+- Check signed/unsigned 64-bit conversions (unsigned maximum stored as decimal
+  text, not as a SQLite INTEGER), DOUBLE, ANSI/Unicode inserts, commit/rollback,
+  and persisted bytes/values using Python's independent SQLite library.
+- Report requested and effective ODBC read-only access mode. Upstream Werner
+  reports read/write regardless of the requested mode; this is an observation,
+  not a read-only guarantee. Do not use that attribute as a write barrier.
+
+This suite targets connection and encoding behavior. Run the separate
+[default type tests](DEFAULT-CTYPE-ACCEPTANCE.md) and [Unicode search
+checks](ORCAD-UNICODE-ACCEPTANCE.md#live-capture-cis-251-on-alpha375)
+for those features. The combined results do not establish full ODBC
+or upstream SQLite conformance.
+
+## Manual release gates
+
+1. Confirm the GUI displays the SQLite runtime version; test an existing DB,
+   invalid DB, and missing file, including Cancel without changing the saved
+   DSN. Set/clear both encoding options, save, reopen and inspect registry
+   strings. Confirm actual OrCAD behavior with OEMCP=1, then with ForceOEMCP=1
+   and OEMCP=0. Use a disposable copy of a mapped CIS database.
+2. In Capture CIS 25.1, create a fresh DBC for the installed fork, save and reopen,
+   check column names and actual Cyrillic values including Ё/ё, exact-case
+   filtering and searching, placement on a schematic and property transfer.
+   Verify an ASCII part too. Test Unicode search on a separate read-only
+   DSN. Capture the actual queries and record the product version.
+3. Check installed driver registration, CLI version, and uninstallation on a
+   test system after removing only its test DSNs. Confirm the database file and
+   unrelated drivers/DSNs remain unchanged. Reinstall the tested installer and
+   confirm a new DSN can connect. This RC installer does not support in-place
+   upgrade. A 64-bit System DSN may also be tested with elevated ODBC admin if
+   required; the automated tests use only User DSNs.
+4. Keep the binary hashes and sanitized test report with the release records.
+   Do not publish raw OrCAD traces or paths from actual component databases.
+
+
+## Alpha.16 tabbed settings (Windows x64)
+
+Alpha.16 on dffa670 passed Cancel, Description and Timeout. The second
+step read Auto instead of Standard. Screenshots show Auto and NORMAL
+but do not establish the final selections. Alpha.16.1 reduces both
+dialogs to 272 by 168 dialog units and samples dimensions and selection
+indexes during step 2. Check at 640 by 480 where available. The stored
+Standard and FULL assertions remain mandatory.
+
+Use a temporary User DSN and database with `test_windows_tabs.py` and the
+candidate-specific guide. The test reuses the installed DLL hash check and
+isolated fixture from the trace test. Check hover help, F1, keyboard tab order,
+clipping at the workstation's scale and page changes with pending edits.
+Verify Cancel, save from Diagnostics, reopen, and SQLDriverConnectW prompt
+Cancel and OK. Compare registry snapshots and database bytes. Test database
+remains a read-only schema probe. Record manual observations separately from
+the log. For steps 4 and 5, if Windows shows Select Data Source, open
+Machine Data Source, select the temporary CIS_TEST_ entry with description
+Tabs16 and click OK. Perform Cancel or Main in the driver dialog.
+
+### Alpha.16.1 targeted Windows acceptance passed on 2026-12-15
+
+Local Win64 build `0.2.0-alpha.16.1.test.local.f7461aa` from
+`f7461aaa8eddb18bc508aa728fd4134e58457eb7` matched the installed DLL
+SHA-256 `c5196569ed5d82eac5688046c327697f91e034fcf9c8152924694a2cb7a29bf6`.
+Both package and test manifests verified.
+
+- Cancel preserved the profile. The editor reported 492 by 354 and
+  selected Standard and FULL before saving. Both values persisted along
+  with Tabs16, timeout 100000 and the extra marker. Reopen and Escape passed.
+- SQLDriverConnectW returned 100 on Cancel and 0 with Main. The query
+  returned 16042. Both profile comparisons and database integrity passed.
+- The operator confirmed the visual checks. Screenshots show the same
+  temporary DSN in the Windows picker and the three-tab driver prompt.
+  The picker screenshot is 552 by 489 pixels. Actual operation at 640 by
+  480 remains unverified.
+- Test log SHA-256 `9503116f605121ba6a72a6740e2edd3cc12bc45328bcd8538f962d8e15fccb37`.
+
+## Alpha.15 Tracefile
+
+### Targeted Windows acceptance passed on 2026-12-15
+
+Local Win64 build `0.2.0-alpha.15.test.local.fa523d0` used bundled SQLite
+3.55.0 and source `fa523d060176d6adfe96aff5404006e05fca8f90`.
+The installer and test logs both recorded installed DLL SHA-256
+`a14c5a3da228ec4767333e5d5470bc08a4d6099816be2b82c9889b9b7316d760`,
+matching the package manifest.
+
+- Tracing was off by default. SQLConnect and SQLDriverConnect (ANSI
+  and wide) passed with a manual DSN trace path, an ignored connection
+  string override where applicable, and a reused connection handle.
+  Queries succeeded with an inaccessible destination.
+- Cancel preserved the DSN profile. Saving the path produced a trace of
+  the synthetic query. Clearing the path stopped writes on reconnect.
+  The temporary database matched its baseline and the test reported
+  `PASS alpha.15`.
+- The operator confirmed the visual checks. Message text, the displayed
+  path on reopen and the copied summary are supported by that observation.
+
+Evidence from `tests/alpha15-fa523d0/logs/` on the acceptance share:
+
+- `install-20261215-141453-653.log`, SHA-256
+  `7205196ec4dd01f6b035c659ccf2fdabbb6fe18ad28983ebcf93a07871630eda`.
+- `trace-20261215T111518.100889Z.log`, SHA-256
+  `518c9986c1f9b4bec016a4b1bc8481a7aa53e5ce73070bf8c159f22ddd6d81de`.
+
+### Test procedure
+
+Run `py -3-64 test_windows_trace.py` from the candidate test directory
+with `test_windows_odbc.py` alongside it and the matching manifest under
+`packs/<candidate>/SHA256SUMS`. The script logs to `logs/`, creates a
+temporary database and User DSN, and checks SQLConnect and SQLDriverConnect
+(A/W), ignored connection-string overrides, manual paths, handle reuse,
+and successful queries with an inaccessible trace target.
+
+1. In the first Configure window, check a directory as the trace target.
+   Expect an append error. Cancel and verify the original profile.
+2. Choose `probe.log` in the script-created `probe` directory. Check for
+   append access, copy diagnostics and inspect the three lines for build,
+   SQLite version and trace state only. Save with OK.
+3. Verify the saved path on reopen, clear it, check for the off message
+   and click OK. Require `PASS alpha.15` and an unchanged database.
+
+## Alpha.14 DSN dialog
+
+### Targeted Windows acceptance passed on 2026-12-15
+
+[Win64 run 49512172811, attempt 1](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/49512172811)
+built source `a3a4f82b6bb0d238cd70357c7a8afa9a272bb19e`. The installed DLL
+matched SHA-256 `bc559918e3ebd562cab1955b2fdc3be7a8e17933d2921a11a40c2c08d1704830`.
+
+- The installer initially returned code 2. The second invocation installed
+  the verified DLL. Headless ConfigDSN passed.
+- DRIVERCONNECT Cancel returned SQL_NO_DATA and preserved the DSN profile.
+  The first Main catalog attempt returned SQL_NO_DATA. The repeat connected
+  with CatalogMode=Main and preserved the DSN profile.
+- The fixture hashes matched the preparation baseline and missing.db
+  was absent. The operator reported that the visual checks matched the
+  guide. The logs lack paired snapshots from the same CONFIGDSN Cancel
+  or unsaved-path scenario.
+- The first legacy run stopped when CatalogMode was absent, before it
+  could read Timeout. The focused rerun prepared a profile with
+  Timeout=100000 and CatalogMode absent. The operator saw 100000 in
+  Configure, changed it to 1200, and saved. The follow-up log records
+  `PASS legacy-check`: Timeout=1200, CatalogMode=Auto, the extra registry
+  value kept, and Description and OEMCP still absent.
+- The rerun log is `legacy-check-20261215T105741.227841Z.log`, SHA-256
+  `00e6e7a192fb168e7a044d814bc9e2a6b1da760df2035bb570ea61f4d220fc45`.
+  It matches the exact CI DLL above.
+
+This closes the scoped alpha.14 DSN acceptance using the operator's manual
+observations and the recorded checks. Application and release acceptance
+remain separate.
+
+### Test procedure
+
+Run these checks on Windows x64 with the matching test installer and a
+disposable synthetic SQLite database. Use a unique User DSN and verify
+the installed DLL and displayed package version against the CI manifest.
+
+1. In the 64-bit ODBC Administrator create a DSN. Confirm the three
+   groups are visible and that Catalog mode starts at Standard. Save
+   a description, reopen and compare the text and profile value. Repeat
+   with Cyrillic text on a Windows CP1251 profile. Check a 255-character
+   value and a longer value within the setup buffer. Clear the field,
+   save, and verify that it reopens empty.
+2. For an existing test DSN, take a registry snapshot. Change Description
+   and other values, cancel with Escape, and compare the full snapshot.
+   Save an unrelated edit and verify the existing description is kept.
+   Repeat with Description absent and verify that it stays absent.
+   Test a legacy DSN with CatalogMode absent and ensure Auto is selected.
+   Check that manually configured keys outside the dialog survive a save
+   under the same DSN name. A missing OEMCP value also stays missing
+   until its checkbox is edited.
+3. With headless ConfigDSN, add with DESC, configure with Description,
+   configure with Description omitted, configure with an explicit empty
+   Description, and remove the test DSN. Compare the registry after each
+   step. Both input aliases write the same Description profile value.
+4. Open the SQLDriverConnect prompt for the test DSN. Change a connection
+   option, connect, confirm the returned connection string reflects the
+   selection and compare the DSN registry snapshot. Repeat with Cancel.
+   The connection prompt has no Description or registered-policy controls.
+5. Use Test database with valid, missing and corrupt files. Then probe
+   a valid unsaved path and cancel. Check the DSN snapshot and verify
+   that the probe did not create the missing database. The SQLite
+   runtime and copyable CIS build version should be visible.
+6. At 100% and 150% scaling, verify labels, focus order, access keys,
+   Browse, the combo boxes, and both dialogs' OK and Cancel buttons.
+   Report results for all six groups and include screenshots of layout
+   issues if any.
+
+The interactive save only writes Description when edited, explicitly supplied
+to setup, or carried to a renamed DSN with a nonempty description. A write
+failure keeps the setup dialog open or returns failure to a headless caller.
+Installer profile writes can partially succeed.
+
+References for [ConfigDSN](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/configdsn-function),
+[SQLWriteDSNToIni](https://learn.microsoft.com/en-us/sql/odbc/reference/syntax/sqlwritedsntoini-function)
+and [EM_GETMODIFY](https://learn.microsoft.com/en-us/windows/win32/controls/em-getmodify).
+
+## Alpha.17 ReadOnly (Windows x64, passed)
+
+Run test_windows_readonly.py with the matching local installer and test
+dependencies. The harness verifies the installed DLL and owns one temporary
+User DSN. On General, enable Open read-only and save, clear and cancel,
+then clear and save. Leave Do not create database checked throughout.
+Verify SQLConnect and SQLDriverConnect A/W, conflicting requests, main
+write refusal, TEMP writes, an existing attached file, reconnect, URI
+modes, absent files, WAL and unchanged fixture contents. Keep the log
+even on failure. A passing run ends with PASS alpha.17.
+
+On 2026-12-15 the installation and readonly logs for da3c18a matched DLL
+03a9d11a541128f375abd0a5fce86ffceeea21dc1765d650805e89a36f9e59b0.
+PASS alpha.17 including TEMP, SQLITE_READONLY on main and side, 01S02
+when requesting write access, URI, missing files, reconnect and WAL.
+
+## Alpha.18 DSN presets (Windows x64, logged checks passed)
+
+On 2026-12-15, the local build 0.2.0-alpha.18.test.local.16ed1d1 from
+16ed1d1175408fc51a95311bbf63c7bbe9b2ba16 passed the Windows x64 logged
+checks. The installer and both test logs identify the installed DLL as
+SHA-256 6d3951a139f51982bf09733029d97cbb12c589e0e6c9d651f6a9f5bf5ae3b42e.
+
+- All six preset test steps passed. The saved DSN values matched OrCAD
+  CIS, Legacy ANSI, and Standard Unicode. Manual ForceOEMCP and catalog
+  edits persisted, and independent settings kept their expected values.
+- The journal-mode steps saved WAL and verified the effective mode on
+  connection. Clearing the DSN request left the database in WAL.
+- The ReadOnly regression passed on the alpha.18 DLL. The reused harness
+  reports PASS alpha.17. It covered SQLConnect A/W, stored access policy,
+  main and attached database write refusal, TEMP writes, URI modes,
+  reconnect and WAL.
+- Custom selection on reopen and after a manual edit, intermediate
+  confirmation states, and tooltip text are visual checks. The logs
+  record the final saved values. No screenshots accompanied this run.
+
+Evidence in the shared tests/alpha18-16ed1d1/logs directory:
+
+| Log | SHA-256 |
+| --- | --- |
+| install-20261215-161410-771.log | 02f3e8f43f5a816bcca3d67222c16a3ffdaf0ab59c8753ff5ab670d82ea658c1 |
+| presets-20261215T131909.487815Z.log | 994efc5c060214b896f1a9b6127ddc5f44e68a75c2cf29c074ce10a3bd4ddd6c |
+| readonly-20261215T132333.245155Z.log | 19ffa214ef31adc718a71fee0a08fd420dcb8f5a31af546dca8e9fa424a167dc |
+
+### Test procedure
+
+Use test_windows_presets.py on a disposable DSN. Check preview rejection,
+each preset, manual edits, Custom on reopen, unaffected options, journal
+confirmation and effective WAL. Run test_windows_readonly.py again.
+
+## Alpha.18 Unicode search audit (Windows x64, 2026-12-15)
+
+Both suites verified the installed 16ed1d1 DLL against SHA-256
+6d3951a139f51982bf09733029d97cbb12c589e0e6c9d651f6a9f5bf5ae3b42e.
+Explicit Unicode functions and collation passed 4/4. Preview passed 6/6
+including OFF/ON/OFF across SQLConnect and SQLDriverConnect A/W, bound
+parameters, metadata, read-only behavior, incompatible AttachAs and
+expression index refusal. OrCAD application filtering is a separate test.
+
+Log unicode-20261215T133725.792964Z.log SHA-256
+ba4b13d624bb0c45df6a15a703e687082a7c6762c9371ecf51a1461be07cae36.
+
+## Alpha.19 SQLCancel (Windows x64, passed)
+
+Run test_windows_cancel.py alongside test_windows_odbc.py and
+test_windows_trace.py using the matching installer and manifest. Expect
+an unaffected neighboring query, HY008 on direct and prepared execution,
+busy wait and StepAPI fetch, successful reuse and unchanged fixture bytes.
+The test creates a disposable User DSN. Collect logs/cancel-*.log.
+
+On 2026-12-15 the local alpha.19 build from
+43dd72c3cac3ebdef5de5a31dc798fda6ddebe11 passed the Windows x64 test.
+The installed DLL matched SHA-256
+3125c05e9fd84a64dfca7a800e68e26eb725211e9e25a76ac1f5e4bbc767e220.
+The neighboring statement completed after cancellation of an idle
+statement. Direct ANSI, prepared execution, busy wait and StepAPI fetch
+returned HY008. Reuse passed and the test reported PASS alpha.19.
+
+The install log install-20261215-191823-400.log has SHA-256
+bf496c00a280dd14f6dadc8bd3bec3b804ad3c743a39db2f51a6298a3023c848.
+The test log cancel-20261215T161844.258315Z.log has SHA-256
+49e91c7d376a3f28ac74e0ff46bbc0ac3d95e1979bb99d8a1c11b03d31bafd94.
+
+## Alpha.20 statement timeout (Windows x64, passed)
+
+Local b6d705dcac904408d849774fdcffb9b3c5016542 passed with installed DLL
+99796bef7c6c2b3b62fc1c167a3fd47fec89404a440be994a24d9ccf38fb4c78.
+Direct, prepared, blocked and StepAPI calls reported HYT00 in 0.999 to
+1.008 seconds. Lock-first and lock-only waits lasted 1.507 and 1.501 s
+(HY000, native 5). The alpha.19 cancellation regression on the same DLL
+passed all four HY008 paths, neighboring execution and reuse.
+
+Log SHA-256 values
+
+8cd30311f71d1d9fd08ce5e001e1fc8faae2428d49d31092a4f064f2f8130b86  cancel-20261215T163217.527018Z.log
+c92e4cc78f188fd98d94eea54794d77caa9ba70b9cc69e28d35a498db64fc375  install-20261215-193106-643.log
+bf67ed12863e3b731323093ebfa5da38e23c3e0d37fab95f9a0fd8f0d9830903  timeout-20261215T163154.884015Z.log
+
+## Alpha.21 DSN query timeout (Windows x64, passed)
+
+Local 7f8ecc3bb15f4245da1765a61bea6b43458aba06 passed with installed DLL
+9e41b11f0c340b1310108d3d089de521c73833be5552727efb52cb7c43d1903e.
+GUI save/cancel persistence, A/W overrides, isolation, interrupted write,
+reuse, rollback and StepAPI passed. HYT00 occurred in 0.999 to 1.011 s.
+Lock waits lasted 1.514 and 1.503 s (HY000, native 5). The cancellation
+regression passed all four HY008 paths and independent execution.
+The logs do not assess visual layout or F1 help.
+
+Log SHA-256 values
+
+6922cd192364ba974a0e35e1eb4872c6d3bf43edbbd0f313167945d2a1338db5  cancel-20261215T164501.503763Z.log
+2d8c75242c917f16785fe7fa312f1dfb25eadae9df9c30f9a60370c043a8d081  install-20261215-194221-296.log
+aa1033990228ab0df38c8130e2816d8fa2bd8d7da5e94c32337a59c990c7fd5c  timeout-20261215T164255.105004Z.log
+
+## Alpha.22 parameter arrays (Windows x64, passed)
+
+Local a91c4221266235fb95a4f59fa301d8e104b1fb33 passed with installed DLL
+cf2c62002541b09c54cfada2d2a9ea2e688ee10628394bf9b7e6043773f9a0ae.
+Both binding layouts returned statuses [0,7,0], [0,5,7], [7,7,7] and
+[7,7,0]. The deliberate duplicate stopped at set 2 (HY000, native 19).
+Contents, reuse, rollback, cumulative count mode and all timeout and
+cancellation regressions passed.
+
+Log SHA-256 values
+
+28c05e71258970fe81b7579aacb811138833badd9559c3775a049c20d4a8528e  arrays-20261215T165437.998499Z.log
+0c751e43a971a9c8242c20495efb898f11a0ebc67cb2c81f3d255bacc0d8e299  cancel-20261215T165512.173147Z.log
+1e02c9006fa04f99aa75b0c382b6abd2e029414cb698fac604eea2691c06117f  install-20261215-195419-527.log
+9f953fdfb80b3490f1267ee899c97eed2514b5d7c53dbc772b8824ed13de71f4  timeout-20261215T165455.523298Z.log
+
+## Alpha.23 parameter binding offsets (Windows x64, passed)
+
+Local 598038ada86a3db10fc913fff306351a6ed1304a passed with installed DLL
+9636674073c177cc5abaee6e9fcf17600fe64ac151a8c22658869bfa596ccc3a.
+Column-wise results were 5,NULL and 9,10. Row-wise results were 3,NULL
+and 5,6. Both zero and cleared offsets returned 1,2 in both layouts.
+The alpha.22 status, reuse and rollback regressions also passed.
+
+Log SHA-256 values
+
+4678766b832865cf485503ae0ef57a53399a1bbfcade1b8fdbd70e4c810979bc  arrays-20261215T170314.883738Z.log
+a716460fc1d8d44f989133aad00ffbdae711d9106cc104294df5a349b4647334  install-20261215-200300-095.log
+
+## Alpha.24 deferred parameter arrays (Windows x64, passed)
+
+Local 9c1a5874856d8b9eca6f39da72ecdb2eb2daafb3 passed with installed DLL
+f70bc9eda76dc2c00b16200410161ddcbe30933d2cbf6f98b45ab0447c617664.
+For each binding layout the driver requested sets 1 and 3, stopped at
+the expected duplicate on set 2 (native 19), then requested set 3 in
+mixed reuse. Token, exact values, offsets and both rollbacks passed.
+
+Log SHA-256 values
+
+aa8b105b06858da1b5f8904ac2ec5354bee0cb590113c615ae2cd7aa63e446fc  arrays-20261215T171050.831085Z.log
+5eb7af526dc999d9cdb68f66524d1fa9fd2770987211cae50941c76593753305  install-20261215-201038-317.log
+
+## Alpha.25 binary SQLPutData (Windows x64, passed)
+
+Local af1cd87f300280b8f9af36c3680d245bb1bf0662 passed with installed DLL
+2d8b957916508f5c13817906f2995746772a983e3e5d08bc064dd46dd186bbf5.
+Unknown length, empty BLOB, NULL, reuse and known length passed.
+Both array layouts passed offsets, deferred requests and rollback.
+
+Log SHA-256 values
+
+11a5723dad7729bbc382d0a02b931608a6b045927a52ca4352ddeeb720794b4e  arrays-20261215T171740.803269Z.log
+7c748d639e15e4e20b1c4b7213064a52a3e493aaeed61186d33f2875584d6922  install-20261215-201718-353.log
+
+## Alpha.26 binary length mismatch (Windows x64, passed)
+
+Local a86521b911bab3de3ae5550b6589f36748c800ac passed with installed DLL
+9cf7f0535892701b4984a0d41df9fec289da1f72e68941f221d7e2111f2d584b.
+The 4, 5, 6 and 5 byte sequence returned 22026, success, 22001 and
+success with 0, 1, 1 and 2 rows. Both consecutive binary values,
+variable lengths, offsets, deferred arrays and rollbacks passed.
+
+Log SHA-256 values
+
+cd17aca316d0c0570af690b1a3f382e940573a3efcd019a0968272a9eadf5294  arrays-20261215T172606.801198Z.log
+6dfcaf4b7e125933fe717a207d46ed529067cd7a245407bdc0b4b907f40f536d  install-20261215-202549-923.log
+
+## Alpha.27 variable text input (Windows x64, passed)
+
+Local 83189aa87f087e7ce5d756d02d8afe1a737e521e passed with installed DLL
+3ea442a878452889ad6d1a6c5883abc353fb7fd5e7bb12aca1f1a3a4bb1ac89b.
+Both encodings passed split characters, empty, NULL, repeated SQL_NTS
+and reuse. Binary lengths, consecutive sets, offsets, deferred arrays
+and rollback passed in the same run.
+
+Log SHA-256 values
+
+384ef2bcdbaa9c9ff154d5245f86cc2d7cefd50b41bc18696d5f8a05c818dedf  arrays-20261215T173301.570072Z.log
+58fd96f3f72e393217e0074873cad371624fd736d75ab10c391c71dbbc342ffc  install-20261215-203233-883.log
+
+## Alpha.28 declared text length (Windows x64, passed)
+
+Local b019fc963fd02e806bc621aa5257b8a18883beaa passed with installed DLL
+624097c454f0b043966eac4aa1058109f94777334a87705b948d6de10b8a88f6.
+Both UTF-8 and UTF-16LE returned 22026, success, 22001 and success
+with 0, 1, 1 and 2 stored rows. Alpha.27 regressions passed.
+
+Log SHA-256 values
+
+9483be1d96692b6f15a9d9f5de754f0ecaac16fd5363fa089915f047a1de1961  arrays-20261215T174159.517777Z.log
+c796197328a0044acf9f83a5f3461dcae00025566e3dea2daf8bf096c32fd54e  install-20261215-204147-475.log
+
+## Alpha.29 embedded NUL input (Windows x64, passed)
+
+Local 2ea08db3177d00a57b393f11b0bdd50ea75a5453 passed with installed DLL
+5c3c3c667bf64a4c03af160e90b0aaf7a6cd45a5d5dc2ab6b05ec51c1ffd83c0.
+Variable, sized and SQL_NTS cases passed for both encodings, including
+the alpha.28 regression suite.
+
+Log SHA-256 values
+
+e328eb6f38b9e8794d98ec8e7e340722f1dd47ad9620faa42f5593282b708c95  arrays-20261215T175629.920033Z.log
+3da573935532d118ab1f03fe6db1eb059ddcc6b7dd9c7b791ee417bef7adbe1a  install-20261215-205618-527.log
+
+## Alpha.30 embedded NUL retrieval (Windows x64, passed)
+
+Local 1fca54eedc3865f10e99abdb857366009f9721dc passed with installed DLL
+7b4ecdab97c3f3aea5b7da6d348b1c64520599f513d4351f417229ca4e9db5ba.
+All eight combinations of StepAPI, OEMCP and CHAR/WCHAR passed 64 rows
+each. The alpha.29 regression suite passed on the same DLL.
+
+Log SHA-256 values
+
+b7382be741ee4c67ba19c6929084cc9387440211a20ba90effff9bd8169d8d37  arrays-20261215T180758.633283Z.log
+b462657213ce1a983ee5c891df3d57c2b33f721c13d3e0d3af843193a815ceda  install-20261215-210747-880.log
+
+## Alpha.31 directly bound text (Windows x64, passed)
+
+Local fd54f8d0e7c5b22c0b5509a4a89a1abdad633d55 passed with installed DLL
+11a942edd9319b44e57c06020bacaf34cd2abaf73b22ce805c140f1be7c9ce46.
+All four bound text groups passed five executions each. Eight embedded
+read groups passed 64 rows each. Previous parameter regressions passed.
+
+Log SHA-256 values
+
+09653d0dfe693c48d5f996a63280c8c33e1373e947f6cd4c1c75861bb94f587f  arrays-20261215T181317.898790Z.log
+7445f8b8c77927852915ae313b0cc1c0b953531bab39a1427e0c75051abf1691  install-20261215-211305-759.log
+
+## Alpha.32 odd WCHAR buffer lengths (Windows x64, passed)
+
+Local 11c96375d9e54e1824a23ca677abdb3ac697b446 passed with installed DLL
+201e21bbb44830948253e2047be53638586f292c5157947dba0792aff5f8208b.
+Both StepAPI settings passed 64 rows with odd buffer lengths and the
+alpha.31 regression suite passed.
+
+Log SHA-256 values
+
+014d2062b4e2e735511a8d044ed32568fdd77efa9c4bb8b958592afc5f70efa0  arrays-20261215T181842.889694Z.log
+785f625018fc23b7b2ca2eb50c160e3695f848e5db39d0c4937acef945eeafdf  install-20261215-211831-952.log
+
+## Next acceptance block
+
+Audit rowsets, positioned and bulk operations, transaction handling and
+advertised capabilities together. Test supported operations against actual
+results and explicit diagnostics for unsupported operations. Include both
+row-wise and column-wise bindings, status arrays, offsets, partial rowsets,
+rollback, and StepAPI where applicable. Descriptor APIs are currently stubs
+in the driver and need separate capability and Driver Manager investigation.
+
+## Alpha.33 rowset and capability checks (Windows x64, passed)
+
+Local 123fccb7ca9f7f3c83c40da3eea777c23dd09368 passed with installed DLL
+66ef30f42c361ffe40e233ab03f0ac587716e865fd03d41bf42d1ded30e0fd3d.
+SQLSetScrollOptions capability, row-wise and column-wise rowsets, partial
+sets, positions and the alpha.32 regressions passed.
+
+Log SHA-256 values
+
+902b200aa9122029ee9e28588d12e6bda2d60bb19cd442ad56673d21bd257a79  install-20261215-213415-490.log
+93e77441cc8289415f2b45a01ab48aaf1f338dfc73daf5184ebf629c2af053a2  arrays-20261215T183428.316265Z.log
+
+A later reinstall attempt failed its checksum check before launching the
+installer because the copied PowerShell script had an empty expected EXE
+hash. The package hashes were unchanged. The verified script and its
+checksum file were restored, and the previous copies retained in
+logs/pre-repair. Failed log SHA-256
+e89384504195e20589bbe6be570d21ecefd6f0ad6b186d864b4d2cbc2a5fb5b8
+install-20261215-215223-078.log.
+
+## Alpha.34 positioned and bulk operations (Windows x64, passed)
+
+Run test_windows_arrays.py against the alpha.34 DLL. Check all four bulk
+operations, positioned changes, row-wise and column-wise binding, partial
+rowsets, error statuses and rollback, Unicode, BLOB, NULL, ReadOnly,
+composite keys and WITHOUT ROWID, plus the previous regression suite.
+
+Windows acceptance ran local 52e75f4acc13e2d0ca97b333e0f2531587a15f6e
+with installed DLL a2efae029734db1767fa833e35d2251ec9d62e69c6f1fc8848529d3c7a96010f.
+Both binding layouts, all four bulk operations, positioned changes,
+partial errors and rollback, ReadOnly, composite keys and WITHOUT ROWID
+passed along with prior regressions. Expected diagnostic messages
+included HY090, HY107, HY111, HYC00 and 25006.
+
+Log SHA-256 values
+
+97df0795905560152063670027b8a51dabdfb4c9daf91a89581e515b99020c8a  arrays-20261215T191702.787660Z.log
+cb0814741d0a8195be8037bb16da2b24416bb987863a315ed4acee42ccf065d2  install-20261215-221651-336.log
+
+## Descriptor investigation (Windows x64, completed)
+
+Run test_windows_descriptors.py against the installed alpha.34 DLL.
+This is an observational diagnostic, not a descriptor conformance test.
+Each potentially failing call runs in its own child process while the
+parent retains ownership of the disposable DSN and database. Record all
+return codes, diagnostics and abnormal child exits before choosing an
+implementation and compatibility strategy.
+
+All six alpha.34 workers exited normally. Five descriptor functions
+reported unsupported. Explicit allocation failed without diagnostics.
+All four automatic handles returned IM001 on SQL_DESC_COUNT through
+the Windows Driver Manager.
+
+17c7d210992e63135777ee7d6012082e92d4cc3e0e5374a0c3fc21132d60858c  descriptors-20261215T192151.984715Z.log
+
+## Alpha.35 descriptor bindings (Windows x64, passed)
+
+Run test_windows_arrays.py for capability flags, all four automatic
+handles, result metadata, explicit allocation, copying, binding changes,
+invalid length diagnostics, restoration and both lifetime orders.
+Require the existing array and bulk regressions on the same DLL.
+
+Local b643722922f1853ef5b01458ec12a6e5d3b36017 passed with installed DLL
+d461aacdf26c7497961f79a86620e5d75ce1673467810e98cddc2f2889fa4fa1.
+Descriptor metadata, copy, bindings, lifetime and both layouts of the
+bulk and parameter regression suite passed including ReadOnly.
+
+ce7fb45ca27de5db13d7c0e65f444a9d01c5bc2fa65a2a214cba2360fea5526d  arrays-20261215T193846.832331Z.log
+5b1dc3ae7b2383dd54892d6fa037b3223d6d46ca386b48ca844002dc88ff83c1  install-20261215-223833-672.log
+
+## Alpha.36 legacy arrays and scrolling (Windows x64, passed)
+
+Run test_windows_arrays.py. Check SQLParamOptions execution and processed
+count, SQLSetScrollOptions, independent ARD size, full and partial
+SQLExtendedFetch including status and bounds, read-only positioned
+delete rejection and unchanged contents, then the alpha.35 regressions.
+
+Local 6226c0f38e24d37e806d59e6179b9bb6fab9a3f0 passed with installed DLL
+6122deb9672b0dc679b1b8ff0cd1fa14ce80cf8a5b87d4fee8324ad84357cbd4.
+Both legacy APIs, descriptor, parameter and bulk regressions passed.
+
+f694cfe60bc4bf25a211b3df893fbfce8e59d9daec1dd33a2ec2ffb4e909bcf6  arrays-20261215T194719.330643Z.log
+90b51ba7426300d960acb47a5eafff0a34da0f41fa3bc335f2ab4ad143f9daa8  install-20261215-224643-368.log
+
+## Alpha.37 browse connections and metadata (Windows x64, passed)
+
+Run test_windows_arrays.py. Verify the browse prompt, cancellation,
+completion and DSN connection, cursor name round trip and truncation,
+origin fields, empty column grants, bookmark record zero and timestamp
+subtype. Require the alpha.36 regressions on the same DLL.
+
+Local ba2844b43e9ca6da3703455d211dc763a7b2623b passed with installed DLL
+b204dd9310130337855419785a194e16cfa92b028eeadd206c798fa5852c3f2e.
+
+8a0d5ea43ddad1db194097826330e266709621f13831d647a059ebebe399e802  arrays-20261215T195802.809298Z.log
+1f5ffc84edebf8ef4fa1df77b0e2739cd917543b4ef597416bf21c971bc11dc1  install-20261215-225750-630.log
+
+## Alpha.38 separate descriptor buffers (Windows x64, passed)
+
+Run test_windows_arrays.py. Require separate ARD and APD pointers, descriptor
+copy, both binding layouts with offsets, NULL, empty and nonempty values,
+and the alpha.37 regressions on the same DLL.
+
+Local ffa9fa7b14cc61dda2b7ad292234161accd06d8f passed with installed DLL
+0dade0f663669e4cae0ecdd5979f3d8fa1d3be16fcd7ebec910712f4539568b6.
+
+9ebc533229576aae7a790249124af00f4b86de5922d9fc1ebd2f4f0c26a8e9ad  arrays-20261215T200643.361548Z.log
+f598aaffc0e8ecbc2049623125aa6bc5d1e14ddfde4fcb48ad04a825fefa65f3  install-20261215-230631-835.log
+
+## Alpha.39 shared application descriptors (Windows x64, failed)
+
+Run test_windows_arrays.py with two statements on one connection.
+Require shared ARD and APD edits, row array resizing, restoration of
+automatic bindings and fetch position, survival of statement release,
+HY010 during deferred transfer, and all alpha.38 regressions.
+
+Local 6319902115d3edcafb6ab2766bee4f60dd50e231 installed DLL
+171b627c8d97c053cac7703316b2c8cc913adb1277bf45562abd57ee7750f4db.
+SQLFetch raised an access violation at test_windows_arrays.py:833 after
+freeing the shared ARD. Disconnect and temporary file cleanup also failed.
+The failing module was not identified by the Python traceback.
+
+417004ed5ccc9068405a5cc02c20183f274ec94a35a06ccff77a65a3d4978f35  arrays-20261215T201525.774521Z.log
+a99e23e7e933db905c5f36d114a80901715d0d297b34ea1cd19a3a235f173092  install-20261215-231512-748.log
+
+## Alpha.40 shared descriptor release and header copy (Windows x64, failed)
+
+Run test_windows_arrays.py. Require implicit release directly via the DLL,
+explicit detach via the Driver Manager, application header copy, the
+remaining regressions and implicit release via the Driver Manager in an
+isolated process. Both statements must fetch their third row into the
+original buffers. Preserve arrays and implicit-dm logs even on failure.
+
+Alpha.40 failed on Windows with verified DLL
+4f109e8c322026f373a2d5ab53f890285c1ec5d52b99ea77c014702e115ccc0e.
+Direct implicit release, explicit DM detach, header copy and the remaining
+main suite passed. In the isolated DM process, SQLGetStmtAttr for row
+array size on statement zero failed before SQLFetch after implicit free.
+The traceback does not identify the faulting module. Run --release-matrix
+against the same DLL for both, first-only and second-only detach. This
+focused comparison does not replace the default acceptance run.
+
+4ce876ffe95542cdca34799663b1202bb8d41163ca6ff472c507ee861208d5aa  arrays-20261215T202335.670893Z.log
+65ec4fdbe127b5d89aeabd89b11fcc236e547986a11fd5f911eca78540459cbc  implicit-dm-20261215T202335.935471Z.log
+cb970f34fd4ae80f51ba2d8b7bb4b9ae327e80ce9454d6594c0557ef08248200  install-20261215-232324-400.log
+
+### Alpha.40 focused release matrix (passed, full acceptance still failed)
+
+On the same verified DLL, release-check.py from 4db0ecc reported exit 0
+for both, first-only and second-only explicit detach. Both statements
+restored their row array size and fetched the expected third row each time.
+Implicit release with two associations remains an open Windows issue.
+
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T203021.117975Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T203021.290274Z.log
+7d4d2cf48584661dd27403f3102dfbc7cf5f9d7a3799059f8ac7ebed78a2bca6  release-matrix-20261215T203020.962103Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203021.458699Z.log
+
+## Alpha.41 metadata and bookmark bindings (Windows x64, explicit detach passed)
+
+Run test_windows_arrays.py --explicit-detach for IRD and IPD fields,
+agreement with SQLColAttribute, 64-bit bookmark binding and copying,
+the main regressions and all three explicit release cases. This mode
+does not run the unresolved implicit DM release with two associations.
+The default invocation retains that test and its failure gate.
+
+Local 15af30251bdcc862f7285e1bbc39d1fce68defb5 passed with installed DLL
+78ad68acd03e6895110546ca1cf581d720dc06d9794d79134991a0247e9d99c3.
+Both metadata and bookmark tests passed. All three release cases returned
+zero. The implicit two-association Driver Manager case was not run.
+
+a2ccc0ec86f149b0705e1dacc9a52f6d9145457f230de7526ec24d9370f746b0  arrays-20261215T203952.723015Z.log
+e6b0fa0fcbaca8a52f8d2b4e5430e8b8fd4ec995558f3000fa0c69e3f2708b0a  check-20261215-233952-387.log
+3e45d68854febe0e664fd05c23cd448e8b62f458160f36f1bc8e7efb888f9a74  install-20261215-233922-374.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T203953.012273Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T203953.182924Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T203953.354493Z.log
+
+## Alpha.42 mixed application descriptors (Windows x64, passed with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require two successful
+mixed ARD/APD copies in opposite attachment orders with row-wise and
+column-wise buffers. Verify that a partial final batch inserts exactly
+one row and preserves NULL and empty text. Require HY010 on a competing
+fetch during deferred input and successful resumption at the first row.
+Keep the alpha.41 regression suite and three explicit release cases.
+
+Verified aeaaea783773489ac544140a960234b624b4face, installed DLL
+3361262187afc7f34de71438eec23efc12766399410565a12ca80f28735edc99.
+Both mixed layouts and deferred guard/resume passed. All three explicit
+release cases exited zero. Implicit two-statement release remains open.
+
+1fc67740b336c3b580f2d4d9becaf16f4d08ce4452f4dee490cc0251db0646cb  arrays-20261215T204902.031974Z.log
+998446da6a55e5d11592ad546a8877bb6c45bb8bd82f261573f1e4b788d85055  check-20261215-234901-676.log
+de957f61958f7fcb5e9781231d992e85294ff5709519c649de50c64c98ab7c85  install-20261215-234847-149.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T204902.321434Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T204902.503229Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T204902.681138Z.log
+
+## Alpha.43 static scrolling (Windows x64, passed with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS static scroll,
+including relative moves after SQLSetPos, 01S06, partial rowsets, SQLLEN
+extremes and changing the array size. Keep all alpha.42 checks.
+
+Verified 6f910a258b1c142cb5a42132f8f890d45fff0043, installed DLL
+7615d7c0865acbc048bbec878fd8ae5a77485b25c37d615809782cd75be49a56.
+Static scrolling passed. All three explicit release cases exited zero.
+Implicit two-statement release remains open.
+
+6f7c9e8b8d2d8a43e3b036e744d647c9865d257f1bd796d36243e19334bdb64f  arrays-20261215T205608.863692Z.log
+4d957453f60cef33e802e1c99882d34a36b5b77780b7ad80815000a053a1b415  check-20261215-235608-509.log
+2df341365339217d822db3fb8c6e3167e7c5e9dac30beb56e48913ad72bafb73  install-20261215-235555-851.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T205609.145450Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T205609.320442Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T205609.495546Z.log
+
+## Alpha.44 positioned SQL (Windows x64, passed on retest with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS WHERE CURRENT OF
+and PASS quoted identifiers. Check prepared reuse, partial batch, 64-bit
+key in column two, invalid position, wrong table and TEMP shadowing.
+Keep the alpha.43 suite and all three explicit detach cases.
+
+First Windows run on ada6c67, arrays-20261215T212050.859007Z.log:
+both positioned SQL cases and ReadOnly passed. The final byte comparison
+failed before the release matrix because the shadow fixture committed
+main.shadow44. Reproduced locally. Retest the same DLL with the fixture
+rolled back, preserving the final file comparison and release matrix.
+
+Retest 78e92af on ada6c67 passed with installed DLL
+862d794fe7b0eaefcfdea61bff6b340de57e478fbfb7b807e3cf382e8a4c8d78.
+Both positioned checks and the final byte comparison passed. All three
+explicit release cases exited zero. Implicit dual release remains open.
+
+2aaab22a551f17f4c6b2d6a87550d9ff9afec20198c8ce08ff7b8b1eda9ee1b6  arrays-20261215T212524.053108Z.log
+da74320d9bdd7763b72fb7e168e19fb18c8ec78b7f1fee121b87085468e7506f  check-20261216-002523-729.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T212524.330392Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T212524.505399Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T212524.682391Z.log
+
+## Alpha.45 composite positioned SQL (Windows x64, passed with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS composite
+CURRENT OF on a filtered WITHOUT ROWID table, preservation of adjacent
+keys and rejection of incomplete keys and key changes. Keep the final
+byte comparison and all three explicit release cases.
+
+Verified b79ebe1638d53db7e6dd60932804c2f19b4d6afe, installed DLL
+70c837c30c07f3f80296b869c6813d7d4e6b11db76bffeb7c29f0d432e662133.
+Composite keys and final byte comparison passed. All three explicit
+release cases exited zero. Implicit dual release remains open.
+
+aa08d3109ab1336f353021b01fb77ffad2394ebc51d9b4955c97a08dc8eba829  arrays-20261215T213851.756571Z.log
+9985d0df9d1ad34871c99bed67780f3e5a8c3a8690426d5656c08f21d9109b17  check-20261216-003851-397.log
+f49e495b16968ba7b919f0a6c61e1864f2295eb61b736933d101d635cd578370  install-20261216-003836-958.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T213852.051923Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T213852.239645Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T213852.417393Z.log
+
+## Alpha.46 typed static keys (Windows x64, passed with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS typed keys
+for adjacent doubles, empty and zero-containing binary keys, preservation
+of empty text and two NULL-key rejections. Keep the alpha.45 regression
+suite, byte comparison and three explicit release cases.
+
+Verified 230f28cd18500cdeb8bd42f5657c71285b6649b7, installed DLL
+c36e4cface953b0be8d4a706a6d36c5daee058e2c0ea4f3cdc790bbcfb1e617a.
+Typed keys and final byte comparison passed. All three explicit release
+cases exited zero. Implicit dual release remains open.
+
+0f119ce8dbea141c59708dd521856a4c621cc8ec45ffa91f1b602f6fc17375e5  arrays-20261215T214533.125293Z.log
+302c73da2351060a514a578e253fe404639202391dbb1be482df556acf2c2a0b  check-20261216-004532-791.log
+b2df9216775ce42ba3846a10c0ff050420feaf4c9e6e23e9784bd08bc3912ede  install-20261216-004518-860.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T214533.408539Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T214533.590627Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T214533.770016Z.log
+
+## Alpha.47 multi-column positioned UPDATE (Windows x64, passed with explicit detach)
+
+Run test_windows_arrays.py --explicit-detach. Require PASS multi-column
+CURRENT OF and PASS positioned REAL and BLOB literals. Check parameter
+count and order, reuse, quoted commas, invalid later assignments and
+CHECK failure without partial changes. Keep the alpha.46 regressions,
+byte comparison and three explicit release cases.
+
+Verified b82459291cab3230bed9ed6adc01ff1272c1cb6a, installed DLL
+a950e3fafdcad44a40b8b1065477ffaa79a448a47fe6f530d1a30315a2162296.
+Multi-column updates, typed literals and byte comparison passed.
+All three explicit release cases exited zero. Implicit dual release remains open.
+
+c7edf8a00a3b10eac80a151b0cb85a870cf6fae96ec485670ee217805bd605fe  arrays-20261215T215117.631096Z.log
+02fb6b6057d690584ba579481e8c26a6d677bc4f2b328d007edd215b469cd4e1  check-20261216-005117-312.log
+86adc2f7f7ff9d6249a9c053998a41242a3b3348ebe5f3dc994d82b75c49ddd1  install-20261216-005103-380.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T215117.925101Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215118.107063Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215118.286454Z.log
+
+## Alpha.48 cursor state (Windows x64, explicit detach passed)
+
+Source 2da4cea23a5a425e385433dfd36e40f5c55e5814. Installed and tested DLL
+fe9f63f214252cc941b40766e316b15b6fda7d012fe31e2ef26fff5c117aa1fa.
+Cursor positions, option widths and insensitive snapshots passed for
+both StepAPI settings. All three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+0a1b0e4f75343e2b8978ea4d6ac588def193b00840fa6465d4d14515d81fb642  arrays-20261215T215833.790278Z.log
+61eeeb5cc769e73787941a3a0913303cc2d1c28078be8cfb25d2623ff41bb201  check-20261216-005833-429.log
+4de94d0d5c12594bb63f358778f7529da6a2001bb6853fb1380c09278dc46cb2  install-20261216-005822-518.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T215834.088031Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T215834.274619Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T215834.454869Z.log
+
+## Alpha.49 maximum length (Windows x64, explicit detach passed)
+
+Source 4f4ab0e5fa8edd6ef7cef1d5cff2ac8434807c6b. Installed and tested DLL
+ee9f1bcadc3cd17eac0740cd86c642573c5070ded6e297b9c2bac9d4502eb97b.
+Maximum length tests passed for StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+b1f177909f6a3a19fddb10cd5b1a39c4a380b1fca266383dec871d632aa60ecd  arrays-20261215T222222.514770Z.log
+0eed7c59cf94572b81aaf32af21efb5066097ce8edc5b52249e2d189404dcb6f  check-20261216-012222-166.log
+e5db2c8db0fe6cca2e7fd63737176a61fb54f6afb2763289b04c97348c35c503  install-20261216-012210-480.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T222222.816556Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T222222.999563Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T222223.194572Z.log
+
+## Alpha.50 connection defaults (Windows x64, explicit detach passed)
+
+Source 4371d70dedde530bf8c91b66cde84ca69b85b5f7. Installed and tested DLL
+69593ea9bdae6921ebf67bce511284fcb142360f028ac042152eff5ec7c66e4f.
+Connection defaults passed for StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+855ebdd2cb4b3c082ca80c071df9e936bf507b9678b5fd4431b983981e52e834  arrays-20261215T222855.640845Z.log
+be946eb5b987122bfeca5c400b36e5bf7adf68e83e5f729053045896c3339c9d  check-20261216-012855-301.log
+f08a2f605d7b52b3a397ab3dca7f54e3569672aa694e8435f85096256a2b5c0a  install-20261216-012844-209.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T222855.934806Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T222856.117645Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T222856.300164Z.log
+
+## Alpha.51 cursor defaults (Windows x64, explicit detach passed)
+
+Source 634874f2de93f3abc4a9d3e3b2dde609e76e98c4. Installed and tested DLL
+e398da2c59121d92828c7eb0e7cf3fb92c390163f85ee5f6915f436fd681e3d5.
+Cursor defaults passed for StepAPI 0 and 1. All three explicit detach
+cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+6552a577d33185266eaf93675101985116e4066901fb15ac02762938373a15c4  arrays-20261215T223417.468827Z.log
+fb2877076d385cfe86383adba217041b54ae4244f8ae33dbca32a289189906ff  check-20261216-013417-155.log
+7088cab2a0b0fc70ce86c9c6c5c9b31f33b1b921903e3b699250523dcfac6153  install-20261216-013407-020.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T223417.778641Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T223417.968987Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T223418.155204Z.log
+
+## Alpha.52 extended array defaults (Windows x64, explicit detach passed)
+
+Source 9ec30d02e18de62ab14c1f81ac7c91f416c54ac8. Installed and tested DLL
+909635cadd9f25cdde71fb09e62511ef438a5ab4dadef3b296a7564552056ce5.
+Extended array defaults passed for StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+a7f83071d62220ec9aebaf755ad2a061932ff48c6ac05d697a1e63a0dc8d62df  arrays-20261215T224005.432420Z.log
+06f32164a7724b33c563741edc5d1794ac9ecc38a4d0b3ca27cc3986f1866d12  check-20261216-014005-095.log
+dc419cec22316f1291e0a8b15582cc6f84f223fee568916140c0c64d9818818e  install-20261216-013954-744.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T224005.742303Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T224005.926409Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T224006.119459Z.log
+
+## Alpha.53 explicit refresh (Windows x64, explicit detach passed)
+
+Source 563a627ef3e6663eacb2c5c7efdfa223f8994cc1. Installed and tested DLL
+a0dc052155b6091e9f9e130ea3b25df1e620baf97dd819dfccc87636d340cc26.
+Keyed refresh, composite keys and snapshot fallback passed for StepAPI 0
+and 1. All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+893978325b8d671e6b4ecbd9bc57c6ac91aca56a8098c7778d11163a9df6f2b2  arrays-20261215T224850.812518Z.log
+f9756a00690af04065b1200153ec6229cd5f90d30f575f80d4c75a6e297615c0  check-20261216-014850-455.log
+13a4a95a800dfcde7b313c0fc445be1fefc4a35f6ff1d9b259d52961dcf53f79  install-20261216-014837-252.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T224851.132265Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T224851.329185Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T224851.513789Z.log
+
+## Alpha.54 deleted cursor rows (Windows x64, explicit detach passed)
+
+Source f3a2c272d9979f9c945d6eda6494984c69eb723e. Installed and tested DLL
+adbeb9852be8a390d5fce8a4a1af40fd0fd4898043d87f2a608000fcfdbd0006.
+Deleted slots and reused keys passed for StepAPI 0 and 1. Stale bookmarks
+were rejected for both binding layouts. All three explicit detach cases
+exited 0. Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+0ddac0043f9cc6a99f23238cfc7f33dfc8b2befb3abd8addfa61a90d73ce7341  arrays-20261215T225543.386316Z.log
+abb71ffd8f838ede0a78fa443c1871daace2f7942e9a4b45a168e8fcddf7a273  check-20261216-015543-033.log
+f614142f6e268acfb134cbfe0cbd27b1dee154d9bd28d220268984adc8ebd655  install-20261216-015531-504.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T225543.698931Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T225543.900231Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T225544.087283Z.log
+
+## Alpha.55 scroll and snapshot defaults (Windows x64, explicit detach passed)
+
+Source 838ac6b94a6d8535008308442f02fb1c1a1c2fef. Installed and tested DLL
+fed8980fe9e7e9863667be732c1cff194dc6b3d7d2fb96b2d1e1eb97216cc68f.
+Scroll and snapshot defaults passed for StepAPI 0 and 1. All three
+explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+37dd5cd267a95bda3e758c8ca72b29786685ed7aefd3c6ab2cb50a00b63cca1d  arrays-20261215T230112.757418Z.log
+f4a2c2ae21851cd7ee7da21138f8246bb30453886678567b9a1fd5fad920ebe3  check-20261216-020112-426.log
+11f26ff1991e25db949346c9eb80be708ae380c260ef89d74cbf12b927f1d153  install-20261216-020102-464.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T230113.069300Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T230113.270976Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T230113.455725Z.log
+
+## Alpha.56 keyset cursors (Windows x64, explicit detach passed)
+
+Source 5697f311c87e0bb5e4a06e5288bb5fbde0c3f292. Installed and tested DLL
+ab0e235237a01df574b31916e2458a25e22ef6284e41db44b17087bb5df1ddf8.
+Keyset refresh, membership, fallback, bookmarks and close passed with
+StepAPI 0 and 1. All three explicit detach cases exited 0. Implicit
+shared descriptor release remains open. Log SHA-256 values follow.
+
+a85d349f44ce6b8e2e84223990cf40fc207859a3c166fdffc51fb168343940b8  arrays-20261215T231025.887619Z.log
+bbc83cb3f3208e1a321c90618ff5510e7002520f862ca60683d2a1f86b474205  check-20261216-021025-538.log
+c2c6ac751b62dfad1e9f6ff9bd24a0ad577235b381ce126351f53c0a6c159fed  install-20261216-021011-835.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T231026.201303Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T231026.387787Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T231026.577719Z.log
+
+## Alpha.57 cursor lifetime (Windows x64, explicit detach passed)
+
+Source 436a50cb3d3ad5f24b66f2124ac80f93954d24ab. Installed and tested DLL
+a4f4ed449b8b8954a79c58be0b4a5f1c523fbb49f1cbb3b92886c4ea471cc9b1.
+Cursor lifetime, keyset restoration, membership and bookmark tests passed
+with StepAPI 0 and 1. All three explicit detach cases exited 0. Implicit
+shared descriptor release remains open. Log SHA-256 values follow.
+
+6c124bc299d17c5c25627f4a8e156b891d70cd9103990124dc52a722bc900dff  arrays-20261215T231736.965935Z.log
+52073d0745778d6d8c09e95077931225d8b2f52176ba62213396f5b42b156665  check-20261216-021736-605.log
+a7881b1e5c0190a224205cabb397f28caca88c30ffe9d01f4ffa4d8797798e22  install-20261216-021724-139.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T231737.294940Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T231737.494959Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T231737.682331Z.log
+
+## Alpha.58 dynamic cursor (Windows x64, explicit detach passed)
+
+Source 9274763eb2fe602506d662cfa0158c8881361f95. Installed and tested DLL
+e4e125c1bb09b0ce9e552f4b30b3628822e3392d53fa80e6c6b86d3ae3faf59f.
+Dynamic cursors and sensitive fallback passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+4eb08033d881d067c2a18d33d7d8e22d0acf621c828c1c3be082479ac2e9c342  arrays-20261215T232547.250247Z.log
+b41194db723e0b212d4b3effe7187f258e656a867e0f279dee7ae2404c288a88  check-20261216-022546-886.log
+900437caeca48564f433347a16c6a7b584c1f25127d7adbf3d96fc1059f7bf0e  install-20261216-022533-094.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T232547.621382Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T232547.813305Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T232548.003013Z.log
+
+## Alpha.59 limited results (Windows x64, explicit detach passed)
+
+Source 6996fc2c1ddad41f2f438d5436aca22ba686405b. Installed and tested DLL
+e098a0f98a2c536eb7641f53510983119e4ee63bd4d75bd1195db05e2bf8f5b5.
+Limited prepared reuse and dynamic results passed for StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+eb5f77fdff47157ead6ebc785a303e43ceb56e73904a93e9e0812b39709a2b78  arrays-20261215T233105.270136Z.log
+6e398578854ea13d361a88828e97d07d7a9faf3dc0ceae5e3d82551c9ce79786  check-20261216-023104-931.log
+6ff11447a2d3bbf5e519b45b930a30970e7fdf6d395fe9abb90ea7a75e2e9547  install-20261216-023054-073.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T233105.616160Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T233105.804569Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T233105.994101Z.log
+
+## Alpha.60 dynamic parameters and bookmarks (Windows x64, explicit detach passed)
+
+Source 39e811e55b210bf0a64e609d90634be4cafda0e6. Installed and tested DLL
+be7e56e061585b3f45989c6ac2590f76ec86e3eb767b0c9cc01441ce378c0e32.
+Parameter snapshots and variable bookmark reads passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+5369d91bf00c8259aa2b01897822c6ffab2114d6e5bdfdac812b241036c4c838  arrays-20261215T233730.889326Z.log
+972867f39ca72e4348e5526b6e26c74cad9e42725ea97bc67336efd8702651ac  check-20261216-023730-531.log
+f8f1d9222c9d20a44f4971e1428757cb800e4354a805d3cd58e71cdc95b002fc  install-20261216-023718-966.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T233731.219481Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T233731.409161Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T233731.601089Z.log
+
+## Alpha.61 dynamic bookmark writes (Windows x64, explicit detach passed)
+
+Source bbebbeaa25a7d7e5ef82b1f4c888c1a098a3e2c2. Installed and tested DLL
+48ce4e994712535f971f520faa997493e8c1bedb5a15ce8c2ff6577b5ae91b5b.
+Dynamic bookmark writes and membership passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+e84eb6afe064e5f047f48ac2b08935dd934b73a0db4d78cd98ab40c283f61b97  arrays-20261215T234526.771085Z.log
+5c5c635997841a3b2a7face79deb774711dbd1ea9b7f183566590f32587ce482  check-20261216-024526-401.log
+00cc3265e5c5b30f09955fd5ca97ce5fb7c1fa6818b99d5d96270cf8e6f85729  install-20261216-024514-529.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T234527.111020Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T234527.304415Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T234527.508324Z.log
+
+## Alpha.62 dynamic positioned writes (Windows x64, explicit detach passed)
+
+Source 8fa2bee5a2ae36f0c4a17caf16ae7e24bddf3eff. Installed and tested DLL
+57393f55054c670d61b39c5ceef9efded853d9f6fc7e946d5d93efc416446177.
+Dynamic positioned writes and refresh passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+facb4d259b0887a171d1b1faa42d45da674a522c8deefb65ed923b3f20cc02c7  arrays-20261215T235152.348612Z.log
+da390bc5e17c8b4de0ed1e66ac6e06e748c11080d6b32b8fcd6885ed37022f9a  check-20261216-025151-972.log
+b331ba5014d4e47bb222d4d90fef208647f7b32fe40c6de7f828998b36acb849  install-20261216-025142-161.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T235152.695732Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T235152.889406Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T235153.086821Z.log
+
+## Alpha.63 dynamic end and resume (Windows x64, explicit detach passed)
+
+Source 6cb85bbdb96b9ceeb3d7b91a2b6409fdbdf3a1f8. Installed and tested DLL
+c918552bc634d14df648fc59e7c0ce10d70bf2c330df92177cdc59edee6cf7ca.
+Dynamic end and resume passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+1ab12d0085d45f2f037106e95f7f6c86c3a1d50f709f2b4ee3e58e8db8d480cd  arrays-20261215T235705.300772Z.log
+7a314439243e59f708be1d8b8b3d9cd86153c5b6d27ddafe1e76969b705fd4dd  check-20261216-025704-952.log
+a39c3f4309d226d9aced97aa535f773e183120022f19b6e8f7761a203d1d78d2  install-20261216-025654-678.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261215T235705.669962Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261215T235705.868996Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261215T235706.070986Z.log
+
+## Alpha.64 bookmark diagnostics (Windows x64, explicit detach passed)
+
+Source 13d9c71fe19027e5e3990a9051987524345e39a8. Installed and tested DLL
+6a15a0380423bc37d33baf35f7da97f35fe57980c3cfca986a2322c64cb44641.
+Bookmark diagnostics and continuation passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+6043d6f4ebfa8cbd921c99093daa5001fc5a0556a277c5bc95af79482fe0fb89  arrays-20261216T000333.003430Z.log
+85624d6bca20d6a6a62d753a1dd1aa44155c6e82bf19b5ced3538625029999f3  check-20261216-030332-636.log
+edafe7ff6179a9b85cf6c75bb69928ef91c59f3c9fe841f72f8605f3993f1bbd  install-20261216-030319-553.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T000333.363148Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T000333.574041Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T000333.773637Z.log
+
+## Alpha.65 fixed bookmarks (Windows x64, explicit detach passed)
+
+Source 19c018f67ab49056c11f27959c4fd13341324ca5. Installed and tested DLL
+3eb6ef4233ff74d0816b2cccd81681ed626d4a5148486ed80bc57a284b7eab10.
+Fixed bookmark width and legacy replay passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+ea564e327ca75af1f426446eddcd4dbd1e721af90c113cfd79682ddbe748dcd2  arrays-20261216T000956.969053Z.log
+40a91f94e7ddc361e4aa88017b12644ac26711562b12651bf2e436a6afdea23d  check-20261216-030956-623.log
+3e581e42284a6fb25d5d22fc0aee841de27b66a276cfca4d3b6fd4b9cac13557  install-20261216-030945-732.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T000957.360290Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T000957.562686Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T000957.765560Z.log
+
+## Alpha.66 forward bookmarks (Windows x64, explicit detach passed)
+
+Source 3df327871eb269241e5756e0925d85f2b56382a4. Installed and tested DLL
+abd0132e1be0d86dd31e38f0bb00a6a10be51540e2e8eafdf85e20c834592e76.
+Forward variable bookmark batches passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+4095293ce8224c3bfbb964e3d4d425941de9cc5fe6d685e062af778e6e2b4190  arrays-20261216T001540.469861Z.log
+b60f9204aea9042e340112bc0d091f435b1dac0e84ccaa3e1913597c94e66bee  check-20261216-031540-124.log
+30014ec54dda660d83cab4a4929789c8052d0dbdd6ee993d7ed95623e1738fdb  install-20261216-031529-448.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T001540.835574Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T001541.037153Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T001541.237775Z.log
+
+## Alpha.67 SQLGetData cursor state (Windows x64, explicit detach passed)
+
+Source b70cf7cab54653545569e3ee0d30de65a09c63b3. Installed and tested DLL
+d9c8e078dd020fdd2b872c1599dc4df6169b25b68d0e58d4bf87858ee30d5957.
+GetData cursor state and forward batches passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+38d6ade3ef51853cedc70d2d8bd9801dac48349c29f1b3deadf6c610d9d43ccf  arrays-20261216T002122.391317Z.log
+320da99f0a7b1d60b644b4a7d38c3254d0240830e79efe4ebe4e2048db230d42  check-20261216-032122-044.log
+c3bf01c89cd8b734475cc0b3d2a35b5111283861279a82f51825b24d41386eaa  install-20261216-032110-734.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T002122.760337Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T002122.963182Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T002123.166090Z.log
+
+## Alpha.68 SQLGetData streams (Windows x64, explicit detach passed)
+
+Source 6013203a659ba9699f32eede21e5b06cc043dcf8. Installed and tested DLL
+ce496e00d7927bf7873690c014b1304f12e0ce42705f88276cb4e4f58bad0ab4.
+Stream restart and exhaustion passed with StepAPI 0 and 1. All three
+explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+02e29ffe3b2da25debd48377cdc4373014c37ee3cfab680d25968fd7b69df1b6  arrays-20261216T002946.909104Z.log
+0e105360eea90ebc4a6b48bc262781bcbe138b09ceded9950f19899a1b89dece  check-20261216-032946-543.log
+94d599cb539b980a69f9100891331be82552867c6da4b0ec9ad7d1caf9667ed0  install-20261216-032936-879.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T002947.283605Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T002947.487962Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T002947.689645Z.log
+
+## Alpha.69 Bound NULL indicators (Windows x64, explicit detach passed)
+
+Source 03af140a53e7f1aabbf2d670a5e3be931669d0c4. Installed and tested DLL
+6329866f053478dcbe4677b27c22b5bdc398fe3ae5cc90c2985f588bb2f45217.
+Bound NULL indicators and row recovery passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+91817bca9ea26f29b4af40fe6d0bdc7991f6abbf0bd06a17db6767828d4059bb  arrays-20261216T003527.325304Z.log
+8a821275bb946cfdfc0282d0cfbafe1ddf0dda6ee94ca49b35751d867a610755  check-20261216-033526-969.log
+45bbd96b87357828a3cedd1bcda37a284ea3aa12351001033ad387f6a7d47120  install-20261216-033516-001.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T003527.699358Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T003527.900705Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T003528.105438Z.log
+
+## Alpha.70 Fetch diagnostic locations (Windows x64, explicit detach passed)
+
+Source 5b2c77fb6f1891bf537dbc4c69120a6a4683577b. Installed and tested DLL
+be78df6af4b288b8fdd08a305866037de36fe9edecbddbdd0e9268bab5c7eb28.
+Diagnostic row and column passed with StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+d9bb2b3de52381e5e3b5dd143139bedada2763860e539ce888ce618dbc918eaf  arrays-20261216T004030.806469Z.log
+8d9200c956586b6a2cf4109de8190938d50331d959f30ac5f4a2ab5d0e8341b3  check-20261216-034030-440.log
+6c8939b99adef24dce57a32b9c3e3932bbe743e276c42255adcedc594528b55b  install-20261216-034021-087.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T004031.168240Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T004031.373799Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T004031.618226Z.log
+
+## Alpha.71 Multiple fetch diagnostics (Windows x64, explicit detach passed)
+
+Source 8e374bb0bdbaa133748378b570da129283949dda. Installed and tested DLL
+dea3b83736da3896e73af0eabf811afcdd701b7f8e63667798692085e7307d34.
+Multiple fetch diagnostics passed with StepAPI 0 and 1. All three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+2158656b439665c0659b2172a953c6fa622307e97b723d3b34237f5b70c689ef  arrays-20261216T004714.751044Z.log
+c089d55fda138b025aeaf2ad050546f13c32a7e48d9ce4d67b9b1bae42ad9b7a  check-20261216-034714-373.log
+c2353dcdebeb530740b6495f146ccfcac8861f37ffb42e46cceee14ba23fb30c  install-20261216-034654-101.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T004715.128830Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T004715.330464Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T004715.552183Z.log
+
+## Alpha.72 Write diagnostic locations (Windows x64, explicit detach passed)
+
+Source ec5ba7bb23689002a8ba7a108b6356d7e67941bb. Installed and tested DLL
+8a24b1bea07639117d5eb75ce664b203d34b61b92266cc31e9d03508cdc2f5a0.
+Positioned, bulk and parameter set diagnostics passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+38dad4adf798fa4db3803cf5f4c5b1ca44814f14896ac711947dffb710a3589e  arrays-20261216T005452.339979Z.log
+dc71ff3349af489812cbd7033e9b07e2811742b67df677c2fe9e349cc9ae2f2e  check-20261216-035451-968.log
+84e8fa2ee361ca99b222187f5fdd92cd1e2ebf4fdb1d44b1b53f7512c8e6dcd5  install-20261216-035432-354.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T005452.706949Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T005452.912490Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T005453.119151Z.log
+
+## Alpha.73 Execution SQLSTATE (Windows x64, explicit detach passed)
+
+Source 0c8e3a9a900e167b751dd9f1536d649c42bd4b79. Installed and tested DLL
+6f43ffb5069db4f5f71cec42af1f23fd21dd83d263c653b4e7169ecf90e424e1.
+Constraint and read-only SQLSTATE passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+974d34d8695ea65ba3abd833961a044a0e43da77dfea938a5a626f0c3d3b1b21  arrays-20261216T010038.464893Z.log
+b8f35826c85a0b21ac1e8c045ce04d2a6a50ed7dcfcaba9b9eab1a797f1f8d4b  check-20261216-040038-109.log
+bd97d977f37d436fddf5ddb36a53af9ca72df8f6d775385567557408f9d2e3f6  install-20261216-040028-546.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T010038.846404Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T010039.050116Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T010039.256973Z.log
+
+## Alpha.74 Parameter input locations (Windows x64, explicit detach passed)
+
+Source 69278dbcbcdc7718409e59498c3c7e821f9dfe7e. Installed and tested DLL
+eeff8d867ab70d29196640a981850c5d55349d085fc92c26afc0930f27f902b3.
+Parameter input locations and recovery passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+9420f96f6988dca64493e06ad9fc4a535fc9da932cf5dea6550d75c1343beed5  arrays-20261216T011317.035442Z.log
+52d4832b4f658ba38f705bd5cf1e43ceddd0ec5cbf4d12b0dfa74eb191b178d4  check-20261216-041316-659.log
+361cc1d9efb5826c258575bf66fca34cf33856ad92f42e027b39328ec461b1c6  install-20261216-041304-497.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T011317.426635Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T011317.639850Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T011317.854777Z.log
+
+## Alpha.75 Deferred parameter sequence (Windows x64, explicit detach passed)
+
+Source 14b69bc0264b42c600aecb1635fdcac60618275a. Installed and tested DLL
+faeac235cb047de19f55e077ce95aaad1052917417430496e37e846647ab6cb9.
+Deferred token sequence and reuse passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+f59b7f8428f3c04b4fb3ebdcff0b04cfbf19a25b9cf66d4bee61a8d654fcff00  arrays-20261216T012446.657310Z.log
+420d3937bfbb41d4d0effd7956bc95a4404cf5653bd306168e700d1916187b91  check-20261216-042446-295.log
+fe0f7580c07e037b183e8c89fb5618aa0a7b6e5885e88d2b674b47522ea54d97  install-20261216-042436-012.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T012447.037346Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T012447.245566Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T012447.454523Z.log
+
+## Alpha.76 Fixed input validation (Windows x64, explicit detach passed)
+
+Source 5356d0c910b75c9223c9aba54c2676b4d3fbfca9. Installed and tested DLL
+aa6f504f7cf9ed50d9fbd6331dd065d7950eddfcbac4503715a8a29f7a4ac6b9.
+Fixed input validation and reuse passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+1e7a4a4062e202fc694a31752c6fb0a55d5ec802bd7d35a90cb658c97a11bde4  arrays-20261216T013448.295199Z.log
+97f1e97669118d64766ba12b01ae4274e05a492ebbfc05e6ab63f7a3128286e8  check-20261216-043447-934.log
+4cac6d07c69ccfb68e759e68fc5292d644acdc90354f5f3492aa6ca606cb6c13  install-20261216-043438-063.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T013448.674484Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T013448.882768Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T013449.096633Z.log
+
+## Alpha.77 Structured date and time inputs (Windows x64, explicit detach passed)
+
+Source 142f3b33d643bb62c57692611bf1df384badcb76. Installed and tested DLL
+c9b35670e1dd702f6d38a53e4b331dc03484e75b4369dae560119c327922fb04.
+Date, time and timestamp validation passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+bdb291f91e334042b74addb2d7a8edd3cd0073fe2e322449c030652bc36dfcbe  arrays-20261216T014151.558959Z.log
+0f684f0999e9c400df374215e8aeafe83d4a514c5eaab0d7ede93a912e453c8e  check-20261216-044151-207.log
+00fc7f9b20594e25503d22bbb7d2959081cb18774b00bba93ab3d56cab706cda  install-20261216-044140-049.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T014151.954599Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T014152.176358Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T014152.388363Z.log
+
+## Alpha.78 Temporal read errors (Windows x64, explicit detach passed)
+
+Source 68df47c78cda5901f4ef0cd2d1f697dc8a23f6f3. Installed and tested DLL
+1e79fa24d2af3c44e58083a001e85f5b1d8abb9413c9f534eac09aa4e6a5a66b.
+Temporal read errors and recovery passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+734c86c6e8b92afece13d71a57eaf51e0f81429c2a1ccbcab329f716c28d1b26  arrays-20261216T014939.670739Z.log
+0646d3720f17fb063dc82afa9e67d0e0fa55584b3b3638024c8f22a627075e4a  check-20261216-044939-272.log
+4581771c201f48ffaaa6ed0a453590921e5dfba83c62f884213598af7ced1d0f  install-20261216-044927-334.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T014940.059040Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T014940.275143Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T014940.486881Z.log
+
+## Alpha.79 Preserved bind indicators (Windows x64, explicit detach passed)
+
+Source 071e1c8f46a1f0b1a99c5426c620dcb96ddf5c20. Installed and tested DLL
+bcf401cf438e9a775bd13bc36e0045f29e3b0a1d3dd6ed3a95e42338ade2b3ff.
+Preserved bind indicators and offsets passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+bcb4b6f15486f9afb118ccf64a20fd69ba1aab1147e891b6c8d2e911c3641c46  arrays-20261216T015612.862461Z.log
+738e9b4110c65e995b175d7464f95fd37641efa5602c07e69be6733508cef57d  check-20261216-045612-461.log
+674d9cf4ba0169651c7c2db9af31ff71222a49c50aabb43a2e8a06fdea2c37bb  install-20261216-045602-732.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T015613.253936Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T015613.480487Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T015613.690758Z.log
+
+## Alpha.80 Selective writes (Windows x64, explicit detach passed)
+
+Source 9277074d60448b325a5246791a64d5446f5b6530. Installed and tested DLL
+f3e9ced9089e5624856efe3dd739ff17016ca568732a4ccbf621e392f7d5be51.
+Selective insert and update passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+99187d63b311f1069d8af9a157cb035bb0ad953e9567e887758d3059d34c2c58  arrays-20261216T020551.867312Z.log
+ddfb797c7145ea941f1ba69a78e0ce17cf5ec6a785b9a46317dd0784e9f0d13f  check-20261216-050551-487.log
+d463bd54007a81f99bbe0195d478b104c28ce1104ad5d45f83b3f256045492a9  install-20261216-050540-789.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T020552.271688Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T020552.491320Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T020552.706660Z.log
+
+## Alpha.81 Fixed writes without indicators (Windows x64, explicit detach passed)
+
+Source e925dfcada16b03f5b2f84bc99f7cc2f2d04e07b. Installed and tested DLL
+e00d6bdfd4517f220681d1d27f9ebc273a5e0700be96b85548bdd58a6894c158.
+Fixed writes without indicators passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+14eae9996c07433cf39ef57bf9ffdf20b623f7a612999bb4c810a593684ddc08  arrays-20261216T021251.013499Z.log
+a53172f0a6ff60505cd918324cbdd076e8d67d3af332442239b7aa161eb4fba5  check-20261216-051250-623.log
+9839f44617ffa6220f9e26fff5710572ab3b81309569ffe17ce02f9fb98a7732  install-20261216-051239-477.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T021251.426496Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T021251.640700Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T021251.859479Z.log
+
+## Alpha.82 Deferred column writes (Windows x64, explicit detach passed)
+
+Source 5ec4acd93f0adaf4cd01edc39b006727712e67fa. Installed and tested DLL
+bed6bdc885eac1939f847a63ab700f8b7856f7c34c2b87a21411b5c28ebb1c29.
+Deferred inserts, updates, cancellation, rollback, retry and split UTF-16
+passed with StepAPI 0 and 1. All three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+9b8a8465ae45f88f2981e43ec515ca0f230b5ca1c49c8e5b9772685b4756c8d0  arrays-20261216T023359.251555Z.log
+db4a72bbf675502c316ceb2e41085856d5ed23ec83a17cb076429d0e54251cf8  check-20261216-053358-857.log
+4032a12e870c69cbfd98605c0562999830a5962d82d6f3e6f140e39411ed5a6b  install-20261216-053349-510.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T023359.661407Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T023359.885333Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T023400.113606Z.log
+
+## Alpha.83 Integer result conversion (Windows x64, explicit detach passed)
+
+Source fb3cd0cf7944e84237a659f8467ff95a1a626cfd. Installed and tested DLL
+0b17ae11f16318e92a59b91ba2acef8de291f849ca892805242bb8f8a3d615e2.
+Integer limits, fractional warnings and row errors passed with StepAPI
+0 and 1. All three explicit detach cases exited 0. Implicit shared
+descriptor release remains open. Log SHA-256 values follow.
+
+bfe453c5c2fd48701efb871e5529e85d2e4b83f1acac9058defb6615eda1fc6f  arrays-20261216T024124.593580Z.log
+ff6704f4b7705e01fc6caed19016ade7ae4f5cdd4ff22982d5d533f6be4130d0  check-20261216-054124-217.log
+13f23af5422ff7f44e933fdf2aecd118842ea3abf3ed8618ba90692454904d1b  install-20261216-054115-188.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T024125.027800Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T024125.248058Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T024125.469574Z.log
+
+## Alpha.84 Floating point results (Windows x64, explicit detach passed)
+
+Source 5eefbaa6c7de7b1943a94d6b9fed719898c76d1e. Installed and tested DLL
+f8bd8ec810b28b64c31d55d87349edd0f492eeabad5c40394075574f0226e8a1.
+FLOAT and DOUBLE conversions, array stride guards and row errors passed
+with StepAPI 0 and 1. All three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+8c96bde24dcafd09df980ead45ace60305c1161859c16f4dea37151de1eb73fc  arrays-20261216T025011.132114Z.log
+bb5b5eb65bbea0bcfa5e29acc171f7d7f66d4c192ef703aac35a71a97bf8c9ad  check-20261216-055010-730.log
+19710073c5996f8a978b86b3511a03ea12cd046190ac96bc188e097efc835df1  install-20261216-055000-785.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T025011.548094Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T025011.782649Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T025012.007255Z.log
+
+## Alpha.85 BIT results (Windows x64, explicit detach passed)
+
+Source 21a1f3da56ed585d2098e3a9fb541c2c340ee25f. Installed and tested DLL
+7a9c8a0a85e1861ca653a4136a6ed7d5d4e1747afe29e6e1a7c63ca6b874dbeb.
+BIT conversion, warnings and row errors passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+f89f87d3cdbb48a133355cd24e6fdb7fec2a78bfefed1fa78f03a72bdb3b360b  arrays-20261216T025609.340991Z.log
+1181c86e8dce7944a7ce6081ebeb4dc8c3e274cefdecd2dc028d9ed4a4617db6  check-20261216-055608-974.log
+f16e4c2515cd632be73f016b5d01b20b9e575e44ea9613d4a0480b39f911bc3a  install-20261216-055556-758.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T025609.768559Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T025609.996626Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T025610.223896Z.log
+
+## Alpha.86 BIT parameters (Windows x64, explicit detach passed)
+
+Source 8adece3bde7ef473763dc4f30b832d4b5d6ae4b1. Installed and tested DLL
+e430bd1e6f1c9aa62cbc0b2b3b779d0bdd24747d69d0978313c45d66cbf0e09c.
+BIT parameters, deferred retry and NULL passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+743af981511ff374dd46217a0a531ef0780d3dfc6b9d09b032bde53f25c5e6ea  arrays-20261216T030225.337895Z.log
+9e7d12611e5ac5aeb4aa859952b7ee52e483be5d3ea0d813f018ae0178cf734d  check-20261216-060224-973.log
+22a3c4a5cd74021078d4016a88764320f43625a500457e9091c23f86930c5c89  install-20261216-060215-235.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T030225.760900Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T030225.988287Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T030226.212274Z.log
+
+## Alpha.87 Signed integer parameters (Windows x64, explicit detach passed)
+
+Source 633c7c3b8742b754ab737f6a12fc88a9261dd5e7. Installed and tested DLL
+c9fcc909df56ed61cfce6ad5b29ce084912d53ac8749a7eb99aa13d8ef0290ed.
+Signed integer parameter limits and storage passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+50cad9c8faf9f9a7b1826c9a45624801e86b711774660563ce85088b4cdf29c3  arrays-20261216T030927.772015Z.log
+a0ba858100836b2d9a4f531d6fac7597bf90b4e2d8acbbb3e85f11a7f261ab50  check-20261216-060927-363.log
+7910bf82543f9697fff06e31afeadae405af34ac5dd7228b7d47b0b848fd4b55  install-20261216-060918-043.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T030928.203375Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T030928.437059Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T030928.662980Z.log
+
+## Alpha.88 Floating point parameters (Windows x64, explicit detach passed)
+
+Source 15d0c7f0b3b7d395f5875a58a4c4ab124bc4720d. Installed and tested DLL
+d2027f5c9b50d28a5043f604905bce4191dc7e42c12f0fe4a2e44e522c4e5b3c.
+REAL, FLOAT and DOUBLE parameters passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+5404e0e8d4f3edf222d21b44d09c3f446028d573cc1e5230a7361018b120d989  arrays-20261216T031553.555394Z.log
+0ba5a4542c9939db75145edfff6e277d2ab1c8356c0b36de878368a928501851  check-20261216-061553-165.log
+b4b5c0bdc69b4398db07dd2d290530329daf1cf56fef6bfc16de4f3e06edd7d0  install-20261216-061542-440.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T031553.979572Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T031554.213302Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T031554.441085Z.log
+
+## Alpha.89 Floating point writes (Windows x64, explicit detach passed)
+
+Source 2e4ba9413e0ea23eaa73a4524f8e64fcc68c1039. Installed and tested DLL
+f82984df7855b83663cc43eae6bb02d2faffa60c4a184db813e28d0e723dd99b.
+Finite floating bulk and positioned writes passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+777517e22b4927b3a85ba1b899f035449596baf6e2064ae34421f0eb0525273d  arrays-20261216T032246.178312Z.log
+505332d32d338a958f39537323ae21997d76178395cde3b01babcef381246147  check-20261216-062245-778.log
+111fe8ad91f67f4580564ff6e9ef42e0301f8cd798c9d91024b41c162d1d0576  install-20261216-062236-717.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T032246.617968Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T032246.852636Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T032247.093772Z.log
+
+## Alpha.90 Packed bindings (Windows x64, explicit detach passed)
+
+Source 6e16c04fbb2eea53c9aaa4d3d83b6dd6033de979. Installed and tested DLL
+fae63c1b1f7ddd0ba840a695912ebcd93bf3171d997539790d2cf6dc3ff31c49.
+Packed parameters, indicators, fetch and update passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+db87efaa1cf131cd5698a4c7052e4280e5d30b3142fe8d756400efa20cd8e8e2  arrays-20261216T090020.728105Z.log
+2db245135d0f91ad12927858f858c0746151b0759eb5cd33fa4aef87e14ed931  check-20261216-120020-330.log
+e19d0fb90d72486d60859676a0c44a111f6d6664c7515bce3215b03669a54834  install-20261216-120009-304.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T090021.195212Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T090021.433023Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T090021.673181Z.log
+
+## Alpha.91 Packed Unicode (Windows x64, explicit detach passed)
+
+Source bfdfa485b0f47a9dc1b5243f5c08cb43a995de1a. Installed and tested DLL
+1b7f881d4afa67a99619d47a6b2d6fb547e8d3f33053cc59e5f6d7b86617efc1.
+Packed Unicode and SQLGetData lengths passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+8ba84d8592af386cd5f5d4d3cab8ab0397392187dc242851e4158d0f0a29c782  arrays-20261216T090714.301896Z.log
+09f1eb44fa6b2e392af1c2e6e248adb83ec2cfa2873e467f4e6c09f397d621be  check-20261216-120713-877.log
+b0924e3f73c32eb94b7f8670119060a4f9b1d9331d2f48bcce52c5767a3aed83  install-20261216-120703-884.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T090714.775886Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T090715.022604Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T090715.256555Z.log
+
+## Alpha.92 Unicode input (Windows x64, explicit detach passed)
+
+Source 86c426f8b9a36aa37fe91bc9ff5e16eb06ff8db9. Installed and tested DLL
+f59ed4477e62a24f9ae45145ac6a69fa5588c78629373d38497abebf666b6714.
+Unicode input validation and byte-wise retry passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+b0147b0158a99603ab7f5d28e97ea1390b4eeb3816026d1e957b9acb4b927fc3  arrays-20261216T091344.287092Z.log
+69a05643c97068e186ee88a637b34e1c9afc0e1a8ed48cc53f1294523e7ee7d8  check-20261216-121343-876.log
+229dc4d14f43e6c608e5b154b0ca3736070ed03b688b2b1a0ea8f49950d9ea70  install-20261216-121332-391.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T091344.756378Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T091344.996987Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T091345.240520Z.log
+
+## Alpha.93 Unicode results (Windows x64, explicit detach passed)
+
+Source 00d3c7184f57dc1ed779be5ee5ddb0a5d152a55a. Installed and tested DLL
+46cecb7a81e969b3638b593c5369f94b9503f5008f2a9bcf1bb4bb9c3900f71f.
+Strict UTF-8 conversion, boundaries and row errors passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+a1fcd81236466d211fbfd05cbeeb8b0b618a8b0f6c75817e4a14ec90af34056f  arrays-20261216T092204.507091Z.log
+7e9739c473e7d459df76c251258e540cd02508119fd95361a7769267043a33ce  check-20261216-122204-093.log
+67f8e33a8175c9699fcf49ae7d3bd4cefbd0655b567ec60c054ed46b7bbe0177  install-20261216-122153-875.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T092204.960759Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T092205.203124Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T092205.450499Z.log
+
+## Alpha.94 Binary retrieval (Windows x64, explicit detach passed)
+
+Source 82a61fd22da257d0136fb022ff0187aae7e27be7. Installed and tested DLL
+98a5344d6522f209c7d6567230b4dd2a25c72a2354598951c7d192c3fa35f454.
+Binary text and BLOB distinction, caps and chunks passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+c2674f53dd1f91ea299088d0c5d1b548d89f4b49d864e7a36dbd9f387f5192d7  arrays-20261216T092829.245716Z.log
+e212cae9d1a191a623745705e4b91f5024cb69e5d98476140bc3ad5741cb5e58  check-20261216-122828-838.log
+94ba4651174f0547a6f990c477dc5033b9b1b599a368b13a7db615ef19b6d7d6  install-20261216-122819-420.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T092829.697721Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T092829.936369Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T092830.195614Z.log
+
+## Alpha.95 Hexadecimal parameters (Windows x64, explicit detach passed)
+
+Source 557a27b42094d5368da98b3c75f18b6bb5755224. Installed and tested DLL
+ed86f12ad8a65978015aa909ae0fb19c9ba127bf29ad96440b7c63a3ba5784e5.
+Hexadecimal parameters, deferred input and raw bytes passed with StepAPI 0 and 1.
+All three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+58ea306973faf5cc4984b59ebfe4e094b38dd09edc578e1eaed2ba5f680559d4  arrays-20261216T093704.273713Z.log
+51908514fbe795c9ee0b706adf941ac6bb011277a6af18479a9a9e8ef7700163  check-20261216-123703-854.log
+1d733ecf9f036bd1564f98720f5a53e120feae18d49439def7aa5b65ca7127e0  install-20261216-123653-871.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T093704.737914Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T093704.982636Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T093705.233365Z.log
+
+## Alpha.96 Raw binary parameters (Windows x64, explicit detach passed)
+
+Source b5f74356837bec1a4ebfddd53a1b7c7f4fcbfab8. Installed and tested DLL
+426b3235d41725d7e3cdbc9ee8b23e14ba98fc44d44233db845316df5b790b91.
+203 PASS lines including raw binary limits, indicators and array retry in
+both StepAPI modes. Three explicit detach cases exited 0. Implicit shared
+descriptor release remains open. Log SHA-256 values follow.
+
+68473b3ccdbec8956099318b6665eddbeff1769bf5b8cd2a359d7c35ee8cde0c  arrays-20261216T094648.472792Z.log
+45952cf8e68a51de396a822bdab34df55d80ea485844f18885916d9e79bccfa7  check-20261216-124648-058.log
+fc15fe4af52831d6e2e0422ed981f33ca1d1efac8e7870e1b5db7646fd24320b  install-20261216-124636-175.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T094648.949292Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T094649.197749Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T094649.452291Z.log
+
+## Alpha.97 Text parameter lengths (Windows x64, explicit detach passed)
+
+Source 815e95d4a87614cf16a12a593f62f115e83afb47. Installed and tested DLL
+37b8d6c9a0f7ea516dc7747ba58f0650cf16ba191c09f0b74f0309e410bd8b63.
+205 PASS lines including text length overflow and retry in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+7c3e8c3deb00b88eacd2e20c4882e290784bb7ab4bda1393418c703331c0cd18  arrays-20261216T095239.651622Z.log
+7fd4586b201b2cc13fd69cc30170b215a27dd0a80b9409853983ef12c6a22775  check-20261216-125239-258.log
+323aab22f4b842381b9b018a96f97cdbf80ecb01c08d3b8df849e855f4b70803  install-20261216-125230-081.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T095240.128712Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T095240.373817Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T095240.620728Z.log
+
+## Alpha.98 Parameter widths (Windows x64, explicit detach passed)
+
+Source ae520b4b27a6151184d48944dc38ef04255e6f37. Installed and tested DLL
+5941103f1d6953b74043933eb9175dfc9649273293a4aebd6e3b75171732afc5.
+206 PASS lines including 64-bit parameter size and buffer capacity.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+e161a7e3db9640fa453ea8628bcf847ad624ca924b2c73c9ade26e871649b494  arrays-20261216T095922.100348Z.log
+d22fd6f4890aa6c222d44e3683c4e1280e6d3f010618198a998b22c0132e6ce0  check-20261216-125921-681.log
+9556da045de5587fec78f7489237e6d9a0b59d9fe062981748ac2a7029a81692  install-20261216-125913-978.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T095922.580209Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T095922.825772Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T095923.074025Z.log
+
+## Alpha.99 Column widths (Windows x64, explicit detach passed)
+
+Source a4a5e90eed5b3097bdab0cc52ce258acda9fdd8d. Installed and tested DLL
+28c1217515fb5ea34fe543d0617366fe823cefc9f13a99262f6ded84148d9c39.
+207 PASS lines including 64-bit column capacity and descriptor rebind.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+b105d5df74c0034f0a17efcc04ba10a59a99e55347ef7ac9fca78eb61a0bbd8e  arrays-20261216T100550.375221Z.log
+922b3192458a13aa239e309839931b9af4ff935197a976f1679391fdd42af7bd  check-20261216-130549-960.log
+1b7d1550162aa17da943d8b5d14351b7d6d71e92dc335c532aae3e1cef10c9ea  install-20261216-130539-761.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T100550.853610Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T100551.154992Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T100551.400989Z.log
+
+## Alpha.100 Datetime descriptor fields (Windows x64, explicit detach passed)
+
+Source 93579f187b285d11c8b1688283530db06cb00a9b. Installed and tested DLL
+b6e1cd61d930b74d6885f998186f053a805f57044bf2dcbc8ca021201d044476.
+208 PASS lines including datetime descriptor fields, timestamp fetch and date input.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+994d0de1c706e445c55ac54b765b380524c2e0d486ffc1ed3eb28314edf306ef  arrays-20261216T101206.561968Z.log
+58b5ac7ddb4427399be5228622564a6f6676f101013b0287b7c3ce1d1617a7fd  check-20261216-131206-172.log
+a8021c98fa2cd3390156be7249d19bd4e8898aafbb0be64ab89a8ad09e6b7fef  install-20261216-131156-779.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T101207.030382Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T101207.277468Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T101207.524876Z.log
+
+## Alpha.101 Parameter metadata (Windows x64, explicit detach passed)
+
+Source 521eaa0c97ee6938ca69c2d1b08e439ec9afadd3. Installed and tested DLL
+89265224c7e961db03f6125932626a3cae4010196ae852f2ab36575dfbe8879a.
+209 PASS lines including IPD type names, signedness, rebind and truncation.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+0a094376f108fe3833ff7d4cc4d67ad1cd741246c821d97c128e8a321b99d5c6  arrays-20261216T102223.471981Z.log
+23278a8faebc05c0fa4acb9febd429d1e9916ca7e3e89df26396adad6cfc820c  check-20261216-132223-043.log
+42c4f34b90005ad3fabd7c8faa9405f33d343ccd997553f357a3a45e86cfdf6d  install-20261216-132213-864.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T102223.946964Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T102224.195525Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T102224.449061Z.log
+
+## Alpha.102 Type catalog (Windows x64, explicit detach passed)
+
+Source de105fae7dd236ad55f154d931bbf6e9c15292b5. Installed and tested DLL
+14f499c652127122473ca22eb36d7f34117b5a17bf2c57e086d80293eceab709.
+210 PASS lines including SQLGetTypeInfo datetime, numeric radix, BLOB
+literals and concurrent catalog. Three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+98662f1fba300e9984404a82ba81209e74435a26b9fd1568ede90600a9017cf2  arrays-20261216T102833.048980Z.log
+ceaecc7f86994713066a3f8628ff210f2f22acd53d8c31232eac5dc29cc50ef3  check-20261216-132832-649.log
+2cdba4b3245a1669d3cf6fbb9749555f99144eff6370940765da90942189eb38  install-20261216-132822-208.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T102833.532275Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T102833.820709Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T102834.073419Z.log
+
+## Alpha.103 Column catalog (Windows x64, explicit detach passed)
+
+Source 8f4c72f66ac8e9e75e60b1907bf67a5cb99a56f2. Installed and tested DLL
+c2a4ec1306d5bd0a18c1179cdb2ca672c37d3da909a31ec6642c257a63029c54.
+211 PASS lines including SQLColumns temporal subtypes, precision and octet
+lengths. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+6944f2146faf8b0fae667e5d0e8f9d3df886aa75308e94bf617f13b19a94b934  arrays-20261216T103653.164525Z.log
+209f9356932df02138190f9b37375ab4bbfd08feabb474a5189fb2ed40dc08e4  check-20261216-133652-738.log
+6febf866a26cdd51aa3ead71a01bed94f3b0ca7db2d97610245b66d0dc3bbdab  install-20261216-133642-534.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T103653.645396Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T103653.898566Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T103654.149782Z.log
+
+## Alpha.104 Column defaults (Windows x64, explicit detach passed)
+
+Source 9d076d1b42df2602979de6475b5846e8265250c3. Installed and tested DLL
+2d87fb5152655c3e52e19ef708dc085ad0ab07335b8652d11e36b39ac6234311.
+212 PASS lines including SQLColumns defaults and schema round trip.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+1f976f2f0e2fe1330cbba263e093b5ef649bb86b7f975dfcc56147f44dea529c  arrays-20261216T104441.671063Z.log
+1a5fa56dbba861f82232a39738ee2baa5e0e8d127c614c1a5a4f872fab6ac59d  check-20261216-134441-249.log
+64ddb68cf0000d0d983f66b5179a61f0be7286e0c3253d6b5ff0a652baca20ef  install-20261216-134432-987.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T104442.167294Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T104442.423070Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T104442.685343Z.log
+
+## Alpha.105 Generated columns (Windows x64, explicit detach passed)
+
+Source 1031be6a0a2591ba70b6f369d3c2da77200d1357. Installed and tested DLL
+0d1879c2c36c08cb429130009db5dcd04d797e1a7c648920cbb9bac9fd793491.
+213 PASS lines including SQLColumns generated columns, filters and ordinals.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+61c08cb38639ab2478d794f5db23c747d5f6e75a5979300a3c3bf69f62e1603e  arrays-20261216T105211.429455Z.log
+20c4f62829c6f397369f34c96cdd256c71d6d6a983ad5ea197318199d48ca03d  check-20261216-135211-005.log
+8a24e346dfaa93c48d47285421ab4f203681da80ef366e527f8be594a0f64fee  install-20261216-135202-406.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T105211.926731Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T105212.182601Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T105212.442275Z.log
+
+## Alpha.106 Generated column attributes (Windows x64, explicit detach passed)
+
+Source dc2f88b26d4d493b3b63d98524e86e48851fe7ea. Installed and tested DLL
+b7702ec5aeb5d51b6532cfaa9c3f039905dbd32c18b310d3f4692d48a737a84f.
+214 PASS lines including generated column updatability, aliases and positioned
+update. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+007f523a997ef9f0c639567aa08aa581a69ec59960c324611e4a1482f7584735  arrays-20261216T110105.022831Z.log
+d82dd56d20bd9e82946b7ae2b061bcec3e4432d38f06e66d17bfa1ac9e89e7c5  check-20261216-140104-589.log
+c360b363ee50ec26b5322020c20eea88ccf1723dc3615b0f1c2d3d96960c5f0c  install-20261216-140055-907.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T110105.529438Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T110105.787822Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T110106.044353Z.log
+
+## Alpha.107 Result metadata (Windows x64, explicit detach passed)
+
+Source 01b07fdafe1453fab2000da52478e03cf7d1db27. Installed and tested DLL
+c067b4e8ce77092024fc08a7c6c1b28e510fb98df800cdc9fc6d164841e06548.
+215 PASS lines including result nullability, concise and verbose SQL types.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+eb55a98d7d5a0202dc849f4fb8a21354a9f97f23cfa9b219a36198a98b2cea51  arrays-20261216T112724.180370Z.log
+5975621dc1f80dbb2889786909eae34da5d435fe69e377682e5738c7b92b22c6  check-20261216-142723-745.log
+78647f633d8ef51317c0b3d181a60fdaa4847e988b58826c88bef5ff0056b57d  install-20261216-142713-460.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T112724.779378Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T112725.044762Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T112725.300158Z.log
+
+## Alpha.108 Column name lengths (Windows x64, explicit detach passed)
+
+Source 81968b72d3ef8b17b3e9185fc3fef1613b29702d. Installed and tested DLL
+e10614a16944a7933eb96f06c8474138e1fc50931ee37264b07ef7b932fcb043.
+216 PASS lines including SQLDescribeCol length, truncation and retry.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+6c894986cf5a374562c4f150e511009f55f51226b63e03405780f40c977e9b7a  arrays-20261216T113350.054548Z.log
+71fb06d8abbdaaeb570e54dd17ee2ca4d10a28a7322382026fc0ff1ba1876dc9  check-20261216-143349-627.log
+af668b5b35dda99ae7e4faa0623d0a829981cb0552339087fc9bd3b5ed864ddb  install-20261216-143337-339.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T113350.557173Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T113350.824103Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T113351.082168Z.log
+
+## Alpha.109 Column attribute strings (Windows x64, explicit detach passed)
+
+Source 9222c0e84ef600ef867b0bde611dbbe9b8432952. Installed and tested DLL
+ceddb07d220a722e9fa33b3aae346fc362ebcfa58baf6112adc6a58418e8c49b.
+217 PASS lines including SQLColAttribute string lengths, truncation and literal
+attributes. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+633a73d9f963eb8aae405df53ea17bcba71fce24f2274037ab5f4e6f1b8bfdc2  arrays-20261216T133941.369731Z.log
+ef8ca4734a4cfd15c3a6f406a565d67866b4f3e3896a67443d9d641e0d84f213  check-20261216-163940-935.log
+f932450aa6cf8f6fbd3657e45b5afd6e1f927a3c7a6733049ce92ab609cdeeb3  install-20261216-163927-430.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T133941.867777Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T133942.128856Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T133942.384773Z.log
+
+## Alpha.110 Legacy column attributes (Windows x64, explicit detach passed)
+
+Source c761f4fa4b899e79bfd26ae2d9881553891fc381. Installed and tested DLL
+194defa95545796f28719d6420d1818eb33fa6fa2c682ce79f5eb1de24e7defd.
+218 PASS lines including SQLColAttributes legacy name and label lengths.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+563e0946296e415635497a04384808cf64ca6b64592ed7f7b100e894ad6d150f  arrays-20261216T134736.156987Z.log
+9a58e7a1031fe3e09bd5b860cfa61134cba9897341cf6fbf7331237854f38b71  check-20261216-164735-722.log
+bc61aaac15c6a92cd3cb26527c6cf898ca3006166b47e7599cd63cc11faadcfe  install-20261216-164722-031.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T134736.647279Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T134736.914083Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T134737.171462Z.log
+
+## Alpha.111 Result counts and lengths (Windows x64, explicit detach passed)
+
+Source 201589959cb2bac9b142befd033d47d15d0f1849. Installed DLL
+c51f7b13942e0ad526b1d3d3517653ed2232c9564ae714d2167c3563e2fea2f7.
+219 PASS lines including column count and descriptor octet lengths.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+283009b0dc36e7fca9f4a1db6cda96937d2a83b30525664c43f8c5b12356d468  arrays-20261216T135535.573304Z.log
+8db1a818d490619677de4d218e6250f9865e35b00c129095624a802da5276325  check-20261216-165535-153.log
+a280954545ec36ba54d11ac851abcec116045060d568c86a413c4134d964c08b  install-20261216-165524-702.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T135536.077152Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T135536.333612Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T135536.601094Z.log
+
+## Alpha.112 Binary display sizes (Windows x64, explicit detach passed)
+
+Source e19722bb701f5cbfaf5523b026085761e52d889b. Installed DLL
+46df4e8768ddfd8762bd47c74372b0f62c94ac0f4b77c0793dea60953b8092a3.
+220 PASS lines including binary display sizes and byte lengths.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+2c3ff1a1aa74fbd622263a64c84cdd8bfce0324e5d40f90f2ec34b9132a777ac  arrays-20261216T140134.182995Z.log
+a447171b5177a60161e6f7e89a8b572dc5e7eb24d1ce0f7a33048ef0f6201408  check-20261216-170133-774.log
+fed8e1f6dbb192ad999da61d38dd4be24771e1c542a8221e2500aec59c030cb3  install-20261216-170121-294.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T140134.697552Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T140134.961821Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T140135.222238Z.log
+
+## Alpha.113 Timestamp metadata (Windows x64, explicit detach passed)
+
+Source 18f27cc744482b502991e8ff1ecc4794e42da944. Installed DLL
+7385184f97b5d1196b6221ccfff8542594f98bc1f4e00ac21b4d713be9da52b0.
+221 PASS lines including timestamp display widths and fractional precision.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+75c5b1ff14e3b9ad92edf622ac5e46a68bcc7490965bb103d82f2bb32e61bbbb  arrays-20261216T140910.392927Z.log
+56c9ba59034ed8a50e75aaa663fe1fe854ab5baf7c18a21905e2dc3d5bf9d0f5  check-20261216-170909-973.log
+f720a2e8437e7d86e9215481ebea9534db3ef1360b265a14a9e0c0bb61cd41e7  install-20261216-170900-380.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T140910.900126Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T140911.176425Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T140911.443877Z.log
+
+## Alpha.114 Timestamp writes (Windows x64, explicit detach passed)
+
+Source d98ca6b7c22bf68fa72b53328f16e8942d9519c6. Installed DLL
+7c256b6b2427b7df6216581c62f9ce507b71680538982e79bfed3e725009c237.
+223 PASS lines including timestamp writes in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+318e05de7a2e1687dc3eec931ede027cddff327373a2578638101a49f039ffa1  arrays-20261216T141937.135428Z.log
+6ec5df7ddd0e0fa2bc1de0a2f79b98bb588a1983e2285e9ef45fcfefb68d2120  check-20261216-171936-718.log
+2681afdfef94bf559d959f03c58fbcc43919ea9498970af4d06c0d50af80dd09  install-20261216-171927-453.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T141937.651903Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T141937.910622Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T141938.193643Z.log
+
+## Alpha.115 Timestamp reads (Windows x64, explicit detach passed)
+
+Source 10a547252f9f451d184cfd1c868f53a2c5e62cba. Installed DLL
+dcc3bf0e822876db64ca87e4109cd05d4942773f4e8984cca6c051b9f8b35406.
+225 PASS lines including timestamp fractions in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+48b0103b4e11ef7dae392617d3228947b2185c18ef93df675c82bae824f8cec7  arrays-20261216T142757.892306Z.log
+ece33dd0a93b61ada0753ecc2ff6a89190e32a13482428a06847c30db74bdd98  check-20261216-172757-467.log
+4d5d912710734b34630324325308f537dcb638b16efcd5fb7db6acf53687907d  install-20261216-172747-469.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T142758.410307Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T142758.669628Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T142758.928843Z.log
+
+## Alpha.116 UTC offsets (Windows x64, explicit detach passed)
+
+Source d22e2ce0ec26299c8e4111c545f98edf2dabb2f4. Installed DLL
+c75cad7f770bee2b953ba323434c018d8853db4696a09f2cb82bc82c9e2af348.
+227 PASS lines including UTC offsets and calendar boundaries in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+f68961b250d8f32c8f07cfa6ba476904d569d722874ff77fab27985fc3782af8  arrays-20261216T143652.351920Z.log
+8b6fe0375eea2735c3114a552364d8d4558b5ad8fccaade94eb878d87fdd06a0  check-20261216-173651-930.log
+8a99485a2a9642dfeab9954791d9384b46d74e8503ec0c08c3000adaf74f96b5  install-20261216-173640-520.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T143652.878256Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T143653.141442Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T143653.399668Z.log
+
+## Alpha.117 UTC date and time (Windows x64, explicit detach passed)
+
+Source 894182039d240c6e3f82c23fe8dd9da95b3f1602. Installed DLL
+b4961b550f9ba3e3220e246211d24934d831c304780990dcc94e6d4fc5899817.
+229 PASS lines including UTC date and time projections in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+de05ab843c343d4328e8e1d061d2725a1e5415f4621603b2f3977645d52988f2  arrays-20261216T144238.490161Z.log
+1a1436921aec75e37907ed08f2585d5edb24d624881bd56edff6bceaa85f2f6f  check-20261216-174238-083.log
+f7ad778275b415b367d4a0b56587ed6ac603e3d7cf32e8973a58463923c6dc62  install-20261216-174228-970.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T144239.008250Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T144239.275917Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T144239.540831Z.log
+
+## Alpha.118 Mixed Julian and calendar values (Windows x64, explicit detach passed)
+
+Source c4f91c4775456f2ba8567084a086cc7551648bc8. Installed DLL
+ac91fcc03a0eb5463ecbf4a1d02b8d4941199bcd93ebc75c3248108523b98524.
+231 PASS lines including mixed Julian and calendar values in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+b0f391a9370bb578fa5df524de44a0078fdbb3ab4c32c040bc3d7e06d8f7d209  arrays-20261216T144931.764147Z.log
+b2a14028560c2d7f7cf20360538c4a48dc91fb7cfdd4aeaef9b1c9311fe0d97b  check-20261216-174931-319.log
+2851258419ac74cec337ab478dca17f0975d1e84155e710c4281d0ea72503d16  install-20261216-174920-620.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T144932.289515Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T144932.554395Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T144932.817910Z.log
+
+## Alpha.119 Integer Julian days (Windows x64, explicit detach passed)
+
+Source fa3fc03328e6e35c052af6317b959041e2b89799. Installed DLL
+b272149c98d59b8a11708822d3f6004c7d392f5eabffe37c2cd509ff2b26b604.
+235 PASS lines including integer noon and compact dates in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+df14cb23cce92dafa3e84cccd567b75e667fb4558af3711e39e51eefc8e72dfd  arrays-20261216T145947.955568Z.log
+28a8f59a6d2b93afd3db3e759052dbb0e71923d59862e9c01e9c72f5d49d07c1  check-20261216-175947-519.log
+ffcee4213514ef606ed317c0a4087f2985ff15728ecc78afe364150d7d782bb4  install-20261216-175938-650.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T145948.489344Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T145948.762083Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T145949.025714Z.log
+
+## Alpha.120 Compact timestamps (Windows x64, explicit detach passed)
+
+Source faedd7173435f55def8e5242505367803d9d9b0a. Installed DLL
+dd06ae4ff08d37875089d510fb8cc56eabbef732403c732880251bd22cc68e8f.
+237 PASS lines including compact timestamps in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+87864afa501816469ee0a8c23a732a2df63c7e501beb42d16f447267dc23b6c2  arrays-20261216T150830.829902Z.log
+af0d5f9b78a3f4da9a0d265eda0bbc60541c80cd4c1257f1673cad7fd759ec89  check-20261216-180830-408.log
+952d0717dadbab19dbc0132ca24a5f08fabdd80755b6fba70a7537b167e0fe82  install-20261216-180820-967.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T150831.356485Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T150831.626110Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T150831.893936Z.log
+
+## Alpha.121 Scalar functions (Windows x64, explicit detach passed)
+
+Source 6ef9628e58daf7bb7e37baf2db8a86e06f57e516. Installed DLL
+77e4d92b13cddc51a0167cbdaff0f5e3313f158355eaf6fec2657be62b5924fb.
+239 PASS lines including scalar escape nesting and masks in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+2aad1fc43b7f5d0793a9bedce1349421e6d1ed5a67fccaec0fa4f0714ff8b24b  arrays-20261216T151557.683356Z.log
+4f56b08ac45785c16114c93be10b077c0829ce41ecef61bda372a1cb8bb19b09  check-20261216-181557-247.log
+89a03b31eb49bbe7027cd16f3ecd45b7147b0bb6c2ffbba4b2cbb31f04cd5965  install-20261216-181546-134.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T151558.211435Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T151558.475552Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T151558.744711Z.log
+
+## Alpha.122 String functions (Windows x64, explicit detach passed)
+
+Source 67a69b36a0107a757c1840a16c2e33d03e315917. Installed DLL
+34314176265752d8c688335bd3a81df4425f3f30e9f32f2753eb50c1ab51b78c.
+241 PASS lines including string slices and lengths in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+5142491b492f3c0d5b97280afd837aa512d7ae5d94ee7085b2a53a515408b4e4  arrays-20261216T152308.573000Z.log
+57c64facf4a6cc036364acd03ad392eb9466e218d221b4e391bec488b045748d  check-20261216-182308-135.log
+5fcd46e772c7e2660f2e7dfa1240b24f6e7c3a1e0c06c08091894f156eef4d9a  install-20261216-182259-991.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T152309.117012Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T152309.389998Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T152309.658191Z.log
+
+## Alpha.123 String operations (Windows x64, explicit detach passed)
+
+Source 90343654b41a5cf4af1e33e0283b837f78a71a8e. Installed DLL
+9639f71fc503ebb52ad8cd533bddd27dc02148a90583441fd5d8cd9ec7809fed.
+243 PASS lines including LOCATE, INSERT and CONCAT in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+b08e677261509628b155aabc905e4337b4abd6a04c6bce579ce8c941a2b95a6a  arrays-20261216T152937.898768Z.log
+4b158f6292bbc00293bb62494fad23350c07c84673f933a84983c68a3bbccd9a  check-20261216-182937-494.log
+efa4a5da01f3ddd0295b758ab5f4ea4ee5684be6d36b327fcb8a609bcc167f29  install-20261216-182928-171.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T152938.432907Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T152938.709056Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T152938.983046Z.log
+
+## Alpha.124 String repetition (Windows x64, explicit detach passed)
+
+Source 76b57f103f6199686e49c4a1c7362eb2a6da3afd. Installed DLL
+5720b8fe94681ccb69b1c058ddba910108b87b25aa2b6517558eb22525e983bd.
+245 PASS lines including REPEAT, SPACE and size limits in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+3f391b25d8eb764cf3111fb8e394400494bd333ee1134d2ed661530dea476da8  arrays-20261216T153618.070937Z.log
+c847271e86f343f5d96f958444f63d70879569446a46fa1dbbc6a31e4c879ceb  check-20261216-183617-634.log
+08419814fc69547eac2edce1d65facff583b81cd4bd09b9386f25bc44422bd84  install-20261216-183608-628.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T153618.607119Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T153618.875925Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T153619.148081Z.log
+
+## Alpha.125 Numeric functions (Windows x64, explicit detach passed)
+
+Source b64a9300ed970870f4d2288b04d7ca91798649c6. Installed DLL
+123a1b8a7f51be4bd2ae4e578175dafed2b1fe1f5c86e28e67366f53790bf309.
+247 PASS lines including math functions and numeric mask in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+f5fcf758581c175bb5dc231ae5c4829bf6fa7694e20cafb755091171ecefcdf1  arrays-20261216T154307.970062Z.log
+c4d198a4d799e1fcf4209a9fe3052ac76aefa6d97e72554cdb540c8e786bc568  check-20261216-184307-536.log
+66f9fc35f20e9910fd37e7358a37f5139d39a08cf19c20ada23c147238b7637a  install-20261216-184257-535.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T154308.503729Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T154308.796844Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T154309.085801Z.log
+
+## Alpha.126 Additional numeric functions (Windows x64, explicit detach passed)
+
+Source 6de7bb95e2eb716f1a0e95fc2b52440a30f4fb41. Installed DLL
+a005528dffdb8becd45de560d260375a7fafedaf790c24ab06f31c66cbfd0df5.
+249 PASS lines including MOD, ATAN2 and COT in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+9961c59cef4559f6e72d9854a48660694b50f43b558fa647377dd2853b710ccd  arrays-20261216T154926.123257Z.log
+fe0a2c444a60951af5ccfdc51df94c319efc222b1d2e0fc1ef2dd54996150fc1  check-20261216-184925-695.log
+ae97385d889ca0c83389af3fbafe7d876d26c54762f17543478a87e33f320b1b  install-20261216-184917-037.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T154926.654441Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T154926.922687Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T154927.199920Z.log
+
+## Alpha.127 Numeric function coverage (Windows x64, explicit detach passed)
+
+Source b5b48914ab57e38bd769debdf7f0c2c58c6683ac. Installed DLL
+61f2117a0cb88062f8d01046e3b3ac67921445f01e4f100d4839d03e29fff3b1.
+251 PASS lines including ROUND, TRUNCATE, RAND and all 24 numeric flags
+in both StepAPI modes. Three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+ee7be8374e9c5d2b4b53b9f086fb6aa3bf67e35995aefb464a6b3bbb60c369c4  arrays-20261216T155553.762017Z.log
+af5625e0188180cc3ca1c76263511f532e1079d222811eb0af7de7f6473f2bfa  check-20261216-185553-314.log
+1bca5ae56aa303c5368c9a2535990a4348974b42eda3af8bda440e02f6d288d7  install-20261216-185545-315.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T155554.299954Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T155554.572118Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T155554.854089Z.log
+
+## Alpha.128 Calendar and clock functions (Windows x64, explicit detach passed)
+
+Source f81672384d20bd4290515f765cbb38ef3653f05b. Installed DLL
+a4f68219ce655d2ab656a765d2eb2864bb7618d835bea965aceb42c1abe68072.
+255 PASS lines including calendar and clock functions with and without
+JDConv in both StepAPI modes. Three explicit detach cases exited 0.
+Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+cf4bc895bdeb9ba3d2a4debaa5a48ea999b29fb0aba22da98d32e5b6c5195b1a  arrays-20261216T160305.975547Z.log
+60666f7c4dd04ca381cca66ebfa1e256c36b809cba0740e17fd9b488a0ede2eb  check-20261216-190305-536.log
+d3072d4a7d520947a2caf1a022d385c867a6808e7960b2540d496d8d76eacfcc  install-20261216-190256-411.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T160306.529908Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T160306.800639Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T160307.072489Z.log
+
+## Alpha.129 EXTRACT (Windows x64, explicit detach passed)
+
+Source 83ce31330c2ca8a96147f3f1432f396926c5edd9. Installed DLL
+d1b404879f89f1dddca8094856acdddb05f35d941ddfaca87187903334d085f1.
+257 PASS lines including EXTRACT and JDConv in both StepAPI modes.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+37912bd0951b41eef6d313b0f6a198444c986648ec956e43257fd4fbc4477aaa  arrays-20261216T161028.741610Z.log
+c6e97a336b057ebd79f7d89783ced4f7219c71ba0e32be03b9e6a764a6b0aba3  check-20261216-191028-298.log
+08679033b03f98ee5b4c10fc2a026a0224bcda750c7858eceb7a89ab46ffcb9b  install-20261216-191019-775.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T161029.265033Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T161029.538197Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T161029.811463Z.log
+
+## Alpha.130 Local clocks (Windows x64, explicit detach passed)
+
+Source 624ccc45f7e75dbc345f761cb980a577420bf747. Installed DLL
+24bc68de12801c05474a46a4fd7d07f0c0cf5d3359d55cb63a28747b5d092ebe.
+259 PASS lines including all six local clocks and native UTC in both StepAPI
+modes. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+e428f594af67647b54eb97fc27d9232b3a12e904cf698dd8f21279b350578099  arrays-20261216T161907.359424Z.log
+7c070d613a0dfb62a5865d9839e83bd144335cd64a0c0456d86ab4cb9cba09d1  check-20261216-191906-917.log
+b64432f1398e01044681bba0fe2ce2e8608366c75b507ba5e1e2dca6f76584af  install-20261216-191858-259.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T161907.906265Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T161908.183149Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T161908.460204Z.log
+
+## Alpha.131 Timestamp arithmetic (Windows x64, explicit detach passed)
+
+Source a4a2572380350bf6f87538b72cf3e7eace7c2cf3. Installed DLL
+5785734d3194d7d3498bcfbeecd110776cce99dfa9e499ba8741106054219665.
+261 PASS lines including TIMESTAMPADD and TIMESTAMPDIFF for all nine
+intervals and JDConv in both StepAPI modes. Three explicit detach cases
+exited 0. Implicit shared descriptor release remains open. Log SHA-256 values follow.
+
+f42ed56ec43d66a0d33c87c0fee8cd57440c0a3bb6ac3aadc4a7e53a67ac69f1  arrays-20261216T162633.007960Z.log
+d712164e5054b4c7804c72dc9a8a972fa65c81f7c53eaf88ed4558abc199878c  check-20261216-192632-565.log
+93eecd3acf6c23573af0af79244433aedf17c0e18994c9e5afe47a1a623e776d  install-20261216-192622-826.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T162633.545658Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T162633.815273Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T162634.090838Z.log
+
+## Alpha.132 String functions (Windows x64, explicit detach passed)
+
+Source df67b9544e67a1c71a2316b7d47e5e7e3ba3f3d5. Installed DLL
+f1652d03c40b11791754866e90299427f7557d28f4de2be6d10be81731f77ff8.
+263 PASS lines including all five new scalar functions and 24 string flags
+in both StepAPI modes. Three explicit detach cases exited 0. Implicit
+shared descriptor release remains open. Log SHA-256 values follow.
+
+d135c0dfdbe49bccdb79175f383551fb85ce3bce98ac26ed40e95d140d85f4d2  arrays-20261216T163419.551327Z.log
+91ced313d6f5732f2571cd29060547b32cdfe1fdfee040b345f998667b875ff9  check-20261216-193419-110.log
+3b24b6410ca876d2667bec0b678a853262da20217a0ee8220d5eba1096f1793b  install-20261216-193407-984.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T163420.109001Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T163420.381391Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T163420.658368Z.log
+
+## Alpha.133 CONVERT (Windows x64, explicit detach passed)
+
+Source 04d7f38b24615b4bb35930e1b4665c506bd4ffc3. Installed DLL
+7ede18834b03b6dacc9d2a86e7f7a88ef1eb9811cd4a82e9f6fd51569fbfe7f1.
+265 PASS lines including CONVERT and all 22 source masks in both StepAPI
+modes. Three explicit detach cases exited 0. Implicit shared descriptor
+release remains open. Log SHA-256 values follow.
+
+a476d0c33d0de109477683c99a721ea0d1b27bb5abfb2f06557847861015cbf7  arrays-20261216T164210.605861Z.log
+66bd1d8485de2f994207030bee40954a7228621ca7b80e7a4dab6a20a7ba1905  check-20261216-194210-148.log
+972efe2ced5b04523b439d56801198c81dd2e7415a539ba8c26cfdec67d7fa8d  install-20261216-194200-232.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T164211.174397Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T164211.448053Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T164211.730020Z.log
+
+## Alpha.134 System functions and capabilities (Windows x64, explicit detach passed)
+
+Source b36d0e6f56b6ed6dc9033edcfc31a082eb6802c6. Installed DLL
+f78175adeaf660f8911eaecc198af76397c664203d23ab312099db13ccfd72a8.
+269 PASS lines including system functions, subqueries, ALTER TABLE and
+the three forms of SQLGetFunctions in both StepAPI modes. Three explicit
+detach cases exited 0. Implicit shared descriptor release remains open.
+Log SHA-256 values follow.
+
+5b61ba69306bf9f250362c7929178bd299127aa912af23deaa9dd6589b2ecf6e  arrays-20261216T165059.649110Z.log
+e361c9443602e25bb06746427266cd913526f847fa05b8a40ffcc386e98fffa7  check-20261216-195059-198.log
+8cdb56376512de077d5d2dbeabffb97ebb1028ca031d867f58f8d032a0fa3590  install-20261216-195048-590.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T165100.216996Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T165100.491427Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T165100.781059Z.log
+
+## Alpha.135 SQLGetInfoW lengths (Windows x64, explicit detach passed)
+
+Source c81e0cab3271eed01c212a49516f1e3d086fd24c. Installed DLL
+98dddc01c5664b97d5186ab502620a9ffdf12d681262b2fe7d64824f3c62aa4c.
+270 PASS lines including UTF-16 lengths, truncation and diagnostics.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+abd91f25a23f2b9285edbf34f1ea38afb0205725f4f50de8e2d9def394c21dcc  arrays-20261216T170048.977093Z.log
+7aa99567462989e9a9b83aa63e343c329a363929716b15769329e18833f06aec  check-20261216-200048-517.log
+0740a247db5704ec9ea455f119842ac01635fba5585637caccbce790dc921d58  install-20261216-200039-108.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T170049.547791Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T170049.824684Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T170050.110677Z.log
+
+## Alpha.136 Unicode database paths (Windows x64, explicit detach passed)
+
+Source 21e3b0603e43ae900e43c2da21afa45b4fd39071. Installed DLL
+e6b4a1044e39c78b0b3465d86ff17d6740c19cae6b1054fd5dac779c251586e8.
+273 PASS lines including Unicode database path and marker via DLL and DM.
+Three explicit detach cases exited 0. Implicit shared descriptor release
+remains open. Log SHA-256 values follow.
+
+40c8f08babea5f63a138fb1c42b84c012c1e51620c70169cc74aa1604681f948  arrays-20261216T171335.507452Z.log
+ce5641b0f47c450b215fe0b57222ca578228966e5f1cf8a67979747dd8a8b2b7  check-20261216-201335-051.log
+3ba1580334d039deed31c1557da37b833b5458fd78deaffa1cefd49df80305c5  install-20261216-201324-768.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T171336.181215Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T171336.461255Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T171336.738540Z.log
+
+## Alpha.137 Unicode DSN setup (Windows x64, retest passed)
+
+Source 74dcf7326f6c372deff50daa612e51fad2d7f371. Installed DLL
+1e59bba027765aeee50fa36b14630b08efa194c6e1e7c3f1a6e7528d2e18240d.
+Both runs read marker 1 and returned success from Configure. Both then
+failed the literal registry path comparison before reading marker 2.
+The operator confirmed successful Test database checks on both files.
+The temporary directory had an 8.3 parent component. The saved spelling
+was not logged, so a path alias is a hypothesis. Original log SHA-256:
+
+6795cdd09388bed7bf4160b6599057c2cbc787c2ae592ee52e77a2b3969ec45d  arrays-20261216T172329.751673Z.log
+320ae626071ac2ef6775f21e198326cc1ebb6630ee5ef00e6f60b1f2444f3a8c  arrays-20261216T172620.535019Z.log
+961127a680f0828c8959432a90f4d575d9e7020fb15f49a08dd57f71e4278aca  check-20261216-202329-306.log
+ab90d72d492291dc10aecce9e909b622dda443b0c51a68270b273b61810bc157  check-20261216-202620-136.log
+7cedfb9c4ba304801f1559c1bd926157b7bf1d0506833297a23e9017f3929c5a  install-20261216-202313-427.log
+
+Retest with the installed DLL and revised test_windows_arrays.py
+--explicit-detach. Compare the exact Unicode leaf and file identity in
+the registry and completed connection string. Save file 2, then select
+file 1 and cancel. Require an unchanged registry string across Cancel,
+markers 1, 2, 2 and the remaining explicit detach regressions.
+
+R2 passed on the same DLL with test revision e1b95d8. The two paths
+differed in spelling but resolved to the same file with the exact Unicode
+leaf. Markers 1, 2, 2 confirmed save and cancel. All three explicit detach
+cases exited successfully (277 PASS lines in the arrays log).
+
+e39a9d7a0c7e3b862a2bf97742a37cc3285343c58123b71efb7cc3f7fed54e1f  arrays-20261216T173727.831608Z.log
+e3bffc08af73e8b70667eb414decd66f1037ad62c541449527d40b3c0a0fdc37  check-20261216-203727-410.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T173845.941662Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T173846.224239Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T173846.502416Z.log
+
+## Alpha.138 Unicode SQLBrowseConnectW (Windows x64, passed)
+
+Run --explicit-detach. Check the two-step path and marker through both
+the DLL and Driver Manager, direct truncation and embedded NUL, and a
+registered temporary DSN pointing to file 2. Set CIS_TEST_DSN_DIALOG=1
+only for the separate interactive save/cancel regression instead of the
+automated DSN switch. Implicit shared ARD release remains excluded.
+
+Windows x64 passed on 8776b21. Both browse routes and the registered
+DSN returned the expected markers. The arrays log has 278 PASS lines.
+All three explicit detach subprocesses exited with status zero.
+
+cae1a101fd3bb54d4304abec31abf2984e61b93100a35b4f1dae57c0a40ebc28  arrays-20261216T180226.129319Z.log
+c7a42fd36dc4de9d62728c0b3dcd09db3731249514e5cabfb7fe7996fb57e4c6  check-20261216-210225-664.log
+bf27eb919389ba5f4c3b14e63e4eb410ca89d0f41533295c88ed77eb3f6ef3f6  install-20261216-210216-231.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T180226.812852Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T180227.106582Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T180227.390035Z.log
+
+## Alpha.139 Wide connection input (Windows x64, passed)
+
+Run --explicit-detach. Direct calls must reject invalid lengths and
+embedded NUL with HY090, and unpaired surrogates with 22018. Reuse the
+same handle with SQL_NTS and a valid prefix length. Repeat the Unicode
+path and DSN checks through the Driver Manager.
+
+Windows x64 passed on 2b36664 with 279 PASS lines, including wide
+connection validation and reuse. All three explicit detach cases exited
+with code zero. Implicit shared ARD release remains open.
+
+6279474d5b082e7af155633d0faf266c5da7cea8b7c279e0f006e9d6974330e1  arrays-20261216T181227.762933Z.log
+1fd694c2dc606511bd4081c065d9fc59100c9960035d90262ff3c0e162668af5  check-20261216-211227-318.log
+cf0a764bf4080892d9434dfbca0b1fc96c726bdaa81a33fe097722fc2b2b5046  install-20261216-211202-626.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T181228.451295Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T181228.731341Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T181229.012912Z.log
+
+## Alpha.140 Wide SQL text (Windows x64, passed)
+
+Run --explicit-detach. Verify SQLPrepareW, SQLExecDirectW and SQLNativeSqlW
+diagnostics, zero inserts after rejection, then exactly two matching rows
+after SQL_NTS and explicit prefix execution under both StepAPI modes.
+
+Windows x64 passed on 0d6fd0f. Both StepAPI modes passed the no-partial-write
+and reuse checks. The arrays log contains 281 PASS lines. Three explicit
+detach cases exited with code zero. Implicit shared ARD release remains open.
+
+04dda24f9a59d116621c057594cd40be48b4e2c3e1c4e6c048347c4f1355309c  arrays-20261216T182047.674257Z.log
+615689d0fd5796bdebfa9fa23ed8f99129a81ca78a64763a3fddc03daffc40b7  check-20261216-212047-226.log
+6092b925114b01daf1ad928eaeff7c162a1bbffbc2daf55fca1fbd55739530e5  install-20261216-212036-053.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T182048.376971Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T182048.656537Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T182048.946542Z.log
+
+## Alpha.141 Wide metadata and cursor names (Windows x64, passed)
+
+Run --explicit-detach. Expect 114 direct diagnostic checks across 38 input
+positions, then successful SQLTablesW and SQLColumnsW on the same statement
+using an explicit UTF-16 prefix and SQL_NTS.
+
+Windows x64 passed on 56572f7. The arrays log contains 282 PASS lines,
+including 114 name checks and subsequent metadata reuse. All three
+explicit detach cases exited with code zero. Implicit release remains open.
+
+142948a1de7b39e47bb9b2e393b452a984042c5f441d029f49d03c10f4855a2b  arrays-20261216T184359.824364Z.log
+00f3f1aa90b66c4cabd48f16e12312b9ceab79ab16e5a86d220abf95ab0fd9a4  check-20261216-214359-360.log
+a27f7eae159e47ad32c2b0d7256a4f9ecd4f79b88c784666644b143c923e2cf2  install-20261216-214349-744.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T184400.595542Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T184400.888693Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T184401.172638Z.log
+
+## Alpha.142 SQL_C_GUID result conversion (Windows x64, failed)
+
+Run --explicit-detach. Verify SQLGetData and SQLBindCol through the DLL
+and Driver Manager, both StepAPI modes, NULL and native GUID layout.
+Direct cases include invalid text, unaligned output and row arrays.
+
+The installed DLL matched the manifest and direct reads passed with
+StepAPI 0 and 1. The first Driver Manager SQLGetData(SQL_C_GUID) returned
+HYC00. Both SQL_DRIVER_ODBC_VER and DriverODBCVer still reported 03.00.
+The remainder of the suite was not reached.
+
+e4fd6d6a202c8cffb01dc91facd4de3619412d76ec020e3756f5daece82cff36  arrays-20261216T190010.633173Z.log
+b7c621dce1a569e94bd1bd9c5afd93f447981ee65e6d046fd22e48169c9b2684  check-20261216-220010-169.log
+1553909733148d4e7e40fd5f4dbe0fd2a750feac354f5192e023b7d70c0d99dc  install-20261216-215956-808.log
+
+## Alpha.143 GUID through the Windows Driver Manager (Windows x64, passed)
+
+Reinstall to update both DLL and registration. Check DriverODBCVer and
+SQL_DRIVER_ODBC_VER via DLL and DM, then rerun the unchanged GUID read
+assertions with --explicit-detach. Require all four DM runs and the full
+remaining suite. Implicit shared ARD release remains open.
+
+On 3cfe870 the x64 registration, direct driver and Driver Manager all
+reported 03.50. Two DLL and four DM GUID reads passed. The arrays log
+contains 288 PASS lines. All three explicit detach cases exited with zero.
+
+93835f8590cacb2bc6300da370679109fb5b853f4c26f814055a40d49f93815e  arrays-20261216T191108.891872Z.log
+8673d6c2c860ff1a56f8349ab718104c90ca6666836355f5bc07830bb1c3726e  check-20261216-221108-423.log
+666d39dd63a51765f94d7f2db04ccc950ca38a3ab9987d0599b557ebca8e48ac  install-20261216-221057-308.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T191109.662957Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T191109.948204Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T191110.242795Z.log
+
+## Alpha.144 GUID input (Windows x64, passed)
+
+Run --explicit-detach. Require two direct and four Driver Manager GUID
+parameter array and round-trip passes. Direct tests also cover SQL_C_DEFAULT,
+data at execution, invalid conversions and SQLBulkOperations SQL_ADD.
+The implicit shared ARD release case remains open.
+
+Windows x64 passed on 8d2bd48. Both direct and all four Driver Manager
+parameter arrays and round trips passed. The arrays log contains 294
+PASS lines. All three explicit detach cases exited successfully.
+
+04dd455db9f25191099d397e2808089a42bc36a396768267904fd4c5bdb4d4e9  arrays-20261216T192056.712428Z.log
+2d4a3d65d33cbfd40ad5df4ba93513d763c247ca00e58424bedaddde586b36e5  check-20261216-222056-247.log
+b5944a909e209c4e76a3b1ec40773387b7cd109dea9065edd67bdc351061b7ea  install-20261216-222043-410.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T192057.406601Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T192057.694588Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T192057.986694Z.log
+
+## Alpha.145 Text input for SQL_GUID (Windows x64, passed)
+
+Run --explicit-detach. Expect two DLL and four DM text SQL_GUID passes.
+Check explicit lengths, SQL_NTS, NULL, lowercase storage, rejected input
+without extra inserts, statement reuse and split SQLPutData. The implicit
+shared ARD release case remains open.
+
+Windows x64 passed on 0eb87a5. Both direct and all four Driver Manager
+text SQL_GUID conversions passed. The arrays log contains 300 PASS lines.
+All three explicit detach cases exited successfully.
+
+2940fa3a12eba96185172b7550aedcd73fba3807ce11c0f2822b7205ccf7d0b2  arrays-20261216T192819.757610Z.log
+e9f9df3e3dec4a839b027381123a3bbda447bc1b2a17baa9d466ef1c81770c2a  check-20261216-222819-318.log
+597964de66b32aef86bd65fb30fb83f32c56502406175471350e4855c76ec8d1  install-20261216-222809-144.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T192820.528570Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T192820.817833Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T192821.112157Z.log
+
+## Alpha.146 SQLDescribeParam and IPD (Windows x64, passed)
+
+Run --explicit-detach. Compare parameter descriptions to the IPD for
+unbound, rebound and reset markers via DLL and Driver Manager. Direct
+checks include reprepare, optional outputs, invalid indexes and a
+complete data-at-execution sequence. Implicit shared ARD release remains open.
+
+Windows x64 passed on 2818433. Two DLL and four Driver Manager runs
+passed parameter rebind, reset and fallback checks. The arrays log
+contains 306 PASS lines. All explicit detach cases exited with zero.
+
+a3692ed16cabe8b0e7cc2f36cf7e44debe19c8d24337a786445abada4b79dace  arrays-20261216T193751.614638Z.log
+888017491fc5d30a0579bf73a4845ec42bc04ee47d5000897a32ccf1afd536f6  check-20261216-223751-159.log
+649951722b4c60e38e3110a17df5e509b7f4ca7e22434fc117163742302fe52c  install-20261216-223739-704.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T193752.334983Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T193752.629726Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T193752.920630Z.log
+
+## Alpha.147 IPD lengths and precision (Windows x64, passed)
+
+Run --explicit-detach. Compare SQLGetDescFieldW and SQLGetDescRecW
+with SQLDescribeParam using 13 target declarations via the Driver Manager
+and 17 directly. Direct cases also exercise SQLLEN boundaries without
+allocating a large buffer. Implicit shared ARD release remains open.
+
+Windows x64 passed on 5d20cb4. Both direct runs passed 17 cases each
+and all four Driver Manager runs passed 13 cases each. The arrays log
+contains 312 PASS lines. All three explicit detach cases exited with zero.
+
+8f7b2fe7577f7a4b4f6e942ad8f8a57488348bb0506f9d6ecc088dcc69e68675  arrays-20261216T195016.440107Z.log
+785e6db299d8d87dcf9d3e7f99586a1491be5060856510f172ec92b2329b4876  check-20261216-225015-980.log
+58e509c322f3fe3d8ca0241421fffb2c2491dcac7cc3423b844e676ca86e2f1d  install-20261216-225005-522.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T195017.148665Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T195017.448938Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T195017.746693Z.log
+
+## Alpha.148 Parameter markers in ODBC escapes (Windows x64, passed)
+
+Run --explicit-detach. Expect two DLL and four DM passes for eight SQL
+statements each. Prepare and execute both original and SQLNativeSqlW
+output with one parameter. Require ABS(-148) = 148 and unchanged source
+text. Implicit release of a shared ARD remains open.
+
+Windows x64 passed on 47db583. Both DLL and four Driver Manager runs
+passed eight cases each. The arrays log contains 318 PASS lines.
+All three explicit detach cases exited with zero.
+
+0f0e9256d48af9d050a06bd299cfad295f372ad087d397ddd5e3f5b06b3d76d0  arrays-20261216T200019.784072Z.log
+b3f96dec809e9cfe3d336d292ca77a64865c808730b6ae3a17db6666055b79e8  check-20261216-230019-331.log
+9e656d012d87255635526c0e19a61043865bf0e697a9fe012ca33982269be6f1  install-20261216-230008-540.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T200020.525677Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200020.819334Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200021.110899Z.log
+
+## Alpha.149 SQL comments and optional ILike translation (Windows x64, passed)
+
+Run --explicit-detach. Check SQLNativeSqlW and execution with ILike off
+and on, including comments after a terminator. Direct negative cases
+reject additional SQL after a commented SELECT. The implicit shared
+ARD release case remains open.
+
+Windows x64 eac73e9 passed with 320 PASS lines, both ILike modes
+through DLL and DM and both explicit detach orders. Log SHA-256:
+
+821646639e5db14c4e1c1b1a2ba53d608632e04d54539c783c2ae63744d8c592  arrays-20261216T200750.594809Z.log
+f8a25a680ab94a446b6be4eec8c10fc3dd27fac5d4789fca73bf6fd9d2ff553e  check-20261216-230750-130.log
+c3bb3c00da275b358f02d2dcc7789670a08b9fc319a1a6af7873b959d7d9240b  install-20261216-230734-578.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T200751.409359Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T200751.703778Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T200751.994869Z.log
+
+## Alpha.150 parameter count and recovery (Windows x64, passed)
+
+Run --explicit-detach. Verify SQLNumParams through DLL and DM before
+and after binding reset. Direct checks cover HY010 during deferred input,
+failed translation, SQLite syntax error and successful reprepare.
+Implicit shared ARD release remains open.
+
+Windows x64 c2e2a1b passed with 326 PASS lines, SQLNumParams through DLL
+and DM, all explicit detach cases and matching DLL hash. Log SHA-256:
+
+3db978147883f591ec74b7495757e24b086889be916f6ab6ea08cd95f9ee9b8f  arrays-20261216T202113.124683Z.log
+bfd36ca287653ffd0c29a61a093284fd634d2f6df8d1812b3d1d45322688d708  check-20261216-232112-664.log
+5ceee913f56e7a6de9a3a95ae2a040b947940869cae08a0de8167f96f8d57ad7  install-20261216-232104-289.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T202113.858344Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202114.151210Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202114.446833Z.log
+
+## Alpha.151 missing parameters (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests expect 07002 for missing bindings
+in SQLExecDirect and SQLExecute, including a gap and SQL_RESET_PARAMS.
+Binding the missing integer must allow retry without reprepare.
+Implicit shared ARD release remains open.
+
+Windows x64 26a6257 passed with 328 PASS lines, both missing parameter
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+4317d6ac025fc312b99b0aa9e4d2b26565e29771f72fe98c432e4080535ccbdc  arrays-20261216T202601.126968Z.log
+08adee47e657e7b5f90b31c29afd28627f94a6956c552896b9b4aa6d102a7fd7  check-20261216-232600-699.log
+5213f50eaca7b259e315d33a38fcf7136545c56960a5840928b9e710dc043208  install-20261216-232550-977.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T202601.962993Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T202602.268348Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T202602.569349Z.log
+
+## Alpha.152 SQL input validation (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL checks cover SQLPrepareW and SQLExecDirectW
+with zero and invalid negative lengths, null input and reprepare after errors.
+Implicit shared ARD release remains open.
+
+Windows x64 a91f708 passed with 330 PASS lines, both SQL input checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+86d5455c36d9692fd0cf18f8268d5c20892ea2cf95b09afc6338a9eee06f9931  arrays-20261216T203148.333024Z.log
+2b2e18bb04389c10e93dbd661dac9e0f2572d50b9edb79a78d343f28eb56b7df  check-20261216-233147-889.log
+a69308d41e5ffc8f296caa93696a1f155a372983ac28f4e6212347b944ee0fc6  install-20261216-233139-390.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T203149.075378Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203149.365767Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203149.664473Z.log
+
+## Alpha.153 result metadata sequence (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests cover column counts, descriptions
+and both attribute APIs before preparation, after invalid input, during
+deferred input and upon recovery. Implicit shared ARD release remains open.
+
+Windows x64 d3d7367 passed with 332 PASS lines, both metadata checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+03fc6e173da9e3a58d88cc0d051d9abf942b5d8022642567d75211229337eb90  arrays-20261216T203736.595782Z.log
+5477de5993c1a829a2c2079ad2703e82c538cd4b85bd97d7064293b689d87db2  check-20261216-233736-146.log
+afaea73c9647065631e0c65d078ff115a2a9c06e9234c60a1dfe0a2b238c3d92  install-20261216-233726-605.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T203737.337069Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T203737.629032Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T203737.923638Z.log
+
+## Alpha.154 statements without result columns (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests check zero counts and 07005
+before and after INSERT, then 07009 and successful retrieval from SELECT.
+Implicit shared ARD release remains open.
+
+Windows x64 f819de0 passed with 334 PASS lines, both zero-column checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+da96d8a3a6c8fa9c1bde7c899a62f3fa6c0a80ad0de4653424a47f73193e2718  arrays-20261216T204637.194376Z.log
+599cd542a717a8d08e281a96b53b3dfee45dd0636b229ef177b5fa1bb986d944  check-20261216-234636-740.log
+515432a657f84b8953d9564b4be2f887e82ebd8d445fa38fb649e178e74320b5  install-20261216-234626-791.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T204637.931023Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T204638.233701Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T204638.528703Z.log
+
+## Alpha.155 result calls during deferred parameters (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests check seven result functions after
+SQLExecute, SQLParamData and SQLPutData. Expect HY010, unchanged outputs
+and a successful final fetch. Implicit shared ARD release remains open.
+
+Windows x64 7b8fd6e passed with 336 PASS lines, both deferred result
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+6c0dda4cd90c389029a6b3da85b55f58a07908d6f9e4fb79b959431137478e30  arrays-20261216T205204.452587Z.log
+5a89874770ba15a12392adc1ab55732e440ae9faa1f15faa4431d54418906f4d  check-20261216-235204-009.log
+6a56724a4ffbd15d92feed9922b86e4a4863e373253f328d443e88e9b09e5365  install-20261216-235152-685.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T205205.194461Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T205205.487594Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T205205.819573Z.log
+
+## Alpha.156 statement changes during deferred input (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL checks exercise 19 calls at three stages,
+verify HY010, unmodified outputs, the original token and final value.
+Implicit shared ARD release remains open.
+
+Windows x64 1cd31df passed with 336 PASS lines, both 19-call checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+5261b7ff52276816795621f5c2c989ddb062b04f59ff71ad2cb678f80d96634e  arrays-20261216T205825.757780Z.log
+03c9655319033efb3158537c61ffdaddb10faf1d27f6fcf6321d211737054675  check-20261216-235825-322.log
+3ea98cb1c298253593fba60c4cb7e74ff181c3717628408ab83fd4f8dafe6eab  install-20261216-235815-183.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T205826.515255Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T205826.806201Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T205827.110006Z.log
+
+## Alpha.157 catalog calls during deferred input (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests exercise 30 calls at three stages,
+including 11 catalog functions. Verify HY010, successful SQLGetTypeInfo
+on another statement, original token and final value.
+Implicit shared ARD release remains open.
+
+Windows x64 7227f8b passed with 336 PASS lines, both 30-call checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+0bb4fc001fc50bfe6afaee7749b7137747e3fb5d63ce59c53d8ca3c55eaa1b20  arrays-20261216T210915.722813Z.log
+3e920c2354061e7421d098d129ec4358e5efb8c4d2e6487dff6aeb2d205dc3a5  check-20261217-000915-268.log
+c156d241abbef0bec9b2c220561b7e76907627f8c8ae81f46d45cfe364564bd1  install-20261217-000841-831.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T210916.525767Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T210916.821257Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T210917.130441Z.log
+
+## Alpha.158 statement state and cancellation (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests cover 38 calls at three stages,
+then verify cancellation, close, unbind, reset and reuse on the same handle.
+Implicit shared ARD release remains open.
+
+Windows x64 9f27ba5 passed with 338 PASS lines, both 38-call and cancellation
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+2a287f3b8d11e89305d8fe86d18f8f0137ba23ad18871f9a9336c5d6a941d1fd  arrays-20261216T211730.092253Z.log
+f6aebc4ac9a9148e01df14a78f8430b0dec18b94c0d5a101a92e703fa44c8dda  check-20261217-001729-623.log
+8f44a9b9e8faecba5e0f5d4ff37f3ba535236a4a5ef909490868cd8377437b53  install-20261217-001718-056.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T211730.827659Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T211731.136835Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T211731.431517Z.log
+
+## Alpha.159 shared descriptor reset (Windows x64, passed)
+
+Run --explicit-detach. Direct DLL tests check peer SQL_RESET_PARAMS and
+SQL_UNBIND during deferred parameter transfer, completion and cancellation.
+Implicit shared ARD release remains open.
+
+Windows x64 999157f passed with 340 PASS lines, both shared descriptor
+checks, matching DLL hash and all explicit detach cases. Log SHA-256:
+
+5caa3a088a248a633dc854140d6728b314a6027418c9f8861c990b173cd2f4d6  arrays-20261216T212424.780410Z.log
+6f88bf538e9051f91ea572937424aaca4ce1e2b28bc95a9b9415587b7668d487  check-20261217-002424-312.log
+fc37d614c960010b75d5348579afd75298ae2cf150bcff99dd8798b8e1d92b3a  install-20261217-002414-092.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T212425.532460Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T212425.830259Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T212426.133451Z.log
+
+## Alpha.160 direct descriptor writes (Windows x64, passed)
+
+Run --explicit-detach. Verify descriptor diagnostics for 24 APD/IPD
+writes across three stages, shared APD header protection and editing
+after cancellation. Implicit shared ARD release remains open.
+
+Windows x64 4c56eb4 passed with 342 PASS lines, both APD/IPD checks,
+matching DLL hash and all explicit detach cases. Log SHA-256:
+
+f7017143440981e963b4d792bc274f3bf0bc638f0d15124990dc8ff3863bebb8  arrays-20261216T213245.167884Z.log
+8897cf314abc9de66c97a108d5b8293a43b20337fa0d75c2d8904c5132504ef3  check-20261217-003244-692.log
+33c3b59ef023fdcc550a0111ceea4e40cfb43aa107e9d72ddc8a16cd5f5dcc8e  install-20261217-003235-538.log
+677c91535971ae6db24547ed4ba3f16cce377dafc699086c7544a814529a1fc0  release-both-20261216T213245.993385Z.log
+4c6fc74cc1cd455eb85ebb37e9e7421459d9090e1e591bafcadac0f02b5c066b  release-first-20261216T213246.291535Z.log
+712f5eaf0ccc027014bdb8c2e8bbc58aaa012d1b75b416cf8f25f63c577152df  release-second-20261216T213246.586527Z.log
+
+## Alpha.160 focused shared ARD probe (Windows x64, reproduced)
+
+Keep the installed 4c56eb4 driver. Run the diagnostic copy of
+test_windows_arrays.py with --ard-probe in the verified candidate folder.
+Three explicit controls and six implicit cases run in individual processes.
+Compare the original case with idle statements, preloaded automatic ARDs,
+reversed attachment order, reversed read order and a non-null length pointer.
+Each child logs descriptor release and restored sizes. Active queries must
+also return the original remaining rows. Inspect child logs even if the
+parent reports a failure. A failing child alone does not identify a module.
+
+On 4c56eb4 with the 9bf5451 probe all three detach controls passed.
+All six implicit cases returned success from SQLFreeHandle and faulted
+reading SQL_ATTR_ROW_ARRAY_SIZE on the first attached statement. Reversing
+attachment moved the fault to statement 1. Reversing read order restored
+statement 1 and row 31 before statement 0 failed. Idle statements failed
+too. Disconnect and cleanup errors followed the first access violation.
+
+0a6641a114b0b35eecb2c207f0d97288ae769b97a4468998f5c6f532636001e6  ard-probe-20261216T214431.009217Z.log
+
+### Alpha.160 managed release and driver comparison (Windows x64, reproduced)
+
+Run --ard-check on the same installation. Six managed cases explicitly
+restore all successfully attached statements before release. Two isolated
+comparisons use SQLGetInfo(SQL_DRIVER_HSTMT) before sharing to read the
+driver's own ARD identities and array sizes on those same statements.
+Expect distinct automatic descriptors, a common descriptor of size 2,
+then the original pair of size 1. Check both via the DM and fetch 30/31.
+The final comparison deliberately retains implicit release. Any failing
+child fails the overall check. Keep --ard-probe for the original matrix.
+
+ad879cf on 4c56eb4 passed seven cases. In compare-implicit the driver
+returned both original ARDs and sizes 1 before the first DM attribute
+read faulted. This isolates the failing path without identifying the
+faulting module. Parent log SHA-256:
+3304223bcdcad6a52f7470a35d3bebdcf83513c9e0e5aeec03fd0df628573db7  ard-check-20261216T215123.354417Z.log
+
+### Standard release tracing (pending)
+
+Run --ard-check on the trace build. Keep standard SQLFreeHandle semantics.
+Compare synthetic connection traces for compare-safe and compare-implicit.
+Count automatic ARD restorations during release and size reads entering
+and leaving the driver after the two direct verification reads.
+
+Both 2028a76 runs (220534Z and 225755Z) passed seven cases. The implicit
+case failed after both original driver descriptors were confirmed.
+No traces were produced because Windows reads Tracefile from the DSN.
+Repeat --ard-check with parent-owned temporary user DSNs. Require a
+nonempty trace before release and a restoration event after child exit.
+
+3b57155 on 2028a76 produced both traces at 230636Z. Seven cases passed.
+Implicit release restored two ARDs, followed by two completed direct
+size reads. The first DM read failed before the next size marker.
+The marker follows HSTMT_NO_PENDING_LOCK, so driver entry is not excluded.
+Parent SHA-256 12e8f342897970cd65ec61c101da8cd5b8f4083805be05af4191473f5b9481b6.
+
+### Native ARD reproduction (Windows x64, pending)
+
+Build in the tests directory with
+`x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 ard_native.c -lodbc32 -o ard_native.exe`.
+Place its SHA-256 in native.sha256 alongside the client and test_native_ard.py.
+Run the wrapper on trace-2028a76. The control must pass before implicit
+release. Both statements must report size one. No direct driver calls,
+bindings or SQL. A matching Windows event may identify the faulting module
+but cannot rule out earlier incorrect state. Keep this issue open.
+
+dea8165 on trace-2028a76, DM 03.81.22621.0000: explicit detach passed
+both size checks and cleanup. Implicit release succeeded, then statement
+zero failed its first SQLGetStmtAttrW with c0000005 in ntdll.dll
+10.0.22621.580. No queries or bindings are required. The event identifies
+the exception site, not which module called it. Native log SHA-256:
+500679d877534c511265e392099bf41d90a40e0adb0750d2f48bb1388fadeb89.
+
+### Native ARD module sequence (Windows x64, reproduced)
+
+Build the revised client with
+`x86_64-w64-mingw32-gcc -Wall -Wextra -Werror -O2 ard_native.c -lodbc32 -ldbghelp -o ard_stack.exe`.
+List its SHA-256 first in stack.sha256. Run test_native_ard.py (distributed
+as check_stack.py) alongside the client on the same installation. Compare
+the control module sequence with the exception sequence, if present.
+Only allowlisted labels are recorded. An incomplete stack is inconclusive.
+Do not treat an explicit-only pass as standard release acceptance.
+
+7dff3f5 on trace-2028a76, DM 03.81.22621.0000, 2026-12-16 23:15 UTC.
+Explicit release passed both reads and cleanup. With implicit release,
+SQLFreeHandle succeeded. The first SQLGetStmtAttrW for ROW_ARRAY_SIZE
+on statement 0 raised 0xc0000005. From the client toward the exception,
+three ODBC32 frames precede ntdll (10.0.22621.580). No CIS frame appears.
+Both control stacks reached the client. This agrees with the earlier
+missing size marker. The stack cannot establish which component first
+created incorrect state. Keep the native reproducer for comparisons
+across Driver Manager builds and independent drivers supporting shared ARDs.
+
+874fd236711901cb5975b31b0b01a76f400dcdb8bbad020145b321d1be5cb9d1  stack-20261216T231500.906994Z.log

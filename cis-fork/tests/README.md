@@ -1,0 +1,101 @@
+# Tests and evidence
+
+[Documentation](../../docs/README.md) · [Build guide](../../docs/BUILDING.md) · [Contributing](../../CONTRIBUTING.md)
+
+Choose the smallest test that exercises the affected path. A direct
+driver test bypasses the manager. An application test also includes its
+binding, UI and caching decisions. Record each route separately.
+
+## Start without an installed driver
+
+Run from the repository root with Python 3. The Capture unit tests use
+synthetic catalogs and a simulated registry. They do not launch Capture
+or change Windows settings.
+
+~~~sh
+python3 -B -m unittest discover -s cis-fork/tests -p 'test_documentation.py'
+python3 -B -m unittest discover -s cis-fork/tests -p 'test_capture*.py'
+~~~
+
+## Find a test or result
+
+| Scope | Procedure or record |
+| --- | --- |
+| Current packages | [Windows](WINDOWS-ACCEPTANCE.md), [Linux driver and deployment](DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression) |
+| Windows history | [Earlier releases](WINDOWS-RELEASES.md) and [initial driver qualification](WINDOWS-EARLY.md) |
+| API and driver managers | [ODBC audits](ODBC-ACCEPTANCE.md), [diagnostics](DIAGNOSTIC-ACCEPTANCE.md), [default C types](DEFAULT-CTYPE-ACCEPTANCE.md), [SQLNativeSql](SQLNATIVESQL-ACCEPTANCE.md), [NOSCAN](NOSCAN-ACCEPTANCE.md) |
+| International clients | [Generate a database](../unicode/INTERNATIONAL.md#reproduction), [provider tests](../unicode/INTERNATIONAL.md#application-checks), [language coverage](../unicode/INTERNATIONAL.md#language-index) |
+| Capture CIS | [Run one test](CAPTURE-TESTS.md), [matrix and evidence](ORCAD-UNICODE-ACCEPTANCE.md), [locale and font recovery](../CAPTURE-LOCALES.md) |
+| Capture fixtures | [Base](ORCAD-CIS-FIXTURE.md), [catalog](ORCAD-CIS-CATALOG.md), [edge cases](ORCAD-CIS-EDGE.md), [types](ORCAD-CIS-TYPES.md), [LIKE escapes](ORCAD-CIS-LIKE-ESCAPE.md), [result metadata](ORCAD-CIS-RESULT-METADATA.md) |
+| Historical design reviews | [0.3 audit](../AUDIT-0.3.0.md), [0.7 audit](../AUDIT-0.7.0.md), [0.8 audit](../AUDIT-0.8.0.md) |
+
+Historical reports record failures, retries and machine-specific commands.
+Use the matching revision for a replay. Use a private directory, synthetic
+data and a reversible setup for any installation or registry experiment.
+
+## Test selection
+
+Use scripts from the same source tree as the build. For the driver and
+manager requirements see the [feature table](../../docs/PLATFORMS.md#feature-requirements). Check the manifest
+before loading any binary. For a local Linux build set the following in
+a fresh Bash shell from the repository root, substituting its absolute
+directory. Stop if verification fails. Use a matching checkout to
+reproduce the build, or a separate test checkout for exploratory runs.
+
+~~~bash
+set -e
+out=/absolute/path/to/extracted-package
+package=$out
+(cd "$out" && sha256sum --check --quiet SHA256SUMS)
+commit=$(sed -n 's/^commit=//p' "$out/build-info.txt")
+version=$(sed -n 's/^package=//p' "$out/build-info.txt")
+target=$(sed -n 's/^target=linux-//p' "$out/build-info.txt")
+test -n "$commit" && test -n "$target" && test -n "$version" || exit 1
+printf 'Package revision %s, test checkout %s\n' "$commit" "$(git rev-parse HEAD)"
+export CIS_BUILD_VERSION="$version" LC_ALL=C.UTF-8
+~~~
+
+Use the bundled manager for both development and release acceptance.
+Reserve `--manager system` for a specific investigation such as a new
+distribution manager, a reported incompatibility or a changed patch.
+Keep the strict result and the exact diagnostic comparison separate.
+
+| Check | Routine changes | Release qualification |
+| --- | --- | --- |
+| Linux amd64 and i386 glibc | 15 strict suites | Full regression and deployment |
+| Other Linux targets, including all musl | Express | Full regression and deployment |
+| Windows laptop | Installed x86/x64 clients and 38 x64 stages | Same, then live CAD on the draft |
+| Separate Windows x64 build | Build, PE checks and short Wine probe | Include the full installer tests |
+
+For a local Linux build run this in matching userspace, with `target`
+such as `i386` or `arm64-musl`, `out` the extracted package and
+`commit` its source revision. For regression on a system without
+SQLite 3.46.1 append `--fixture` and the pinned database path.
+
+~~~bash
+bash cis-fork/packaging/ci-linux.sh --check routine "$target" "$out" "$commit"
+~~~
+
+Choose `express` instead of `routine` for the relocated package test
+only. It checks manager selection, ABI, exports, connections, Unicode,
+BIGINT, read-only access and transactions. Choose `full` for the 15
+suites on any target. Run the [deployment check](../../docs/BUILDING.md#linux-deployment-check) separately.
+The packaging workflow uses isql and CLI readback on cross-built
+targets without target Python. Complete release coverage there in
+matching userspace. The experimental platforms still require native
+qualification before their status can change.
+
+For the standalone Windows x64 test set `out` to the Windows package
+and `commit` to its verified source revision. Use the Wine test with
+`--express-x64`. It creates a temporary prefix and checks the x64
+CLI and direct Unicode ODBC client, database contents and metrics.
+Supply the paths to the Wine loaders and server for the same build.
+
+~~~bash
+timeout -k 2s 58s python3 -B cis-fork/tests/test_wine_installer.py "$out" \
+  --commit "$commit" --express-x64 --wine "$wine" --wine64 "$wine64" --wineserver "$server"
+~~~
+
+The express budget per built target is 60 seconds including two
+seconds for termination. A timeout fails the check. Builds and
+downloads are timed separately. Use the full profile for release checks.

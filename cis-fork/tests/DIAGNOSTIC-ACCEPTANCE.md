@@ -1,4 +1,12 @@
-# Diagnostic lifetime and retrieval (alpha.10)
+# Linux packages and ODBC diagnostic evidence
+
+[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc1-full-regression) ·
+[Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
+
+**Recorded runs.** The commands and hashes below identify their original
+inputs. Use the [build guide](../../docs/BUILDING.md) for a new run.
+
+## Diagnostic lifetime and retrieval (alpha.10)
 
 Alpha.9 acceptance: 53/53 Windows catalog-mode groups, independent SQLite
 integrity/data check, CI build 49414101345. Alpha.10 fixes the general ODBC
@@ -284,7 +292,7 @@ The driver DLL exports SQLGetDiagFieldW. Returning half the byte count
 from this entry point would break wide callers. The ANSI discrepancy
 was observed through the Windows manager. The complete ANSI field and
 SQLGetDiagRec returned the expected lengths. For client guidance see
-[diagnostic length units](../COMPATIBILITY.md#diagnostic-length-units).
+[diagnostic length units](../../CHANGELOG.md#diagnostic-length-units).
 
 [test_diagnostics_ard.py](test_diagnostics_ard.py) checks the same ASCII
 messages on the direct W path and manager A and W paths in ODBC 2, 3
@@ -294,10 +302,13 @@ size, and SQLGetDiagRec with the correct character count. It also
 compares A and W records on the same handle. The 27 message cases retain
 the existing terminator, guard, SQLSTATE, native code and clearing checks.
 
-With the existing alpha.375 package and a fresh script directory run
+The alpha.375 run used a fresh script directory.
+
+The recorded package directory was `cis-88c22a8`. Set `$kit` to the verified
+package directory name for the installed DLL on the acceptance station.
 
 ~~~powershell
-py -3-64 -X utf8 .\test_diagnostics_ard.py --package cis-88c22a8 --allow-dm-ansi-field-length
+py -3-64 -X utf8 .\test_diagnostics_ard.py --package "$kit" --allow-dm-ansi-field-length
 ~~~
 
 The compatibility switch allows only the verified ANSI 2x signature
@@ -307,7 +318,7 @@ testing. A changed record, incorrect retry, damaged buffer or ARD
 failure fails either mode. Results go to `logs/contracts-<UTC>.log`.
 No DSNs, installation changes or application databases are required.
 
-The [shared ARD checks](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+The [shared ARD checks](../COMPATIBILITY.md#windows-shared-ard-lifetime)
 run in ODBC 3 and 3.8. For each version the direct driver runs six
 cases with explicit detachment, six with implicit restoration and
 two early exits. The Windows manager runs only the six explicitly
@@ -338,7 +349,7 @@ bound values were 30 or 31 as expected. Six preload cases restored the
 original descriptor handle pairs. Each early exit restored the original
 handles and accepted new bindings. The direct library exercised implicit
 restoration. All 16 manager cases used explicit detachment, so the
-[implicit release limitation](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+[implicit release limitation](../COMPATIBILITY.md#windows-shared-ard-lifetime)
 remains open.
 
 ### RC1 diagnostics
@@ -349,7 +360,7 @@ early exits passed. The expanded test recorded nine expected ANSI
 SQL_DIAG_MESSAGE_TEXT length discrepancies across ODBC 2, 3 and 3.8.
 The 504-group client suite uses only the first two application versions
 and reports six of the same observations. Do not add these counts.
-The [shared ARD restriction](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+The [shared ARD restriction](../COMPATIBILITY.md#windows-shared-ard-lifetime)
 still applies. This result covers explicit detachment on this manager.
 
 ## Windows manager diagnostic boundaries on 0.3.0
@@ -414,7 +425,7 @@ recovered their original descriptor identities and returned distinct integers
 41 and 42 with four-byte lengths after rebinding. Cleanup completed.
 
 This covers cancellation before SQLPutData and reuse after rebinding.
-[Implicit shared release](../COMPATIBILITY.md#alpha160-known-issue--windows-shared-ard-lifetime)
+[Implicit shared release](../COMPATIBILITY.md#windows-shared-ard-lifetime)
 remains outside this test.
 
 ## SQLite error baseline for 0.4.0
@@ -551,7 +562,7 @@ ANSI field-length observations. No Windows exception applies here.
 
 ### Second manager on the same host
 
-The [verified alpha.2 archive](../ROADMAP.md#1-linux-amd64) also ran
+The [verified alpha.2 archive](../../CHANGELOG.md#1-linux-amd64) also ran
 with the Debian amd64 libodbc2 and libodbcinst2 packages at version
 2.3.11-2+deb12u1. Both were extracted privately. The Python process
 loaded both libraries from that directory via LD_LIBRARY_PATH.
@@ -692,7 +703,7 @@ on a GitHub-hosted ARM64 runner with Debian 13.8 in a container.
 The runner reported ARM64, the kernel and Python reported aarch64,
 dpkg reported arm64 and GCC targeted aarch64-linux-gnu. The native
 build used bundled SQLite 3.55.0. The client used Python 3.13.5 and
-pyodbc 5.2.0. See the [procedure](../README.md#native-arm64-acceptance-on-github).
+pyodbc 5.2.0. See the [procedure](../../docs/BUILDING.md#native-arm64-acceptance-on-github).
 
 **The Actions run failed.** The strict system step returned 1. Only
 sqlite_errors failed in that run. The separate comparison reproduced
@@ -842,7 +853,7 @@ client's ExecuteMulti. On each libc, using the same bundled manager,
 pyodbc parent `478636223e0cfca76a0ecb8ff6fcc7e5e0a960bf` reproduced
 the signal. Its [alignment fix](https://github.com/mkleehammer/pyodbc/commit/3c3d53793bbe29837b20a8008fab0b3488dcc27c)
 passed all eight configurations. The client reports 5.5.0. Select it
-by source revision as described in the [client instructions](../README.md#armv7-pyodbc-client).
+by source revision as described in the [client instructions](../../docs/BUILDING.md#armv7-pyodbc-client).
 The driver archives contain no pyodbc extension.
 
 With the original client and `cursor.fast_executemany = False`, all
@@ -941,7 +952,7 @@ The [workflow](../../.github/workflows/linux-platform-acceptance.yml)
 runs on an approved push touching that file on development/0.10.0
 with `[linux-check]` in the head message. Review both commit pins and
 expected package versions before changing them. All test data stays
-on the disposable runners. See the [local commands](../README.md#linux-amd64-test-build)
+on the disposable runners. See the [local commands](../../docs/BUILDING.md#linux-amd64-test-build)
 for selecting a manager outside Actions.
 
 ### Linux i386 ARMv7 and RISC-V64 for 0.10.0-alpha.4
@@ -979,7 +990,7 @@ repeated with `test_sqlite_errors.py --library <driver> --unixodbc
 ANSI SQLGetDiagField deviations on all six targets across ODBC 2, 3
 and 3.8 and both StepAPI settings. The strict failures remain visible.
 
-ARMv7 used the [fixed pyodbc revision](../README.md#armv7-pyodbc-client)
+ARMv7 used the [fixed pyodbc revision](../../docs/BUILDING.md#armv7-pyodbc-client)
 `3c3d53793bbe29837b20a8008fab0b3488dcc27c` for array binding. With
 pyodbc 5.2.0 and `fast_executemany=False` all 16 additional ARMv7
 cases passed across both libc and manager choices. The other targets
@@ -1035,17 +1046,17 @@ matched. The versioned asset list is independent of the download.
 | Actions artifact 17813472113 | `c1bb4c19fe34d57c9c72fd033cf22e4a8d1904a5f2dd1ac27fa64ad792c2e050` |
 | SHA256SUMS | `1ca9cfcda5a114bbaa12174d9e112577ad0a60e502c4aae47ffafb8beb9dfed6` |
 
-Run the offline checks from the matching source revision. Set
-`assets` to the directory containing the 14 downloaded files and
-`new_directory` to a new extraction path outside it.
+The archived test used source `4145cc6995837d02e84cd7bfed00800f4fdd56cb`
+and build `0.10.0-alpha.4.test.51696941041.1`. For a new test run use the
+verified run receipt to set `CIS_BUILD_VERSION`, `commit` and `run_id`.
+Set `assets` to the directory containing the downloaded files and
+`new_directory` to a new extraction path outside it. Use the matching checkout.
 
 ~~~bash
-export CIS_BUILD_VERSION=0.10.0-alpha.4.test.51696941041.1
-commit=4145cc6995837d02e84cd7bfed00800f4fdd56cb
 tool=cis-fork/packaging/release-assets.py
 python3 -B "$tool" list --version "$CIS_BUILD_VERSION"
 python3 -B "$tool" verify "$assets" --version "$CIS_BUILD_VERSION" --commit "$commit" \
-  --mode test --run 51696941041 --extract "$new_directory"
+  --mode test --run "$run_id" --extract "$new_directory"
 ~~~
 
 For each extracted Linux archive, run `test_linux_package.py` with
@@ -1121,15 +1132,15 @@ arm64, ARMv7-A hard float and RV64GC LP64D runs used QEMU user mode.
 The two ARMv7 and two RV64GC packages remain experimental pending
 native qualification. A native i386 kernel remains untested.
 
-For each target set `package` and `previous` to the extracted RC1 and
-local alpha.4 directories for the same architecture and libc. The
-alpha.4 source was `fd85de5fa653139b7588ea8da7ceaa5acc45d906`.
-Set `fixture` to the SQLite 3.46.1 FTS fixture. Run each command
-separately with `manager=bundled` and `manager=system` using the
-matching Python and [client](../README.md#armv7-pyodbc-client).
+The candidate was `70afec5aab868caa324e846528ceac121b5faaae` and its
+baseline was `fd85de5fa653139b7588ea8da7ceaa5acc45d906`. Use the
+[package environment](README.md#test-selection) for a new run. Set
+`previous` to an earlier compatible package for the same architecture and
+libc, and `fixture` to the SQLite 3.46.1 FTS fixture. For this manager
+comparison run separately with `manager=bundled` and `manager=system`
+using matching Python and [client](../../docs/BUILDING.md#armv7-pyodbc-client).
 
 ~~~bash
-commit=70afec5aab868caa324e846528ceac121b5faaae
 python3 -B cis-fork/tests/test_linux_package.py "$package" --commit "$commit" \
   --regression --fixture "$fixture" --manager "$manager"
 python3 -B cis-fork/tests/test_linux_deployment.py "$package" --commit "$commit" \
@@ -1143,7 +1154,7 @@ strict failure. The other 14 suites are not rerun by this command.
 
 ~~~bash
 python3 -B cis-fork/tests/test_sqlite_errors.py \
-  --library "$package/sqlite3odbc-cis-0.10.0-rc.1.so" \
+  --library "$package/sqlite3odbc-cis-${version}.so" \
   --unixodbc --allow-unixodbc-ansi-field
 ~~~
 
@@ -1155,7 +1166,7 @@ verified 86 exports, the loaded manager, the unchanged FTS fixture,
 reads and writes, and eight pyodbc configurations. Independent SQLite
 reads and integrity checks passed for the 160 client configurations.
 
-ARMv7 used the [pyodbc alignment fix](../README.md#armv7-pyodbc-client)
+ARMv7 used the [pyodbc alignment fix](../../docs/BUILDING.md#armv7-pyodbc-client)
 for array binding. With pyodbc 5.2.0 and `fast_executemany=False`
 all 16 additional ARMv7 configurations passed with independent reads.
 
@@ -1774,21 +1785,20 @@ private directories, synthetic databases and the packaged manager.
 | musl amd64, i386, arm64, armhf, riscv64 | 15/15 | 5/5 | 5/5 |
 
 Debian and Alpine x86 processes ran on an amd64 host. ARM and RISC-V
-used QEMU user mode. The ARMv7 tests used the [aligned pyodbc client](../README.md#armv7-pyodbc-client)
+used QEMU user mode. The ARMv7 tests used the [aligned pyodbc client](../../docs/BUILDING.md#armv7-pyodbc-client)
 at `3c3d53793bbe29837b20a8008fab0b3488dcc27c` on both platforms.
 The same client ran on the other musl targets. Other glibc clients
 used Debian pyodbc 5.2.0. ARMv7 and RV64GC remain experimental.
 
-For each target, build the matching package with `build-linux.sh`.
-Set `package` to the resulting directory, `previous` to its 0.11.0
-counterpart and `legacy` to the SQLite 3.46.1 fixture with SHA-256
+Use the [package environment](README.md#test-selection) for each target.
+Set `previous` to the baseline for that architecture and libc and
+`legacy` to the SQLite 3.46.1 fixture with SHA-256
 `a5d0d476e4d10acc90496b5a1c80ab0a249c8f12a70196d4a575677f4fded23c`.
-Use the matching Python and libraries. Run the following in the
-candidate source tree with a writable `cis-fork/tests/logs` directory.
+Use matching Python and libraries in the candidate source tree with a
+writable `cis-fork/tests/logs` directory. The last two checks require
+a tree with the private manager runtime tests and a compatible manager.
 
 ~~~sh
-export LC_ALL=C.UTF-8 CIS_BUILD_VERSION=0.12.0-rc.1
-commit=4aa59577fefdd9c50e12c5bd6239825ee1facb03
 bash cis-fork/packaging/ci-linux.sh --check full "$target" "$package" "$commit" --fixture "$legacy"
 python3 -B cis-fork/tests/test_linux_deployment.py "$package" --manager bundled --commit "$commit" --previous "$previous"
 python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$package" --profiles

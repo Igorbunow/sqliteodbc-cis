@@ -1,5 +1,9 @@
 # CIS U7.8: numeric and long-text acceptance
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 Use a separate copy of the synthetic types fixture, never the production database.
 No driver code or build version changes. Retain the alpha.5 Unicode preview,
 OEMCP translation, ForceOEMCP, NoWCHAR and Don't Create Database settings.

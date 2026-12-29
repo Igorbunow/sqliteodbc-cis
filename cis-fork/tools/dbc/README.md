@@ -1,5 +1,7 @@
 # Capture CIS DBC converter
 
+For the surrounding workflow see the [Capture guide](../../../docs/APPLICATIONS.md#orcad-capture-cis) in the source tree.
+
 This offline tool changes how Capture describes selected BIGINT columns.
 It never connects to a database or modifies a DSN. It requires no Python,
 ODBC, SQLite or Capture installation.

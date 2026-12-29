@@ -1,0 +1,59 @@
+# Documentation
+
+[Project home](../README.md) · [Latest release](https://github.com/Igorbunow/sqliteodbc-cis/releases/latest) · [Source version](../cis-fork/VERSION) · [Changelog](../CHANGELOG.md)
+
+Choose a task below. For a first installation, complete the sample query
+before changing compatibility settings or selecting a production file.
+
+## Install and operate
+
+| Guide | What you will find |
+| --- | --- |
+| [First connection](GETTING-STARTED.md) | A disposable SQLite file, a named data source, a Python reader and expected output |
+| [Platforms and clients](PLATFORMS.md) | Windows architecture choices, Linux libc variants, tested clients and limits |
+| [Windows](../cis-fork/README.md) | Installer components, DSN editor, presets, languages, diagnostics and recovery |
+| [Linux](../cis-fork/packaging/LINUX.md) | Package verification, private prefix, manager selection, character sets and rollback |
+| [Connection settings](../cis-fork/COMPATIBILITY.md) | Defaults, overrides, parameter conversion and client-specific policies |
+| [Files, views and permissions](PROFILES.md) | Join multiple files, expose selected objects, grant operations and test restrictions |
+| [Snapshots](../cis-fork/tools/snapshot/README.md) | Publish a verified set of whole database files for readers |
+| [Troubleshooting](TROUBLESHOOTING.md) | Diagnose installation, text, metadata, locking and access problems |
+
+## Develop an application
+
+- [ODBC programming reference](../cis-fork/ODBC_API.md) covers transactions,
+  arrays, cursor updates, multiple results, descriptors, diagnostics and async calls.
+- [SQLite features](SQLITE.md) covers the packaged engine, FTS, R-Tree,
+  statistics, BLOB access and inspection queries.
+- [Unicode SQL](../cis-fork/unicode/README.md) covers versioned functions,
+  normalization, LIKE, casing, sort keys and indexing constraints.
+- [Multilingual data](../cis-fork/unicode/INTERNATIONAL.md) covers ANSI
+  and wide calls, the [language index](../cis-fork/unicode/INTERNATIONAL.md#language-index)
+  and a reproducible sample database.
+- [Application guide](APPLICATIONS.md) covers Python, .NET, LibreOffice,
+  Altium and Capture. For Capture see [Windows locales and fonts](../cis-fork/CAPTURE-LOCALES.md),
+  [DBC conversion](../cis-fork/tools/dbc/README.md) and
+  [a single catalog test](../cis-fork/tests/CAPTURE-TESTS.md).
+
+## Work on the project
+
+| Page | Purpose |
+| --- | --- |
+| [Upstream comparison](UPSTREAM.md) | Baseline source, behavior changes, compatibility and migration |
+| [Build guide](BUILDING.md) | Debian prerequisites, cross-compilers, packaging and CI |
+| [Test directory](../cis-fork/tests/README.md) | Choose a regression, read acceptance reports or reproduce a finding |
+| [Contributing](../CONTRIBUTING.md) | Report a result, propose a patch or review translations |
+| [Roadmap](../cis-fork/ROADMAP.md) | Remaining work and release criteria |
+| [Changelog](../CHANGELOG.md) | Release summaries, migration notes and the detailed development record |
+
+## Licenses and source material
+
+- [Project license](../LICENSE), [original driver notes](../sqliteodbc-0.99991/README)
+  and [upstream history](../sqliteodbc-0.99991/ChangeLog).
+- [SQLite sources](../third_party/sqlite/README.md),
+  [Expat sources](../third_party/expat/README.md) and
+  [Unicode data license](../cis-fork/unicode/UNICODE-LICENSE.txt).
+- [Private unixODBC sources and comparison](../cis-fork/tools/unixodbc/README.md).
+  Linux packages carry the manager source archive and license.
+- [Standalone x86](../cis-fork/packaging/WIN32.md) and
+  [standalone ARM64](../cis-fork/packaging/WINARM64.md) instructions
+  apply to development archives. Use the Windows guide for the combined installer.

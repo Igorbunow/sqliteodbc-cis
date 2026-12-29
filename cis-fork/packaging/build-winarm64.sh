@@ -65,9 +65,9 @@ if grep -Eiq '(^|[[:space:]])warning([[:space:]:]|$)' "$pkg/build.log"; then
 fi
 cp sqliteodbc-0.99991/license.terms cis-fork/unicode/UNICODE-LICENSE.txt "$pkg/"
 cp sqliteodbc-0.99991/README "$pkg/README-upstream.txt"
-cp "$here/WINARM64.md" "$pkg/README.md"
+python3 -B "$here/render_docs.py" winarm64 "$commit" >"$pkg/README.md"
 cp third_party/expat/COPYING "$pkg/EXPAT-LICENSE.txt"
-cp cis-fork/tools/dbc/README.md "$pkg/DBC.md"
+python3 -B "$here/render_docs.py" dbc "$commit" >"$pkg/DBC.md"
 {
     printf 'package=%s\nmode=local\ncommit=%s\ntree=clean\ntarget=windows-arm64\n' "$version" "$commit"
     printf 'sqlite_source=bundled\ncompiler_target=%s\nauthenticode=unsigned\n' "$("$cc" -dumpmachine)"

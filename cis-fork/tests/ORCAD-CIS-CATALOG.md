@@ -1,5 +1,9 @@
 # U7.9a: numeric SQLColumns metadata
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 Alpha.5 passed all 21 Windows type/edge groups on DLL SHA256
 `3d0b38146bf57ac92709db1ebf1d514e7ce1becd9c65558a4d3876f648641b5a`.
 The direct ODBC2/3 catalog checks confirmed nullable columns are advertised

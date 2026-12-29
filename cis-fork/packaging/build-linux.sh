@@ -164,9 +164,7 @@ cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casef
             { echo "Expected $needed in $file" >&2; exit 1; }
     done
     cp "$src/license.terms" "$unicode/UNICODE-LICENSE.txt" package/
-    sed 's|../tools/snapshot/README.md|#publishing-read-only-snapshots|' "$here/LINUX.md" >package/README.md
-    printf '\n' >>package/README.md
-    cat "$here/../tools/snapshot/README.md" >>package/README.md
+    python3 -B "$here/render_docs.py" linux "$commit" >package/README.md
     cp "$here/deploy-linux.py" package/
     printf '[CISExample]\nDriver=/absolute/path/%s\nDatabase=/absolute/path/example.db\nNoCreat=1\nReadOnly=1\n' \
         "$driver" >package/odbc.ini.example

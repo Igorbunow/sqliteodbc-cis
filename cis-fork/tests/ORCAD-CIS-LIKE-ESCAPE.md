@@ -1,5 +1,9 @@
 # U7.9c: ODBC LIKE escape syntax
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 The existing SQL translator now recognizes `{escape '!'}` and emits
 ` ESCAPE '!'`. The SQL literal is preserved, including doubled apostrophes.
 SQLite (or the opt-in Unicode LIKE implementation) validates the character

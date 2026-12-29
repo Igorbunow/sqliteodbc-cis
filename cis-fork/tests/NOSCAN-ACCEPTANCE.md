@@ -1,5 +1,9 @@
 # SQL_ATTR_NOSCAN / SQL_NOSCAN (alpha.12)
 
+[Test index](README.md) · [Documentation](../../docs/README.md)
+
+**Historical test record.** Build identifiers and commands below belong to that run. See the [current test procedure](README.md#test-selection) before using another build.
+
 ## Scope and behavior
 
 The former connection getter hard-coded SQL_NOSCAN_ON even though
