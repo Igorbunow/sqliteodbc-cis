@@ -1330,14 +1330,22 @@ The [desktop Excel import](tests/WINDOWS-ACCEPTANCE.md#desktop-excel-import-on-a
 on x64 preserved 67 rows per mode. All three captures passed after the
 controller accounted for the field names returned by Excel.
 
+The [Linux test.7 matrix](unicode/INTERNATIONAL.md#linux-unicode-matrix-for-test7)
+passed on all ten targets with the private cis5 manager. Each passed
+33 comparisons, 12 canonical caseless pairs, the filter replay and
+four-form normalization. The ICU checks covered both availability on
+glibc and the missing-library error on musl. The same amd64 musl
+package also passed with ICU 78.3.
+
 ### Remaining international checks
 
-1. Check fallback on an unsupported Windows display language, enlarged
-   scaling and retention of unsaved edits on native Windows.
-2. Recheck all ten Linux targets with 33 comparison pairs, 12 combined
-   cases, all four normalization forms and the available or missing ICU
-   path before release. Keep macOS, four-byte SQLWCHAR and untested
-   locale ordering outside the verified scope.
+1. Run the [alpha.6 UI state test](tests/WINDOWS-ACCEPTANCE.md#windows-ui-state-on-alpha6)
+   on native Windows. Confirm English fallback on an unsupported
+   display language, enlarged scaling and retention of unsaved edits.
+   Review the Settings images for clipping and missing glyphs.
+2. Keep fluent translation review, macOS, four-byte SQLWCHAR and
+   untested locale ordering outside the verified scope. Keep Capture
+   placement and rendering results specific to each tested profile.
 
 ### Bundled manager history
 
