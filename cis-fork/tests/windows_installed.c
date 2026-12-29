@@ -156,7 +156,11 @@ int wmain(int argc, wchar_t **argv)
         CHECK(!wcscmp(status, L"Y"));
     } else {
         OK(SQLDriverConnectW(db, NULL, (SQLWCHAR *)
+#ifdef CIS_WINDOWS_XP
+            L"DRIVER={SQLite3 ODBC Driver (CIS XP experimental)};Database=:memory:;BigInt=1;",
+#else
             L"DRIVER={SQLite3 ODBC Driver (CIS fork)};Database=:memory:;BigInt=1;",
+#endif
             SQL_NTS, NULL, 0, NULL, SQL_DRIVER_NOPROMPT));
     }
     driver = GetModuleHandleW(L"sqlite3odbc-cis.dll");

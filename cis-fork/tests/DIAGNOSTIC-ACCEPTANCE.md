@@ -1,6 +1,6 @@
 # Linux packages and ODBC diagnostic evidence
 
-[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc1-full-regression) ·
+[Current test procedure](README.md#test-selection) · [Linux full matrix](#linux-0120-rc2-full-regression) ·
 [Bundled manager](#0120-bundled-unixodbc-cis4) · [Windows boundaries](#windows-manager-diagnostic-boundaries-on-030)
 
 **Recorded runs.** The commands and hashes below identify their original
@@ -1770,6 +1770,41 @@ The reported codeset remained UTF-8. The test checked narrow SQL,
 completed byte counts, actual pool reuse on ODBC 3.8, SAVEFILE and
 FILEDSN in each process. This verifies explicit client conversion and
 does not require native legacy locale support in musl.
+
+## Linux 0.12.0-rc.2 full regression
+
+[Signed RC2 source](https://github.com/Igorbunow/sqliteodbc-cis/commit/6021f010266f24d2053d24e6d4b1ba900a3a2f55)
+with SQLite 3.55.0 and private unixODBC 2.3.12-cis5. All ten local
+packages passed the 15 strict suites, private deployment, upgrade from
+the corresponding [RC1 package](#linux-0120-rc1-full-regression), rollback,
+removal and reinstall. Each SHA-256 below identifies the package's own
+SHA256SUMS file. These receipts apply only to these local builds.
+
+| CPU | Debian glibc | Alpine musl |
+| --- | --- | --- |
+| amd64 | `82ab146519be0bc8c74a9753886b3a86be8d3c7b4670a077e1522b60419a8b94` | `1d6e78365439e16cb624612daa8f68439c4ed8803526677d9d6e7834addb255a` |
+| i386 | `3f6958e8607deabc9eea4ec1662b2b4aaf118863a83ee67c77892bae4a945fd3` | `52b9b7ef606a6916cf87b0657a26faa3e59c347c63757382b294270fc2d4c6a2` |
+| arm64 | `02c7113870e763f2a8e7a4d4b8e0d990b5a0b562ac866f9251b6bbddba251916` | `47ba40c5216fb6d6eae5d4da477818ed27dedb054f9edd1edbc2efbd6a44290c` |
+| armhf | `4b3a2c9feef875a9f31329fe40aa12481a035839f4567670d29462513abe9251` | `7a1d11bd707944ba51c91011a39c0eede5f531362c6e99220df26420d3da71bc` |
+| riscv64 | `844ebe398c4b0caf75bb82dcd4f416407894457ac46c939aeeb4ae34e4eb69e0` | `f31e5fddee349147664d2993501fc9c18b4e589e7c58197b9b5e9e410199d48a` |
+
+The amd64 host ran amd64 and i386 processes locally. QEMU user mode ran
+the ARM and RISC-V checks. Python was 3.13.5 on glibc and 3.14.11 on musl.
+Debian i386, arm64 and riscv64 used pyodbc 5.2.0. The other targets used
+5.5.0, including the [ARMv7 client fix](../../docs/BUILDING.md#armv7-pyodbc-client).
+Each log reported 126 SQLite diagnostic cases with no ANSI exceptions,
+eight pyodbc configurations, six Unicode routes with 70 samples and 33
+comparison pairs, and all four normalization forms on 19,965 vectors.
+
+Use the [clean host and guest instructions](../../docs/LOCAL-BUILDS.md)
+and the four [regression commands](#linux-0120-rc1-full-regression).
+Set the candidate to the desired package and use the verified preceding
+package for the same architecture and libc. The legacy FTS fixture hash
+was unchanged. All ten managers passed the profile checks and concurrent
+SAVEFILE test with four processes writing 16 times each. The tested musl
+converters rejected EUC-KR, BIG5, GB18030, ISO-2022-KR and ISO-2022-CN
+with HYC00 in the ANSI profile test. Wide calls remained usable. These
+are results for the tested converters. Test a deployment's actual libc.
 
 ## Linux 0.12.0-rc.1 full regression
 

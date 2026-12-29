@@ -12,7 +12,7 @@ required. Package only trusted source revisions.
 | --- | --- | --- |
 | Linux glibc | [Local GCC](#linux-on-the-host) or [container pair](#linux-in-containers) | Native amd64, i386 compatibility mode, QEMU or native target |
 | Linux musl | [Alpine container](#linux-in-containers) or [target root](BUILDING.md#linux-i386-and-musl-test-builds) | Matching musl userspace |
-| XP only | [Experimental ZIP and installer](#experimental-windows-xp-build) | [XP VM checks](../cis-fork/packaging/WINDOWS-XP.md) |
+| XP only | [Experimental ZIP and installer](#experimental-windows-xp-build) | [Wine](#xp-installer-and-utilities-under-wine) and [XP VM checks](../cis-fork/packaging/WINDOWS-XP.md) |
 | Windows | [MinGW and NSIS](#windows-builds) | [Wine x86 and x64](#wine-on-amd64), [Wine ARM64 with QEMU](#wine-arm64-with-qemu), or the real Windows client |
 | macOS Universal 2 | [Clang and LLD](BUILDING.md#on-debian) | Static verification on Linux, [runtime probe](../cis-fork/tests/README.md#macos-universal-2) on a native Mac |
 
@@ -28,11 +28,14 @@ cd sqliteodbc-cis
 Select a revision that contains the desired build script. For a published
 package use its source commit from the verified build record. To reproduce
 a development build, fetch that branch and check out the recorded commit
-before continuing. For example, enter the source commit from the package
-when prompted, or leave the answer blank to keep the current checkout.
+before continuing. If a build script is still under development, use
+`git branch -r` to find a branch containing it and enter its full remote
+name, including `origin/`. For an exact rebuild enter the package's commit.
+Leave the answer blank to keep the current checkout.
 
 ~~~bash
-read -r -p 'Source commit (Enter for HEAD): ' requested
+git branch -r
+read -r -p 'Source commit or remote branch (Enter for HEAD): ' requested
 if [[ -n $requested ]]; then git switch --detach "$requested" || exit 1; fi
 ~~~
 
@@ -41,7 +44,7 @@ a short ASCII path without spaces and a fresh output directory per run.
 
 ~~~bash
 set -euo pipefail
-unset CIS_BUILD_VERSION CIS_LINUX_ROOT CIS_ARM64_ROOT CIS_ARM64_MUSL_ROOT CIS_I386_ROOT
+unset CIS_BUILD_VERSION SQLITE_PROFILE CIS_LINUX_ROOT CIS_ARM64_ROOT CIS_ARM64_MUSL_ROOT CIS_I386_ROOT
 export LC_ALL=C.UTF-8 SQLITE_SOURCE=bundled
 revision=$(git rev-parse HEAD)
 version=$(cat cis-fork/VERSION)
@@ -234,7 +237,16 @@ export CIS_BUILD_VERSION="$(sed -n 's/^package=//p' "$out/build-info.txt")"
 python3 -B -c 'import ctypes,pyodbc,sys; print(sys.executable,ctypes.sizeof(ctypes.c_void_p),pyodbc.version,pyodbc.__file__)'
 bash cis-fork/packaging/ci-linux.sh --check full "$target" "$out" "$revision" --fixture /input/legacy.db 2>&1 | tee /evidence/full.log
 python3 -B cis-fork/tests/test_linux_deployment.py "$out" --manager bundled --commit "$revision" --first 2>&1 | tee /evidence/deploy.log
+python3 -B cis-fork/tests/test_unixodbc_runtime.py --linux "$out" --profiles --writers 2>&1 | tee /evidence/manager.log
 ~~~
+
+For an upgrade test, add a second read-only mount to the Docker command,
+`-v "$previous:/input/previous:ro"`, where `previous` is the absolute path
+to an extracted and verified earlier package for the same CPU and libc.
+Replace `--first` with `--previous /input/previous`. Expect a successful
+rollback and reinstall. The manager test checks the actual converters
+and concurrent writes. An unavailable ANSI converter can report HYC00
+while the same wide call succeeds.
 
 Record the guest CPU, libc, manager path and emulator. A host Python
 interpreter cannot test an incompatible guest driver. For cross-builds
@@ -290,6 +302,31 @@ message must contain `[xp-test]`. Download the `windows-xp-experimental-*`
 artifact and unpack the outer archive into a new directory. Set `xp` to
 that directory and repeat the checker and both hash checks above.
 Artifacts expire after 14 days. This job does not publish a release.
+
+### XP installer and utilities under Wine
+
+For the optional software-only test on Debian 13 amd64, start with
+[the XP build](#experimental-windows-xp-build) and its verified output
+directory `xp`. Use a disposable VM. Enable i386 and install the loaders
+as in [Wine on amd64](#wine-on-amd64). Stop before the combined installer
+commands. Run from a checkout that includes the [XP test](../cis-fork/tests/test_wine_xp.py)
+and the matching [installed client](../cis-fork/tests/windows_installed.c).
+
+~~~bash
+python3 -B cis-fork/tests/test_wine_xp.py "$xp" \
+  --wine /usr/lib/wine/wine --wine64 /usr/lib/wine/wine64 \
+  --wineserver /usr/lib/wine/wineserver64
+~~~
+
+Expect two OS and removal checks and three installed ODBC client checks.
+The test creates its own win32 and win64 prefixes, checks refusal on a
+newer emulated OS, switches only those prefixes to XP and runs the
+installer silently. It checks registration, the actual DLL loaded by
+the manager, polling, a Unicode DBC field, BIGINT and snapshot publication.
+It holds an installed DLL open, checks refusal, releases the file and
+verifies removal. The script requires no desktop, system DSNs or existing
+Wine configuration. It never runs the graphical DBC editor. For service
+packs, actual system imports and dialogs continue on an isolated XP VM.
 
 ## Windows builds
 
@@ -350,6 +387,30 @@ prefix. Test the pure x86 package selection separately.
 ~~~bash
 python3 -B cis-fork/tests/test_wine_installer.py "$package" --commit "$revision" \
   --wine "$WINE32" --wineserver "$SERVER32" --x86-only
+~~~
+
+To compare polling and notification capabilities with the XP build,
+use the same isolated VM and the verified combined package. Copy a DLL
+beside each probe. The commands below use a separate Wine prefix and
+a temporary in-memory database. Both probes should print `notification=1`.
+XP's portable `check-xp.exe` expects `notification=0`.
+
+~~~bash
+(
+  set -euo pipefail
+  trial=$(mktemp -d)
+  export WINEPREFIX="$trial/prefix" WINEARCH=win64 WINESERVER="$SERVER64"
+  export WINEDLLOVERRIDES='winemenubuilder.exe,mscoree,mshtml,winebus.sys,wineusb.sys=d'
+  engine=$(python3 -c 'import json; print(json.load(open("cis-fork/packaging/sqlite-source.json"))["version"])')
+  for cpu in x86 x64; do
+    if [[ $cpu == x86 ]]; then cc=i686-w64-mingw32-gcc; loader=$WINE32
+    else cc=x86_64-w64-mingw32-gcc; loader=$WINE64; fi
+    mkdir "$trial/$cpu"
+    cp "$package/$cpu/sqlite3odbc-cis.dll" "$trial/$cpu/"
+    "$cc" -O2 -Wall -Wextra -Werror -static-libgcc cis-fork/tests/windows_target.c -o "$trial/$cpu/check.exe"
+    "$loader" "$trial/$cpu/check.exe" current "$engine"
+  done
+)
 ~~~
 
 For the [standalone x86 tests](BUILDING.md#windows-x86-test-build) use a

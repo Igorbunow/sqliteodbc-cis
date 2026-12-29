@@ -7,8 +7,133 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Current RC evidence](#windows-0120-rc1-acceptance) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[Current RC evidence](#windows-0120-rc2-acceptance) · [XP](#experimental-xp-on-rc2) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.12.0-rc.2 acceptance
+
+The [combined build](https://github.com/Igorbunow/sqliteodbc-cis/commit/6021f010266f24d2053d24e6d4b1ba900a3a2f55)
+uses bundled SQLite 3.55.0 and the usual driver registration. The separate
+[XP trial](#experimental-xp-on-rc2) uses SQLite 3.53.4. Both are unsigned
+Windows binaries. The signed source commits identify the inputs.
+
+| Combined package file | SHA-256 |
+| --- | --- |
+| SHA256SUMS | 6c2f6f3dac748d13462db2210976ac3d69f2ddc85aeabc17ba1ef68a38910a1d |
+| Setup | 566a4e23a2f915b3b9fe35f60e843ed7768a5b48c64b0137abea9b575e1441f0 |
+| x64 DLL | c44abd784dae709d58c4e87a1a190dc810b0caae99408c875716bc74a66d7215 |
+| x86 DLL | ce836b94864e16f519e032f08ff42df829b88a8815546281e4840a2b6615b757 |
+| ARM64 DLL | e9e92fe77bc0b816947fde50fe9070a6d915452eb6aa10867049c7960639f47f |
+
+### RC2 local checks
+
+[Rebuild and run the installer tests](../../docs/LOCAL-BUILDS.md#windows-builds).
+The combined package passed the static checks for 15 programs and six
+shared documents. On Debian 13, the 32-bit and mixed Wine prefixes passed
+installation, client connections, refusals, removal and the applicable
+component and lock checks. The [direct probe](windows_target.c) reported
+polling and notification capability 1 for both x86 and x64. It also
+checked UTF-16 validation, NFKC, the engine version and a 64-bit integer
+above the exact binary64 integer range. The capability check does not
+exercise delivery of a notification.
+
+The [ARM64 test package](../../docs/LOCAL-BUILDS.md#wine-arm64-with-qemu)
+had byte-identical copies of the combined ARM64 DLL, CLI and both DBC
+programs. With QEMU and Debian Wine 10, SQLite CLI and the DBC conversion
+passed. Direct W and manager W passed with StepAPI 0 and 1. With
+`--manager`, manager A returned SQL_ERROR from SQLTables and SQLColumns
+in both cases. A comparison using the RC1 DLL with the same probe and
+guest repeated both failures and both manager W successes. The temporary
+profiles were removed. Keep this limitation open for native Windows on Arm.
+
+### RC2 upgrade and recovery
+
+The [station controller](https://github.com/Igorbunow/sqliteodbc-cis/commit/11212aa96f8f72149c847312b972ede19ddaee8d)
+checks the specific [RC1 baseline](#windows-0120-rc1-acceptance) and the
+combined candidate above. Keep the two complete packages and the two
+test directories together. These hashes identify this run only.
+
+| Test kit | SHA-256 of TEST-SHA256SUMS |
+| --- | --- |
+| cis-6021f01 | d882ec61e9c70ecbdad23acdca186d551d88d9a01db89a33639b63ca0a799ab0 |
+| ui-icu-6021f01 | a209d898f76930cb427c8091a8b7df33b7cd6403abaf80116dd332ee977cfecd |
+
+For this pair use the [station procedure](../../docs/BUILDING.md#updating-the-windows-acceptance-station)
+with `--rc12-2` and the main test digest. The full suite needs Russian
+regional format, non-Unicode system locale ACP 1251, ANSI file APIs,
+x64 and x86 and all tools in the default folder. Keep global ODBC
+tracing off. A complete candidate reruns tests without removal. After
+complete removal the controller can resume setup. Use
+`--rollback-rc12-2` and the same digest to restore RC1. Partial or
+unknown installations require investigation. Offline tests exercised both
+directions, resumption and refusal.
+
+### Native Windows RC2 results
+
+On Windows build 22622 with Python 3.14.11 the first preflight detected
+ACP 932 and LCID 0x0411 and stopped before removal. Run
+`20261229T204042.632762Z` used ACP 1251, OEM 866, regional format
+0x0419 and ANSI file APIs. The display language was English (0x0409).
+The upgrade verified both registry views, the DLL hashes above and all
+selected tools. A temporary User DSN and marker database survived the
+change. Cleanup, snapshots, six catalog paths and both DBC converters
+passed. The native run left RC2 installed. Deliberate rollback to RC1
+was outside this run.
+
+The controller and the nested `20261229T204158.040455Z` log agree on all
+38 x64 stages. All 84 runtime inputs remained unchanged. All 42 recovery
+cases passed. The foreign key suite found zero mismatches in 17,010
+deferrability checks. Windows manager ANSI diagnostic field length
+exceptions were 6, 9 and 42 in their respective groups, unchanged from
+RC1. The x64 CLI and six ODBC routes passed 19,965 Unicode normalization
+vectors. The two client architectures passed 120 CHAR cases on 15 code
+pages.
+
+Run `20261229T204057.510961Z` passed ten Custom cases and the StrictOEMCP
+connection prompt and DSN isolation checks. Direct W, manager W and
+manager A with both StepAPI settings passed 70 samples, 33 comparison
+pairs and 12 canonical caseless pairs each. The OEMCP check passed eight
+representable values. On Debian the seven returned test databases matched
+their SHA-256 values and passed integrity checks. All 428 values matched
+in binary order, as did 65 table and column name pairs on each W route.
+All eight temporary international DSNs were removed.
+
+Run `20261229T205258.496576Z` passed system ICU 68.2.0.10 comparisons
+for German, Swedish, French and a Japanese kana pair on both architectures.
+The DSN dialog and both DBC editors passed the language note and saved
+status checks in seven languages and Automatic. Automatic chose English.
+The system and DSN dialog reported 144 DPI and the DBC dialogs 96 DPI.
+All six Settings captures showed the full English or German note and
+saved status. Cancel preserved the DSN and the original language setting
+was restored. Fallback for an unsupported display language remained
+`OPEN` because English is supported. See the [earlier Korean test](#native-windows-labels-and-icu-on-alpha6).
+Live Capture CIS and Altium sessions require separate RC2 evidence.
+
+### Experimental XP on RC2
+
+The [source](https://github.com/Igorbunow/sqliteodbc-cis/commit/3e4111d06917e37366a979530e250ddaa20bd9e5)
+was built locally and in [Actions](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52605709244).
+Use the [build guide](../../docs/LOCAL-BUILDS.md#experimental-windows-xp-build)
+and [XP VM procedure](../packaging/WINDOWS-XP.md). The artifact expires.
+Retain its manifest with its own files.
+
+| Debian build | SHA-256 of portable ZIP | SHA-256 of installer |
+| --- | --- | --- |
+| Local | cd9bcba5b4dc0ea4c6dab32e8f8d0594eb88b1fdb6f6adbe6cdcdefc68911588 | 11ba468b2e1acd7eed12844de2de38377f810961af187fecd259d5ae07f96a16 |
+| Actions | 59a3092c8d29eb410af7694cc574864c376b40b5b0c63accd45a2c8746370dad | 2cfdeeed16bd087eb57a3631da76148d11a22a874d52ab4c719e541ee983f366 |
+
+Both passed the [static checks](test_windows_xp.py). The DLLs and SQLite
+CLIs differed only at PE time and checksum fields. The remaining programs
+were identical. The [Wine checks](test_wine_xp.py) use disposable XP
+x86 and XP x64 prefixes. They cover both portable and installed paths
+including a real SQLDriverConnectW call through the Wine manager.
+The x86 prefix installed x86 only. The x64 prefix installed both drivers.
+Both reported notification capability 0 and completed a polled query.
+SQLite CLI, synthetic DBC conversion, snapshot creation, verification,
+publication and lookup passed. Setup rejected the wrong OS and duplicate
+installation. A held DLL prevented removal until the client closed.
+The normal ODBC registration and real databases were outside these tests.
+No native XP kernel, graphical DBC session or CAD client was tested.
 
 ## Windows 0.12.0-rc.1 acceptance
 

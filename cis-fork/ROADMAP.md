@@ -11,8 +11,9 @@ describe local builds. A published package needs its own identity check.
 
 | Area | Evidence | Remaining boundary |
 | --- | --- | --- |
-| Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression) | ARM and RISC-V used emulation in this run. |
-| Windows | [Installed x86/x64 and GUI checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Linux | [Ten packages and rollback](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc2-full-regression) | ARM and RISC-V used emulation in this run. |
+| Windows | [RC2 checks](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc2-acceptance) and [native upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc2-results) | Native ARM64, Windows 7 and native 32-bit OS qualification remain open. |
+| Experimental XP | [Independent ZIP and setup](tests/WINDOWS-ACCEPTANCE.md#experimental-xp-on-rc2) | Native x86 SP3 and x64 SP2 remain open. Test artifacts only, outside the stable manifest. |
 | Experimental macOS | [Universal 2 checks](tests/README.md#macos-universal-2) | Both slices have static checks. Report native results separately. iODBC, Rosetta and notarization remain outside this trial. |
 | International applications | [Client evidence](unicode/INTERNATIONAL.md#0120-development-checks) and [Capture matrix](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) | Check live clients against the exact release DLL. CP936 direct placement and individual font dependencies remain unresolved. |
 | Localization | [Language selection](README.md#windows-interface-language) | Review translations with fluent users and check additional DPI settings. |
@@ -21,14 +22,19 @@ describe local builds. A published package needs its own identity check.
 
 RC1 covered international data paths
 on Linux and Windows with the documented exceptions. Stable acceptance is still open.
-The packaged Mac trial and the default release layout changed after RC1.
+RC2 includes shared Windows changes and a new combined installer.
+The experimental Mac ZIP is part of the proposed release. The separate
+XP workflow does not add stable assets.
 Keep all artifact hashes and results tied to the actual source revision.
 
 ### Evidence reviewed
 
 | Check | Result and scope |
 | --- | --- |
+| Windows RC2 | [Source and receipts](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc2-acceptance). [Installed x86 and x64](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc2-results) and all 38 x64 stages passed. The ARM64 Wine ANSI catalog issue reproduces on RC1 and RC2. Live CAD remains open. |
+| macOS RC2 | Debian produced a Universal 2 ZIP with SHA-256 `63845093ad03798e5a7d8f725c1a50c79a5d417582b35610f61e138473b95172` from `6021f01`. Both CPUs passed checks for minimum 14.0, linkage and 86 ODBC exports. No native RC2 run. |
 | RC1 identity | Rechecked all ten Linux manifests and the combined Windows manifest from `4aa5957`. The setup and x86/x64 driver hashes match the [Windows record](tests/WINDOWS-ACCEPTANCE.md#windows-0120-rc1-acceptance). |
+| Linux RC2 | [15 strict suites per target](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc2-full-regression), RC1 upgrade and rollback, converter and concurrent writer tests on all ten targets. |
 | Linux RC1 | [15 of 15 suites on each target](tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc1-full-regression), deployment and concurrent SAVEFILE tests on glibc and musl. The amd64 package passed the express relocation check again. All ten retained CLIs passed a fresh BIGINT, NFKC and integrity check. |
 | Windows RC1 | [38 x64 stages](tests/WINDOWS-ACCEPTANCE.md#native-windows-rc1-results), installed x86/x64 checks and 120 CHAR cases over 15 code pages. The ANSI diagnostic exceptions are recorded. The real upgrade preserved the temporary DSN. The rollback round trip was tested under Wine. |
 | Live applications | [14 Capture profiles](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) across development builds. RC1 covered the eight Korean searches, selected Japanese searches and the tooltip rollback. Some earlier Z/P results remain open. For CP936 use P and link an existing symbol. |
@@ -58,8 +64,8 @@ synthetic Windows and Linux inputs.
    build and check the status of any independent native test.
    Keep the experimental label and the Homebrew and signing requirements.
 3. Pin the draft Windows installer, x86 and x64 DLLs and the test kit to the new
-   receipts. The existing RC1 transition mode identifies its original
-   installer. Verify upgrade, recovery, installed clients, snapshots,
+   receipts. Each RC transition mode identifies only its recorded pair
+   of installers. Verify upgrade, recovery, installed clients, snapshots,
    localization and DSN preservation on the candidate. Recheck Linux
    binaries, private deployment, regression and rollback for changed inputs.
 4. Verify the [live CAD paths](#release-checks) on the draft DLL. Record

@@ -8,11 +8,25 @@ test builds have different scopes. For exact test conditions use the
 [acceptance index](cis-fork/tests/README.md). For planned work see the
 [roadmap](cis-fork/ROADMAP.md).
 
-[Current candidate](#0120-rc1) · [Stable milestones](#stable-milestones) ·
+[Current candidate](#0120-rc2) · [Stable milestones](#stable-milestones) ·
 [Detailed record](#detailed-development-record)
 
-## After RC1 (unreleased)
+## 0.12.0-rc.2
 
+**Local release candidate.** The [native Windows upgrade](cis-fork/tests/WINDOWS-ACCEPTANCE.md#native-windows-rc2-results)
+and [ten Linux targets](cis-fork/tests/DIAGNOSTIC-ACCEPTANCE.md#linux-0120-rc2-full-regression)
+passed with the documented limits. Live CAD checks remain open.
+The experimental XP files are separate test artifacts.
+
+- Added an [experimental XP build](docs/LOCAL-BUILDS.md#experimental-windows-xp-build)
+  with SQLite 3.53.4, an x86/x64 ZIP, an isolated installer, both DBC
+  tools, SQLite CLI, cis-snapshot and a portable driver probe.
+- Shared the Windows build steps and UTF-16 conversion. The XP target
+  validates surrogate pairs explicitly and reports polling without
+  callback notification. Ordinary Windows retains SQLite 3.55.0 and
+  notification support.
+- Added [RC2 upgrade and rollback checks](cis-fork/tests/WINDOWS-ACCEPTANCE.md#rc2-upgrade-and-recovery)
+  and [XP installer tests](docs/LOCAL-BUILDS.md#xp-installer-and-utilities-under-wine).
 - Added an [experimental macOS Universal 2 ZIP](cis-fork/packaging/MACOS.md)
   for Intel and Apple Silicon, built on Debian with static verification.
   The ZIP joins the release manifest, checksums and attestation list.
