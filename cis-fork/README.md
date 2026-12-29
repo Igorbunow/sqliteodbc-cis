@@ -671,6 +671,10 @@ driver diagnostics and system messages can retain their original language.
 
 Changing this preference does not change the ANSI code page, connection
 settings or the text display in client programs such as Capture CIS.
+On [Windows alpha.6](tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6)
+Automatic selected English with a Korean (한국어) display language at
+150% scale. Korean text in a database is independent of the seven
+translations available for these dialogs.
 
 #### Adding another Windows UI language
 
@@ -771,11 +775,17 @@ This mode substitutes Unicode LIKE, LOWER and UPPER for direct SQL queries
 and preserves NOCASE and BINARY. Explicit versioned functions remain
 available in both modes. CLI behavior is unchanged.
 
+In 0.12.0-alpha.6, enable `UnicodeSearchNFC=1` in the same saved DSN
+to normalize ordinary LIKE patterns and values. This option defaults
+to off. Disabling `UnicodeSearch` keeps the saved NFC choice inactive.
+The connection string cannot override either setting. See the
+[examples and restrictions](unicode/README.md#normalize-ordinary-like-in-one-dsn).
+
 **For testing only, on an isolated copy of a database.** The driver opens the main database read-only, rejects nonempty LoadExt, AttachAs and JournalMode, and blocks writes, DDL (including temporary tables), ATTACH and mutable PRAGMAs. A conservative scan of stored schema SQL rejects any occurrence of `like`, `lower` or `upper` (including unrelated names/comments). Do not use a database whose schema other processes can change while this mode is active. This is not a general ODBC read-only security feature or an automatic migration of expression indexes. Clients that need temporary tables or writes can fail in preview mode. Test database still checks only database readability, not preview compatibility. The regular read/write path is unchanged; disable the option and reconnect to restore upstream behavior. See `cis-fork/unicode/README.md` for details and focused tests.
 
 ## Windows configuration
 
-The **Compatibility** group includes ForceOEMCP, UnicodeSearch and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
+The **Compatibility** group includes ForceOEMCP, StrictOEMCP, UnicodeSearch, UnicodeSearchNFC and the Windows CatalogMode selector: Standard (no catalog), Main catalog, or Auto (legacy Excel/MS Query detection). Newly created DSNs default to Standard; missing CatalogMode on old DSNs retains Auto. Explicit CatalogMode in a connection string overrides the stored selection for that connection. The full application compatibility policy and acceptance steps are in the source tree at `cis-fork/COMPATIBILITY.md`.
 
 1. Install the CIS driver for your application architecture. Keep the original Werner driver if you use it.
 2. On 64-bit Windows, open `%SystemRoot%\System32\odbcad32.exe` for x64 clients or `%SystemRoot%\SysWOW64\odbcad32.exe` for x86 clients. Create a **new, unique User DSN** using `SQLite3 ODBC Driver (CIS fork)`. For testing choose `TEST_CIS_FORK` and a copy of your database. Do not give a user and system DSN the same name.
@@ -932,6 +942,14 @@ For a 64-bit System DSN use the corresponding HKLM path in a 64-bit elevated Pow
 ## Build on Debian 13
 
 ### Test selection
+
+Check the version in `build-info.txt` alongside the source commit and
+hashes. The [combined Windows alpha.6](tests/WINDOWS-ACCEPTANCE.md#windows-0120-alpha6-unicode-queries)
+was built locally from `f93edb0` with `CIS_BUILD_VERSION=0.12.0-alpha.6`.
+The [ten Linux test.7 packages](unicode/INTERNATIONAL.md#linux-unicode-matrix-for-test7)
+used `8258f96` with `CIS_BUILD_VERSION=0.12.0-test.7`. At those commits
+`cis-fork/VERSION` still contained `0.12.0-alpha.5`. A build using the
+default name alone cannot identify either tested package.
 
 Use the bundled manager for both development and release acceptance.
 Reserve `--manager system` for a specific investigation such as a new

@@ -26,11 +26,14 @@ permissions.
 | [SHA-256 checksums](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/SHA256SUMS) · [Build information](https://github.com/Igorbunow/sqliteodbc-cis/releases/download/v0.11.0/build-info.txt) | Verify downloads and identify the source revision. |
 
 **Multilingual data.** Prefer wide ODBC calls and bind text as SQL_C_WCHAR.
-The Linux development build includes the cis4 manager for UTF-16 calls,
+The [0.12.0 development checks](cis-fork/unicode/INTERNATIONAL.md#0120-development-checks)
+cover local test builds. Linux test.7 includes unixODBC 2.3.12-cis5 for UTF-16 calls,
 [legacy client encodings, DSN selection, pooling and file DSNs](cis-fork/packaging/LINUX.md#character-sets-pooling-and-file-dsns).
 Older managers can corrupt supplementary characters in ANSI SQL even
 in a UTF-8 locale. The [international guide](cis-fork/unicode/INTERNATIONAL.md)
-includes examples, a demo database generator and tested client settings.
+includes [a demo database generator](cis-fork/unicode/INTERNATIONAL.md#reproduction)
+and tested client settings. For the Windows development build see
+[interface languages and Automatic](cis-fork/README.md#windows-interface-language).
 For Capture CIS 25.1, start with the [Windows language and font guide](cis-fork/CAPTURE-LOCALES.md).
 It covers 14 code pages, the [Japanese grid setup](cis-fork/README.md#japanese-text-in-cis-explorer)
 and reversible font trials for Japanese, Hebrew, Arabic and Thai on a test machine.

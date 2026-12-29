@@ -22,6 +22,15 @@ integration/acceptance target, not the definition of the driver's semantics.
   validate database bytes/values independently where appropriate. Do not imply
   that a driver can correct a predicate a client already changed before ODBC.
 
+## International compatibility in 0.12.0 development builds
+
+| Question | Evidence | Limit |
+| --- | --- | --- |
+| Will a catalogue round-trip? | [70 samples and four normalization forms](unicode/INTERNATIONAL.md#linux-unicode-matrix-for-test7) on ten Linux packages and [Windows x64](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results) | The caller chooses the C binding independently of the A/W entry point. Test the actual client and code page. |
+| Will a search match? | [Comparison and LIKE examples](unicode/INTERNATIONAL.md#search-across-writing-systems) and [replayed filters](unicode/INTERNATIONAL.md#capture-filter-replay) | A legacy client can substitute text before ODBC. Keep identifiers exact. ICU keys depend on the runtime. |
+| Will Capture display or place a part? | [14 profiles on Capture CIS 25.1](tests/ORCAD-UNICODE-ACCEPTANCE.md#capture-cis-compatibility-matrix) and [font procedures](CAPTURE-LOCALES.md) | CP936 direct placement with Z remains open. Linking an existing symbol with P worked. |
+| Which language do the Windows dialogs use? | [Seven translations and Automatic](README.md#windows-interface-language), [125% and 150% checks](tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6) | English fallback covers other display languages. This preference affects the DSN and DBC tools independently of data encoding. |
+
 ## SQLite errors in 0.4.0-alpha.1
 
 The bundled driver preserves SQLSTATE, NativeError, the order of records
@@ -156,7 +165,9 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | StrictOEMCP | Off by default. Reject lossy SQL_C_CHAR conversions with 22018 when OEMCP is active. The connection prompt can override the saved setting. | Windows DSN or connection |
 | ForceOEMCP | Off by default; registered DSN wins over a cached OEMCP=0; not a connection-string policy | Opt-in |
 | NoWCHAR | Existing upstream option, off for ordinary newly created DSNs | Legacy ANSI metadata compatibility |
-| UnicodeSearch | Off; registered DSN only; experimental read-only preview | Opt-in, changes LIKE/LOWER/UPPER |
+| UnicodeSearch | Off by default. Registered DSN only. Experimental read-only preview. | Changes LIKE, LOWER and UPPER |
+| UnicodeSearchNFC | Off by default. Saved in the registered DSN. Active only with UnicodeSearch. | [NFC for LIKE](unicode/README.md#normalize-ordinary-like-in-one-dsn) |
+| Interface language | Automatic by default. Apply saves the Windows user preference even if the DSN edit is cancelled. | Shared by the driver dialogs and DBC tool |
 | ForceDSNDatabase, AdvisoryAccessMode, IgnoreConnectionReadOnly | Off unless configured. The OrCAD CIS preset enables all three. Read the [write policy](#windows-dsn-connection-policies) before use. | Registered DSN only |
 | BigIntAsText | Off. [BIGINT as text](#bigint-presentation) affects declared BIGINT columns throughout the connection. | Legacy clients |
 | DecimalTypes, ExactBinaryDecimal | Off. The former controls [declared decimal metadata](#declared-decimal-types). The latter uses the exact binary input for fractional decimal conversion. | Numeric |
@@ -176,8 +187,8 @@ See [ODBC concurrency modes](https://learn.microsoft.com/en-us/sql/odbc/referenc
 | Versioned cis_* functions / CIS_NOCASE_U16_0 | Registered on the connection, but explicitly invoked; built-ins unchanged outside preview | Optional query extension |
 | ANSI/WCHAR length and conversion fixes, signed 64-bit handling, numeric catalog and result metadata, ODBC LIKE escape | Always active | General driver correctness |
 
-ForceOEMCP and UnicodeSearch intentionally use stored DSN policies, not stale
-connection-string values (see README). The inherited SQLConnect fallback for
+ForceOEMCP, UnicodeSearch and UnicodeSearchNFC use the saved DSN
+policy. A connection string cannot override these settings. The inherited SQLConnect fallback for
 missing OEMCP is unchanged in this step. Set it explicitly in DSNs.
 
 The main Windows driver module at alpha.8 has no Cadence/OrCAD executable-name

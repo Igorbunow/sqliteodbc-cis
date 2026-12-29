@@ -57,7 +57,7 @@ Use [the demo command](#reproduction) to inspect them by tag in parts.
 
 | Evidence level | What was checked |
 | --- | --- |
-| ODBC data | All 70 rows on [six Linux paths](#reproduction) and the six x64 Windows routes on [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results) and [ACP 65001](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence). These historical runs used 26 comparison pairs. The expanded 33 pairs passed on Debian amd64 glibc and [native Windows alpha.5](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha5-results) |
+| ODBC data | All 70 rows on [six Linux paths](#reproduction) and the six x64 Windows routes on [ACP 932](../tests/WINDOWS-ACCEPTANCE.md#native-windows-cp932-results) and [ACP 65001](../tests/WINDOWS-ACCEPTANCE.md#alpha4-utf-8-and-regression-sequence). These historical runs used 26 comparison pairs. The 33 pairs and 12 canonical caseless checks passed on [ten Linux targets](#linux-unicode-matrix-for-test7) and [native Windows x64 alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results). |
 | Active legacy conversion | The Windows OEMCP=1 checks retained ten rows on ACP 932 and all 70 on ACP 65001. The independent 19-code-page Win32 conversion sweep does not test Capture |
 | Capture CIS | [14 Windows profiles](../CAPTURE-LOCALES.md#choose-a-windows-locale) with their own eight-row catalogs. Reproduce [one selected query](../tests/CAPTURE-TESTS.md). A Windows locale may contain examples from several languages |
 | Other clients | See [application checks](#application-checks) for client-specific subsets and limitations. KiCad, Calc and Capture have different fixtures or selection criteria |
@@ -115,12 +115,13 @@ settings, file format and index rules remain unchanged.
   and [output](https://learn.microsoft.com/en-us/windows/win32/api/stringapiset/nf-stringapiset-widechartomultibyte)
   functions. CP1251 cannot cover the complete Kazakh alphabet.
 - [cis_unicode.c](cis_unicode.c) implements pinned Unicode 16 C/F
-  folding, explicit case conversion, NFC/NFD and scalar-based LIKE.
+  folding, explicit case conversion, all four normalization forms and scalar-based LIKE.
   [Rules and limits](README.md) include expansion boundaries, embedded
   NUL, invalid data, work limits and the separate read-only preview.
   FTS tokenizers, built-in NOCASE and the default LIKE operator keep
-  their own semantics. A linguistic collation would require a new name,
-  pinned rules and a migration plan shared by every index writer.
+  their own semantics. Use [system ICU keys](README.md#search-and-sorting-options-in-0120-alpha6)
+  for query-time ordering. A persistent linguistic collation would require
+  a new name, pinned rules and a migration plan shared by every index writer.
 
 Try these direct queries in the packaged SQLite CLI. The columns should
 return 1, 0, 1, 0 and 1 respectively.
@@ -584,7 +585,8 @@ Capture. It cannot certify rendering, input or schematic placement.
 The CLI and all six routes passed all 19,965 Unicode 16 vectors, five
 input columns and NFC, NFD, NFKC and NFKD. With ICU, the tests compare
 ä with z in German and Swedish, check canonical equivalence in French
-and require a BLOB for a Japanese key. Japanese ordering remains open.
+and require a BLOB for a Japanese key. A [separate follow-up](../tests/WINDOWS-ACCEPTANCE.md#follow-up-on-labels-and-system-icu)
+tested one Japanese kana pair on amd64 with both ICU versions.
 Without ICU the sort key returned the expected error and subsequent
 queries still worked. The extra amd64 musl run used ICU 78.3 with full
 locale data and unchanged driver and CLI hashes.
@@ -663,6 +665,8 @@ A successful row count alone missed the original substitution.
 
 | Build and environment | Observations |
 | --- | --- |
+| [Windows x64 alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha6-results), source `f93edb0` | All six routes passed the 70 values, 33 pairs and 12 canonical caseless checks. The CLI and driver passed four-form normalization. System ICU was available. |
+| [Windows dialogs on alpha.6](../tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6) | English at 125% and Korean at 150% passed 24 transitions each. Automatic fell back to English for Korean. See the separate image limitations. |
 | [Linux 0.12.0-test.7](#linux-unicode-matrix-for-test7), source `8258f96`, bundled unixODBC cis5 | Ten packages passed six routes with 70 samples, 33 comparison pairs and 12 canonical caseless pairs per route. All passed the 109-filter replay and four-form normalization suite. |
 | Linux 0.12.0-test.6, driver source `3f1a71c`, bundled unixODBC cis5 | amd64, i386, arm64, armhf and riscv64 passed with glibc and musl. ARM and RISC-V ran under user-mode emulation. All ten passed six paths with 70 samples and 26 comparison pairs each. |
 | Linux glibc amd64 and i386 | Package regressions passed, including 126 diagnostic cases. The W checks now include SQLNativeSqlW, statement descriptors, column attributes, SQLFetchScroll, primary and foreign keys and index names. |

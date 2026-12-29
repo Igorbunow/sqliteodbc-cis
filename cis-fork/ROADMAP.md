@@ -1289,6 +1289,12 @@ the private INI initially returned 22 after switching to b due to the
 [profile cache](packaging/LINUX.md). The test uses SQLWritePrivateProfileString
 in the reader process. External edits can still be cached.
 
+The same eight reader checks passed again on Debian amd64 with the
+[glibc test.7 package](unicode/INTERNATIONAL.md#linux-unicode-matrix-for-test7)
+and its private cis5 manager. The read-only and column restrictions
+still returned 25006 and 42501 respectively. Both snapshot sets passed
+manifest and image verification after rollback.
+
 The driver does not follow CURRENT automatically. Snapshots contain all
 columns. OS identity rules and multi-writer synchronization remain separate
 decisions.
@@ -1314,8 +1320,7 @@ adds German, Spanish, Japanese and both Chinese scripts to the shared UI
 catalog. The [native ACP 1251 upgrade](tests/WINDOWS-ACCEPTANCE.md#native-windows-alpha5-results)
 passed 38 stages and all six routes with the expanded 33 pairs. The
 operator confirmed language switching in both tools. The screenshots
-cover seven languages and Automatic at the tested scale. Keep enlarged
-scaling and fluent review open.
+cover seven languages and Automatic at the tested scale.
 
 The [search audit](unicode/INTERNATIONAL.md#search-across-writing-systems)
 adds 12 canonical caseless cases and a replay of 109 Capture filters.
@@ -1337,15 +1342,25 @@ four-form normalization. The ICU checks covered both availability on
 glibc and the missing-library error on musl. The same amd64 musl
 package also passed with ICU 78.3.
 
+The [native alpha.6 UI runs](tests/WINDOWS-ACCEPTANCE.md#native-windows-ui-results-on-alpha6)
+passed 48 transitions across the x64 DSN editor and both DBC tools.
+Unsaved edits survived at 125% and 150%. Automatic selected English
+with a Korean display language. Three of twelve images omitted a status
+line and one of those also omitted part of the help text.
+
 ### Remaining international checks
 
-1. Run the [alpha.6 UI state test](tests/WINDOWS-ACCEPTANCE.md#windows-ui-state-on-alpha6)
-   on native Windows. Confirm English fallback on an unsupported
-   display language, enlarged scaling and retention of unsaved edits.
-   Review the Settings images for clipping and missing glyphs.
-2. Keep fluent translation review, macOS, four-byte SQLWCHAR and
-   untested locale ordering outside the verified scope. Keep Capture
-   placement and rendering results specific to each tested profile.
+1. Run the [label and ICU follow-up](tests/WINDOWS-ACCEPTANCE.md#follow-up-on-labels-and-system-icu)
+   on the installed alpha.6 build. Compare actual controls with the
+   images and record native x86 and x64 ICU behavior separately.
+2. Keep fluent translation review, native Windows ARM64, macOS,
+   four-byte SQLWCHAR and untested locale ordering outside the verified
+   scope. Keep Capture placement and rendering specific to each tested
+   profile. The CP936 workaround uses P to link an existing symbol.
+3. Before a release candidate, select the build version and source,
+   then follow the [release checks](#release-checks). Compare the
+   [development results](unicode/INTERNATIONAL.md#0120-development-checks)
+   with the [full release profile](README.md#test-selection).
 
 ### Bundled manager history
 

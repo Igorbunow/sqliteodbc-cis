@@ -6,6 +6,13 @@ for successful or partial results and the [bug template](.github/ISSUE_TEMPLATE/
 for a reproducible failure. Include a minimal synthetic case. Remove
 paths, identities, credentials, customer data and private traces.
 
+For a first contribution, check issues marked
+[good first issue](https://github.com/Igorbunow/sqliteodbc-cis/labels/good%20first%20issue)
+or [help wanted](https://github.com/Igorbunow/sqliteodbc-cis/labels/help%20wanted).
+A review of a [Windows translation](cis-fork/README.md#adding-another-windows-ui-language)
+is useful even without a code change. Include the display language,
+application, scale, current wording and suggested replacement.
+
 ## Reproduce a result
 
 1. Identify the release, client and driver architectures, manager,
