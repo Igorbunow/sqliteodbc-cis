@@ -8,6 +8,52 @@ For the earlier [RC1 Capture results](WINDOWS-ACCEPTANCE.md#capture-and-recovery
 and [configuration guide](../README.md#capture-cis-251-on-windows-x64),
 use the linked sections. The following entries document previous tests.
 
+## Capture 25.1 x64 locale checklist for alpha.4
+
+Run on a disposable Windows machine. Back up settings, close Capture,
+use Win+R and `ms-settings:regionlanguage` for language preferences.
+In `intl.cpl` set **both** Formats and Administrative > Change system
+locale to the row below. Leave Beta UTF-8 off and restart. System locale
+affects all legacy applications. Record the previous values to restore.
+The Windows UI can usually stay English. Check the native ACP, user
+and system LCIDs in session.log even if Get-Culture disagrees.
+
+| Runner profile | Windows locale | Observations on this station |
+| --- | --- | --- |
+| Placement | ja-JP 日本語 (日本) | [Grid setup](../README.md#japanese-text-in-cis-explorer), separate Property Editor font trial below |
+| CN936 | zh-CN 中文(简体，中国) | Z failed with ORCIS-6184. Place via P and Link Database Part |
+| CP950 | zh-TW 中文(繁體，台灣) | Z and linking worked |
+| CP949 | ko-KR 한국어(대한민국) | Match the user format too. Relink previously damaged values |
+| CP1252 | en-US English (United States) | Western Europe, normal fonts |
+| CP1250 | pl-PL polski (Polska) | Central Europe, widen Description |
+| CP1253 | el-GR Ελληνικά (Ελλάδα) | Distinguish σ and ς |
+| CP1254 | tr-TR Türkçe (Türkiye) | ASCII I/i, separate İ and ı |
+| CP1257 | lt-LT lietuvių (Lietuva) | Baltic, both reopen paths verified |
+| CP1251 | ru-RU русский (Россия) | Extended Cyrillic including ґ and ў |
+| CP1255 | he-IL עברית (ישראל) | [Temporary font test](#reproducing-the-cp1255-font-test), charset 177 |
+| CP1256 | ar-SA العربية (المملكة العربية السعودية) | [Arabic font trial](#arabic-cp1256-repeat-and-rollback), charset 178 |
+| CP874 | th-TH ไทย (ไทย) | [Thai font trial](#thai-font-result-and-recovery), charset 222 |
+| CP1258 | vi-VN Tiếng Việt (Việt Nam) | [Combining marks](#vietnamese-cp1258-baseline), normal fonts |
+
+The runner requires the verified alpha.4 kit and fixtures. Place it in a
+sibling folder of `tests/cis-0ee7773`. From that folder run the following
+command with the selected profile in place of CP1258.
+
+~~~powershell
+py -3-64 -I -B -X utf8 .\capture_field_types.py --only CP1258
+~~~
+
+Use normal PowerShell. Leave the runner at READY. Remember the previous
+DBC. Select the newly generated DBC in Options > CIS Configuration, click
+OK and press Z on an active blank page. Compare the grid to Reference.txt.
+Use Description > Contains with Terms.txt one term at a time. Include
+both input and results in screenshots. On placement profiles follow the
+runner prompts. Check idle, editing and tooltip text in Property Editor.
+Save the disposable design, close and reopen without refreshing. Restore
+the previous DBC, exit Capture and press Enter in the runner. Check Removed
+and DONE. A PASS from the automated client alone does not verify the GUI.
+Keep private designs, profiles and trace files outside Git.
+
 ## Original alpha.18 procedure
 
 The first alpha.18 run on Capture 25.1 passed 12 direct queries, then
@@ -1841,6 +1887,28 @@ synthetic rows with SchematicPart R and RESISTOR using Z. Check the
 library and the newly appended messages for each attempt. Do not edit
 the production catalog or add a .Normal suffix based on this result.
 
+#### CP936 repeat with matching regional format and system locale
+
+On alpha.4 x64 (2026-12-28), both Get-Culture and Get-WinSystemLocale
+reported zh-CN. In intl.cpl select 中文(简体，中国) in both 格式 and
+管理 > 当前系统区域设置. Beta UTF-8 was off. ACP and OEM were 936.
+Both 8 x 7 fetches and all six search controls passed. Capture issued
+each expected LIKE pattern once. The temporary DSN was removed.
+
+Z on ML-04 still produced ORCIS-6184. Matching the regional format was
+insufficient. The dialog did not identify the underlying failure.
+P and Link Database Part showed R1 / ML-04 / 电子 10k and
+R2 / ML-02 / Резистор 10k, both with R.Normal. The CH1.DSN on disk
+predated this run, so these observations cover the live properties only.
+
+The four follow-up ML-04 catalogs used R, DISCRETE\R, RESISTOR and
+DISCRETE\RESISTOR. All passed both ODBC fetches and cleaned up the DSN.
+None restored Z. The fourth preview shows DISCRETE\RESISTOR with Normal
+selected. The session still names R in ORCAP-2399 before ORCIS-6184.
+The separate missing file ML (ORCIS-6129) matches the Note value with
+Browse=1. Avoid clicking Note. R.NORMAL was rejected by the test CLI
+before connection and was never tested in Capture.
+
 #### Traditional Chinese CP950 test procedure
 
 Target Capture CIS 25.1 x64 with alpha.4 (0ee7773), the verified
@@ -2065,5 +2133,355 @@ regional format under intl.cpl > Formats. Close Capture between tests.
 Keep system locale, UI, location, profile and fonts fixed. Do not copy
 settings to other accounts. Restore the prior valid DBC and exit Capture
 before ending each test. Compare the same grid in normal mode after a
-successful strict run. Leave native strict results and actual client
-conversion attribution open until checked.
+successful strict run.
+
+Native alpha.4 x64 strict results (2026-12-28)
+
+Both runs used identical SQLite files, ACP/OEM 949, system LCID 0x0412
+and StrictOEMCP=1. Both passed the external CHAR/WCHAR controls and all
+eight SQLExecDirectW searches. These searches did not exercise Capture's UI.
+
+- A, user LCID 0x0404 (Taiwan). Capture showed ORCIS-6245 and ORCIS-6020
+  and displayed only the ASCII row ML-01. The SQLite trace includes the
+  component SELECT. No native SQLSTATE was captured.
+- B, user LCID 0x0412 (Korea). Capture displayed all eight rows. The
+  operator reported successful placement via Z and linking via P.
+  The saved KR01.DSN Library stream contains the expected CP949 descriptions
+  for ML-04, ML-07 and ML-08. The previous ML-05 still contains literal
+  question marks. Re-link damaged properties from the original database
+  after correcting the format and backing up the design.
+
+For this configuration use Win+R, intl.cpl, Formats, Korean (Korea),
+then sign out and back in. No additional font substitution was needed.
+The user format affected the outcome. Capture's thread LCID and the exact
+conversion site remain unmeasured.
+
+With both locale IDs still 0x0412 and StrictOEMCP=0, the normal run
+passed 8 x 7 bound values in both encodings and all eight external searches.
+Capture displayed the grid and the operator reported placement via Z.
+The saved KR01.DSN additionally contains ML-02 with the exact CP949
+description including the final syllable (C6 52). The three earlier
+Korean descriptions survived. The temporary DSN was removed and the run
+reached DONE. A separate post-reopen screenshot was not identified.
+
+#### Western Europe CP1252 and Central Europe CP1250
+
+On alpha.4 x64, en-US, ACP 1252, OEM 437, StrictOEMCP=0, run
+types-20261228T191630.873871Z passed 56 fields each in CP1252 and
+UTF-16. All eight Capture screenshots matched the search controls,
+including two matches for é and none for Strasse. The trace recorded
+each expected LIKE once and nine read-only opens. The DSN was removed.
+The operator reported Z and P placement. Both property views and the
+saved EU01.DSN Library stream retained ML-04 Précision € 10k and ML-02
+Straße 10k (80 for €, DF for ß). No separate post-reopen image identified.
+
+For CP1250 choose Polish (Poland), polski (Polska), for both user format
+and system locale. Run capture_field_types.py --only CP1250 with ACP 1250.
+Match the grid to Reference.txt. Query Description Contains using Terms.txt.
+Expect two hits for č and none for Lodz. Use Z for ML-04, link an existing
+resistor via P for ML-02 and compare Expected.txt after saving and reopening.
+
+CP1250 run types-20261228T195121.862186Z used pl-PL, ACP 1250, OEM 852
+and English UI. Both 56-field controls passed. The eight UI screenshots
+matched the search controls. Twelve LIKE statements included three extra
+Lódz inputs and two Lodz queries. The DSN was removed. EU-02.DSN retained
+Łódź 10k, Napięcie € 10k and Đakovo 10k in CP1250. Only ML-04 was visible
+in the separate reopen screenshot. The grid clipped long descriptions.
+
+For CP1253 select Greek (Greece), Ελληνικά (Ελλάδα), in both lists.
+Use --only CP1253. Widen Description. With UnicodeSearch=0, distinguish
+σ from ς and check that Ταση does not match Τάση. Capture both ML-04
+and ML-02 after reopening the disposable project.
+
+CP1253 run types-20261228T202339.272866Z used el-GR, ACP 1253, OEM 737
+and English UI. Both 56-field fetches and all eight searches passed.
+The trace contained each planned LIKE once. Capture showed three rows
+for σ and two for ς. EU-03.DSN retained Αντίσταση, Τάση €, Ασφάλεια and
+Διακόπτης with the 10k suffix. The post-reopen image showed ML-05 alone.
+The screenshots do not establish which gesture placed each instance.
+
+For CP1254 use Turkish (Türkiye), Türkçe (Türkiye), tr-TR. With
+UnicodeSearch=0, expect ASCII I and i to match the same rows. Query İ
+and ı separately. Use Terms.txt to preserve the exact input characters.
+
+CP1254 run types-20261228T213050.274867Z used tr-TR, ACP 1254 and OEM
+857. Both 56-field controls and all eight queries passed. Capture issued
+11 LIKE statements including repeats of I and i. Both returned ML-01,
+ML-02 and ML-03. İ returned ML-04 and ı returned ML-02, ML-05 and ML-08.
+The DSN was removed. EU-04.DSN retained Işık, İletken €, Bağ and Çıkış
+with the 10k suffix. The four property images preceded the final save.
+They do not independently verify reopening or distinguish Z from P.
+
+For CP1257 select Lithuanian (Lithuania), lietuvių (Lietuva), lt-LT.
+Run --only CP1257. Check the Lithuanian, Latvian and Estonian rows.
+Use Z for ML-04 and P plus Link Database Part for ML-02. Capture both
+after reopening without refreshing from the database.
+
+CP1257 run types-20261228T220511.389309Z used lt-LT, ACP 1257, OEM 775
+and English UI. Both 56-field fetches and all eight searches passed.
+Capture issued three extra LIKE queries for e, n and o. The two labeled
+reopen images showed Įtampa ir srovė € 10k via Z and Varža 10k via P.
+EU-05.DSN retained both plus Maiņstrāva 10k and Võimsus 10k.
+
+For CP1251 select Russian (Russia), русский (Россия), ru-RU. Run
+--only CP1251. With UnicodeSearch=0 verify that ё finds ML-02 and ML-03
+and Разъем does not match Разъём. Reopen ML-04 (Z) and ML-02 (P).
+
+CP1251 run types-20261228T223949.657579Z used ru-RU, ACP 1251, OEM 866
+and English UI. Both 56-field fetches and all eight queries passed.
+Each expected LIKE occurred once. The EU-06.DSN Library stream contained
+the exact CP1251 descriptions for ML-02, ML-04, ML-05 and ML-06. Reopen
+images showed ML-04 via Z and ML-02 via P with intact text.
+
+For CP1255 use Hebrew (Israel), עברית (ישראל), he-IL. Run --only CP1255.
+Distinguish final mem and regular mem. Compare mixed-direction ML-04
+with Expected.txt in Notepad and check the saved bytes separately.
+Capture both properties after reopening without refreshing the catalog.
+
+#### Hebrew CP1255 on Capture 25.1 x64, alpha.4
+
+With Hebrew user and system locales, the grid showed Western glyphs
+even with Tahoma 14 and CharSet=177 in the isolated CIS Spreadsheet
+profile. Editing displayed Hebrew. In types-20261229T005748.573639Z
+both Hebrew query literals reached SQLite unchanged despite the grid.
+
+On the disposable station, the v2 test first verified all four names
+were absent in both registry views. FontSubstitutes is shared across
+[WOW64 views](https://learn.microsoft.com/en-us/windows/win32/winprog64/shared-registry-keys).
+The test wrote four REG_SZ values once under HKLM, then restarted Windows.
+MS Sans Serif,0, Arial,0 and MS UI Gothic,0 mapped to Arial,177.
+Tahoma,0 mapped to Tahoma,177. This affects other applications and
+users. Do not overwrite existing values or ship these as driver defaults.
+
+In he-after-20261229T011706.041118Z all four charset 0 requests selected
+177. Tahoma ML-04 ANSI width changed from 110 to 114, matching Unicode.
+Segoe UI and both MS Shell Dlg controls still selected 0 for explicit
+charset 0 requests. The tooltip font was not measured.
+
+Run types-20261229T011721.192224Z passed both 56-field reads and all
+eight searches. Each expected LIKE appeared once. The temporary DSN
+was removed. Hebrew glyphs appeared in the grid and inactive properties.
+IL-01.DSN retained exact CP1255 descriptions for ML-02, ML-04, ML-06
+and ML-08. The ML-02 reopen screenshot shows Hebrew in the cell but
+Western glyphs in its tooltip. Mixed-direction display can separate 10
+from k visually. Verify logical order separately from rendering.
+Only ML-02 has a dedicated reopen image. Individual placement routes
+are not established by these screenshots.
+
+After undo and restart, he-restored-20261229T013905.320167Z/session.log
+matched he-before-20261229T011015.189118Z/session.log byte for byte.
+This verifies the tested registry values and GDI measurements only.
+
+### Reproducing the CP1255 font test
+
+This is a temporary diagnostic for a disposable Windows x64 machine.
+It affects every user and can break Western text in other applications.
+Save work and close Capture. Keep the locale, fonts, DPI and isolated
+Capture profile B fixed. The first four substitutions worked together
+on this laptop. The last three are experimental. The actual tooltip
+font is unknown. A group result cannot identify the responsible family.
+
+#### Manual procedure and emergency recovery
+
+1. Open the native Registry Editor using Win+R and `regedit`. Approve
+   UAC. Select the existing key below and use File > Export > Selected
+   branch. Keep the export private and local. Record the initial absence
+   of every proposed value. Stop if any target exists. Do not overwrite
+   existing values. Do not change the unsuffixed system aliases.
+
+   `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes`
+
+2. Use Edit > New > String Value (REG_SZ). Type each name exactly,
+   including the comma and zero. Double-click, enter the data and click
+   OK. Use the base rows alone to reproduce the original experiment.
+   Use all seven for the tooltip experiment. This key is
+   [shared between Windows registry views](https://learn.microsoft.com/en-us/windows/win32/winprog64/shared-registry-keys).
+   Edit once. Do not create a separate WOW6432Node path.
+
+| Group | Value name | REG_SZ data |
+| --- | --- | --- |
+| Base | MS Sans Serif,0 | Arial,177 |
+| Base | Arial,0 | Arial,177 |
+| Base | Tahoma,0 | Tahoma,177 |
+| Base | MS UI Gothic,0 | Arial,177 |
+| Tips | Segoe UI,0 | Segoe UI,177 |
+| Tips | MS Shell Dlg,0 | Arial,177 |
+| Tips | MS Shell Dlg 2,0 | Tahoma,177 |
+
+3. Read back the entries, restart Windows and inspect the same saved
+   ML-02 and ML-04 cells and their tooltips. Compare against the base
+   screenshots. Do not save the project.
+4. For manual rollback, open the same key. Delete **only** the values
+   created in this run that were absent before and still match the exact
+   type and data in the table. For a partial scripted run consult
+   `he-active.json`, `he-active.writes` and the apply log. The journal
+   records attempted names before writing. Preserve any unexpected change.
+   Never delete the key or import the whole branch to undo additions.
+   Importing a .reg export alone does not remove newly added values.
+5. Restart again. Confirm all added names are absent in both views.
+   With a scripted baseline use `restored` to compare GDI as well.
+   Avoid concurrent registry changes. Identical external writes cannot
+   be distinguished from test values.
+
+#### Automated test phases
+
+Use `capture_hebrew_fonts.py` on the test station
+in a sibling directory of `cis-0ee7773` under `tests`. Invoke from the
+script directory. Use the same profile throughout. Add `--profile base`
+to **each** command for the four-value control. The default is `tips`.
+Use a dedicated, trusted local copy. Verify its hash before elevation.
+Keep the active files on the same machine. Use one runner at a time.
+
+~~~powershell
+py -3-64 -I -B .\capture_hebrew_fonts.py before
+py -3-64 -I -B .\capture_hebrew_fonts.py apply
+~~~
+
+Run only apply and undo elevated. Require exit code zero at each step.
+Restart Windows between apply and after. Inspect GDI outcomes in
+`tests/cis-0ee7773/logs/he-reg-*/session.log`. A successful registry
+check does not imply that Capture draws the tooltip with that font.
+
+~~~powershell
+py -3-64 -I -B .\capture_hebrew_fonts.py after
+~~~
+
+After a successful apply or interrupted write, always schedule cleanup,
+even if the UI test fails. Each write is checked. On exceptions apply
+attempts to remove completed writes. Undo can be repeated before restored.
+
+~~~powershell
+py -3-64 -I -B .\capture_hebrew_fonts.py undo
+~~~
+
+Restart Windows again before comparing the registry and GDI baseline.
+
+~~~powershell
+py -3-64 -I -B .\capture_hebrew_fonts.py restored
+~~~
+
+Successful verification archives the baseline and write journal. A
+mismatch retains recovery files for review. The script does not change
+the locale, reboot Windows or edit any Capture profile.
+
+#### Hebrew tooltip result on the disposable station
+
+With all seven values, tip02.png and tip04.png showed Hebrew instead
+of Western substitutions in both the idle cells and the Property Editor
+tooltips. The mixed-direction display of 10k still needs visual care.
+No tooltip was available in the CIS grid on this installation. Capture
+a grid screenshot only. Run types-20261229T015843.110797Z passed both
+ODBC controls, recorded five read-only opens and removed the DSN.
+There were no manual searches in this tooltip-only repeat.
+
+Apply verified all seven values. No separate after-phase GDI log was
+available for this run. The three extra values were tested together.
+Undo removed all seven. After reboot, he-reg-20261229T020549.520137Z
+matched the seven absent values and all 34 GDI baseline lines from
+he-reg-20261229T015318.143093Z. This verifies the tested settings only.
+
+#### Arabic CP1256 baseline
+
+Start without substitutions. Select Arabic (Saudi Arabia), العربية (المملكة العربية السعودية),
+ar-SA, for user format and system locale. Use --only CP1256. Compare
+the connected Arabic letters and the order of R12, 25 V and 10k with
+Notepad. Test ة and ه separately. Check the Property Editor tooltip,
+idle cell and edit mode before and after reopening AR-01.
+
+Arabic baseline types-20261229T021332.004697Z (ACP 1256, OEM 720, user
+and system ar-SA, English UI) passed 56 values in each encoding and eight
+external searches. All eight expected LIKE patterns appeared among 15
+Capture statements. Replaying the SELECTs against the unchanged read-only
+fixture gave the expected IDs, including ML-04 for R12. This does not
+measure what Capture fetched. The operator reported no visible results
+and Q1 to Q3 show no result rows. Keep interactive search open.
+AR-01.DSN contains exact CP1256 bytes for ML-02 and ML-04 placed via Z.
+The inactive view matches those bytes decoded as CP1252. Editing showed
+Arabic. P and post-reopen display remain unverified. Compare full-window
+PartNumber and Description searches before and after the charset 178 test.
+
+#### Arabic CP1256 repeat and rollback
+
+Search already worked before font changes in types-20261229T023428.515135Z
+for ML-04, R12 and مكثف. The earlier UI failure remains unexplained.
+
+The station already had MS Sans Serif,0 mapped to MS Sans Serif,178.
+Preserve that value throughout. On this disposable station the v2 trial
+added six previously absent REG_SZ values in the shared FontSubstitutes
+key above. Arial,0, MS UI Gothic,0 and MS Shell Dlg,0 mapped to Arial,178.
+Tahoma,0 and MS Shell Dlg 2,0 mapped to Tahoma,178. Segoe UI,0 mapped to
+Segoe UI,178. After restart all six charset 0 probes selected 178.
+This was a group test with system-wide side effects. To revert, remove
+only those six exact test mappings if still unchanged, then restart.
+Never use the Hebrew rollback on this Arabic baseline.
+
+In types-20261229T024855.825232Z, all eight manual LIKE filters appeared
+once with the expected UI results. Arabic was legible in the grid,
+properties and tooltips. Mixed-direction text may visually separate 10
+and k. AR-01.DSN contained the expected CP1256 descriptions for ML-02,
+ML-04, ML-06 and ML-08. Reopen screenshots show ML-06 and ML-08.
+The temporary DSN was removed. After rollback, ar-reg-20261229T030420.849041Z
+matched all seven original values and 34 GDI lines from
+ar-reg-20261229T024559.647382Z.
+
+#### Thai CP874 baseline
+
+Select Thai (Thailand), ไทย (ไทย), th-TH for both locale settings.
+Use --only CP874 without font overrides. Compare marks above and below
+the line against Reference.txt. Test ต้าน and ตาน separately. Verify
+ML-04 (Z) and ML-02 (P plus Link Database Part) after reopening TH-01.
+
+CP874 baseline types-20261229T031246.571790Z on alpha.4 used ACP and OEM
+874, th-TH and English UI. The two 56-field controls and all eight searches
+passed. The trace recorded nine LIKE queries including R12 twice. The
+temporary DSN was removed. TH-01.DSN retained exact CP874 descriptions for
+ML-02, ML-04, ML-06 and ML-08. The ML-02 and ML-04 edit views showed Thai.
+Inactive cells and tooltips showed CP1252 interpretations of CP874 bytes.
+A separate post-reopen UI check remains open.
+
+The isolated Thai font experiment targets Tahoma,222 only for missing
+charset-zero entries from the seven-name Hebrew list. Preserve all existing
+entries and compare the original registry and GDI snapshot after rollback.
+This is an unverified station-specific workaround, never a driver default.
+
+#### Thai font result and recovery
+
+On this station MS Sans Serif,0 and MS Shell Dlg,0 already mapped to
+MS Sans Serif,222. Both were preserved. The temporary Tahoma,222 entries
+for Arial,0, Tahoma,0, MS UI Gothic,0, Segoe UI,0 and MS Shell Dlg 2,0
+all selected charset 222 after restart. In types-20261229T033030.621221Z
+the grid, idle properties and tooltips displayed Thai. The TH-01 repeat
+showed ML-02, ML-04, ML-06 and ML-08. ต้าน matched ML-02 and ตาน returned
+no rows. The temporary DSN was removed. After undo and restart the seven
+original values and all 34 diagnostic lines matched between
+th-reg-20261229T032712.420555Z and th-reg-20261229T034049.222761Z.
+The test changes fonts system-wide. Never remove pre-existing values.
+
+#### Vietnamese CP1258 baseline
+
+Select Vietnamese (Vietnam), Tiếng Việt (Việt Nam), vi-VN, in both
+lists. Run --only CP1258 without font substitutions. Terms.txt uses
+CP1258-compatible vowels plus separate tone marks. Paste each term exactly.
+With UnicodeSearch=0, composed NFC equivalents may look identical but
+produce different LIKE results. The runner counts both spellings in
+the trace. Inspect the bytes and the actual grid separately. Reopen
+VN-01 and compare the idle, tooltip and edit views for ML-04 and ML-02.
+
+CP1258 run types-20261229T035028.773448Z used vi-VN, ACP and OEM 1258
+and English UI. Both 56-field controls and all eight direct queries passed.
+Capture submitted 13 LIKE statements. Q2 first used U+01A1 alone twice
+(ML-02 and ML-06). The retry added U+0309 and returned ML-02 only.
+Q1 used U+00EA alone three times. This matched ML-02 and ML-03 just like
+U+00EA U+0323, so the visible rows cannot verify the complete input.
+Neither missing mark was replaced by a precomposed NFC character in SQL.
+The trace cannot establish where the marks were lost. Q3 through Q8 each
+matched the exact expected literal. VN-01.DSN contains the exact CP1258
+descriptions for ML-02, ML-04, ML-06 and ML-08. The reopen screenshot
+shows ML-08. No font workaround was used. The temporary DSN was removed.
+
+For the focused repeat use the same CP1258 command. In the new DBC
+folder open Q1-full.txt, Q1-base.txt, Q2-full.txt and Q2-base.txt in
+Notepad one at a time. Select all and copy. These files have no trailing
+newline. Clear the filter before each paste. Expect ML-02 and ML-03
+for both Q1 forms, ML-02 for Q2-full and ML-02 plus ML-06 for Q2-base.
+Confirm all four literals from the trace. Skip placement for this repeat.
