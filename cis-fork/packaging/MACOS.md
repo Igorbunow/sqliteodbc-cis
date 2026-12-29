@@ -4,11 +4,15 @@ Check the ZIP name and the target field in build-info.txt before testing.
 
 | Target | Intended use |
 | --- | --- |
-| macos-x86_64 | GitHub package for Intel. Use a native Intel Mac. |
-| macos-universal2 | Separate local trial for Intel and Apple Silicon. Verify each CPU independently. |
+| macos-x86_64 | Optional local Intel build. Use a native Intel Mac. |
+| macos-universal2 | GitHub and local builds for Intel and Apple Silicon. Verify each CPU independently. |
 
 Both the SQLite 3 ODBC driver and the matching shell target macOS 14 or later.
-Deployment targets do not establish runtime coverage on every OS release.
+GitHub builds Universal 2 on Debian. The Linux checks cover both slices,
+their dependencies, deployment targets and exports. Native Intel testing
+runs separately when a runner is available. Apple Silicon needs a native
+test on a Mac. Check the test log for your exact ZIP digest before
+claiming runtime coverage. A minimum OS version alone cannot establish it.
 The driver uses **Homebrew unixODBC with two-byte SQLWCHAR**. Applications
 using iODBC, including those using four-byte SQLWCHAR, need separate
 qualification. The Linux private manager, Windows configuration UI, DBC

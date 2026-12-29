@@ -1,4 +1,4 @@
-name: Experimental macOS Intel
+name: Experimental macOS Universal 2
 
 on:
   workflow_dispatch:
@@ -9,13 +9,14 @@ on:
         type: string
     outputs:
       sha256:
-        description: Digest of the ZIP tested on native Intel
-        value: ${{ jobs.intel.outputs.sha256 }}
+        description: SHA-256 of the statically checked Universal 2 ZIP
+        value: ${{ jobs.package.outputs.sha256 }}
   push:
     branches: ['development/**']
     paths:
       - .github/workflows/macos.yml
-      - cis-fork/packaging/build-macos.sh
+      - .github/workflows/macos-intel.yml
+      - cis-fork/packaging/build-macos*
       - cis-fork/packaging/MACOS.md
       - cis-fork/tests/test_macos.sh
       - cis-fork/tests/macos_odbc.c
@@ -24,38 +25,50 @@ on:
 
 permissions:
   contents: read
-
-env:
-  CIS_BUILD_VERSION: ${{ inputs.package_version || '' }}
-  HOMEBREW_NO_AUTO_UPDATE: '1'
-  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  actions: read
 
 jobs:
-  intel:
+  package:
     if: github.event_name != 'push' || inputs.package_version != '' || contains(github.event.head_commit.message, '[macos-test]')
-    runs-on: macos-15-intel
+    runs-on: ubuntu-24.04
+    container: debian:13
     timeout-minutes: 15
+    env:
+      CIS_BUILD_VERSION: ${{ inputs.package_version || '' }}
     outputs:
       sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
+      - name: Install the Debian cross tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3 clang-19 lld-19 llvm-19
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Build the Intel trial
+      - name: Build both slices with pinned link inputs
         run: |
-          test "$(uname -m)" = x86_64
-          brew list --versions unixodbc || brew install unixodbc
-          bash cis-fork/packaging/build-macos.sh build intel
-          bash cis-fork/packaging/build-macos.sh intel intel package
-      - name: Test the Intel ZIP on native macOS
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -B cis-fork/packaging/build-macos-cross.py --sources "$RUNNER_TEMP/mac-inputs" --fetch package
+      - name: Check the final Universal 2 ZIP
         id: verify
         timeout-minutes: 1
         run: |
-          bash cis-fork/tests/test_macos.sh package x86_64 macos-x86_64
-          echo "sha256=$(shasum -a 256 package/*.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          python3 -B cis-fork/packaging/build-macos-cross.py --verify package
+          echo "sha256=$(cut -d' ' -f1 package/SHA256SUMS)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: macos-x86_64-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-universal2-experimental-${{ github.run_id }}-${{ github.run_attempt }}
           path: package/
           if-no-files-found: error
           retention-days: 14
+
+  # Only standalone trials wait for a Mac. Full builds trigger an independent run.
+  intel:
+    if: inputs.package_version == ''
+    needs: package
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/macos-intel.yml
+    with:
+      sha256: ${{ needs.package.outputs.sha256 }}

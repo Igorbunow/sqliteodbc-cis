@@ -1,4 +1,4 @@
-name: Windows, Linux and experimental macOS Intel
+name: Windows, Linux and experimental macOS Universal 2
 
 on:
   push:
@@ -110,6 +110,9 @@ jobs:
 
   macos:
     needs: prepare
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/macos.yml
     with:
       package_version: ${{ needs.prepare.outputs.version }}
@@ -221,7 +224,7 @@ jobs:
           done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: macos-x86_64-experimental-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-universal2-experimental-${{ github.run_id }}-${{ github.run_attempt }}
           path: dist/macos
       - name: Pack and test the exact archives
         env:
@@ -232,7 +235,7 @@ jobs:
           set -euo pipefail
           python3 -B cis-fork/packaging/release-assets.py create dist/assets \
             --version "$CIS_BUILD_VERSION" --commit "$BUILD_COMMIT" --mode "$BUILD_TYPE" \
-            --macos "dist/macos/sqliteodbc-cis-macos-x86_64-experimental-$CIS_BUILD_VERSION.zip" --macos-sha256 "$MAC_SHA256" \
+            --macos "dist/macos/sqliteodbc-cis-macos-universal2-experimental-$CIS_BUILD_VERSION.zip" --macos-sha256 "$MAC_SHA256" \
             --windows dist/windows --linux-root dist/linux --run "$GITHUB_RUN_ID" --extract dist/check
           diff -u <(echo "$EXPECTED") <(find dist/assets -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
           signing=$(sed -n 's/^authenticode=//p' dist/assets/build-info.txt)
@@ -353,5 +356,5 @@ jobs:
           flags=(--draft --verify-tag --title "SQLite ODBC CIS $PACKAGE_VERSION")
           if [[ $PACKAGE_VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" \
-            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Includes multi-file DSNs, access rules and cis-snapshot for whole databases, including data hidden by access rules. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. Experimental macOS Intel x86_64 ZIP targets macOS 14 or later. Requires native Homebrew unixODBC. Ad hoc signatures only, no Apple notarization. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
+            --notes "Built from $BUILD_COMMIT. Windows x86/x64/ARM64 installer and ZIP. Includes multi-file DSNs, access rules and cis-snapshot for whole databases, including data hidden by access rules. Linux glibc and musl for amd64, arm64, i386, experimental ARMv7 hard float and experimental RV64GC. ARMv7 array binding requires the pyodbc alignment fix. Experimental macOS Universal 2 ZIP for Intel and Apple Silicon targets macOS 14 or later. Cross-built on Debian with static checks for both architectures. Native Intel execution is tracked separately and may still be pending. Apple Silicon execution is unverified. Requires native Homebrew unixODBC. Ad hoc signatures only, no Apple notarization. GitHub attestations cover all ${#assets[@]} assets. Windows Authenticode uses a $signing. Timestamp status is $timestamp. Draft acceptance is pending." \
             "${assets[@]}"
