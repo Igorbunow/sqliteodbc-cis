@@ -31,7 +31,7 @@ for table in casefold case-mapping normalization; do
 done
 python3 -B "$here/prepare-sqlite.py" bundled --profile current --output "$work/sqlite3"
 cp sqliteodbc-0.99991/{Makefile.mingw64-cross,VERSION,sqlite3odbc.c,sqlite3odbc.h,sqlite3odbc.rc,sqlite3dialog.rcinc,cis_dialog.h,cis_strings.inc,resource.h.in,sqliteodbc.ico} "$work/"
-cp cis-fork/unicode/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
+cp cis-fork/unicode/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$here/sqlite-features.rsp" "$work/"
 mkdir -p "$work/result/package"
 pkg="$work/result/package"
 (
@@ -72,7 +72,7 @@ cp cis-fork/tools/dbc/README.md "$pkg/DBC.md"
     printf 'package=%s\nmode=local\ncommit=%s\ntree=clean\ntarget=windows-arm64\n' "$version" "$commit"
     printf 'sqlite_source=bundled\ncompiler_target=%s\nauthenticode=unsigned\n' "$("$cc" -dumpmachine)"
     "$cc" --version | head -n 1
-    (cd "$work" && sha256sum sqlite-features.rsp sqlite3a10n.o cis_unicode.o sqlite3odbc.{c,h,rc} resource.h.in)
+    (cd "$work" && sha256sum sqlite-features.rsp cis_icu.h sqlite3a10n.o cis_unicode.o sqlite3odbc.{c,h,rc} resource.h.in)
     (cd "$work/sqlite3" && sha256sum sqlite3.c sqlite3.h sqlite3ext.h shell.c)
 } >"$pkg/build-info.txt"
 (cd "$pkg" && sha256sum *.exe *.dll *.txt *.md license.terms build.log > SHA256SUMS)

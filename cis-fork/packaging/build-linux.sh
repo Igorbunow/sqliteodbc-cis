@@ -113,7 +113,7 @@ for table in casefold case-mapping normalization; do
 done
 python3 "$here/prepare-sqlite.py" bundled --output "$work/sqlite3"
 cp "$src"/sqlite3odbc.{c,h} "$here"/{sqlite-features,linux-odbc}.rsp "$work/"
-cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$work/"
+cp "$unicode"/{cis_unicode.c,cis_icu.h,cis_cli_init.c,case_mapping_table.h,casefold_table.h,normalization_table.h} "$work/"
 (
     cd "$work"
     mkdir package
@@ -204,7 +204,7 @@ cp "$unicode"/{cis_unicode.c,cis_cli_init.c,case_mapping_table.h,casefold_table.
         (cd "$root/cis-fork/tools/unixodbc" && sha256sum unixODBC-2.3.12-{ansi-message,utf8,connections,runtime}.patch)
         (cd "$here/../tools/snapshot" && sha256sum link.sh snapshot.c storage.c storage.h)
         sha256sum linux-odbc.rsp sqlite-features.rsp sqlite3/sqlite3.c sqlite3/shell.c \
-            sqlite3odbc.c sqlite3odbc.h cis_unicode.c cis_cli_init.c *_table.h
+            sqlite3odbc.c sqlite3odbc.h cis_unicode.c cis_icu.h cis_cli_init.c *_table.h
         for file in "$driver" sqlite3 cis-snapshot libodbc.so.2; do
             echo "Dependencies of $file"
             readelf -d "package/$file" | awk '/NEEDED/ {print $NF}'

@@ -54,15 +54,17 @@ def exercise(api, lib, db, driver, path, step, login):
         base = f'DSN={name};' if name else f'Driver={{{driver}}};Database={path};StepAPI={step};'
         return api.connect(db, None, api.inbuf(base + extra), -3, output, 4096, C.byref(S()), 0)
 
-    def check(name, enabled, readonly=False):
-        api.ok(connect(name, f'UnicodeSearch={int(not enabled)};ReadOnly=0;'), f'Connect {name}')
+    def check(name, enabled, readonly=False, nfc=False):
+        api.ok(connect(name, f'UnicodeSearch={int(not enabled)};UnicodeSearchNFC={int(not nfc)};ReadOnly=0;'), f'Connect {name}')
         try:
             if not login:
                 replay = output.raw.decode(api.encoding).split('\0', 1)[0].split(';')
                 require(f'ReadOnly={int(enabled or readonly)}' in replay, 'Wrong completed access mode')
-                require(not any(v.lower().startswith('unicodesearch=') for v in replay),
+                require(not any(v.lower().startswith(('unicodesearch=', 'unicodesearchnfc=')) for v in replay),
                         'DSN-only setting leaked into completed connection string')
             search(api, lib, db, enabled, readonly)
+            for expr in ("char(101,769) LIKE char(233)", "char(233) LIKE char(101,769) ESCAPE '!'"):
+                require(scalar(api, db, 'SELECT ' + expr) == str(int(nfc)), 'Wrong LIKE NFC policy')
             if enabled:
                 for sql in ('DELETE FROM Parts', 'CREATE TEMP TABLE scratch(a)',
                             "ATTACH ':memory:' AS other", 'PRAGMA case_sensitive_like=1'):
@@ -78,6 +80,7 @@ def exercise(api, lib, db, driver, path, step, login):
             api.ok(api.disconnect(db), 'Disconnect')
 
     # Reuse the same HDBC through mode changes and rejected connections.
+    check(f'NFC{step}', True, nfc=True)
     check(f'Preview{step}', True)
     if not login:
         check('', False)
@@ -93,6 +96,7 @@ def exercise(api, lib, db, driver, path, step, login):
                        message, 512, C.byref(S())), 'Read refusal')
         reason = 'refused' if option == 'Schema' else 'does not support'
         require('Unicode search preview ' + reason in message.raw.decode(api.encoding), option)
+    check(f'NFC{step}', True, nfc=True)
     check(f'Preview{step}', True)
     check(f'Plain{step}', False)
     check('OrdinaryIndex', False)
@@ -115,7 +119,8 @@ def verify(driver):
                 print(f'[{name}]\nDriver={driver}\nDatabase={file}\nNoCreat=1\n{options}\n', file=out)
             for step in (0, 1):
                 profile(f'Preview{step}', f'StepAPI={step}\nUnicodeSearch=1')
-                profile(f'Plain{step}', f'StepAPI={step}\nUnicodeSearch=0')
+                profile(f'NFC{step}', f'StepAPI={step}\nUnicodeSearch=1\nUnicodeSearchNFC=1')
+                profile(f'Plain{step}', f'StepAPI={step}\nUnicodeSearch=0\nUnicodeSearchNFC=1')
                 profile(f'ReadOnly{step}', f'StepAPI={step}\nReadOnly=1')
             profile('Schema', 'UnicodeSearch=1', unsafe)
             profile('OrdinaryIndex', 'UnicodeSearch=0', unsafe)

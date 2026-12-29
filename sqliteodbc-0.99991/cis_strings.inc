@@ -731,6 +731,15 @@ CIS_STRING(CIS_T_HELP_ILIKE,
     L"将 ILIKE 转为 SQLite LIKE。此项本身不启用 Unicode 大小写折叠。",
     L"將 ILIKE 轉為 SQLite LIKE。此項本身不啟用 Unicode 大小寫折疊。")
 
+CIS_STRING(CIS_T_HELP_UNICODESEARCH_NFC,
+    L"Requires Unicode search. Normalize LIKE literals and values to NFC before matching. Stored text stays unchanged.",
+    L"Требуется поиск Unicode. Перед сравнением LIKE текст шаблона и значения приводятся к NFC. Данные в базе сохраняются без изменений.",
+    L"Erfordert die Unicode-Suche. LIKE normalisiert Text im Muster und Werte vor dem Vergleich in NFC. Gespeicherte Daten bleiben unverändert.",
+    L"Requiere la búsqueda Unicode. LIKE normaliza los literales del patrón y los valores a NFC antes de comparar. Los datos no cambian.",
+    L"Unicode 検索が必要です。LIKE の比較前にパターン内の文字列と値を NFC に正規化します。保存済みのデータは変更しません。",
+    L"需要启用 Unicode 搜索。LIKE 比较前将模式中的文本和值规范化为 NFC，不更改存储的数据。",
+    L"需要啟用 Unicode 搜尋。LIKE 比較前會將模式中的文字和值正規化為 NFC，不會變更儲存的資料。")
+
 CIS_STRING(CIS_T_HELP_UNICODESEARCH,
     L"Read-only Unicode LIKE, LOWER and UPPER. Incompatible with LoadExt, AttachAs and JournalMode.",
     L"LIKE, LOWER и UPPER для Unicode в режиме чтения. Несовместимо с LoadExt, AttachAs и JournalMode.",
@@ -1378,6 +1387,15 @@ CIS_STRING(CIS_T_LABEL_ILIKE,
     L"ILIKE を LIKE に",
     L"将 ILIKE 视为 LIKE",
     L"將 ILIKE 視為 LIKE")
+
+CIS_STRING(CIS_T_LABEL_UNICODESEARCH_NFC,
+    L"NFC for LIKE",
+    L"NFC для LIKE",
+    L"NFC für LIKE",
+    L"NFC en LIKE",
+    L"LIKE で NFC",
+    L"LIKE 使用 NFC",
+    L"LIKE 使用 NFC")
 
 CIS_STRING(CIS_T_LABEL_UNICODESEARCH,
     L"Unicode search (read-only)",

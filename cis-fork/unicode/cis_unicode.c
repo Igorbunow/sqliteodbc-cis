@@ -170,75 +170,7 @@ cis_like_match(const uint32_t *tokens, size_t count,
     }
 }
 
-static void
-cis_like(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{
-    struct cis_fold_iter pattern = {NULL, 0, {0}, 0, 0};
-    struct cis_fold_iter text = {NULL, 0, {0}, 0, 0};
-    uint32_t escape = 0, *tokens;
-    size_t count = 0;
-    int i, result, limit;
-    for (i = 0; i < argc; ++i) {
-        if (sqlite3_value_type(argv[i]) == SQLITE_NULL) {
-            sqlite3_result_null(ctx);
-            return;
-        }
-    }
-    pattern.p = sqlite3_value_text(argv[0]);
-    if (!pattern.p) { sqlite3_result_error_nomem(ctx); return; }
-    pattern.left = (size_t)sqlite3_value_bytes(argv[0]);
-    limit = sqlite3_limit(sqlite3_context_db_handle(ctx),
-                          SQLITE_LIMIT_LIKE_PATTERN_LENGTH, -1);
-    if (pattern.left > (size_t)limit) {
-        sqlite3_result_error(ctx, "CIS LIKE pattern too long", -1);
-        return;
-    }
-    if (argc == 3) {
-        struct cis_fold_iter e = {NULL, 0, {0}, 0, 0};
-        e.p = sqlite3_value_text(argv[2]);
-        if (!e.p) { sqlite3_result_error_nomem(ctx); return; }
-        e.left = (size_t)sqlite3_value_bytes(argv[2]);
-        if (e.left) escape = cis_decode(&e);
-        else escape = 0x110000u;
-        if (e.left || escape > 0x10ffffu) {
-            sqlite3_result_error(ctx, "ESCAPE must be one Unicode scalar", -1);
-            return;
-        }
-    }
-    text.p = sqlite3_value_text(argv[1]);
-    if (!text.p) { sqlite3_result_error_nomem(ctx); return; }
-    text.left = (size_t)sqlite3_value_bytes(argv[1]);
-    /* At most three folded scalars per original byte, plus one slot for
-     * an empty pattern. SQLite's allocation API accepts a 64-bit size. */
-    tokens = sqlite3_malloc64(((sqlite3_uint64)pattern.left * 3 + 1)
-                              * sizeof(*tokens));
-    if (!tokens) { sqlite3_result_error_nomem(ctx); return; }
-    while (pattern.left) {
-        struct cis_fold_iter next = pattern;
-        uint32_t c = cis_decode(&next);
-        if (argc == 3 && c == escape) {
-            pattern = next;
-            if (!pattern.left) {
-                sqlite3_free(tokens);
-                sqlite3_result_int(ctx, 0);
-                return;
-            }
-        } else if (c == '%' || c == '_') {
-            uint32_t token = c == '%' ? CIS_LIKE_ANY : CIS_LIKE_ONE;
-            if (token != CIS_LIKE_ANY || !count || tokens[count-1] != token)
-                tokens[count++] = token;
-            pattern = next;
-            continue;
-        }
-        count += cis_like_fold(&pattern, tokens + count);
-    }
-    result = cis_like_match(tokens, count, text);
-    sqlite3_free(tokens);
-    if (result < 0) sqlite3_result_error(ctx, "CIS LIKE work limit exceeded", -1);
-    else sqlite3_result_int(ctx, result);
-}
-
-/* Default Unicode casing, deliberately separate from comparison and LIKE. */
+/* Unicode casing, deliberately separate from comparison and LIKE. */
 struct cis_range { uint32_t first, last; };
 #include "case_mapping_table.h"
 #define CIS_COUNT(a) (sizeof(a)/sizeof((a)[0]))
@@ -329,6 +261,7 @@ cis_write_scalar(struct cis_text_result *s, uint32_t c)
     if (s->length + n > s->allocated) {
         size_t capacity = s->allocated ? s->allocated * 2 : 64;
         unsigned char *text;
+        if (capacity < s->length + n) capacity = s->length + n;
         if (capacity > s->limit) capacity = s->limit;
         text = sqlite3_realloc64(s->text, capacity + 1);
         if (!text) return SQLITE_NOMEM;
@@ -359,16 +292,119 @@ cis_finish_text(sqlite3_context *ctx, struct cis_text_result *s, int rc,
 
 enum cis_case_mode { CIS_CASEFOLD, CIS_LOWER, CIS_UPPER };
 
+static unsigned char cis_class(uint32_t c);
+
+/* Accept language[-Script][-REGION] with ASCII letters. Never pass user
+ * options, codesets, embedded NUL or an empty (system default) tag to ICU. */
+static int
+cis_language(sqlite3_context *ctx, sqlite3_value *value, char tag[12])
+{
+    const unsigned char *p;
+    int n, i, start = 0, part = 0;
+    if (sqlite3_value_type(value) == SQLITE_NULL) return 0;
+    p = sqlite3_value_text(value);
+    if (!p) { sqlite3_result_error_nomem(ctx); return 0; }
+    n = sqlite3_value_bytes(value);
+    if (n >= 2 && n < 12) {
+        for (i = 0; i <= n; ++i) {
+            if (i == n || p[i] == '-') {
+                int len = i - start;
+                if (!part && (len == 2 || len == 3)) part = 1;
+                else if (part == 1 && len == 4) part = 2;
+                else if ((part == 1 || part == 2) && len == 2) part = 3;
+                else break;
+                tag[i] = i == n ? 0 : '_';
+                if (i == n) return 1;
+                start = i + 1;
+            } else if (p[i] >= 'A' && p[i] <= 'Z') {
+                tag[i] = (char)(p[i] + 'a' - 'A');
+            } else if (p[i] >= 'a' && p[i] <= 'z') {
+                tag[i] = (char)p[i];
+            } else break;
+        }
+    }
+    sqlite3_result_error(ctx, "Expected language[-Script][-REGION]", -1);
+    return 0;
+}
+
+enum cis_language_mode { CIS_DEFAULT, CIS_TURKIC, CIS_LITHUANIAN };
+
+/* SpecialCasing.txt contexts are evaluated on the original input. Both
+ * Before_Dot and More_Above stop at the first starter or class 230. */
+static uint32_t
+cis_next_above(struct cis_fold_iter it)
+{
+    while (it.left) {
+        uint32_t c = cis_decode(&it);
+        unsigned char ccc = cis_class(c);
+        if (ccc == 230) return c;
+        if (!ccc) break;
+    }
+    return 0;
+}
+
+static const struct cis_fold_entry *
+cis_tailor(uint32_t c, enum cis_case_mode mode, enum cis_language_mode lang,
+           uint32_t previous, struct cis_fold_iter it)
+{
+    static const struct cis_fold_entry omit = {0, 0, {0}};
+    static const struct cis_fold_entry dotted = {0, 1, {0x0130}};
+    static const struct cis_fold_entry dotless = {0, 1, {0x0131}};
+    static const struct cis_fold_entry small_i = {0, 1, {'i'}};
+    static const struct cis_fold_entry lt_above[] = {
+        {'I', 2, {'i', 0x0307}}, {'J', 2, {'j', 0x0307}},
+        {0x012e, 2, {0x012f, 0x0307}}
+    };
+    static const struct cis_fold_entry lt_accents[] = {
+        {0x00cc, 3, {'i', 0x0307, 0x0300}}, {0x00cd, 3, {'i', 0x0307, 0x0301}},
+        {0x0128, 3, {'i', 0x0307, 0x0303}}
+    };
+    if (lang == CIS_TURKIC) {
+        if (mode == CIS_UPPER) return c == 'i' ? &dotted : NULL;
+        if (c == 0x0130) return &small_i;
+        /* CaseFolding.txt T mappings have no contextual conditions. */
+        if (c == 'I' && (mode == CIS_CASEFOLD || cis_next_above(it) != 0x0307))
+            return &dotless;
+        if (mode == CIS_LOWER && c == 0x0307 && previous == 'I') return &omit;
+    } else if (lang == CIS_LITHUANIAN) {
+        if (mode == CIS_UPPER && c == 0x0307 &&
+            cis_in_ranges(previous, cis_soft_dotted_ranges, CIS_COUNT(cis_soft_dotted_ranges)))
+            return &omit;
+        if (mode == CIS_LOWER) {
+            const struct cis_fold_entry *e = cis_mapping(c, lt_above, CIS_COUNT(lt_above));
+            if (e && cis_next_above(it)) return e;
+            return cis_mapping(c, lt_accents, CIS_COUNT(lt_accents));
+        }
+    }
+    return NULL;
+}
+
+
 static void
-cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
+cis_case_convert(sqlite3_context *ctx, int argc, sqlite3_value **argv,
                  enum cis_case_mode mode)
 {
     struct cis_fold_iter it = {NULL, 0, {0}, 0, 0};
     struct cis_text_result output = {0};
+    sqlite3_value *value = argv[0];
+    enum cis_language_mode lang = CIS_DEFAULT;
+    uint32_t previous = 0;
     int rc = SQLITE_OK, preceded = 0;
     if (sqlite3_value_type(value) == SQLITE_NULL) {
         sqlite3_result_null(ctx);
         return;
+    }
+    if (argc == 2) {
+        char tag[12], *suffix;
+        if (!cis_language(ctx, argv[1], tag)) return;
+        suffix = strchr(tag, '_');
+        if (suffix) *suffix = 0;
+        if (!strcmp(tag, "tr") || !strcmp(tag, "az")) lang = CIS_TURKIC;
+        else if (!strcmp(tag, "lt")) lang = CIS_LITHUANIAN;
+        else if (strcmp(tag, "und")) {
+            sqlite3_result_error(ctx, "CIS casing expects tr, az, lt or und", -1);
+            return;
+        }
     }
     it.p = sqlite3_value_text(value);
     if (!it.p) { sqlite3_result_error_nomem(ctx); return; }
@@ -383,9 +419,10 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
             entry = cis_mapping(c, cis_fold_table, CIS_COUNT(cis_fold_table));
         } else if (mode == CIS_LOWER) {
             /* Final_Sigma uses original text, ignoring Case_Ignorable even
-             * when that character is also Cased. No locale tailoring. */
+             * when that character is also Cased. */
             if (c == 0x03a3 && preceded && !cis_followed_by_cased(it)) {
                 rc = cis_write_scalar(&output, 0x03c2);
+                previous = c;
                 preceded = 1;
                 continue;
             }
@@ -393,6 +430,12 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
             entry = cis_mapping(c, cis_lower_table, CIS_COUNT(cis_lower_table));
         } else {
             entry = cis_mapping(c, cis_upper_table, CIS_COUNT(cis_upper_table));
+        }
+        if (lang != CIS_DEFAULT) {
+            const struct cis_fold_entry *e = cis_tailor(c, mode, lang, previous, it);
+            unsigned char ccc = cis_class(c);
+            if (e) entry = e;
+            if (!ccc || ccc == 230) previous = c;
         }
         if (!entry) rc = cis_write_scalar(&output, c);
         else for (j = 0; j < entry->count && rc == SQLITE_OK; ++j) {
@@ -403,14 +446,14 @@ cis_case_convert(sqlite3_context *ctx, sqlite3_value *value,
 }
 
 static void cis_casefold(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{ (void)argc; cis_case_convert(ctx, argv[0], CIS_CASEFOLD); }
+{ cis_case_convert(ctx, argc, argv, CIS_CASEFOLD); }
 static void cis_lower(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{ (void)argc; cis_case_convert(ctx, argv[0], CIS_LOWER); }
+{ cis_case_convert(ctx, argc, argv, CIS_LOWER); }
 static void cis_upper(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{ (void)argc; cis_case_convert(ctx, argv[0], CIS_UPPER); }
+{ cis_case_convert(ctx, argc, argv, CIS_UPPER); }
 
-/* Unicode 16 canonical normalization. Keep these explicit functions
- * independent of the allocation-free comparison and LIKE paths. */
+/* Unicode 16 canonical and compatibility normalization. */
+struct cis_compatibility { uint32_t code; uint16_t offset; uint8_t count; };
 struct cis_combining { uint32_t code; unsigned char ccc; };
 struct cis_decomposition { uint32_t code, scalars[4]; };
 struct cis_composition { uint32_t a, b, result; };
@@ -461,7 +504,7 @@ struct cis_normalizer {
     struct cis_combining *marks;
     size_t count, capacity;
     uint32_t starter;
-    int compose, unordered;
+    int compose, unordered, compatibility;
 };
 
 /* Stable counting sort only for out-of-order runs. A long run of combining
@@ -560,6 +603,23 @@ cis_decompose(struct cis_normalizer *s, uint32_t c)
         if (rc != SQLITE_OK || !(syllable % CIS_TCOUNT)) return rc;
         return cis_normal_scalar(s, CIS_TBASE + syllable % CIS_TCOUNT);
     }
+    if (s->compatibility && c >= cis_compat[0].code) {
+        size_t a = 0, b = CIS_COUNT(cis_compat);
+        while (a < b) {
+            size_t mid = a + (b-a)/2;
+            const struct cis_compatibility *p = &cis_compat[mid];
+            if (c < p->code) b = mid;
+            else if (c > p->code) a = mid+1;
+            else {
+                size_t i;
+                for (i = 0; i < p->count; ++i) {
+                    int rc = cis_normal_scalar(s, cis_compat_scalars[p->offset+i]);
+                    if (rc != SQLITE_OK) return rc;
+                }
+                return SQLITE_OK;
+            }
+        }
+    }
     if (c < cis_decompositions[0].code) return cis_normal_scalar(s, c);
     while (lo < hi) {
         size_t mid = lo + (hi-lo)/2;
@@ -578,8 +638,19 @@ cis_decompose(struct cis_normalizer *s, uint32_t c)
     return cis_normal_scalar(s, c);
 }
 
+static int
+cis_normalize_input(struct cis_normalizer *s, struct cis_fold_iter input)
+{
+    while (input.left) {
+        uint32_t c = cis_decode(&input);
+        int rc = c > 0x10ffffu ? SQLITE_ERROR : cis_decompose(s, c);
+        if (rc != SQLITE_OK) return rc;
+    }
+    return cis_end_segment(s, CIS_NO_STARTER);
+}
+
 static void
-cis_normalize(sqlite3_context *ctx, sqlite3_value *value, int compose)
+cis_normalize(sqlite3_context *ctx, sqlite3_value *value, int compose, int compatibility)
 {
     struct cis_fold_iter input = {NULL, 0, {0}, 0, 0};
     struct cis_normalizer s = {0};
@@ -592,21 +663,150 @@ cis_normalize(sqlite3_context *ctx, sqlite3_value *value, int compose)
     if (!input.p) { sqlite3_result_error_nomem(ctx); return; }
     input.left = (size_t)sqlite3_value_bytes(value);
     s.compose = compose;
+    s.compatibility = compatibility;
     s.starter = CIS_NO_STARTER;
     s.output.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx), SQLITE_LIMIT_LENGTH, -1);
-    while (input.left && rc == SQLITE_OK) {
-        uint32_t c = cis_decode(&input);
-        rc = c > 0x10ffffu ? SQLITE_ERROR : cis_decompose(&s, c);
-    }
-    if (rc == SQLITE_OK) rc = cis_end_segment(&s, CIS_NO_STARTER);
+    rc = cis_normalize_input(&s, input);
     sqlite3_free(s.marks);
     cis_finish_text(ctx, &s.output, rc, "CIS normalization: invalid UTF-8");
 }
 
 static void cis_nfc(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{ (void)argc; cis_normalize(ctx, argv[0], 1); }
+{ (void)argc; cis_normalize(ctx, argv[0], 1, 0); }
 static void cis_nfd(sqlite3_context *ctx, int argc, sqlite3_value **argv)
-{ (void)argc; cis_normalize(ctx, argv[0], 0); }
+{ (void)argc; cis_normalize(ctx, argv[0], 0, 0); }
+static void cis_nfkc(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_normalize(ctx, argv[0], 1, 1); }
+static void cis_nfkd(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ (void)argc; cis_normalize(ctx, argv[0], 0, 1); }
+
+/* Parse ESCAPE and wildcards first. Normalize each decoded literal run
+ * separately, so neither a combining escape nor a wildcard can be absorbed
+ * into the preceding literal. The byte budget spans all literal runs. */
+static int
+cis_like_flush(struct cis_normalizer *s, uint32_t *tokens, size_t *count)
+{
+    struct cis_fold_iter run = {NULL, 0, {0}, 0, 0};
+    int rc = cis_end_segment(s, CIS_NO_STARTER);
+    if (rc != SQLITE_OK) return rc;
+    run.p = s->output.text;
+    run.left = s->output.length;
+    while (run.left) *count += cis_like_fold(&run, tokens + *count);
+    s->output.limit -= s->output.length;
+    s->output.length = 0;
+    return SQLITE_OK;
+}
+
+static void
+cis_like_impl(sqlite3_context *ctx, int argc, sqlite3_value **argv, int nfc)
+{
+    struct cis_normalizer s = {0};
+    struct cis_fold_iter pattern = {NULL, 0, {0}, 0, 0};
+    struct cis_fold_iter text = {NULL, 0, {0}, 0, 0};
+    uint32_t escape = 0, *tokens;
+    size_t count = 0;
+    sqlite3_uint64 budget;
+    int i, result = 0, limit, rc = SQLITE_OK;
+    for (i = 0; i < argc; ++i) {
+        if (sqlite3_value_type(argv[i]) == SQLITE_NULL) {
+            sqlite3_result_null(ctx);
+            return;
+        }
+    }
+    pattern.p = sqlite3_value_text(argv[0]);
+    if (!pattern.p) { sqlite3_result_error_nomem(ctx); return; }
+    pattern.left = (size_t)sqlite3_value_bytes(argv[0]);
+    limit = sqlite3_limit(sqlite3_context_db_handle(ctx),
+                          SQLITE_LIMIT_LIKE_PATTERN_LENGTH, -1);
+    if (pattern.left > (size_t)limit) {
+        sqlite3_result_error(ctx, "CIS LIKE pattern too long", -1);
+        return;
+    }
+    if (argc == 3) {
+        struct cis_fold_iter e = {NULL, 0, {0}, 0, 0};
+        e.p = sqlite3_value_text(argv[2]);
+        if (!e.p) { sqlite3_result_error_nomem(ctx); return; }
+        e.left = (size_t)sqlite3_value_bytes(argv[2]);
+        if (e.left) escape = cis_decode(&e);
+        else escape = 0x110000u;
+        if (e.left || escape > 0x10ffffu) {
+            sqlite3_result_error(ctx, "ESCAPE must be one Unicode scalar", -1);
+            return;
+        }
+    }
+    text.p = sqlite3_value_text(argv[1]);
+    if (!text.p) { sqlite3_result_error_nomem(ctx); return; }
+    text.left = (size_t)sqlite3_value_bytes(argv[1]);
+    /* Canonical decomposition produces at most four scalars per input
+     * scalar. Allow up to four bytes each. Bound normalized bytes as well
+     * as the original pattern and allow three folded tokens per byte. */
+    budget = pattern.left;
+    if (nfc) {
+        budget *= 16;
+        if (budget > (sqlite3_uint64)limit) budget = (sqlite3_uint64)limit;
+        s.compose = 1;
+        s.starter = CIS_NO_STARTER;
+        s.output.limit = (size_t)budget;
+    }
+    tokens = sqlite3_malloc64((budget * 3 + 1) * sizeof(*tokens));
+    if (!tokens) { sqlite3_result_error_nomem(ctx); return; }
+    while (pattern.left) {
+        struct cis_fold_iter next = pattern;
+        uint32_t c = cis_decode(&next);
+        if (argc == 3 && c == escape) {
+            pattern = next;
+            if (!pattern.left) goto done;
+            c = cis_decode(&next);
+        } else if (c == '%' || c == '_') {
+            uint32_t token = c == '%' ? CIS_LIKE_ANY : CIS_LIKE_ONE;
+            if (nfc) {
+                rc = cis_like_flush(&s, tokens, &count);
+                if (rc != SQLITE_OK) goto done;
+                if (!s.output.limit) { rc = SQLITE_TOOBIG; goto done; }
+                --s.output.limit;
+            }
+            if (token != CIS_LIKE_ANY || !count || tokens[count-1] != token)
+                tokens[count++] = token;
+            pattern = next;
+            continue;
+        }
+        if (nfc) {
+            rc = c > 0x10ffffu ? SQLITE_ERROR : cis_decompose(&s, c);
+            if (rc != SQLITE_OK) goto done;
+            pattern = next;
+        } else {
+            count += cis_like_fold(&pattern, tokens + count);
+        }
+    }
+    if (nfc) {
+        rc = cis_like_flush(&s, tokens, &count);
+        if (rc != SQLITE_OK) goto done;
+        s.output.limit = (size_t)sqlite3_limit(sqlite3_context_db_handle(ctx),
+                                               SQLITE_LIMIT_LENGTH, -1);
+        rc = cis_normalize_input(&s, text);
+        if (rc != SQLITE_OK) goto done;
+        text.p = s.output.text;
+        text.left = s.output.length;
+    }
+    result = cis_like_match(tokens, count, text);
+done:
+    sqlite3_free(s.output.text);
+    sqlite3_free(s.marks);
+    sqlite3_free(tokens);
+    if (rc == SQLITE_NOMEM) sqlite3_result_error_nomem(ctx);
+    else if (rc == SQLITE_TOOBIG) sqlite3_result_error_toobig(ctx);
+    else if (rc != SQLITE_OK) sqlite3_result_error(ctx, "CIS LIKE: invalid UTF-8", -1);
+    else if (result < 0) sqlite3_result_error(ctx, "CIS LIKE work limit exceeded", -1);
+    else sqlite3_result_int(ctx, result);
+}
+
+static void cis_like(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ cis_like_impl(ctx, argc, argv, 0); }
+static void cis_like_nfc(sqlite3_context *ctx, int argc, sqlite3_value **argv)
+{ cis_like_impl(ctx, argc, argv, 1); }
+
+
+#include "cis_icu.h"
 
 int
 cis_unicode_register(sqlite3 *db)
@@ -617,26 +817,37 @@ cis_unicode_register(sqlite3 *db)
     rc = sqlite3_create_collation(db, "CIS_NOCASE_U16_0", SQLITE_UTF8,
                                   NULL, cis_compare);
     if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_like_u16_0", 2, flags,
-                                 NULL, cis_like, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_like_u16_0", 3, flags,
-                                 NULL, cis_like, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_casefold_u16_0", 1, flags,
-                                 NULL, cis_casefold, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_lower_u16_0", 1, flags,
-                                 NULL, cis_lower, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_upper_u16_0", 1, flags,
-                                 NULL, cis_upper, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    rc = sqlite3_create_function(db, "cis_nfc_u16_0", 1, flags,
-                                 NULL, cis_nfc, NULL, NULL);
-    if (rc != SQLITE_OK) return rc;
-    return sqlite3_create_function(db, "cis_nfd_u16_0", 1, flags,
-                                    NULL, cis_nfd, NULL, NULL);
+    {
+        static const struct {
+            const char *name;
+            int argc;
+            void (*function)(sqlite3_context *, int, sqlite3_value **);
+        } functions[] = {
+            {"cis_like_u16_0", 2, cis_like},
+            {"cis_like_u16_0", 3, cis_like},
+            {"cis_like_nfc_u16_0", 2, cis_like_nfc},
+            {"cis_like_nfc_u16_0", 3, cis_like_nfc},
+            {"cis_casefold_u16_0", 1, cis_casefold},
+            {"cis_casefold_u16_0", 2, cis_casefold},
+            {"cis_lower_u16_0", 1, cis_lower},
+            {"cis_lower_u16_0", 2, cis_lower},
+            {"cis_upper_u16_0", 1, cis_upper},
+            {"cis_upper_u16_0", 2, cis_upper},
+            {"cis_nfc_u16_0", 1, cis_nfc},
+            {"cis_nfd_u16_0", 1, cis_nfd},
+            {"cis_nfkc_u16_0", 1, cis_nfkc},
+            {"cis_nfkd_u16_0", 1, cis_nfkd},
+        };
+        size_t i;
+        for (i = 0; i < CIS_COUNT(functions); ++i) {
+            rc = sqlite3_create_function(db, functions[i].name, functions[i].argc,
+                                         flags, NULL, functions[i].function, NULL, NULL);
+            if (rc != SQLITE_OK) return rc;
+        }
+    }
+    /* ICU data can change on a system update. Never index these keys. */
+    return sqlite3_create_function(db, "cis_sortkey_icu", 2, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+                                    NULL, cis_sortkey_icu, NULL, NULL);
 }
 
 /* Experimental read-only aliases. Do not change built-in collations or allow
@@ -680,7 +891,7 @@ cis_preview_authorizer(void *unused, int action, const char *a,
 }
 
 int
-cis_unicode_preview(sqlite3 *db)
+cis_unicode_preview(sqlite3 *db, int nfc)
 {
     sqlite3_stmt *st = NULL;
     int rc;
@@ -702,10 +913,10 @@ cis_unicode_preview(sqlite3 *db)
      * and creation with these aliases. Explicit versioned functions retain
      * their original flags. */
     rc = sqlite3_create_function(db, "like", 2, SQLITE_UTF8 | SQLITE_DIRECTONLY,
-                                 NULL, cis_like, NULL, NULL);
+                                 NULL, nfc ? cis_like_nfc : cis_like, NULL, NULL);
     if (rc == SQLITE_OK)
         rc = sqlite3_create_function(db, "like", 3, SQLITE_UTF8 | SQLITE_DIRECTONLY,
-                                     NULL, cis_like, NULL, NULL);
+                                     NULL, nfc ? cis_like_nfc : cis_like, NULL, NULL);
     if (rc == SQLITE_OK)
         rc = sqlite3_create_function(db, "lower", 1, SQLITE_UTF8 | SQLITE_DIRECTONLY,
                                      NULL, cis_lower, NULL, NULL);
@@ -725,7 +936,7 @@ sqlite3_extension_init(sqlite3 *db, char **error, const sqlite3_api_routines *ap
     #ifdef CIS_UNICODE_PREVIEW_TEST
     {
         int rc = cis_unicode_register(db);
-        if (rc == SQLITE_OK) rc = cis_unicode_preview(db);
+        if (rc == SQLITE_OK) rc = cis_unicode_preview(db, 0);
         if (rc != SQLITE_OK && error)
             *error = sqlite3_mprintf("Unicode preview refused (%d)", rc);
         return rc;

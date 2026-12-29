@@ -49,17 +49,23 @@ def contains(api, db, predicate, word, expected):
 
 def check(api, db, cp, searches, preview):
     # Detect a stale profile even for catalogs whose results are identical.
-    require(result(api, db, "SELECT char(223) LIKE 'SS'") == [str(preview)], 'Wrong UnicodeSearch mode')
+    require(result(api, db, "SELECT char(223) LIKE 'SS'") == [str(int(bool(preview)))], 'Wrong UnicodeSearch mode')
     for word, ordinary in searches:
         folded = FOLDED.get((cp, word), ordinary)
         contains(api, db, 'Description LIKE ?', word, folded if preview else ordinary)
         contains(api, db, 'cis_like_u16_0(?, Description)', word, folded)
+        contains(api, db, 'cis_like_nfc_u16_0(?, Description)', word, folded)
     if cp == 1258:
         # Stored ê + dot below differs from precomposed ệ. A base-only
         # substring can find a row even when the pasted tone was missing.
         hits = ('ML-02', 'ML-03')
-        contains(api, db, 'Description LIKE ?', 'ê', hits)
-        contains(api, db, 'Description LIKE ?', 'Ệ', ())
+        nfc = preview == 2
+        for word, raw, composed in [('ê', hits, ()), ('Ệ', (), hits), ('ĐIỆN', (), hits),
+                                    ('điên', (), ()), ('ơ', ('ML-02', 'ML-06'), ()),
+                                    ('Ở', (), ('ML-02',)), ('TRỞ', (), ('ML-02',)),
+                                    ('trơ', ('ML-02',), ())]:
+            contains(api, db, 'Description LIKE ?', word, composed if nfc else raw)
+            contains(api, db, 'cis_like_nfc_u16_0(?, Description)', word, composed)
         contains(api, db, 'cis_like_u16_0(?, Description)', 'ĐIỆN', ())
         normalized = 'cis_like_u16_0(cis_nfc_u16_0(?), cis_nfc_u16_0(Description))'
         contains(api, db, normalized, 'ĐIỆN', hits)
@@ -67,8 +73,6 @@ def check(api, db, cp, searches, preview):
         contains(api, db, normalized, 'điên', ())
         # Q2 has a different base and a hook above. Check its tone independently.
         # ML-06 has the same base with a grave accent in Đường.
-        contains(api, db, 'Description LIKE ?', 'ơ', ('ML-02', 'ML-06'))
-        contains(api, db, 'Description LIKE ?', 'Ở', ())
         contains(api, db, normalized, 'TRỞ', ('ML-02',))
         contains(api, db, normalized, 'trơ', ())
 
@@ -79,7 +83,7 @@ def exercise(driver, manager, cp, searches):
         if mode == 'A':
             api.encoding = 'utf-8'
         for step in (0, 1):
-            for preview in (0, 1):
+            for preview in (0, 1, 2):
                 name = f'CP{cp}_{step}_{preview}'
                 with api.opened(name, login=True) as db:
                     try:
@@ -101,9 +105,10 @@ def run(package):
         with ini.open('w', encoding='utf-8') as out:
             for cp in TAGS:
                 for step in (0, 1):
-                    for preview in (0, 1):
+                    for preview in (0, 1, 2):
                         out.write(f'[CP{cp}_{step}_{preview}]\nDriver={dll}\nDatabase={root}/{cp}.db\n'
-                                  f'NoCreat=1\nReadOnly=1\nStepAPI={step}\nUnicodeSearch={preview}\n')
+                                  f'NoCreat=1\nReadOnly=1\nStepAPI={step}\nUnicodeSearch={int(bool(preview))}\n'
+                                  f'UnicodeSearchNFC={int(preview == 2)}\n')
         with patch.dict(os.environ, HOME=tmp, ODBCSYSINI=tmp, ODBCINI=str(ini),
                         ODBCINSTINI='odbcinst.ini'):
             for cp, tag in TAGS.items():
@@ -115,7 +120,7 @@ def run(package):
                 exercise(driver, manager, cp, config.searches)
                 require(sha256(path.read_bytes()).digest() == before, f'Changed CP{cp} database')
                 seen.update((cp, word) for word, _ in config.searches)
-                print('PASS', cp, len(config.searches), 'filters, six routes, ordinary and preview')
+                print('PASS', cp, len(config.searches), 'filters, six routes, ordinary, preview and NFC')
     require(len(seen) == 109 and len(TAGS) == 14, 'Unexpected Capture fixture coverage')
     require(FOLDED.keys() <= seen, 'Stale folded expectations')
     print('PASS', len(seen), 'Capture filters and normalized Vietnamese controls')

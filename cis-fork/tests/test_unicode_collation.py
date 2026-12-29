@@ -26,7 +26,7 @@ class UnicodeCollationTest(unittest.TestCase):
         subprocess.run(['cc', '-std=c99', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-shared', '-fPIC', '-DCIS_UNICODE_EXTENSION',
                         '-I'+str(ROOT/'third_party/sqlite'), str(SRC/'cis_unicode.c'),
-                        '-o', str(cls.lib)], check=True)
+                        '-o', str(cls.lib), '-ldl'], check=True)
         cls.mapping = {}
         for line in (SRC/'CaseFolding-16.0.0.txt').read_text(encoding='utf-8').splitlines():
             row = line.partition('#')[0].split(';')
@@ -193,11 +193,126 @@ class UnicodeCollationTest(unittest.TestCase):
         self.assertEqual(self.case_convert('casefold', 'Straße Σς İ'), 'strasse σσ i\u0307')
         self.assertEqual(self.case_convert('casefold', '𐐀\0Ё'), '𐐨\0ё')
 
-    def test_canonical_normalization_conformance(self):
+    def test_like_nfc(self):
+        def match(*args):
+            marks = ','.join('?' for _ in args)
+            return self.db.execute(f'SELECT cis_like_nfc_u16_0({marks})', args).fetchone()[0]
+
+        for pattern, value, expected in [
+                ('%ĐIỆN%', 'Điê\u0323n trơ\u0309', 1), ('%trơ%', 'trở', 0),
+                ('e\u0301', 'É', 1), ('É', 'e\u0301', 1), ('_', 'e\u0301', 1),
+                ('__', 'e\u0301', 0), ('e%\u0301', 'é', 0), ('_', '\u1100\u1161\u11a8', 1),
+                ('%', '', 1), ('', '', 1), ('_', '😀', 1), ('%\0É', 'a\0e\u0301', 1),
+                ('SS', 'ß', 1), ('S%', 'ß', 0), ('A', 'Ａ', 0), ('__', 'e\u0301x', 1)]:
+            self.assertEqual(match(pattern, value), expected, (pattern, value))
+        self.assertEqual(match('e!\u0301!%!_', 'É%_', '!'), 1)
+        self.assertEqual(match('e\u0301%', 'e%', '\u0301'), 1)
+        self.assertEqual(match('e\u0301%', 'éx', '\u0301'), 0)
+        self.assertEqual(match('e#', 'e', '#'), 0)
+        self.assertEqual(match('%_', '😀', '%'), 0)
+        self.assertEqual(match('%%', '%', '%'), 1)
+        for args in [(None, ''), ('%', None), ('%', 'a', None)]:
+            self.assertIsNone(match(*args))
+        for args in [(b'\xff', ''), ('%', b'\xff'), ('%', '', 'ee')]:
+            with self.assertRaises(sqlite3.OperationalError):
+                match(*args)
+        old = self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 6)
+        try:
+            self.assertEqual(match('\u0958', '\u0915\u093c'), 1)
+            with self.assertRaises(sqlite3.DataError):
+                match('_\u0958', 'x\u0958')
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'pattern too long'):
+                match('a' * 7, '')
+        finally:
+            self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, old)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'work limit'):
+            match('%'+'a'*2500+'b', 'a'*7500)
+
+    def test_tailored_casing(self):
+        def convert(mode, value, tag):
+            return self.db.execute(f'SELECT cis_{mode}_u16_0(?,?)', (value, tag)).fetchone()[0]
+
+        for tag in ('tr', 'TR-tr', 'az', 'az-Latn-AZ'):
+            self.assertEqual(convert('lower', 'Iİiı\0I', tag), 'ıiiı\0ı')
+            self.assertEqual(convert('upper', 'Iİiıß', tag), 'IİİISS')
+            self.assertEqual(convert('lower', 'I\u0323\u0307 I\u0301\u0307 I\u0307\u0307', tag),
+                             'i\u0323 ı\u0301\u0307 i\u0307')
+            self.assertEqual(convert('casefold', 'IİI\u0307ß', tag), 'ıiı\u0307ss')
+            self.assertEqual(convert('lower', 'IΣ', tag), 'ıς')
+        self.assertEqual(convert('lower', 'I\u0301J\u0323\u0301Į\u0300ÌÍĨ', 'lt-LT'),
+                         'i\u0307\u0301j\u0307\u0323\u0301į\u0307\u0300i\u0307\u0300i\u0307\u0301i\u0307\u0303')
+        self.assertEqual(convert('upper', 'i\u0323\u0307 j\u0307 į\u0307 i\u0301\u0307', 'lt'),
+                         'I\u0323 J Į I\u0301\u0307')
+        self.assertEqual(convert('lower', 'I\u0323Jİ', 'lt'), 'i\u0323ji\u0307')
+        self.assertEqual(convert('lower', 'Iİ', 'und'), 'ii\u0307')
+        for mode in ('casefold', 'lower', 'upper'):
+            self.assertIsNone(convert(mode, None, 'lt'))
+            self.assertIsNone(convert(mode, 'A', None))
+            for tag in ('', 'tr-', 'tr\0', 'tr_az', 'tr--AZ', 'lt-123', 'zz', 'tr@x'):
+                with self.assertRaises(sqlite3.OperationalError):
+                    convert(mode, 'I', tag)
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'invalid UTF-8'):
+                convert(mode, b'\xff', 'lt')
+
+    def test_icu_sort_keys(self):
+        def key(value, tag):
+            return self.db.execute('SELECT cis_sortkey_icu(?,?)', (value, tag)).fetchone()[0]
+
+        self.assertIsNone(key(None, 'sv'))
+        self.assertIsNone(key('x', None))
+        for tag in ('', 'sv\0', 'de@collation=phonebook', 'en_US', 'zz-ZZ'):
+            with self.assertRaises(sqlite3.OperationalError):
+                key('x', tag)
+        try:
+            self.assertIsInstance(key('', 'sv'), bytes)
+        except sqlite3.OperationalError as e:
+            if 'system ICU collation unavailable' in str(e):
+                self.skipTest(str(e))
+            raise
+        self.assertLess(key('ä', 'de-DE'), key('z', 'de-DE'))
+        self.assertGreater(key('ä', 'sv-SE'), key('z', 'sv-SE'))
+        self.assertEqual(key('é', 'fr'), key('e\u0301', 'fr'))
+        self.assertEqual(key('a\u0315\u0300', 'en'), key('a\u0300\u0315', 'en'))
+        self.assertNotEqual(key('😀\0a', 'en'), key('😀\0b', 'en'))
+        self.assertEqual(self.db.execute("""
+            WITH v(s) AS (VALUES ('ö'),('ä'),('a'),('å'),('z'))
+            SELECT s FROM v ORDER BY cis_sortkey_icu(s,'sv')""").fetchall(),
+            [(c,) for c in 'azåäö'])
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'invalid UTF-8'):
+            key(b'\xff', 'en')
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.execute('CREATE TABLE t(s TEXT)')
+            self.db.execute("CREATE INDEX bad ON t(cis_sortkey_icu(s,'sv'))")
+
+    def test_no_icu(self):
+        path = Path(self.tmp.name) / 'without.so'
+        subprocess.run(['cc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC',
+                        '-DCIS_UNICODE_EXTENSION', '-Wl,-Bsymbolic', '-DCIS_NO_ICU', '-I'+str(ROOT/'third_party/sqlite'),
+                        str(SRC/'cis_unicode.c'), '-o', str(path)], check=True)
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.enable_load_extension(True)
+        db.load_extension(str(path))
+        db.enable_load_extension(False)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'ICU collation unavailable'):
+            db.execute("SELECT cis_sortkey_icu('abc','sv')")
+        self.assertEqual(db.execute("SELECT cis_nfkc_u16_0('ﬃ'),cis_lower_u16_0('I','tr'),"
+                                    "cis_like_nfc_u16_0('É','e'||char(769))").fetchone(), ('ffi', 'ı', 1))
+
+    def test_new_functions_direct_only(self):
+        for i, expr in enumerate(["cis_sortkey_icu('x','sv')", "cis_like_nfc_u16_0('a','a')",
+                                  "cis_lower_u16_0('I','tr')", "cis_upper_u16_0('i','az')",
+                                  "cis_casefold_u16_0('I','tr')", "cis_nfkc_u16_0('1')", "cis_nfkd_u16_0('a')"]):
+            self.db.execute(f'CREATE VIEW v{i} AS SELECT {expr}')
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'unsafe use'):
+                self.db.execute(f'SELECT * FROM v{i}')
+
+
+    def test_normalization_conformance(self):
         data = (SRC/'ucd-16.0.0'/'NormalizationTest.txt').read_bytes()
         self.assertEqual(hashlib.sha256(data).hexdigest(),
                          'd811971453e7075e1ad56fb1b301eece5aa80757b81f6156e74a1bfb3ae5ceb1')
-        sql = 'SELECT cis_nfc_u16_0(?1),cis_nfd_u16_0(?1)'
+        sql = 'SELECT cis_nfc_u16_0(?1),cis_nfd_u16_0(?1),cis_nfkc_u16_0(?1),cis_nfkd_u16_0(?1)'
         # D145 preserves canonical equivalence in columns 1-3 and 4-5.
         # Use the pinned NFD columns and C/F mappings as reference inputs.
         key_sql = 'SELECT cis_nfd_u16_0(cis_casefold_u16_0(cis_nfd_u16_0(?)))'
@@ -217,7 +332,7 @@ class UnicodeCollationTest(unittest.TestCase):
                 folded = ''.join(self.mapping.get(ch, ch) for ch in nfd)
                 keys.append(self.db.execute('SELECT cis_nfd_u16_0(?)', (folded,)).fetchone())
             for index, value in enumerate(cols):
-                expected = tuple(cols[1:3] if index < 3 else cols[3:5])
+                expected = tuple(cols[1:3] if index < 3 else cols[3:5]) + tuple(cols[3:5])
                 self.assertEqual(self.db.execute(sql, (value,)).fetchone(), expected, (number, index))
                 self.assertEqual(self.db.execute(key_sql, (value,)).fetchone(),
                                  keys[0 if index < 3 else 1], ('D145', number, index))
@@ -227,18 +342,18 @@ class UnicodeCollationTest(unittest.TestCase):
             if 0xd800 <= cp <= 0xdfff or cp in listed:
                 continue
             value = chr(cp)
-            self.assertEqual(self.db.execute(sql, (value,)).fetchone(), (value, value), cp)
+            self.assertEqual(self.db.execute(sql, (value,)).fetchone(), (value,) * 4, cp)
 
     def test_normalization_boundaries(self):
         def normalize(mode, value):
             return self.db.execute(f'SELECT cis_{mode}_u16_0(?)', (value,)).fetchone()[0]
 
-        for mode in ('nfc', 'nfd'):
+        for mode in ('nfc', 'nfd', 'nfkc', 'nfkd'):
             self.assertIsNone(normalize(mode, None))
             self.assertEqual(normalize(mode, ''), '')
             self.assertEqual(normalize(mode, 123), '123')
-            self.assertEqual(normalize(mode, 'ﬃ'), 'ﬃ')
-            self.assertEqual(normalize(mode, 'е\u0308\0é'), 'ё\0é' if mode == 'nfc' else 'е\u0308\0e\u0301')
+            self.assertEqual(normalize(mode, 'ﬃ'), 'ffi' if 'k' in mode else 'ﬃ')
+            self.assertEqual(normalize(mode, 'е\u0308\0é'), 'ё\0é' if mode.endswith('c') else 'е\u0308\0e\u0301')
             marks = '\u0315\u0301\u0300\u0327' * 5000
             ordered = '\u0327' * 5000 + '\u0301\u0300' * 5000 + '\u0315' * 5000
             self.assertEqual(normalize(mode, marks), ordered)
@@ -259,6 +374,9 @@ class UnicodeCollationTest(unittest.TestCase):
                 normalize('nfd', 'é' * 43)
             with self.assertRaises(sqlite3.DataError):
                 normalize('nfc', '\u0958' * 22)
+            for mode in ('nfkc', 'nfkd'):
+                with self.assertRaises(sqlite3.DataError):
+                    normalize(mode, '\ufdfa' * 5)
         finally:
             self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old)
 
@@ -352,7 +470,7 @@ class UnicodePreviewTest(unittest.TestCase):
                         '-shared', '-fPIC', '-DCIS_UNICODE_EXTENSION',
                         '-DCIS_UNICODE_PREVIEW_TEST',
                         '-I'+str(ROOT/'third_party/sqlite'), str(SRC/'cis_unicode.c'),
-                        '-o', str(cls.lib)], check=True)
+                        '-o', str(cls.lib), '-ldl'], check=True)
 
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(dir=self.tmp.name)

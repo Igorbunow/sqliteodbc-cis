@@ -12,7 +12,7 @@ from test_cursor_values import CursorAPI, P, S, require
 from test_international import profile
 from test_windows_odbc import DRIVER, ODBC_INI
 
-DSN, TABS, PRESET, READ_ONLY, SEARCH = 400, 435, 450, 449, 429
+DSN, TABS, PRESET, READ_ONLY, SEARCH, NFC = 400, 435, 450, 449, 429, 548
 STRICT, IGNORE, FORCE_DB, ADVISORY, NOTE = 473, 461, 457, 456, 474
 OK, CANCEL, YES, NO = 1, 2, 6, 7
 
@@ -174,7 +174,7 @@ def exercise(folder, dll):
                 send(tabs, 0x130c, 1, 0)  # TCM_SETCURSEL
                 send(hwnd, 0x4e, TABS, C.addressof(Header(tabs, TABS, -551)))  # TCN_SELCHANGE
                 if prompt:
-                    require(not item(hwnd, IGNORE), 'DSN policy exposed in connection prompt')
+                    require(not item(hwnd, IGNORE) and not item(hwnd, NFC), 'DSN policy exposed in connection prompt')
                 else:
                     require(send(item(hwnd, PRESET), 0x147, 0, 0) == 0, 'Expected Custom')
                 fields = (STRICT,) if prompt else (STRICT, IGNORE, FORCE_DB, ADVISORY)
@@ -185,8 +185,15 @@ def exercise(folder, dll):
                 def flags():
                     return tuple(send(item(hwnd, f), 0xf0, 0, 0) for f in fields)
 
+                if not prompt:
+                    require(visible(item(hwnd, NFC)), 'Missing NFC checkbox')
+                    require(bool(enabled(item(hwnd, NFC))) == bool(send(item(hwnd, SEARCH), 0xf0, 0, 0)),
+                            'NFC availability')
+                    require(send(item(hwnd, NFC), 0xf0, 0, 0) == saved_nfc, 'NFC persistence')
                 require(flags() == before, f'Initial flags {flags()}')
                 for field in clicks:
+                    if field == NFC:
+                        require(enabled(item(hwnd, NFC)), 'NFC disabled during Unicode search')
                     send(item(hwnd, field), 0xf5, 0, 0)  # BM_CLICK
                 require(flags() == after and text(item(hwnd, NOTE)) == (NOTES[note][expected] if note else note), f'Edited flags {flags()}')
                 dialog.append(hwnd)
@@ -212,6 +219,7 @@ def exercise(folder, dll):
     with closing(sqlite3.connect(path)) as db:
         db.execute('CREATE TABLE parts(value)')
     with profile(folder, dll, path) as name:
+        saved_nfc = 0
         off, pending, armed = (0, 0, 0, 0), (1, 1, 0, 0), (1, 1, 1, 1)
         needs, warning = 'Needs both options above', 'May allow writes'
         for label, before, clicks, after, note, answer, readonly in (
@@ -222,7 +230,7 @@ def exercise(folder, dll):
                 ('reopen', armed, [ADVISORY, ADVISORY], armed, warning, None, False),
                 ('protected', armed, [READ_ONLY], armed, 'Read-only still applies', None, True),
                 ('decline reopening writes', armed, [READ_ONLY], armed, warning, NO, True),
-                ('unicode search', armed, [READ_ONLY, SEARCH], armed, 'Read-only still applies', None, True),
+                ('unicode search', armed, [READ_ONLY, SEARCH, NFC], armed, 'Read-only still applies', None, True),
                 ('clear override', armed, [IGNORE, SEARCH], (1, 0, 1, 1), '', None, True),
                 ('clear', (1, 0, 1, 1), [STRICT, FORCE_DB, ADVISORY], off, '', None, True)):
             with visit(before, clicks, after, note, answer):
@@ -230,6 +238,8 @@ def exercise(folder, dll):
             require(bool(saved) == (answer not in (NO, CANCEL)), label)
             if saved:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ODBC_INI + '\\' + name) as key:
+                    saved_nfc ^= int(NFC in clicks)
+                    require(winreg.QueryValueEx(key, 'UnicodeSearchNFC')[0] == str(saved_nfc), 'Saved NFC flag')
                     values = tuple(winreg.QueryValueEx(key, field)[0] for field in
                                    ('StrictOEMCP', 'IgnoreConnectionReadOnly', 'ForceDSNDatabase',
                                     'AdvisoryAccessMode'))

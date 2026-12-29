@@ -97,7 +97,8 @@ def generate():
             padded = seq + (0,) * (3-len(seq))
             lines.append('    {0x%06x, %d, {0x%06x, 0x%06x, 0x%06x}},' % (cp, len(seq), *padded))
         lines.append('};')
-    for name, values in [('cased', cased), ('ignorable', ignorable)]:
+    dotted = {cp for span in property_ranges('PropList.txt', {'Soft_Dotted'}) for cp in span}
+    for name, values in [('cased', cased), ('ignorable', ignorable), ('soft_dotted', dotted)]:
         lines.append(f'static const struct cis_range cis_{name}_ranges[] = {{')
         lines.extend('    {0x%06x, 0x%06x},' % span for span in compact(values))
         lines.append('};')

@@ -70,12 +70,15 @@ def main():
         before = hashlib.sha256(path.read_bytes()).hexdigest()
         with user_dsn(winreg, path, dll, 1, 0, 0) as dsn:
             for route in ROUTES:
-                for enabled in (False, True, False):
+                for enabled, nfc in ((False, True), (True, False), (True, True), (False, False)):
                     setting(winreg, dsn, 'UnicodeSearch', int(enabled))
+                    setting(winreg, dsn, 'UnicodeSearchNFC', int(nfc))
                     # An opposing connection-string setting must not override DSN policy.
-                    replay = f'DSN={dsn};OEMCP=1;UnicodeSearch={int(not enabled)};'
+                    replay = f'DSN={dsn};OEMCP=1;UnicodeSearch={int(not enabled)};UnicodeSearchNFC={int(not nfc)};'
                     with o.connection(env, dsn, route, None, 1, 0, replay=replay) as (h, _):
                         o.value(h, 'SELECT sqlite_version()', args.expect_version.encode('ascii'))
+                        for expr in ("char(233) LIKE char(101,769)", "char(101,769) LIKE char(233) ESCAPE '!'"):
+                            o.value(h, 'SELECT ' + expr, b'1' if enabled and nfc else b'0', mode=route[-1])
                         o.value(h, "SELECT 'ЁЖ' LIKE 'ёж'", b'1' if enabled else b'0', mode=route[-1])
                         o.value(h, "SELECT 'ЁЖ'='ёж' COLLATE NOCASE", b'0')
                         o.value(h, "SELECT 'ЁЖ'='ёж' COLLATE CIS_NOCASE_U16_0", b'1')

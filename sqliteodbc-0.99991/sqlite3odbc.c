@@ -62,7 +62,7 @@
 
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
 extern int cis_unicode_register(sqlite3 *db);
-extern int cis_unicode_preview(sqlite3 *db);
+extern int cis_unicode_preview(sqlite3 *db, int nfc);
 extern int cis_preview_authorizer(void *, int, const char *, const char *,
                                   const char *, const char *);
 #endif
@@ -8191,7 +8191,7 @@ configure_session(DBC *d, const char *spflag, const char *jmode, int resetting)
 			    d, blob_export, 0, 0);
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD)
     if (d->unicode_search) {
-        rc = cis_unicode_preview(d->sqlite);
+        rc = cis_unicode_preview(d->sqlite, d->unicode_search_nfc);
         if (rc != SQLITE_OK) {
             setstatd(d, rc, "Unicode search preview refused: requires a read-only database without LIKE/LOWER/UPPER schema dependencies", (*d->ov3) ? "HY000" : "S1000");
             return SQL_ERROR;
@@ -24856,11 +24856,16 @@ static int
 load_unicode_search(DBC *d, const char *dsn, int incompatible)
 {
     d->unicode_search = 0;
+    d->unicode_search_nfc = 0;
 #if defined(CIS_UNICODE) && !defined(SQLITE_DYNLOAD) && !defined(WITHOUT_DRIVERMGR)
     if (dsn && *dsn) {
         char mode[32] = "";
         SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0", mode, sizeof (mode), ODBC_INI);
         d->unicode_search = getbool(mode);
+        if (d->unicode_search) {
+            SQLGetPrivateProfileString(dsn, "UnicodeSearchNFC", "0", mode, sizeof (mode), ODBC_INI);
+            d->unicode_search_nfc = getbool(mode);
+        }
     }
 #else
     (void)dsn;
@@ -33604,7 +33609,8 @@ SQLExecDirectW(SQLHSTMT stmt, SQLWCHAR *query, SQLINTEGER queryLen)
 #define KEY_METRICS_DIR        40
 #define KEY_INCREMENTAL_BLOB   41
 #define KEY_STRICT_OEMCP       42
-#define NUMOFKEYS              43
+#define KEY_UNICODESEARCH_NFC  43
+#define NUMOFKEYS              44
 
 typedef struct {
     BOOL supplied;
@@ -33677,6 +33683,7 @@ static struct {
     { "StrictOEMCP", KEY_STRICT_OEMCP },
     { "ForceOEMCP", KEY_FORCEOEMCP },
     { "UnicodeSearch", KEY_UNICODESEARCH },
+    { "UnicodeSearchNFC", KEY_UNICODESEARCH_NFC },
     { "CatalogMode", KEY_CATALOGMODE },
     { "BigInt", KEY_BIGINT },
     { "PWD", KEY_PASSWD },
@@ -34152,6 +34159,11 @@ SetDSNAttributes(HWND parent, SETUPDLG *setupdlg)
                              setupdlg->attr[KEY_UNICODESEARCH].attr)) {
         return FALSE;
     }
+    if ((parent || setupdlg->attr[KEY_UNICODESEARCH_NFC].supplied) &&
+        !WriteEncodingOption(parent, dsn, "UnicodeSearchNFC",
+                             setupdlg->attr[KEY_UNICODESEARCH_NFC].attr)) {
+        return FALSE;
+    }
     if (save_catalog &&
         !WriteVerifiedOption(parent, dsn, "CatalogMode", catalog_modes[catalog_index])) {
         return FALSE;
@@ -34357,6 +34369,12 @@ GetAttributes(SETUPDLG *setupdlg)
         SQLGetPrivateProfileString(dsn, "UnicodeSearch", "0",
                                    setupdlg->attr[KEY_UNICODESEARCH].attr,
                                    sizeof (setupdlg->attr[KEY_UNICODESEARCH].attr),
+                                   ODBC_INI);
+    }
+    if (!setupdlg->attr[KEY_UNICODESEARCH_NFC].supplied) {
+        SQLGetPrivateProfileString(dsn, "UnicodeSearchNFC", "0",
+                                   setupdlg->attr[KEY_UNICODESEARCH_NFC].attr,
+                                   sizeof (setupdlg->attr[KEY_UNICODESEARCH_NFC].attr),
                                    ODBC_INI);
     }
     if (!setupdlg->attr[KEY_CATALOGMODE].supplied) {
@@ -34753,6 +34771,9 @@ UpdateConnectionReadOnlyControl(HWND dlg)
         CIS_T_READ_ONLY_STILL_APPLIES,
         CIS_T_MAY_ALLOW_WRITES
     };
+    EnableWindow(GetDlgItem(dlg, IDC_UNICODESEARCH_NFC),
+                 IsWindowEnabled(GetDlgItem(dlg, IDC_UNICODESEARCH)) &&
+                 IsDlgButtonChecked(dlg, IDC_UNICODESEARCH) == BST_CHECKED);
     SetDlgItemTextW(dlg, IDC_CONNECTION_RO_NOTE, cisText(dlg, notes[ConnectionReadOnlyChoice(dlg)]));
 }
 
@@ -34883,6 +34904,7 @@ static const struct {
     { IDC_BIGINT, PAGE_COMPAT, CIS_T_HELP_BIGINT },
     { IDC_ILIKE, PAGE_COMPAT, CIS_T_HELP_ILIKE },
     { IDC_UNICODESEARCH, PAGE_COMPAT, CIS_T_HELP_UNICODESEARCH },
+    { IDC_UNICODESEARCH_NFC, PAGE_COMPAT, CIS_T_HELP_UNICODESEARCH_NFC },
     { IDC_DSN_DATABASE, PAGE_COMPAT, CIS_T_HELP_DSN_DATABASE },
     { IDC_ADVISORY_RO, PAGE_COMPAT, CIS_T_HELP_ADVISORY_RO },
     { IDC_CONNECTION_RO_NOTE, PAGE_COMPAT, CIS_T_EMPTY },
@@ -35050,6 +35072,7 @@ LocalizeControls(HWND dialog)
         { IDC_BIGINT, CIS_T_LABEL_BIGINT },
         { IDC_ILIKE, CIS_T_LABEL_ILIKE },
         { IDC_UNICODESEARCH, CIS_T_LABEL_UNICODESEARCH },
+        { IDC_UNICODESEARCH_NFC, CIS_T_LABEL_UNICODESEARCH_NFC },
         { IDC_PARAM_METADATA, CIS_T_LABEL_PARAM_METADATA },
         { IDC_DSN_DATABASE, CIS_T_LABEL_DSN_DATABASE },
         { IDC_ADVISORY_RO, CIS_T_LABEL_ADVISORY_RO },
@@ -36344,6 +36367,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
         CheckDlgButton(hdlg, IDC_UNICODESEARCH,
                        getbool(setupdlg->attr[KEY_UNICODESEARCH].attr) ?
                        BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_UNICODESEARCH_NFC,
+                       getbool(setupdlg->attr[KEY_UNICODESEARCH_NFC].attr) ?
+                       BST_CHECKED : BST_UNCHECKED);
 #if !defined(CIS_UNICODE) || defined(SQLITE_DYNLOAD)
         EnableWindow(GetDlgItem(hdlg, IDC_UNICODESEARCH), FALSE);
 #endif
@@ -36536,6 +36562,9 @@ ConfigDlgProc(HWND hdlg, UINT wmsg, WPARAM wparam, LPARAM lparam)
 		   "1" : "0");
             strcpy(setupdlg->attr[KEY_UNICODESEARCH].attr,
                    (IsDlgButtonChecked(hdlg, IDC_UNICODESEARCH) == BST_CHECKED) ?
+                   "1" : "0");
+            strcpy(setupdlg->attr[KEY_UNICODESEARCH_NFC].attr,
+                   (IsDlgButtonChecked(hdlg, IDC_UNICODESEARCH_NFC) == BST_CHECKED) ?
                    "1" : "0");
 	    strcpy(setupdlg->attr[KEY_BIGINT].attr,
 		   (IsDlgButtonChecked(hdlg, IDC_BIGINT) == BST_CHECKED) ?

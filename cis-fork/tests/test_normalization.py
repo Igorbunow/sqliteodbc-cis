@@ -1,4 +1,4 @@
-"""Check Unicode 16 NFC and NFD in both packaged engines with the same UCD vectors."""
+"""Check Unicode 16 NFC, NFD, NFKC and NFKD in both packaged engines with the same UCD vectors."""
 import argparse
 import ctypes as C
 from datetime import datetime, timezone
@@ -15,15 +15,39 @@ SHA256 = 'd811971453e7075e1ad56fb1b301eece5aa80757b81f6156e74a1bfb3ae5ceb1'
 # UAX #15, NormalizationTest.txt. Columns 4 and 5 have separate targets.
 MISMATCH = 'SELECT count(*) FROM vectors WHERE ' + ' OR '.join(
     f'cis_{form}_u16_0(c{i}) IS NOT c{target}'
-    for form, targets in [('nfc', '22244'), ('nfd', '33355')]
+    for form, targets in [('nfc', '22244'), ('nfd', '33355'), ('nfkc', '44444'), ('nfkd', '55555')]
     for i, target in enumerate(targets, start=1))
 CONTROL = ("SELECT char(233)<>char(101,769) COLLATE CIS_NOCASE_U16_0"
            " AND NOT cis_like_u16_0(char(233),char(101,769))"
            " AND cis_casefold_u16_0(char(101,769))<>char(233)"
            " AND cis_nfc_u16_0(char(233))=cis_nfc_u16_0(char(101,769))"
            " AND cis_nfd_u16_0(char(64259))=char(64259)"
+           " AND cis_like_nfc_u16_0(char(233),char(101,769))"
+           " AND cis_like_nfc_u16_0('e!'||char(769)||'!%',char(201)||'%', '!')"
+           " AND cis_lower_u16_0('I'||char(304),'tr')=char(305,105)"
+           " AND cis_upper_u16_0('i','az')=char(304)"
+           " AND cis_lower_u16_0('I'||char(769),'lt')=char(105,775,769)"
+           " AND cis_casefold_u16_0('I','tr')=char(305)"
            " AND cis_nfd_u16_0(NULL) IS NULL AND cis_nfc_u16_0('')=''"
            " AND hex(cis_nfc_u16_0(char(1077,776,0,101,769)))='D19100C3A9'")
+
+
+ICU = ("SELECT cis_sortkey_icu(char(228),'de-DE') < cis_sortkey_icu('z','de-DE')"
+       " AND cis_sortkey_icu(char(228),'sv-SE') > cis_sortkey_icu('z','sv-SE')"
+       " AND cis_sortkey_icu(char(233),'fr') = cis_sortkey_icu(char(101,769),'fr')"
+       " AND typeof(cis_sortkey_icu('a','ja'))='blob'")
+
+
+def system_icu():
+    if WIN:
+        for name in ('icu.dll', 'icuin.dll'):
+            try:
+                return hasattr(C.WinDLL(name, winmode=0x800), 'ucol_open')
+            except OSError:
+                pass
+        return False
+    from ctypes.util import find_library
+    return bool(find_library('icui18n'))
 
 
 def checked_vectors(path):
@@ -53,6 +77,8 @@ def bound(api, db, wide):
     ctype, target, encoding = (-8, -9, 'utf-16le') if wide else (-2, -3, 'utf-8')
     for mode, cases in [('nfc', [('е\u0308', 'ё'), ('e\u0301', 'é'), ('\u1100\u1161\u11a8', '각'),
                                 ('\U000105d2\u0307', '\U000105c9'), ('\u0915\u093c', '\u0915\u093c')]),
+                        ('nfkc', [('ﬃ', 'ffi'), ('ｶﾞ', 'ガ'), ('㍿', '株式会社')]),
+                        ('nfkd', [('Ａ', 'A'), ('ｶﾞ', 'カ\u3099'), ('ǆ', 'dz\u030c')]),
                         ('nfd', [('ё', 'е\u0308'), ('각', '\u1100\u1161\u11a8'),
                                  ('\u0958', '\u0915\u093c'), ('a\u0315\u0300', 'a\u0300\u0315')])]:
         with api.handle(3, db) as st:
@@ -156,10 +182,17 @@ def run(folder, note):
     fixture(cli, path, source)
     before = digest(path)
     require(shell(cli, path, CONTROL + ';' + MISMATCH, readonly=True) == ['1', '0'], 'CLI normalization')
-    for mode in ('nfc', 'nfd'):
+    for mode in ('nfc', 'nfd', 'nfkc', 'nfkd'):
         shell(cli, path, f"SELECT cis_{mode}_u16_0(X'EDA080')", 'invalid UTF-8', readonly=True)
         shell(cli, folder / ':memory:', f"CREATE VIEW v AS SELECT cis_{mode}_u16_0('a');SELECT * FROM v",
               'unsafe use')
+    available = system_icu()
+    if available:
+        require(shell(cli, path, ICU, readonly=True) == ['1'], 'CLI ICU ordering')
+        note('PASS system ICU German, Swedish, French and Japanese')
+    else:
+        shell(cli, path, ICU, 'system ICU collation unavailable', readonly=True)
+        note('PASS explicit error without system ICU')
     note('PASS CLI', VECTORS, 'vectors, invalid input and direct-only functions')
     cli_case_limits(cli, folder)
     base = f'Driver={{{DRIVER if WIN else dll}}};Database={path};NoCreat=1;ReadOnly=1;'
@@ -168,14 +201,18 @@ def run(folder, note):
         for step in (0, 1):
             with api.opened(base + f'StepAPI={step};') as db:
                 check(api, db)
+                if available:
+                    require(scalar(api, db, ICU) == '1', 'Driver ICU ordering')
+                else:
+                    failure(api, db, ICU, 1)
                 bound(api, db, mode == 'W')
-                for form in ('nfc', 'nfd'):
+                for form in ('nfc', 'nfd', 'nfkc', 'nfkd'):
                     failure(api, db, f"SELECT cis_{form}_u16_0(X'FF')", 1)
                 require(scalar(api, db, 'SELECT 1') == '1', 'Retry after invalid input')
             with api.opened(base + f'StepAPI={step};MaxValueLength=128;') as db:
                 check_case_limits(api, db)
             note('PASS case conversion byte limits and retry', label, step)
-            note('PASS NFC and NFD', label, step, VECTORS, 'vectors and bound values')
+            note('PASS NFC, NFD, NFKC and NFKD', label, step, VECTORS, 'vectors and bound values')
     api = CursorAPI(direct, 'W', True)
     with api.opened(base + 'MaxValueLength=128;') as db:
         prefix = "replace(hex(zeroblob(21)),'0',char(233))"

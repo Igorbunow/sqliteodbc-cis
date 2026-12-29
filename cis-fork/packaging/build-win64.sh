@@ -43,14 +43,14 @@ cp "$work/source.log" "$out/build.log"
 
 (
  cd "$work"
- cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" "$root/cis-fork/unicode/normalization_table.h" "$root/cis-fork/unicode/cis_cli_init.c" .
+ cp "$root/cis-fork/unicode/cis_unicode.c" "$root/cis-fork/unicode/cis_icu.h" "$root/cis-fork/unicode/casefold_table.h" "$root/cis-fork/unicode/case_mapping_table.h" "$root/cis-fork/unicode/normalization_table.h" "$root/cis-fork/unicode/cis_cli_init.c" .
  cp "$here/sqlite-features.rsp" "$here/sqlite-cli-clock.h" .
  echo "CIS package version: $version"
  echo "Shared SQLite feature flags"
  cat sqlite-features.rsp
  sha256sum sqlite-features.rsp sqlite-cli-clock.h
  "${prefix}gcc" --version
- sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_strings.inc resource.h.in cis_unicode.c casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
+ sha256sum sqlite3odbc.c sqlite3odbc.h sqlite3odbc.rc sqlite3dialog.rcinc cis_dialog.h cis_strings.inc resource.h.in cis_unicode.c cis_icu.h casefold_table.h case_mapping_table.h normalization_table.h cis_cli_init.c
  # Embed the same validated package version used by NSIS in the DLL.
  # Modify only the temporary copy; keep the tracked resource template intact.
  grep -Fqx '#define CIS_PACKAGE_VERSION              "unversioned"' resource.h.in
