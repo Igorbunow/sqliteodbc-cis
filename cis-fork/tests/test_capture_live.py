@@ -150,23 +150,23 @@ def capture(reg, name, path, dbc, tag, note, *, settings=None):
     require(not trace.exists(), 'Trace already exists')
     profile(reg, name, path, settings, Tracefile=trace)
     note('READY', tag, 'DSN', name)
-    note('Теперь откройте Capture CIS 25.1, тестовую схему и Options → CIS Configuration.')
-    note('Выберите существующий файл', dbc)
+    note('Open Capture CIS 25.1, the disposable schematic and Options > CIS Configuration.')
+    note('Select this existing file', dbc)
     if tag in ('MAIN', 'TEXT'):
-        note('При ошибке сделайте скриншот и введите ! вместо ответа. Не вводите код ошибки как значение.')
+        note('On error, take a screenshot and enter ! instead of a value.')
     elif tag == 'DERIVE':
-        note('Код ORCIS вводите только по запросу после Place Part. До этого при ошибке введите !.')
+        note('Enter ORCIS digits only when prompted after Place Part. For earlier errors enter !.')
     else:
-        note('При ошибке введите номер ORCIS без букв или ! вместо ответа.')
+        note('On error, enter the ORCIS digits or ! instead of your answer.')
     try:
         yield
-        reply = command('Верните прежний DBC, полностью закройте Capture и только затем нажмите Enter.'
+        reply = command('Restore the original DBC, exit Capture completely, then press Enter.'
                         if tag != 'A' else
-                        'Оставьте Switch.DBC выбранным. Полностью закройте Capture и нажмите Enter.', note)
+                        'Keep Switch.DBC selected. Exit Capture completely and press Enter.', note)
         require(not reply, 'Unexpected reply')
     except (Exception, KeyboardInterrupt):
-        note('СТОП. Ничего не записывайте. Если Capture открыт, верните исходный DBC и закройте Capture.')
-        input('После закрытия нажмите Enter для удаления временного DSN. ')
+        note('STOP. Do not write. If Capture is open, restore the original DBC and exit.')
+        input('After closing Capture, press Enter to remove the temporary DSN. ')
         raise
     finally:
         profile(reg, name, path, settings, Tracefile='')
@@ -174,8 +174,8 @@ def capture(reg, name, path, dbc, tag, note, *, settings=None):
 
 
 def marker(tag, note):
-    note('Place → Database Part → Explore → EdgeTypes → Resistor. Пока ничего не записывайте.')
-    answer = command('Введите в PowerShell полный PartNumber строки с Value = Zero и нажмите Enter.',
+    note('Place > Database Part > Explore > EdgeTypes > Resistor. Do not write yet.')
+    answer = command('Enter the full PartNumber for Value = Zero in PowerShell.',
                      note).upper()
     note('Observed', tag, answer)
     require(answer == tag + '-N-003', 'Unexpected database marker')
@@ -193,9 +193,9 @@ def switch(reg, folder, dll, template, note):
             marker('A', note)
         require(snapshot(a) == first and snapshot(b) == second, 'Database changed in A')
         require(dbc.read_bytes() == original, 'Switch.DBC changed during A')
-        note('PASS A unchanged. Не запускайте Capture до READY B.')
-        note('На General нажмите Browse, выберите файл ниже и нажмите OK.', b)
-        dialog(name, f'Только для {name}\nGeneral → Database file → Browse → B.db → OK.\n{b}',
+        note('PASS A unchanged. Keep Capture closed until READY B.')
+        note('On General, click Browse, select this file and click OK.', b)
+        dialog(name, f'Only for {name}\nGeneral > Database file > Browse > B.db > OK.\n{b}',
                True, 'Capture CIS 25.1')
         profile(reg, name, b, WRITE)
         # A stale path and explicit read-only option must resolve to writable B.
@@ -204,9 +204,9 @@ def switch(reg, folder, dll, template, note):
         note('PASS Browse A to B and stale connection replay, native BIGINT')
         with capture(reg, name, b, dbc, 'B', note):
             marker('B', note)
-            note('Подтверждена B-N-003. Создайте одну деталь по разделу 4 инструкции.')
+            note('B-N-003 confirmed. Create one part following step 4 of the live guide.')
             note('Value = 33k, Description = TEST-375, Integer64 = 2147483648, Текст64 = Ёж.')
-            note('Нажмите Place Part один раз. При ошибке введите код вместо пустого Enter.')
+            note('Click Place Part once. On error, enter the code instead of pressing Enter.')
         require(dbc.read_bytes() == original, 'Switch.DBC changed during B')
         require(snapshot(a) == first, 'A changed during B')
         verify_write(b, second, note)
@@ -228,8 +228,8 @@ def answers(note):
     note('CIS Explorer → Query. Property = Description, Compare = Contains.')
     for i, (term, _, on) in enumerate(search.CASES, 1):
         while True:
-            value = command(f'{i}/6. Очистите фильтр. В поле Value введите «{term}» без кавычек. Примените запрос. '
-                            'Введите номера через запятую или 0, если строк нет.', note).upper()
+            value = command(f'{i}/6. Clear the filter. Enter "{term}" without quotes in Value and apply the query. '
+                            'Enter comma-separated part numbers or 0 for no rows.', note).upper()
             if value == '0':
                 got = []
                 break
@@ -237,11 +237,11 @@ def answers(note):
             if all(re.fullmatch(r'(?:U7-)?[RC]\d{3}', item) for item in numbers):
                 got = sorted(item if item.startswith('U7-') else 'U7-' + item for item in numbers)
                 break
-            note('Пример формата ответа для двух строк — R004,R005. Для остановки введите !.')
+            note('Example for two rows: R004,R005. Enter ! to stop.')
         note('Observed', term, got)
         if tuple(got) != on:
             mismatches.append(term)
-            note('Есть расхождение. Продолжайте до конца проверки.')
+            note('Mismatch recorded. Continue to the end.')
     return mismatches
 
 

@@ -120,14 +120,14 @@ def check_profile(name, key, settings, note):
 
 
 def observe(prompt, expected, note):
-    note(prompt, 'Введите показанное значение без исправлений, ? если не видно, ! при ошибке.')
+    note(prompt, 'Type the displayed value exactly, ? if hidden or ! on error.')
     while True:
         value = input('> ').strip()
         if value.startswith('!'):
             raise RuntimeError('Operator stopped the Capture check')
         if value == '?' or re.fullmatch(r'[-+0-9.,eE \u00a0\u202f]{1,50}', value):
             break
-        note('Введите число с экрана, ? или !.')
+        note('Enter the displayed number, ? or !.')
     digits = re.sub(r'\s', '', value)
     matches = digits == str(expected)
     note('Display', repr(value), 'expected', expected, 'exact digits', matches)
@@ -135,13 +135,13 @@ def observe(prompt, expected, note):
 
 
 def browse(key, note):
-    note('Place → Database Part → Explore → EdgeTypes → Resistor. Не создавайте деталь.')
-    note('Найдите Value = 47k. Введите её PartNumber полностью или ! для остановки.')
+    note('Place > Database Part > Explore > EdgeTypes > Resistor. Do not create a part yet.')
+    note('Find Value = 47k. Enter the complete PartNumber or ! to stop.')
     answer = input('> ').strip().upper()
     require(answer == key, 'Wrong part or database. Do not save anything.')
     note('Confirmed marker', key)
-    first = observe('Строка 47k, столбец Integer64.', NUMBER, note)
-    second = observe('Строка Maximum, столбец Integer64.', MAXIMUM, note)
+    first = observe('47k row, Integer64 column.', NUMBER, note)
+    second = observe('Maximum row, Integer64 column.', MAXIMUM, note)
     return first and second
 
 
@@ -172,12 +172,12 @@ def choose(note):
 
 
 def derive_text(note):
-    note('Выделите 47k → Edit → Derive New Database Part. Проверьте EdgeTypes и новый номер TMP-…')
-    note('Сохраните снимок формы. Не исправляйте Integer64 и не меняйте номер детали.')
-    precise = observe('В окне New Database Part прочитайте Integer64 до изменения полей.', NUMBER, note)
-    note('Измените только Description в Contents на', DESCRIPTION)
-    note('Нажмите Place Part один раз. Если появился символ, поставьте его на тестовый лист и нажмите Esc.')
-    note('Успех — Enter. При ошибке запишите код ORCIS цифрами, например 6245. Для остановки введите !.')
+    note('Select 47k > Edit > Derive New Database Part. Check EdgeTypes and a new TMP- number.')
+    note('Save a screenshot. Leave Integer64 and the part number unchanged.')
+    precise = observe('Read Integer64 in New Database Part before making changes.', NUMBER, note)
+    note('In Contents, change only Description to', DESCRIPTION)
+    note('Click Place Part once. Place the symbol on the test sheet if shown and press Esc.')
+    note('Press Enter on success, type ORCIS digits on error or ! to stop.')
     while True:
         reply = input('Enter / ORCIS / ! > ').strip().upper()
         if reply == '!':
@@ -188,10 +188,10 @@ def derive_text(note):
         if match:
             code = match.group(1)
             note('Capture reported ORCIS-' + code)
-            note('Сохраните снимок ошибки. Нажмите OK и Cancel. Не повторяйте запись.')
-            note('Сохраните в screenshots фрагмент вкладки Session Log с этой ошибкой и строками ODBC.')
+            note('Save a screenshot of the error. Click OK and Cancel. Do not retry the write.')
+            note('Save the Session Log excerpt with this error and the ODBC lines in screenshots.')
             return precise, code
-        note('Введите только цифры кода, Enter без текста при успехе или ! для остановки.')
+        note('Enter only the code digits, press Enter on success or type ! to stop.')
 
 
 def verify_action(path, before, key, action, trace, note, *, error=''):
@@ -242,7 +242,7 @@ def run(folder, note):
     tag = 'DERIVE' if text_write else 'MAIN'
     error = ''
     dll, cli = station_tools(sys.argv[1], note)
-    note('Папка для снимков экрана', folder / 'screenshots')
+    note('Screenshots', folder / 'screenshots')
     token = uuid.uuid4().hex[:6].upper()
     key = 'P-' + token
     base = 'Derive' if text_write else 'Edit'
@@ -287,7 +287,7 @@ def run(folder, note):
         verify_action(path, before, key, action, folder / 'capture-MAIN.log', note)
         note('MAIN exact digits in list', shown, 'dialog', dialog if action != 'N' else 'unavailable')
         if action != 'E' or not (shown and dialog):
-            note('REVIEW required. Сохраните журнал и скриншоты. Не повторяйте тест.')
+            note('REVIEW required. Keep the log and screenshots. Do not repeat this test.')
     finally:
         fixture_file(FIXTURES / 'orcad_cis_types.db', DB_HASH)
         fixture_file(FIXTURES / 'CIS_TYPES.DBC', DBC_HASH)

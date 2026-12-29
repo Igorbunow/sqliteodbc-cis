@@ -45,7 +45,14 @@ RC123_BINARIES = {
     'x86/sqlite3odbc-cis.dll': '25fbfb123b17bce219db324aa9dc58d1861285fd67707b815c22dada3231afc0',
     'x86/cis-dbc-gui.exe': 'cd618d866cf905b1b2bfceccd1cb05b28f830270ba96ead8213dbf8970dbb9bd',
 }
+DRAFT12_BINARIES = {
+    'x64/sqlite3odbc-cis.dll': '5ba5e93664a9af83145128b1a97fb81d556b67651608acad4a3a261d64265202',
+    'x64/cis-dbc-gui.exe': '0857decc49e6629b9c4f3fe06cdabd1d297972afdf9c05ce497d4e1056498cdb',
+    'x86/sqlite3odbc-cis.dll': '38723eaaf3c71906d6e17fc6831b0068254b7b390561cc45f4e131a2b764a892',
+    'x86/cis-dbc-gui.exe': 'fdae64b65605f2455f636126d163c3aff580be5a7de1e36d73cdf35f48beae7c',
+}
 CANDIDATES = {
+    '--draft12': ('0.12.0', DRAFT12_BINARIES),
     '--rc12': ('0.12.0-rc.1', RC12_BINARIES),
     '--rc12-2': ('0.12.0-rc.2', RC122_BINARIES),
     '--rc12-3': ('0.12.0-rc.3', RC123_BINARIES),
@@ -422,7 +429,7 @@ def main():
     options = set(sys.argv[2:])
     candidates = options & CANDIDATES.keys()
     if len(sys.argv) < 2 or len(candidates) > 1 or options - candidates - {'--screens', '--icu'}:
-        raise SystemExit('Supply the manifest hash, optional --screens, --icu and one of --rc12, --rc12-2 or --rc12-3')
+        raise SystemExit('Supply the manifest hash, optional --screens, --icu and one of ' + ', '.join(CANDIDATES))
     folder = ROOT / 'logs' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     folder.mkdir(parents=True)
     path = folder / 'ui.log'

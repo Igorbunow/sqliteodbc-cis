@@ -77,10 +77,15 @@ RC123 = PACKS / 'cis-6b6b925'
 RC123_SETUP = RC123 / 'sqliteodbc-cis-windows-0.12.0-rc.3.exe'
 RC123_UI = HERE.parent / 'ui-icu-6b6b925'
 RC123_UI_PIN = '65194ec579e1385f2ea1c754dced2db111084029ea9face137709a8eb46275b9'
+DRAFT12 = PACKS / 'cis-a27aafd'
+DRAFT12_SETUP = DRAFT12 / 'sqliteodbc-cis-windows-0.12.0.exe'
+DRAFT12_UI = HERE.parent / 'ui-icu-a27aafd'
+DRAFT12_UI_PIN = 'fe2670db60c3cdb472d11f3d848f7242e3da2601fe98017f9f554d68291a5fb5'
 RC_UI = {
     RC12: (RC12_UI, RC12_UI_PIN, '--rc12'),
     RC122: (RC122_UI, RC122_UI_PIN, '--rc12-2'),
     RC123: (RC123_UI, RC123_UI_PIN, '--rc12-3'),
+    DRAFT12: (DRAFT12_UI, DRAFT12_UI_PIN, '--draft12'),
 }
 INTERNATIONAL_KITS = (ALPHA121, ALPHA122, ALPHA124, ALPHA125, ALPHA126, *RC_UI)
 PROFILE_KITS = (ALPHA112, ALPHA113, ALPHA114, ALPHA115, ALPHA116, RC11, DRAFT11, *INTERNATIONAL_KITS)
@@ -90,7 +95,7 @@ PREVIOUS = {NEW: OLD, RC1: NEW, DRAFT: RC1, RC09: DRAFT, RC2: RC09, RC3: RC2,
             DRAFT09: RC3, ALPHA4: DRAFT09, RC10: ALPHA4, DRAFT10: RC10, ALPHA112: DRAFT10, ALPHA113: ALPHA112,
             ALPHA114: ALPHA113, ALPHA115: ALPHA114, ALPHA116: ALPHA115, RC11: ALPHA116, DRAFT11: RC11, ALPHA121: DRAFT11,
             ALPHA122: ALPHA121, ALPHA124: ALPHA122, ALPHA125: ALPHA124, ALPHA126: ALPHA125,
-            RC12: ALPHA126, RC122: RC12, RC123: RC122}
+            RC12: ALPHA126, RC122: RC12, RC123: RC122, DRAFT12: RC123}
 INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              RC09: RC09_SETUP, RC2: RC2_SETUP, RC3: RC3_SETUP,
              DRAFT09: DRAFT09_SETUP, ALPHA4: ALPHA4_SETUP, RC10: RC10_SETUP,
@@ -99,7 +104,7 @@ INSTALLER = {NEW: SETUP, RC1: RC_SETUP, DRAFT: DRAFT_SETUP,
              ALPHA116: ALPHA116_SETUP, RC11: RC11_SETUP, DRAFT11: DRAFT11_SETUP, ALPHA121: ALPHA121_SETUP,
              ALPHA122: ALPHA122_SETUP, ALPHA124: ALPHA124_SETUP, ALPHA125: ALPHA125_SETUP,
              ALPHA126: ALPHA126_SETUP, RC12: RC12_SETUP, RC122: RC122_SETUP,
-             RC123: RC123_SETUP}
+             RC123: RC123_SETUP, DRAFT12: DRAFT12_SETUP}
 LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          RC09: '0.9.0-rc.1', RC2: '0.9.0-rc.2', RC3: '0.9.0-rc.3',
          DRAFT09: '0.9.0 draft', ALPHA4: '0.10.0-alpha.4', RC10: '0.10.0-rc.1',
@@ -108,8 +113,9 @@ LABEL = {NEW: 'alpha.5', RC1: 'RC1', DRAFT: '0.8.0 draft',
          ALPHA116: '0.11.0-alpha.6', RC11: '0.11.0-rc.1', DRAFT11: '0.11.0', ALPHA121: '0.12.0-alpha.1',
          ALPHA122: '0.12.0-alpha.2', ALPHA124: '0.12.0-alpha.4', ALPHA125: '0.12.0-alpha.5',
          ALPHA126: '0.12.0-alpha.6', RC12: '0.12.0-rc.1', RC122: '0.12.0-rc.2',
-         RC123: '0.12.0-rc.3'}
+         RC123: '0.12.0-rc.3', DRAFT12: '0.12.0'}
 REMOVERS = {
+    DRAFT12: 'd7259fec548220f6c200ca26a4976482d80874dd3dd93a257ae5aa864ffc2d50',
     RC123: '07b5e4f78ceba9ebb3050b9d85baaeadc8cfa8b82d1948b6951d2e2443eb4931',
     RC122: '9d883540db88b2c491b9eddabec11dc63413957a79c80be2b88ac1d14bfcf5ab',
     RC12: 'fb7410ed24b6a3140e752c28d0bde23994650708eb317cf25186c4db3d65d20e',
@@ -138,6 +144,8 @@ REMOVERS = {
     NEW: 'd2c8b2b36b29a50b86c80aec6e8b4f60737d023bae903881307fd0b998da27d8',
 }
 PACKAGES = {
+    DRAFT12: ('af44fb772e1aaa7815b20cb06fcd9e881a6b14c48dbc077682a769118b09d693',
+              'a27aafd5543b5695db7fc4ac17b9e5f8d1552469', '0.12.0', 'release'),
     RC123: ('ea239e76f15b9db72668b1d8c7bb053f04a37b8f5129117e80c3424ea5b84c59',
             '6b6b92538875e8b511009ca28980f200d5cb869d', '0.12.0-rc.3', 'local'),
     RC122: ('6c2f6f3dac748d13462db2210976ac3d69f2ddc85aeabc17ba1ef68a38910a1d',
@@ -243,8 +251,8 @@ def packages(candidate=NEW):
         info = (folder / 'build-info.txt').read_text(encoding='utf-8').splitlines()
         require({f'commit={commit}', f'package={version}', f'mode={mode}', 'sqlite_source=bundled'}
                 <= set(info), f'Unexpected build {folder}')
-        if folder in (DRAFT, DRAFT09, DRAFT10, DRAFT11):
-            target = 'windows-x86-x64-arm64' if folder in (DRAFT10, DRAFT11) else 'windows-x86-x64'
+        if folder in (DRAFT, DRAFT09, DRAFT10, DRAFT11, DRAFT12):
+            target = 'windows-x86-x64-arm64' if folder in (DRAFT10, DRAFT11, DRAFT12) else 'windows-x86-x64'
             require({'tree=clean', f'target={target}', 'authenticode=test-signed',
                      'authenticode_timestamp=rfc3161-verified'} <= set(info), 'Unexpected draft provenance')
         elif folder in (ALPHA4, RC10, *PROFILE_KITS):
@@ -981,6 +989,38 @@ def run(root, log, pin, files, apply, *, candidate=NEW):
     require(not failures, f'Failed checks {failures}')
 
 
+LIVE12 = {
+    'capture': ('test_capture_live.py',),
+    'derive': ('test_capture_precision.py', '--derive-text'),
+    'altium': ('test_altium_plain.py',),
+}
+
+
+def live12(root, files, client):
+    """Run one interactive client with the verified installation and synthetic inputs."""
+    import runpy
+
+    script, *options = LIVE12[client]
+    require(HERE.name == DRAFT12.name and script in files, 'Use the 0.12.0 draft acceptance kit')
+    data = HERE.parents[1] / 'acceptance' / HERE.name
+    pin = files['FIXTURE-SHA256SUMS']
+    inputs = verify(data, 'FIXTURE-SHA256SUMS', pin)
+    required = {'Template.DbLib'} if client == 'altium' else {'CIS_TYPES.DBC', 'orcad_cis_types.db'}
+    if client == 'capture':
+        required.add('template.DBC')
+    require(required <= inputs.keys(), 'Missing live CAD fixture')
+    packages(DRAFT12)
+    state(root, DRAFT12)
+    previous = sys.argv
+    try:
+        sys.argv = [str(HERE / script), DRAFT12.name, *options]
+        runpy.run_path(sys.argv[0], run_name='__main__')
+    finally:
+        sys.argv = previous
+    verify(data, 'FIXTURE-SHA256SUMS', pin)
+    state(root, DRAFT12)
+
+
 class Transcript:
     def __init__(self, stream):
         self.stream = stream
@@ -1002,6 +1042,11 @@ def main():
     mode.add_argument('--combined', action='store_true', help='Run the interactive upgrade and both clients.')
     mode.add_argument('--capture-grid', action='store_true',
                       help='Compare a read-only Capture CIS grid with known UTF-8 bytes on ACP 932.')
+    mode.add_argument('--draft12', action='store_const', const=DRAFT12, dest='upgrade',
+                      help='Upgrade RC3 to the 0.12.0 draft and run the full regression on Russian ACP 1251.')
+    mode.add_argument('--rollback-draft12', action='store_const', const=DRAFT12, dest='rollback_rc12',
+                      help='Restore RC3 from the 0.12.0 draft and check both installed clients.')
+    mode.add_argument('--live12', choices=LIVE12, help='Run a live CAD check on the installed 0.12.0 draft.')
     mode.add_argument('--rc12-3', action='store_const', const=RC123, dest='upgrade',
                       help='Upgrade 0.12.0 RC2 to RC3 and run the full regression on Russian ACP 1251.')
     mode.add_argument('--rollback-rc12-3', action='store_const', const=RC123, dest='rollback_rc12',
@@ -1115,14 +1160,17 @@ def main():
                     status = {True: 'rollback', None: 'resumed setup', False: 'runtime only'}[restored]
                     print(f'PASS Windows {LABEL[recovery]} {status}, x64 and x86 installed clients')
                     return 0
-                if args.upgrade in RC_UI:
-                    ui, ui_pin, ui_option = RC_UI[args.upgrade]
+                if args.upgrade in RC_UI or args.live12:
+                    ui, ui_pin, ui_option = RC_UI[args.upgrade or DRAFT12]
                     verify(ui, 'TEST-SHA256SUMS', ui_pin)
                     kernel = C.windll.kernel32
                     page, locale = kernel.GetACP(), kernel.GetThreadLocale() & 0xffff
                     print('Python ACP', page, 'thread locale', hex(locale))
                     require(page == 1251 and locale == 0x0419 and kernel.AreFileApisANSI(),
-                            'RC regression requires ACP 1251, Russian regional format and ANSI file APIs')
+                            'Regression requires ACP 1251, Russian regional format and ANSI file APIs')
+                if args.live12:
+                    live12(root, files, args.live12)
+                    return 0
                 if args.upgrade in (ALPHA124, ALPHA125, ALPHA126):
                     page = C.windll.kernel32.GetACP()
                     print('Python ACP', page)

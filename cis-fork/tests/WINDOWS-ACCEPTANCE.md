@@ -7,8 +7,68 @@
 artifacts. For new work use a matching [build and test environment](../../docs/BUILDING.md).
 For Capture use the [selective runner](CAPTURE-TESTS.md).
 
-[Current RC evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
+[0.12.0 draft](#windows-0120-draft-acceptance) · [RC3 evidence](#windows-0120-rc3-acceptance) · [98 and 2000](#experimental-windows-98-and-2000-on-rc3) · [XP](#experimental-xp-on-rc3) · [Display languages](#native-windows-ui-results-on-alpha6) ·
 [Installed clients](#international-catalogues-on-0120-alpha1) · [Snapshots](#named-dsn-snapshot-rollback)
+
+## Windows 0.12.0 draft acceptance
+
+**Native acceptance pending.** The [signed tag](https://github.com/Igorbunow/sqliteodbc-cis/tree/v0.12.0)
+points to `a27aafd5543b5695db7fc4ac17b9e5f8d1552469`. The
+[release workflow](https://github.com/Igorbunow/sqliteodbc-cis/actions/runs/52633550859)
+produced 18 assets. Two downloads matched the same receipt, including
+the GitHub asset IDs and all hashes. The tag, source commit and build
+workflow were checked against GitHub attestations. The regular Windows
+installer matched its copy inside the ZIP. Its self-signed test certificate
+and the RFC 3161 timestamps were verified on the installer and 15 payload
+binaries. This does not establish a publicly trusted publisher.
+
+| Item | SHA-256 |
+| --- | --- |
+| Combined installer | `cb9e4679fbe66306f33b0d6452dc28153598b3b0ddf7603605bf2d02e852857e` |
+| Windows package manifest | `af44fb772e1aaa7815b20cb06fcd9e881a6b14c48dbc077682a769118b09d693` |
+| Installed x64 driver to check | `5ba5e93664a9af83145128b1a97fb81d556b67651608acad4a3a261d64265202` |
+| Installed x86 driver to check | `38723eaaf3c71906d6e17fc6831b0068254b7b390561cc45f4e131a2b764a892` |
+| Acceptance scripts and fixture manifest | `58168e3350a53b076a78094647a3cc73c3db8495427884db0488a209321c1f85` |
+| UI and ICU test manifest | `fe2670db60c3cdb472d11f3d848f7242e3da2601fe98017f9f554d68291a5fb5` |
+
+The signed installer passed in disposable Wine prefixes for x64 and x86.
+The x64 run included installation of both architectures, component changes,
+snapshot exchange, locked-file rollback and full removal. Both command-line
+DBC converters reproduced the expected mapping of `EdgeTypes.Integer64`.
+The XP, 98/2000 and macOS archives matched the individual build manifests
+and passed static checks. This run did not execute the experimental files
+on those operating systems. Keep the [RC3 results and limitations](#windows-0120-rc3-acceptance)
+separate from this set of binaries.
+
+### Native test sequence for this draft
+
+These switches select a specific pair of packages in the
+[transition controller](transition_windows.py). They require the matching
+station kit, including its existing recovery package and private synthetic
+CAD templates. For a new installation start with the [installer guide](../README.md#combined-windows-installer)
+and [selective Capture tests](CAPTURE-TESTS.md).
+
+1. Close clients. On a Windows x64 test account with Russian regional
+   format and ACP 1251, use `--draft12` with the acceptance manifest hash.
+   The source is the local RC3 build at `6b6b925`. Keep x64, x86 and all
+   tools selected. Check the temporary User DSN across both wizards,
+   installed clients, multilingual regression, UI restoration and ICU.
+   Retain the logs from both suites. A repeated run on a complete target
+   skips the wizards. Use `--rollback-draft12` only for recovery.
+2. After the automated tests pass, use the same manifest with each
+   `--live12` option. Use a disposable schematic and restore the previous
+   DBC before leaving Capture. Each session records its paths, temporary
+   DSNs and observations in a new log directory.
+3. **capture** checks the switch from A to B through the same DSN, one
+   insert into B with `2147483648` and Cyrillic text, then six read-only
+   Contains queries. A and the search database must remain unchanged.
+4. **derive** checks the displayed values `9007199254740993` and
+   `9223372036854775807` with `BigIntAsText=1`. Derive a copy of the
+   47k part, change only its description and verify exact integer storage.
+5. **altium** checks two unquoted table names and readback after reopening.
+   Record whether Altium performed both edits or only read changes made
+   through external ODBC. Preserve the distinction in the acceptance result.
+
 
 ## Windows 0.12.0-rc.3 acceptance
 

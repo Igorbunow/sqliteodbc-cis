@@ -6,7 +6,7 @@ import uuid
 
 from test_altium_dblib import (ODBC, P, ado, answer, check_trace, controls, fixture,
                                logged, odbc, profile, require, user_dsn)
-from test_windows_trace import verified_driver
+from test_windows_trace import verified_driver, verified_live_driver
 from test_altium_edit import CHANGES, expected_changes, library, snapshot
 
 
@@ -55,13 +55,13 @@ def observe(path, token, note, *, reopen=False):
     try:
         if reopen:
             return answer('Resistors → 47k → AD-47k. Capacitors → 100n → AD-100n Ёж. '
-                          'Только у 100n проверьте Integer64 и CodeText = 9007199254740993. '
-                          'Всё совпало Y / нет N / ошибка E', note, '[YNE]')
-        note('Откройте обе таблицы. На строке 47k проверьте меню и сделайте снимок.')
-        return answer('Edit Component отсутствует N / серый D / поле заблокировано R / '
-                      'обе правки по инструкции сохранены Y / ошибка E', note, '[NDRYE]')
+                          'Check both Integer64 and CodeText = 9007199254740993 for 100n only. '
+                          'Everything matches Y / mismatch N / error E', note, '[YNE]')
+        note('Open both tables. Check the menu on 47k and take a screenshot.')
+        return answer('Edit Component missing N / disabled D / field locked R / '
+                      'both edits saved as instructed Y / error E', note, '[NDRYE]')
     finally:
-        note('Закройте Plain.DbLib и полностью выйдите из Altium. Затем нажмите Enter.')
+        note('Close Plain.DbLib and exit Altium completely. Then press Enter.')
         input('Enter > ')
 
 
@@ -90,7 +90,7 @@ def run(folder, note):
     providers = sys.argv[2:] == ['--providers-only']
     require(len(sys.argv) == 2 or providers,
             'Usage: test_altium_plain.py cis-<revision> [--providers-only]')
-    dll = verified_driver(sys.argv[1])
+    dll = verified_driver(sys.argv[1]) if providers else verified_live_driver(sys.argv[1])
     note('Package', sys.argv[1], 'DLL SHA256', sha256(dll.read_bytes()).hexdigest())
     db = folder / 'Parts.db'
     token = uuid.uuid4().hex[:6].upper()
@@ -128,7 +128,7 @@ def run(folder, note):
             update(name, token)
             require(snapshot(db) == expected, 'External write mismatch')
             require(check_trace(writer, db, note, readonly=False), 'External ODBC trace')
-            note('PASS external ODBC commit. Обе правки сделал скрипт.')
+            note('PASS external ODBC commit. The script performed both edits.')
         second = folder / 'driver-reopen.log'
         profile(winreg, name, db, second, readonly=False)
         seen = observe(path, token, note, reopen=True)

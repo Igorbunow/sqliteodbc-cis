@@ -130,7 +130,7 @@ def answer(prompt, note, pattern):
         if re.fullmatch(pattern, value, re.I):
             note('Answer', value)
             return value.upper()
-        note('Проверьте формат ответа. Введите ! для остановки.')
+        note('Check the answer format. Enter ! to stop.')
 
 
 def altium(folder, name, token, note):
@@ -213,7 +213,7 @@ def logged(check, label):
             print(*parts, flush=True)
 
         report('Log', folder / 'session.log')
-        report('Снимки', folder / 'screenshots')
+        report('Screenshots', folder / 'screenshots')
         try:
             check(folder, report)
         except (Exception, KeyboardInterrupt):

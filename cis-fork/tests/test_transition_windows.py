@@ -3,6 +3,7 @@ from contextlib import nullcontext
 from itertools import product
 from pathlib import Path
 import stat
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -66,7 +67,8 @@ class InternationalTests(unittest.TestCase):
                                  (transition.ALPHA122, transition.ALPHA121),
                                  (transition.RC12, transition.ALPHA126),
                                  (transition.RC122, transition.RC12),
-                                 (transition.RC123, transition.RC122)):
+                                 (transition.RC123, transition.RC122),
+                                 (transition.DRAFT12, transition.RC123)):
             self.assertEqual(transition.PREVIOUS[target], previous)
             self.assertIn(target, transition.INTERNATIONAL_KITS)
             self.assertIn(target, transition.SNAPSHOT_KITS)
@@ -74,6 +76,29 @@ class InternationalTests(unittest.TestCase):
             self.assertEqual(transition.INSTALLER[target].parent, target)
             self.assertRegex(transition.REMOVERS[target], '^[a-f0-9]{64}$')
             self.assertRegex(transition.PACKAGES[target][0], '^[a-f0-9]{64}$')
+
+    def test_live_draft_only_runs_verified_client_and_restores_arguments(self):
+        draft = transition.DRAFT12
+        folder = draft.parents[1] / 'tests' / draft.name
+        inputs = {'CIS_TYPES.DBC', 'orcad_cis_types.db', 'template.DBC', 'Template.DbLib'}
+        files = {'FIXTURE-SHA256SUMS': 'pin'}
+        original = sys.argv
+        with patch.multiple(transition, HERE=folder, packages=Mock(), state=Mock(),
+                            verify=Mock(return_value=dict.fromkeys(inputs))), patch('runpy.run_path') as run:
+            for name, (script, *args) in transition.LIVE12.items():
+                files[script] = 'hash'
+                observed = []
+                run.side_effect = lambda *a, **kw: observed.extend(sys.argv)
+                transition.live12('root', files, name)
+                self.assertEqual(observed, [str(folder / script), draft.name, *args])
+                self.assertIs(original, sys.argv)
+            transition.packages.assert_called_with(draft)
+            transition.state.assert_called_with('root', draft)
+            run.reset_mock()
+            transition.verify.return_value = {}
+            with self.assertRaisesRegex(RuntimeError, 'Missing live CAD fixture'):
+                transition.live12('root', files, 'altium')
+            run.assert_not_called()
 
     def test_rc12_switch_and_resume(self):
         for rc in transition.RC_UI:
